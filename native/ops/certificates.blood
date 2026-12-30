@@ -132,12 +132,15 @@ fn publish(dir: str, path: str, content: str, mode: u32) needs { std.sys.Fs, sta
 }
 
 /// Destroy removes the certificates and file copies start prepared for this app.
-fn remove_prepared_files(record: plan.AppliedAppPlan, paths: state.Paths) needs { std.sys.Fs } fails { Failure } {
+/// True when there were any.
+fn remove_prepared_files(record: plan.AppliedAppPlan, paths: state.Paths) -> bool needs { std.sys.Fs } fails { Failure } {
     let owner = record_owner(record).owner_key()
     let copies = "${paths.roots.user_data_root}/private-mounts/$owner"
+    let removed = false
     for dir in [router.service_certificates_owner_dir(paths.certs_dir, owner), "$copies/$PROVIDER_ID"] {
+        let there = std.sys.Fs.exists(dir) ?? true
         match try std.sys.Fs.remove_tree(dir) {
-            .Ok(_) => {},
+            .Ok(_) => if there { removed = true },
             .Err(error) => if !(error.kind is .NotFound) {
                 fail .State {
                     message: "Lando could not remove the app's prepared files in $dir.", path: dir.clone(),
@@ -148,4 +151,5 @@ fn remove_prepared_files(record: plan.AppliedAppPlan, paths: state.Paths) needs 
     }
     // Fails while another provider still has copies there.
     std.sys.Fs.remove(copies) ?? ()
+    removed
 }

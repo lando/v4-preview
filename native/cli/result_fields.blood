@@ -3,7 +3,7 @@ namespace lando
 // sdk/src/command-result/project-result.ts, restricted to public, encoded
 // object results. Only the schema can authorize an absent top-level key.
 // Validate even the descendants of an explicitly selected whole object.
-priv fn select_object(value: std.json.Value, fields: Vec<str>, optional: Vec<str>) -> Option<std.json.Value> {
+fn select_object(value: std.json.Value, fields: Vec<str>, optional: Vec<str>) -> Option<std.json.Value> {
     if !(value is .Object) { return .None }
     let out = std.json.object()
     let seen: Vec<str> = []

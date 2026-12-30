@@ -53,14 +53,14 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     }
 }
 
-priv fn review_request(paths: state.Paths, root: trust.ProjectRoot, operation: trust.Operation, mode: trust.ProjectMode) -> Result<trust.ProjectRequest, trust.Refusal>
+priv fn review_request(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectRequest, trust.Refusal>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let input = match review_input(paths, root) {
         .Ok(input) => input,
         .Err(error) => return .Err(error),
     }
     let facts = trust.observe_project(root, input)?
-    trust.discovered_request(facts, trust.discover_project(input, facts, operation), mode)
+    trust.discovered_request(facts, trust.discover_project(input, facts, .Review), .Replace)
 }
 
 priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation) -> support.Response
@@ -69,14 +69,14 @@ priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation
     try { landofile.recover_project(path, paths.roots.user_data_root)? } catch {
         error => return app_load_failure("app:trust", inv, path, error),
     }
-    let request = match review_request(paths, root, .Review, .Replace) {
+    let request = match review_request(paths, root) {
         .Ok(request) => request,
         .Err(refusal) => return render_trust_refusal(refusal, inv),
     }
     match trust.check_project(paths, request) {
         .Needs(.Project(intent)) => {
             match trust.approve_project(paths, intent, { =>
-                match review_request(paths, root, .Review, .Replace) { .Ok(current) => .Some(current), .Err(_) => .None }
+                match review_request(paths, root) { .Ok(current) => .Some(current), .Err(_) => .None }
             }) {
                 .Ok(_) => render_trust_result(.Project { root: root.path(), revoked: false, items: intent.items.clone() }, inv),
                 .Err(refusal) => render_trust_refusal(refusal, inv),
