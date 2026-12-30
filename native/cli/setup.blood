@@ -142,7 +142,12 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     let warnings = Vec.new<ui.CommandWarning>()
     if profile is .Some(target) {
         match setup.install_shell_profile(target, body, paths.roots.user_data_root) {
-            .Ok(outcome) => if profile_warning(outcome) is .Some(warning) { warnings.push(warning) },
+            .Ok(result) => {
+                if profile_warning(result.outcome) is .Some(warning) { warnings.push(warning) }
+                if result.receipt is .Some(receipt) && record_install_profile(paths.install_record_file, receipt) is .Err(error) {
+                    return setup_failure(inv, error, 1)
+                }
+            },
             .Err(error) => return setup_failure(inv, error, 1),
         }
     }
