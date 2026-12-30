@@ -20,7 +20,10 @@ SOURCES: Final = (
     (".lando.base.yml", "name: old-base\n"),
     (".lando.dist.yml", "name: old-dist\n"),
     (".lando.recipe.yml", "name: old-recipe\n"),
-    (".lando.yml", "name: old-demo\nservices:\n  cache:\n    type: compose\n    services:\n      image: redis:7\n"),
+    (".lando.yml",
+     "name: old-demo\nservices:\n  cache:\n    type: compose\n    services:\n      image: redis:6\n" +
+     '      command: [redis-server, --appendonly, "yes"]\n      entrypoint: [entrypoint.sh]\n' +
+     "      user: nobody\n    overrides:\n      image: redis:7\n      init: true\n      working_dir: /data\n"),
     (".lando.local.yml", "name: old-local\n"),
 )
 DELETED: Final = ".lando.recipe.yml"
@@ -28,7 +31,10 @@ HEADER: Final = "# yaml-language-server: $schema=https://lando.github.io/v4-prev
 TARGETS: Final = (
     ("base", ".lando.base.yml", f"{HEADER}name: old-base\n"),
     ("dist", ".lando.dist.yml", f"{HEADER}name: old-recipe\n"),
-    ("canonical", ".lando.yml", f"{HEADER}name: old-demo\nservices:\n  cache:\n    type: compose\n    image: redis:7\n"),
+    ("canonical", ".lando.yml",
+     f"{HEADER}name: old-demo\nservices:\n  cache:\n    type: compose\n    image: redis:7\n" +
+     '    command: [redis-server, --appendonly, "yes"]\n    entrypoint: [entrypoint.sh]\n' +
+     "    user: nobody\n    init: true\n    working_dir: /data\n"),
     ("local", ".lando.local.yml", f"{HEADER}name: old-local\n"),
 )
 

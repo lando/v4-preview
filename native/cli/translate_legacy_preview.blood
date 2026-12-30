@@ -51,32 +51,6 @@ priv fn legacy_name(value: config.Node) -> Option<str> {
     .Some(slug)
 }
 
-priv fn lower_literal_raw(doc: config.Document, service: u64) -> Option<std.json.Value> {
-    let node = doc.nodes[service]
-    if node.kind != .Object || !node.directive.is_empty() { return .None }
-    let .Some(type) = doc.get(service, "type") else { return .None }
-    if doc.nodes[type].kind != .String || !doc.nodes[type].directive.is_empty() || doc.nodes[type].text != "compose" { return .None }
-    if !(node.keys.all { key => key is "type" | "services" | "overrides" }) { return .None }
-    let .Some(nested) = doc.get(service, "services") else { return .None }
-    let body = doc.nodes[nested]
-    if body.kind != .Object || !body.directive.is_empty() || body.keys != ["image"] { return .None }
-    let image = doc.nodes[body.children[0]]
-    if image.kind != .String || !image.directive.is_empty() || image.text.contains("{{") { return .None }
-    let out = landofile.object_put(landofile.json_object(), "type", .Str("compose"))
-    out = landofile.object_put(out, "image", .Str(image.text.clone()))
-    if doc.get(service, "overrides") is .Some(index) {
-        let overrides = doc.nodes[index]
-        if overrides.kind != .Object || !overrides.directive.is_empty() { return .None }
-        for key in overrides.keys {
-            let .Some(field) = doc.get(index, key) else { return .None }
-            let value = doc.nodes[field]
-            if key != "init" || value.kind != .Bool || !value.directive.is_empty() { return .None }
-            out = landofile.object_put(out, key, .Bool(value.text == "true"))
-        }
-    }
-    .Some(out)
-}
-
 priv struct LiteralLayer {
     value: std.json.Value,
     notes: Vec<TranslateDiagnostic>,
@@ -102,16 +76,12 @@ priv fn lower_literal_layer(doc: config.Document, parsed: config.ParsedSource, f
                 if node.kind != .Object || node.keys.is_empty() { return .None }
                 let services = landofile.json_object()
                 for i in 0..node.keys.len() {
-                    if lower_literal_raw(doc, node.children[i]) is .Some(raw) {
-                        services = landofile.object_put(services, node.keys[i], raw)
-                    } else {
-                        let lowered = lower_literal_catalog(doc, parsed, CatalogServiceInput {
-                            file: file.clone(), name: node.keys[i].clone(), index: node.children[i],
-                        }) ?? return .None
-                        services = landofile.object_put(services, node.keys[i], lowered.output)
-                        for note in lowered.notes { notes.push(note.clone()) }
-                        if lowered.change is .Some(change) { changes.push(change) }
-                    }
+                    let input = CatalogServiceInput { file: file.clone(), name: node.keys[i].clone(), index: node.children[i] }
+                    let lowered = lower_literal_raw(doc, parsed, input) ??
+                        lower_literal_catalog(doc, parsed, input) ?? return .None
+                    services = landofile.object_put(services, node.keys[i], lowered.output)
+                    for note in lowered.notes { notes.push(note.clone()) }
+                    if lowered.change is .Some(change) { changes.push(change) }
                 }
                 value = landofile.object_put(value, "services", services)
             },

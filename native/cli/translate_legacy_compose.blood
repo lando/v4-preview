@@ -1,0 +1,68 @@
+namespace lando
+
+priv fn raw_compose_field(doc: config.Document, at: u64, key: str) -> Option<std.json.Value> {
+    let field = doc.nodes[at]
+    if !field.directive.is_empty() || field.text.contains("{{") { return .None }
+    match key {
+        "init" => if field.kind == .Bool { .Some(.Bool(field.text == "true")) } else { .None },
+        "image" | "user" | "working_dir" =>
+            if field.kind == .String { .Some(.Str(field.text.clone())) } else { .None },
+        "command" | "entrypoint" => {
+            if field.kind == .Array {
+                let items: Vec<std.json.Value> = []
+                for id in field.children {
+                    let word = doc.nodes[id]
+                    if word.kind != .String || !word.directive.is_empty() || word.text.contains("{{") { return .None }
+                    items.push(.Str(word.text.clone()))
+                }
+                return .Some(.List(move items.items))
+            }
+            if field.kind != .String { return .None }
+            // Quoted and escaped words need Compose's shellwords semantics, not whitespace splitting.
+            let argv: Vec<std.json.Value> = []
+            let word = ""
+            for char in field.text.chars() {
+                if char is '"' | '\'' | '`' | '\\' | '(' | ')' | ';' | '&' | '|' | '<' | '>' { return .None }
+                if char is ' ' | '\t' | '\r' | '\n' {
+                    if !word.is_empty() { argv.push(.Str(word.clone())); word = "" }
+                } else { word.push_scalar(char) }
+            }
+            if !word.is_empty() { argv.push(.Str(word.clone())) }
+            .Some(.List(move argv.items))
+        },
+        _ => .None,
+    }
+}
+
+fn lower_literal_raw(doc: config.Document, parsed: config.ParsedSource, input: CatalogServiceInput) -> Option<CatalogServiceTranslation> {
+    let node = doc.nodes[input.index]
+    if node.kind != .Object || !node.directive.is_empty() { return .None }
+    let index = doc.get(input.index, "type") ?? return .None
+    if doc.nodes[index].kind != .String || !doc.nodes[index].directive.is_empty() || doc.nodes[index].text != "compose" { return .None }
+    if !(node.keys.all { key => key is "type" | "services" | "overrides" }) { return .None }
+    let body = doc.get(input.index, "services") ?? return .None
+    let output = landofile.object_put(landofile.json_object(), "type", .Str("compose"))
+    let notes: Vec<TranslateDiagnostic> = []
+    for section in ["services", "overrides"] {
+        let index = if section == "services" { body } else { doc.get(input.index, section) ?? continue }
+        let mapping = doc.nodes[index]
+        if mapping.kind != .Object || !mapping.directive.is_empty() { return .None }
+        for i in 0..mapping.keys.len() {
+            let key = mapping.keys[i]
+            let at = mapping.children[i]
+            let value = raw_compose_field(doc, at, key) ?? return .None
+            output = landofile.object_put(output, key, value)
+            if key is "command" | "entrypoint" && doc.nodes[at].kind == .String {
+                let range = parsed.entry(at) ?? return .None
+                notes.push(TranslateDiagnostic {
+                    kind: "rewritten", sourceId: input.file.clone(),
+                    keyPath: ["services", input.name.clone(), section.clone(), key.clone()], span: legacy_span(range),
+                    message: "Split scalar Compose $key into arguments to preserve execution without a shell.",
+                    remediation: "Keep the explicit argument list to preserve Compose execution without a shell.",
+                })
+            }
+        }
+    }
+    if !landofile.object_has(output, "image") { return .None }
+    .Some(CatalogServiceTranslation { output, notes, change: .None })
+}
