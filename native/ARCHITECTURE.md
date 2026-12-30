@@ -68,13 +68,10 @@ code means moving its callers and deleting the old path in the same change.
    the code should compute.
 9. **No new shared-library dependency** beyond libc and each platform's system
    libraries without an entry here. Size, startup and memory are product features.
-   Managed runtime downloads go through the narrow `setup.Fetcher` seam; its
-   temporary `CurlFetch` implementation invokes the host `/usr/bin/curl`
-   subprocess with `--proto =https --tlsv1.2` and verifies the pinned SHA-256,
-   so TLS and trust come from the system trust store without linking a TLS
-   library. Runtime archives extract with the host `tar` subprocess into a
-   staging directory after entry and link validation. Both tools are runtime
-   prerequisites of `lando setup`, never of ordinary commands.
+   Managed runtime downloads go through `fetch.Downloader` with pinned
+   SHA-256 verification, and runtime archives extract in-process through
+   `acquire.Sources.archive` into a private staging directory. No host `curl`
+   or `tar` subprocess is used by setup.
 
 ## Evidence
 

@@ -41,6 +41,7 @@ The TypeScript merge gives them no native parity credit.
 | #4450 | no - internal engine Workspace client state | Frozen Workspace request tracking and lost-reply recovery | Platform and SDK. Restart the Workspace client mid-request, recover the reply, reject contradictory removal receipts and verify persisted-state round trips. |
 | #4451 | no - Workspace recovery tests and contributor docs | Cross-ledger Workspace recovery proofs and adapter obligations | Acceptance and Platform. Run the dual-ledger recovery suites and repository adapter contract checks against synthetic stores. |
 | #4453 | no - engine and SDK Workspace internals | Per-Workspace engine repositories and one removal path | Platform. Verify independent Workspace repositories, repository adoption, deletion and refusal paths at the engine boundary. |
+| #4477 | yes - `app:worktree:create` and `app:worktree:destroy` no longer run Git programs or filters the project's own Git configuration names | Create and remove linked worktrees without the project's Git configuration | App and Platform. Native refuses both commands today. Port `git/src/worktree-create.ts`, `worktree-remove.ts` and `owned-directory.ts` together with #4459, never the older host-Git path. |
 
 ## Reference qualification
 

@@ -31,6 +31,7 @@ const git = Bun.which("git");
 const version = git === null ? "" : Bun.spawnSync([git, "--version"]).stdout.toString();
 const [, major, minor] = /^git version (\d+)\.(\d+)\./u.exec(version) ?? [];
 const hasReftable = Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 45);
+const hasRefetch = Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 36);
 const token = "7d1b2e60-creation";
 
 type Fixture = Parameters<Parameters<typeof withGitFixture>[0]>[0];
@@ -506,40 +507,44 @@ describe.skipIf(git === null)("workspace repositories", () => {
       expect(await inContainer(f, root, "status", "--porcelain")).toBe("");
     }));
 
-  test.each(["shallow", "partial"] as const)("refuses a %s clone and says how to complete it", (kind) =>
-    withGitFixture(async (f) => {
-      const origin = await f.init("origin");
-      f.git(origin, "config", "uploadpack.allowFilter", "true");
-      for (const content of ["one\n", "two\n", "three\n"]) {
-        await f.file(origin, "file", content);
-        f.commit(origin);
-      }
-      f.git(
-        f.root,
-        "-c",
-        "protocol.file.allow=always",
-        "clone",
-        "-q",
-        kind === "shallow" ? "--depth=1" : "--filter=blob:none",
-        `file://${origin.replaceAll("\\", "/")}`,
-        "clone",
-      );
-      const clone = join(f.root, "clone");
-      const commit = f.git(clone, "rev-parse", "HEAD");
+  for (const [kind, supported] of [
+    ["shallow", true],
+    ["partial", hasRefetch],
+  ] as const)
+    test.skipIf(!supported)(`refuses a ${kind} clone and says how to complete it`, () =>
+      withGitFixture(async (f) => {
+        const origin = await f.init("origin");
+        f.git(origin, "config", "uploadpack.allowFilter", "true");
+        for (const content of ["one\n", "two\n", "three\n"]) {
+          await f.file(origin, "file", content);
+          f.commit(origin);
+        }
+        f.git(
+          f.root,
+          "-c",
+          "protocol.file.allow=always",
+          "clone",
+          "-q",
+          kind === "shallow" ? "--depth=1" : "--filter=blob:none",
+          `file://${origin.replaceAll("\\", "/")}`,
+          "clone",
+        );
+        const clone = join(f.root, "clone");
+        const commit = f.git(clone, "rev-parse", "HEAD");
 
-      const refused = create(f, clone, { commit });
+        const refused = create(f, clone, { commit });
 
-      await expect(refused).rejects.toMatchObject({
-        reason: "incomplete-history",
-        remediation: expect.stringContaining(
-          kind === "shallow" ? "git fetch --unshallow" : "git fetch --refetch --no-filter",
-        ),
-      });
-      expect(await readdir(join(f.root, "spaces"))).toEqual([]);
-      f.git(clone, "fetch", "-q", ...(kind === "shallow" ? ["--unshallow"] : ["--refetch", "--no-filter"]));
-      expect((await create(f, clone, { commit })).root).toBe(join(f.root, "spaces", "fix-cart"));
-    }),
-  );
+        await expect(refused).rejects.toMatchObject({
+          reason: "incomplete-history",
+          remediation: expect.stringContaining(
+            kind === "shallow" ? "git fetch --unshallow" : "git fetch --refetch --no-filter",
+          ),
+        });
+        expect(await readdir(join(f.root, "spaces"))).toEqual([]);
+        f.git(clone, "fetch", "-q", ...(kind === "shallow" ? ["--unshallow"] : ["--refetch", "--no-filter"]));
+        expect((await create(f, clone, { commit })).root).toBe(join(f.root, "spaces", "fix-cart"));
+      }),
+    );
 
   test("refuses an occupied folder, a missing commit and an unusable branch name without leaving anything", () =>
     withGitFixture(async (f) => {

@@ -85,12 +85,57 @@ pub fn credential_failures_bucket(paths: Paths, owner_key: str) -> Bucket {
     make_bucket(path, "credential-convergence-failures/${owner_key}.json".clone(), 1, .Json, .None, true, .Fail, .Fail, false)
 }
 
+pub fn project_approval_bucket(paths: Paths) -> Bucket {
+    consent_bucket(paths, "host-approvals.json", 3, .Discard)
+}
+
+pub fn plugin_consent_bucket(paths: Paths) -> Bucket {
+    consent_bucket(paths, "native-plugin-consent.json", 1, .Fail)
+}
+
+fn consent_bucket(paths: Paths, key: str, version: u64, older: VersionPolicy) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_conf_root.clone(), key.clone()])
+    let bucket = make_bucket(path, key, version, .Json, .Some(384), false, .Fail, older, false)
+    bucket.spec.require_consent_owner = true
+    bucket
+}
+
 pub fn readiness_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "setup", "readiness.json"])
 }
 
 pub fn setup_state_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "providers", "provider-lando", "setup-state.json"])
+}
+
+pub fn provider_launch_sentinel(paths: Paths) -> str {
+    join_for(.Linux, [plugin_state(paths, "@lando/provider-lando"), "locks", "runtime-launch.lck"])
+}
+
+pub fn with_provider_launch_lock<R>(paths: Paths, use: () -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
+    let owner = LockOwner {
+        token: "provider-launch-${std.sys.Process.pid()}-${now_ms()}",
+        resource: "the managed runtime launch",
+    }
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: provider_launch_sentinel(paths) }, owner, options) {
+        .Ok(handle) => handle,
+        .Err(error) => return .Err(error),
+    }
+    let result = use()
+    handle.release()
+    .Ok(result)
+}
+
+pub fn runtime_generation_bucket(paths: Paths) -> Bucket {
+    let path = join_for(.Linux, [plugin_state(paths, "@lando/provider-lando"), "runtime-generation.json"])
+    make_bucket(path, "runtime-generation.json", 1, .Json, .Some(384), true, .Fail, .Discard, false)
+}
+
+pub fn runtime_shutdown_bucket(paths: Paths) -> Bucket {
+    let path = join_for(.Linux, [plugin_state(paths, "@lando/provider-lando"), "runtime-shutdown.json"])
+    make_bucket(path, "runtime-shutdown.json", 1, .Json, .Some(384), true, .Fail, .Discard, false)
 }
 
 pub fn setup_plugin_state_dir(paths: Paths) -> str {

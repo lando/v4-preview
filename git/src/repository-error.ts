@@ -37,7 +37,7 @@ const remedies = {
   unrepresentable: "Preserve the affected changes in Git or separately before retrying.",
   "disk-unsupported": "Use a case-sensitive disk or rename the files or folders that differ only in case.",
   "ref-conflict": "Use another name, or repair or delete the ref that has this one, then retry.",
-  "path-conflict": "Choose an unused folder outside the project.",
+  "path-conflict": "Choose an unused folder path.",
   "git-failed": "Fix the reported error, including any disk-space or permissions problem, then retry.",
 } satisfies Record<GitRepositoryError["reason"], string>;
 
