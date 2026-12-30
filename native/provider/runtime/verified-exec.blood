@@ -1,0 +1,29 @@
+namespace provider_runtime
+
+/// Open the supervised stream by immutable container ID, never by service
+/// name. The managed installation and its read-only helper must still match.
+pub fn open_verified_exec(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
+    name: str, spec: ExecSpec, token: CancelToken) -> ExecStream
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let paths = locked.installation()
+    if client.managed.is_none() || engine.identity.endpoint != paths.provider_socket_path { fail managed_refused() }
+    let plan = verified_plan(target)
+    require_locked_app(locked, plan)?
+    let service = plan.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
+    let refused = Failure.Refused { message: "The running service or its mounted helper differs from the applied plan." }
+    let inspect = inspect_container(client, container_name(plan, name), control_of(token))? ?? fail refused
+    let owned = claim_container(plan, name, inspect)?
+    if !(inspect.State is .Some(run) && run.Running) { fail refused }
+    let labels = (inspect.Config ?? fail refused).Labels ?? fail refused
+    let helper = labels.lookup(HELPER_SOURCE_LABEL) ?? fail refused
+    let base = "${paths.tool_downloads_dir}/container-helper"
+    if helper != "$base/linux-x64" && helper != "$base/linux-arm64" { fail refused }
+    let mounts = mounts_of(inspect)
+    if (mounts.find_index { mount => mount.target == CONTAINER_HELPER_TARGET && mount.kind == "bind" &&
+        mount.source == .Some(helper.clone()) && mount.read_only == .Some(true) }).is_none() { fail refused }
+    // The persisted record deliberately omits integration mounts.
+    append_helper_mounts(mut service, helper)?
+    if labels.lookup(CREATE_CONFIG_LABEL) != .Some(create_identity(plan, service)?.fingerprint) { fail refused }
+    open_exec(engine, owned, spec, token)?
+}
