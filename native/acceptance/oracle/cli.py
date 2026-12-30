@@ -25,6 +25,11 @@ CATALOG = json.loads((NATIVE_ROOT / "catalog.json").read_text())
 STORE = HERE / "cli.json"
 KNOWN = {line.strip() for line in (HERE / "cli-known.txt").read_text().splitlines() if line.strip()}
 VERSION = re.compile(r"4\.0\.0-dev\+[A-Za-z0-9.+-]+")
+REPORT_DIR = re.compile(r"^(?P<field>logsDir|cacheDir): (?P<path>[^\r\n]+)$", re.MULTILINE)
+
+
+class FixturePathError(Exception):
+    """The command reported a cache or log directory outside its fixture."""
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -79,14 +84,26 @@ def stamp(text: str) -> str:
     return VERSION.sub("VERSION", text)
 
 
+def fixture_report(text: str, root: Path) -> str:
+    """Normalize only the root prefix of verified report directory fields."""
+    def directory(match: re.Match[str]) -> str:
+        field, value = match.group("field", "path")
+        path = Path(value)
+        if not path.is_relative_to(root) or not path.resolve().is_relative_to(root):
+            raise FixturePathError(f"{field} is outside {root}: {value}")
+        return f"{field}: <ROOT>{value[len(str(root)):]}"
+
+    return REPORT_DIR.sub(directory, text)
+
+
 def invoke(binary: Path, argv: list[str], env: dict[str, str], cwd: Path) -> dict[str, str | int]:
     done = subprocess.run(
         [str(binary), *argv], cwd=cwd, env=env, capture_output=True, timeout=8, stdin=subprocess.DEVNULL,
     )
     return {
         "code": done.returncode,
-        "out": stamp(done.stdout.decode("utf-8", "replace")),
-        "err": stamp(done.stderr.decode("utf-8", "replace")),
+        "out": fixture_report(stamp(done.stdout.decode("utf-8", "replace")), cwd.parent),
+        "err": fixture_report(stamp(done.stderr.decode("utf-8", "replace")), cwd.parent),
     }
 
 
