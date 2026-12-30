@@ -217,7 +217,6 @@ def write_handlers():
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
@@ -267,4 +266,4 @@ def embed_helper_payload():
 if __name__ == "__main__":
     embed_helper_payload()
     write_handlers()
-    write_routes(tuple(name for name in ("setup",) if (Path(name) / "commands.txt").is_file()))
+    write_routes(())

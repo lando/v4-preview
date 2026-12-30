@@ -44,15 +44,8 @@ test "mutation lock path matches the reference operation-locks key" {
     }
 }
 
-test "logs refuses until the follower is wired" {
-    let err = try logs(Target {}, LogsOptions {})
-    assert err is .Err(Failure.NotPorted { command: "app:logs", .. })
-}
-
 test "failure tags match the reference machine names" {
     assert Failure.tag(.Approval { message: "need trust", remediation: "lando trust", app_root: "/a" }) == "HostApprovalRequiredError"
     assert Failure.tag(.Locked { message: "busy" }) == "AppLockTimeoutError"
     assert Failure.tag(.Cancelled) == "CommandCancelledError"
 }
-
-

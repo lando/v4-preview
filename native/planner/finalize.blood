@@ -205,12 +205,12 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             _ => continue,
         }
         let container = match require_named_port(
-            ["services".clone(), draft.name.clone(), "ports".clone()], container_port.to_i64()) {
+            ["services", draft.name.clone(), "ports"], container_port.to_i64()) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
         let published = match require_named_port(
-            ["services".clone(), draft.name.clone(), "ports".clone()], host_port.to_i64()) {
+            ["services", draft.name.clone(), "ports"], host_port.to_i64()) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
@@ -272,7 +272,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         depends_on,
         healthcheck: draft.healthcheck.clone(),
         readiness: draft.readiness.clone(),
-        readiness_source: draft.readiness_source.clone(),
+        readiness_source: draft.readiness_source,
         listener_authority: draft.listener_authority.clone(),
         data_version: draft.data_version.clone(),
         key_value_endpoint: draft.key_value_endpoint.clone(),

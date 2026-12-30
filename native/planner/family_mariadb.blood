@@ -1,11 +1,11 @@
 namespace planner
 
 fn mariadb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    mysql_family_resolve_common(ctx, mut draft, "mariadb".clone(), "service-lando.mariadb".clone(), mysql_feature_apply)
+    mysql_family_resolve_common(ctx, mut draft, "mariadb", "service-lando.mariadb", mysql_feature_apply)
 }
 
 pub fn mariadb_family() -> Family {
-    Family { id: "mariadb".clone(), types: mariadb_types, claims: mariadb_claims, resolve: mariadb_family_resolve }
+    Family { id: "mariadb", types: mariadb_types, claims: mariadb_claims, resolve: mariadb_family_resolve }
 }
 
 

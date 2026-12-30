@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
                  "recipe_defaults.py", "recipe_defaults.json",
                  "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
-    for package in ["cli", "engineapi", "support", "ui", "sdk", "discovery", "state", "setup", "config", "templates", "ops", "plan", "planner"]:
+    for package in ["cli", "engineapi", "support", "ui", "sdk", "discovery", "state", "setup", "config", "templates", "ops", "plan", "planner", "http1", "cache", "landofile", "router", "fetch", "helper-payload", "provider"]:
         shutil.copytree(ROOT / package, workspace / package,
                         ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
 

@@ -1,11 +1,11 @@
 namespace ops
 
-pub fn preview_start(target: Target, options: StartOptions) -> StartPreview needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, router.HelperPayload, state.StateHost } fails { Failure } {
+pub fn preview_start(target: Target, options: StartOptions) -> StartPreview needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
     let session = resolve_app(target)?
     StartPreview { app: session.id(), dry_run: options.dry_run }
 }
 
-pub fn start(target: Target, options: StartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
+pub fn start(target: Target, options: StartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
     if options.dry_run {
         let preview = preview_start(target, options)?
         return StartResult { app: preview.app }
@@ -182,7 +182,7 @@ fn ensure_cert_sources(session: AppSession) needs { std.sys.Fs } fails { Failure
     }
 }
 
-pub fn stop(target: Target, _options: StopOptions) -> StopResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost } fails { Failure } {
+pub fn stop(target: Target, _options: StopOptions) -> StopResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         let session = resolve_with_store(target, paths.clone())?
@@ -237,13 +237,9 @@ fn applied_or_desired(move session: AppSession) -> plan.AppliedAppPlan fails { F
     }
 }
 
-pub fn restart(target: Target, options: RestartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
+pub fn restart(target: Target, options: RestartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
     let _ = try stop(target.clone(), StopOptions { services: options.services.clone() })
     start(target, StartOptions { services: options.services.clone(), dry_run: options.dry_run })?
-}
-
-pub fn rebuild(target: Target, options: RebuildOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } fails { Failure } {
-    restart(target, RestartOptions { services: options.services.clone(), dry_run: options.dry_run })?
 }
 
 pub fn plan_destroy(target: Target, options: DestroyOptions) -> DestroyIntent {
@@ -254,7 +250,7 @@ pub fn preview_destroy(intent: DestroyIntent) -> DestroyPreview fails { Failure 
     DestroyPreview { app: intent.app.clone(), dry_run: true }
 }
 
-pub fn destroy(intent: DestroyIntent, approval: Approval) -> DestroyResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost } fails { Failure } {
+pub fn destroy(intent: DestroyIntent, approval: Approval) -> DestroyResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
     if !approval.yes {
         fail Failure.Approval {
             message: "Destroying ${intent.app} needs confirmation.",
@@ -308,7 +304,7 @@ fn destroy_locked(
     DestroyResult { app: session.id(), outcome: "destroyed", services_destroyed: names }
 }
 
-pub fn info(target: Target, options: InfoOptions) -> InfoResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload, state.StateHost } fails { Failure } {
+pub fn info(target: Target, options: InfoOptions) -> InfoResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         let session = resolve_with_store(target, paths.clone())?
@@ -363,7 +359,7 @@ fn info_record(session: AppSession, record: plan.AppliedAppPlan, options: InfoOp
     InfoResult { app: session.id(), services }
 }
 
-pub fn exec(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload, state.StateHost } fails { Failure } {
+pub fn exec(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         let session = resolve_with_store(target, paths.clone())?
@@ -406,25 +402,6 @@ fn exec_record(session: AppSession, record: plan.AppliedAppPlan, options: ExecOp
         },
         .Err(error) => fail provider_failure(error),
     }
-}
-
-pub fn ssh(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload, state.StateHost } fails { Failure } {
-    let argv = if options.argv.is_empty() {
-        let fallback = Vec.new<str>()
-        fallback.push("sh")
-        fallback
-    } else {
-        options.argv.clone()
-    }
-    exec(target, ExecOptions { service: options.service.clone(), user: options.user.clone(), cwd: options.cwd.clone(), argv })?
-}
-
-pub fn shell(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload, state.StateHost } fails { Failure } {
-    ssh(target, options)?
-}
-
-pub fn logs(_target: Target, _options: LogsOptions) -> LogsResult fails { Failure } {
-    fail from_not_ported(not_ported("app:logs"))
 }
 
 pub fn list() -> ListResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, state.StateHost } fails { Failure } {
@@ -497,18 +474,3 @@ fn list_records(paths: state.Paths) -> ListResult needs { std.sys.Unix, std.sys.
     ListResult { apps }
 }
 
-pub fn poweroff() -> PoweroffResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, std.os.Libc, router.HelperPayload, state.StateHost } fails { Failure } {
-    let listed = list()?
-    let stopped = Vec.new<str>()
-    for app in listed.apps {
-        let _ = try stop(Target { root: app.app_root.clone(), id: app.app_id.clone() }, StopOptions {})
-        stopped.push(app.app_id.clone())
-    }
-    let paths = installation()?
-    let _ = setup.stop_runtime(paths)
-    PoweroffResult { stopped }
-}
-
-pub fn setup(_options: SetupOptions) -> SetupResult fails { Failure } {
-    fail from_not_ported(not_ported("meta:setup"))
-}

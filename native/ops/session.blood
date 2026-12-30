@@ -1,13 +1,13 @@
 namespace ops
 
-pub fn resolve_app(target: Target) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, router.HelperPayload, state.StateHost } fails { Failure } {
+pub fn resolve_app(target: Target) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, helper_payload.HelperPayload, state.StateHost } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         resolve_with_store(target, paths)?
     }
 }
 
-pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, AppliedStore, router.HelperPayload } fails { Failure } {
+pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, AppliedStore, helper_payload.HelperPayload } fails { Failure } {
     let root = if target.root.is_empty() { working_directory() } else { target.root.clone() }
     let report = landofile.load(.OnDisk { root: root.clone() })
     let scoped: Option<landofile.LoadScoped> = match report.outcome {
@@ -182,7 +182,7 @@ pub fn gate_report(root: str, report: landofile.LoadReport) -> () fails { Failur
     }
 }
 
-fn prepare_helper(paths: state.Paths) -> str needs { std.sys.Fs, std.sys.Env, router.HelperPayload } fails { Failure } {
+fn prepare_helper(paths: state.Paths) -> str needs { std.sys.Fs, std.sys.Env, helper_payload.HelperPayload } fails { Failure } {
     let source = match helper_bin(paths.clone()) {
         .Some(path) => path,
         .None => unpack_helper_payload(paths.roots.user_cache_root.clone())?,
@@ -194,13 +194,13 @@ fn prepare_helper(paths: state.Paths) -> str needs { std.sys.Fs, std.sys.Env, ro
     }
 }
 
-fn unpack_helper_payload(cache_root: str) -> str needs { std.sys.Fs, router.HelperPayload } fails { Failure } {
+fn unpack_helper_payload(cache_root: str) -> str needs { std.sys.Fs, helper_payload.HelperPayload } fails { Failure } {
     let arch = match std.os.host_arch_raw() {
         .Some(.X86_64) => "x64",
         .Some(.Aarch64) => "arm64",
         .None => fail helper_unavailable(),
     }
-    let archive = match router.HelperPayload.read(arch.clone()) {
+    let archive = match helper_payload.HelperPayload.read(arch.clone()) {
         .Ok(value) => value,
         .Err(error) => fail Failure.Provider {
             message: error.message.clone(),

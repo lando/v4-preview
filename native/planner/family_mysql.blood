@@ -1,11 +1,11 @@
 namespace planner
 
 fn mysql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    mysql_family_resolve_common(ctx, mut draft, "mysql".clone(), "service-lando.mysql".clone(), mysql_feature_apply)
+    mysql_family_resolve_common(ctx, mut draft, "mysql", "service-lando.mysql", mysql_feature_apply)
 }
 
 pub fn mysql_family() -> Family {
-    Family { id: "mysql".clone(), types: mysql_types, claims: mysql_claims, resolve: mysql_family_resolve }
+    Family { id: "mysql", types: mysql_types, claims: mysql_claims, resolve: mysql_family_resolve }
 }
 
 

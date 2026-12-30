@@ -21,7 +21,8 @@ Package {
         Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net] }
-        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio] }
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "helper-payload", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
     ]
 }

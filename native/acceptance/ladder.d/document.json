@@ -1,0 +1,7 @@
+{
+  "stage": "document",
+  "owner": "config",
+  "binary_kind": "landofile",
+  "command": ["python3", "native/acceptance/ladder_adapters/document.py"],
+  "arguments": []
+}

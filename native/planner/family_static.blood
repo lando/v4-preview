@@ -122,16 +122,25 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let image = match draft.config.image.clone() { .Some(value) => value, .None => STATIC_DEFAULT_IMAGE.clone() }
     draft.artifact = .Some(ref_artifact(image))
     if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
-    let as_nginx_user = match draft.user.clone() { .Some(user) => user == "nginx", .None => false }
-    let command: plan.CommandSpec = match draft.authored_command.clone() {
-        .Some(value) => value,
-        .None => .Argv { value: nginx_launcher_argv(doc_root.clone(), port_number(port), as_nginx_user) },
+    let as_nginx_user = match draft.user.clone() {
+        .Some(user) => user != "root" && user != "0",
+        .None => false,
     }
-    draft.command = .Some(command)
-    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-        target: NGINX_DEFAULT_CONF_PATH.clone(), content: NGINX_DEFAULT_CONF_CONTENT.clone(),
-        mode: 292, origin: .Some(.Service),
-    } })
+    let generated = draft.authored_command is .None && draft.authored_entrypoint is .None
+    if generated {
+        draft.command = .Some(.Argv { value: nginx_launcher_argv(doc_root.clone(), port_number(port), as_nginx_user) })
+        add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+            target: NGINX_DEFAULT_CONF_PATH.clone(), content: NGINX_DEFAULT_CONF_CONTENT.clone(),
+            mode: 292, origin: .Some(.Service),
+        } })
+    } else {
+        if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
+        if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
+        let port_u = port_number(port)
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "nginx", port, setting: "listen ${port_u};".clone(),
+        } })
+    }
     add_mount(mut draft, static_error_page_mount("403"))
     add_mount(mut draft, static_error_page_mount("404"))
     draft.healthcheck = .Some(plan.HealthcheckPlan {
@@ -153,9 +162,9 @@ fn static_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     let reference = service_reference(draft.config.clone())
     if reference != "static" && reference != "static:nginx" {
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported static service type ${reference}.".clone(),
-            remediation: "Only type: static and static:nginx are supported.".clone(),
+            remediation: "Only type: static and static:nginx are supported.",
         })
     }
     draft.plan_type = "static:nginx"

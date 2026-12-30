@@ -54,7 +54,7 @@ pub fn apply_route_certificate_defaults(mut draft: ServiceDraft) {
         },
         _ => {},
     }
-    fields.push(("cert".clone(), json_bool(true)))
+    fields.push(("cert", json_bool(true)))
     draft.config.tls = .Some(json_object(fields))
 }
 
@@ -101,8 +101,8 @@ fn cert_sans(ctx: PlannerContext, draft: ServiceDraft, hostnames: Vec<str>) -> V
             .None => {},
         }
     }
-    candidate.push("localhost".clone())
-    candidate.push("127.0.0.1".clone())
+    candidate.push("localhost")
+    candidate.push("127.0.0.1")
     for name in candidate {
         let key = std.text.ascii_lower_str(name.clone())
         if seen.contains(key.clone()) { continue }
@@ -139,23 +139,23 @@ pub fn apply_generated_certificate(ctx: PlannerContext, mut draft: ServiceDraft,
     let cn = cert_service_internal_alias(ctx.clone(), draft.name.clone())
     let .Some(info) = route.clone() else { return }
     let sans = cert_sans(ctx.clone(), draft.clone(), info.hostnames.clone())
-    draft.certs = .Some(plan.CertificatePlan { cn: cn.clone(), sans, ca_id: "mkcert".clone() })
+    draft.certs = .Some(plan.CertificatePlan { cn: cn.clone(), sans, ca_id: "mkcert" })
     let owner = app_identity_key("owner", ctx.app_root.clone())
     let dir = "${ctx.data_root}/certs/services/${owner}".clone()
     let stem = cert_leaf_stem(draft.name.clone())
     let cert_path = "${dir}/${stem}.crt".clone()
     let key_path = "${dir}/${stem}.key".clone()
     add_mount(mut draft, .Bind { value: plan.BindMountPlan {
-        source: cert_path.clone(), target: "/etc/lando/certs/leaf/${draft.name}.crt".clone(),
+        source: cert_path, target: "/etc/lando/certs/leaf/${draft.name}.crt".clone(),
         read_only: true, create_host_path: .Some(false), realization: .Passthrough,
         origin: .Some(.Service),
     } })
     add_mount(mut draft, .Bind { value: plan.BindMountPlan {
-        source: key_path.clone(), target: "/etc/lando/certs/leaf/${draft.name}.key".clone(),
+        source: key_path, target: "/etc/lando/certs/leaf/${draft.name}.key".clone(),
         read_only: true, create_host_path: .Some(false), realization: .Passthrough,
         origin: .Some(.Service),
     } })
     env_text(mut draft, "LANDO_SERVICE_CERT", "/etc/lando/certs/leaf/${draft.name}.crt".clone())
     env_text(mut draft, "LANDO_SERVICE_KEY", "/etc/lando/certs/leaf/${draft.name}.key".clone())
-    let _ = draft.extensions.remove("@lando/core/certs".clone())
+    let _ = draft.extensions.remove("@lando/core/certs")
 }

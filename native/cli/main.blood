@@ -33,7 +33,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
     .None
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, router.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -43,9 +43,6 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return raw_installation(inv, .Select(request))
     }
     let inv = parse(args, host)
-    if inv.command == "app:worktree:create" || inv.command == "app:worktree:list" {
-        return worktree(inv.command, inv)
-    }
     if !inv.error.is_empty() {
         if !inv.value.is_empty() && (inv.flag == "--json" || inv.has_jq ||
             inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
@@ -76,6 +73,9 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
+    if !id.is_empty() && !inv.rest.contains("--preview") {
+        if command_flags(id, inv) is .Some(error) { return error }
+    }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
@@ -93,24 +93,24 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         if id.is_empty() { return unknown(token, inv) }
         return unsupported(inv)
     }
+    if id == "app:worktree:create" || id == "app:worktree:list" {
+        if inv.format == "json" { return worktree(id, inv) }
+        return not_implemented(id, inv)
+    }
     if id == "meta:config" {
         if raw_missing_request(args, inv) { return raw_installation(inv, .MissingView) }
         return finish(inv, describe_installation(args, inv))
     }
-    if key == "app:start" || key == "app:stop" || key == "app:restart" || key == "app:rebuild" ||
-        key == "app:destroy" || key == "app:info" || key == "app:exec" || key == "app:ssh" ||
-        key == "app:shell" || key == "app:logs" || key == "apps:list" || key == "apps:poweroff" {
+    if key == "app:start" || key == "app:stop" || key == "app:restart" ||
+        key == "app:destroy" || key == "app:info" || key == "app:exec" || key == "apps:list" {
         return ops_command(key, args, inv)
     }
     if route(key, args) is .Some(status) { return status }
-    if !id.is_empty() {
-        if command_flags(id, inv) is .Some(error) { return error }
-        return not_implemented(id, inv)
-    }
+    if !id.is_empty() { return not_implemented(id, inv) }
     unknown(token, inv)
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
+pub fn main() -> u8 needs { std.sys.Dns, std.sys.TlsRoots, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
     let args = std.os.args()
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
@@ -153,7 +153,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit, helper_payload.EmbeddedPayload, state.StateHost, router.OpenSslCli, router.FileGraphProof } {
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit, helper_payload.EmbeddedPayload, state.StateHost, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }
