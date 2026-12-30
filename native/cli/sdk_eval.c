@@ -89,7 +89,8 @@ static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, const uint8_t 
     uint64_t status = 0;
     if (!ctx) goto teardown;
     JSValue fn = JS_UNDEFINED, result = JS_UNDEFINED, argument = JS_UNDEFINED;
-    if (JS_AddIntrinsicBaseObjects(ctx) || JS_AddIntrinsicEval(ctx) || JS_AddIntrinsicJSON(ctx) || !remove_random(ctx) ||
+    if (JS_AddIntrinsicBaseObjects(ctx) || JS_AddIntrinsicEval(ctx) || JS_AddIntrinsicJSON(ctx) ||
+        JS_AddIntrinsicRegExp(ctx) || !remove_random(ctx) ||
         expired(rt, &b)) goto done;
     char request[SDK_INPUT + 1];
     memcpy(request, input, input_len);

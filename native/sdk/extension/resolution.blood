@@ -159,6 +159,10 @@ priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: Service
     let step = ResolveStep { name: input.name.clone(), appName: input.appName.clone(), dataName: input.dataName.clone(),
         service: input.service.clone(), host: input.host.clone(), projectFiles: files }
     let wire = checked_worker(owner, package.source, std.json.encode(step))?
+    if (std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution) == "failure" {
+        let _ = command_result(wire)?
+        fail .Document
+    }
     let resolution = std.json.decode<TypeResolution>(wire) ?? fail .Execution
     validate_resolution(resolution, package.manifest.serviceFeatures)?
     resolution
