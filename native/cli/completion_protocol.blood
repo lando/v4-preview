@@ -58,12 +58,13 @@ fn completion_resource(shell: str) -> Option<str> {
     }
 }
 
-priv fn answer(before: Vec<str>, current: str, index: Index) -> str {
-    encode(complete(before, current, index), current)
+priv fn answer(before: Vec<str>, current: str, index: Index, installed: Vec<Command> = []) -> str {
+    encode(complete_catalog(before, current, index, commands(index.manifest, installed)), current)
 }
 
 fn complete_invocation(args: Vec<str>) -> u8
-    needs { CompletionSymbols, state.StateHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    needs { CompletionSymbols, state.StateHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio,
+        sdk.PluginStore, ProjectReader, InstalledRegistry } {
     let position = at(args, 3)
     let i = (try std.num.parse_u64(position)).ok() ?? 0u64
     let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
@@ -74,7 +75,8 @@ fn complete_invocation(args: Vec<str>) -> u8
         } else { "" }
     if !error.is_empty() { std.sys.Stdio.eprintln(error); return 1 }
     let index = completion_index()
-    if (try std.sys.Stdio.write_out(answer(args.slice(5, 4+i), at(args, 4+i), index))).is_ok() { 0 } else { 1 }
+    let reply = answer(args.slice(5, 4+i), at(args, 4+i), index, installed_commands())
+    if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
 }
 
 priv fn completion_index() -> Index needs { CompletionSymbols, state.StateHost, std.sys.Clock, std.sys.Env, std.sys.Fs } {

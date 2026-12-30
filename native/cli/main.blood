@@ -124,11 +124,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
     if !args.is_empty() && args[0] == "__internal:complete" {
-        let installed = provide { state.StateHost, ProjectReader, InstalledRegistry, PluginStorage } { installed_first_word(args) }
-        if installed is .Some(reply) {
-            return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
+        return provide { CompletionSymbols, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage } {
+            complete_invocation(args)
         }
-        return provide { CompletionSymbols, state.StateHost } { complete_invocation(args) }
     }
     let host = ui.host()
     if host.stderr_tty { host.stderr_columns = terminal_columns(2) }

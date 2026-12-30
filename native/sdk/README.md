@@ -118,6 +118,15 @@ Put this top-level list in the Landofile or a local layer such as
 `.lando.local.yml`. Lando uses the resolved list. Installation doesn't
 activate the package, and a project can't approve it.
 
+Declare input names in `commands[].flags`, for example `["lang"]`. Use
+`--lang=fr`, not `--lang fr` or `--lang`. Each flag takes one string and
+can appear once. `--` starts literal arguments. For example, pass
+`-- -- --lang=fr` to `plugin:test` to give the command the literal argument
+`--lang=fr`. Global controls such as `format`, `help`, `json` and `renderer`
+and the host's `allow-request` are reserved. Read `format` directly from
+the command input instead of declaring a flag. Installed help and completion
+use the same descriptor without running your code.
+
 Check `name`, `scope` and `requested` in `plugin:list`. After reviewing the
 files, run each `read` line separately and paste the indicated digest.
 The first grant records your review. The second activates that digest

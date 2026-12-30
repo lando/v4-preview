@@ -42,7 +42,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progres
                 .Entry => ("entry", "Set entry to index.js and provide that file for commands or workers. Omit both for data-only packages."),
                 .Commands => ("commands", "Give each command a unique ID like herbs:hello and a printable ASCII summary of 1 to 256 bytes."),
                 .Requests => ("requests", "Declare each request once and reference its ID only once per command."),
-                .Flags => ("commands.flags", "Use unique lowercase flag names other than allow-request."),
+                .Flags => ("commands.flags", "Use unique lowercase names. Lando reserves global flags, renderer controls and allow-request."),
                 .Keys => ("keys", "Remove duplicate keys. Limit objects to 32 fields and nesting to 16 levels."),
             }
             extra.push(("field", .Str(path.clone())))

@@ -6,7 +6,34 @@ import sys
 import tarfile
 import tempfile
 
-from .native_plugins import SDK, Shell
+from .native_plugins import COMMAND, EXAMPLE, SDK, Shell
+
+
+def descriptor(cli: Shell) -> None:
+    pkg = cli.cwd / "guest"
+    pkg.mkdir()
+    manifest = pkg / "plugin.json"
+    data = json.loads((EXAMPLE / "plugin.json").read_text())
+    (pkg / "index.js").write_text((EXAMPLE / "index.js").read_text())
+    local = ("plugin:test", pkg, f"--command={COMMAND}", "--")
+    for flag in ("format", "help", "json", "trust-project", "renderer", "no-tail", "allow-request"):
+        data["commands"][0]["flags"] = [flag]
+        manifest.write_text(json.dumps(data))
+        cli.refuse("PluginManifestError", *local, f"--{flag}=fr")
+        cli.refuse("PluginManifestError", "plugin:add", pkg)
+    manifest.write_text((EXAMPLE / "plugin.json").read_text())
+    complete = ("__internal:complete", "1", "bash", "2", "lando", COMMAND, "--la")
+    cli.run("plugin:add", pkg)
+    assert "--lang=" not in cli.run(*complete)
+    cli.approve(data["name"])
+    assert json.loads(cli.run(COMMAND, "--help", "--format=json"))["result"]["flags"] == ["lang"]
+    assert "--lang=" in cli.run(*complete).splitlines()
+    assert "--lang=" not in cli.run("__internal:complete", "1", "bash", "3", "lando", COMMAND, "--lang=fr", "--la")
+    for args in (("--lang",), ("--lang=fr", "--lang=en"), ("--unknown=x",)):
+        cli.refuse("PluginArgumentsError", *local, *args)
+        cli.refuse("PluginArgumentsError", COMMAND, *args)
+    assert json.loads(cli.run(*local, "--lang=fr", "Ada"))["text"] == cli.run(COMMAND, "--lang=fr", "Ada").strip()
+    assert json.loads(cli.run(*local, "--", "--lang=fr"))["result"]["visitor"] == "--lang=fr"
 
 
 def outside_package(cli: Shell) -> None:
@@ -38,6 +65,11 @@ def author(cli: Shell) -> None:
     result = json.loads(cli.run(*local, "--inputs=" + json.dumps(inputs)))
     assert result["result"] == {"name": "fixture", "services": ["web"], "version": "v7"}
     assert not cli.registry.exists()
+    app = cli.cwd / ".lando.yml"
+    app.write_text(app.read_text().replace("@garden/tools", "@garden/automation"))
+    cli.install(SDK / "automation")
+    reply = cli.run("__internal:complete", "1", "bash", "2", "lando", "garden:report", "--allow-request=r")
+    assert reply.splitlines()[1:] == ["--allow-request=release"]
 
 
 def typescript_only(cli: Shell) -> None:
@@ -184,7 +216,7 @@ def release(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (outside_package, author, typescript_only, scaffold, release):
+    for check in (outside_package, descriptor, author, typescript_only, scaffold, release):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Native plugin {check.__name__} passed")
