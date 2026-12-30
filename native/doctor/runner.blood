@@ -30,7 +30,8 @@ fn root_failure_from_error(error: state.RootError, config_file: str) -> ConfigFa
 }
 
 pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
-    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let host = state.current_host()
     let env = state.Env.from_process()
     let (initial_failure, sources) = observe_config(host, env.clone())
@@ -98,14 +99,15 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let checks = accelerated_start_checks(facts)
             for finding in checks { findings.push(at("accelerated-starts", finding.clone())) }
         } else if section == "lando-roots" {
-            let roots = root_ownership_checks(observe_root_ownership(paths_value, options))
+            let roots = root_ownership_checks(repair_ownership(paths_value, options))
             for finding in roots { findings.push(at("lando-roots", finding.clone())) }
             let git_facts = observe_git_ignore(env, paths_value)
             if git_global_ignore_check(git_facts.clone()) is .Some(finding) {
                 findings.push(at("lando-roots", finding))
             }
-            findings.push(at("lando-roots", database_admin_seed_root_check(observe_seed_root(paths_value, options))))
-            findings.push(at("lando-roots", web_report_storage_check(observe_web_report(paths_value, options))))
+            for finding in root_privacy_findings(paths_value, state.platform_defaults(host, env), options) {
+                findings.push(at("lando-roots", finding.clone()))
+            }
         } else if section == "state-compatibility" {
             let facts = observe_state_compatibility(paths_value.clone())
             let checks = state_compatibility_checks(facts, version)

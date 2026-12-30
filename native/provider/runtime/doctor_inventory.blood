@@ -129,3 +129,34 @@ pub fn listed_snapshots(engine: CheckedEngine, cancel: CancelToken) -> Vec<Liste
     if response.status != 200 { fail Failure.Http { operation: "snapshot.list", status: response.status, body: std.Redacted.new(body_text(response)) } }
     std.json.decode<Vec<ListedSnapshot>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
 }
+
+pub fn managed_scheduler(engine: CheckedEngine) -> (Option<str>, bool)
+    needs { std.sys.Fs } fails { Failure } {
+    let .Some(proof) = engine.client.managed else { fail managed_refused() }
+    reverify_managed(proof)?
+    let file = "${proof.paths.runtime_run_dir}/healthcheck-scheduler.pid"
+    let ack: Option<u64> = if (try std.sys.Fs.read_regular_bounded_nofollow(file, 128)) is .Ok(bytes) {
+        let text = std.bytes.to_str(bytes) ?? ""
+        if text.ends_with("\n") && !text.starts_with("0") { (try std.num.parse_u64(text[..text.len() - 1])).ok() } else { .None }
+    } else { .None }
+    (proof.record.bundle_version.clone(), ack == .Some(proof.launch.pid) || ack == .Some(proof.serving.pid))
+}
+
+@derive(std.Json)
+struct ContainerPid {
+    State: Option<str> = .None,
+    Pid: Option<u64> = .None,
+}
+
+pub fn running_container_pids(engine: CheckedEngine, cancel: CancelToken) -> Vec<u64>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, cancel)?
+    let response = get(client, "/libpod/containers/json", control_of(cancel), "container.pids")?
+    if response.status != 200 { fail Failure.Http { operation: "container.pids", status: response.status, body: std.Redacted.new(body_text(response)) } }
+    let rows = std.json.decode<Vec<ContainerPid>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "container.pids" }
+    let pids = Vec.new<u64>()
+    for row in rows {
+        if row.State == .Some("running") && row.Pid is .Some(pid) && pid > 0 { pids.push(pid) }
+    }
+    pids
+}

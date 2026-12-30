@@ -1,0 +1,54 @@
+namespace ops
+
+fn database_client(record: plan.AppliedAppPlan, service: str, action: sql.Action, command: str) -> provider_runtime.ExecSpec
+    fails { Failure } {
+    let service_plan = record.services.get_cloned(service) ??
+        fail .ServiceNotRunning { service: service.clone(), state: .None, exit_code: .None }
+    let .Ok(connection) = sql.connection(service_plan) else {
+        fail .Provider { operation: command.clone(), message: "The applied service has no database connection facts.",
+            remediation: "Run `lando rebuild` to apply a current database plan, then retry." }
+    }
+    let .Ok(client) = sql.client(connection, sql.ClientRequest { action }) else {
+        fail .NotPorted { command: command.clone(), feature: "Deferred database credentials" }
+    }
+    let env: Vec<(str, str)> = []
+    for (name, entry) in client.environment {
+        let .String { value } = entry else { fail .NotPorted { command: command.clone(), feature: "Deferred database credentials" } }
+        env.push((name.clone(), value.clone()))
+    }
+    provider_runtime.ExecSpec { argv: client.argv, env, attach_stdin: false }
+}
+
+fn database_query(engine: provider_runtime.CheckedEngine, container: provider_runtime.OwnedContainer,
+    token: provider_runtime.CancelToken, spec: provider_runtime.ExecSpec, command: str) -> str
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    let stream = provider_runtime.open_exec(engine, container, spec, token) catch {
+        error => fail provider_failure(error, command),
+    }
+    let output = std.bytes.Bytes.new()
+    let read = try {
+        loop {
+            match stream.read(4096) catch { error => fail provider_failure(error, command) } {
+                .Idle => {},
+                .Eof => break,
+                .Data(chunk) => if chunk.channel == "stdout" {
+                    if output.len() + chunk.bytes.len() > 4096 { fail database_query_failed(command) }
+                    output.push_bytes(chunk.bytes.view_of())
+                },
+            }
+        }
+    }
+    if read is .Err(error) {
+        stream.close()
+        fail error
+    }
+    let exit = stream.finish() catch { error => fail provider_failure(error, command) }
+    if exit.exit_code != 0 { fail database_query_failed(command) }
+    let value = std.bytes.to_str(output.view_of()) ?? fail database_query_failed(command)
+    value.trim().clone()
+}
+
+priv fn database_query_failed(command: str) -> Failure {
+    .Provider { operation: command.clone(), message: "Lando could not verify the database connection.",
+        remediation: "Check that the database is running and that its credentials match the applied plan." }
+}

@@ -17,6 +17,7 @@ if [[ $(uname -s) == Linux ]]; then
     python3 -B provider/runtime/test-gc.py dist/lando
 fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
+python3 -B provider/runtime/test-request-trace.py
 python3 -B provider/runtime/test.py --with-request-selection
 python3 -B provider/runtime/test-selection.py dist/lando
 python3 -B acceptance/oracle/corpus.py check dist/landofile
@@ -35,6 +36,7 @@ python3 test-lint.py "$@"
 python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
     python3 -B acceptance/oracle/doctor.py check dist/lando
+    python3 -B acceptance/oracle/doctor-privacy.py dist/lando
     python3 -B acceptance/oracle/init.py check dist/lando
     python3 -B acceptance/oracle/migrate.py dist/lando
     python3 -B -m acceptance.oracle.translate_detect dist/lando

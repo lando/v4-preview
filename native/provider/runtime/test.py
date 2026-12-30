@@ -480,13 +480,36 @@ def wire_selection(probe, check):
             path = Path(root) / "plan.json"
             path.write_text(json.dumps(plan))
             socket = Path(root) / "e.sock"
-            with Engine(str(socket)) as engine:
+            with Engine(str(socket), docker_api="1.48" if docker else None) as engine:
                 worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
                 worker.start()
                 try:
-                    cmd = [str(probe), str(path), str(socket), "apply", *(["--docker"] if docker else [])]
-                    cold = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-                    warm = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                    flags = ["--docker"] if docker else []
+                    cmd = [str(probe), str(path), str(socket)]
+                    cold = subprocess.run([*cmd, "apply", *flags], capture_output=True, text=True, timeout=30)
+                    warm = subprocess.run([*cmd, "apply", *flags], capture_output=True, text=True, timeout=30)
+                    apply_trace = engine.requests.copy()
+                    if cold.returncode == warm.returncode == 0:
+                        provider = plan["provider"]
+                        receipt = Path(plan["identity"]["dataRoot"]) / "plugin-state" / "@lando" / (
+                            f"provider-{provider}/applied-plans/app.json"
+                        )
+                        applied = Path(root) / "applied.json"
+                        restart = subprocess.run([*cmd, "restart", *flags], capture_output=True, text=True, timeout=30)
+                        applied.write_text(json.dumps(json.loads(receipt.read_text())["data"]))
+                        teardown = [str(probe), str(applied), str(socket)]
+                        first = subprocess.run([*teardown, "destroy", "--no-volumes", *flags],
+                                               capture_output=True, text=True, timeout=30)
+                        kept = "lando-app-data" in engine.volumes and not engine.containers
+                        again = subprocess.run([*cmd, "apply", *flags], capture_output=True, text=True, timeout=30)
+                        applied.write_text(json.dumps(json.loads(receipt.read_text())["data"]))
+                        second = subprocess.run([*teardown, "destroy", *flags],
+                                                capture_output=True, text=True, timeout=30)
+                        check(f"{dialect} restart reuses the container and only destroy deletes data",
+                              restart.returncode == first.returncode == again.returncode == second.returncode == 0 and
+                              json.loads(restart.stdout)["reused"] == ["web"] and kept and
+                              "lando-app-data" not in engine.volumes and not engine.containers,
+                              " ".join(run.stderr.strip() for run in (restart, first, again, second)))
                 finally:
                     engine.shutdown()
                     worker.join()
@@ -495,7 +518,7 @@ def wire_selection(probe, check):
                       f"{cold.stderr.strip()} {warm.stderr.strip()} {engine.unhandled}")
                 continue
             writes = [(row["method"], row["path"].split("/", 2)[2], parse_qs(row["query"]),
-                       b64decode(row["bodyBase64"])) for row in engine.requests if row["method"] != "GET"]
+                       b64decode(row["bodyBase64"])) for row in apply_trace if row["method"] != "GET"]
             pull_path = "images/create" if docker else "libpod/images/pull"
             pull_query = {"fromImage": ["test/image"], "tag": ["1"]} if docker else {
                 "reference": ["test/image:1"], "pullProgress": ["true"],
@@ -533,6 +556,42 @@ def wire_selection(probe, check):
                   sum(row[1] == "volumes/create" for row in writes) == 1 and
                   sum(row[1].endswith("networks/create") for row in writes) == 2,
                   str([(method, path) for method, path, _, _ in writes]))
+            if docker:
+                endpoints = json.loads(creates[0][3]).get("NetworkingConfig", {}).get("EndpointsConfig", {}) if creates else {}
+                check("Docker gateway priority uses the daemon-advertised API",
+                      any(row["path"] == "/v1.48/containers/create" for row in engine.requests) and
+                      endpoints.get("lando-app", {}).get("GwPriority") == 1)
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        parent = plan["services"]["web"]
+        parent["artifact"] = {"kind": "build", "context": plan["root"], "specInline": "FROM scratch\n"}
+        child = copy.deepcopy(parent)
+        child.update(name="worker", provenance={"derivedFrom": "web"}, command=["worker"])
+        plan["services"]["worker"] = child
+        path = Path(root) / "plan.json"
+        path.write_text(json.dumps(plan))
+        socket = Path(root) / "e.sock"
+        with Engine(str(socket)) as engine:
+            worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+            worker.start()
+            try:
+                run = subprocess.run([str(probe), str(path), str(socket), "apply"],
+                                     capture_output=True, text=True, timeout=30)
+            finally:
+                engine.shutdown()
+                worker.join()
+        creates = {
+            parse_qs(row["query"])["name"][0]: json.loads(b64decode(row["bodyBase64"]))
+            for row in engine.requests
+            if row["method"] == "POST" and row["path"].endswith("/containers/create")
+        }
+        check("derived service uses the parent's built image with its own command",
+              run.returncode == 0 and not engine.unhandled and
+              sum(row["path"].endswith("/build") for row in engine.requests) == 1 and
+              creates.keys() == {"lando-app--web", "lando-app--worker"} and
+              creates["lando-app--web"]["Image"] == creates["lando-app--worker"]["Image"] and
+              creates["lando-app--worker"]["Cmd"] == ["worker"], run.stderr.strip())
 
 
 def main():

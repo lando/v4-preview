@@ -14,6 +14,7 @@ pub enum Failure {
     Http { operation: str, status: u64, body: std.Redacted<str> },
     ImagePull { operation: str, image: str, status: u64, cause: str },
     ImageTransfer { operation: str },
+    MongoVersion { app: str, service: str, image: str, version: Option<str> },
     Refused { message: str },
     MissingService { service: str },
     Io { operation: str, path: str },
@@ -50,6 +51,7 @@ pub struct Client {
     priv shared_peer: Option<engineapi.Peer> = .None
     priv purge_scope: Option<Vec<ScopedResource>> = .None
     priv purge_volumes: Option<Map<str, str>> = .None
+    priv docker_gateway_priority: bool = false
 }
 
 // Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
@@ -97,9 +99,12 @@ fn prefix(runtime: Runtime) -> str {
 fn send(client: Client, endpoint: engineapi.Endpoint, method: engineapi.Method, path: str, body: str,
     content_type: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let version = if client.docker_gateway_priority && method is .Post && path.starts_with("/containers/create?") {
+        "/v1.48"
+    } else { prefix(client.runtime) }
     let req = engineapi.Request {
         method,
-        path: "${prefix(client.runtime)}$path",
+        path: "$version$path",
         body: std.bytes.of_str(body),
         content_type: content_type.clone(), control: control,
     }

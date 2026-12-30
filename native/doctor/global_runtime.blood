@@ -30,6 +30,7 @@ fn router_acquisition_context(paths: state.Paths, running: bool) -> Vec<(str, Co
     let mode = json_field_str(root, "mode") ?? return context
     let (http, https, _) = advertised_pair(paths)
     context.push(kv("acquisitionMode", if mode == "socket-helper" { "helper" } else { mode.clone() }))
+    if mode == "direct" { return context }
     context.push(kv("httpPort", "$http"))
     context.push(kv("httpsPort", "$https"))
     let reasons = root.get_view("fallbackReasons") ?? .Null
