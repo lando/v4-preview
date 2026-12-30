@@ -152,11 +152,9 @@ pub fn collect(move version: str, options: DoctorOptions) -> Report needs {
             let result = observe_database_credentials(paths_value, version)
             for skip in result.skipped { skipped.push(skip.clone()) }
         } else if section == "app-version-constraints" {
-            skipped.push(Skip {
-                section: section.clone(),
-                check: .Some("app-version-constraint"),
-                reason: "Not checked: this native doctor does not yet evaluate Landofile version constraints.",
-            })
+            if !has_no_version_constraints(env) {
+                skipped.push(unchecked(section, "app-version-constraint", "Landofile version constraints could not be evaluated."))
+            }
         } else if section == "deprecations" {
             skipped.push(Skip {
                 section: section.clone(),
