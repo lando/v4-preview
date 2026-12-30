@@ -12,7 +12,7 @@ import tempfile
 
 
 def run_case(binary: Path, *, report: bool, terminal: bool, answer: bytes) -> None:
-    # /tmp/opencode can be group-writable; this needs a private ancestry beneath sticky /tmp.
+    # This needs a private ancestry beneath sticky /tmp, whatever TMPDIR names.
     with tempfile.TemporaryDirectory(prefix="doctor-privacy-", dir="/tmp") as directory:
         home = Path(directory)
         data = home / ".local/share/lando"

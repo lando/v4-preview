@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 
 def exercise(reference: Path, native: Path, caller: Path) -> None:
-    with TemporaryDirectory(prefix="trust-shipped-", dir="/tmp/opencode") as directory:
+    with TemporaryDirectory(prefix="trust-shipped-", dir="/tmp") as directory:
         root = Path(directory)
         home = root / "home"
         conf = home / ".config" / "lando"

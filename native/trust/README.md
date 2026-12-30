@@ -200,10 +200,10 @@ outside env files.
 
 ```sh
 cd native
-.local/blood/blood --frozen build trustcaller.main --release -o /tmp/opencode/trustcaller
-python3 -B trust/test-differential.py /path/to/reference-lando /tmp/opencode/trustcaller
-python3 -B trust/test-inventory.py /path/to/docs-corpus /path/to/reference-lando /tmp/opencode/trustcaller
-python3 -B trust/test-shipped.py /path/to/reference-lando dist/lando /tmp/opencode/trustcaller
+.local/blood/blood --frozen build trustcaller.main --release -o dist/trustcaller
+python3 -B trust/test-differential.py /path/to/reference-lando dist/trustcaller
+python3 -B trust/test-inventory.py /path/to/docs-corpus /path/to/reference-lando dist/trustcaller
+python3 -B trust/test-shipped.py /path/to/reference-lando dist/lando dist/trustcaller
 ```
 
 Reference entry points: `engine/src/project-approval/`,

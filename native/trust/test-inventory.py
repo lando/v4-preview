@@ -87,7 +87,7 @@ def compare(reference: Path, native: Path, case: Case) -> Comparison:
 
 def main(corpus: Path, reference: Path, native: Path) -> int:
     counts = Counter[str]()
-    with TemporaryDirectory(prefix="trust-docs-", dir="/tmp/opencode") as temp:
+    with TemporaryDirectory(prefix="trust-docs-", dir="/tmp") as temp:
         cases = [
             Case(file, corpus / "apps" / file.stem, Path(temp) / file.stem)
             for file in sorted((corpus / "o").glob("*.json"))

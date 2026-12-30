@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 [[ $(uname -s) == Linux ]] || exit 0
 
-home=$(mktemp -d /tmp/opencode/bl-setup.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-setup.XXXXXXXX)
 caller=$PWD/dist/setupcaller
 mkdir "$home/no-elevation"
 printf '#!/bin/sh\nexit 1\n' >"$home/no-elevation/sudo"
@@ -27,6 +28,7 @@ cleanup() {
         api -X DELETE 'http://localhost/v1.41/containers/shutdown-blocker?force=true' >/dev/null || :
         run "$caller" shutdown
     fi
+    remove_scratch "$home"
 }
 trap cleanup EXIT
 

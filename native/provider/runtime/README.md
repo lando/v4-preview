@@ -16,12 +16,12 @@ For a larger comparison, build `provider_dev.main`, then run this from `native/`
 on Linux with Bun, Python and Bubblewrap:
 
 ```sh
-.local/blood/blood --frozen build provider_dev.main --release -o /tmp/opencode/provider_dev
+.local/blood/blood --frozen build provider_dev.main --release -o dist/provider_dev
 python3 -B provider/runtime/test-requests.py \
   --oracle /path/to/bootstrapped/typescript-checkout \
-  --probe /tmp/opencode/provider_dev \
+  --probe dist/provider_dev \
   --lifecycle \
-  --output /tmp/opencode/new-wire-run \
+  --output /path/to/new-wire-run \
   /path/to/docs-corpus /path/to/generated-corpus
 ```
 

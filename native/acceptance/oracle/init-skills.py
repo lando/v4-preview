@@ -55,5 +55,5 @@ def verify(binary: Path, scratch: Path) -> None:
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory(dir="/tmp/opencode", prefix="init-skills-") as folder:
+    with TemporaryDirectory(dir="/tmp", prefix="init-skills-") as folder:
         verify(Path(sys.argv[1]).resolve(strict=True), Path(folder))

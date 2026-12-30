@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Live Linux check: two isolated installations, no privileged setup.
 set -euo pipefail
+. "$(dirname -- "$0")/scratch.sh"
 native=$(realpath "${1:-dist/lando}")
 reference=
 if [[ -n ${2:-} ]]; then reference=$(realpath "$2"); fi
 root=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
-echo "$root"
 run() {
     local home=$1
     shift
@@ -35,6 +35,7 @@ cleanup() {
             run "$target" uninstall --purge --yes >"$target/cleanup-purge" || true
         fi
     done
+    remove_scratch "$root"
 }
 trap cleanup EXIT
 for link in runtime runtime/storage; do

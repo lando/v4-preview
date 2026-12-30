@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 reference=$(realpath -- "${1:?pass the reference lando executable}")
 native=$PWD/dist/lando
 caller=$PWD/dist/setupcaller
-home=$(mktemp -d /tmp/opencode/bl-reference-https.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-reference-https.XXXXXXXX)
 mkdir "$home/fakes"
 printf '#!/bin/sh\nexit 1\n' >"$home/fakes/sudo"
 chmod 0700 "$home/fakes/sudo"
@@ -18,6 +19,7 @@ started=false
 cleanup() {
     if $started; then run "$reference" poweroff --keep-scratch; fi
     run "$caller" shutdown
+    remove_scratch "$home"
 }
 trap cleanup EXIT
 

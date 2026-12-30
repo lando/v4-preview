@@ -112,7 +112,7 @@ def cases():
 @contextmanager
 def fixture_root():
     # A random alphabetic suffix can accidentally trigger secret-name checks.
-    root = Path("/tmp/opencode") / f"lando-views-{secrets.randbits(96)}"
+    root = Path("/tmp") / f"lando-views-{secrets.randbits(96)}"
     root.mkdir(mode=0o700)
     try:
         yield root

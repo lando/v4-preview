@@ -4,7 +4,7 @@
   splice.py SEED COUNT OUT [only]   OUT is wiped. `only` keeps apps listed in equal.txt
                                     next to this script, else every accepted docs oracle.
 
-Needs a docs oracle tree at $LANDO_DOCS_CORPUS or /tmp/opencode/docscorpus (apps/ + o/).
+Needs a docs oracle tree at $LANDO_DOCS_CORPUS (apps/ + o/).
 Reference planning is a separate step: splice_oracle.sh OUT
 """
 import json, os, random, shutil, sys
@@ -27,7 +27,7 @@ class Dm(yaml.SafeDumper):
     def ignore_aliases(self, data):
         return True
 
-docs = Path(os.environ.get("LANDO_DOCS_CORPUS", "/tmp/opencode/docscorpus"))
+docs = Path(os.environ["LANDO_DOCS_CORPUS"])
 rng = random.Random(seed)
 pool = []
 for f in sorted((docs / "o").glob("*.json")):

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 caller=$PWD/dist/setupcaller
 native=$PWD/dist/lando
-home=$(mktemp -d /tmp/opencode/bl-router-proof.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-router-proof.XXXXXXXX)
 mkdir "$home/fakes"
 printf '#!/bin/sh\nexit 1\n' >"$home/fakes/sudo"
 chmod 0700 "$home/fakes/sudo"
@@ -11,7 +12,11 @@ run() {
     env -i HOME="$home" USER="$(id -un)" PATH="$home/fakes:/usr/bin:/bin:/usr/sbin:/sbin" \
         XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 TERM=dumb LANG=C.UTF-8 "$@"
 }
-trap 'run "$caller" shutdown' EXIT
+cleanup() {
+    run "$caller" shutdown
+    remove_scratch "$home"
+}
+trap cleanup EXIT
 if [[ $# == 1 ]]; then
     args=(setup --dry-run --skip-install-ca --yes --format=json)
     run "$1" "${args[@]}" >"$home/reference.json"

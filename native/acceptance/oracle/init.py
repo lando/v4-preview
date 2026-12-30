@@ -229,7 +229,7 @@ def invoke(binary: Path, case: Case, scratch: Path) -> Run:
 def collect(binary: Path) -> dict[str, Answer]:
     os.umask(0o022)
     rows = cases()
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="init-oracle-") as directory:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="init-oracle-") as directory:
         scratch = Path(directory)
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             found = list(pool.map(lambda row: invoke(binary, row, scratch), rows))

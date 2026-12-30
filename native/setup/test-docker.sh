@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 native=$PWD/dist/lando
-home=$(mktemp -d /tmp/opencode/bl-setup-docker.XXXXXXXX)
+root=$(mktemp -d /tmp/bl-setup-docker.XXXXXXXX)
+peer=
+cleanup() {
+    if [[ -n $peer ]]; then
+        kill "$peer" 2>/dev/null || :
+        wait "$peer" 2>/dev/null || :
+    fi
+    remove_scratch "$root"
+}
+trap cleanup EXIT
+home=$root/external
+mkdir "$home"
 mkdir "$home/fakes"
 printf '#!/bin/sh\nexit 1\n' >"$home/fakes/sudo"
 chmod 0700 "$home/fakes/sudo"
@@ -50,7 +62,6 @@ with socket.socket(socket.AF_UNIX) as server:
 PY
 }
 peer=$ENGINE_PID
-trap 'kill "$peer" 2>/dev/null || :; wait "$peer" 2>/dev/null || :' EXIT
 read -r -t 5 -u "${ENGINE[0]}" ready
 [[ $ready == ready ]]
 run "${flags[@]}" --dry-run >"$home/preview.json"
@@ -128,7 +139,7 @@ assert any(step["id"] == "provider" and step["status"] == "skipped" for step in 
 PY
 printf 'External Podman setup recorded the verified engine; skip-provider made no engine requests or provider switch.\n'
 
-home=$(mktemp -d /tmp/opencode/bl-setup-docker-global.XXXXXXXX)
+home=$root/global
 mkdir -p "$home/fakes" "$home/.local/share/lando/global"
 printf '#!/bin/sh\nexit 1\n' >"$home/fakes/sudo"
 chmod 0700 "$home/fakes/sudo"
