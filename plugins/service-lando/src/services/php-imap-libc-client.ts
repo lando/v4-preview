@@ -4,6 +4,17 @@ import { buildDownload } from "./_build-download.ts";
  * Debian trixie dropped `libc-client2007e-dev`. The PHP imap extension still
  * links against that library, so trixie builds install the last bookworm
  * uw-imap debs from a pinned snapshot.
+ *
+ * Those three debs are fetched by URL and installed with `dpkg -i`. No
+ * bookworm apt source is added. `apt-get -f` runs only when `dpkg -i` fails
+ * (missing dependencies), and then it uses the image's own (trixie) sources.
+ *
+ * These packages are frozen at `SNAPSHOT` and do not receive security updates
+ * on their own. To bump them, follow the msmtp pin procedure in
+ * `scripts/build-php-msmtp-pins.ts`: pick a snapshot timestamp T from
+ * https://snapshot.debian.org/, download each `PACKAGES` deb for amd64 and
+ * arm64 from `pool/main/u/uw-imap`, record Version and SHA256, update
+ * `SNAPSHOT` / `releases` here, and run the PHP imap tests.
  */
 const SNAPSHOT = "20260101T000000Z";
 const POOL = `https://snapshot.debian.org/archive/debian/${SNAPSHOT}/pool/main/u/uw-imap`;
@@ -49,19 +60,35 @@ export const PHP_IMAP_LIBC_CLIENT_PINS = {
   arm64: { version: releases.arm64.version, artifacts: artifactsFor("arm64") },
 } as const;
 
+/**
+ * Join fetch, checksum, and dpkg so a failed download or bad checksum cannot
+ * fall through to `apt-get -f`. Only `dpkg -i` is allowed to trigger the fix
+ * (`&&` vs `||` share precedence, so the dpkg/apt-get pair is grouped).
+ */
+export const phpImapLibcClientInstallSequence = (
+  downloads: ReadonlyArray<string>,
+  checksum: string,
+  debPaths: ReadonlyArray<string>,
+): string =>
+  [
+    "mkdir -p /tmp/lando-imap",
+    ...downloads,
+    checksum,
+    `( dpkg -i ${debPaths.join(" ")} || apt-get -o Acquire::Retries=3 install -y -f --no-install-recommends )`,
+    "rm -rf /tmp/lando-imap",
+  ].join(" && ");
+
 const installFor = (arch: ImapLibcClientArch): string => {
   const artifacts = PHP_IMAP_LIBC_CLIENT_PINS[arch].artifacts;
   const files = artifacts.map((artifact, index) => ({
     ...artifact,
     path: `/tmp/lando-imap/${String(index)}.deb`,
   }));
-  return [
-    "mkdir -p /tmp/lando-imap",
-    ...files.map((artifact) => buildDownload(`"${artifact.url}"`, artifact.path)),
+  return phpImapLibcClientInstallSequence(
+    files.map((artifact) => buildDownload(`"${artifact.url}"`, artifact.path)),
     `printf '%s\\n' ${files.map((artifact) => `"${artifact.sha256}  ${artifact.path}"`).join(" ")} | sha256sum -c -`,
-    `dpkg -i ${files.map((artifact) => artifact.path).join(" ")} || apt-get -o Acquire::Retries=3 install -y -f --no-install-recommends`,
-    "rm -rf /tmp/lando-imap",
-  ].join(" && ");
+    files.map((artifact) => artifact.path),
+  );
 };
 
 /** Shell that installs pinned bookworm uw-imap debs on a trixie image. */

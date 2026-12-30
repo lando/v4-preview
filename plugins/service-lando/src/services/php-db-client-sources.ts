@@ -30,6 +30,14 @@ type AptInstall = {
   readonly packageSpec?: string;
 };
 
+/**
+ * Adds one vendor apt source for a single `apt-get install`, then deletes that
+ * list, keyring, and the apt lists. Debian bookworm is never added: the suite
+ * in `sourceLine` is the vendor dist (MariaDB.org, MySQL.com, or PGDG). The
+ * image's own sources stay the PHP image suite, so libc and friends cannot
+ * come from Debian bookworm. Only the named client and the dependency
+ * closure of that one install can come from the vendor list.
+ */
 const aptCommand = (install: AptInstall): string =>
   [
     "set -eux",

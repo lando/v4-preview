@@ -194,17 +194,19 @@ export const phpExtensionSource = (
 
 /**
  * Why this catalog extension cannot be built on `suite`, or `undefined` when it can.
- * GCC 14 on trixie turns PHP 8.6's removed internals into hard errors for these PECL pins.
+ * PHP 8.6 removed the APIs these PECL pins still call. GCC 14 on trixie turns
+ * the resulting implicit-declaration warnings into errors. The same pins still
+ * build on bookworm (GCC 12 treats them as warnings).
  */
 const PHP_EXTENSION_UNAVAILABLE_ON_TRIXIE: Partial<
   Record<SupportedPhpVersion, Partial<Record<PhpExtensionName, string>>>
 > = {
   "8.6": {
     igbinary:
-      "PECL igbinary 3.2.17RC1 does not compile on PHP 8.6 (PHP 8.6 removed zval_dtor; no newer PECL release).",
+      "PECL igbinary 3.2.17RC1 calls zval_dtor, which PHP 8.6 removed. GCC 14 on Debian trixie treats the resulting implicit-declaration warning as an error. No newer PECL release.",
     uploadprogress:
-      "PECL uploadprogress 2.0.2 does not compile on PHP 8.6 (PHP 8.6 removed INI_BOOL and INI_STR; no newer PECL release).",
-    yaml: "PECL yaml 2.3.0 does not compile on PHP 8.6 (PHP 8.6 removed zval_dtor; no newer PECL release).",
+      "PECL uploadprogress 2.0.2 calls INI_BOOL and INI_STR, which PHP 8.6 removed. GCC 14 on Debian trixie treats the resulting implicit-declaration warning as an error. No newer PECL release.",
+    yaml: "PECL yaml 2.3.0 calls zval_dtor, which PHP 8.6 removed. GCC 14 on Debian trixie treats the resulting implicit-declaration warning as an error. No newer PECL release.",
   },
 };
 

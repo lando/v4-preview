@@ -1,19 +1,102 @@
 import { describe, expect, test } from "bun:test";
+import { LandofileShape, ServiceName, type ServicePlan } from "@lando/sdk/schema";
+import type { ServiceType } from "@lando/sdk/services";
+import { Schema } from "effect";
 
 import {
   PHP_STOCK_DEBIAN_SUITE,
   PHP_VIA_MODES,
   SUPPORTED_PHP_VERSIONS,
+  type SupportedPhpVersion,
   phpImageFor,
   phpStockDebianSuite,
 } from "../src/services/default-images.ts";
+import {
+  PHP_FEATURE_ID,
+  php81ServiceType,
+  php82ServiceType,
+  php83ServiceType,
+  php84ServiceType,
+  php85ServiceType,
+  php86ServiceType,
+  phpServiceFeature,
+} from "../src/services/php.ts";
 import { phpDbClientBuildStepsForSources } from "../src/services/php-db-client-sources.ts";
 import { installablePhpExtensions, phpExtensionAptPackages } from "../src/services/php-extension-catalog.ts";
 import { phpExtensionsBuildStep, resolvePhpExtensions } from "../src/services/php-extensions.ts";
-import { PHP_IMAP_LIBC_CLIENT_PINS } from "../src/services/php-imap-libc-client.ts";
+import {
+  PHP_IMAP_LIBC_CLIENT_PINS,
+  phpImapLibcClientInstallCommand,
+  phpImapLibcClientInstallSequence,
+} from "../src/services/php-imap-libc-client.ts";
 import { phpMysqlArmSource } from "../src/services/php-mysql-arm.ts";
-import { phpPrerequisitesCommand } from "../src/services/php-prerequisites.ts";
+import {
+  PHP_PREREQUISITES_STEP_ID,
+  phpPrerequisitesBuildKeyInputs,
+  phpPrerequisitesCommand,
+} from "../src/services/php-prerequisites.ts";
 import type { PhpRuntimePolicy } from "../src/services/php-runtime-policy.ts";
+import { composeServicePlan } from "./support/compose-harness.ts";
+
+const PHP_SERVICE_TYPES: Readonly<Record<SupportedPhpVersion, ServiceType>> = {
+  "8.1": php81ServiceType,
+  "8.2": php82ServiceType,
+  "8.3": php83ServiceType,
+  "8.4": php84ServiceType,
+  "8.5": php85ServiceType,
+  "8.6": php86ServiceType,
+};
+
+const BuildSteps = Schema.Struct({
+  buildSteps: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.optionalKey(Schema.String),
+        command: Schema.Unknown,
+        buildKeyInputs: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+      }),
+    ),
+  ),
+});
+
+const composeStockPhpPlan = (
+  version: SupportedPhpVersion,
+  via: (typeof PHP_VIA_MODES)[number],
+): Promise<ServicePlan> => {
+  const serviceType = PHP_SERVICE_TYPES[version];
+  const landofile = Schema.decodeUnknownSync(LandofileShape)({
+    name: "php-stock-trixie-guard",
+    services: { web: { type: serviceType.id, via } },
+  });
+  const service = landofile.services?.[ServiceName.make("web")];
+  if (service === undefined) throw new Error("web service missing");
+  return composeServicePlan({
+    serviceType,
+    service,
+    appRoot: "/srv/apps/php-stock-trixie-guard",
+    appName: "php-stock-trixie-guard",
+    serviceName: "web",
+    metadata: {
+      resolvedAt: "2026-12-30T00:00:00Z",
+      source: "/srv/apps/php-stock-trixie-guard/.lando.yml",
+      runtime: 4,
+    },
+    featureOverrides: new Map([[PHP_FEATURE_ID, phpServiceFeature]]),
+  });
+};
+
+const buildStepsFor = (plan: ServicePlan) =>
+  Schema.decodeUnknownSync(BuildSteps)(plan.extensions["@lando/core/service-features"]).buildSteps ?? [];
+
+const runSh = async (script: string) => {
+  const child = Bun.spawn(["sh", "-c", script], { stdout: "pipe", stderr: "pipe" });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ]);
+  return { exitCode, output: `${stdout}${stderr}` };
+};
 
 describe("stock Debian suite mapping", () => {
   test("keeps every catalog PHP version on bookworm", () => {
@@ -77,9 +160,66 @@ describe("PHP imap on Debian trixie", () => {
     expect(command).toContain(PHP_IMAP_LIBC_CLIENT_PINS.amd64.artifacts[0]?.url ?? "");
     expect(command).toContain(PHP_IMAP_LIBC_CLIENT_PINS.arm64.artifacts[0]?.url ?? "");
     expect(command).toContain("sha256sum -c");
+    expect(command).toContain("dpkg -i");
+    expect(command).toContain("( dpkg -i");
+    expect(command).not.toContain("sources.list.d");
+    expect(command).not.toContain("deb.debian.org");
+    expect(phpImapLibcClientInstallCommand()).toContain("( dpkg -i");
     expect(step?.buildKeyInputs).toMatchObject({
       extensions: { imapLibcClient: PHP_IMAP_LIBC_CLIENT_PINS },
     });
+  });
+
+  test("a failed download fails the step and does not run apt-get -f", async () => {
+    const result = await runSh(
+      phpImapLibcClientInstallSequence(["echo download-ran; false"], "echo checksum-ran", [
+        "/tmp/lando-imap/0.deb",
+      ]),
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(result.output).toContain("download-ran");
+    expect(result.output).not.toContain("checksum-ran");
+  });
+
+  test("a bad checksum fails the step and does not run apt-get -f", async () => {
+    const result = await runSh(
+      phpImapLibcClientInstallSequence(["echo download-ran"], "echo checksum-ran; false", [
+        "/tmp/lando-imap/0.deb",
+      ]),
+    );
+    expect(result.exitCode).not.toBe(0);
+    expect(result.output).toContain("download-ran");
+    expect(result.output).toContain("checksum-ran");
+    expect(result.output).not.toMatch(/dpkg -i|apt-get /u);
+  });
+});
+
+describe("stock PHP plans stay on bookworm", () => {
+  test("stock image, prerequisite command, and build keys match the bookworm mapping", async () => {
+    for (const version of SUPPORTED_PHP_VERSIONS) {
+      expect(phpStockDebianSuite(version)).toBe("bookworm");
+      expect(phpPrerequisitesCommand(version)).toBe(phpPrerequisitesCommand(version, "bookworm"));
+      expect(phpPrerequisitesBuildKeyInputs(version)).toEqual(
+        phpPrerequisitesBuildKeyInputs(version, "bookworm"),
+      );
+      expect(phpPrerequisitesBuildKeyInputs(version).aptPackages).toContain("libfreetype6-dev");
+      expect(phpPrerequisitesBuildKeyInputs(version).aptPackages).not.toContain("libfreetype-dev");
+      if (installablePhpExtensions(version, "bookworm").includes("imap")) {
+        expect(phpExtensionsBuildStep(version, ["imap"])?.command).toBe(
+          phpExtensionsBuildStep(version, ["imap"], "bookworm")?.command,
+        );
+      }
+      for (const via of PHP_VIA_MODES) {
+        const plan = await composeStockPhpPlan(version, via);
+        expect(plan.artifact).toEqual({ kind: "ref", ref: `php:${version}-${via}-bookworm` });
+        const encoded = JSON.stringify(buildStepsFor(plan));
+        expect(encoded).not.toContain("trixie");
+        expect(encoded).not.toContain("imapLibcClient");
+        expect(encoded).not.toContain('"libfreetype-dev"');
+        const prerequisites = buildStepsFor(plan).find((step) => step.id === PHP_PREREQUISITES_STEP_ID);
+        expect(prerequisites?.buildKeyInputs).toEqual(phpPrerequisitesBuildKeyInputs(version, "bookworm"));
+      }
+    }
   });
 });
 
@@ -95,6 +235,26 @@ describe("PHP database clients on Debian trixie", () => {
     );
     expect(phpMysqlArmSource("8.4").command).toContain("libaio1 ");
     expect(phpMysqlArmSource("8.4").command).not.toContain("libaio1t64");
+  });
+
+  test("limits a vendor bookworm source to one named install and then deletes it", () => {
+    const [mysql80] = phpDbClientBuildStepsForSources([{ family: "mysql", version: "8.0" }], "debian-trixie");
+    const [mariadb1011] = phpDbClientBuildStepsForSources(
+      [{ family: "mariadb", version: "10.11" }],
+      "debian-trixie",
+    );
+    const mysql = String(mysql80?.command).split(";; arm64)")[0] ?? "";
+    const mariadb = String(mariadb1011?.command);
+    for (const command of [mysql, mariadb]) {
+      expect(command).toContain("/etc/apt/sources.list.d/");
+      expect(command).toContain("rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/");
+      expect(command).not.toContain("deb.debian.org");
+      expect(command).not.toContain("snapshot.debian.org");
+    }
+    expect(mysql).toContain("https://repo.mysql.com/apt/debian bookworm mysql-8.0");
+    expect(mysql).toContain("install -y --no-install-recommends mysql-community-client");
+    expect(mariadb).toContain("https://deb.mariadb.org/10.11/debian bookworm main");
+    expect(mariadb).toContain("install -y --no-install-recommends 'mariadb-client=1:10.11.*'");
   });
 
   test("uses trixie vendor dists when they exist and bookworm fallbacks when they do not", () => {
@@ -163,6 +323,7 @@ describe("PHP PECL pins that GCC 14 rejects on PHP 8.6", () => {
               path: ["extensions", 0],
               reason: "extensions.unsupported-version",
               message: `The PHP extension "${name}" is not available on PHP 8.6 with Debian trixie.`,
+              suggestion: expect.stringContaining("GCC 14"),
             }),
           ],
         }),

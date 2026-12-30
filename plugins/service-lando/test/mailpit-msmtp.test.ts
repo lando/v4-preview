@@ -104,6 +104,19 @@ describe("Mailpit msmtp base family", () => {
     expect(error.remediation).toContain("mailFrom");
   });
 
+  test("wires an explicit official trixie PHP image with the trixie pin", async () => {
+    const views = [
+      view("mail", "mailpit", { type: "mailpit" }),
+      view("web", "php:8.3", { type: "php:8.3", image: "php:8.3-apache-trixie" }, [PHP_FEATURE_ID]),
+    ];
+    const { result, steps } = await applyWire(views);
+    expect(result._tag).toBe("Success");
+    expect(steps).toHaveLength(1);
+    expect(steps[0]?.buildKeyInputs).toMatchObject({
+      msmtp: { family: "debian-trixie", version: "1.8.28-3" },
+    });
+  });
+
   test("wires a stock PHP service with the bookworm pin", async () => {
     // Given
     const views = [
