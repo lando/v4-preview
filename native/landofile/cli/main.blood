@@ -1,8 +1,4 @@
-<<<<<<<< HEAD:native/landofile/probe/main.blood
-namespace landofile_probe
-========
 namespace landofile_cli
->>>>>>>> origin/blood:native/landofile/cli/main.blood
 
 priv fn layer_name(layer: landofile.Layer) -> str {
     match layer {
