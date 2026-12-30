@@ -92,12 +92,10 @@ def capture_with_tap(binary, plan_path, target_socket, work):
             raise RuntimeError(f"tap did not start: {err[:300]}")
         cache_root = Path(work) / "cache"
         cache_root.mkdir()
-        acquisition_root = Path(work) / "acquisitions"
-        acquisition_root.mkdir()
         proc = subprocess.run(
             [
                 str(binary), str(plan_path), str(listen), "apply",
-                f"--cache-root={cache_root}", f"--acquisition-root={acquisition_root}",
+                f"--cache-root={cache_root}",
             ],
             stdin=subprocess.DEVNULL,
             capture_output=True,

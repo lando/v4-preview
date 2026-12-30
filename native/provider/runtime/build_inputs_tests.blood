@@ -1,0 +1,36 @@
+namespace provider_runtime
+
+priv fn build_service(source: str) -> plan.ServicePlan fails { std.json.Bad } {
+    let extensions = Map.new<str, std.json.Value>()
+    extensions.insert("@lando/core/service-features", std.json.Value.parse(
+        "{\"buildSteps\":[{\"id\":\"tool\",\"phase\":\"build\",\"command\":\"true\",\"acquisitions\":[$source]}]}")?)
+    plan.ServicePlan {
+        name: "web", r#type: "php:8.3", provider: "lando",
+        artifact: .Some(.Ref(plan.ArtifactRef { r#ref: "debian:12" })),
+        environment: Map.new(), process_user: .Image(plan.ServiceProcessUserImage {}),
+        mounts: [], endpoints: [], routes: [], depends_on: [], host_aliases: [], metadata: sample().metadata,
+        extensions,
+    }
+}
+
+// buildKeyForService with provider lando 4.0.0-dev on Linux, before any source is fetched.
+@target(os: "linux")
+test "artifact keys match the reference for a file, pinned npm, and pinned or floating Git" {
+    let cases: Vec<(str, str)> = [
+        (r#"{"kind":"file","url":"https://downloads.test/tool","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","contextName":"tool","path":"/bin/tool","executable":true}"#,
+            "ce353c152276742e8378f001455a31854939d3ac945fd4b15f3aec18560acf80"),
+        (r#"{"kind":"npm","name":"@scope/tool","version":"1.2.3","contextName":"tool","destination":"/opt/tool","integrity":{"algorithm":"sha256","hex":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","file":"bin/tool"}}"#,
+            "95d4518354c7f809e18de29660c2172987816d17e858591daf2695eb82fd1db6"),
+        (r#"{"kind":"git","url":"https://example.com/tool.git","ref":"ABCDEF0123456789ABCDEF0123456789ABCDEF01","contextName":"tool","destination":"/opt/tool"}"#,
+            "d78a26c0b6d7c95a1a2dce8b4d2eeb4cc45cbc5acecf260f4ce1265e790e8411"),
+        (r#"{"kind":"git","url":"https://example.com/tool.git","ref":"v2","contextName":"tool","destination":"/opt/tool"}"#,
+            "64aa8871ec6b899a0f6388cd4a9aab22a5f36846fb84de851605d58b0664384e"),
+        (r#"{"kind":"git","url":"https://example.com/tool.git","contextName":"tool","destination":"/opt/tool"}"#,
+            "fa14206b2e456f52741010c92399069a47edc1d0fbd1f42f7d7714cda9bd0f48"),
+    ]
+    for item in cases {
+        let service = build_service(item.0)?
+        let key = artifact_build_key("4.0.0-dev+3d5eeee8d", sample(), service, artifact_json(service.artifact), artifact_steps(service)?)?
+        assert key == item.1
+    }
+}

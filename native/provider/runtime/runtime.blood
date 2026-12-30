@@ -1,24 +1,12 @@
 namespace provider_runtime
 
 @derive(std.Json)
-struct Acquisition {
-    kind: str = "file"
-    url: str = ""
-    sha256: str = ""
-    contextName: str = ""
-    path: str = ""
-    executable: bool = false
-    destination: str = ""
-}
-
-@derive(std.Json)
 struct BuildStep {
     id: str = ""
     phase: str = ""
     command: Option<std.json.Value> = .None
     user: Option<str> = .None
     advisory: Option<std.json.Value> = .None
-    acquisitions: Vec<Acquisition> = []
 }
 
 @derive(std.Json)
@@ -611,13 +599,6 @@ fn validate_build_step(service_name: str, step: BuildStep, index: u64) fails { F
                 feature: "Build step ${label} uses a provider command object in the artifact build phase.",
             },
         }
-        for acquisition in step.acquisitions {
-            if acquisition.kind != "file" {
-                fail Failure.Unsupported {
-                    feature: "Build step ${label} uses acquisition kind ${acquisition.kind}, which this provider does not support.",
-                }
-            }
-        }
         return
     }
     fail Failure.Unsupported {
@@ -946,7 +927,7 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
             .Some(value) => value,
             .None => fail Failure.MissingService { service: keys[i].clone() },
         }
-        let _features = features_of(service)?
+        let _steps = artifact_steps(service)?
         if client.runtime.helper_root is .Some(root) && helper_source(service).is_none() {
             append_helper_mounts(mut service, root)?
         }
@@ -962,11 +943,6 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
         for step in build_features.buildSteps {
             validate_build_step(service.name, step.clone(), step_index)?
             step_index += 1
-            if step.phase != "app" {
-                for acquisition in step.acquisitions {
-                    let _bytes = load_acquisition(client, acquisition)?
-                }
-            }
         }
         for mount in service.mounts {
             match mount {
@@ -1147,7 +1123,7 @@ fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
     move secrets: Option<trust.BuildSecretAccess>)
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress, acquire.Sources } fails { Failure } {
     let client = engine_client(engine, token)?
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()

@@ -91,7 +91,7 @@ pub fn start_text(data: LifecycleStartData, services: Vec<str>) -> str {
 fn apply_selected_groups(loaded: LoadedGlobal, selected: Vec<str>, ctx: EnsureRuntimeContext)
     -> std.Result<(ApplyAggregate, plan.AppliedAppPlan), GlobalError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+        engineapi.UnixConnector, acquire.Sources, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let aggregate = ApplyAggregate {}
     let applied: Result<(), GlobalError> = .Ok(())
     let locked = try with_global_mutation(ctx.paths, { lock => applied = try {
@@ -144,7 +144,7 @@ fn adopt_prior_artifacts(plan_value: plan.AppPlan, record: plan.AppliedAppPlan) 
 
 pub fn start_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, preloaded: Option<LoadedGlobal>) -> std.Result<LifecycleStartData, GlobalError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+        engineapi.UnixConnector, acquire.Sources, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let prior_record: Option<plan.AppliedAppPlan> = match try provider_runtime.read_applied_plan(ctx.paths.clone(), "lando", "global") {
         .Ok(value) => value,
         .Err(_) => Option.None,
@@ -419,7 +419,7 @@ pub fn stop_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>, supplied_
 
 fn restart_or_fail(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result<LifecycleStartData, GlobalError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+        engineapi.UnixConnector, acquire.Sources, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let loaded = match try load_global(ctx) {
         .Ok(value) => value,
         .Err(error) => return .Err(error),
@@ -433,7 +433,7 @@ fn restart_or_fail(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result
 
 pub fn restart_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std.Result<LifecycleStartData, GlobalError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+        engineapi.UnixConnector, acquire.Sources, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     match try require_global_provider(ctx) {
         .Ok(_) => {},
         .Err(error) => return .Err(error),
@@ -443,7 +443,7 @@ pub fn restart_global_app(ctx: EnsureRuntimeContext, requested: Vec<str>) -> std
 
 pub fn rebuild_global_app(ctx: EnsureRuntimeContext) -> std.Result<LifecycleStartData, GlobalError>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+        engineapi.UnixConnector, acquire.Sources, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let loaded = match try load_global(ctx) {
         .Ok(value) => value,
         .Err(error) => return .Err(error),

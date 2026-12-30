@@ -4,6 +4,7 @@ Package {
     caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random, .Tty]
     ffi: Ffi {}
     deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true },
         Dep { name: "globalapp", caps: [.Fs, .Env, .Stdio, .Clock, .Process, .Net, .Random], allow_ffi: true },
         Dep { name: "plan", caps: [] },
         Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },

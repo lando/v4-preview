@@ -1,0 +1,164 @@
+namespace provider_runtime
+
+priv fn build_failure(service: plan.ServicePlan, message: str, remediation: str) -> Failure {
+    .ArtifactBuild {
+        provider: service.provider.clone(), service: service.name.clone(),
+        message: message.clone(), remediation: remediation.clone(),
+    }
+}
+
+priv fn invalid_inputs(service: plan.ServicePlan) -> Failure {
+    build_failure(service, "Invalid artifact source acquisition plan.", "Check the service plugin's build inputs.")
+}
+
+priv fn input_target(input: plan.ServiceBuildAcquisition) -> (str, str) {
+    match input {
+        .File(file) => (file.context_name.clone(), file.path.clone()),
+        .Npm(npm) => (npm.context_name.clone(), npm.destination.clone()),
+        .Git(git) => (git.context_name.clone(), git.destination.clone()),
+    }
+}
+
+fn artifact_steps(service: plan.ServicePlan) -> Vec<plan.ServiceBuildStep> fails { Failure } {
+    let out = Vec.new<plan.ServiceBuildStep>()
+    let targets = Vec.new<(str, str)>()
+    for row in artifact_source_rows(service) {
+        let step = plan.decode_build_step(row.encode()) ?? fail invalid_inputs(service)
+        if step.phase != "build" { fail invalid_inputs(service) }
+        if step.user is .Some(user) && !plan.container_user(user) { fail invalid_inputs(service) }
+        match step.command {
+            .Shell(text) => if !dockerfile_token(text) { fail invalid_inputs(service) },
+            .Argv(parts) => if parts.any({ part => part.contains("\0") }) { fail invalid_inputs(service) },
+        }
+        for input in step.acquisitions ?? [] {
+            if input is .Git(git) && !config.valid_git_locator(git.url) { fail invalid_inputs(service) }
+            let (name, path) = input_target(input)
+            for (other, dest) in targets {
+                if name == other || path == dest || path.starts_with("$dest/") || dest.starts_with("$path/") {
+                    fail Failure.InvalidPlan { message: "Conflicting derived build context name or destination." }
+                }
+            }
+            targets.push((name, path))
+        }
+        out.push(step)
+    }
+    out
+}
+
+priv fn dockerfile_token(value: str) -> bool {
+    let bytes: [u8] = value
+    for b in bytes { if b < 32 || b == 127 { return false } }
+    true
+}
+
+priv fn npm_integrity(pin: plan.ServiceBuildAcquisitionNpmIntegrity) -> acquire.Integrity {
+    match pin {
+        .Sha224(v) => acquire.Integrity { algorithm: .Sha224, hex: v.hex.clone(), file: v.file.clone() },
+        .Sha256(v) => acquire.Integrity { algorithm: .Sha256, hex: v.hex.clone(), file: v.file.clone() },
+        .Sha384(v) => acquire.Integrity { algorithm: .Sha384, hex: v.hex.clone(), file: v.file.clone() },
+        .Sha512(v) => acquire.Integrity { algorithm: .Sha512, hex: v.hex.clone(), file: v.file.clone() },
+    }
+}
+
+priv fn acquisition_failure(service: plan.ServicePlan, input: plan.ServiceBuildAcquisition, reason: acquire.Failure) -> Failure {
+    if reason is .FetchFailed(.Cancelled) { return transport("image.build", .Cancelled) }
+    let label = match input {
+        .Npm(npm) => if reason is .InvalidLocator { "Unable to acquire ${npm.name} for the build" }
+            else { "Unable to acquire ${npm.name}@${npm.version} for the build" },
+        .File(file) => "Unable to acquire ${file.context_name} for the build",
+        .Git(git) => "Unable to fetch the git source for ${git.destination}",
+    }
+    let remedy = match reason {
+        .ChecksumMismatch => "The download did not match Lando's pinned SHA-256 and was discarded. Retry to refetch it; if it keeps failing, the upstream file changed or a proxy altered it.",
+        .FetchFailed(_) | .OfflineMiss => match input {
+            .File(_) => "Check network, proxy, and CA settings; this pinned file needs host network access once if it is not cached.",
+            .Npm(_) => "Check registry access, proxy, and CA settings. This exact package needs host network access once if it is not cached.",
+            .Git(_) => "Check repository access, the requested ref and HTTPS connectivity.",
+        },
+        .GitHostAccessRequired => "Use an HTTPS repository accessible without SSH or host credentials.",
+        .GitProtocol => "Check the Git repository and requested ref.",
+        .InvalidLocator => "Check the source locator and version in the build inputs.",
+        .Cache => "Check the source cache permissions and free disk space.",
+        .ExtractFailed => "Check that the archive contains a safe package tree.",
+        .VersionNotFound => "Check the npm package name, version and registry.",
+        .IntegrityMissing | .IntegrityMismatch => "Verify the exact package version and its published integrity.",
+    }
+    build_failure(service, "$label: ${std.text.show(reason).replace("Failure.", "")}", remedy)
+}
+
+priv fn acquire_input(store: acquire.Store, input: plan.ServiceBuildAcquisition, control: fetch.Control)
+    -> acquire.Snapshot needs { acquire.Sources } fails { acquire.Failure } {
+    match input {
+        .File(file) => acquire.Sources.file(acquire.Input {
+            store: store.clone(), url: file.url.clone(), sha256: file.sha256.clone(), control,
+        })?,
+        .Npm(npm) => acquire.Sources.exact_npm(acquire.ExactNpm {
+            store: store.clone(), name: npm.name.clone(), version: npm.version.clone(), control,
+            integrity: if npm.integrity is .Some(pin) { .Some(npm_integrity(pin)) } else { .None },
+        })?,
+        .Git(git) => {
+            if !git.url.starts_with("https://") { fail .GitHostAccessRequired }
+            acquire.Sources.git(acquire.Git {
+                store: store.clone(), url: git.url.clone(), reference: git.r#ref.clone() ?? "HEAD", control,
+            })?
+        },
+    }
+}
+
+fn derived_build(runtime: Runtime, service: plan.ServicePlan, base: RealizedImage, steps: Vec<plan.ServiceBuildStep>,
+    control: engineapi.Control, mut leases: Vec<acquire.Snapshot>) -> Vec<u8>
+    needs { std.sys.Fs, acquire.Sources } fails { Failure } {
+    let store = acquire.Store { user_cache_root: runtime.cache_root.clone(), user_data_root: runtime.data_root.clone() }
+    let request = fetch.Control { headers_ms: 120_000, cancel_fd: control.cancel_fd, deadline_ms: control.deadline_ms }
+    let tar = Tar.new()
+    let budget = InputBudget {}
+    let files = Vec.new<(str, plan.ServiceBuildAcquisitionFile)>()
+    if !dockerfile_token(base.reference) { fail invalid_inputs(service) }
+    let text = "FROM ${base.reference}\n"
+    let active = "root"
+    if service.user.is_some() || steps.any({ step => step.user.is_some() }) {
+        if base.config is .Some(cfg) && cfg.User is .Some(user) && !user.is_empty() { active = user.clone() }
+        if !plan.container_user(active) { fail invalid_inputs(service) }
+    }
+    let final_user = service.user ?? active.clone()
+    if !plan.container_user(final_user) { fail invalid_inputs(service) }
+    for step in steps {
+        let user = step.user ?? final_user.clone()
+        if user != active {
+            text.push("USER $user\n")
+            active = user.clone()
+        }
+        for input in step.acquisitions ?? [] {
+            let snapshot = acquire_input(store, input, request) catch {
+                reason => fail acquisition_failure(service, input, reason)
+            }
+            let path = snapshot.path.clone()
+            let digest = snapshot.tree_digest.clone()
+            leases.push_linear(move snapshot)
+            let (name, target) = input_target(input)
+            let copy: Vec<str> = match input {
+                .File(file) => {
+                    files.push((path, file.clone()))
+                    [".lando-files/$name", target.clone()]
+                },
+                .Git(_) | .Npm(_) => {
+                    let archive = ".lando-trees/$name/"
+                    pack_input_tree(mut tar, mut budget, archive, path, digest)?
+                    [archive, "$target/"]
+                },
+            }
+            text.push("COPY ${std.json.encode(copy)}\n")
+        }
+        match step.command {
+            .Shell(command) => text.push("RUN $command\n"),
+            .Argv(argv) => text.push("RUN ${std.json.encode(argv)}\n"),
+        }
+    }
+    if active != final_user { text.push("USER $final_user\n") }
+    // The provider archives trees first, independently of COPY order.
+    for (path, file) in files {
+        pack_input_file(mut tar, mut budget, ".lando-files/${file.context_name}", path, file)?
+    }
+    tar.add("Dockerfile", text, 0o644)
+    tar.finish()
+}

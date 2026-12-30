@@ -140,7 +140,7 @@ fn coordination_error(error: state.LockError) -> GlobalError {
 pub fn open_global_engine(ctx: EnsureRuntimeContext, helper: Option<str>, applied: Option<plan.AppliedAppPlan>, operation: str)
     -> provider_runtime.CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { GlobalError } {
     let runtime = provider_runtime.Runtime.new(.Podman, ctx.paths.provider_socket_path,
-        ctx.paths.roots.user_data_root, ctx.paths.roots.user_cache_root, helper, .None)
+        ctx.paths.roots.user_data_root, ctx.paths.roots.user_cache_root, helper)
     runtime.core_version = ctx.version.clone()
     let expected: Option<provider_runtime.EngineIdentity> = match applied {
         .Some(record) => match record.engine_identity {
@@ -157,6 +157,10 @@ pub fn open_global_engine(ctx: EnsureRuntimeContext, helper: Option<str>, applie
 
 pub fn provider_error(error: provider_runtime.Failure, operation: str) -> GlobalError {
     let (tag, message) = match error {
+        .ArtifactBuild { provider, service, message, remediation } => return GlobalError {
+            tag: "ArtifactBuildError", operation: "buildArtifact", message: message.clone(), remediation: remediation.clone(),
+            provider_id: provider.clone(), service: service.clone(),
+        },
         .Refused { message } | .InvalidPlan { message } => ("GlobalAppError", message.clone()),
         .MissingService { service } => ("GlobalAppError", "Service $service is not in the global plan."),
         .Http { operation: call, status, body } => ("ProviderUnavailableError", "The engine refused $call with HTTP $status.${engine_reason(body.expose())}"),

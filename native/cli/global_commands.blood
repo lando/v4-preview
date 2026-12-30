@@ -130,7 +130,7 @@ fn start_payload(data: globalapp.LifecycleStartData) -> (str, str, Vec<str>) {
     (payload, text, ordered)
 }
 
-fn global_start(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+fn global_start(inv: Invocation) -> support.Response needs { acquire.Sources, std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:start"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -167,7 +167,7 @@ fn global_stop(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys
     global_result(id, inv, payload, text, ["app", "outcome", "materialized", "servicesStopped", "containers", "shutdownObservations"])
 }
 
-fn global_restart(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+fn global_restart(inv: Invocation) -> support.Response needs { acquire.Sources, std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:restart"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
@@ -213,7 +213,7 @@ fn rebuild_steps(ctx: globalapp.EnsureRuntimeContext) -> Vec<str> needs { std.sy
     steps
 }
 
-fn global_rebuild(inv: Invocation) -> support.Response needs { std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
+fn global_rebuild(inv: Invocation) -> support.Response needs { acquire.Sources, std.sys.Stdio, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
     let id = "meta:global:rebuild"
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
