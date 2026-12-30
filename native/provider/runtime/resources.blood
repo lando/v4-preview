@@ -260,8 +260,13 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     }
 }
 
+struct RealizedImage {
+    reference: str,
+    artifact: plan.ArtifactRef,
+}
+
 fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, control: engineapi.Control)
-    -> str needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> RealizedImage needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let artifact = match service.artifact {
         .Some(.Ref { value }) => value,
         .Some(.Build { .. }) => fail Failure.InvalidPlan { message: "Service ${service.name} uses an authored image build, which this provider does not implement yet.".clone() },
@@ -279,19 +284,27 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         let step = features.buildSteps[i].clone()
         if step.phase != "app" { build_steps.push(step) }
     }
-    if build_steps.is_empty() {
-        if inspect_image(client, base, control)? is .None {
+    if build_steps.is_empty() || artifact.origin is .Some(.Build) {
+        let image = inspect_image(client, base, control)?
+        if image.is_none() && !(artifact.origin is .Some(.Build)) {
             pull_image(client, base, control)?
-            if inspect_image(client, base, control)? is .None {
-                fail Failure.Refused { message: "Image ${base} is still missing after pull.".clone() }
-            }
+            image = inspect_image(client, base, control)?
         }
-        return base
+        let observed = image ?? fail Failure.Refused { message: "Image ${base} is not present locally.".clone() }
+        let realized = artifact.clone()
+        if realized.origin.is_none() && realized.digest.is_none() {
+            realized.digest = repo_digest(observed, artifact.r#ref)
+        }
+        return RealizedImage { reference: base, artifact: realized }
     }
     let store = sha256_hex(client.runtime.cache_root)[0..8]
     let key_text = build_key(service, base, build_steps)
     let tag = "lando-build-${store}-${component(plan.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
-    if inspect_image(client, tag, control)? is .Some(_) { return tag }
+    let built = RealizedImage {
+        reference: tag.clone(),
+        artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
+    }
+    if inspect_image(client, tag, control)? is .Some(_) { return built }
     if inspect_image(client, base, control)? is .None {
         pull_image(client, base, control)?
     }
@@ -339,7 +352,40 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
     if inspect_image(client, tag, control)? is .None {
         fail Failure.Refused { message: "Image build for ${service.name} produced no ${tag}.".clone() }
     }
-    tag
+    built
+}
+
+fn image_repo(reference: str) -> str {
+    let at = reference.find("@") ?? reference.len()
+    let unpinned = reference[0..at]
+    let colon = last_index(unpinned, ":")
+    let slash = last_index(unpinned, "/")
+    let repo = if colon > slash { unpinned[0..colon.to_u64()] } else { unpinned }
+    let first_slash = repo.find("/") ?? repo.len()
+    if first_slash == repo.len() { return "docker.io/library/${repo}" }
+    let first = repo[0..first_slash]
+    if first == "docker.io" || first == "index.docker.io" {
+        let name = repo[first_slash + 1..]
+        if name.contains("/") { return "docker.io/${name}" }
+        return "docker.io/library/${name}"
+    }
+    if first.contains(".") || first.contains(":") || first == "localhost" { return repo.clone() }
+    "docker.io/${repo}"
+}
+
+fn repo_digest(image: ImageInspect, reference: str) -> Option<str> {
+    let repo = image_repo(reference)
+    let entries = image.RepoDigests ?? return .None
+    let first: Option<str> = .None
+    for entry in entries {
+        let at = entry.find("@") ?? continue
+        if image_repo(entry[0..at].clone()) != repo { continue }
+        let digest = entry[at + 1..]
+        if !digest.contains(":") { continue }
+        if reference.ends_with("@${digest}") { return .Some(digest.clone()) }
+        if first.is_none() { first = .Some(digest.clone()) }
+    }
+    first
 }
 
 fn build_key(service: plan.ServicePlan, base: str, steps: Vec<BuildStep>) -> str {

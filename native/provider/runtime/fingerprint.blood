@@ -1,0 +1,441 @@
+namespace provider_runtime
+
+fn cj_null() -> str { "null" }
+fn cj_bool(value: bool) -> str { if value { "true" } else { "false" } }
+fn cj_i64(value: i64) -> str { "${value}" }
+fn cj_str(value: str) -> str { std.json.encode(value) }
+
+fn cj_arr(items: Vec<str>) -> str {
+    let out = "["
+    let first = true
+    for item in items {
+        if !first { out.push(",") }
+        first = false
+        out.push(item)
+    }
+    out.push("]")
+    out
+}
+
+fn cj_obj(mut pairs: Vec<(str, str)>) -> str {
+    pairs.sort_by { a, b =>
+        utf16_order(a.0, b.0)
+    }
+    let out = "{"
+    let first = true
+    for pair in pairs {
+        if !first { out.push(",") }
+        first = false
+        out.push(std.json.encode(pair.0))
+        out.push(":")
+        out.push(pair.1)
+    }
+    out.push("}")
+    out
+}
+
+fn utf16_order(a: str, b: str) -> Ordering {
+    let left = std.utf16.utf8_to_utf16(a)
+    let right = std.utf16.utf8_to_utf16(b)
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] < right[i] { return .Less }
+        if left[i] > right[i] { return .Greater }
+    }
+    if left.len() < right.len() { .Less } else if left.len() > right.len() { .Greater } else { .Equal }
+}
+
+fn canonical_json_value(value: std.json.Value) -> str {
+    if value.is_array() {
+        let items = Vec.new<str>()
+        for i in 0..value.len() {
+            match value.at_view(i) {
+                .Some(item) => items.push(canonical_json_value(item)),
+                .None => items.push(cj_null()),
+            }
+        }
+        return cj_arr(items)
+    }
+    if value.is_object() {
+        match try std.json.decode<Map<str, std.json.Value>>(value.encode()) {
+            .Ok(map) => {
+                let pairs = Vec.new<(str, str)>()
+                let keys = map.keys_view()
+                for i in 0..keys.len() {
+                    match map.lookup(keys[i].clone()) {
+                        .Some(child) => pairs.push((keys[i].clone(), canonical_json_value(child))),
+                        .None => {},
+                    }
+                }
+                return cj_obj(mut pairs)
+            },
+            .Err(_) => {},
+        }
+    }
+    value.encode()
+}
+
+fn artifact_json(artifact: Option<plan.Artifact>) -> str {
+    match artifact {
+        .None => cj_null(),
+        .Some(.Ref { value }) => {
+            let pairs = Vec.new<(str, str)>()
+            pairs.push(("kind", cj_str("ref")))
+            pairs.push(("ref", cj_str(value.r#ref)))
+            match value.digest {
+                .Some(digest) => pairs.push(("digest", cj_str(digest))),
+                .None => {},
+            }
+            cj_obj(mut pairs)
+        },
+        .Some(.Build { value }) => {
+            let pairs = Vec.new<(str, str)>()
+            pairs.push(("kind", cj_str("build")))
+            pairs.push(("context", cj_str(value.context)))
+            match value.content_hash {
+                .Some(hash) => pairs.push(("contentHash", cj_str(hash))),
+                .None => {},
+            }
+            match value.target {
+                .Some(target) => pairs.push(("target", cj_str(target))),
+                .None => {},
+            }
+            cj_obj(mut pairs)
+        },
+        .Some(.InlineBuild { value }) => {
+            let pairs = Vec.new<(str, str)>()
+            pairs.push(("kind", cj_str("inlineBuild")))
+            pairs.push(("context", cj_str(value.context)))
+            cj_obj(mut pairs)
+        },
+    }
+}
+
+fn artifact_steps_json(service: plan.ServicePlan) -> str {
+    let items = Vec.new<str>()
+    match service.extensions.lookup("@lando/core/service-features") {
+        .Some(features) => match features.get_view("buildSteps") {
+            .Some(steps) => if steps.is_array() {
+                for i in 0..steps.len() {
+                    match steps.at_view(i) {
+                        .Some(step) => {
+                            let phase = jstr(step, "phase") ?? ""
+                            if phase == "app" { continue }
+                            items.push(canonical_json_value(step))
+                        },
+                        .None => {},
+                    }
+                }
+            },
+            .None => {},
+        },
+        .None => {},
+    }
+    cj_arr(items)
+}
+
+fn artifact_input_identity(service: plan.ServicePlan) -> str {
+    let pairs = Vec.new<(str, str)>()
+    pairs.push(("artifact", artifact_json(service.artifact)))
+    pairs.push(("buildSteps", artifact_steps_json(service)))
+    sha256_hex(cj_obj(mut pairs))
+}
+
+fn artifact_provenance(service: plan.ServicePlan) -> str {
+    let identity = artifact_input_identity(service)
+    if service.extensions.lookup("@lando/container-runtime/create-artifact") is .Some(retained) {
+        if jstr(retained, "realized") == .Some(identity.clone()) {
+            return jstr(retained, "source") ?? identity
+        }
+    }
+    identity
+}
+
+fn with_realized_artifact(service: plan.ServicePlan, artifact: plan.ArtifactRef) -> plan.ServicePlan fails { Failure } {
+    let realized = service.clone()
+    realized.artifact = .Some(.Ref { value: artifact.clone() })
+    let retained = json_object([
+        ("source", q(artifact_provenance(service))),
+        ("realized", q(artifact_input_identity(realized))),
+    ])
+    let parsed = parse_json(retained) ?? fail Failure.InvalidJson { operation: "artifact.identity" }
+    realized.extensions.insert("@lando/container-runtime/create-artifact", parsed.clone())
+    realized
+}
+
+fn command_json(command: Option<plan.CommandSpec>) -> str {
+    match command_argv_opt(command) {
+        .Some(argv) => {
+            let items = Vec.new<str>()
+            for item in argv { items.push(cj_str(item)) }
+            cj_arr(items)
+        },
+        .None => cj_null(),
+    }
+}
+
+fn entrypoint_argv(command: Option<plan.CommandSpec>) -> Option<Vec<str>> {
+    match command {
+        .None => .None,
+        .Some(.Shell { value }) => .Some([value.clone()]),
+        .Some(.Argv { value }) => .Some(value.clone()),
+    }
+}
+
+fn env_json(service: plan.ServicePlan) -> str {
+    let pairs = Vec.new<(str, str)>()
+    let env = env_of_service(service)
+    let proxy_env: Vec<str> = ["LANDO_HOST_PROXY_DEPTH", "LANDO_HOST_PROXY_SOCKET", "LANDO_HOST_PROXY_TRANSPORT",
+        "LANDO_HOST_PROXY_URL"]
+    for pair in env {
+        if pair.0 == "LANDO_HOST_IP" { continue }
+        if proxy_env.contains(pair.0) { continue }
+        if pair.0 == "SSH_AUTH_SOCK" && ssh_overlay(service) { continue }
+        if gpg_overlay(service) && (
+            pair.0 == "GNUPGHOME" && pair.1 == "/tmp/lando-gnupg" ||
+            pair.0 == "LANDO_GPG_AGENT_SOCKET" || pair.0 == "LANDO_GPG_KEYRING"
+        ) { continue }
+        pairs.push((pair.0.clone(), cj_str(pair.1)))
+    }
+    cj_obj(mut pairs)
+}
+
+fn mount_json(mount: plan.MountPlan) -> str needs { std.sys.Fs } fails { Failure } {
+    match mount {
+        .Bind { value } => {
+            let pairs = Vec.new<(str, str)>()
+            pairs.push(("type", cj_str("bind")))
+            pairs.push(("target", cj_str(value.target)))
+            pairs.push(("readOnly", cj_bool(value.read_only)))
+            pairs.push(("source", cj_str(value.source)))
+            match value.file_mode {
+                .Some(mode) => {
+                    let bytes = std.sys.Fs.read(value.source) catch {
+                        _ => fail Failure.Io { operation: "mount.read", path: value.source.clone() },
+                    }
+                    pairs.push(("fileMode", cj_i64(mode)))
+                    pairs.push(("contentDigest", cj_str(std.enc.hex_str(std.crypto.sha256(bytes.view_of())))))
+                },
+                .None => {},
+            }
+            match value.source_identity {
+                .Some(identity) => pairs.push(("sourceIdentity", cj_str(identity))),
+                .None => {},
+            }
+            match value.realization {
+                .Passthrough => pairs.push(("realization", cj_str("passthrough"))),
+                .Accelerated => fail Failure.Unsupported { feature: "accelerated mount create identity" },
+            }
+            if value.create_host_path is .Some(false) && value.realization is .Passthrough {
+                pairs.push(("createHostPath", cj_bool(false)))
+            }
+            cj_obj(mut pairs)
+        },
+        .Volume { value } => {
+            let pairs = Vec.new<(str, str)>()
+            pairs.push(("type", cj_str("volume")))
+            pairs.push(("target", cj_str(value.target)))
+            pairs.push(("readOnly", cj_bool(value.read_only)))
+            pairs.push(("store", cj_str(value.store)))
+            match value.subpath {
+                .Some(subpath) => pairs.push(("subpath", cj_str(subpath))),
+                .None => {},
+            }
+            cj_obj(mut pairs)
+        },
+        .Tmpfs { value } => {
+            let pairs = Vec.new<(str, str)>()
+            pairs.push(("type", cj_str("tmpfs")))
+            pairs.push(("target", cj_str(value.target)))
+            pairs.push(("readOnly", cj_bool(value.read_only)))
+            match value.options {
+                .Some(options) => pairs.push(("options", cj_str(options))),
+                .None => {},
+            }
+            cj_obj(mut pairs)
+        },
+        .Inline { value } => {
+            let pairs = Vec.new<(str, str)>()
+            pairs.push(("type", cj_str("inline")))
+            pairs.push(("target", cj_str(value.target)))
+            pairs.push(("readOnly", cj_bool(true)))
+            pairs.push(("mode", cj_i64(value.mode)))
+            pairs.push(("contentDigest", cj_str(sha256_hex(value.content))))
+            cj_obj(mut pairs)
+        },
+    }
+}
+
+fn fingerprint_labels_json(labels: Map<str, str>) -> str {
+    let pairs = Vec.new<(str, str)>()
+    let session_labels: Vec<str> = [CREATE_CONFIG_LABEL, "dev.lando.agent-session", HOST_PROXY_CONTRACT_LABEL,
+        SSH_AGENT_OVERLAY_LABEL, GPG_AGENT_OVERLAY_LABEL]
+    let keys = labels.keys_view()
+    for i in 0..keys.len() {
+        match labels.lookup(keys[i].clone()) {
+            .Some(value) => {
+                if session_labels.contains(keys[i]) { continue }
+                pairs.push((keys[i].clone(), cj_str(value)))
+            },
+            .None => {},
+        }
+    }
+    cj_obj(mut pairs)
+}
+
+fn exposed_json(service: plan.ServicePlan) -> str {
+    let ports = exposed_ports(service)
+    let items = Vec.new<str>()
+    for port in ports { items.push(cj_str(port)) }
+    cj_arr(items)
+}
+
+fn host_aliases_json(service: plan.ServicePlan) -> str {
+    let items = Vec.new<str>()
+    for alias in service.host_aliases {
+        items.push(cj_obj(mut [
+            ("hostname", cj_str(alias.hostname)),
+            ("ip", cj_str(alias.ip)),
+        ]))
+    }
+    cj_arr(items)
+}
+
+fn networks_json(plan: plan.AppPlanBase, service: plan.ServicePlan) -> str {
+    let pairs = Vec.new<(str, str)>()
+    for attachment in service_attachments(plan, service.name) {
+        let aliases = Vec.new<str>()
+        for alias in attachment.aliases { aliases.push(cj_str(alias)) }
+        pairs.push((attachment.name.clone(), cj_arr(aliases)))
+    }
+    cj_obj(mut pairs)
+}
+
+fn plan_user_json(service: plan.ServicePlan) -> Option<str> {
+    match service.process_user {
+        .User { value } => .Some(cj_str(value.user)),
+        .ProjectUser { value } => .Some(cj_str(value.user)),
+        .Image { .. } => .None,
+    }
+}
+
+fn knobs_json(service: plan.ServicePlan, supervised: bool) -> str fails { Failure } {
+    let pairs = Vec.new<(str, str)>()
+    if service.extensions.lookup("compose") is .Some(compose) {
+        let fields = std.json.decode<Map<str, std.json.Value>>(compose.encode()) catch {
+            _ => fail Failure.InvalidPlan { message: "Service ${service.name} has invalid Compose runtime settings.".clone() },
+        }
+        let supported: Vec<str> = ["restart", "shm_size", "labels", "stop_signal", "stop_grace_period"]
+        let keys = fields.keys_view()
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if key.starts_with("x-") { continue }
+            if (key == "stop_signal" || key == "stop_grace_period") && supervised { continue }
+            if !supported.contains(key) {
+                fail Failure.Unsupported { feature: "Compose runtime knob ${key}".clone() }
+            }
+            if fields.get_view(key.clone()) is .Some(value) {
+                pairs.push((key.clone(), canonical_json_value(value)))
+            }
+        }
+    }
+    cj_obj(mut pairs)
+}
+
+fn project_user_json(service: plan.ServicePlan) -> Option<str> {
+    match service.project_user {
+        .None => .None,
+        .Some(user) => {
+            let mapping = match service.extensions.lookup("@lando/core/project-user-mapping") {
+                .Some(value) => if value.as_str() is .Some("image-renumber") { "image-renumber" } else { "userns-keep-id" },
+                .None => "userns-keep-id",
+            }
+            .Some(cj_obj(mut [
+                ("name", cj_str(user.name)),
+                ("uid", cj_i64(user.uid)),
+                ("gid", cj_i64(user.gid)),
+                ("mapping", cj_str(mapping)),
+            ]))
+        },
+    }
+}
+
+fn create_projection_json(plan: plan.AppPlanBase, service: plan.ServicePlan, labels: Map<str, str>)
+    -> str needs { std.sys.Fs } fails { Failure } {
+    validate_create_identity(service)?
+    let pairs = Vec.new<(str, str)>()
+    pairs.push(("artifactProvenance", cj_str(artifact_provenance(service))))
+    pairs.push(("artifact", artifact_json(service.artifact)))
+    let command = command_json(service.command)
+    if command != cj_null() { pairs.push(("command", command)) }
+    match entrypoint_argv(service.entrypoint) {
+        .Some(entrypoint) => pairs.push(("entrypoint", std.json.encode(entrypoint))),
+        .None => {},
+    }
+    let stop = supervision_stop(service, compose_of(service)?)?
+    if stop is .Some(value) {
+        pairs.push(("supervision", cj_obj(mut [
+            ("mode", cj_str("service-run")),
+            ("stopSignal", cj_str(value.signal)),
+            ("stopTimeout", cj_i64(value.timeout)),
+        ])))
+    }
+    match service.init {
+        .Some(init) => pairs.push(("init", cj_bool(init))),
+        .None => {},
+    }
+    match plan_user_json(service) {
+        .Some(user) => pairs.push(("user", user)),
+        .None => {},
+    }
+    match project_user_json(service) {
+        .Some(user) => pairs.push(("projectUser", user)),
+        .None => {},
+    }
+    match service.working_directory {
+        .Some(wd) => pairs.push(("workingDirectory", cj_str(wd))),
+        .None => {},
+    }
+    pairs.push(("environment", env_json(service)))
+    let mounts = Vec.new<str>()
+    for mount in service.mounts {
+        if !is_session_mount(service, mount_target(mount)) { mounts.push(mount_json(mount)?) }
+    }
+    pairs.push(("mounts", cj_arr(mounts)))
+    pairs.push(("labels", fingerprint_labels_json(labels)))
+    if encoded_healthcheck(plan, service)? is .Some(hc) {
+        let value = parse_json(hc) ?? fail Failure.InvalidJson { operation: "healthcheck.encode" }
+        pairs.push(("healthcheck", canonical_json_value(value)))
+    }
+    pairs.push(("exposedPorts", exposed_json(service)))
+    pairs.push(("publications", publication_fingerprint_json(service)?))
+    pairs.push(("hostAliases", host_aliases_json(service)))
+    pairs.push(("networks", networks_json(plan, service)))
+    pairs.push(("knobs", knobs_json(service, stop.is_some())?))
+    cj_obj(mut pairs)
+}
+
+struct CreateIdentity {
+    labels: Map<str, str>,
+    fingerprint: str,
+}
+
+fn create_identity(plan: plan.AppPlanBase, service: plan.ServicePlan)
+    -> CreateIdentity needs { std.sys.Fs } fails { Failure } {
+    let labels = create_labels(plan, service)?
+    let fingerprint = "v5:${sha256_hex(create_projection_json(plan, service, labels)?)}"
+    put(mut labels, CREATE_CONFIG_LABEL, fingerprint)
+    CreateIdentity { labels, fingerprint }
+}
+
+fn validate_create_identity(service: plan.ServicePlan) fails { Failure } {
+    if service.environment.len() != env_of_service(service).len() {
+        fail Failure.InvalidPlan { message: "Service ${service.name} has unresolved environment values.".clone() }
+    }
+    if service.artifact.is_none() || !(service.artifact is .Some(.Ref { .. })) {
+        fail Failure.Unsupported { feature: "unrealized artifact create identity" }
+    }
+    if service.parked.is_some() || service.dotenv.is_some() || service.readiness.is_some() ||
+        service.secret_files.is_some() || service.extensions.contains("@lando/core/build-prepare") {
+        fail Failure.Unsupported { feature: "Service ${service.name} uses an unimplemented create setting.".clone() }
+    }
+}

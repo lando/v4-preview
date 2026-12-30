@@ -903,22 +903,10 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
             .None => fail Failure.MissingService { service: keys[i].clone() },
         }
         let _features = features_of(service)?
-        let _compose = compose_of(service)?
-        if env_resolved_count(service) != env_of_service(service).len() {
-            fail Failure.InvalidPlan {
-                message: "Service ${service.name} has an environment value that requires binding resolution.".clone(),
-            }
+        if client.runtime.helper_root is .Some(root) && helper_source(service).is_none() {
+            append_helper_mounts(mut service, root)?
         }
-        match service.artifact {
-            .Some(.Ref { .. }) => {},
-            .None => fail Failure.InvalidPlan {
-                message: "Service ${service.name} has no image artifact.".clone(),
-            },
-            _ => fail Failure.InvalidPlan {
-                message: "Service ${service.name} uses an authored image build, which this provider does not implement yet.".clone(),
-            },
-        }
-        let _healthcheck = encoded_healthcheck(plan, service)?
+        let _identity = create_identity(plan, service)?
         let build_features = features_of(service)?
         let step_index = 0u64
         for step in build_features.buildSteps {
@@ -976,13 +964,18 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, control: engineapi.Con
         }
         let name = container_name(plan, service.name)
         let image = ensure_image(client, plan, service, control)?
-        let request = build_container_request(client, plan, service, image.clone(), client.runtime.helper_root, control)?
+        let prepared_service = with_realized_artifact(service, image.artifact)?
+        if client.runtime.helper_root is .Some(root) && helper_source(prepared_service).is_none() {
+            append_helper_mounts(mut prepared_service, root)?
+        }
+        let identity = create_identity(plan, prepared_service)?
         let existing = inspect_container(client, name, control)?
         if existing is .Some(found) {
             let owned = verify_container_owned(plan, service.name, found)?
             let same = match found.Config {
                 .Some(config) => match config.Labels {
-                    .Some(labels) => labels.lookup(CREATE_CONFIG_LABEL) == .Some(request.fingerprint.clone()),
+                    .Some(labels) => labels.lookup(CREATE_CONFIG_LABEL) == .Some(identity.fingerprint.clone()) &&
+                        labels.lookup(HOST_PROXY_CONTRACT_LABEL) == identity.labels.lookup(HOST_PROXY_CONTRACT_LABEL),
                     .None => false,
                 },
                 .None => false,
@@ -1002,7 +995,8 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, control: engineapi.Con
                 owned_container_id(owned)
             },
             .None => {
-                let id = create_container(client, plan, service, image.clone(), request, control)?
+                let request = build_container_request(client, plan, prepared_service, image.reference, identity, control)?
+                let id = create_container(client, plan, prepared_service, image.reference, request, control)?
                 created_ids.push(id.clone())
                 report.created.push(service.name.clone())
                 id
@@ -1037,7 +1031,8 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, control: engineapi.Con
         // App-phase build steps run inside the started container with the
         // same identity a user command gets.
         let app_index = 0u64
-        for step in request.app_steps {
+        for step in features_of(service)?.buildSteps {
+            if step.phase != "app" { continue }
             let command = app_command(service.name, step.clone(), app_index)?
             app_index += 1
             let (user, env) = app_step_identity(service, step.clone(), command)

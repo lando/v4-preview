@@ -1,0 +1,63 @@
+namespace provider_runtime
+
+struct Publication {
+    port: u16,
+    transport: str,
+    bind_address: str,
+    host_port: Option<u16>,
+}
+
+fn publications(service: plan.ServicePlan) -> Vec<Publication> fails { Failure } {
+    let out = Vec.new<Publication>()
+    let seen = Set.new<str>()
+    for endpoint in service.endpoints {
+        if endpoint is .Published { value } {
+            let address = value.publication.bind_address ?? "127.0.0.1"
+            let normalized = match try std.sys.IpAddr.parse(address) {
+                .Ok(ip) => ip.text(),
+                .Err(_) => fail Failure.InvalidPlan { message: "Service ${service.name} has an invalid publication address.".clone() },
+            }
+            let publication = Publication {
+                port: value.port.number(),
+                transport: if value.protocol is .Udp { "udp" } else { "tcp" },
+                bind_address: normalized,
+                host_port: value.publication.host_port.map { move port => port.number() },
+            }
+            if seen.insert(publication_identity(publication)) { out.push(publication) }
+        }
+    }
+    out
+}
+
+fn publication_identity(value: Publication) -> str {
+    let pairs = Vec.new<(str, str)>()
+    pairs.push(("bindAddress", q(value.bind_address)))
+    if value.host_port is .Some(port) { pairs.push(("hostPort", "${port}")) }
+    pairs.push(("port", "${value.port}"))
+    pairs.push(("transport", q(value.transport)))
+    json_object(pairs)
+}
+
+fn publication_fingerprint_json(service: plan.ServicePlan) -> str fails { Failure } {
+    let items = [publication_identity(value) for value in publications(service)?]
+    items.sort()
+    json_array(items)
+}
+
+fn publication_bindings(service: plan.ServicePlan) -> Option<str> fails { Failure } {
+    let groups = Map.new<str, Vec<str>>()
+    for value in publications(service)? {
+        let key = "${value.port}/${value.transport}"
+        let bindings = groups.lookup(key.clone()) ?? Vec.new<str>()
+        let port = match value.host_port {
+            .Some(port) => "${port}",
+            .None => "",
+        }
+        bindings.push(json_object([("HostIp", q(value.bind_address)), ("HostPort", q(port))]))
+        groups.insert(key, bindings)
+    }
+    if groups.len() == 0 { return .None }
+    let pairs = Vec.new<(str, str)>()
+    groups.for_each { key, values => pairs.push((key.clone(), json_array(values))) }
+    .Some(json_object(pairs))
+}
