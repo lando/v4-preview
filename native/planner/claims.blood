@@ -1,10 +1,5 @@
 namespace planner
 
-fn has_colon(value: str) -> bool {
-    let at = value.find(":") ?? value.len()
-    at < value.len()
-}
-
 fn string_list(items: Vec<str>, key: str) -> bool {
     for item in items {
         if item == key { return true }
@@ -14,24 +9,27 @@ fn string_list(items: Vec<str>, key: str) -> bool {
 
 fn core_service_fields(reference: str) -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports"] {
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles"] {
         fields.push(key.clone())
     }
-    let base = match lookup_type(builtin_types(), reference) {
-        .Some(pair) => pair.0.base,
-        .None => "lando",
-    }
+    for knob in compose_knobs() { fields.push(knob.clone()) }
+    let base = match family_for(reference) { .Some(family) => family.base, .None => "lando" }
     if base == "lando" {
         fields.push("environment")
         fields.push("storage")
         fields.push("volumes")
+        fields.push("dotenv")
+        fields.push("tls")
+        fields.push("endpoints")
     }
     fields
 }
 
 fn allowed_service_field(reference: str, key: str) -> bool {
     if string_list(core_service_fields(reference), key) { return true }
-    string_list(family_claims(reference), key)
+    let .Some(family) = family_for(reference) else { return false }
+    let claims = family.claims
+    claims().contains(key)
 }
 
 fn check_object_keys(value: std.json.Value, path: [str], allowed: Vec<str>) -> std.Result<(), Issue> {
@@ -66,8 +64,16 @@ fn check_route(value: std.json.Value, path: [str], index: u64) -> std.Result<(),
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if !string_list(["hostname", "scheme", "pathPrefix"], key) {
+        if !string_list(["hostname", "scheme", "pathPrefix", "endpoint"], key) {
             return .Err(unsupported_setting(append_str_path(path, key)))
+        }
+        if key == "endpoint" {
+            let selects = match vs[i] {
+                .Str { value } => !value.is_empty(),
+                .Number { value } => { let port = std.num.parse_u64(value.text) ?? 0u64; port >= 1 && port <= 65535 },
+                _ => false,
+            }
+            if !selects { return .Err(unsupported_setting(append_str_path(path, key))) }
         }
         if key == "pathPrefix" {
             match vs[i] {
@@ -79,7 +85,7 @@ fn check_route(value: std.json.Value, path: [str], index: u64) -> std.Result<(),
         }
         if key == "scheme" {
             match vs[i] {
-                .Str { value } => if value != "http" && value != "https" {
+                .Str { value } => if value != "http" && value != "https" && value != "both" {
                     return .Err(unsupported_setting(append_str_path(path, key)))
                 },
                 _ => return .Err(unsupported_setting(append_str_path(path, key))),
@@ -110,6 +116,13 @@ fn check_routes(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     .Ok(())
 }
 
+fn check_jobs(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .List { items } = value else { return .Err(unsupported_setting(path)) }
+    let jobs = items.view_of()
+    for i in 0..jobs.len() { check_object_keys(jobs[i], append_index_path(path, i), ["name", "every", "run", "user", "overlap"])? }
+    .Ok(())
+}
+
 fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
     let ks = keys.view_of()
@@ -133,6 +146,35 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     .Ok(())
 }
 
+fn check_dotenv(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    let has_values = false
+    for i in 0..ks.len() {
+        if ks[i] == "file" || ks[i] == "seed" {
+            match vs[i] { .Str { .. } => {}, _ => return .Err(unsupported_setting(append_str_path(path, ks[i]))) }
+        } else if ks[i] == "values" {
+            has_values = true
+            let .Object { keys: vkeys, values: vvals } = vs[i] else { return .Err(unsupported_setting(append_str_path(path, "values"))) }
+            let vks = vkeys.view_of()
+            let vvs = vvals.view_of()
+            for j in 0..vks.len() {
+                match vvs[j] {
+                    .Str { .. } => {},
+                    .Bool { .. } => {},
+                    .Number { .. } => {},
+                    _ => return .Err(unsupported_setting(append_str_path(append_str_path(path, "values"), vks[j]))),
+                }
+            }
+        } else {
+            return .Err(unsupported_setting(append_str_path(path, ks[i])))
+        }
+    }
+    if !has_values { return .Err(unsupported_setting(append_str_path(path, "values"))) }
+    .Ok(())
+}
+
 fn check_events(value: std.json.Value) -> std.Result<(), Issue> {
     let .Object { keys, values } = value else { return .Err(unsupported_setting(["events"])) }
     let ks = keys.view_of()
@@ -143,6 +185,19 @@ fn check_events(value: std.json.Value) -> std.Result<(), Issue> {
         for j in 0..xs.len() {
             match xs[j] {
                 .Str { .. } => {},
+                .Object { keys: skeys, values: svals } => {
+                    let sks = skeys.view_of()
+                    let svs = svals.view_of()
+                    let has_task = false
+                    for t in 0..sks.len() {
+                        if sks[t] == "task" {
+                            match svs[t] { .Str { .. } => { has_task = true }, _ => return .Err(unsupported_setting(["events", ks[i].clone(), "${j}", "task"])) }
+                        } else {
+                            return .Err(unsupported_setting(["events", ks[i].clone(), "${j}", sks[t].clone()]))
+                        }
+                    }
+                    if !has_task { return .Err(unsupported_setting(["events", ks[i].clone(), "${j}"])) }
+                },
                 _ => return .Err(unsupported_setting(["events", ks[i].clone(), "${j}"])),
             }
         }
@@ -190,90 +245,18 @@ fn check_storage(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
 
 fn check_ports(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     let .List { items } = value else { return .Err(unsupported_setting(path)) }
-    let xs = items.view_of()
-    for i in 0..xs.len() {
-        let entry_path = append_index_path(path, i)
-        match xs[i] {
-            .Str { value } => {
-                if !has_colon(value) { return .Err(unsupported_setting(entry_path)) }
-            },
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                for k in 0..ks.len() {
-                    if ks[k] != "target" && ks[k] != "published" && ks[k] != "protocol" {
-                        return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
-                    }
-                    if ks[k] == "target" || ks[k] == "published" {
-                        match vs[k] {
-                            .Number { value } => {
-                                let n = std.num.parse_i64(value.text.clone()) ?? 0i64
-                                if n < 1 || n > 65535 {
-                                    return .Err(validation_issue(
-                                        append_str_path(entry_path, ks[k]),
-                                        "Expected a value between 1 and 65535",
-                                        "Fix each listed value.",
-                                    ))
-                                }
-                            },
-                            _ => return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))),
-                        }
-                    } else {
-                        match vs[k] {
-                            .Str { value } => if value != "tcp" && value != "udp" { return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))) },
-                            _ => return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))),
-                        }
-                    }
-                }
-            },
-            _ => return .Err(unsupported_setting(entry_path)),
-        }
+    let entries = items.view_of()
+    for i in 0..entries.len() {
+        if !(entries[i] is .Object { .. }) { return .Err(unsupported_setting(append_index_path(path, i))) }
+        check_object_keys(entries[i], append_index_path(path, i), ["target", "published", "protocol", "hostIp"])?
     }
     .Ok(())
 }
 
-fn check_volumes(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+fn check_mounts(value: std.json.Value, path: [str], fields: Vec<str>) -> std.Result<(), Issue> {
     let .List { items } = value else { return .Err(unsupported_setting(path)) }
-    let xs = items.view_of()
-    for i in 0..xs.len() {
-        let entry_path = append_index_path(path, i)
-        match xs[i] {
-            .Str { value } => if !has_colon(value) { return .Err(unsupported_setting(entry_path)) },
-            .Object { keys, .. } => {
-                let ks = keys.view_of()
-                for k in 0..ks.len() {
-                    if ks[k] != "type" && ks[k] != "source" && ks[k] != "target" && ks[k] != "readOnly" && ks[k] != "createHostPath" {
-                        return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
-                    }
-                }
-            },
-            _ => return .Err(unsupported_setting(entry_path)),
-        }
-    }
-    .Ok(())
-}
-
-fn check_mounts(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
-    let .List { items } = value else { return .Err(unsupported_setting(path)) }
-    let xs = items.view_of()
-    for i in 0..xs.len() {
-        let entry_path = append_index_path(path.clone(), i)
-        let .Object { keys, values } = xs[i] else { return .Err(unsupported_setting(entry_path)) }
-        let ks = keys.view_of()
-        let vs = values.view_of()
-        let kind = ""
-        for k in 0..ks.len() {
-            if ks[k] != "type" && ks[k] != "target" && ks[k] != "readOnly" {
-                return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
-            }
-            if ks[k] == "type" {
-                if vs[k] is .Str { value: text } { kind = text.clone() }
-            }
-        }
-        if kind != "tmpfs" {
-            return .Err(unsupported_setting(append_str_path(entry_path, "type")))
-        }
-    }
+    let entries = items.view_of()
+    for i in 0..entries.len() { check_object_keys(entries[i], append_index_path(path, i), fields)? }
     .Ok(())
 }
 
@@ -286,7 +269,7 @@ fn check_tooling(value: std.json.Value) -> std.Result<(), Issue> {
         let ts = tkeys.view_of()
         for j in 0..ts.len() {
             let key = ts[j]
-            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" {
+            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" || key == "args" || key == "arguments" || key == "destructive" {
                 continue
             }
             return .Err(unsupported_setting(["tooling", ks[i].clone(), key.clone()]))
@@ -303,8 +286,7 @@ fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> 
     }
 }
 
-pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
-    let .Some(raw) = request.raw_document.clone() else { return .Ok(()) }
+pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<(), Issue> {
     let .Object { keys, values } = raw else { return .Ok(()) }
     let ks = keys.view_of()
     let vs = values.view_of()
@@ -331,10 +313,14 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
             let .Object { keys: fkeys, values: fvals } = svs[j] else { return .Err(unsupported_setting(["services", name])) }
             let fks = fkeys.view_of()
             let fvs = fvals.view_of()
+            if raw_field(svs[j], "from") is .Some(_) {
+                check_object_keys(svs[j], ["services", name.clone()], ["from", "command"])?
+                continue
+            }
             let raw_ref = match raw_field(svs[j].clone(), "type") {
                 .Some(.Str { value }) => value,
                 _ => {
-                    match request.document.services.lookup(name.clone()) {
+                    match document.services.lookup(name.clone()) {
                         .Some(config) => service_reference(config),
                         .None => "lando",
                     }
@@ -351,15 +337,19 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                 } else if field == "build" {
                     match check_build(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "mounts" {
-                    match check_mounts(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                    match check_mounts(fvs[k], path, ["type", "source", "target", "readOnly", "createHostPath", "content"]) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "storage" {
                     match check_storage(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "ports" {
                     match check_ports(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "volumes" {
-                    match check_volumes(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                    match check_mounts(fvs[k], path, ["type", "source", "target", "readOnly", "createHostPath"]) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "appMount" {
                     match check_app_mount(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                } else if field == "schedule" {
+                    match check_jobs(fvs[k], path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                } else if field == "tls" {
+                    if lang_tls_has_unsupported(fvs[k], [name.clone(), field]) is .Some(_) { return .Err(unsupported_setting(path)) }
                 } else if field == "projectUser" {
                     match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }
                 } else if field == "scanner" {
@@ -393,6 +383,15 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                         },
                         _ => return .Err(unsupported_setting(path)),
                     }
+                } else if field == "endpoints" {
+                    match fvs[k] {
+                        .List { items } => if items.view_of().len() > 0 {
+                            return .Err(unsupported_setting(path))
+                        },
+                        _ => return .Err(unsupported_setting(path)),
+                    }
+                } else if field == "dotenv" {
+                    match check_dotenv(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "environment" {
                     match fvs[k] {
                         .Object { keys: ekeys, values: evals } => {

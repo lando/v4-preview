@@ -1,0 +1,86 @@
+namespace planner
+
+const GO_EXTENSION: str = "lando-service-go"
+
+fn go_claims() -> Vec<str> {
+    ["framework"]
+}
+
+fn apply_go_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let reference = service_reference(draft.config.clone())
+    let version = reference["go:".len()..reference.len()].clone()
+    let .Some(port) = draft.planned_port else { return }
+    let stock = go_artifact(version.clone())
+    let image = match draft.config.image.clone() { .Some(value) => value, .None => stock }
+    draft.artifact = .Some(ref_artifact(image))
+    let (_, daemon, variables) = go_listener()
+    let preset = LangPreset {
+        framework: "none", port: go_default_port(), daemon,
+        variables: variables.clone(), host_defaults: [], env_entries: [], webroot: .None,
+    }
+    let entries = go_base_env()
+    for variable in variables {
+        entries.push((variable.clone(), "${port_number(port)}"))
+    }
+    lang_apply_env(mut draft, entries)
+    let keep_alive = lang_apply_runtime_process(mut draft)
+    draft.listener_authority = .Some(lang_listener_authority(preset, port, keep_alive))
+    lang_emit_authored_process(mut draft, ["user", "entrypoint"])
+    extension_set(mut draft, GO_EXTENSION.clone(), json_object([
+        ("version", json_str(version)),
+        ("port", json_u64(port_number(port))),
+    ]))
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
+    let _ = ctx
+}
+
+fn go_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    if !reference.starts_with("go:") {
+        return .Err(unsupported_issue("type", "Use a supported Go service type: go:1.26 or go:1.27."))
+    }
+    let version = reference["go:".len()..reference.len()].clone()
+    let supported = go_versions().contains(version)
+    if !supported {
+        let path = Vec.new<str>()
+        path.push("services"); path.push(draft.name.clone()); path.push("type")
+        return .Err(Issue {
+            tag: "Unsupported", path,
+            message: "Unsupported service type ${reference}.",
+            remediation: "Use a supported Go service type: go:1.26 or go:1.27.",
+        })
+    }
+    if draft.config.framework is .Some(raw) {
+        let path = Vec.new<str>()
+        path.push("services"); path.push(draft.name.clone()); path.push("framework")
+        return .Err(Issue {
+            tag: "LandofileValidationError", path,
+            message: "Go has no framework presets (got \"${raw}\").",
+            remediation: "Remove framework:. Lando already sets PORT for every Go service; configure port: and command: directly.",
+        })
+    }
+    let (_, _, variables) = go_listener()
+    let raw_port = draft.config.port ?? go_default_port()
+    let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    match lang_validate_listener(draft.name.clone(), draft.config.clone(), variables, port_number(port)) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    draft.plan_type = reference.clone()
+    draft.service_type_id = reference.clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(port)
+    draft.app_mount_target = .Some("/app")
+    draft.app_mount_read_only = .Some(false)
+    prepare_authored_process(port_number(port), mut draft)?
+    draft.features.push(feature_spec("service-lando.go", 600, apply_go_feature))
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn go_family() -> Family {
+    Family { id: "go", base: "lando", claims: go_claims, resolve: go_family_resolve }
+}

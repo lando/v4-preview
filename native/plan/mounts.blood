@@ -1,0 +1,19 @@
+namespace plan
+
+priv fn target_depth(target: str) -> u64 {
+    let depth = 0u64
+    for part in target.split("/") {
+        if !part.is_empty() { depth += 1 }
+    }
+    depth
+}
+
+pub fn order_mounts(mut mounts: Vec<MountPlan>) {
+    mounts.sort_by { left, right =>
+        let a = mount_target(left)
+        let b = mount_target(right)
+        let dl = target_depth(a)
+        let dr = target_depth(b)
+        if dl < dr { .Less } else if dl > dr { .Greater } else { std.text.cmp(a, b) }
+    }
+}

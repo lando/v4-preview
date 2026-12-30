@@ -26,10 +26,10 @@ fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     let .Some(version) = node_selected_version(draft.plan_type.clone()) else { return }
     let stock_artifact = node_artifact(version)
     let image = draft.config.image.clone()
-    let effective = match image.clone() { .Some(value) => value, .None => stock_artifact }
+    let effective = match image { .Some(value) => value, .None => stock_artifact }
     draft.artifact = .Some(ref_artifact(effective))
-    let stock = image.is_none() || image == .Some(stock_artifact)
-    let target = draft.app_mount_target ?? "/app"
+    let stock = !draft.custom_image
+    let target = lang_app_mount_target(draft.config)
     let has_authored_path = draft.config.environment.contains("PATH")
     if stock && !app_mount_disabled_for_node(draft.config.clone()) && !has_authored_path && !target.contains(":") {
         env_text(mut draft, "PATH", "${NODE_STOCK_PATH}:${target}/node_modules/.bin")
@@ -68,26 +68,41 @@ fn apply_node_package_cache_feature(_ctx: PlannerContext, mut draft: ServiceDraf
         name: cache_store_name(NODE_CACHE_KEY), target: NODE_CACHE_TARGET.clone(),
         scope: .Global, kind: .Cache, key: .Some(NODE_CACHE_KEY.clone()),
         origin: .Service,
-        initialization: .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} }),
     })
     add_data_tree(mut draft, DataTreeSpec { target: NODE_CACHE_TARGET.clone(), owner: "each-writer" })
-    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-        target: NODE_PRELOAD_TARGET.clone(), content: node_cache_preload(),
-        mode: 292, origin: .Some(.Service),
-    } })
-    let existing: Option<str> = match draft.config.environment.lookup("NODE_OPTIONS") {
-        .Some(.Str { value }) => .Some(value.clone()),
-        _ => .None,
-    }
-    if existing is .Some(value) {
-        if !value.is_empty() {
-            env_text(mut draft, "NODE_OPTIONS", "${NODE_PRELOAD_OPTION} ${value}")
-        } else {
-            env_text(mut draft, "NODE_OPTIONS", NODE_PRELOAD_OPTION.clone())
+    if !add_inline_file(mut draft, NODE_PRELOAD_TARGET, node_cache_preload()) { return }
+    // The preload goes ahead of whatever options the author set.
+    let options: Vec<plan.EnvironmentValue> = [.String { value: NODE_PRELOAD_OPTION.clone() }]
+    if draft.config.environment.lookup("NODE_OPTIONS") is .Some(raw) && json_env_value(raw) is .Some(authored) {
+        if !(authored is .String { value } && value.is_empty()) {
+            options.push(.String { value: " " })
+            options.push(authored.clone())
         }
-    } else {
-        env_text(mut draft, "NODE_OPTIONS", NODE_PRELOAD_OPTION.clone())
     }
+    if concat_env_values(options) is .Some(value) { draft.environment.insert("NODE_OPTIONS", value.clone()) }
+}
+
+// Lando reads the manifest of a Node service whose image it owns. It can name a
+// package manager for Lando to install, which this planner does not do yet.
+fn check_node_manifest(ctx: PlannerContext, name: str) -> std.Result<(), Issue> {
+    let .Some(fact) = ctx.files.lookup("package.json") else { return .Ok(()) }
+    if !fact.present { return .Ok(()) }
+    let path: Vec<str> = ["services", name.clone(), "type"]
+    let manifest = std.json.Value.parse(fact.text) catch { _ =>
+        return .Err(validation_issue(path, "package.json is not valid JSON.", "Fix the JSON syntax in package.json."))
+    }
+    if !(manifest is .Object { .. }) {
+        return .Err(validation_issue(path, "package.json must hold a JSON object.", "Put the package fields in a top-level object."))
+    }
+    let engines = object_field(manifest, "devEngines")
+    let names_manager = object_field(manifest, "packageManager") is .Some(_) ||
+        engines is .Some(value) && (!(value is .Object { .. }) || object_field(value, "packageManager") is .Some(_))
+    if !names_manager { return .Ok(()) }
+    .Err(Issue {
+        tag: "Unsupported", path,
+        message: "Unsupported package manager declaration in package.json.",
+        remediation: "Remove packageManager and devEngines.packageManager from package.json, or wait for this planner feature.",
+    })
 }
 
 fn node_files_provenance(ctx: PlannerContext, stock: bool) -> std.json.Value {
@@ -158,19 +173,19 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     draft.app_mount_excludes = ["node_modules"]
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    homes.insert("node", "/home/node")
-    draft.image_identity = ImageIdentity { default_user: "root", homes }
-    let stock = match draft.config.image.clone() {
-        .None => true,
-        .Some(value) => value == node_artifact(version),
+    lang_validate_listener(draft.name, draft.config, ["PORT"], port_number(port))?
+    let stock = !draft.custom_image
+    if stock { check_node_manifest(ctx, draft.name)? }
+    else if draft.config.package_cache is .Some(_) {
+        return .Err(validation_issue(["services", draft.name.clone(), "packageCache"],
+            "Service ${draft.name} owns its toolchain through a custom image or build, so packageCache is not allowed.",
+            "Remove packageCache or use a catalog Node type."))
     }
     add_launcher(mut draft, node_local_launcher())
     if stock {
         add_launcher(mut draft, node_install_run_launcher())
     }
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.node", 600, apply_node_feature))
     if stock && draft.config.package_cache != .Some(false) {
         draft.features.push(feature_spec("service-lando.node-package-cache", 750, apply_node_package_cache_feature))
@@ -192,5 +207,5 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
 fn node_claims() -> Vec<str> { ["packageCache"] }
 
 pub fn node_family() -> Family {
-    Family { id: "node", types: node_types, claims: node_claims, resolve: node_family_resolve }
+    Family { id: "node", base: "lando", claims: node_claims, resolve: node_family_resolve }
 }

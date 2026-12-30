@@ -1,0 +1,40 @@
+{
+ "document": {
+  "name": "python-basic",
+  "services": {
+   "app": {
+    "type": "python:3.12",
+    "command": [
+     "uvicorn",
+     "main:app",
+     "--port",
+     "{{ service.port }}"
+    ],
+    "port": 8200,
+    "framework": "fastapi",
+    "readiness": {
+     "kind": "command",
+     "command": [
+      "python",
+      "-c",
+      "print(1)"
+     ]
+    }
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "python-basic",
+ "resolvedAt": "2026-12-30T10:28:13.618Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/python-basic/.lando.yml",
+ "files": {}
+}

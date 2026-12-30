@@ -1,0 +1,5 @@
+name: tomcat-basic
+services:
+  app:
+    type: tomcat:10
+    webroot: target/myapp

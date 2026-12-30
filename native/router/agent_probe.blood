@@ -1,0 +1,82 @@
+namespace router
+
+@derive(Copy)
+priv enum Probe { Ssh, Gpg }
+@derive(Copy)
+priv enum Answer { Ready, Unrestricted, Failed }
+
+// Only validate the identities frame. Never decode, return or print its keys or comments.
+priv fn identities(frame: [u8]) -> bool {
+    let reader = std.bytes.Reader.new(frame)
+    if reader.u8() != .Some(12) { return false }
+    let .Some(count) = reader.u32_be() else { return false }
+    for _ in 0..count.to_u64() * 2 {
+        let .Some(size) = reader.u32_be() else { return false }
+        if reader.skip(size.to_u64()).is_none() { return false }
+    }
+    reader.remaining() == 0
+}
+
+priv fn probe_socket(path: str, kind: Probe) -> Answer
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let deadline = std.perf.now_ns() + 2_000_000_000
+    let fd = std.sys.Unix.connect(path)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    let poll = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poll)?
+    std.sys.Poll.register_fd(mut poll, fd.borrow(), .{ raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    let bytes = std.bytes.Bytes.new()
+    let greeted = false
+    if kind is .Ssh { std.sys.Net.send(fd, b"\x00\x00\x00\x01\x0b")? }
+    let limit = if kind is .Ssh { 1048576u64 } else { 4096u64 }
+    while bytes.len() < limit {
+        let now = std.perf.now_ns()
+        if now >= deadline { return .Failed }
+        if std.sys.Poll.wait(mut poll, mut events, .Some(deadline - now))? == 0 { return .Failed }
+        let available = limit - bytes.len()
+        if std.sys.Net.recv_upto(fd, mut bytes, std.num.min(available, 16384))? == 0 { return .Failed }
+        match kind {
+            .Ssh => {
+                if bytes.len() < 4 { continue }
+                let size = std.bytes.load_u32_be(bytes, 0).to_u64()
+                if size < 5 || size > limit - 4 { return .Failed }
+                if bytes.len() < size + 4 { continue }
+                return if identities(bytes.view_range(4, size + 4)) { .Ready } else { .Failed }
+            },
+            .Gpg => {
+                while !bytes.is_empty() {
+                    let end = std.bytes.find_byte(bytes, 0, bytes.len(), '\n')
+                    if end == bytes.len() { break }
+                    let line = bytes.to_str_range(0, end) ?? return .Failed
+                    bytes.consume(end + 1)
+                    if line.starts_with("ERR") { return if greeted { .Unrestricted } else { .Failed } }
+                    if !line.starts_with("OK") { continue }
+                    if greeted { return .Ready }
+                    greeted = true
+                    std.sys.Net.send(fd, "GETINFO restricted\n")?
+                }
+            },
+        }
+    }
+    .Failed
+}
+
+priv fn ssh_answers(path: str) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    (probe_socket(path, .Ssh) ?? .Failed) is .Ready
+}
+
+priv fn restricted_gpg(path: str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc }
+    fails { overlays.Error } {
+    let missing = overlays.Error.Unavailable { feature: .Gpg, reason: "socket-missing" }
+    let stat = std.os.lstat_bytes(path) ?? fail missing
+    if !is_socket(stat) { fail missing }
+    match probe_socket(path, .Gpg) ?? .Failed {
+        .Ready => {},
+        .Unrestricted => fail .Unavailable { feature: .Gpg, reason: "unrestricted-socket" },
+        .Failed => fail missing,
+    }
+}
+
+priv fn is_socket(stat: std.sys.CStat) -> bool { (std.sys.stat_mode(stat) & 0xf000) == 0xc000 }

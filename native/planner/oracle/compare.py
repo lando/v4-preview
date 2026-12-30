@@ -45,11 +45,13 @@ def diff_paths(expected, actual, diffs, path="", show=8):
     elif expected != actual:
         diffs.append(path)
 
-def project_files(root):
+def project_files(root, document=None):
     files = {}
-    for name in ("package.json", ".yarnrc.yml", ".nvmrc", "composer.json"):
+    services = (document or {}).get("services", {}).values()
+    config = [path for service in services for path in (service.get("configFiles") or {}).values() if path]
+    for name in ("package.json", ".yarnrc.yml", ".nvmrc", "composer.json", *config):
         path = Path(root) / name
-        if path.is_file():
+        if path.is_file() and path.resolve() == Path(root).resolve() / name:
             data = path.read_bytes()
             files[name] = {"present": True, "text": data.decode("utf-8", "replace"),
                            "sha256": hashlib.sha256(data).hexdigest()}
@@ -60,12 +62,13 @@ def corpus_input(recipe, document, root):
         "document": document, "host": HOST, "appRoot": str(root),
         "dataRoot": str(ORACLE / "recipes" / "home" / ".local" / "share" / "lando"),
         "dataName": document.get("name", recipe), "resolvedAt": FIXED_TIME,
-        "source": str(root / ".lando.yml"), "files": project_files(root),
+        "source": str(root / ".lando.yml"), "files": project_files(root, document),
     }
 
 def fixture_input(fixture):
     captured = json.loads((fixture / "input.json").read_text())
     captured["host"] = HOST
+    captured["loadRoot"] = str(HERE / "fixtures" / "apps" / fixture.name)
     return captured
 
 def run_planner(payload):
