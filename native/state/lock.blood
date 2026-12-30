@@ -2,6 +2,8 @@ namespace state
 
 pub extern service StateHost {
     fn fd_owner(fd: i32) -> i64 = "lando_state_fd_owner_v1"
+    fn app_lock_enter(key: [u8]) -> i32 = "lando_state_app_lock_enter_v1"
+    fn app_lock_leave(key: [u8]) = "lando_state_app_lock_leave_v1"
 }
 
 
