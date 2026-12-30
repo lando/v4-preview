@@ -3,17 +3,7 @@ namespace planner
 // Pure PHP resolution and rendering helpers shared by validation and feature application.
 
 fn php_json_field(raw: std.json.Value, key: str) -> Option<std.json.Value> {
-    match raw {
-        .Object { keys, values } => {
-            let ks = keys.view_of()
-            let vs = values.view_of()
-            for i in 0..ks.len() {
-                if ks[i] == key { return .Some(vs[i].clone()) }
-            }
-            .None
-        },
-        _ => .None,
-    }
+    json_field(raw, key)
 }
 
 fn php_json_text(raw: std.json.Value) -> Option<str> {
@@ -38,7 +28,7 @@ fn php_json_encode(raw: std.json.Value) -> str {
     std.json.encode(raw)
 }
 
-fn php_issue(name: str, tail: Vec<str>, message: str, remedy: str) -> Issue {
+fn php_issue(name: str, tail: [str], message: str, remedy: str) -> Issue {
     let path = Vec.new<str>()
     path.push("services".clone())
     path.push(name.clone())
@@ -116,24 +106,24 @@ fn php_composer_false() -> PhpComposerChoice {
 fn php_composer_default(packages: Vec<(str, str)>) -> PhpComposerChoice {
     let release = php_composer_default_version()
     match php_composer_release(release.clone()) {
-        .Some(value) => PhpComposerChoice { enabled: true, release: value.version, packages },
-        .None => PhpComposerChoice { enabled: false, release: "".clone(), packages },
+        .Some(value) => PhpComposerChoice { enabled: true, release: value.version, packages: packages.clone() },
+        .None => PhpComposerChoice { enabled: false, release: "".clone(), packages: packages.clone() },
     }
 }
 
 fn php_composer_from_version(name: str, raw: Option<std.json.Value>, path: Vec<str>, packages: Vec<(str, str)>) -> std.Result<PhpComposerChoice, Issue> {
     let .Some(value) = raw else { return .Ok(php_composer_default(packages)) }
     match value.clone() {
-        .Bool { value: false } => .Ok(PhpComposerChoice { enabled: false, release: "".clone(), packages }),
+        .Bool { value: false } => .Ok(PhpComposerChoice { enabled: false, release: "".clone(), packages: packages.clone() }),
         .Str { value: text } => {
             if !text.is_empty() {
                 if php_composer_major(text.clone()) is .Some(version) {
                     if php_composer_release(version.clone()) is .Some(release) {
-                        return .Ok(PhpComposerChoice { enabled: true, release: release.version, packages })
+                        return .Ok(PhpComposerChoice { enabled: true, release: release.version, packages: packages.clone() })
                     }
                 }
                 if php_composer_release(text.clone()) is .Some(release) {
-                    return .Ok(PhpComposerChoice { enabled: true, release: release.version, packages })
+                    return .Ok(PhpComposerChoice { enabled: true, release: release.version, packages: packages.clone() })
                 }
             }
             .Err(php_issue(name, path, "Unsupported Composer version ${php_json_encode(value.clone())}.".clone(), php_composer_remediation()))
@@ -148,7 +138,8 @@ fn php_composer_name_safe(name: str) -> bool {
     if slash == 0 || slash + 1 >= name.len() { return false }
     let vendor = name[0..slash].clone()
     let pkg = name[slash + 1..name.len()].clone()
-    if pkg.find("/").is_some() { return false }
+    let pkg_slash = pkg.find("/") ?? 999999u64
+    if pkg_slash < 999999u64 { return false }
     php_composer_side_safe(vendor) && php_composer_side_safe(pkg)
 }
 
@@ -230,10 +221,10 @@ fn php_composer_packages(name: str, raw: Option<std.json.Value>) -> std.Result<V
 fn php_composer_requested_raw(raw: Option<std.json.Value>) -> Option<std.json.Value> {
     let .Some(value) = raw else { return .None }
     match value.clone() {
-        .Object { .. } => php_json_field(value, "version"),
-        .Bool { .. } => .Some(value),
-        .Str { .. } => .Some(value),
-        _ => .Some(value),
+        .Object { .. } => php_json_field(value.clone(), "version"),
+        .Bool { .. } => .Some(value.clone()),
+        .Str { .. } => .Some(value.clone()),
+        _ => .Some(value.clone()),
     }
 }
 
@@ -255,8 +246,10 @@ fn php_composer_compatible(name: str, php_version: str, raw: Option<std.json.Val
     let minor = std.num.parse_u64(rest) ?? 0u64
     if major > 8 || (major == 8 && minor >= 5) {
         let is_object = match raw { .Some(.Object { .. }) => true, _ => false }
-        let path = if is_object { ["composer".clone(), "version".clone()] } else { ["composer".clone()] }
-        return .Err(php_issue(name, path,
+        let path = Vec.new<str>()
+        path.push("composer".clone())
+        if is_object { path.push("version".clone()) }
+        return .Err(php_issue(name, path.clone(),
             "Composer \"${release}\" cannot run on PHP ${php_version}.".clone(),
             "Set composer: \"2\" (2.10.2) or a newer exact pin.".clone()))
     }
@@ -404,12 +397,13 @@ fn php_unknown_extension_suggestion(canonical: str, allowed: Vec<str>) -> Option
     let max = if canonical.len() <= 4 { 1u64 } else { 2u64 }
     let best_name = ""
     let best_distance = 999999u64
-    for key in allowed {
+    for i in 0..allowed.len() {
+        let key = allowed[i].clone()
         if key == canonical { continue }
         let distance = php_damerau_distance(canonical.clone(), key.clone())
         if distance <= max && (distance < best_distance || (distance == best_distance && (best_name.is_empty() || key < best_name))) {
             best_distance = distance
-            best_name = key
+            best_name = key.clone()
         }
     }
     if best_name.is_empty() { .None } else { .Some("Did you mean \"${best_name}\"?".clone()) }
@@ -498,7 +492,7 @@ fn php_plan_extension(version: str, name: str, chosen: Vec<str>, mut planned: Ve
     let .Some(recipe) = php_recipe_lookup(name.clone()) else { return }
     let integrations = Vec.new<(str, str)>()
     for pair in recipe.integrates.clone() {
-        if chosen.contains(pair.0.clone()) { integrations.push(pair) }
+        if chosen.contains(pair.0.clone()) { integrations.push(pair.clone()) }
     }
     let earlier = Vec.new<str>()
     for required in recipe.needs.clone() {
@@ -520,7 +514,7 @@ fn php_plan_extension(version: str, name: str, chosen: Vec<str>, mut planned: Ve
     for other in earlier.clone() {
         if other > name.clone() { qualifies = true }
     }
-    let ini_name = if qualifies { .Some("docker-php-ext-zz-${name}.ini".clone()) } else { .None }
+    let ini_name: Option<str> = if qualifies { .Some("docker-php-ext-zz-${name}.ini".clone()) } else { .None }
     match source {
         .Core => planned.push(PlannedPhpExtension {
             name: name.clone(), core: true, source_version: "".clone(), source_url: "".clone(), source_sha256: "".clone(),

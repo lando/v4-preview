@@ -236,7 +236,7 @@ fn php_ini_expression(text: str) -> bool {
     // Grammar: unary := ~ unary | ! unary | ( expression ) | operand; expression := unary ((| & ^) unary)*.
     let position = 0u64
     let ok = php_ini_parse_expression(tokens.clone(), position, 0u64)
-    ok.0 && ok.1 == tokens.len()
+    ok.ok && ok.next == tokens.len()
 }
 
 struct PhpExprResult {
@@ -244,7 +244,7 @@ struct PhpExprResult {
     next: u64,
 }
 
-fn php_ini_parse_unary(tokens: Vec<str>, mut position: u64, depth: u64) -> PhpExprResult {
+fn php_ini_parse_unary(tokens: Vec<str>, position: u64, depth: u64) -> PhpExprResult {
     if depth > 64 || position >= tokens.len() { return PhpExprResult { ok: false, next: position } }
     let token = tokens[position].clone()
     if token == "~" || token == "!" {
@@ -260,18 +260,18 @@ fn php_ini_parse_unary(tokens: Vec<str>, mut position: u64, depth: u64) -> PhpEx
     PhpExprResult { ok: false, next: position }
 }
 
-fn php_ini_parse_expression(tokens: Vec<str>, mut position: u64, depth: u64) -> PhpExprResult {
+fn php_ini_parse_expression(tokens: Vec<str>, position: u64, depth: u64) -> PhpExprResult {
     let first = php_ini_parse_unary(tokens.clone(), position, depth)
     if !first.ok { return first }
-    position = first.next
-    while position < tokens.len() {
-        let token = tokens[position].clone()
+    let at = first.next
+    while at < tokens.len() {
+        let token = tokens[at].clone()
         if token != "|" && token != "&" && token != "^" { break }
-        let next = php_ini_parse_unary(tokens.clone(), position + 1, depth)
-        if !next.ok { return PhpExprResult { ok: false, next: position } }
-        position = next.next
+        let next = php_ini_parse_unary(tokens.clone(), at + 1, depth)
+        if !next.ok { return PhpExprResult { ok: false, next: at } }
+        at = next.next
     }
-    PhpExprResult { ok: true, next: position }
+    PhpExprResult { ok: true, next: at }
 }
 
 fn php_control_character(text: str) -> bool {
@@ -369,7 +369,7 @@ fn php_ini_render(name: str, raw: Option<std.json.Value>, artifact_source: str, 
         if !php_ini_key_safe(key.clone()) {
             return PhpIniRender { has_value: true, text: "".clone(),
                 issue: .Some(php_issue(name, ["ini".clone(), key.clone()],
-                    "${php_json_encode(key.clone())} is not a php.ini directive name.".clone(),
+                    "${std.json.encode(key.clone())} is not a php.ini directive name.".clone(),
                     "Use the directive name exactly as php.ini spells it: letters, digits, _ and -, with dots between segments, such as date.timezone.".clone())) }
         }
         if php_ini_reserved_word(key.clone()) {

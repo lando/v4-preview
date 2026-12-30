@@ -10,6 +10,7 @@ import {
   phpImageFor,
 } from "../../plugins/service-lando/src/services/default-images.ts";
 import {
+  PHP_BASELINE_INI_PATH,
   PHP_BASELINE_STEP_ID,
   phpBaselineBuildStep,
   renderPhpBaselineIni,
@@ -168,10 +169,10 @@ const composerMajorRows = Object.entries(PHP_COMPOSER_MAJORS).map(
 );
 const prereqSteps = SUPPORTED_PHP_VERSIONS.map((version) => {
   const basic = phpPrerequisitesBuildKeyInputs(version);
-  return `        ${literal(version)} => PhpPrerequisites { apt: ${vector(basic.aptPackages)}, extensions: ${vector(basic.extensions)}, command: ${literal(phpPrerequisitesCommand(version))} },`;
+  return `        ${literal(version)} => .Some(PhpPrerequisites { apt: ${vector(basic.aptPackages)}, extensions: ${vector(basic.extensions)}, command: ${literal(phpPrerequisitesCommand(version))} }),`;
 });
 const composerCommands = SUPPORTED_PHP_VERSIONS.map(
-  (version) => `${literal(version)} => ${vector(phpComposerCommand(version))},`,
+  (version) => `${literal(version)} => .Some(${vector(phpComposerCommand(version))}),`,
 );
 const baseline = phpBaselineBuildStep();
 const baselineKey = baseline.buildKeyInputs.phpBaseline;
@@ -180,7 +181,7 @@ const xdebugStep = (version) => {
   const command = step.command.replaceAll("__LANDO_XDEBUG_MODE__", "{{MODE}}");
   const acquisition = step.acquisitions[0];
   const inputs = step.buildKeyInputs.xdebug;
-  return `        ${literal(version)} => PhpXdebugStep {
+  return `        ${literal(version)} => .Some(PhpXdebugStep {
             command: ${literal(command)},
             version: ${literal(inputs.version)},
             url: ${literal(acquisition.url)},
@@ -188,14 +189,14 @@ const xdebugStep = (version) => {
             php_version: ${literal(version)},
             context_name: ${literal(acquisition.contextName)},
             tarball_path: ${literal(acquisition.path)},
-        },`;
+        }),`;
 };
 const xdebugScripts = PHP_VIA_MODES.map((via) => {
   const tasks = phpXdebugTooling("__LANDO_SERVICE__", via, "__LANDO_XDEBUG_MODE__");
   const script = tasks.xdebug.cmd[2]
     .replaceAll("__LANDO_SERVICE__", "{{SERVICE}}")
     .replaceAll("__LANDO_XDEBUG_MODE__", "{{MODE}}");
-  return `        ${literal(via)} => ${literal(script)},`;
+  return `        ${literal(via)} => .Some(${literal(script)}),`;
 });
 const wpCli = PHP_WP_CLI_STEP;
 const wpCliAcquisition = wpCli.acquisitions[0];
@@ -357,7 +358,11 @@ const body = [
     (source) => `(${literal(source.id)}, ${literal(source.label ?? "")}, ${literal(source.stream)})`,
   ).join(", ")}] }`,
   "",
+  `${'pub fn php_baseline_ini_path() -> str { '+literal(PHP_BASELINE_INI_PATH)+' }'}`,
+  "",
   lineArray("php_windows_bind_worker_lines", windowsBindWorkerIdentity(true)),
+  "",
+  lineArray("php_windows_bind_worker_lines_default", windowsBindWorkerIdentity(false)),
   "",
   lineArray("php_apache_plain_listener_directives", plainListenerCanonicalDirectives),
   "",
