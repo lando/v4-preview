@@ -344,6 +344,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
             .Object { .. } => if field.0 == "cause" {
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
+            } else if field.0 == "app" {
+                extra.push(ui.Detail { key: "appId", value: json_text(.Some(field.1.clone()), "id") })
             },
             .List(items) => {
                 let names = Vec.new<str>()
@@ -399,7 +401,7 @@ fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
 
 /// The reference's report names these first, in this order.
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["providerId", "cause", "kind", "operation", "service", "flag", "exitCode"].to_vec()
+    let first = ["appId", "providerId", "cause", "kind", "operation", "service", "flag", "exitCode"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }

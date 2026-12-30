@@ -66,6 +66,10 @@ fn attempt(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>
     let session = open_session(request, command, true)?
     ActivationHooks.before_apply(session.desired)?
     session.require_approval(command, request.consent, ask)?
+    if session.changes_provider() && session.desired.provider == "docker" {
+        // Whether another provider works at all matters more than which one the app runs on.
+        let _ = reach_engine(session.engine_selection(.App { id: session.desired.id.clone() }), session.cancel)?
+    }
     let _ = session.admit(how)?
     let selected = session.engine_selection(.App { id: session.desired.id.clone() })
     let reached = reach_engine(selected, session.cancel)?
@@ -100,6 +104,10 @@ fn AppSession.admit(mut session: AppSession, how: Activation) -> Vec<str>
     session.require_own_name()?
     if session.applied is .Some(record) { refuse_unported_changes(how.command(), record, session.desired)? }
     selection
+}
+
+fn AppSession.changes_provider(session: AppSession) -> bool {
+    session.applied is .Some(record) && record.provider != session.desired.provider
 }
 
 /// The services this command acts on; empty for the whole app. A restart does
@@ -360,6 +368,7 @@ fn inadmissible(issues: Vec<plan.AdmissionIssue>) -> Failure {
 /// Landofile keeps its container, and a database needs its data migrated.
 fn refuse_unported_changes(command: str, applied: plan.AppliedAppPlan, desired: plan.AppPlan) fails { Failure } {
     if applied.provider != desired.provider {
+        if !known_provider(desired.provider) { fail .ProviderNotInstalled { provider: desired.provider.clone() } }
         fail .PlacementConflict { app: desired.id.clone(), root: desired.root.clone(),
             desired: desired.provider.clone(), recorded: applied.provider.clone() }
     }
