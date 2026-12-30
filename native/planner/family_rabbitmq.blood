@@ -1,0 +1,259 @@
+namespace planner
+
+const RABBITMQ_PORT: u64 = 5672
+const RABBITMQ_MANAGEMENT_PORT: u64 = 15672
+const RABBITMQ_DATA_TARGET: str = "/var/lib/rabbitmq"
+const RABBITMQ_FEATURE_ID: str = "service-lando.rabbitmq"
+
+fn rabbitmq_artifact(version: str) -> str {
+    if version == "3" { "rabbitmq:3-management".clone() } else { "rabbitmq:4-management".clone() }
+}
+
+fn rabbitmq_reserved_use(port: u64) -> Option<str> {
+    if port == 4369 { return .Some("EPMD".clone()) }
+    if port == RABBITMQ_MANAGEMENT_PORT { return .Some("management UI".clone()) }
+    if port == 15692 { return .Some("Prometheus".clone()) }
+    .None
+}
+
+fn rabbitmq_assert_listener(name: str, config: ServiceConfig, planned: plan.Port) -> std.Result<(), Issue> {
+    match config.environment.lookup("RABBITMQ_NODE_PORT".clone()) {
+        .Some(raw) => match raw {
+            .Str { value } => match tool_parse_port_text(value.clone()) {
+                .Some(port) => {
+                    if port != port_number(planned) {
+                        match rabbitmq_reserved_use(port) {
+                            .Some(use) => return .Err(tool_env_issue(name, "RABBITMQ_NODE_PORT".clone(),
+                                "RABBITMQ_NODE_PORT is ${value}, which RabbitMQ reserves for its ${use}.",
+                                "Remove it and set port: to another TCP port number; Lando sets RABBITMQ_NODE_PORT from port:.")),
+                            .None => {},
+                        }
+                        return .Err(tool_env_issue(name, "RABBITMQ_NODE_PORT".clone(),
+                            "RABBITMQ_NODE_PORT is ${value}, but the service listens on ${port_number(planned)}.",
+                            "Set port: ${value} instead; Lando sets RABBITMQ_NODE_PORT from port:."))
+                    }
+                },
+                .None => return .Err(tool_env_issue(name, "RABBITMQ_NODE_PORT".clone(),
+                    "RABBITMQ_NODE_PORT is \"${value}\", which is not a TCP port number.",
+                    "Remove it and set port: instead; Lando sets RABBITMQ_NODE_PORT from port:.")),
+            },
+            _ => return .Err(tool_env_issue(name, "RABBITMQ_NODE_PORT".clone(),
+                "RABBITMQ_NODE_PORT requires a literal TCP port number.",
+                "Remove it and set port: instead; Lando sets RABBITMQ_NODE_PORT from port:.")),
+        },
+        .None => {},
+    }
+    match rabbitmq_reserved_use(port_number(planned)) {
+        .Some(use) => return .Err(tool_field_issue(name, "port".clone(),
+            "RabbitMQ listens on port ${port_number(planned)}, which RabbitMQ reserves for its ${use}.",
+            "Set port: to another TCP port number.")),
+        .None => {},
+    }
+    .Ok(())
+}
+
+fn rabbitmq_distribution_port(name: str, config: ServiceConfig, planned: plan.Port) -> std.Result<u64, Issue> {
+    let authored = config.environment.lookup("RABBITMQ_DIST_PORT".clone())
+    let distribution = match authored.clone() {
+        .None => {
+            let derived = port_number(planned) + 20000
+            if derived > 65535 {
+                return .Err(tool_field_issue(name.clone(), "port".clone(),
+                    "Port ${port_number(planned)} makes RabbitMQ's distribution port (port + 20000 = ${derived}) exceed 65535.",
+                    "Set port: to at most 45535, or set RABBITMQ_DIST_PORT to a TCP port number."))
+            }
+            derived
+        },
+        .Some(.Str { value }) => match tool_parse_port_text(value.clone()) {
+            .Some(port) => port,
+            .None => return .Err(tool_env_issue(name, "RABBITMQ_DIST_PORT".clone(),
+                "RABBITMQ_DIST_PORT is \"${value}\", which is not a TCP port number (1-65535).",
+                "Set RABBITMQ_DIST_PORT to a TCP port number (1-65535).")),
+        },
+        .Some(_) => return .Err(tool_env_issue(name, "RABBITMQ_DIST_PORT".clone(),
+            "RABBITMQ_DIST_PORT requires a literal TCP port number.",
+            "Set RABBITMQ_DIST_PORT to a TCP port number (1-65535).")),
+    }
+    let use: Option<str> = if distribution == port_number(planned) {
+        .Some("AMQP listener".clone())
+    } else {
+        rabbitmq_reserved_use(distribution)
+    }
+    match use {
+        .Some(use) => {
+            let message = "RabbitMQ's distribution port is ${distribution}, which conflicts with the ${use} port."
+            if authored is .None {
+                return .Err(tool_field_issue(name, "port".clone(), message,
+                    "Set RABBITMQ_DIST_PORT to a different TCP port number."))
+            }
+            return .Err(tool_env_issue(name, "RABBITMQ_DIST_PORT".clone(), message,
+                "Set RABBITMQ_DIST_PORT to a different TCP port number."))
+        },
+        .None => {},
+    }
+    .Ok(distribution)
+}
+
+fn rabbitmq_literal(name: str, config: ServiceConfig, key: str) -> std.Result<Option<str>, Issue> {
+    match config.environment.lookup(key.clone()) {
+        .None => .Ok(.None),
+        .Some(.Str { value }) => .Ok(.Some(value.clone())),
+        .Some(_) => .Err(tool_env_issue(name, key,
+            "This setting requires literal text at plan time.",
+            "Use a literal value rather than a secret binding.")),
+    }
+}
+
+fn rabbitmq_node_host(ctx: PlannerContext, draft: ServiceDraft) -> str {
+    service_container_name(ctx.data_slug.clone(), draft.name.clone())
+}
+
+fn apply_rabbitmq_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let planned = match draft.planned_port { .Some(port) => port, .None => return }
+    let config = draft.config.clone()
+    let version = if draft.service_type_id == "rabbitmq:3" { "3".clone() } else { "4".clone() }
+    let stock = rabbitmq_artifact(version)
+    let image = config.image.clone() ?? stock
+    draft.artifact = .Some(ref_artifact(image))
+    let user = tool_env_value(config.clone(), "RABBITMQ_DEFAULT_USER".clone(), "lando".clone())
+    let pass = tool_env_value(config.clone(), "RABBITMQ_DEFAULT_PASS".clone(), "lando".clone())
+    env_set(mut draft, "RABBITMQ_DEFAULT_USER", user.clone())
+    env_set(mut draft, "RABBITMQ_DEFAULT_PASS", pass.clone())
+    env_text(mut draft, "RABBITMQ_NODE_PORT", "${port_number(planned)}")
+    match config.environment.lookup("RABBITMQ_NODENAME".clone()) {
+        .Some(raw) => match tool_env_json(raw) {
+            .Some(value) => env_set(mut draft, "RABBITMQ_NODENAME", value),
+            .None => {},
+        },
+        .None => {
+            let node = "rabbit@${rabbitmq_node_host(ctx.clone(), draft.clone())}".clone()
+            env_text(mut draft, "RABBITMQ_NODENAME", node)
+            let app_host = service_container_name(ctx.slug.clone(), draft.name.clone())
+            if rabbitmq_node_host(ctx.clone(), draft.clone()) != app_host {
+                add_host_alias(mut draft, rabbitmq_node_host(ctx, draft.clone()), "127.0.0.1".clone())
+            }
+        },
+    }
+    add_store(mut draft, StoreSpec {
+        name: service_store_name(ctx.data_slug.clone(), draft.name.clone(), "rabbitmq-data".clone()),
+        target: RABBITMQ_DATA_TARGET.clone(), scope: .Service, kind: .Data, origin: .Service,
+    })
+    draft.healthcheck = .Some(tool_tcp_healthcheck(planned, 30.0, .None))
+    draft.readiness = .Some(tool_tcp_healthcheck(planned, 30.0, .Some([
+        "rabbitmq-diagnostics".clone(), "-q".clone(), "ping".clone(),
+    ])))
+    draft.readiness_source = .Some(.Contributed)
+    if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
+    if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+}
+
+fn rabbitmq_claims() -> Vec<str> { tools_common_claims() }
+
+fn rabbitmq_types() -> Vec<TypeDef> {
+    let homes = Map.new<str, str>()
+    homes.insert("root".clone(), "/root".clone())
+    let identity = ImageIdentity { default_user: "root".clone(), homes }
+    let versions = Vec.new<str>()
+    versions.push("3".clone()); versions.push("4".clone())
+    let artifacts = Map.new<str, str>()
+    artifacts.insert("3".clone(), "rabbitmq:3-management".clone())
+    artifacts.insert("4".clone(), "rabbitmq:4-management".clone())
+    let defs = Vec.new<TypeDef>()
+    defs.push(TypeDef {
+        id: "rabbitmq".clone(), family: "rabbitmq".clone(), base: "lando".clone(),
+        versions: versions.clone(), artifacts: artifacts.clone(),
+        default_artifact: "rabbitmq:4-management".clone(),
+        default_port: .Some(RABBITMQ_PORT), image_identity: identity.clone(),
+    })
+    defs.push(TypeDef {
+        id: "rabbitmq:3".clone(), family: "rabbitmq".clone(), base: "lando".clone(),
+        versions, artifacts: artifacts.clone(), default_artifact: "rabbitmq:3-management".clone(),
+        default_port: .Some(RABBITMQ_PORT), image_identity: identity.clone(),
+    })
+    defs.push(TypeDef {
+        id: "rabbitmq:4".clone(), family: "rabbitmq".clone(), base: "lando".clone(),
+        default_artifact: "rabbitmq:4-management".clone(),
+        default_port: .Some(RABBITMQ_PORT), image_identity: identity,
+    })
+    defs
+}
+
+fn rabbitmq_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    if reference != "rabbitmq" && reference != "rabbitmq:3" && reference != "rabbitmq:4" {
+        return .Err(Issue {
+            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            message: "Unsupported RabbitMQ service type ${reference}.".clone(),
+            remediation: "Use type: rabbitmq, rabbitmq:3 or rabbitmq:4.".clone(),
+        })
+    }
+    match tool_reject_extra_args(draft.name.clone(), "rabbitmq".clone(), draft.config.clone(),
+        "This service starts from the image default and is configured through RabbitMQ environment. Put flags in command:, or remove extraArgs.") {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    let raw = draft.config.port ?? RABBITMQ_PORT
+    let planned = match require_port(draft.name.clone(), raw.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    match rabbitmq_assert_listener(draft.name.clone(), draft.config.clone(), planned) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    match rabbitmq_distribution_port(draft.name.clone(), draft.config.clone(), planned) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    let user = match rabbitmq_literal(draft.name.clone(), draft.config.clone(), "RABBITMQ_DEFAULT_USER".clone()) {
+        .Ok(value) => value ?? "lando".clone(),
+        .Err(issue) => return .Err(issue),
+    }
+    let pass = match rabbitmq_literal(draft.name.clone(), draft.config.clone(), "RABBITMQ_DEFAULT_PASS".clone()) {
+        .Ok(value) => value ?? "lando".clone(),
+        .Err(issue) => return .Err(issue),
+    }
+    let version = if reference == "rabbitmq:3" { "3".clone() } else { "4".clone() }
+    let stock = rabbitmq_artifact(version)
+    draft.plan_type = "rabbitmq".clone()
+    draft.service_type_id = reference.clone()
+    draft.base = "lando".clone()
+    draft.planned_port = .Some(planned)
+    let homes = Map.new<str, str>()
+    homes.insert("root".clone(), "/root".clone())
+    draft.image_identity = ImageIdentity { default_user: "root".clone(), homes }
+    draft.custom_image = tool_custom_image(draft.config.clone(), stock)
+    tool_disable_app_mount(mut draft)
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp".clone(), port: planned, name: draft.name.clone(), primary: true,
+    })
+    let management = match require_named_port(["services".clone(), draft.name.clone(), "port".clone()], RABBITMQ_MANAGEMENT_PORT.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "http".clone(), port: management, name: "management".clone(), primary: false,
+    })
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: "rabbitmqctl".clone(), cmd_string: .Some("rabbitmqctl".clone()), description: "".clone(), wrapper: true,
+    })
+    let admin_cmd = Vec.new<str>()
+    admin_cmd.push("rabbitmqadmin".clone())
+    admin_cmd.push("--username".clone())
+    admin_cmd.push(user)
+    admin_cmd.push("--password".clone())
+    admin_cmd.push(pass)
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: "rabbitmqadmin".clone(), cmd: admin_cmd, description: "".clone(), wrapper: true,
+    })
+    prepare_authored_process(port_number(planned), mut draft)
+    draft.features.push(feature_spec(RABBITMQ_FEATURE_ID.clone(), 600, apply_rabbitmq_feature))
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn rabbitmq_family() -> Family {
+    Family { id: "rabbitmq".clone(), types: rabbitmq_types, claims: rabbitmq_claims, resolve: rabbitmq_family_resolve }
+}

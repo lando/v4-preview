@@ -172,6 +172,19 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
     RoutePass { routes, infos, hosts }
 }
 
+fn routes_use_https_or_certs(drafts: Vec<ServiceDraft>, routes: Vec<plan.RoutePlan>) -> bool {
+    for route in routes {
+        if route.scheme is .Https { return true }
+    }
+    for draft in drafts {
+        match tls_cert_value(draft.config) {
+            .Some(true) => return true,
+            _ => {},
+        }
+    }
+    false
+}
+
 fn parse_resolved_at(text: str) -> std.Result<plan.ResolvedAt, Issue> {
     let parsed = std.time.parse_rfc3339(text) catch {
         std.Malformed { .. } => return .Err(validation_issue(["metadata", "resolvedAt"], "resolvedAt must be an ISO UTC timestamp.", "Supply a valid ISO timestamp."))
@@ -314,7 +327,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     declare_app_endpoints(ctx.clone(), mut drafts)
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
-    let local_ca = route_pass.routes.len() > 0
+    let local_ca = routes_use_https_or_certs(drafts.clone(), route_pass.routes.clone())
     match apply_app_features(ctx.clone(), mut drafts) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),

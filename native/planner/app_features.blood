@@ -15,7 +15,7 @@ pub fn noop_app_declare_endpoints(_ctx: PlannerContext, mut _drafts: Vec<Service
 }
 
 pub fn builtin_app_features() -> Vec<AppFeature> {
-    [adminer_wire_feature()]
+    [mailpit_wire_feature(), adminer_wire_feature(), phpmyadmin_wire_feature(), xhgui_wire_feature()]
 }
 
 pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {

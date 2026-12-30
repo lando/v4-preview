@@ -47,8 +47,10 @@ pub struct DependencyConfig {
 @derive(std.Json)
 pub struct CredsConfig {
     pub user: Option<str> = .None,
-    pub password: Option<str> = .None,
+    pub password: Option<std.json.Value> = .None,
     pub database: Option<str> = .None,
+    @std.Json(rename: "rootPassword")
+    pub root_password: Option<std.json.Value> = .None,
 }
 
 @derive(std.Json)

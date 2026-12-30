@@ -125,7 +125,7 @@ pub fn tool_tcp_healthcheck(port: plan.Port, start_period: f64, command: Option<
                 fallback_port: .None,
             },
             command: match command {
-                .Some(argv) => .Some(.Argv { value: argv }),
+                .Some(argv) => .Some(.Argv { value: argv.clone() }),
                 .None => .None,
             },
             url: .None,
@@ -137,7 +137,7 @@ pub fn tool_tcp_healthcheck(port: plan.Port, start_period: f64, command: Option<
 
 pub fn tool_inline_mount(target: str, content: str) -> plan.MountPlan {
     .Inline { value: plan.InlineMountPlan {
-        target, content, mode: 292, origin: .Some(.Service),
+        target: target.clone(), content: content.clone(), mode: 292, origin: .Some(.Service),
     } }
 }
 
@@ -161,6 +161,24 @@ fn tool_authored_mount_targets(config: ServiceConfig) -> Vec<str> {
     let targets = Vec.new<str>()
     for raw in config.mounts.clone() {
         match raw {
+            .Object { keys, values } => {
+                let ks = keys.view_of()
+                let vs = values.view_of()
+                for i in 0..ks.len() {
+                    if ks[i] == "target" {
+                        if vs[i] is .Str { value: text } { targets.push(text.clone()) }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    for raw in config.volumes.clone() {
+        match raw {
+            .Str { value: spec } => {
+                let parts = spec.split(":")
+                if parts.len() >= 2 { targets.push(parts[1].clone()) }
+            },
             .Object { keys, values } => {
                 let ks = keys.view_of()
                 let vs = values.view_of()
@@ -480,4 +498,155 @@ pub fn tool_extra_args_strings(name: str, config: ServiceConfig) -> std.Result<V
         }
     }
     .Ok(out)
+}
+
+pub fn tool_json_quote(text: str) -> str {
+    let out = "\"".clone()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 34 {
+            out = "${out}\\\"".clone()
+        } else if b == 92 {
+            out = "${out}\\\\".clone()
+        } else if b == 10 {
+            out = "${out}\\n".clone()
+        } else if b == 13 {
+            out = "${out}\\r".clone()
+        } else if b == 9 {
+            out = "${out}\\t".clone()
+        } else {
+            out = "${out}${text[i..i + 1]}".clone()
+        }
+    }
+    "${out}\"".clone()
+}
+
+pub fn tool_canonical_container_target(target: str) -> str {
+    if !target.starts_with("/") { return target.clone() }
+    let parts = Vec.new<str>()
+    for part in target.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { continue }
+        parts.push(part.clone())
+    }
+    if parts.len() == 0 { return "/".clone() }
+    let out = ""
+    for part in parts {
+        out = "${out}/${part}".clone()
+    }
+    out
+}
+
+pub fn tool_canonical_sqlite_path(value: str) -> str {
+    let parts = Vec.new<str>()
+    for part in value.split("/") {
+        if part.is_empty() || part == "." { continue }
+        parts.push(part.clone())
+    }
+    let out = ""
+    let first = true
+    for part in parts {
+        if first {
+            out = part.clone()
+            first = false
+        } else {
+            out = "${out}/${part}".clone()
+        }
+    }
+    out
+}
+
+pub fn tool_env_values_agree(left: plan.EnvironmentValue, right: plan.EnvironmentValue) -> bool {
+    match left {
+        .String { value } => match right {
+            .String { value: other } => value == other,
+            _ => false,
+        },
+        .SecretRef { value } => match right {
+            .SecretRef { value: other } => value.reference == other.reference,
+            _ => false,
+        },
+        .BoundText { value } => match right {
+            .BoundText { value: other } => {
+                if value.parts.len() != other.parts.len() { return false }
+                for i in 0..value.parts.len() {
+                    match value.parts[i].clone() {
+                        .String { value: text } => match other.parts[i].clone() {
+                            .String { value: other_text } => if text != other_text { return false },
+                            _ => return false,
+                        },
+                        .BoundTextReference { value: ref } => match other.parts[i].clone() {
+                            .BoundTextReference { value: other_ref } => {
+                                if ref.reference != other_ref.reference { return false }
+                                if !(ref.encoding is .Raw && other_ref.encoding is .Raw) &&
+                                   !(ref.encoding is .UriComponent && other_ref.encoding is .UriComponent) { return false }
+                            },
+                            _ => return false,
+                        },
+                    }
+                }
+                true
+            },
+            _ => false,
+        },
+        .RouteText { value } => match right {
+            .RouteText { value: other } => {
+                if value.parts.len() != other.parts.len() { return false }
+                for i in 0..value.parts.len() {
+                    match value.parts[i].clone() {
+                        .String { value: text } => match other.parts[i].clone() {
+                            .String { value: other_text } => if text != other_text { return false },
+                            _ => return false,
+                        },
+                        .RouteUrlPart { value: part } => match other.parts[i].clone() {
+                            .RouteUrlPart { value: other_part } => {
+                                if part.service != other_part.service { return false }
+                                let member_same = match part.member.clone() {
+                                    .None => other_part.member is .None,
+                                    .Some(.Hostname) => other_part.member is .Some(.Hostname),
+                                    .Some(.Origin) => other_part.member is .Some(.Origin),
+                                    .Some(.PublicPort) => other_part.member is .Some(.PublicPort),
+                                    .Some(.Scheme) => other_part.member is .Some(.Scheme),
+                                }
+                                if !member_same { return false }
+                                if !(part.encoding is .Raw && other_part.encoding is .Raw) &&
+                                   !(part.encoding is .UriComponent && other_part.encoding is .UriComponent) { return false }
+                            },
+                            _ => return false,
+                        },
+                    }
+                }
+                true
+            },
+            _ => false,
+        },
+    }
+}
+
+fn tool_json_text(raw: std.json.Value, key: str) -> str {
+    match json_field(raw, key.clone()) {
+        .Some(.Str { value }) => value.clone(),
+        _ => "".clone(),
+    }
+}
+
+pub fn tool_msmtp_build_step_command(family: str, host: str, port: u64) -> str {
+    let pin = msmtp_pin(family)
+    let suite = tool_json_text(pin.clone(), "suite".clone())
+    let snapshot = tool_json_text(pin.clone(), "snapshot".clone())
+    let package = tool_json_text(pin.clone(), "package".clone())
+    let version = tool_json_text(pin.clone(), "version".clone())
+    let source = "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${snapshot}/ ${suite} main".clone()
+    let apt = "apt-get -o Dir::Etc::SourceList=\"$$LANDO_MSMTP_LIST\" -o Dir::Etc::SourceParts=- -o Acquire::Check-Valid-Until=false".clone()
+    let sendmail = "sendmail_path = \"/usr/bin/msmtp --host=${host} --port=${port} --from=lando@localhost -t\"".clone()
+    let parts = Vec.new<str>()
+    parts.push("set -eu".clone())
+    parts.push("LANDO_MSMTP_LIST=\"$$(mktemp)\"".clone())
+    parts.push("printf '%s\\n' '${source}' > \"$$LANDO_MSMTP_LIST\"".clone())
+    parts.push("${apt} update".clone())
+    parts.push("DEBIAN_FRONTEND=noninteractive ${apt} install -y --no-install-recommends ${package}=${version}".clone())
+    parts.push("rm -f \"$$LANDO_MSMTP_LIST\"".clone())
+    parts.push("rm -rf /var/lib/apt/lists/*".clone())
+    parts.push("printf '%s\\n' '${sendmail}' > /usr/local/etc/php/conf.d/zz-lando-mailpit.ini".clone())
+    std.text.join(parts, " && ")
 }

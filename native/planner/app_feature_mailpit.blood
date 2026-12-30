@@ -1,0 +1,163 @@
+namespace planner
+
+fn mailpit_php_targets(drafts: Vec<ServiceDraft>) -> Vec<ServiceDraft> {
+    let out = Vec.new<ServiceDraft>()
+    for draft in drafts {
+        if draft_has_feature(draft.clone(), "service-lando.php".clone()) {
+            out.push(draft.clone())
+        }
+    }
+    out
+}
+
+fn mailpit_author_mail_from(draft: ServiceDraft) -> std.Result<Option<Vec<str>>, Issue> {
+    match draft.config.mail_from.clone() {
+        .None => .Ok(.None),
+        .Some(.Bool { value: false }) => .Ok(.Some([])),
+        .Some(.List { items }) => {
+            let out = Vec.new<str>()
+            for item in items.view_of() {
+                match item {
+                    .Str { value } => if !out.contains(value.clone()) { out.push(value.clone()) },
+                    _ => return .Err(tool_field_issue(draft.name.clone(), "mailFrom".clone(),
+                        "Expected false or a list of service names.".clone(),
+                        "Set mailFrom to false or a list of PHP service names.".clone())),
+                }
+            }
+            .Ok(.Some(out))
+        },
+        .Some(_) => .Err(tool_field_issue(draft.name.clone(), "mailFrom".clone(),
+            "Expected false or a list of service names.".clone(),
+            "Set mailFrom to false or a list of PHP service names.".clone())),
+    }
+}
+
+fn mailpit_policy_family(feature: str, sender: ServiceDraft, mail_name: str) -> std.Result<str, Issue> {
+    let .Some(provenance) = sender.provenance.clone() else {
+        return .Err(validation_issue(["services".clone(), sender.name.clone(), "type".clone()],
+            "Mailpit cannot pin msmtp for PHP service ${sender.name}: the resolved service policy is missing.".clone(),
+            "Resolve the PHP service before running mail wiring.".clone()))
+    }
+    let .Some(policy) = provenance.lookup("@lando/service-lando/php-runtime-policy".clone()) else {
+        return .Err(validation_issue(["services".clone(), sender.name.clone(), "type".clone()],
+            "Mailpit cannot pin msmtp for PHP service ${sender.name}: the resolved service policy is missing.".clone(),
+            "Resolve the PHP service before running mail wiring.".clone()))
+    }
+    let .Some(base_family) = json_field(policy.clone(), "baseFamily".clone()) else {
+        return .Err(validation_issue(["services".clone(), sender.name.clone(), "type".clone()],
+            "Mailpit cannot pin msmtp for PHP service ${sender.name}: the resolved service policy is missing.".clone(),
+            "Resolve the PHP service before running mail wiring.".clone()))
+    }
+    let kind = tool_json_text(base_family.clone(), "kind".clone())
+    if kind == "known" {
+        let family = tool_json_text(base_family, "family".clone())
+        if family == "debian-bookworm" || family == "debian-bullseye" {
+            return .Ok(family)
+        }
+    }
+    let reason = tool_json_text(base_family.clone(), "reason".clone())
+    let reference = match json_field(policy, "reference".clone()) {
+        .Some(.Str { value }) => value.clone(),
+        _ => "".clone(),
+    }
+    let exclusion = "Leave ${sender.name} out of mailFrom by listing other services, or set mailFrom: false.".clone()
+    let _ = feature
+    let _ = mail_name
+    if reason == "replacement-build" {
+        return .Err(validation_issue(["services".clone(), sender.name.clone(), "image".clone()],
+            "Mailpit cannot pin msmtp for PHP service ${sender.name}: the replacement Dockerfile result voids base-family proof from an image reference.".clone(),
+            "Use a known image without a replacement build. ${exclusion}".clone()))
+    }
+    let shown = if reference.is_empty() { "(none)".clone() } else { reference }
+    .Err(validation_issue(["services".clone(), sender.name.clone(), "image".clone()],
+        "Mailpit cannot pin msmtp for PHP service ${sender.name}: image ${shown} proves no supported base image family.".clone(),
+        "Use a canonical php:<version>-<via>-bookworm (debian-bookworm) or php:<version>-<via>-bullseye (debian-bullseye) reference. ${exclusion}".clone()))
+}
+
+fn apply_mailpit_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let mails = Vec.new<ServiceDraft>()
+    for draft in drafts.clone() {
+        if draft.plan_type == "mailpit" { mails.push(draft.clone()) }
+    }
+    if mails.len() == 0 { return .Ok(()) }
+    let php = mailpit_php_targets(drafts.clone())
+    let pins = Map.new<str, str>()
+    let wiring_names = Map.new<str, Vec<str>>()
+    for mail in mails.clone() {
+        let authored = match mailpit_author_mail_from(mail.clone()) {
+            .Ok(value) => value,
+            .Err(issue) => return .Err(issue),
+        }
+        let names = match authored {
+            .None => {
+                let all = Vec.new<str>()
+                for sender in php.clone() { all.push(sender.name.clone()) }
+                all
+            },
+            .Some(list) => list,
+        }
+        for name in names.clone() {
+            let found = false
+            for sender in php.clone() {
+                if sender.name == name {
+                    found = true
+                    if !pins.contains(name.clone()) {
+                        match mailpit_policy_family("service-lando.mailpit.wire".clone(), sender.clone(), mail.name.clone()) {
+                            .Ok(family) => { pins.insert(name.clone(), family); },
+                            .Err(issue) => return .Err(issue),
+                        }
+                    }
+                }
+            }
+            if !found {
+                return .Err(validation_issue(
+                    ["services".clone(), mail.name.clone(), "mailFrom".clone()],
+                    "Mailpit service ${mail.name} mailFrom target ${name} is not a resolved PHP service.".clone(),
+                    "Choose existing PHP service names in mailFrom, omit it for all PHP services, or set it to false.".clone()))
+            }
+        }
+        wiring_names.insert(mail.name.clone(), names)
+    }
+    for mail in mails.clone() {
+        let names = wiring_names.get(mail.name.clone()) ?? []
+        let port = match mail.planned_port { .Some(port) => port_number(port), .None => 1025u64 }
+        for name in names {
+            let mut_idx: Option<u64> = .None
+            for i in 0..drafts.len() {
+                if drafts[i].name == name { mut_idx = .Some(i) }
+            }
+            let .Some(index) = mut_idx else { continue }
+            let draft = drafts[index].clone()
+            env_text(mut draft, "LANDO_MAIL_HOST", mail.name.clone())
+            env_text(mut draft, "LANDO_MAIL_PORT", "${port}")
+            add_dependency(mut draft, plan.DependencyPlan {
+                service: mail.name.clone(), condition: .ServiceStarted, required: true,
+            })
+            let family = pins.get(name.clone()) ?? "debian-bookworm".clone()
+            let inputs = Map.new<str, std.json.Value>()
+            inputs.insert("mailpit".clone(), json_object([
+                ("host".clone(), json_str(mail.name.clone())),
+                ("port".clone(), json_u64(port)),
+            ]))
+            inputs.insert("msmtp".clone(), msmtp_pin(family.clone()))
+            add_build_step(mut draft, BuildStepSpec {
+                id: "service-lando.php:mailpit".clone(),
+                phase: "build".clone(),
+                command: .Shell { value: tool_msmtp_build_step_command(family, mail.name.clone(), port) },
+                user: .Some("root".clone()),
+                build_key_inputs: .Some(inputs),
+            })
+            drafts[index] = draft
+        }
+    }
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn mailpit_wire_feature() -> AppFeature {
+    AppFeature {
+        id: "service-lando.mailpit.wire".clone(),
+        declare_endpoints: noop_app_declare_endpoints,
+        apply: apply_mailpit_wire,
+    }
+}

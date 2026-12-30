@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { NODE_PACKAGE_CACHE_PRELOAD_SOURCE } from "../../plugins/service-lando/src/services/node-package-cache.ts";
 import { landoErrorPageBytes } from "../../plugins/service-lando/src/services/http-errors.ts";
 import { adminerPlugin } from "../../plugins/service-lando/src/services/_adminer-plugin.ts";
+import { MSMTP_PINS } from "../../plugins/service-lando/src/services/php-msmtp.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "generated.blood");
@@ -15,6 +16,20 @@ function raw(text) {
   return `r####"${text}"####`;
 }
 
+
+const msmtpFamilies = Object.keys(MSMTP_PINS.families);
+const msmtpRows = msmtpFamilies.map((family) => {
+  const pin = { family, ...MSMTP_PINS.families[family] };
+  return `        ${JSON.stringify(family)} => ${raw(JSON.stringify(pin))},`;
+});
+const msmtpFn = `pub fn msmtp_pin(family: str) -> std.json.Value {
+    let text = match family {
+${msmtpRows.join("\n")}
+        _ => "null",
+    }
+    std.json.Value.parse(text) catch { _ => .Null }
+}`;
+
 const lines = [
   "namespace planner",
   "",
@@ -23,6 +38,8 @@ const lines = [
   `pub fn node_cache_preload() -> str { ${raw(NODE_PACKAGE_CACHE_PRELOAD_SOURCE)} }`,
   "",
   `pub fn adminer_plugin() -> str { ${raw(adminerPlugin)} }`,
+  "",
+  msmtpFn,
   "",
   "pub fn error_page(status: str) -> str {",
   "    match status {",
