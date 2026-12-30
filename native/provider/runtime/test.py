@@ -232,6 +232,9 @@ class FakeEngine:
         if route == "/v6.0.0/exec/eid/json" and method == "GET":
             self.send(c, 200, json.dumps({"Running": False, "ExitCode": 0}))
             return
+        if route.endswith("/resize") and "/exec/" in route and method == "POST":
+            self.send(c, 200, b"")
+            return
         if route.startswith("/v6.0.0/networks/") and route.endswith("/disconnect"):
             net = route[len("/v6.0.0/networks/"):-len("/disconnect")]
             data = json.loads(body)

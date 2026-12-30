@@ -1,6 +1,7 @@
 namespace provider_dev
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Signals } {
+    provide { state.StateHost } {
     let args = std.os.args()
     if args.len() < 3 {
         std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <apply|stop|remove|exec|logs|inspect|observe> [options] [-- command...]")
@@ -153,6 +154,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         tail_option, remove_volumes, user_option, cwd_option, effective_stdin)
     std.sys.Signals.close(watcher) ?? ()
     status
+    }
 }
 
 fn derive_cache_root(plan: plan.AppliedAppPlan) -> str {
@@ -211,7 +213,7 @@ fn lock_failure(error: state.LockError) -> u8 needs { std.sys.Stdio } {
 fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: plan.ExecutablePlan,
     plan: plan.AppliedAppPlan, token: provider_runtime.CancelToken, services: Vec<str>, command: Vec<str>, follow: bool,
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
-    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process } {
+    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost } {
     match action {
         "apply" => {
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
@@ -277,13 +279,65 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: pla
                 std.sys.Stdio.eprintln("exec needs --service and a command after --")
                 return 2
             }
-            let options = provider_runtime.ExecOptions { stdin: stdin.clone(), user: user.clone(), cwd: cwd.clone() }
-            let result = match try provider_runtime.exec_command(engine, plan, service, command, options, token) {
+            let owned = match try provider_runtime.own_container(engine, plan, service.clone(), token) {
                 .Ok(value) => value,
                 .Err(error) => return report_failure("exec", error),
             }
-            let ok = result.exit_code == 0
-            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":${ok},\"exitCode\":${result.exit_code},\"stdout\":${provider_runtime.q(result.stdout)},\"stderr\":${provider_runtime.q(result.stderr)}}\n")) ?? ()
+            let spec = provider_runtime.ExecSpec {
+                argv: command.clone(), user: user.clone(), cwd: cwd.clone(),
+                attach_stdin: !stdin.is_empty(),
+            }
+            let stream = match try provider_runtime.open_exec(engine, owned, spec, token) {
+                .Ok(value) => value,
+                .Err(error) => return report_failure("exec", error),
+            }
+            let offset = 0u64
+            let stdin_done = stdin.is_empty()
+            if stdin_done { provider_runtime.ExecStream.end_stdin(mut stream) }
+            let stdout = ""
+            let stderr = ""
+            loop {
+                if !stdin_done && offset < stdin.len() {
+                    let end = offset + 8192
+                    if end > stdin.len() { end = stdin.len() }
+                    let piece = Vec.new<u8>()
+                    let i = offset
+                    while i < end {
+                        piece.push(stdin[i])
+                        i += 1
+                    }
+                    let wrote = match try provider_runtime.ExecStream.write(mut stream, piece) {
+                        .Ok(count) => count,
+                        .Err(error) => {
+                            stream.close()
+                            return report_failure("exec", error)
+                        },
+                    }
+                    offset += wrote
+                    if offset >= stdin.len() {
+                        provider_runtime.ExecStream.end_stdin(mut stream)
+                        stdin_done = true
+                    }
+                }
+                match try provider_runtime.ExecStream.read(mut stream, 65536) {
+                    .Ok(.Data(chunk)) => {
+                        let text = std.bytes.to_str(chunk.bytes.view_of()) ?? ""
+                        if chunk.channel == "stderr" { stderr.push(text) } else { stdout.push(text) }
+                    },
+                    .Ok(.Idle) => {},
+                    .Ok(.Eof) => break,
+                    .Err(error) => {
+                        stream.close()
+                        return report_failure("exec", error)
+                    },
+                }
+            }
+            let finished = match try provider_runtime.ExecStream.finish(stream) {
+                .Ok(value) => value,
+                .Err(error) => return report_failure("exec", error),
+            }
+            let ok = finished.exit_code == 0
+            std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":${ok},\"exitCode\":${finished.exit_code},\"stdout\":${provider_runtime.q(stdout)},\"stderr\":${provider_runtime.q(stderr)}}\n")) ?? ()
             if ok { 0 } else { 1 }
         },
         "logs" => {

@@ -122,6 +122,37 @@ pub struct ExecResult { pub exit_code: i64, pub stdout: str, pub stderr: str }
 pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken) -> ExecResult fails { Failure }
 
+// Streaming exec/logs (published for blood-ws/run). Bytes in and out, bounded
+// reads/writes, CancelToken, exit via finish, resize while the session is open.
+pub struct ExecSpec {
+    pub argv: Vec<str>
+    pub user: Option<str> = .None
+    pub cwd: Option<str> = .None
+    pub env: Vec<(str, str)> = []
+    pub tty: bool = false
+    pub rows: u64 = 0
+    pub cols: u64 = 0
+    pub attach_stdin: bool = true
+}
+pub struct ExecChunk { pub channel: str, pub bytes: Vec<u8> }
+pub struct ExecExit { pub exit_code: i64 }
+pub linear struct ExecStream { ... }
+pub fn own_container(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
+    token: CancelToken) -> OwnedContainer fails { Failure }
+pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec,
+    token: CancelToken) -> ExecStream fails { Failure }
+pub fn ExecStream.write(mut stream: ExecStream, bytes: Vec<u8>) -> u64 fails { Failure }
+pub fn ExecStream.end_stdin(mut stream: ExecStream)
+pub enum ExecRead { Data(ExecChunk), Idle, Eof }
+pub fn ExecStream.read(mut stream: ExecStream, max: u64) -> ExecRead fails { Failure }
+pub fn ExecStream.resize(mut stream: ExecStream, cols: u64, rows: u64) fails { Failure }
+pub fn ExecStream.finish(move stream: ExecStream) -> ExecExit fails { Failure }
+pub fn ExecStream.close(move stream: ExecStream)
+
+pub struct LogTarget { pub service: str, pub container: OwnedContainer }
+pub fn open_logs(engine: CheckedEngine, target: LogTarget, options: LogOptions,
+    token: CancelToken) -> LogStream fails { Failure }
+
 pub struct LogOptions {
     pub services: Vec<str> = []
     pub follow: bool = false

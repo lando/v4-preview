@@ -45,6 +45,16 @@ fn sample_store(scope: plan.DataStorePlanScope, kind: Option<plan.DataStorePlanK
     }
 }
 
+test "streaming exec and log types assemble for run callers" {
+    let spec = ExecSpec { argv: ["true"], attach_stdin: false, tty: false, rows: 24, cols: 80 }
+    assert spec.argv.len() == 1
+    assert spec.cols == 80
+    let options = LogOptions { follow: false, tail: .Some(10) }
+    assert !options.follow
+    let token = CancelToken.none()
+    assert token.cancel_fd == -1
+}
+
 test "container names follow the canonical and hashed forms" {
     let p = sample()
     assert container_name(p, "web") == "lando-demo--web"

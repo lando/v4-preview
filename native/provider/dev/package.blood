@@ -5,6 +5,6 @@ Package {
     deps: [
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "plan", caps: [] }
-        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
     ]
 }
