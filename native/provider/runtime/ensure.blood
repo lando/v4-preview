@@ -1,0 +1,340 @@
+namespace provider_runtime
+
+// Start some services of an app and leave the rest of it alone. Nothing changes
+// until every selected service is known to be startable, and a failure puts back
+// what was there, so a running service never becomes a missing one.
+
+pub enum EnsuredChange { Kept, Started, Created, Replaced }
+
+pub struct EnsuredService {
+    pub name: str,
+    pub change: EnsuredChange,
+}
+
+pub struct EnsureOutcome {
+    pub services: Vec<EnsuredService>,
+    pub stale: Vec<StaleImage> = [],
+}
+
+/// A service that started but did not become usable. `reason` is `not-running`
+/// or `healthcheck-failed`.
+pub struct NotReady {
+    pub service: str,
+    pub reason: str,
+    pub exit_code: Option<i64> = .None,
+}
+
+pub struct EnsureFailure {
+    pub error: Failure,
+    pub not_ready: Option<NotReady> = .None,
+    /// Services whose previous container could not be put back.
+    pub not_restored: Vec<str> = [],
+}
+
+/// Enough to put one step back. Undone last to first.
+enum UndoStep {
+    /// Whatever has the name now is a container this attempt created.
+    Remove { name: str },
+    Stop { id: str },
+    Rename { id: str, name: str },
+    Start { id: str },
+}
+
+struct EnsureTrace {
+    undo: Vec<(str, UndoStep)> = [],
+    not_ready: Option<NotReady> = .None,
+}
+
+struct EnsureStep {
+    service: plan.ServicePlan,
+    name: str,
+    image: RealizedImage,
+    identity: CreateIdentity,
+    change: EnsuredChange,
+    /// The container there now.
+    container: Option<str>,
+    running: bool,
+}
+
+/// Start the services `prepared` holds and record them next to what the app
+/// already has. A service that runs unchanged is not touched, and when all do,
+/// nothing is written.
+pub fn ensure(locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
+    -> EnsureOutcome needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.Process, state.StateHost }
+    fails { EnsureFailure } {
+    let engine = prepared.engine.clone()
+    let trace = EnsureTrace {}
+    match try ensure_services(engine, locked, prepared, token, mut trace) {
+        .Ok(outcome) => outcome,
+        .Err(error) => fail EnsureFailure {
+            error, not_restored: roll_back(engine.client, trace), not_ready: trace.not_ready.clone(),
+        },
+    }
+}
+
+fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply, token: CancelToken,
+    mut trace: EnsureTrace)
+    -> EnsureOutcome needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.Process, state.StateHost }
+    fails { Failure } {
+    let client = engine_client(engine, token)?
+    let control = control_of(token)
+    let plan = prepared.plan.clone()
+    require_locked_app(locked, plan)?
+    for name in plan.services.keys_view() {
+        if plan.services.lookup(name) is .Some(service) { require_command_readiness(service)? }
+    }
+    let bucket = applied_bucket(locked.installation(), plan.provider, plan.id)?
+    let stored = match bucket.read() {
+        .Ok(value) => value,
+        .Err(error) => fail state_failure("applied-plan.read", error),
+    }
+    let previous: Option<plan.AppliedAppPlan> = match stored {
+        .Some(raw) => {
+            check_applied_slot(locked, raw, plan.provider, plan.id)?
+            .Some(decode_applied_record(raw, plan.provider, plan.id, locked.installation())?)
+        },
+        .None => .None,
+    }
+    if previous is .Some(record) { verify_record_placement(engine, record)? }
+    // A clash with a service this leaves alone has to surface while nothing has changed.
+    let _ = merge_record(stored, encoded_record(prepared.record)?)?
+
+    let outcome = EnsureOutcome { services: [] }
+    let steps = Vec.new<EnsureStep>()
+    for name in service_order(plan) {
+        let service = plan.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
+        let image = prepared.images.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
+        if image.stale is .Some(kept) { outcome.stale.push(kept.clone()) }
+        steps.push(plan_step(client, plan, service, image, control)?)
+    }
+    let record = prepared.record.clone()
+    record.services = Map.new<str, plan.ServicePlan>()
+    for step in steps { record.services.insert(step.service.name.clone(), remove_start_overlays(step.service)) }
+    let merged = merge_record(stored, encoded_record(record)?)?
+    let recorded = stored is .Some(raw) && state.json_eq(with_recorded_times(merged, raw), raw)
+    let settled = recorded && !steps.view_of().any({ step => !(step.change is .Kept) })
+    if !settled {
+        write_ownership(locked, plan, record_engine(engine, locked.installation()), previous)?
+        ensure_networks(client, plan, control)?
+        ensure_volumes(client, plan, control)?
+    }
+    for step in steps {
+        let id = run_step(client, plan, step, control, mut trace)?
+        // The record is what says a running service was seen ready, so one it does not describe is asked.
+        if !(step.change is .Kept) || !recorded { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
+        outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change })
+    }
+    if !recorded { write_merged(locked, bucket, stored, merged)? }
+    // From here the new containers are the known good ones. A previous one that
+    // cannot be removed now is dealt with by the next run.
+    trace.undo = []
+    for step in steps {
+        if step.change is .Replaced && step.container is .Some(old) { let _ = try remove_container_by_id(client, old, control) }
+    }
+    outcome
+}
+
+fn encoded_record(record: plan.AppliedAppPlan) -> state.Json fails { Failure } {
+    state.parse_json(plan.encode_applied(record)) ?? fail invalid_record("applied-plan.encode")
+}
+
+fn write_merged(locked: state.AppMutation, bucket: state.Bucket, stored: Option<state.Json>, merged: state.Json)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let moved = false
+    let settled = bucket.mutate { current =>
+        if !same_json(current, stored) { moved = true; return state.Change.Keep }
+        .Set(merged.clone())
+    }
+    if settled is .Err(error) { fail state_failure("applied-plan.write", error) }
+    if moved { fail Failure.Refused { message: "The record of what is running changed while Lando held its lock. Retry the command." } }
+}
+
+fn plan_step(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: RealizedImage, control: engineapi.Control)
+    -> EnsureStep needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
+    fails { Failure } {
+    let realized = with_realized_artifact(service, image.artifact, image.context_digest)?
+    if client.runtime.helper_root is .Some(root) && helper_source(realized).is_none() { append_helper_mounts(mut realized, root)? }
+    let identity = create_identity(plan, realized)?
+    let name = container_name(plan, service.name)
+    recover_replaced(client, plan, service.name, name, control)?
+    let step = EnsureStep {
+        service: realized, name: name.clone(), image: image.clone(), identity, change: .Created, container: .None, running: false,
+    }
+    if inspect_container(client, name, control)? is .Some(found) {
+        step.container = .Some(owned_container_id(verify_container_owned(plan, service.name, found)?))
+        step.running = found.State is .Some(state) && state.Running
+        step.change = if !created_from(found, step.identity) || client.runtime.refresh { .Replaced }
+            else if step.running { .Kept } else { .Started }
+    }
+    step
+}
+
+/// Whether the container came from exactly this create request and was finished:
+/// its first start proves that the environment upload completed.
+fn created_from(found: ContainerInspect, identity: CreateIdentity) -> bool {
+    if found.State is .Some(state) && !state.Running &&
+        (state.Status == "created" || (state.StartedAt ?? "").starts_with("0001-01-01T00:00:00")) { return false }
+    let config = found.Config ?? return false
+    let labels = config.Labels ?? return false
+    labels.lookup(CREATE_CONFIG_LABEL) == .Some(identity.fingerprint.clone()) &&
+        labels.lookup(HOST_PROXY_CONTRACT_LABEL) == identity.labels.lookup(HOST_PROXY_CONTRACT_LABEL)
+}
+
+fn replaced_name(name: str) -> str { "$name--replaced" }
+
+/// A replacement that was cut short leaves the previous container under another
+/// name. It was the last one known to work, so it comes back before anything else.
+fn recover_replaced(client: Client, plan: plan.AppPlanBase, service: str, name: str, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let left = inspect_container(client, replaced_name(name), control)? ?? return
+    let backup = owned_container_id(verify_container_owned(plan, service, left)?)
+    if inspect_container(client, name, control)? is .Some(unfinished) {
+        remove_container_by_id(client, owned_container_id(verify_container_owned(plan, service, unfinished)?), control)?
+    }
+    rename_container(client, backup, name, control)?
+}
+
+fn rename_container(client: Client, id: str, name: str, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "rename"]), [("name", name.clone())])
+    let response = post_empty(client, path, control, "container.rename")?
+    if response.status >= 200 && response.status < 300 { return }
+    fail Failure.Http { operation: "container.rename", status: response.status, body: std.Redacted.new(body_text(response)) }
+}
+
+/// Bring one service up and return its container. Each change is noted before it
+/// is asked for, because an answer that never came may still have happened.
+fn run_step(client: Client, plan: plan.AppPlanBase, step: EnsureStep, control: engineapi.Control, mut trace: EnsureTrace)
+    -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random } fails { Failure } {
+    let service = step.service.name.clone()
+    if step.change is .Replaced && step.container is .Some(old) {
+        if step.running {
+            trace.undo.push((service.clone(), .Start { id: old.clone() }))
+            stop_container(client, old, control)?
+        }
+        trace.undo.push((service.clone(), .Rename { id: old.clone(), name: step.name.clone() }))
+        rename_container(client, old, replaced_name(step.name), control)?
+    }
+    if step.change is .Kept || step.change is .Started {
+        let current = (step.container ?? "").clone()
+        if step.change is .Started {
+            trace.undo.push((service, .Stop { id: current.clone() }))
+            start_container(client, current, control)?
+        }
+        return current
+    }
+    let request = build_container_request(client, plan, step.service, step.image, step.identity)?
+    trace.undo.push((service, .Remove { name: step.name.clone() }))
+    let id = create_container(client, step.name, request, control)?
+    seed_service_environment(client, step.service, id, control)?
+    start_container(client, id, control)?
+    if client.runtime.dialect is .Docker {
+        for attachment in service_attachments(plan, step.service.name) {
+            if attachment.name != (app_network_name(plan) ?? "") {
+                ensure_network_connection(client, attachment.name, id, attachment.aliases, control)?
+            }
+        }
+    }
+    id
+}
+
+/// Undo in reverse, with its own time limit, because the caller may have been
+/// cancelled. Returns the services that could not be put back.
+fn roll_back(client: Client, trace: EnsureTrace) -> Vec<str>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    let control = engineapi.Control { cancel_fd: -1, deadline_ms: 30000 }
+    let lost = Vec.new<str>()
+    let i = trace.undo.len()
+    while i > 0 {
+        i -= 1
+        let (service, step) = trace.undo[i].clone()
+        let undone = (try undo_step(client, step, control)) is .Ok(_)
+        if !undone && !lost.contains(service) { lost.push(service) }
+    }
+    lost
+}
+
+fn undo_step(client: Client, step: UndoStep, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    match step {
+        .Remove { name } => remove_container_by_id(client, name, control)?,
+        .Stop { id } => stop_container(client, id, control)?,
+        .Start { id } => start_container(client, id, control)?,
+        .Rename { id, name } => {
+            let found = inspect_container(client, id, control)? ?? fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+            if found.Name != "/$name" && found.Name != name { rename_container(client, id, name, control)? }
+        },
+    }
+}
+
+// --- Readiness ------------------------------------------------------------------
+
+fn require_command_readiness(service: plan.ServicePlan) fails { Failure } {
+    for step in features_of(service)?.buildSteps {
+        if step.phase == "app" { fail Failure.Unsupported { feature: "An app build step for service ${service.name}" } }
+    }
+    let probe = service.readiness ?? return
+    if probe.kind is .Http { .. } || probe.kind is .Tcp { .. } || probe.execution_target is .Some(.Host) {
+        fail Failure.Unsupported { feature: "A readiness check for service ${service.name} that is not a command in its container" }
+    }
+}
+
+fn wait_service_ready(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, id: str, control: engineapi.Control, mut trace: EnsureTrace)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    if (try wait_healthy(client, plan, service, id, control)) is .Err(error) {
+        if error is .Refused { .. } { trace.not_ready = .Some(not_ready(client, service.name, id, control)?) }
+        fail error
+    }
+    let probe = service.readiness ?? return
+    let argv = if probe.kind is .Command { command, .. } { command_argv(command) } else { probe_argv(plan, service, probe)? }
+    if argv.is_empty() { return }
+    let once = ReadinessCheck { container: id.clone(), argv, user: probe.user.clone(), timeout_ms: (probe.timeout_seconds * 1000.0).to_u64() }
+    // Failures inside the start period are free; the retries count from its end.
+    let grace = (probe.start_period_seconds ?? 0.0) * 1000000000.0
+    let opened = std.perf.now_ns()
+    let early = probe.start_interval_seconds ?? (if probe.interval_seconds < 1.0 { probe.interval_seconds } else { 1.0 })
+    let retries = if probe.retries < 1 { 1i64 } else { probe.retries }
+    loop {
+        if once.passes(client, control)? { return }
+        let inside = (std.perf.now_ns() - opened).to_f64() < grace
+        if !inside { retries -= 1 }
+        let verdict = not_ready(client, service.name, id, control)?
+        if retries == 0 || verdict.reason == "not-running" {
+            trace.not_ready = .Some(verdict)
+            fail Failure.Refused { message: "Service ${service.name} is not ready." }
+        }
+        std.sys.Clock.sleep(std.time.millis(((if inside { early } else { probe.interval_seconds }) * 1000.0).to_i64()))
+    }
+}
+
+struct ReadinessCheck {
+    container: str,
+    argv: Vec<str>,
+    user: Option<str>,
+    timeout_ms: u64,
+}
+
+/// One attempt. Only a cancelled command and a lost engine are failures of the wait itself.
+fn ReadinessCheck.passes(check: ReadinessCheck, client: Client, control: engineapi.Control) -> bool
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    let bounded = engineapi.Control { cancel_fd: control.cancel_fd, deadline_ms: check.timeout_ms }
+    match try exec_argv(client, check.container, check.argv, check.user, .None, [], bounded, [], false) {
+        .Ok((_, code, _)) => code == 0,
+        .Err(error) => match error {
+            .Transport { reason, .. } => if reason is .Timeout { false } else { fail error },
+            _ => false,
+        },
+    }
+}
+
+fn not_ready(client: Client, service: str, id: str, control: engineapi.Control) -> NotReady
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let found = inspect_container(client, id, control)?.and_then { move value => value.State }
+    match found {
+        .Some(state) => if state.Running { NotReady { service: service.clone(), reason: "healthcheck-failed" } }
+            else { NotReady { service: service.clone(), reason: "not-running", exit_code: .Some(state.ExitCode) } },
+        .None => NotReady { service: service.clone(), reason: "not-running" },
+    }
+}

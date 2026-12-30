@@ -1,0 +1,31 @@
+{
+  "ok": false,
+  "error": {
+    "_tag": "LandofileValidationError",
+    "message": "Landofile has invalid values (1 issue).",
+    "file": "/tmp/opencode/global-fixtures/invalid-override-type/data/global/.lando.yml",
+    "issues": [
+      {
+        "path": [
+          "services",
+          "mailpit",
+          "image"
+        ],
+        "kind": "type",
+        "message": "Expected string",
+        "source": {
+          "file": "/tmp/opencode/global-fixtures/invalid-override-type/data/global/.lando.yml",
+          "layer": "canonical",
+          "path": [
+            "services",
+            "mailpit",
+            "image"
+          ]
+        },
+        "line": 4,
+        "column": 5
+      }
+    ],
+    "remediation": "Fix each listed value."
+  }
+}
