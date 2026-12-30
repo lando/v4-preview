@@ -58,6 +58,7 @@ pub struct CommandSpec {
     pub args: Vec<ArgSpec> = [],
     pub formats: Vec<str> = [],
     pub streaming: bool = false,
+    pub plugin_stream: bool = false,
     pub tail: str = "none",
     pub strict: bool = true,
     pub positional_service: bool = false,
