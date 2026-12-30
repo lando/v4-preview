@@ -1,0 +1,76 @@
+namespace lando
+
+const OWNERSHIP_REMEDY: str = "Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory."
+
+fn record_diagnostic(problem: InstallProblem) -> (str, str) {
+    match problem {
+        .InvalidJson => ("invalid-json", "Install record is not valid JSON."),
+        .Version => ("unsupported-version", "Only install record version 1 is supported."),
+        .Schema => ("schema", "Install record does not match the version 1 schema."),
+        .RecordType => ("not-regular-file", "Install record must be a regular file."),
+        .UnsafeRecord => ("unsafe-permissions", "Install record must be private and have only one link."),
+        _ => ("io", "Cannot read install record."),
+    }
+}
+
+fn ownership_diagnostic(problem: InstallProblem, path: str) -> (str, str) {
+    match problem {
+        .Name => ("foreign-basename", "$path does not carry Lando 4's executable name."),
+        .NotRegular => ("not-regular-file", "$path is not a regular file."),
+        .Size => ("size-mismatch", "$path does not match the recorded size."),
+        .Digest => ("digest-mismatch", "$path does not match a recorded build."),
+        .Denied => ("destination-unreadable", "Cannot inspect $path: EACCES: permission denied, open '$path'"),
+        .Invalid => ("destination-unreadable", "Cannot inspect $path: unsafe or inaccessible executable path."),
+        _ => ("destination-unreadable", "Cannot inspect $path: unreadable or changed during inspection."),
+    }
+}
+
+fn record_error(file: str, problem: InstallProblem) -> ui.TaggedError {
+    let (reason, message) = record_diagnostic(problem)
+    let remediation = if problem is .Version {
+        "Use a Lando release that supports the install record at $file before changing the existing Lando executable."
+    } else {
+        "Close other Lando commands. Restore a trusted backup of the install record at $file that matches the existing Lando executable, or move the unreadable record aside and run a verified release binary with `meta:install --dir <empty-directory>`. Leave the existing executable untouched."
+    }
+    let cause = std.json.object()
+    cause.push("file", .Str(file.clone()))
+    cause.push("reason", .Str(reason))
+    cause.push("_tag", .Str("InstallRecordError"))
+    cause.push("message", .Str(message.clone()))
+    cause.push("remediation", .Str(remediation.clone()))
+    ui.TaggedError { tag: "UpdatePermissionError", message, remediation,
+        extra: [("path", .Str(file.clone())), ("cause", cause.finish())] }
+}
+
+enum OwnershipFailure {
+    Missing
+    Foreign(str)
+    Relocated { recorded: str, destination: str }
+    Invalid { path: str, problem: InstallProblem }
+}
+
+fn ownership_error(file: str, failure: OwnershipFailure) -> ui.TaggedError {
+    let error = ui.TaggedError { tag: "InstallOwnershipError", message: "Lando 4 has no install record.",
+        reason: .Some("no-record"), remediation: OWNERSHIP_REMEDY.clone(), extra: [("recordFile", .Str(file.clone()))] }
+    let path = match failure {
+        .Missing => return error,
+        .Foreign(destination) => {
+            error.message = "$destination already exists without an install record."
+            destination.clone()
+        },
+        .Relocated { recorded, destination } => {
+            error.reason = .Some("path-mismatch")
+            error.message = "Lando is recorded at $recorded; cannot also install at $destination."
+            error.remediation = "Uninstall the existing Lando 4 installation first, then install into the new directory."
+            destination.clone()
+        },
+        .Invalid { path, problem } => {
+            let (reason, message) = ownership_diagnostic(problem, path)
+            error.reason = .Some(reason)
+            error.message = message
+            path.clone()
+        },
+    }
+    error.extra.push(("destination", .Str(path)))
+    error
+}

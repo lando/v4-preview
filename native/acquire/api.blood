@@ -6,6 +6,7 @@ pub struct Input {
     pub store: Store
     pub url: str
     pub sha256: str
+    pub size: Option<u64> = .None
     pub trust: fetch.Trust = fetch.Trust {}
     pub control: fetch.Control = fetch.Control { headers_ms: 120_000 }
     pub offline: bool = false

@@ -66,23 +66,24 @@ pub fn run_worker(args: Vec<str>) -> u8
     if (args[0] == PROXY_COMMAND) != (feature == .Proxy) { return 2 }
     if feature == .Proxy && (input.token.is_empty() || input.mount.is_none()) { return 2 }
     let site = worker_site(input.data, .{ id: input.app.clone(), root: input.root.clone() }, feature)
-    if owned_mode("${site.data}/run") != .Some(0x4000 | 0o700) ||
-        !site.private_directories() {
-        std.sys.Stdio.eprintln("The worker directory ${site.directory()} is not private.")
-        return 2
-    }
-    let listener = site.listen() ?? {
-        std.sys.Stdio.eprintln("The worker could not listen on ${site.endpoint()}.")
-        return 1
-    }
+    // Without its command file a container could not call the proxy it is given.
+    let complete = feature != .Proxy || owned_mode("${site.directory()}/lando") == .Some(0x8000 | 0o755)
+    if owned_mode("${site.data}/run") != .Some(0x4000 | 0o700) || !site.private_directories() || !complete { return bootstrap_failure(site) }
+    let listener = site.listen() ?? return bootstrap_failure(site)
     defer std.sys.Net.close_quiet(move listener)
-    if owned_mode(site.endpoint()) != .Some(0xc000 | 0o666) {
-        std.sys.Stdio.eprintln("The worker could not open ${site.endpoint()} to containers.")
-        return 1
-    }
+    if owned_mode(site.endpoint()) != .Some(0xc000 | 0o666) { return bootstrap_failure(site) }
     if feature == .Proxy { return proxy_loop(listener, input) }
     serve_relay(listener, input) ?? return 1
     0
+}
+
+// The starting command repeats this line in its error, so it is the line the
+// TypeScript worker writes.
+priv fn bootstrap_failure(site: WorkerSite) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(if site.feature == .Proxy {
+        "TypeError: Host-proxy worker bootstrap failed. Validate global configuration and retry."
+    } else { "The agent relay could not listen on ${site.endpoint()}." })
+    1
 }
 
 priv fn WorkerSite.listen(site: WorkerSite) -> std.os.Fd

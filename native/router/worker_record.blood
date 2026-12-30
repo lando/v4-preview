@@ -12,6 +12,8 @@ pub enum WorkerError {
     Publish,
     /// A relay whose state or process cannot be proven, so neither was touched.
     RelayState,
+    /// The same, because nothing answered for the recorded relay.
+    RelayUnverified,
     /// What the user reads when an app's host proxy cannot start.
     HostProxy { message: str, socket: str, remediation: str },
     /// The same for an agent relay.
@@ -167,10 +169,10 @@ priv fn control_line(fd: std.os.Fd, limit: u64) -> str
 
 fn WorkerRecord.relay_identity(record: WorkerRecord) -> str
     needs { std.sys.Net, std.sys.Poll } fails { WorkerError } {
-    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(record.port), .Some(.{ sec: 1, nsec: 0 })) ?? fail .Identity
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(record.port), .Some(.{ sec: 1, nsec: 0 })) ?? fail .RelayUnverified
     defer std.sys.Net.close_quiet(move fd)
-    std.sys.Net.send(fd, "${record.input.control}\n") ?? fail .Identity
-    control_line(fd, 16384)?
+    std.sys.Net.send(fd, "${record.input.control}\n") ?? fail .RelayUnverified
+    control_line(fd, 16384) ?? fail .RelayUnverified
 }
 
 /// The same worker as a claim that can be proven and stopped.

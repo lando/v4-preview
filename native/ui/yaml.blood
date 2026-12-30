@@ -173,9 +173,6 @@ priv fn yaml_compact_list(value: std.json.Value, prefix: str) -> Option<str> fai
     .Some(line)
 }
 
-@derive(Copy)
-priv struct YamlStyle { compact: bool = false, redacted: bool = false, block_text: bool = false }
-
 priv fn yaml_block_text(text: str, indent: str) -> Option<str> {
     if indent.is_empty() || !text.contains("\n") || text.starts_with(" ") ||
         text.starts_with("\t") || text.starts_with("\n") || text.ends_with("\n\n") { return .None }
@@ -193,12 +190,11 @@ priv fn yaml_block_text(text: str, indent: str) -> Option<str> {
     .Some(out)
 }
 
-priv fn yaml_emit(mut out: str, value: std.json.Value, indent: str, style: YamlStyle) fails { YamlError } {
+priv fn yaml_emit(mut out: str, value: std.json.Value, indent: str) fails { YamlError } {
     if indent.len() > 512 { fail YamlError { message: "YAML nesting exceeds 256 levels." } }
     match value {
         .Str(s) => {
-            if style.block_text && yaml_block_text(s, indent) is .Some(block) { out.push(block) }
-            else { out.push(if (style.redacted && s == "[redacted]") || yaml_plain(s, false) { s.clone() } else { yaml_quote(s, false) }) }
+            out.push(if yaml_plain(s, false) { s.clone() } else { yaml_quote(s, false) })
         },
         .Number(_) => out.push(yaml_decimal(value)?),
         .List(items) => {
@@ -207,8 +203,7 @@ priv fn yaml_emit(mut out: str, value: std.json.Value, indent: str, style: YamlS
             for i in 0..items.len() {
                 if i > 0 { out.push("\n$indent") }
                 out.push("- ")
-                if style.compact && yaml_compact_list(items[i], "$indent- ")? is .Some(line) { out.push(line) }
-                else { yaml_emit(mut out, items[i], nested, style)? }
+                yaml_emit(mut out, items[i], nested)?
             }
         },
         .Object { keys, values } => {
@@ -223,13 +218,9 @@ priv fn yaml_emit(mut out: str, value: std.json.Value, indent: str, style: YamlS
                 out.push(key)
                 if key.ends_with("\n") { out.push(indent) }
                 let child = values[i]
-                if style.compact && yaml_compact_list(child, "$indent$key: ")? is .Some(line) {
-                    out.push(": $line")
-                } else {
-                    if (child.is_object() || child.is_array()) && child.len() > 0 { out.push(":\n$nested") }
-                    else { out.push(": ") }
-                    yaml_emit(mut out, child, nested, style)?
-                }
+                if (child.is_object() || child.is_array()) && child.len() > 0 { out.push(":\n$nested") }
+                else { out.push(": ") }
+                yaml_emit(mut out, child, nested)?
             }
         },
         _ => out.push(value.encode()),
@@ -240,22 +231,7 @@ priv fn yaml_emit(mut out: str, value: std.json.Value, indent: str, style: YamlS
 // no blockText extension. The terminal writer owns the final LF.
 pub fn yaml_document(value: std.json.Value) -> str fails { YamlError } {
     let text = ""
-    yaml_emit(mut text, value, "", YamlStyle {})?
-    text
-}
-
-pub fn yaml_compact_document(value: std.json.Value) -> str fails { YamlError } {
-    let text = ""
-    yaml_emit(mut text, value, "", YamlStyle { compact: true, block_text: true })?
-    text
-}
-
-pub fn yaml_redacted_preview(redactor: Redactor, value: std.json.Value) -> str fails { YamlError } {
-    let .Ok(safe) = try redactor.landofile_preview(value) else {
-        fail YamlError { message: "Cannot safely redact the Landofile preview." }
-    }
-    let text = ""
-    yaml_emit(mut text, safe, "", YamlStyle { compact: true, redacted: true, block_text: true })?
+    yaml_emit(mut text, value, "")?
     text
 }
 

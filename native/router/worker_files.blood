@@ -52,6 +52,13 @@ priv fn WorkerSite.remove(site: WorkerSite) needs { std.os.Libc } fails { Worker
     remove_entry(parent, std.bytes.of_str(std.path.file_name(path) ?? fail .UnsafeState))?
 }
 
+/// Clears the way for a file where something else stands.
+fn WorkerSite.remove_named(site: WorkerSite, name: str) needs { std.os.Libc } fails { WorkerError } {
+    let dir = std.os.DirFd.open_dir_nofollow(site.directory()) ?? fail .UnsafeState
+    defer std.os.DirFd.close_quiet(move dir)
+    remove_entry(dir, std.bytes.of_str(name))?
+}
+
 fn WorkerSite.private_directories(site: WorkerSite) -> bool needs { std.os.Libc } {
     owned_mode(site.directory()) == .Some(0x4000 | site.mode()) && owned_mode(site.bound()) == .Some(0x4000 | 0o711)
 }

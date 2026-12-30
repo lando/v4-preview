@@ -1,0 +1,66 @@
+namespace lando
+
+struct ReleaseVersion {
+    core: Vec<u64>
+    prerelease: Vec<str>
+}
+
+priv fn release_number(part: str) -> bool {
+    if part.is_empty() { return false }
+    for i in 0..part.len() { if !std.text.is_ascii_digit(part.byte(i)) { return false } }
+    true
+}
+
+priv fn release_ids(text: str, pre: bool) -> Option<Vec<str>> {
+    let parts = text.split(".")
+    for part in parts {
+        if part.is_empty() || pre && part.len() > 1 && part.starts_with("0") && release_number(part) { return .None }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !std.text.is_ascii_alpha(b) && !std.text.is_ascii_digit(b) && b != 45 { return .None }
+        }
+    }
+    .Some(parts)
+}
+
+fn release_version(raw: str) -> Option<ReleaseVersion> {
+    let text = std.text.strip_prefix(raw, "v") ?? raw.clone()
+    let plus = text.find("+") ?? text.len()
+    if plus < text.len() && release_ids(text[plus+1..].clone(), false).is_none() { return .None }
+    let base = text[..plus].clone()
+    let dash = base.find("-") ?? base.len()
+    let core = Vec.new<u64>()
+    for part in base[..dash].clone().split(".") {
+        if !release_number(part) || part.len() > 1 && part.starts_with("0") { return .None }
+        core.push(std.num.parse_u64(part) ?? return .None)
+    }
+    if core.len() != 3 { return .None }
+    let prerelease = if dash == base.len() { Vec.new<str>() }
+        else { release_ids(base[dash+1..].clone(), true) ?? return .None }
+    .Some(ReleaseVersion { core, prerelease })
+}
+
+fn ReleaseVersion.channel(v: ReleaseVersion) -> str {
+    match v.prerelease.get(0) ?? "" {
+        "dev" => "dev",
+        "next" | "rc" => "next",
+        _ => "stable",
+    }
+}
+
+fn ReleaseVersion.order(a: ReleaseVersion, b: ReleaseVersion) -> std.Ordering {
+    for i in 0..3 {
+        if a.core[i] != b.core[i] { return a.core[i].cmp(b.core[i]) }
+    }
+    let left = a.prerelease
+    let right = b.prerelease
+    if left.is_empty() != right.is_empty() { return if left.is_empty() { .Greater } else { .Less } }
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] == right[i] { continue }
+        let numeric = release_number(left[i])
+        if numeric != release_number(right[i]) { return if numeric { .Less } else { .Greater } }
+        if numeric && left[i].len() != right[i].len() { return left[i].len().cmp(right[i].len()) }
+        return left[i].cmp(right[i])
+    }
+    left.len().cmp(right.len())
+}

@@ -155,6 +155,7 @@ pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -
         },
         url: pin.url.clone(),
         sha256: pin.sha256.clone(),
+        size: if pin.size_bytes == 0 { .None } else { .Some(pin.size_bytes) },
         control: fetch.Control { deadline_ms },
         offline: false,
     }

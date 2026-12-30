@@ -47,6 +47,12 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "app:config:lint" { return .Some(lint(inv)) }
     if id == "app:remote:list" { return .Some(app_remote(id, inv)) }
     if id == "app:remote:add" { return .Some(app_remote(id, inv)) }
+    if id == "app:remote:remove" { return .Some(app_remote(id, inv)) }
+    if id == "app:remote:test" { return .Some(app_remote(id, inv)) }
+    if id == "app:remote:setup" { return .Some(app_remote(id, inv)) }
+    if id == "app:remote:env:list" { return .Some(app_remote(id, inv)) }
+    if id == "app:pull" { return .Some(app_remote(id, inv)) }
+    if id == "app:push" { return .Some(app_remote(id, inv)) }
     if id == "app:agent:skills:install" { return .Some(app_skills(id, inv)) }
     if id == "app:agent:skills:update" { return .Some(app_skills(id, inv)) }
     if id == "app:agent:skills:remove" { return .Some(app_skills(id, inv)) }

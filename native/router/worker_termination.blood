@@ -6,7 +6,7 @@ fn WorkerRecord.stop_relay(record: WorkerRecord, site: WorkerSite)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.os.Libc }
     fails { WorkerError } {
     if !process_alive(record.pid) { return }
-    record.verify(site) ?? fail .RelayState
+    if (try record.verify(site)) is .Err(error) { fail if error is .RelayUnverified { WorkerError.RelayUnverified } else { WorkerError.RelayState } }
     std.sys.Process.kill(record.pid, 15) ?? fail .RelayState
     if !(await_exit(record.pid) ?? fail .RelayState) { fail .RelayState }
 }

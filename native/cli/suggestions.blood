@@ -2,8 +2,8 @@ namespace lando
 
 // As in sdk/src/schema/validation-key-suggestion.ts, a transposition
 // of adjacent characters counts as a single edit. Both operands come from
-// the bounded ASCII diagnostic token or the embedded command catalog.
-priv fn edits(a: str, b: str) -> u64 {
+// bounded ASCII diagnostic tokens, remote names or the command catalog.
+fn edits(a: str, b: str) -> u64 {
     let width = b.len() + 1
     let cells: Vec<u64> = []
     for j in 0..width { cells.push(j) }

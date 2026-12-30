@@ -114,6 +114,19 @@ class Acquire(PeerCase):
                 tree = self.probe(peer.url, kind, "0" * 64, "ChecksumMismatch")
                 self.assertFalse(tree.parent.exists())
 
+    def test_pinned_size_is_checked_only_when_given(self) -> None:
+        payload = archive({"bin/tool": b"abc"})
+        digest = hashlib.sha256(payload).hexdigest()
+        with self.peer() as peer:
+            peer.payload = payload
+            for wrong in (len(payload) - 1, len(payload) + 1):
+                tree = self.probe(peer.url, "archive", digest, "FetchFailed { 0: Failure.SizeMismatch }", SIZE=str(wrong))
+                self.assertFalse(tree.parent.exists())
+            self.probe(peer.url, "archive", digest, SIZE=str(len(payload)))
+        with self.peer() as peer:
+            peer.payload = b"abc"
+            self.probe(peer.url)
+
     def test_archive_modes_links_extended_names_and_reuse(self) -> None:
         name = "dir/" + "a" * 130
         with self.peer() as peer:

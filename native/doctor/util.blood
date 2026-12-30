@@ -68,25 +68,6 @@ pub fn octal_bits(mode: u32) -> u32 {
     mode & 0o7777
 }
 
-/// Whether an octal mode is private to its owner (no group/other write; group write is
-/// accepted only when the gid is the user's own primary group).
-pub fn write_access_private(mode: u32, gid: u64, uid: u64, own_gid: u64) -> Option<str> {
-    let bits = mode & 0o7777
-    if (bits & 0o002) != 0 { return .Some("world-writable") }
-    if (bits & 0o020) == 0 { return .None }
-    if gid == own_gid && gid == uid { return .None }
-    if gid == own_gid { return .None }
-    .Some("group-unproven")
-}
-
-pub fn write_access_reason(mode: u32, gid: u64, own_gid: u64) -> Option<str> {
-    let bits = mode & 0o7777
-    if (bits & 0o002) != 0 { return .Some("world-writable") }
-    if (bits & 0o020) == 0 { return .None }
-    if gid == own_gid { return .None }
-    .Some("group-unproven")
-}
-
 pub fn private_write_remedy(reason: str, path: str, kind: str) -> str {
     let quoted = "'${path.replace("'", "'\\''")}'"
     if reason == "world-writable" {
