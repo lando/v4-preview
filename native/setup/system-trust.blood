@@ -136,14 +136,23 @@ fn trust_decision(interaction: RouterInteraction) -> str {
     if interaction.yes { "approved" } else if interaction.terminal { "will-ask" } else { "will-skip" }
 }
 
+fn trust_manual(offer: TrustOffer) -> str {
+    let refresh = Vec.new<str>()
+    for arg in offer.store.refresh { refresh.push(quote_trust_word(arg)) }
+    "sudo install -m 0644 ${quote_trust_word(offer.path)} ${quote_trust_word(trust_anchor(offer.store))} && sudo ${std.text.join(refresh, " ")}"
+}
+
+pub fn skipped_trust(offer: TrustOffer) -> (str, str, str) {
+    (TRUST_ID.clone(), "Lando skipped this change: $TRUST_SUMMARY. ${trust_reason(offer)}",
+        "To apply it, rerun `lando setup` in a terminal and approve it, or run `${trust_manual(offer)}` yourself.")
+}
+
 pub fn trust_preview(offer: TrustOffer, interaction: RouterInteraction) -> str {
     let anchor = trust_anchor(offer.store)
     let details = Map.new<str, str>()
     details.insert("anchor", anchor.clone())
     if offer.digest is .Some(hash) { details.insert("sha256", hash.clone()) }
-    let refresh = Vec.new<str>()
-    for arg in offer.store.refresh { refresh.push(quote_trust_word(arg)) }
-    let manual = "sudo install -m 0644 ${quote_trust_word(offer.path)} ${quote_trust_word(anchor)} && sudo ${std.text.join(refresh, " ")}"
+    let manual = trust_manual(offer)
     std.json.encode(TrustPreview {
         change: TrustView {
             id: TRUST_ID.clone(), summary: TRUST_SUMMARY.clone(), reason: trust_reason(offer), details, manual,

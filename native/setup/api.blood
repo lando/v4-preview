@@ -21,8 +21,7 @@ fn plan_changes(plan: SetupPlan) -> Vec<str> {
     changes
 }
 
-pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<SetupPlan, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+pub fn plan_bundle(installation: state.Paths, options: SetupOptions) -> Result<BundlePin, Failure> {
     if options.provider != "lando" {
         return .Err(config_failure(
             "Native setup implements only the lando managed provider; requested provider is ${options.provider}.",
@@ -66,6 +65,13 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         _ => return .Err(unavailable("Runtime-bundle URL and SHA-256 overrides must be supplied together.",
             "Pass both --runtime-bundle-url and --runtime-bundle-sha256 (a URL swap that keeps the pinned checksum can never verify a different artifact), or neither.")),
     }
+    .Ok(pin)
+}
+
+pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<SetupPlan, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let pin = plan_bundle(installation, options)?
+    let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
     let base_pair = match resolve_runtime_base(installation.clone()) {
         .Ok(value) => value,
         .Err(failure) => return .Err(failure),
@@ -146,7 +152,7 @@ fn adopt_existing_setup(paths: state.Paths, pin: BundlePin, private_dir: str, ui
     .Ok(runtime)
 }
 
-fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
+fn apply_locked(plan: SetupPlan, leased_root: Option<str>) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
     let paths = plan.paths.clone()
@@ -180,7 +186,8 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     reap_stale_runtime(paths.clone(), plan.private_runtime_dir.clone(), uid)?
     let mut_published: Option<PublishedRuntime> = .None
     if !installed {
-        let bundle = acquire_candidate(plan.bundle.clone(), paths.clone(), 180_000)?
+        let bundle = if leased_root is .Some(root) { stage_candidate(plan.bundle, paths, root)? }
+            else { acquire_candidate(plan.bundle, paths, 180_000)? }
         let published = publish_candidate(bundle, paths.clone())?
         mut_published = .Some(published)
     }
@@ -214,13 +221,20 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     .Ok(runtime)
 }
 
-fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
+fn record_setup(approved: ApprovedSetupPlan, leased_root: Option<str>) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
-    write_readiness(plan.paths, .Applying)?
+    let plan = approved.plan
+    let nft_found = for directory in host_value("PATH").split(":") {
+        if !directory.starts_with("/") { continue }
+        if (try std.sys.Fs.stat(std.path.join(directory, "nft"))) is .Ok(info) &&
+            info.kind is .File && (info.mode & 73u16) != 0 { break true }
+    } else { false }
+    if !nft_found { return .Err(.UnportedSetup { features: ["managed nftables helper provisioning (no executable nft on PATH)"] }) }
+    if leased_root.is_none() { write_readiness(plan.paths, .Applying)? }
     let outcome: Result<ReadyRuntime, Failure> = match ensure_mkcert(plan.paths, plan.arch) {
         .Ok(_) => match ensure_local_ca() {
-            .Ok(ca) => match apply_locked(plan) {
+            .Ok(ca) => match apply_locked(plan, leased_root) {
                 .Ok(runtime) => {
                     runtime.setup_ca = .Some(ca.clone())
                     .Ok(runtime)
@@ -234,7 +248,7 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     match outcome {
         .Ok(runtime) => .Ok(runtime),
         .Err(error) => {
-            let _ = write_readiness(plan.paths, .Failed)
+            if leased_root.is_none() { let _ = write_readiness(plan.paths, .Failed) }
             .Err(error)
         },
     }
@@ -256,14 +270,7 @@ pub fn apply_setup_without_provider(paths: state.Paths, options: SetupOptions) -
 pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
-    let plan = approved.plan.clone()
-    let nft_found = for directory in host_value("PATH").split(":") {
-        if !directory.starts_with("/") { continue }
-        if (try std.sys.Fs.stat(std.path.join(directory, "nft"))) is .Ok(info) &&
-            info.kind is .File && (info.mode & 73u16) != 0 { break true }
-    } else { false }
-    if !nft_found { return .Err(.UnportedSetup { features: ["managed nftables helper provisioning (no executable nft on PATH)"] }) }
-    match state.with_provider_launch_lock(plan.paths.clone(), { => record_setup(plan) }) {
+    match state.with_provider_launch_lock(approved.plan.paths, { => record_setup(approved, .None) }) {
         .Ok(result) => result,
         .Err(error) => .Err(lock_failure(error)),
     }

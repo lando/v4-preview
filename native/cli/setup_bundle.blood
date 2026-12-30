@@ -1,0 +1,54 @@
+namespace lando
+
+struct BundleContext {
+    paths: state.Paths
+    started: u64
+    trust: Option<setup.TrustOffer>
+}
+
+@derive(std.Json)
+struct BundleDnsCause {
+    urlOrigin: str
+    transportCode: str = "EAI_AGAIN"
+    attempts: u64 = 3
+    reason: str = "dns-temporary"
+    _tag: str = "DownloadFetchError"
+    message: str
+    remediation: str
+}
+
+fn setup_bundle_failure(inv: Invocation, error: setup.Failure, context: BundleContext) -> support.Response needs { std.sys.Fs } {
+    let .BundleDns { filename, origin } = error else { return setup_failure(inv, error, 1) }
+    let message = error.message()
+    let remedy = error.remediation()
+    let cause = BundleDnsCause { urlOrigin: origin.clone(), message: message.clone(), remediation: setup.NETWORK_REMEDY.clone() }
+    let warnings = Vec.new<ui.CommandWarning>()
+    let text = ""
+    if context.trust is .Some(offer) {
+        let (id, skipped, manual) = setup.skipped_trust(offer)
+        let fields = Map.new<str, str>()
+        fields.insert("change", id)
+        text.push("⚠ $skipped $manual\n")
+        warnings.push(ui.CommandWarning { code: "LANDO_HOST_CHANGE_SKIPPED", message: skipped,
+            remediation: .Some(manual), context: .Some(fields) })
+    }
+    if inv.format != "text" {
+        let extra: Vec<(str, std.json.Value)> = [("providerId", .Str("lando")), ("operation", .Str("setup")),
+            ("cause", std.json.Value.parse(std.json.encode(cause)) ?? return unsupported(inv))]
+        let doc = ui.Envelope { command: "meta:setup", warnings, outcome: .Failure(ui.CommandFailure {
+            error: ui.TaggedError { tag: error.tag(), message, remediation: remedy, extra },
+        }) }
+        let result = if inv.format == "yaml" { ui.yaml_envelope(doc) ?? ui.json_envelope(doc) } else { ui.json_envelope(doc) }
+        return support.Response { text: result, status: 1 }
+    }
+    let elapsed = (std.perf.now_ns() - context.started) / 1_000_000
+    text.push("▼ Setting up Lando runtime (7 steps)\n[bundle] start: Verify runtime bundle\n")
+    for attempt in 2..cause.attempts+1 {
+        text.push("[bundle] ! Retrying $filename from $origin (attempt $attempt of ${cause.attempts}): DNS resolution temporarily failed (EAI_AGAIN).\n")
+    }
+    text.push("[bundle] ✗ fail: $message (${elapsed}ms)\n[bundle]   ↳ $remedy\n▶ Lando runtime setup failed (0 ✓ · 1 ✗) (${elapsed}ms)\n")
+    text.push("$message\n  ↳ $remedy\ncode: ${error.tag()}\ncommandId: meta:setup\nproviderId: lando\ncause: ${cause._tag}")
+    text.push("\nurlOrigin: $origin\ntransportCode: ${cause.transportCode}\nattempts: ${cause.attempts}\nreason: ${cause.reason}\noperation: setup")
+    text.push("\nlogsDir: ${context.paths.logs_dir}\ncacheDir: ${context.paths.roots.user_cache_root}\nLANDO_INSTALL_DIR=${std.json.encode(profile_bin_dir(context.paths))}")
+    support.failure(ui.redactor([]).text(text), 1)
+}

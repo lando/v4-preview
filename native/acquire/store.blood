@@ -234,6 +234,7 @@ priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
     std.sys.Fs.make_dir_all(tree) ?? fail .Cache
     let download = fetch.Download {
         url: input.url.clone(), sha256: e.id.clone(), trust: input.trust.clone(), control: input.control,
+        size: input.size, retry: input.retry,
         directory: if kind == .File { tree.clone() } else { e.stage.clone() }, filename: "file",
     }
     let blob = match try fetch.Downloader.download(download) {

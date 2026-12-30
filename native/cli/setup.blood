@@ -1,6 +1,6 @@
 namespace lando
 
-enum SetupTargetPlan { Skipped, Managed(setup.SetupPlan), External(setup.ExternalSetupPlan) }
+enum SetupTargetPlan { Skipped, Managed, External(setup.ExternalSetupPlan) }
 
 fn setup_failure(inv: Invocation, error: setup.Failure, status: u8) -> support.Response {
     let doc = ui.Envelope { command: "meta:setup", outcome: .Failure(ui.CommandFailure {
@@ -78,8 +78,8 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             .Err(error) => return setup_failure(inv, error, 1),
         }
     } else {
-        match setup.plan_setup(paths, options) {
-            .Ok(value) => .Managed(value),
+        match setup.plan_bundle(paths, options) {
+            .Ok(_) => .Managed,
             .Err(error) => return setup_failure(inv, error, 2),
         }
     }
@@ -134,17 +134,20 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
             .Err(error) => return setup_failure(inv, error, 1),
         }
     } else { "" }
-    let applied = match plan {
+    let started = std.perf.now_ns()
+    let applied: Result<setup.ReadyRuntime, setup.Failure> = match plan {
         .Skipped => setup.apply_setup_without_provider(paths, options),
-        .Managed(value) => setup.apply_setup(setup.approve_setup(value)),
+        .Managed => setup.setup_managed(paths, options),
         .External(value) => setup.apply_external_setup(value),
     }
     let runtime = match applied {
         .Ok(value) => value,
         .Err(.UnportedSetup { features }) => return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2),
-        .Err(error) => return setup_failure(inv, error, 1),
+        .Err(error) => return setup_bundle_failure(inv, error, BundleContext {
+            paths, started, trust: if approvals.trust.is_none() { trust_offer } else { .None },
+        }),
     }
-    if plan is .Managed(_) && input.values("smoke") == ["true"] {
+    if plan is .Managed && input.values("smoke") == ["true"] {
         let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 30000 }
         if (try provider_runtime.smoke_managed_setup(paths, runtime.container_cgroups == "delegated", token)).is_err() {
             return setup_failure(inv, .Unavailable {

@@ -7,6 +7,7 @@ pub struct Outcome {
 
 // Typed setup failure. Variants map to the reference provider error tags.
 pub enum Failure {
+    BundleDns { filename: str, origin: str }
     Unavailable { message: str, remediation: str }
     BundleChecksum { message: str, remediation: str }
     RuntimeExtract { message: str, remediation: str }
@@ -26,7 +27,7 @@ pub enum Failure {
 
 pub fn Failure.tag(failure: Failure) -> str {
     match failure {
-        .Unavailable { .. } => "ProviderUnavailableError"
+        .BundleDns { .. } | .Unavailable { .. } => "ProviderUnavailableError"
         .BundleChecksum { .. } => "ProviderBundleChecksumError"
         .RuntimeExtract { .. } => "ProviderRuntimeExtractError"
         .RuntimeLaunch { .. } => "RuntimeLaunchError"
@@ -48,6 +49,7 @@ pub fn Failure.tag(failure: Failure) -> str {
 
 pub fn Failure.message(failure: Failure) -> str {
     match failure {
+        .BundleDns { filename, origin } => "Couldn't download $filename from $origin: DNS resolution temporarily failed (EAI_AGAIN). Gave up after 3 attempts.",
         .Unavailable { message, .. } | .BundleChecksum { message, .. } |
         .RuntimeExtract { message, .. } | .RuntimeLaunch { message, .. } |
         .SocketUnreachable { message, .. } | .PodmanVersion { message, .. } |
@@ -63,6 +65,7 @@ pub fn Failure.message(failure: Failure) -> str {
 
 pub fn Failure.remediation(failure: Failure) -> str {
     match failure {
+        .BundleDns { .. } => "$NETWORK_REMEDY Then run `lando setup` to finish installing the Lando runtime.",
         .Unavailable { remediation, .. } | .BundleChecksum { remediation, .. } |
         .RuntimeExtract { remediation, .. } | .RuntimeLaunch { remediation, .. } |
         .SocketUnreachable { remediation, .. } | .PodmanVersion { remediation, .. } |

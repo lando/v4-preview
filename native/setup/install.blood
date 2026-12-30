@@ -142,24 +142,19 @@ fn acquire_failure(error: acquire.Failure) -> Failure {
 // and keeps no caller-visible handle to unverified archive bytes.
 pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -> Result<VerifiedBundle, Failure>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost, acquire.Sources } {
-    let stage = create_private_stage(paths.clone(), "candidate")?
-    errdefer remove_tree_quiet(stage.root.clone())
-    let input = acquire.Input {
-        store: acquire.Store {
-            user_cache_root: paths.roots.user_cache_root.clone(),
-            user_data_root: paths.roots.user_data_root.clone(),
-        },
-        url: pin.url.clone(),
-        sha256: pin.sha256.clone(),
-        control: fetch.Control { deadline_ms },
-        offline: false,
-    }
-    let snapshot = match try acquire.Sources.archive(input) {
+    let snapshot = match try bundle_snapshot(pin, paths, deadline_ms) {
         .Ok(value) => value,
-        .Err(error) => return .Err(acquire_failure(error)),
+        .Err(error) => return .Err(error),
     }
     defer acquire.Sources.release(move snapshot)
-    let bundle_root = state.join_for(.Linux, [snapshot.root.clone(), "bin"])
+    stage_candidate(pin, paths, snapshot.root)
+}
+
+fn stage_candidate(pin: BundlePin, paths: state.Paths, root: str) -> Result<VerifiedBundle, Failure>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let stage = create_private_stage(paths.clone(), "candidate")?
+    errdefer remove_tree_quiet(stage.root.clone())
+    let bundle_root = state.join_for(.Linux, [root.clone(), "bin"])
     let bin_lstat = match try std.sys.Fs.lstat(bundle_root.clone()) {
         .Ok(info) => info,
         .Err(_) => return .Err(extract_failure("Runtime bundle is missing its bin directory.", "Retry `lando setup` with the pinned artifact.")),
