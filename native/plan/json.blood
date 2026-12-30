@@ -127,6 +127,7 @@ impl Wire for i64 {
 impl Wire for f64 {
     fn read(n: std.json.DocNode) -> f64 fails { DecodeError } {
         let .Some(value) = n.as_f64() else { fail error(.WrongType, "number") }
+        if !std.f64.is_finite(value) { fail error(.InvalidValue, "finite number") }
         value
     }
     fn write(x: f64, mut w: std.json.Writer) {

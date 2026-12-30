@@ -2,7 +2,7 @@
 # requires-python = ">=3.12"
 # dependencies = []
 # ///
-"""From repo root, pipe getJsonSchema("AppPlan") as JSON to this generator."""
+"""Run `bun native/plan/schema.ts | python3 native/plan/generate.py` from repo root."""
 
 from __future__ import annotations
 
@@ -10,141 +10,8 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Final
-
-
-type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
-type Schema = dict[str, Json]
-
-NAMES: Final = {
-    "AppPlanServicesValue": "ServicePlan",
-    "AppPlanStores": "DataStorePlan",
-    "AppPlanRoutes": "RoutePlan",
-    "AppPlanNetworking": "NetworkingPlan",
-    "AppPlanMetadata": "PlanMetadata",
-    "AppPlanIdentity": "AppIdentity",
-    "AppPlanRouter": "RouterPlan",
-    "AppPlanRequires": "GlobalRequirements",
-    "AppPlanFileSync": "FileSyncPlan",
-    "AppPlanFileSyncPolicy": "FileSyncPolicy",
-    "FileSyncPolicyServicesValue": "FileSyncServicePolicy",
-    "NetworkingPlanPerAppBridge": "PerAppBridgePlan",
-    "NetworkingPlanSharedNetworkMembership": "SharedNetworkMembershipPlan",
-    "NetworkingPlanAuthoredNetworks": "AuthoredNetworkPlan",
-    "RoutePlanBackend": "RouteBackend",
-    "RoutePlanEndpoint": "RouteEndpoint",
-    "RoutePlanFilters": "RouteFilter",
-    "ServicePlanArtifact": "Artifact",
-    "ServicePlanCommand": "CommandSpec",
-    "ServicePlanEntrypoint": "CommandSpec",
-    "ServicePlanMounts": "MountPlan",
-    "ServicePlanEndpoints": "EndpointPlan",
-    "ServicePlanHealthcheck": "HealthcheckPlan",
-    "ServicePlanReadiness": "HealthcheckPlan",
-    "HealthcheckPlanCommand": "CommandSpec",
-    "ServicePlanHostAliases": "HostAliasPlan",
-    "ServicePlanDependsOn": "DependencyPlan",
-    "ServicePlanRoutes": "RouteRef",
-    "ServicePlanLogSources": "LogSource",
-    "ServicePlanCerts": "CertificatePlan",
-    "ServicePlanMetadata": "PlanMetadata",
-    "FileSyncSessionSpecTarget": "FileSyncSessionTarget",
-    "FileSyncSessionSpecApp": "AppRef",
-    "EnvironmentValue": "EnvironmentValue",
-    "Environment_1Value": "EnvironmentValue",
-    "ServiceCredsPassword": "EnvironmentValue",
-    "ServiceCredsRootPassword": "EnvironmentValue",
-    "BoundTextParts": "BoundTextPart",
-    "RouteTextParts": "RouteTextPart",
-    "SecretFileSourceValueValue": "SecretFileValue",
-    "ServiceDataVersionSeriesUpgrade": "ServiceDataUpgrade",
-}
-TAGS: Final = {
-    "Artifact": "kind",
-    "EndpointPlan": "kind",
-    "EnvironmentValue": "_tag",
-    "FileSyncSessionTarget": "_tag",
-    "ListenerAuthority": "owner",
-    "LogSource": "strategy",
-    "MountPlan": "type",
-    "RouteFilter": "kind",
-    "SecretFileSource": "kind",
-    "SecretFileValue": "_tag",
-    "ServiceHomePlan": "state",
-    "ServiceProcessUser": "source",
-    "VolumeRootInitialization": "owner",
-}
-VARIANTS: Final = {
-    "Artifact": ("Ref", "Build", "InlineBuild"),
-    "CommandSpec": ("Shell", "Argv"),
-    "CompiledEventStep": (
-        "Shell", "Command", "Task", "Lando", "DeferredCommand", "DeferredCommandFlag",
-        "DeferredTask", "DeferredLando", "LoopCommand", "LoopTask", "LoopLando", "LoopDeferredCommand",
-    ),
-    "EndpointPlan": ("Internal", "Unix", "Published"),
-    "EventForSelector": ("Values", "Var", "Matrix", "Sources", "Generates"),
-    "LogSource": ("File", "Console"),
-    "ServiceDataVersionRecord": ("Pattern", "InnodbDictionaryHeader"),
-    "ServiceDataUpgrade": ("Marker", "Migration"),
-}
-PAYLOADS: Final = {
-    "ArtifactRef": "ArtifactRef",
-    "ArtifactBuild": "ArtifactBuildSpec",
-    "ArtifactInlineBuild": "InlineArtifactBuildSpec",
-    "MountPlanBind": "BindMountPlan",
-    "MountPlanVolume": "VolumeMountPlan",
-    "MountPlanTmpfs": "TmpfsMountPlan",
-    "MountPlanInline": "InlineMountPlan",
-}
-PRIMITIVES: Final = {"string": "str", "boolean": "bool", "integer": "i64", "number": "f64"}
-KINDS: Final = {"string": "Str", "boolean": "Bool", "number": "Number", "integer": "Number", "array": "Array"}
-RESERVED: Final = {"type", "for", "if", "ref", "from", "as", "loop", "test", "move", "default", "requires"}
-
-
-def schema(value: Json) -> Schema:
-    assert isinstance(value, dict)
-    return value
-
-
-def entries(value: Json) -> list[Json]:
-    assert isinstance(value, list)
-    return value
-
-
-def text(value: Json) -> str:
-    assert isinstance(value, str)
-    return value
-
-
-def camel(word: str) -> str:
-    return "".join(part[:1].upper() + part[1:] for part in re.split(r"[-_]", word))
-
-
-def field_name(word: str) -> str:
-    snake = re.sub(r"(?<=[a-z0-9])[A-Z]", lambda m: "_" + m[0], word).lower()
-    return "r#" + snake if snake in RESERVED else snake
-
-
-def literal(value: Json) -> str:
-    return json.dumps(value, ensure_ascii=True)
-
-
-def variant(value: Json) -> str:
-    match value:
-        case True:
-            return "Yes"
-        case False:
-            return "No"
-        case int():
-            return f"V{value}"
-        case str():
-            return camel(value)
-        case _:
-            raise GenerationError(f"No Blood variant for {value!r}")
-
-
-class GenerationError(Exception):
-    """The reference emits a shape with no declared Blood projection."""
+from wire_names import KINDS, NAMES, PAYLOADS, PRIMITIVES, TAGS, VARIANTS, camel, field_name
+from wire_schema import GenerationError, Schema, entries, limits, literal, schema, text, variant
 
 
 class Generator:
@@ -188,7 +55,7 @@ class Generator:
                     return f"Vec<{item}>"
                 case "string" | "boolean" | "integer" | "number" as kind:
                     return PRIMITIVES[kind]
-                case None if not shape:
+                case None if shape.keys() <= {"description", "title", "x-lando-merge", "allOf"}:
                     return "std.json.Value"
                 case _:
                     raise GenerationError(f"{name}: unsupported shape {shape}")
@@ -248,6 +115,13 @@ class Generator:
             wire = "write_key" if key in required else "write_optional"
             fields.append(f"    pub {field}: {typ if key in required else f'Option<{typ}> = .None'},")
             reads.append(f"        let {field} = {call}<{typ}>(n, {k})?")
+            bounds = limits(self.resolve(value)[0])
+            if bounds:
+                reads.append(f"        check_field_limits(n, {k}, Limits {{ {bounds} }})?")
+            if "items" in value:
+                item_bounds = limits(self.resolve(schema(value["items"]))[0])
+                if item_bounds:
+                    reads.append(f"        check_item_limits(n, {k}, Limits {{ {item_bounds} }})?")
             writes.append(f"        {wire}(mut w, {k}, x.{field})")
         if name == "ServicePlan":
             allowed_keys.extend(map(literal, ("connection", "nonSqlCreds", "sqlite")))
@@ -328,9 +202,13 @@ class Generator:
             read.append('        if !n.is_object() { fail error(.WrongType, "object") }')
         if tag:
             k = literal(tag)
+            if name == "ServiceDataTree":
+                read.append('        if n.get("owner").is_none() { return .RecordedPlannedUser(Wire.read<ServiceDataTreeRecordedPlannedUser>(n)?) }')
             read.append(f"        let tag = read_key<str>(n, {k})?")
             for label, typ, body in objects:
-                values = entries(schema(schema(body["properties"])[tag])["enum"])
+                values = entries(schema(schema(body["properties"])[tag]).get("enum", []))
+                if not values:
+                    continue
                 condition = " || ".join(f"tag == {literal(v)}" for v in values)
                 if name == "Artifact" and label == "Build":
                     condition += ' && n.get("specInline").is_none()'
@@ -366,7 +244,8 @@ class Generator:
 def main() -> None:
     root = schema(json.load(sys.stdin))
     gen = Generator(schema(root["$defs"]))
-    gen.project(root, "AppPlan")
+    for name, value in schema(root["properties"]).items():
+        gen.project(schema(value), name)
     out = Path(__file__).resolve().parent
     for dest, definitions in (("types.blood", gen.models), ("wire.blood", gen.codecs)):
         (out / dest).write_text(
