@@ -19,6 +19,7 @@ import { Effect, Layer, Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
 import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
+import { workspaceListSpec, workspaceStatusSpec } from "../../src/cli/command-specs/apps-workspace.ts";
 import { metaConfigSpec, renderUpdateResult } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { templateTrustSpec } from "../../src/cli/command-specs/template-trust.ts";
@@ -181,6 +182,74 @@ const surfaces: ReadonlyArray<{
   readonly dataHeadings?: readonly string[];
   readonly render: (ctx?: RenderContext) => string;
 }> = [
+  {
+    name: "apps:workspace:list",
+    render: (ctx) =>
+      renderedText(
+        workspaceListSpec.render?.(
+          {
+            workspaces: [
+              {
+                workspaceId: "ws_1",
+                name: "fix-cart",
+                project: "project_1",
+                machine: "local",
+                state: "running",
+                generation: 1,
+                commit: "a".repeat(40),
+                branch: "fix-cart",
+                fresh: true,
+                observedAt: "2026-12-29T10:00:00.000Z",
+                expired: false,
+                pendingRequests: [],
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "apps:workspace:status",
+    render: (ctx) =>
+      renderedText(
+        workspaceStatusSpec.render?.(
+          {
+            workspaceId: "ws_1",
+            workspace: {
+              workspaceId: "ws_1",
+              name: "fix-cart",
+              project: "project_1",
+              machine: "local",
+              state: "stopped",
+              reason: "approval-required",
+              generation: 1,
+              commit: "a".repeat(40),
+              branch: "fix-cart",
+              fresh: true,
+              observedAt: "2026-12-29T10:00:00.000Z",
+              expired: false,
+              directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
+            },
+            next: [
+              {
+                kind: "inspect",
+                id: "apps:workspace:status",
+                args: { workspace: "ws_1" },
+                flags: {},
+                on: "client",
+                reason: "learn-outcome",
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
   {
     name: "apps:list",
     render: (ctx) =>

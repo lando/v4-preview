@@ -73,7 +73,7 @@ test.each(["host-native", "TTL"] as const)(
         const workspace =
           source === "TTL"
             ? { generation: 1, state: "running", expired: true, claim: { cpus: 2 } }
-            : { generation: 2, state: "stopping" };
+            : { generation: 2, state: "partial" };
         expect(refreshed).toMatchObject({
           _tag: "Success",
           success: { workspace, next: [] },

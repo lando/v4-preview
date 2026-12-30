@@ -189,9 +189,10 @@ class FakeEngine:
                 return
             route = "/v6.0.0/" + route
             if route.startswith("/v6.0.0/networks/") and route.endswith("/connect") and method == "POST":
-                name = route[len("/v6.0.0/networks/"):-len("/connect")]
+                target = route[len("/v6.0.0/networks/"):-len("/connect")]
+                name = next((name for name, network in self.networks.items() if target in (name, network["Id"])), None)
                 data = json.loads(body)
-                if name not in self.networks or data.get("Container") != "cid" or self.created_labels is None:
+                if name is None or data.get("Container") != "cid" or self.created_labels is None:
                     self.send(c, 404)
                     return
                 self.attached[name] = data["EndpointConfig"]
@@ -548,9 +549,12 @@ def wire_selection(probe, check):
                         if entry is not None:
                             snapshot = entry.read()
             if docker:
-                aliased = bool(attachments) and json.loads(writes[attachments[0]][3]).get("EndpointConfig") == {
-                    "Aliases": ["web.app.internal"],
-                }
+                shared_id = engine.networks["lando_bridge_wire"]["Id"]
+                aliased = bool(attachments) and all(
+                    writes[i][1] == f"networks/{shared_id}/connect"
+                    and json.loads(writes[i][3]).get("EndpointConfig") == {"Aliases": ["web.app.internal"]}
+                    for i in attachments
+                )
             else:
                 aliased = len(creates) == 1 and json.loads(creates[0][3]).get(
                     "NetworkingConfig", {},

@@ -55,9 +55,9 @@ fn web_view(request: Request, command: str) -> WebView
             (plan.applied_record(project.plan, .None), placement)
         },
     }
-    let engine = match reach_engine(provider_runtime.EngineSelection {
-        paths: paths.clone(), core_version: request.version.clone(), placement,
-    }, request.cancel)? {
+    let selection = site.engine_for(placement)
+    if record.primary_service is .Some(name) { selection.readiness = .Service { app: record.topology(), name: name.clone() } }
+    let engine = match reach_engine(selection, site.cancel)? {
         .Engine(value) => value,
         .Down(observed) => fail unreachable_container(observed, first_container(record, [])),
     }

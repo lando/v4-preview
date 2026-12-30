@@ -1,30 +1,9 @@
-import { realpath } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { Effect } from "effect";
 import { openWorktreeView } from "./git-view.ts";
-import { type InertGitHost, gitFs, optionalStat } from "./inert-git.ts";
+import type { InertGitHost } from "./inert-git.ts";
 import { copyWorktreeIndex } from "./worktree-index.ts";
-import { openGitWorktree } from "./worktree-pin.ts";
+import { enclosingCheckout, openGitWorktree } from "./worktree-pin.ts";
 import { isObjectId, removeNewline } from "./worktree-repository.ts";
-
-const enclosingCheckout = Effect.fnUntraced(function* (root: string) {
-  let current = yield* gitFs(
-    () => realpath(root),
-    "The app root could not be inspected.",
-    "not-a-repository",
-  );
-  while (true) {
-    const entry = yield* gitFs(
-      () => optionalStat(join(current, ".git")),
-      "The checkout's Git entry could not be inspected.",
-      "not-a-repository",
-    );
-    if (entry !== undefined) return current;
-    const parent = dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
-  }
-});
 
 export const gitHeadInfo = Effect.fnUntraced(
   function* (host: InertGitHost, root: string) {
