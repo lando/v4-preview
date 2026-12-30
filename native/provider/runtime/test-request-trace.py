@@ -7,7 +7,11 @@
 
 from base64 import b64encode
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from request_compare import compare_phases
+from request_engine import Engine
 from request_trace import Json, Request, Symbols, normalize
 
 
@@ -23,6 +27,49 @@ def volumes(first: str, second: str, repeated: str) -> list[Request]:
         })
         for name, token in (("one", first), ("two", second), ("one", repeated))
     ]
+
+
+def compare_writes_and_reads() -> None:
+    create = post("/v1.43/networks/create", {"Name": "fixture"})
+    read: Request = {"method": "GET", "path": "/v1.43/info", "query": "", "bodyBase64": "", "serviceNs": 20}
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "docker.json").write_text('{"id":"fixture","services":{}}')
+        ref, native = (root / f"docker-{side}.json" for side in ("reference", "native"))
+        success = {"exit": 0, "stdout": "", "stderr": "", "unhandled": []}
+        ref.write_text(json.dumps({**success, "requests": [read, create]}))
+        native.write_text(json.dumps({**success, "requests": [read, read, create]}))
+
+        outcomes, reads = compare_phases(root, "docker", ["apply", "stop"])
+
+        assert outcomes == {"docker": "identical", "docker-stop": "not-recordable"}
+        assert reads["docker"] == {
+            "reference": {"counts": {"GET /info": 1}, "serviceNs": {"GET /info": 20}},
+            "native": {"counts": {"GET /info": 2}, "serviceNs": {"GET /info": 40}},
+        }
+        native.write_text(json.dumps({**success, "exit": 1, "requests": [read, create]}))
+        assert compare_phases(root, "docker", ["apply"])[0] == {"docker": "applied/refusal"}
+
+
+def records_network_attachment() -> None:
+    with TemporaryDirectory() as directory, Engine(str(Path(directory) / "engine.sock")) as engine:
+        network = engine.request("POST", "/v1.43/networks/create", b'{"Name":"shared"}')
+        network_id = json.loads(network.body)["Id"]
+        engine.request("POST", "/v1.43/containers/create?name=web", b"{}")
+        path = f"/v1.43/networks/{network_id}"
+
+        attached = engine.request(
+            "POST", f"{path}/connect", b'{"Container":"web","EndpointConfig":{"Aliases":["web.internal"]}}',
+        )
+
+        assert attached.status == 200
+        inspect = json.loads(engine.request("GET", "/v1.43/containers/web/json", b"").body)
+        assert inspect["NetworkSettings"]["Networks"] == {
+            "shared": {"NetworkID": network_id, "Aliases": ["web.internal"]},
+        }
+        engine.request("POST", f"{path}/disconnect", b'{"Container":"web"}')
+        inspect = json.loads(engine.request("GET", "/v1.43/containers/web/json", b"").body)
+        assert inspect["NetworkSettings"]["Networks"] == {}
 
 
 def main() -> None:
@@ -59,6 +106,8 @@ def main() -> None:
     assert normalize([publish("30000")], dynamic) == normalize([publish("31000")], dynamic)
     assert normalize([publish("30000")], {}) != normalize([publish("31000")], {})
     assert normalize([publish("65536")], dynamic).invalid
+    compare_writes_and_reads()
+    records_network_attachment()
     print("Wire identity normalization preserves format, identity reuse and request order")
 
 
