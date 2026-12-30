@@ -330,7 +330,7 @@ fn check_tooling(value: std.json.Value) -> std.Result<(), Issue> {
         let ts = tkeys.view_of()
         for j in 0..ts.len() {
             let key = ts[j]
-            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" {
+            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" || key == "args" || key == "arguments" || key == "destructive" {
                 continue
             }
             return .Err(unsupported_setting(["tooling".clone(), ks[i].clone(), key.clone()]))
