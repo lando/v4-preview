@@ -1,0 +1,4 @@
+name: static-basic
+services:
+  web:
+    type: static

@@ -1,0 +1,286 @@
+namespace planner
+
+// Resolved Landofile document, host facts and provider capabilities consumed by planning.
+
+@derive(std.Json)
+pub struct HostFacts {
+    pub os: str,
+    pub user: str,
+    pub uid: str,
+    pub gid: str,
+    pub home: str,
+    pub arch: str = "",
+}
+
+@derive(std.Json)
+pub struct FileFact {
+    pub present: bool = false,
+    pub text: str = "",
+    pub sha256: str = "",
+}
+
+@derive(std.Json)
+pub struct Capabilities {
+    pub project_user_mapping: str = "userns-keep-id",
+    pub bind_mount_performance: str = "native",
+    pub host_reachability: str = "emulated",
+    pub service_init: bool = true,
+    pub shared_cross_app_network: bool = true,
+}
+
+@derive(std.Json)
+pub struct RouteConfig {
+    pub hostname: str = "",
+    pub scheme: str = "",
+    @std.Json(rename: "pathPrefix")
+    pub path_prefix: str = "",
+}
+
+@derive(std.Json)
+pub struct DependencyConfig {
+    pub service: str,
+    pub condition: str = "service_started",
+    pub required: bool = true,
+}
+
+@derive(std.Json)
+pub struct CredsConfig {
+    pub user: Option<std.json.Value> = .None,
+    pub password: Option<std.json.Value> = .None,
+    pub database: Option<std.json.Value> = .None,
+    @std.Json(rename: "rootPassword")
+    pub root_password: Option<std.json.Value> = .None,
+}
+
+@derive(std.Json)
+pub struct ConfigFilesConfig {
+    pub server: Option<str> = .None,
+    pub dir: Option<str> = .None,
+    pub php: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct ServiceConfig {
+    pub r#type: Option<str> = .None,
+    pub image: Option<str> = .None,
+    pub command: Option<std.json.Value> = .None,
+    pub entrypoint: Option<std.json.Value> = .None,
+    pub port: Option<u64> = .None,
+    pub webroot: Option<str> = .None,
+    @std.Json(rename: "allowOverride")
+    pub allow_override: Option<bool> = .None,
+    pub composer: Option<std.json.Value> = .None,
+    pub via: Option<str> = .None,
+    pub backend: Option<str> = .None,
+    pub framework: Option<str> = .None,
+    pub routes: Vec<RouteConfig> = [],
+    pub depends_on: Vec<DependencyConfig> = [],
+    pub environment: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
+    pub build: Option<std.json.Value> = .None,
+    pub volumes: Vec<std.json.Value> = [],
+    pub ports: Vec<std.json.Value> = [],
+    @std.Json(rename: "appMount")
+    pub app_mount: Option<std.json.Value> = .None,
+    @std.Json(rename: "uploadDirs")
+    pub upload_dirs: Vec<str> = [],
+    pub working_dir: Option<str> = .None,
+    pub dotenv: Option<std.json.Value> = .None,
+    pub creds: Option<CredsConfig> = .None,
+    pub endpoints: Option<std.json.Value> = .None,
+    pub mounts: Vec<std.json.Value> = [],
+    pub home: Option<std.json.Value> = .None,
+    pub healthcheck: Option<std.json.Value> = .None,
+    pub readiness: Option<std.json.Value> = .None,
+    pub shm_size: Option<std.json.Value> = .None,
+    pub user: Option<str> = .None,
+    pub cnf: Option<Map<str, std.json.Value>> = .None,
+    pub conf: Option<Map<str, std.json.Value>> = .None,
+    @std.Json(rename: "configFiles")
+    pub config_files: Option<ConfigFilesConfig> = .None,
+    pub bucket: Option<str> = .None,
+    pub persist: Option<bool> = .None,
+    pub cores: Vec<str> = [],
+    @std.Json(rename: "consolePort")
+    pub console_port: Option<u64> = .None,
+    @std.Json(rename: "packageRoot")
+    pub package_root: Option<str> = .None,
+    @std.Json(rename: "packageCache")
+    pub package_cache: Option<bool> = .None,
+    pub globals: Vec<std.json.Value> = [],
+    pub storage: Vec<std.json.Value> = [],
+    @std.Json(rename: "extraArgs")
+    pub extra_args: Vec<std.json.Value> = [],
+    pub tls: Option<std.json.Value> = .None,
+    pub ini: Option<std.json.Value> = .None,
+    pub extensions: Vec<std.json.Value> = [],
+    pub xdebug: Option<std.json.Value> = .None,
+    pub xhprof: Option<std.json.Value> = .None,
+    @std.Json(rename: "dbClient")
+    pub db_client: Option<std.json.Value> = .None,
+    pub hostnames: Vec<str> = [],
+    @std.Json(rename: "projectUser")
+    pub project_user: Option<std.json.Value> = .None,
+    pub scanner: Option<std.json.Value> = .None,
+    pub disableEndpoints: bool = false,
+}
+
+@derive(std.Json)
+pub struct Document {
+    pub name: str,
+    pub lando: Option<str> = .None,
+    pub primary: Option<str> = .None,
+    pub recipe: Option<std.json.Value> = .None,
+    pub services: Map<str, ServiceConfig> = Map.new<str, ServiceConfig>(),
+    pub tooling: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
+    @std.Json(rename: "toolingDefaults")
+    pub tooling_defaults: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
+    pub events: Option<std.json.Value> = .None,
+    pub networks: Option<std.json.Value> = .None,
+    @std.Json(rename: "serviceDefaults")
+    pub service_defaults: Option<std.json.Value> = .None,
+    pub configs: Option<std.json.Value> = .None,
+}
+
+@derive(std.Json)
+pub struct PlanRequest {
+    pub document: Document,
+    pub host: HostFacts,
+    @std.Json(rename: "appRoot")
+    pub app_root: str,
+    @std.Json(rename: "dataRoot")
+    pub data_root: str,
+    @std.Json(rename: "dataName")
+    pub data_name: str = "",
+    @std.Json(rename: "repoGroupKey")
+    pub repo_group_key: Option<str> = .None,
+    @std.Json(rename: "resolvedAt")
+    pub resolved_at: str,
+    pub source: str = "",
+    pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
+    pub capabilities: Capabilities = Capabilities {},
+    pub raw_document: Option<std.json.Value> = .None,
+}
+
+pub struct LoadScoped {
+    pub document: Document,
+    pub source: str = "",
+    pub raw_document: Option<std.json.Value> = .None,
+}
+
+pub struct PlanConfig {
+    pub app_root: str,
+    pub data_root: str,
+    pub data_name: str = "",
+    pub repo_group_key: Option<str> = .None,
+    pub resolved_at: str,
+    pub files: Map<str, FileFact> = Map.new<str, FileFact>(),
+    pub capabilities: Capabilities = Capabilities {},
+}
+
+@derive(std.Json)
+pub struct PlanEnvelope {
+    pub plan: PlanRequest,
+}
+
+pub fn string_value(value: Option<std.json.Value>, fallback: str) -> str {
+    let .Some(raw) = value else { return fallback.clone() }
+    raw_string(raw) ?? fallback.clone()
+}
+
+pub fn raw_string(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Str { value } => .Some(value.clone()),
+        .Bool { value } => .Some(if value { "true" } else { "false" }),
+        .Number { value } => .Some(value.text.clone()),
+        _ => .None,
+    }
+}
+
+pub fn document_service_names(document: Document) -> Vec<str> {
+    let names = Vec.new<str>()
+    for name in document.services.keys_view() { names.push(name.clone()) }
+    names
+}
+
+pub fn primary_service_name(document: Document) -> str {
+    if document.primary is .Some(name) {
+        if !name.is_empty() { return name.clone() }
+    }
+    if document.services.contains("web") { return "web" }
+    if document.services.len() == 1 { return document.services.keys_view()[0].clone() }
+    ""
+}
+
+fn inferred_reference(image: str, name: str) -> bool {
+    image == name || image.starts_with("${name}:")
+}
+
+pub fn service_reference(config: ServiceConfig) -> str {
+    match config.r#type {
+        .Some(reference) => reference.clone(),
+        .None => {
+            let .Some(image) = config.image.clone() else { return "lando" }
+            if inferred_reference(image.clone(), "postgres") { return "postgres" }
+            if inferred_reference(image.clone(), "mysql") { return "mysql" }
+            if inferred_reference(image.clone(), "mariadb") { return "mariadb" }
+            if inferred_reference(image.clone(), "redis") { return "redis" }
+            if inferred_reference(image.clone(), "nginx") { return "nginx" }
+            "lando"
+        },
+    }
+}
+
+// A resolved expression leaves only route/service templates in authored strings.
+pub fn apply_service_template(text: str, port: u64) -> str {
+    text.replace("{{ service.port }}", "${port}")
+}
+
+pub fn validation_issue(path: Vec<str>, message: str, remediation: str) -> Issue {
+    Issue { tag: "LandofileValidationError", path: path.clone(), message: message.clone(), remediation: remediation.clone() }
+}
+
+pub fn unsupported_issue(key: str, remediation: str) -> Issue {
+    Issue {
+        tag: "Unsupported", path: [key.clone()],
+        message: "Unsupported ${key}.", remediation: remediation.clone(),
+    }
+}
+
+fn raw_field(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    match value {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == key { return .Some(vs[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+// Narrow boundary accessor for the loaded document contract.
+pub fn load_plan_request(input: str) -> Option<PlanRequest> {
+    let decoded = try std.json.decode<PlanEnvelope>(input)
+    let .Ok(envelope) = decoded else { return .None }
+    let req = envelope.plan
+    let parsed = std.json.Value.parse(input) catch { std.json.Bad { .. } => return .Some(req) }
+    if raw_field(parsed, "plan") is .Some(plan_value) {
+        if raw_field(plan_value, "document") is .Some(document_value) {
+            req.raw_document = .Some(document_value)
+        }
+    }
+    .Some(req)
+}
+
+pub fn unsupported_setting(path: [str]) -> Issue {
+    let owned = Vec.new<str>()
+    for item in path { owned.push(item.clone()) }
+    let dotted = std.text.join(owned.clone(), ".")
+    Issue {
+        tag: "Unsupported", path: owned.clone(),
+        message: "Unsupported setting ${dotted} is not implemented by this planner.".clone(),
+        remediation: "Remove ${dotted} or wait for its planner feature.".clone(),
+    }
+}

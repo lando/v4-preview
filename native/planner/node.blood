@@ -1,0 +1,216 @@
+namespace planner
+
+// Callers must affirm absence. No missing, unreadable or unobserved input
+// is treated as an empty file or a default environment variable.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Observation {
+    pub present: bool,
+    pub value: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct NodeEnvironment {
+    pub LANDO_NODE_VERSION: Observation,
+    pub LOG_LEVEL: Observation,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct NodeFacts {
+    pub nvmrc: Observation,
+    pub engine: Observation,
+}
+
+@derive(std.Json)
+pub struct NodeSelection {
+    pub typeId: str,
+    pub artifact: str,
+    pub source: str,
+}
+
+struct NodeRelease {
+    major: u64,
+    codename: str,
+    lts: bool,
+}
+
+priv fn unknownNode() -> Issue {
+    unsupported("node", "Provide complete, compatible Node observations in the supported subset.")
+}
+
+priv fn checkObservation(input: Observation) fails { Issue } {
+    if !input.present && !input.value.is_empty() { fail unknownNode() }
+    if input.value.contains("\0") { fail unknownNode() }
+}
+
+priv fn nodeProfile(env: NodeEnvironment) -> Config fails { Issue } {
+    checkObservation(env.LANDO_NODE_VERSION)?
+    checkObservation(env.LOG_LEVEL)?
+    if env.LOG_LEVEL.value.contains("{{") || env.LOG_LEVEL.value.contains("$${") { fail unknownNode() }
+    let config = nodeWithoutEnvironment("preview", "example.test")
+    if env.LANDO_NODE_VERSION.present {
+        let version = env.LANDO_NODE_VERSION.value.clone()
+        let known = version == "lts"
+        for release in nodeReleases() {
+            if version == "${release.major}" { known = true }
+        }
+        if !known { fail unknownNode() }
+        config.services[0].reference = "node:$version"
+    }
+    if env.LOG_LEVEL.present {
+        let .Some(settings) = config.services[0].settings.clone() else { fail unknownNode() }
+        settings.environment = [Variable { key: "LOG_LEVEL", value: env.LOG_LEVEL.value.clone() }]
+        config.services[0].settings = .Some(settings)
+    }
+    config
+}
+
+pub fn inspectNodeTs(env: NodeEnvironment) -> RecipeView fails { Issue } {
+    recipeView(plan(nodeProfile(env)?, builtins())?, [])?
+}
+
+priv fn decimal(text: str, leadingZeros: bool) -> u64 fails { Issue } {
+    if text.is_empty() || (!leadingZeros && text.len() > 1 && text.starts_with("0")) { fail unknownNode() }
+    let value = 0u64
+    for i in 0..text.len() {
+        let digit = text.byte(i)
+        if digit < 48 || digit > 57 { fail unknownNode() }
+        value = value * 10 + (digit.to_u64() - 48)
+        if value > 9007199254740991 { fail unknownNode() }
+    }
+    value
+}
+
+struct NodePin {
+    major: u64,
+    version: str,
+}
+
+priv fn readPin(text: str, releases: Vec<NodeRelease>) -> NodePin fails { Issue } {
+    let token = ""
+    for line in text.replace("\r\n", "\n").split("\n") {
+        // Strip a CRLF terminator, not embedded separators. JS /#.*$/
+        // cannot consume those separators and would not strip that comment.
+        if line.contains("#") && (line.contains("\r") || line.contains(std.text.from_scalar(8232)) ||
+            line.contains(std.text.from_scalar(8233))) { fail unknownNode() }
+        let body = line.split("#")[0].clone()
+        for c in [65279u32, 160u32, 11u32, 12u32] {
+            body = body.replace(std.text.from_scalar(c), " ")
+        }
+        token = std.text.ascii_lower_str(body.trim())
+        if !token.is_empty() { break }
+    }
+    if token == "lts" || token == "lts/*" || token.starts_with("lts/-") {
+        let offset = if token.starts_with("lts/-") { decimal(token[5..token.len()], true)? } else { 0u64 }
+        for i in 0..releases.len() {
+            let release = releases[releases.len() - i - 1]
+            if !release.lts { continue }
+            if offset == 0 { return NodePin { major: release.major, version: "${release.major}" } }
+            offset -= 1
+        }
+        fail unknownNode()
+    }
+    for release in releases {
+        let code = release.codename.clone()
+        if !code.is_empty() && (token == code || token == "lts/$code") {
+            return NodePin { major: release.major, version: "${release.major}" }
+        }
+    }
+    let start = if token.starts_with("v") { 1u64 } else { 0u64 }
+    let version = token[start..token.len()].clone()
+    let parts = version.split(".")
+    if parts.is_empty() || parts.len() > 3 { fail unknownNode() }
+    let major = decimal(parts[0], false)?
+    for i in 1..parts.len() { let _ = decimal(parts[i], false)? }
+    NodePin { major, version }
+}
+
+// Only predicates spanning whole major channels. Complex semver expressions
+// require a full range adapter and never fall back to an inferred version.
+priv fn matchesEngine(major: u64, engine: str) -> bool fails { Issue } {
+    let range = engine.trim()
+    if range.is_empty() || range == "*" { return true }
+    if range.starts_with(">=") {
+        let terms = range.split(" ")
+        let minimum = decimal(terms[0][2..terms[0].len()], false)?
+        if terms.len() == 1 { return major >= minimum }
+        if terms.len() != 2 || !terms[1].starts_with("<") { fail unknownNode() }
+        let maximum = decimal(terms[1][1..terms[1].len()], false)?
+        return major >= minimum && major < maximum
+    }
+    if range.starts_with("<") { return major < decimal(range[1..range.len()], false)? }
+    if range.starts_with("^") { return major == decimal(range[1..range.len()], false)? }
+    if range.ends_with(".x") || range.ends_with(".*") {
+        return major == decimal(range[0..range.len()-2], false)?
+    }
+    major == decimal(range, false)?
+}
+
+pub fn inferNode(facts: NodeFacts) -> NodeSelection fails { Issue } {
+    checkObservation(facts.nvmrc)?
+    checkObservation(facts.engine)?
+    let releases = nodeReleases()
+    if facts.nvmrc.present {
+        let pin = readPin(facts.nvmrc.value, releases)?
+        // The semver subset proof for M.m needs a safe successor minor.
+        if facts.engine.present && pin.version.split(".").len() == 2 && pin.version.ends_with(".9007199254740991") {
+            fail unknownNode()
+        }
+        for release in releases {
+            if release.major != pin.major { continue }
+            if facts.engine.present && !matchesEngine(pin.major, facts.engine.value)? { fail unknownNode() }
+            return NodeSelection { typeId: "node", artifact: "node:${pin.version}", source: ".nvmrc" }
+        }
+        fail unknownNode()
+    }
+    if !facts.engine.present { fail unknownNode() }
+    let chosen = 0u64
+    let latest = 0u64
+    for release in releases {
+        if release.lts { latest = release.major }
+    }
+    for release in releases {
+        if matchesEngine(release.major, facts.engine.value)? {
+            chosen = release.major
+            if chosen == latest { break }
+        }
+    }
+    if chosen == 0 { fail unknownNode() }
+    NodeSelection { typeId: "node", artifact: "node:$chosen", source: "package.json" }
+}
+
+// One shared package root. The observer validates the manifest before
+// projecting engines.node and must rule out manager and linker overrides.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct NodeProject {
+    pub facts: NodeFacts,
+    pub packageManagerAbsent: bool,
+    pub yarnRcAbsent: bool,
+}
+
+fn planNodeProject(config: Config, project: NodeProject) -> Plan fails { Issue } {
+    if !project.packageManagerAbsent || !project.yarnRcAbsent ||
+        project.facts.nvmrc.value.len() > 1048576 || project.facts.engine.value.len() > 1048576 {
+        fail unknownNode()
+    }
+    let found = false
+    for service in config.services {
+        if service.reference != "node" { continue }
+        if !service.image.is_empty() { fail unknownNode() }
+        found = true
+    }
+    if !found { fail unknownNode() }
+    let selected = inferNode(project.facts)?
+    let registry = builtins()
+    // Install only this root's inferred pin, keeping the bare listener policy.
+    for i in 0..registry.len() {
+        if registry[i].id != selected.typeId { continue }
+        registry[i].adapter = ""
+        registry[i].defaultImage = selected.artifact.clone()
+        return plan(config, registry)?
+    }
+    fail unknownNode()
+}

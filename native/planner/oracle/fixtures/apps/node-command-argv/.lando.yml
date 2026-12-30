@@ -1,0 +1,9 @@
+name: node-command-argv
+services:
+  web:
+    type: "node:22"
+    command:
+      - node
+      - server.js
+      - --flag
+    port: 3100

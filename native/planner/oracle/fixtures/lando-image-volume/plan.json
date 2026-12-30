@@ -1,0 +1,214 @@
+{
+ "ok": true,
+ "document": {
+  "name": "lando-image-volume",
+  "services": {
+   "tool": {
+    "type": "lando",
+    "image": "busybox:1.36",
+    "command": "sleep infinity",
+    "volumes": [
+     {
+      "type": "bind",
+      "source": "./shared",
+      "target": "/shared",
+      "readOnly": true,
+      "createHostPath": true
+     }
+    ]
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "lando-image-volume",
+  "name": "lando-image-volume",
+  "slug": "lando-image-volume",
+  "root": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "4e71ea8c12282e24516616da44eed8c10e576bd6eec4810238d6b82720319570",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "lando-image-volume"
+  },
+  "provider": "lando",
+  "services": {
+   "tool": {
+    "name": "tool",
+    "type": "lando",
+    "serviceTypeId": "lando",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "busybox:1.36"
+    },
+    "command": "sleep infinity",
+    "init": true,
+    "environment": {
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "lando-image-volume",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "lando-image-volume",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "tool",
+     "LANDO_SERVICE_TYPE": "lando"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "unknown",
+     "reason": "custom-image"
+    },
+    "workingDirectory": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume/shared",
+      "target": "/shared",
+      "readOnly": true,
+      "realization": "passthrough",
+      "origin": "authored",
+      "relativeTo": "app"
+     }
+    ],
+    "endpoints": [],
+    "routes": [],
+    "dependsOn": [],
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T09:34:02.091Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume/.lando.yml",
+     "runtime": 4
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.lando",
+       "lando.env",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "dataTrees": [],
+      "buildSteps": []
+     },
+     "@lando/core/certs": "none",
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     },
+     "@lando/core/command-supervision": "service-run"
+    }
+   }
+  },
+  "primaryService": "tool",
+  "routes": [],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-lando-image-volume",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e0a18689b238174d",
+    "aliases": {
+     "tool": [
+      "tool.lando-image-volume.internal"
+     ]
+    }
+   }
+  },
+  "stores": [],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "tool": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T09:34:02.091Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {},
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "tool": {
+      "serviceTypeId": "lando"
+     }
+    },
+    "provenance": {}
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true
+  },
+  "events": {}
+ }
+}

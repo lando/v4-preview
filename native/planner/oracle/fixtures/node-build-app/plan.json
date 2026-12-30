@@ -1,0 +1,440 @@
+{
+ "ok": true,
+ "document": {
+  "name": "node-build-app",
+  "services": {
+   "web": {
+    "type": "node:22",
+    "build": {
+     "app": [
+      "npm run migrate"
+     ]
+    }
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "node-build-app",
+  "name": "node-build-app",
+  "slug": "node-build-app",
+  "root": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-build-app",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-build-app",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "dc613057b127704a2d25ebca10f21de956895b3a5ef016a78c0bff006d08911b",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "node-build-app"
+  },
+  "provider": "lando",
+  "services": {
+   "web": {
+    "name": "web",
+    "type": "node:22",
+    "serviceTypeId": "node:22",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "node:22"
+    },
+    "command": [
+     "node",
+     "-e",
+     "process.on(\"SIGTERM\",()=>process.exit(0));process.on(\"SIGINT\",()=>process.exit(0));setInterval(()=>{},2147483647);"
+    ],
+    "entrypoint": [],
+    "init": true,
+    "environment": {
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "node-build-app",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "node-build-app",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "web",
+     "LANDO_SERVICE_TYPE": "node:22",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem",
+     "NODE_OPTIONS": "--require=/usr/local/lib/lando/node-package-cache.cjs",
+     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/app/node_modules/.bin",
+     "PORT": "3000",
+     "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS": "web.node-build-app.lndo.site"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "persisted",
+     "target": "/root",
+     "store": "lando-node-build-app--web--home--root-3177abf4",
+     "user": "root"
+    },
+    "workingDirectory": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-build-app",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [
+       "node_modules"
+      ],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "volume",
+      "store": "lando-node-build-app--web--home--root-3177abf4",
+      "target": "/root",
+      "readOnly": false,
+      "origin": "derived"
+     },
+     {
+      "type": "volume",
+      "store": "lando-node-build-app--web--shadow--app-node-modules-ad806e3f",
+      "target": "/app/node_modules",
+      "readOnly": false,
+      "initialization": {
+       "owner": "user",
+       "mode": 493
+      },
+      "origin": "derived"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/dc613057b127704a2d25ebca10f21de956895b3a5ef016a78c0bff006d08911b/lando-local-ca.pem",
+      "target": "/etc/lando/certs/lando-local-ca.pem",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "derived"
+     },
+     {
+      "type": "volume",
+      "store": "lando-cache-node-packages",
+      "target": "/var/lib/lando/node-cache",
+      "readOnly": false,
+      "initialization": {
+       "owner": "each-writer"
+      },
+      "origin": "service"
+     },
+     {
+      "type": "inline",
+      "target": "/usr/local/lib/lando/node-package-cache.cjs",
+      "content": "\"use strict\";\nconst ROOT = \"/var/lib/lando/node-cache\";\nconst PNPM = \"/usr/local/lib/lando/package-managers/pnpm/\";\n(() => {\n  try {\n    const script = process.argv[1];\n    if (typeof script !== \"string\" || script === \"\") return;\n    const fs = require(\"node:fs\");\n    const path = require(\"node:path\");\n    const entry = fs.realpathSync(script);\n    const npm = /\\/node_modules\\/npm\\/bin\\/np[mx]-cli\\.js$/.test(entry);\n    const pnpm = entry.startsWith(PNPM) ? /^(\\d+)\\./.exec(entry.slice(PNPM.length)) : null;\n    if (!npm && pnpm === null) return;\n    const env = process.env;\n    const uid = process.geteuid();\n    const managed = (value) => typeof value === \"string\" && value.startsWith(ROOT + \"/\");\n    // The root is world-writable, so a path is usable only when every directory\n    // below the root is a real directory this uid owns: nobody else can then\n    // swap or plant cache entries in it.\n    const usable = (target, dir) => {\n      try {\n        if (!managed(dir) || path.resolve(target) !== target) return false;\n        const create = dir.startsWith(writer + \"/\");\n        let at = ROOT;\n        for (const part of target.slice(ROOT.length + 1).split(\"/\")) {\n          at += \"/\" + part;\n          // Check the parent before creating anything below it.\n          let stat = fs.lstatSync(at, { throwIfNoEntry: false });\n          if (!stat && !create && at === target && target !== dir) return true;\n          if (!stat && create) {\n            try {\n              fs.mkdirSync(at, 0o700);\n            } catch (error) {\n              if (error.code !== \"EEXIST\") throw error;\n            }\n            stat = fs.lstatSync(at);\n          }\n          if (!stat?.isDirectory() || stat.uid !== uid) return false;\n          if ((stat.mode & 0o300) !== 0o300 || (stat.mode & 0o022) !== 0) return false;\n          fs.accessSync(at, fs.constants.W_OK | fs.constants.X_OK);\n        }\n        return true;\n      } catch {\n        return false;\n      }\n    };\n    let map = \"\";\n    try {\n      map = fs.readFileSync(\"/proc/self/uid_map\", \"utf8\").trim().split(/\\s+/).join(\" \");\n    } catch {}\n    const digest = require(\"node:crypto\").createHash(\"sha256\").update(map).digest(\"hex\").slice(0, 12);\n    const writer = ROOT + \"/\" + uid + \"-\" + digest;\n    // Managers read these variables case-insensitively. Never touch an author's\n    // value; re-point or drop one Lando set for another writer.\n    const point = (manager, name, target) => {\n      let authored = false;\n      for (const key of Object.keys(env)) {\n        if (key.toLowerCase() !== name) continue;\n        if (managed(env[key])) delete env[key];\n        else authored = true;\n      }\n      if (authored || target === undefined) return;\n      const dir = npm ? target : target.replace(/\\/v\\d+$/, \"\");\n      if (usable(target, dir)) {\n        env[name] = dir;\n        return;\n      }\n      process.stderr.write(\"lando: \" + manager + \" cannot use the shared package cache at \" + target + \"; using the default cache.\\n\");\n    };\n    if (npm) {\n      point(\"npm\", \"npm_config_cache\", writer + \"/npm\");\n      point(\"npm\", \"npm_config_store_dir\");\n      point(\"npm\", \"pnpm_config_store_dir\");\n      return;\n    }\n    // pnpm refuses a store other than the one node_modules records.\n    const pinned = () => {\n      const args = process.argv.slice(2);\n      let dir = process.cwd();\n      for (let index = 0; index < args.length; index += 1) {\n        const arg = args[index];\n        if (arg === \"--\") break;\n        if ((arg === \"-C\" || arg === \"--dir\") && index + 1 < args.length) {\n          dir = path.resolve(dir, args[index + 1]);\n          break;\n        }\n        if (arg.startsWith(\"--dir=\")) {\n          dir = path.resolve(dir, arg.slice(\"--dir=\".length));\n          break;\n        }\n      }\n      for (;;) {\n        let text;\n        try {\n          text = fs.readFileSync(path.join(dir, \"node_modules\", \".modules.yaml\"), \"utf8\");\n        } catch {}\n        if (text !== undefined) {\n          // pnpm 10 writes this file as YAML and pnpm 11 as JSON.\n          const match = /^\\s*[\"']?storeDir[\"']?\\s*:\\s*[\"']?([^\"'\\r\\n]*?)[\"']?\\s*,?\\s*$/m.exec(text);\n          return match?.[1] || undefined;\n        }\n        const parent = path.dirname(dir);\n        if (parent === dir) return undefined;\n        dir = parent;\n      }\n    };\n    // Keep a pinned Lando store; leave any other pin to pnpm's own default.\n    const store = pinned();\n    let target;\n    if (store === undefined) {\n      // pnpm would create the version directory as 0775 under umask 002.\n      const suffix = { 9: \"/v3\", 10: \"/v10\", 11: \"/v11\" }[pnpm[1]] ?? \"\";\n      target = writer + \"/pnpm\" + suffix;\n    } else if (managed(store)) target = store;\n    point(\"pnpm\", Number(pnpm[1]) >= 11 ? \"pnpm_config_store_dir\" : \"npm_config_store_dir\", target);\n  } catch {\n    // The cache must never stop a Node process from starting.\n  }\n})();\n",
+      "mode": 292,
+      "readOnly": true,
+      "origin": "service"
+     }
+    ],
+    "endpoints": [
+     {
+      "kind": "internal",
+      "protocol": "http",
+      "port": 3000,
+      "name": "web",
+      "primary": true,
+      "scan": {
+       "path": "/",
+       "okCodes": []
+      }
+     }
+    ],
+    "plannedPort": 3000,
+    "routes": [
+     {
+      "index": 0
+     }
+    ],
+    "dependsOn": [],
+    "listenerAuthority": {
+     "owner": "application",
+     "daemon": "Node.js",
+     "port": 3000,
+     "keepAlive": true,
+     "variables": [
+      "PORT"
+     ]
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T09:33:26.919Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-build-app/.lando.yml",
+     "runtime": 4
+    },
+    "provenance": {
+     "node": {
+      "artifact": "node:22",
+      "files": [
+       {
+        "path": "package.json",
+        "present": false
+       },
+       {
+        "path": ".yarnrc.yml",
+        "present": false
+       }
+      ],
+      "packageManager": null
+     }
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.node",
+       "lando.env",
+       "service-lando.node-package-cache",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "dataTrees": [
+       {
+        "target": "/var/lib/lando/node-cache",
+        "owner": "each-writer"
+       }
+      ],
+      "buildSteps": [
+       {
+        "id": "lando.security:local-ca-trust",
+        "phase": "app",
+        "command": [
+         "sh",
+         "-c",
+         "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi"
+        ],
+        "advisory": {
+         "code": "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+         "message": "Service web could not add the local Lando CA to its system trust store.",
+         "remediation": "Clients in web that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert \"$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start."
+        },
+        "user": "root"
+       },
+       {
+        "id": "authored-app:1",
+        "phase": "app",
+        "command": {
+         "command": [
+          "sh",
+          "-c",
+          "npm run migrate"
+         ]
+        }
+       }
+      ]
+     },
+     "@lando/core/certs": "none",
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     },
+     "@lando/core/route-hostname-env": {
+      "keys": [
+       "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
+      ]
+     }
+    }
+   }
+  },
+  "primaryService": "web",
+  "routes": [
+   {
+    "priority": 65540,
+    "hostname": "web.node-build-app.lndo.site",
+    "scheme": "https",
+    "service": "web",
+    "endpoint": "web",
+    "backend": {
+     "service": "web",
+     "protocol": "http",
+     "port": 3000
+    }
+   }
+  ],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-node-build-app",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e0a18689b238174d",
+    "aliases": {
+     "web": [
+      "web.node-build-app.internal"
+     ]
+    }
+   }
+  },
+  "stores": [
+   {
+    "name": "lando-node-build-app--web--home--root-3177abf4",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-node-build-app--web--shadow--app-node-modules-ad806e3f",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-cache-node-packages",
+    "scope": "global",
+    "kind": "cache",
+    "key": "node-packages"
+   }
+  ],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "web": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T09:33:26.919Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-build-app/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {
+     "npm": {
+      "service": "web",
+      "cmd": [
+       "npm"
+      ],
+      "description": "Run npm inside the web service.",
+      "wrapper": true,
+      "whenStopped": "park"
+     },
+     "npx": {
+      "service": "web",
+      "cmd": [
+       "npx"
+      ],
+      "description": "Run npx inside the web service.",
+      "wrapper": true,
+      "whenStopped": "park"
+     }
+    },
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "web": {
+      "serviceTypeId": "node:22",
+      "launchers": {
+       ":node-local": [
+        "npm",
+        "exec",
+        "--no",
+        "--"
+       ],
+       ":node-install-run": [
+        "sh",
+        "-c",
+        "npm install --no-audit --no-fund || exit $?\nscript=$1\nshift\nexec npm run \"$script\" -- \"$@\"",
+        "node-install-run"
+       ]
+      }
+     }
+    },
+    "provenance": {
+     "npm": {
+      "origin": {
+       "_tag": "Known",
+       "source": {
+        "file": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-build-app/.lando.yml",
+        "layer": "canonical",
+        "path": [
+         "services",
+         "web",
+         "type"
+        ]
+       }
+      },
+      "overrides": [],
+      "serviceTypeId": "node:22"
+     },
+     "npx": {
+      "origin": {
+       "_tag": "Known",
+       "source": {
+        "file": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-build-app/.lando.yml",
+        "layer": "canonical",
+        "path": [
+         "services",
+         "web",
+         "type"
+        ]
+       }
+      },
+      "overrides": [],
+      "serviceTypeId": "node:22"
+     }
+    }
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true,
+   "id": "traefik"
+  },
+  "requires": {
+   "globalServices": [
+    "traefik"
+   ]
+  },
+  "events": {}
+ }
+}

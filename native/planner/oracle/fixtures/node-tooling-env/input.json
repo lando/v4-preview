@@ -1,0 +1,36 @@
+{
+ "document": {
+  "name": "node-tooling-env",
+  "services": {
+   "web": {
+    "type": "node:22"
+   }
+  },
+  "tooling": {
+   "greet": {
+    "user": "root",
+    "service": "web",
+    "description": "Run",
+    "cmd": [
+     "echo",
+     "run"
+    ],
+    "dir": "/app"
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-tooling-env",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "node-tooling-env",
+ "resolvedAt": "2026-12-30T09:34:02.909Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-tooling-env/.lando.yml",
+ "files": {}
+}

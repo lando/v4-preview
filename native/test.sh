@@ -9,6 +9,7 @@ python3 -B engineapi/test.py
 python3 -B acceptance/oracle/corpus.py check dist/landofile
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
+python3 -B acceptance/oracle/cli.py check dist/lando
 python3 smoke.py "$@"
 python3 test-cli-diff.py "$@"
 python3 test-cli-signals.py "$@"

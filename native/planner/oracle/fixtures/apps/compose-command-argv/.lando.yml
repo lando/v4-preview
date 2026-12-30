@@ -1,0 +1,9 @@
+name: compose-command-argv
+services:
+  task:
+    type: compose
+    image: "busybox:1.36"
+    command:
+      - sh
+      - -c
+      - "true"

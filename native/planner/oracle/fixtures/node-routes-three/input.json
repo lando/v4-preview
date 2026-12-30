@@ -1,0 +1,36 @@
+{
+ "document": {
+  "name": "node-routes-three",
+  "services": {
+   "web": {
+    "type": "node:22",
+    "routes": [
+     {
+      "hostname": "one.example.test"
+     },
+     {
+      "hostname": "two.example.test",
+      "pathPrefix": "/two"
+     },
+     {
+      "hostname": "three.example.test"
+     }
+    ]
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-routes-three",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "node-routes-three",
+ "resolvedAt": "2026-12-30T09:33:39.595Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-routes-three/.lando.yml",
+ "files": {}
+}
