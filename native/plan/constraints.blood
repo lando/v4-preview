@@ -1,0 +1,42 @@
+namespace plan
+
+priv struct Limits {
+    pub min: Option<f64> = .None,
+    pub max: Option<f64> = .None,
+    pub above: Option<f64> = .None,
+    pub min_size: Option<u64> = .None,
+    pub max_size: Option<u64> = .None,
+    pub forbidden_key: Option<str> = .None,
+}
+
+priv fn check_limits(n: std.json.DocNode, limits: Limits) fails { DecodeError } {
+    if n.as_f64() is .Some(v) {
+        if limits.min is .Some(min) && v < min { fail error(.InvalidValue, "at least $min") }
+        if limits.max is .Some(max) && v > max { fail error(.InvalidValue, "at most $max") }
+        if limits.above is .Some(min) && v <= min { fail error(.InvalidValue, "greater than $min") }
+    }
+    if limits.min_size.is_some() || limits.max_size.is_some() {
+        let size = if n.as_str() is .Some(s) { std.text.char_count(s) } else { n.len() }
+        if limits.min_size is .Some(min) && size < min { fail error(.InvalidValue, "length at least $min") }
+        if limits.max_size is .Some(max) && size > max { fail error(.InvalidValue, "length at most $max") }
+    }
+    if limits.forbidden_key is .Some(key) && n.get(key).is_some() {
+        fail at_key(error(.InvalidValue, "permitted record key"), key)
+    }
+}
+
+priv fn check_field_limits(n: std.json.DocNode, key: str, limits: Limits) fails { DecodeError } {
+    if n.get(key) is .Some(value) {
+        check_limits(value, limits) catch { e => fail at_key(move e, key) }
+    }
+}
+
+priv fn check_item_limits(n: std.json.DocNode, key: str, limits: Limits) fails { DecodeError } {
+    let .Some(value) = n.get(key) else { return }
+    let it = value.elems()
+    let i: u64 = 0
+    while it.next(value) is .Some(item) {
+        check_limits(item, limits) catch { e => fail at_key(at_index(move e, i), key) }
+        i += 1
+    }
+}

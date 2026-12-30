@@ -1,0 +1,68 @@
+namespace plan
+
+priv fn fixture(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("plan/fixtures/$name.json")?.trim()
+}
+
+test "codec round-trips the reference plan and its observable ordering" {
+    provide { std.sys.SystemFs } {
+        for name in ["hugo", "lamp", "symfony", "django", "mean", "drupal-contrib", "compose", "compose-build"] {
+            let original = fixture(name)?
+            let planned = decode(original)?
+            let actual = std.json.Value.parse(encode(planned))?.encode()
+            assert actual == std.json.Value.parse(original)?.encode()
+        }
+    }
+}
+
+test "decode identifies the field that refuses a mount type, missing field, or wrong type" {
+    provide { std.sys.SystemFs } {
+        let original = fixture("compose")?
+        let samples = [
+            (original.replace(r#""type":"volume""#, r#""type":"not-a-mount""#), "type", Problem.UnknownDiscriminator),
+            (original.replace(r#""type":"volume","store":"lando-plan-codec-compose_scratch-data","#, r#""type":"volume","#), "store", Problem.Missing),
+            (original.replace(r#""store":"lando-plan-codec-compose_scratch-data""#, r#""store":123"#), "store", Problem.WrongType),
+            (original.replace(r#""store":"lando-plan-codec-compose_scratch-data""#, r#""extra":null,"store":"lando-plan-codec-compose_scratch-data""#), "extra", Problem.UnknownKey),
+        ]
+        for sample in samples {
+            let result = try decode(sample.0)
+            assert result.is_err()
+            if result is .Err(e) {
+                assert e.problem == sample.2
+                assert e.path == "$$[\"services\"][\"cache\"][\"mounts\"][1][${std.json.encode(sample.1)}]"
+            }
+        }
+    }
+}
+
+test "live epoch timestamps encode as the oracle UTC strings including milliseconds" {
+    let samples: Vec<(i64, str)> = [(-1, "1969-12-31T23:59:59.999Z"), (8640000000000000, "+275760-09-13T00:00:00.000Z")]
+    for sample in samples {
+        let iso = sample.1
+        let ms = sample.0
+        let template = r#"{"id":"app","name":"app","slug":"app","root":"/app","provider":"lando","services":{},"routes":[],"stores":[],"fileSync":[],"metadata":{"resolvedAt":STAMP,"source":"app","runtime":4},"extensions":{},"events":{}}"#
+        let from_live = decode(template.replace("STAMP", "{\"epochMilliseconds\":$ms}"))?
+        let expected = template.replace("STAMP", std.json.encode(iso))
+        let from_oracle = decode(expected)?
+        assert from_live.metadata.resolved_at.epoch_milliseconds == ms
+        assert from_oracle.metadata.resolved_at.epoch_milliseconds == ms
+        assert encode(from_live) == expected
+    }
+}
+
+test "service features and tooling decode to their typed payloads without changing the plan wire value" {
+    provide { std.sys.SystemFs } {
+        let original = fixture("symfony")?
+        let app = decode(original)?
+        let .Some(web) = app.services.get_view("appserver") else { assert false; return }
+        let .Some(features) = web.service_features()? else { assert false; return }
+        let .Some(trees) = features.data_trees else { assert false; return }
+        let .Some(.EachWriter(tree)) = trees.get_cloned(0) else { assert false; return }
+        let .Some(tooling) = app.effective_tooling()? else { assert false; return }
+        let .Some(composer) = tooling.tasks.get_view("composer") else { assert false; return }
+        let .Some(.Argv(args)) = composer.cmd else { assert false; return }
+        assert tree.target == "/var/lib/lando/composer-cache"
+        assert args == ["composer"]
+        assert std.json.Value.parse(encode(app))?.encode() == std.json.Value.parse(original)?.encode()
+    }
+}
