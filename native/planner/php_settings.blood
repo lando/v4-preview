@@ -19,37 +19,6 @@ fn php_canonical_path(path: str) -> str {
     out
 }
 
-fn php_path_resolve(base: str, value: str) -> str {
-    if value.starts_with("/") { return php_canonical_path(value.clone()) }
-    if value.is_empty() || value == "." { return php_canonical_path(base.clone()) }
-    php_canonical_path("${base}/${value}")
-}
-
-fn php_mount_target_covers(mount_target: str, target: str) -> bool {
-    let mount = php_canonical_path(mount_target.clone())
-    let file = php_canonical_path(target.clone())
-    if mount == file { return true }
-    if mount == "/" { return true }
-    file.starts_with("${mount}/")
-}
-
-fn php_authored_mount_targets(raw_mounts: Vec<std.json.Value>) -> Vec<str> {
-    let out = Vec.new<str>()
-    for raw in raw_mounts {
-        if php_json_field(raw.clone(), "target") is .Some(value) {
-            if php_json_text(value.clone()) is .Some(text) { out.push(text.clone()) }
-        }
-    }
-    out
-}
-
-fn php_mount_conflict(targets: Vec<str>, file: str) -> Option<str> {
-    for target in targets {
-        if php_mount_target_covers(target.clone(), file) { return .Some(target.clone()) }
-    }
-    .None
-}
-
 fn php_app_mount_target(config: ServiceConfig) -> str {
     match config.app_mount.clone() {
         .Some(.Bool { value: false }) => "/app",
@@ -65,45 +34,6 @@ fn php_app_mount_target(config: ServiceConfig) -> str {
         },
         _ => "/app",
     }
-}
-
-fn php_app_mount_disabled(config: ServiceConfig) -> bool {
-    if config.app_mount is .Some(.Bool { value: false }) { return true }
-    false
-}
-
-fn php_webroot_safe(value: str) -> bool {
-    if value.is_empty() { return false }
-    for i in 0..value.len() {
-        let c = value.byte(i)
-        let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45 || c == 47
-        if !ok { return false }
-    }
-    true
-}
-
-fn php_resolve_webroot(name: str, config: ServiceConfig) -> std.Result<str, Issue> {
-    let authored = match config.webroot.clone() { .Some(value) => value.clone(), .None => "." }
-    let disabled = php_app_mount_disabled(config.clone())
-    if disabled && !authored.starts_with("/") {
-        return .Err(php_issue(name, ["webroot"],
-            "PHP webroot \"${authored}\" is relative to the app mount, but appMount is false.".clone(),
-            "Set webroot to an absolute container path, or remove appMount: false."))
-    }
-    let mount = php_app_mount_target(config.clone())
-    let safe = php_webroot_safe(authored.clone())
-    if !safe {
-        return .Err(php_issue(name, ["webroot"],
-            "PHP webroot must be a path relative to the app mount (${mount}), such as public, or an absolute container path, using only letters, digits, '.', '_', '-', and '/'.".clone(),
-            "Set webroot to a safe relative path or an absolute container path."))
-    }
-    let resolved = php_path_resolve(mount.clone(), authored.clone())
-    if !authored.starts_with("/") && resolved != mount && !resolved.starts_with("${mount}/") {
-        return .Err(php_issue(name, ["webroot"],
-            "PHP webroot ${authored} leaves the app mount (${mount}).".clone(),
-            "Use an absolute container path instead."))
-    }
-    .Ok(resolved)
 }
 
 fn php_upload_dir_safe(value: str) -> bool {

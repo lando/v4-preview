@@ -5,60 +5,35 @@ namespace planner
 
 pub fn builtin_families() -> Vec<Family> {
     [lando_family(), node_family(), static_family(), compose_family(), php_family(), nginx_family(),
+     python_family(), ruby_family(), go_family(), dotnet_family(), tomcat_family(), desktop_family(),
      postgres_family(), mongodb_family(), mariadb_family(), mysql_family(), redis_family(), valkey_family(),
      memcached_family(), mssql_family(), elasticsearch_family(), opensearch_family(), meilisearch_family(),
-     rabbitmq_family(), solr_family(), minio_family()]
+     rabbitmq_family(), solr_family(), minio_family(),
+     adminer_family(), mailpit_family(), mailhog_family(), phpmyadmin_family(), varnish_family(), localstack_family(),
+     xhgui_family()]
 }
 
-pub fn builtin_types() -> Vec<TypeDef> {
-    let all = Vec.new<TypeDef>()
+pub fn family_for(reference: str) -> Option<Family> {
+    let .Some(found) = match_type(reference) else { return .None }
     for family in builtin_families() {
-        let types = family.types
-        for type_def in types() { all.push(type_def.clone()) }
+        if family.id == found.family { return .Some(family.clone()) }
     }
-    all
+    .None
 }
 
-pub fn family_claims(reference: str) -> Vec<str> {
-    let family_id = match lookup_family_for(builtin_types(), reference) {
-        .Some(id) => id,
-        .None => reference.split(":")[0].clone(),
-    }
-    for family in builtin_families() {
-        if family.id == family_id {
-            let claims = family.claims
-            return claims()
-        }
-    }
-    []
+// The catalog is load-scoped. No registration can replace a bundled family.
+pub fn selected_family(reference: str, installed: Map<str, Family>) -> Option<Family> {
+    if family_for(reference) is .Some(family) { return .Some(family) }
+    installed.lookup(reference)
 }
 
-pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(config.clone())
-    let service_path = Vec.new<str>()
-    service_path.push("services")
-    service_path.push(draft.name.clone())
-    service_path.push("type")
-    let .Some(family_id) = lookup_family_for(builtin_types(), reference) else {
-        return .Err(Issue {
-            tag: "Unsupported", path: service_path,
-            message: "Unsupported service type ${reference}.".clone(),
-            remediation: "Install the plugin that provides ${reference}.".clone(),
-        })
-    }
-    for family in builtin_families() {
-        if family.id == family_id {
-            let resolve = family.resolve
-            match resolve(ctx, config, mut draft) {
-                .Ok(_) => {
-                    let claims = family.claims
-                    for field in claims() { use_field(mut draft, field) }
-                    return .Ok(())
-                },
-                .Err(issue) => return .Err(issue.clone()),
-            }
-        }
-    }
-    .Err(unsupported_issue("service type",
-        "Install the plugin that provides ${reference}."))
+pub fn resolve_family(ctx: PlannerContext, family: Family, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config)
+    settle_image_identity(mut draft, reference)
+    let resolve = family.resolve
+    let config = draft.config.clone()
+    if resolve(ctx, config, mut draft) is .Err(issue) { return .Err(issue.clone()) }
+    let claims = family.claims
+    for field in claims() { use_field(mut draft, field) }
+    .Ok(())
 }

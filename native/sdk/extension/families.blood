@@ -9,6 +9,7 @@ pub struct ImageUser { pub defaultUser: str, pub homes: Map<str, str> }
 pub struct TypeDef {
     pub id: str
     pub base: str
+    pub aliasOf: str = ""
     pub extends: str = ""
     pub versions: Vec<str> = []
     pub artifacts: Map<str, str> = Map.new<str, str>()
@@ -178,8 +179,14 @@ priv fn check_feature(feature: PluginFeature) fails { PluginError } {
 }
 
 priv fn validate_type(def: TypeDef, features: Vec<PluginFeature>) fails { PluginError } {
-    if !token(def.id) || def.id.len() > 96 || !among(def.base, ["lando", "l337"]) ||
-        def.worker == def.resolution.is_some() || !def.worker && !def.projectFiles.is_empty() { fail .Manifest }
+    if !token(def.id) || def.id.len() > 96 || !among(def.base, ["lando", "l337"]) { fail .Manifest }
+    if !def.aliasOf.is_empty() {
+        if !token(def.aliasOf) || !def.extends.is_empty() || !def.versions.is_empty() || !def.artifacts.is_empty() ||
+            def.port.is_some() || def.identity.is_some() || !def.projectFiles.is_empty() || def.worker ||
+            def.resolution.is_some() { fail .Manifest }
+        return
+    }
+    if def.worker == def.resolution.is_some() || !def.worker && !def.projectFiles.is_empty() { fail .Manifest }
     if def.port is .Some(port) && !valid_port(port) { fail .Manifest }
     if !def.extends.is_empty() && !token(def.extends) { fail .Manifest }
     if def.extends.is_empty() && def.artifacts.is_empty() { fail .Manifest }

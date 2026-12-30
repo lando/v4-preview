@@ -80,9 +80,6 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
         if id == "plugin:trust" { rows.retain { row => row.trusted } }
         return std.json.encode(rows)
     }
-    if id == "plugin:plan" && words.is_empty() {
-        return plugin_plan(desired_project(roots, opts.files)?, opts)?
-    }
     if id == "plugin:add" && words.len() == 1 || id == "plugin:link" && words.len() <= 1 {
         let path = local_package(words.get(0) ?? ".")?
         return std.json.encode(sdk.install_plugin(roots, sdk.Install {
@@ -114,7 +111,9 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
         .Ok(_) => {},
         .Err(.Capability) => {
             let digest = opts.effects ?? fail .Capability
-            desired_project(roots, [])?.approve_tool(edit, digest)?
+            let (current, loaded) = project_source(plugin_roots()?)?
+            if current.execution_target() != roots.execution_target() { fail .ConcurrentChange }
+            desired_project(current, loaded, [])?.approve_tool(edit, digest)?
         },
         .Err(error) => fail error,
     }
@@ -173,17 +172,25 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
             return .Some(support.Response { text, status: if ok { 0 } else { 2 } })
         }
         let roots = plugin_roots()?
-        if target == "plugin:plan" || opts.app.is_some() { roots = project_roots(roots)? }
+        if target == "plugin:plan" {
+            if !opts.words.is_empty() { fail .Arguments }
+            let (project, loaded) = project_source(move roots)?
+            let result = plugin_plan(desired_project(project, loaded, opts.files)?, opts)?
+            return .Some(support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result }))
+        }
+        if opts.app.is_some() { roots = project_roots(roots)? }
         if target == "plugin:list" && (try project_roots(roots.clone())) is .Ok(project) { roots = project }
         let result = manage_plugin(target, roots, opts)?
         return .Some(support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result }))
     }
-    let roots = project_roots(plugin_roots()?)?
+    let base = plugin_roots()?
+    if base.app.is_none() { return .None }
+    let (roots, loaded) = project_source(move base)?
     let plugins = selected_plugins(roots, .Project)?
     if target == "--all" { return .Some(observed_catalog_page(plugins, inv, host)) }
     let .Some(command) = plugins.command(target)? else {
         if plugins.list().is_empty() || inv.help || inv.command == "help" || inv.json_list { return .None }
-        let project = desired_project(roots, [])?
+        let project = desired_project(roots, loaded, [])?
         let .Some(tool) = project.tools.get_view(target) else { return .None }
         if !inv.rest.is_empty() { fail .Arguments }
         let result = sdk.ServiceExec.run(tool)?

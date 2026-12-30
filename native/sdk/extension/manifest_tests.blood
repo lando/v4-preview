@@ -59,6 +59,7 @@ test "registration refuses undeclared authority, ambiguous JSON and invalid serv
     let valid = r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","base":"l337","artifacts":{"default":"nginx:alpine"},"port":80,"resolution":{}}]}"#
     for wire in [valid.replace("[]", r#"["env"]"#), valid.replace("80", "65536"),
         valid.replace("80", "0"), valid.replace("nginx:alpine", "../image"),
+        valid.replace("\"port\":80", "\"aliasOf\":\"compose\""),
         valid.replace("\"api\"", r#""\u0061pi":3,"api""#), valid.replace("\"api\"", "\"extra\":1,\"api\"")] {
         let files = PluginFiles { manifest: wire.clone() }
         provide { FixtureStore(files, false, false) } {

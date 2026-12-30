@@ -172,5 +172,7 @@ pub fn parse(mut doc: Document, file: str, layer: str, content: str) -> u64 fail
     }
     let p = Projection { tree: move tree, marks: move positions, file: file.clone(), layer: layer.clone() }
     let budget = Budget { nodes: if content.len() > 50000 { content.len() } else { 50000 } }
-    project(p, root, "", 1, false, false, mut doc, mut budget)?
+    let id = project(p, root, "", 1, false, false, mut doc, mut budget)?
+    doc.parsed.push(ParsedFile { root: id })
+    id
 }

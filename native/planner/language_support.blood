@@ -1,0 +1,331 @@
+namespace planner
+
+// Shared behavior for the language runtime families (Python, Ruby, Go).
+
+const LANG_APP_MOUNT_TARGET: str = "/app"
+const LANG_KEEP_ALIVE: str = "tail"
+
+fn lang_preset_for(presets: Vec<LangPreset>, framework: str) -> Option<LangPreset> {
+    for preset in presets {
+        if preset.framework == framework { return .Some(preset.clone()) }
+    }
+    .None
+}
+
+fn lang_has_literal_port(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Str { value: text } => {
+            if text.is_empty() { return .None }
+            for i in 0..text.len() {
+                let c = text.byte(i)
+                if c < 48 || c > 57 { return .None }
+            }
+            .Some(text.clone())
+        },
+        .Number { value } => .Some(value.text.clone()),
+        _ => .None,
+    }
+}
+
+fn lang_validate_listener(service_name: str, config: ServiceConfig, variables: Vec<str>, port: u64) -> std.Result<(), Issue> {
+    let path = Vec.new<str>()
+    path.push("services"); path.push(service_name.clone()); path.push("environment")
+    for variable in variables {
+        let .Some(raw) = config.environment.lookup(variable.clone()) else { continue }
+        let parsed = match raw {
+            .Str { value: text } => match lang_has_literal_port(.Str { value: text.clone() }) {
+                .Some(value) => std.num.parse_u64(value) ?? 0u64,
+                .None => return .Err(validation_issue(path.clone(),
+                    "${variable} is ${json_str(text).encode()}, which is not a TCP port number.",
+                    "Remove it and set port: instead; Lando sets ${variable} from port:.")),
+            },
+            .Number { .. } => match lang_has_literal_port(raw.clone()) {
+                .Some(value) => std.num.parse_u64(value) ?? 0u64,
+                .None => return .Err(validation_issue(path.clone(),
+                    "${variable} requires a literal TCP port number.",
+                    "Remove it and set port: instead; Lando sets ${variable} from port:.")),
+            },
+            _ => return .Err(validation_issue(path.clone(),
+                "${variable} requires a literal TCP port number.",
+                "Remove it and set port: instead; Lando sets ${variable} from port:.")),
+        };
+        if parsed < 1 || parsed > 65535 {
+            return .Err(validation_issue(path.clone(),
+                "${variable} requires a literal TCP port number.",
+                "Remove it and set port: instead; Lando sets ${variable} from port:."))
+        }
+        if parsed != port {
+            return .Err(validation_issue(path.clone(),
+                "${variable} is ${parsed}, but the service listens on ${port}.",
+                "Set port: ${parsed} instead; Lando sets ${variable} from port:."))
+        }
+    }
+    .Ok(())
+}
+
+fn lang_validate_reserved(service_name: str, daemon: str, port: u64, reserved: Vec<(u64, str)>) -> std.Result<(), Issue> {
+    for entry in reserved {
+        if entry.0 == port {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(service_name.clone()); path.push("port")
+            return .Err(validation_issue(path,
+                "${daemon} listens on port ${port}, which ${daemon} reserves for its ${entry.1}.",
+                "Set port: to another TCP port number."))
+        }
+    }
+    .Ok(())
+}
+
+fn lang_apply_runtime_process(mut draft: ServiceDraft) -> bool {
+    if draft.authored_command is .Some(command) {
+        draft.command = .Some(command.clone())
+        return false
+    }
+    draft.command = .Some(.Argv { value: [LANG_KEEP_ALIVE.clone(), "-f", "/dev/null"] })
+    let keep_alive = if draft.authored_entrypoint is .None {
+        draft.entrypoint = .Some(.Argv { value: [] })
+        true
+    } else {
+        match draft.authored_entrypoint.clone() {
+            .Some(.Argv { value }) => value.len() == 0,
+            _ => false,
+        }
+    }
+    keep_alive
+}
+
+fn lang_emit_authored_process(mut draft: ServiceDraft, fields: Vec<str>) {
+    for field in fields {
+        if field == "command" {
+            if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
+        } else if field == "entrypoint" {
+            if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
+        } else if field == "user" {
+            if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
+        } else if field == "workingDirectory" {
+            if draft.config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+        }
+    }
+}
+
+fn lang_apply_env(mut draft: ServiceDraft, entries: Vec<(str, str)>) {
+    for entry in entries {
+        env_text(mut draft, entry.0.clone(), entry.1.clone())
+    }
+}
+
+fn lang_listener_authority(preset: LangPreset, port: plan.Port, keep_alive: bool) -> plan.ListenerAuthority {
+    .Application { value: plan.ListenerAuthorityApplication {
+        daemon: preset.daemon.clone(), port,
+        keep_alive: if keep_alive { .Some(.Yes) } else { .None },
+        variables: preset.variables.clone(),
+    } }
+}
+
+fn lang_build_has_context(config: ServiceConfig) -> bool {
+    let .Some(build) = config.build.clone() else { return false }
+    match build {
+        .Object { keys, .. } => {
+            for key in keys.view_of() {
+                if key == "context" { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn lang_image_outside_toolchain(config: ServiceConfig, stock: str) -> bool {
+    if lang_build_has_context(config.clone()) { return true }
+    match config.image {
+        .Some(image) => !same_image(image, stock),
+        .None => false,
+    }
+}
+
+fn lang_app_mount_target(config: ServiceConfig) -> str {
+    match config.app_mount.clone() {
+        .Some(.Object { keys, values }) => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "target" {
+                    if vs[i] is .Str { value: text } {
+                        return lang_normalize_posix(text.clone())
+                    }
+                }
+            }
+            LANG_APP_MOUNT_TARGET.clone()
+        },
+        _ => LANG_APP_MOUNT_TARGET.clone(),
+    }
+}
+
+fn lang_normalize_posix(path: str) -> str {
+    let absolute = path.starts_with("/")
+    let parts = Vec.new<str>()
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if parts.len() > 0 { let _ = parts.pop() ?? "" }
+            continue
+        }
+        parts.push(part.clone())
+    }
+    let out = if absolute { "/" } else { "" }
+    for i in 0..parts.len() {
+        if i > 0 { out.push("/") }
+        out.push(parts[i].clone())
+    }
+    if out.is_empty() { "." } else { out }
+}
+
+// The document root a service serves: a path below the app mount, or an
+// absolute container path.
+fn resolve_webroot(name: str, label: str, authored: Option<str>, config: ServiceConfig) -> std.Result<str, Issue> {
+    let value = authored ?? "."
+    let absolute = value.starts_with("/")
+    let path: Vec<str> = ["services", name.clone(), "webroot"]
+    if config.app_mount is .Some(.Bool { value: false }) && !absolute {
+        return .Err(validation_issue(path, "${label} webroot \"${value}\" is relative to the app mount, but appMount is false.",
+            "Set webroot to an absolute container path, or remove appMount: false."))
+    }
+    let mount = lang_app_mount_target(config)
+    if !lang_webroot_safe(value) {
+        return .Err(validation_issue(path, "${label} webroot must be a path relative to the app mount (${mount}), such as public, or an absolute container path, using only letters, digits, '.', '_', '-', and '/'.",
+            "Set webroot to a safe relative path or an absolute container path."))
+    }
+    let resolved = lang_normalize_posix(if absolute { value.clone() } else { "${mount}/${value}" })
+    if !absolute && resolved != mount && !below(mount, resolved) {
+        return .Err(validation_issue(path, "${label} webroot ${value} leaves the app mount (${mount}).", "Use an absolute container path instead."))
+    }
+    .Ok(resolved)
+}
+
+fn lang_webroot_safe(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45 || c == 47
+        if !ok { return false }
+    }
+    true
+}
+
+fn lang_tcp_probe(port: plan.Port, start_period: f64) -> plan.HealthcheckPlan {
+    plan.HealthcheckPlan {
+        kind: .Tcp { dial: .Listener {
+            listener: plan.TcpListener { port, names: [], primary: false },
+            fallback_port: .None,
+        }, command: .None, url: .None },
+        interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
+        start_period_seconds: .Some(start_period),
+    }
+}
+
+fn lang_tcp_then_probe(port: plan.Port, argv: Vec<str>, start_period: f64) -> plan.HealthcheckPlan {
+    plan.HealthcheckPlan {
+        kind: .Tcp { dial: .Listener {
+            listener: plan.TcpListener { port, names: [], primary: false },
+            fallback_port: .None,
+        }, command: .Some(.Argv { value: argv.clone() }), url: .None },
+        interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
+        start_period_seconds: .Some(start_period),
+    }
+}
+
+fn lang_path_append(path: Vec<str>, part: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for item in path { out.push(item.clone()) }
+    out.push(part.clone())
+    out
+}
+
+fn lang_tls_has_unsupported(value: std.json.Value, path: Vec<str>) -> Option<Issue> {
+    let .Object { keys, values } = value else { return .Some(unsupported_setting(path)) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        if ks[i] != "cert" {
+            return .Some(unsupported_setting(lang_path_append(path.clone(), ks[i].clone())))
+        }
+        let .Bool { .. } = vs[i] else {
+            return .Some(unsupported_setting(lang_path_append(path.clone(), ks[i].clone())))
+        }
+    }
+    .None
+}
+
+fn lang_validate_catalog_fields(service_name: str, config: ServiceConfig) -> std.Result<(), Issue> {
+    match config.tls.clone() {
+        .Some(value) => {
+            let path = Vec.new<str>()
+            path.push("services"); path.push(service_name.clone()); path.push("tls")
+            match lang_tls_has_unsupported(value, path) {
+                .Some(issue) => return .Err(issue),
+                .None => {},
+            }
+        },
+        .None => {},
+    }
+    .Ok(())
+}
+
+fn lang_mount_covers(outer: str, inner: str) -> bool {
+    let parent = lang_normalize_posix(outer)
+    let target = lang_normalize_posix(inner)
+    parent == "/" || target == parent || below(parent, target)
+}
+
+// Every container path a Landofile mounts something at, the app aside.
+// The container path of a `mounts` or `volumes` entry.
+fn volume_target(entry: std.json.Value) -> Option<str> {
+    let .Str { value } = entry else { return object_str(entry, "target") }
+    let parts = value.split(":")
+    .Some(parts[if parts.len() > 1 { 1 } else { 0 }].clone())
+}
+
+fn authored_mount_targets(config: ServiceConfig) -> Vec<str> {
+    let targets: Vec<str> = []
+    for entry in config.mounts { if volume_target(entry) is .Some(target) { targets.push(target) } }
+    for entry in config.volumes {
+        let target = volume_target(entry)
+        if target is .Some(target) { targets.push(target) }
+    }
+    for entry in config.storage {
+        let target: Option<str> = if entry is .Str { value } { .Some(value.clone()) } else { object_str(entry, "target") }
+        if target is .Some(path) { targets.push(path) }
+    }
+    targets
+}
+
+fn authored_mount_over(config: ServiceConfig, target: str) -> bool {
+    let app: Option<str> = match config.app_mount.clone() { .Some(mount) => object_str(mount, "target"), .None => .None }
+    app is .Some(path) && lang_mount_covers(path, target) ||
+        authored_mount_targets(config).any { mounted => lang_mount_covers(mounted, target) }
+}
+
+// Refuses a mount that would replace a file Lando mounts, or a directory holding it.
+fn mount_target_free(config: ServiceConfig, path: Vec<str>, target: str, holds: str, suggestion: str) -> std.Result<(), Issue> {
+    for mounted in authored_mount_targets(config) {
+        if lang_mount_covers(mounted, target) {
+            return .Err(validation_issue(path, "An authored mount at ${mounted} would replace ${target}, where Lando ${holds}.", suggestion))
+        }
+    }
+    .Ok(())
+}
+
+// Adds a read-only file, unless the Landofile mounts that path or a parent of it.
+fn add_inline_file(mut draft: ServiceDraft, target: str, content: str) -> bool {
+    if authored_mount_over(draft.config, target) { return false }
+    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+        target: target.clone(), content: content.clone(), mode: 292, origin: .Some(.Service),
+    } })
+    true
+}
+
+// A generated certificate, unless the Landofile decides `tls.cert` itself.
+fn default_certificate(mut draft: ServiceDraft) {
+    let tls = draft.config.tls ?? json_object([])
+    if json_field(tls, "cert") is .None { draft.config.tls = .Some(json_replace_field(tls, "cert", json_bool(true))) }
+}

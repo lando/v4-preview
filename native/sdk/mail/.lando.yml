@@ -2,4 +2,4 @@ name: garden-mail
 x-lando-plugins: ["@garden/mail"]
 services:
   mail:
-    type: garden-mail
+    type: garden-inbox

@@ -1,9 +1,10 @@
 Package {
     name: "sdk_planning"
-    caps: [.Env, .Stdio]
+    caps: [.Fs, .Env, .Stdio]
     deps: [
         Dep { name: "sdk", caps: [] }
-        Dep { name: "planner", caps: [] }
+        Dep { name: "landofile", caps: [.Fs, .Env] }
+        Dep { name: "planner", caps: [.Fs, .Env] }
         Dep { name: "plan", caps: [] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
     ]

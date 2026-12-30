@@ -2,6 +2,7 @@ namespace sdk_planning
 
 pub struct Project {
     pub desired: plan.AppPlan
+    pub activation: str
     pub contributions: Map<str, sdk.ContributionView>
     pub tools: Map<str, sdk.ServiceAction>
     pub tasks: Vec<sdk.PlannedTask>
@@ -16,28 +17,6 @@ pub fn Project.approve_tool(project: Project, edit: sdk.Edit, digest: str)
     fail .Capability
 }
 
-priv fn declarations(plugins: sdk.Plugins) -> Vec<planner.TypeDef> fails { sdk.PluginError } {
-    let types: Vec<planner.TypeDef> = []
-    let native = planner.builtin_types()
-    for def in plugins.families()? {
-        if planner.lookup_type(native, def.id).is_some() { fail .Collision }
-        if !def.extends.is_empty() {
-            let parent = planner.lookup_type(native, def.extends) ?? fail .Manifest
-            if parent.0.base != def.base { fail .Manifest }
-        }
-        let identity = planner.ImageIdentity {}
-        if def.identity is .Some(user) {
-            identity.default_user = user.defaultUser.clone()
-            identity.homes = user.homes.clone()
-        }
-        types.push(planner.TypeDef { id: def.id.clone(), base: def.base.clone(), family: def.id.clone(),
-            extends: if def.extends.is_empty() { .None } else { .Some(def.extends.clone()) },
-            image_identity: identity, versions: def.versions.clone(), artifacts: def.artifacts.clone(),
-            default_port: def.port, default_artifact: def.artifacts.lookup("default") ?? "" })
-    }
-    types
-}
-
 pub fn winning_tool(effective: Option<plan.EffectiveTooling>, action: sdk.ServiceAction) -> bool {
     let name = action.owner.command
     let table = effective ?? return false
@@ -50,59 +29,43 @@ pub fn winning_tool(effective: Option<plan.EffectiveTooling>, action: sdk.Servic
     source.service_type_id.is_some() && value == action.exec.argv
 }
 
-pub fn plan_project(plugins: sdk.Plugins, move request: planner.PlanRequest, redactor: ui.Redactor)
+pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, host: sdk.ResolverHost, move config: planner.PlanConfig)
     -> Project needs { sdk.PluginWorker, sdk.PluginStore, sdk.ResolverFiles } fails { sdk.PluginError, planner.Issue } {
-    let types = declarations(plugins)?
-    if planner.validate_claims(request, types) is .Err(issue) { fail issue }
-    let raw = request.raw_document.clone() ?? fail .Document
-    let inputs = raw.get("services") ?? fail .Document
-    let tasks = plugins.post_start(planner.document_service_names(request.document))?
-    let native = planner.builtin_types()
-    for name in request.document.services.keys_view() {
-        let config = request.document.services.get_view(name) ?? fail .Document
-        let reference = planner.service_reference(config)
-        if planner.lookup_type(types, reference) is .Some(pair) {
-            if pair.1 is .Some(version) && !pair.0.versions.contains(version) { fail .Document }
-        } else if planner.lookup_type(native, reference).is_none() { fail .Document }
+    let document = planner.typed_document(loaded)?
+    let types = plugins.families()?
+    let installed = declarations(types)?
+    planner.validate_claims(loaded.document, document, installed)?
+    let inputs = loaded.document.get("services") ?? fail .Document
+    let names = document.services.keys_view().to_vec()
+    let tasks = plugins.post_start(names)?
+    for name in names {
+        let service = document.services.get_view(name) ?? fail .Document
+        if service.from.is_none() && planner.selected_family(planner.service_reference(service), installed).is_none() {
+            fail .Document
+        }
     }
-    let contributions = planner.Contributions { types }
     let views = Map.new<str, sdk.ContributionView>()
-    let data_name = if request.data_name.is_empty() { request.document.name.clone() } else { request.data_name.clone() }
-    let host = request.host
-    for name in planner.document_service_names(request.document) {
-        let config = request.document.services.lookup(name) ?? fail .Document
+    let redactor = ui.redactor([])
+    for name in names {
+        if document.services.get_view(name) is .Some(service) && service.from.is_some() { continue }
         let safe = redactor.value(inputs.get(name) ?? fail .Document) ?? fail .Document
-        let input = sdk.ServiceInput { name: name.clone(), appName: request.document.name.clone(),
-            dataName: data_name.clone(), service: safe,
-            host: sdk.ResolverHost { user: host.user.clone(), uid: host.uid.clone(), gid: host.gid.clone(),
-                home: host.home.clone(), os: host.os.clone(), arch: host.arch.clone() } }
-        let viewed = plugins.contributions(input)?
-        let intent = merge(viewed, contributions.types, mut config)?
-        contributions.services.insert(name.clone(), intent)
-        request.document.services.insert(name.clone(), config)
-        views.insert(name.clone(), viewed)
+        let input = sdk.ServiceInput { name: name.clone(), appName: document.name.clone(),
+            dataName: if config.data_name.is_empty() { document.name.clone() } else { config.data_name.clone() },
+            service: safe, host: host.clone() }
+        views.insert(name.clone(), plugins.contributions(input)?)
     }
-    let events = planner.compile_events(request.document)
-    let loaded = planner.LoadScoped { document: request.document, raw_document: request.raw_document,
-        source: request.source, contributions }
-    let config = planner.PlanConfig { app_root: request.app_root, data_root: request.data_root, data_name,
-        repo_group_key: request.repo_group_key, resolved_at: request.resolved_at, files: request.files,
-        capabilities: request.capabilities }
-    let base = planner.plan_app(move loaded, host, move config)?
+    let facts = planner.HostFacts { os: host.os.clone(), arch: host.arch.clone(), home: host.home.clone(),
+        user: host.user.clone(), uid: host.uid.clone(), gid: host.gid.clone() }
+    let admitted = planner.resolve_with_families(loaded, move facts, move config, installed, { ctx, family, seed =>
+        let .Some(viewed) = views.get_view(seed.name) else { return .Err(invalid_defaults(seed.name)) }
+        resolve_service(ctx, family, seed, viewed, types)
+    })?
+    let desired = admitted.desired().to_owned()
     if !tasks.is_empty() {
-        base.extensions.insert("@lando/sdk/post-start", std.json.Value.parse(std.json.encode(tasks)) ?? fail .Document)
-    }
-    // plan_app returns topology; events are the only desired-only field.
-    let desired = plan.AppPlan {
-        value_model: base.value_model, id: base.id, name: base.name, slug: base.slug, root: base.root,
-        identity: base.identity, provider: base.provider, services: base.services, primary_service: base.primary_service,
-        routes: base.routes, networking: base.networking, stores: base.stores, file_sync: base.file_sync,
-        file_sync_policy: base.file_sync_policy, committed_literal_digests: base.committed_literal_digests,
-        metadata: base.metadata, extensions: base.extensions, router: base.router, r#requires: base.r#requires, events,
+        desired.extensions.insert("@lando/sdk/post-start", std.json.Value.parse(std.json.encode(tasks)) ?? fail .Document)
     }
     let tools = Map.new<str, sdk.ServiceAction>()
     if !plugins.list().is_empty() {
-        desired.extensions.insert("@lando/sdk/activation", .Str(plugins.activation_key()?))
         let effective = desired.effective_tooling() ?? fail .Document
         let review = std.json.object()
         for service in views.keys_view() {
@@ -117,5 +80,5 @@ pub fn plan_project(plugins: sdk.Plugins, move request: planner.PlanRequest, red
         if !tools.is_empty() { desired.extensions.insert("@lando/sdk/tooling", review.finish()) }
     }
     let _ = plan.decode(plan.encode(desired)) ?? fail .Document
-    Project { desired, contributions: views, tools, tasks }
+    Project { desired, activation: plugins.activation_key()?, contributions: views, tools, tasks }
 }

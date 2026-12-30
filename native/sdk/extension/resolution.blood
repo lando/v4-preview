@@ -182,6 +182,7 @@ pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<Ser
         let def = package.manifest.serviceTypes[index]
         let version = parts.get(1) ?? ""
         if parts.len() > 2 || parts.len() == 2 && !def.versions.contains(version) { fail .Document }
+        if !def.aliasOf.is_empty() { return .None }
         let key = if version.is_empty() { "default" } else { version.clone() }
         let artifact = def.artifacts.lookup(key)
         if artifact.is_none() && def.extends.is_empty() { fail .Document }

@@ -11,10 +11,10 @@ Package {
         Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
-        Dep { name: "landofile", caps: [.Env, .Fs] }
-        Dep { name: "planner", caps: [] }
+        Dep { name: "landofile", caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "planner", caps: [.Fs, .Env] }
         Dep { name: "plan", caps: [] }
-        Dep { name: "sdk_planning", caps: [.Env, .Stdio] }
+        Dep { name: "sdk_planning", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "sdk", caps: [] }
         Dep { name: "selection", caps: [] }
         Dep { name: "doctorread", caps: [] }

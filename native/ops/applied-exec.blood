@@ -2,7 +2,7 @@ namespace ops
 
 pub service ActivationHooks {
     fn before_apply(desired: plan.AppPlan) fails { Failure };
-    fn after_start(desired: plan.AppPlan, applied: AppliedSession, apply_ns: u64) fails { Failure };
+    fn after_start(desired: plan.AppPlan, applied: AppliedSession) fails { Failure };
 }
 
 pub struct AppliedSession {

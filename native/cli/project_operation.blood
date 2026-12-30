@@ -64,8 +64,8 @@ priv fn project_operation(inv: Invocation) -> Option<support.Response>
     let grants: Vec<str> = []
     let .Some(requested) = project_args(inv, !info, mut grants) else { return .None }
     let graph: Option<planner.Plan> = .None
-    if (try plugin_roots()) is .Ok(base) && (try project_roots(move base)) is .Ok(roots) && roots.app.is_some() {
-        let result = try desired_project(roots, grants)
+    if (try plugin_roots()) is .Ok(base) && base.app.is_some() && (try project_source(move base)) is .Ok((roots, loaded)) {
+        let result = try desired_project(roots, loaded, grants)
         if result is .Ok(project) { graph = try selection_graph(project.desired) }
         // The current provider observation adapter cannot verify plugin placement.
         // Return desired state only and never claim to have inspected a container.

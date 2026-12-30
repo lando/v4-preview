@@ -81,12 +81,34 @@ import {
 import { apacheHiddenPathDirectives } from "../../plugins/service-lando/src/services/http-hidden-paths.ts";
 import { PHP_CONFIG_FILE_PATH, PHP_SETTINGS_INI_PATH } from "../../plugins/service-lando/src/services/php-settings.ts";
 import { DEBUGGER_HOST_ALIAS, HOST_GATEWAY_TARGET, STOCK_TAG_REFRESH_AFTER_MS } from "../../sdk/src/schema/index.ts";
+import { PHP_DB_CLIENT_VERSIONS } from "../../plugins/service-lando/src/services/php-db-client.ts";
+import { phpDbClientBuildStepsForSources } from "../../plugins/service-lando/src/services/php-db-client-sources.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, "php_generated.blood");
 
 function literal(value) {
   return JSON.stringify(value).replaceAll("$", () => "$$");
+}
+function jsonBlood(value) {
+  if (typeof value === "string") return `json_str(${literal(value)})`;
+  if (typeof value === "boolean") return `json_bool(${value})`;
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < 0) throw new Error(`unsupported json number ${value}`);
+    return `json_u64(${value}u64)`;
+  }
+  if (Array.isArray(value)) {
+    if (value.every((item) => typeof item === "string")) {
+      return `json_str_array([${value.map((item) => literal(item)).join(", ")}])`;
+    }
+    return `json_array([${value.map((item) => jsonBlood(item)).join(", ")}])`;
+  }
+  if (value && typeof value === "object") {
+    return `json_object([${Object.entries(value)
+      .map(([key, item]) => `(${literal(key)}, ${jsonBlood(item)})`)
+      .join(", ")}])`;
+  }
+  throw new Error(`unsupported json ${JSON.stringify(value)}`);
 }
 function raw(text) {
   if (text.includes('"####')) throw new Error("Raw string delimiter collision");
@@ -376,6 +398,24 @@ const body = [
   ),
   "",
   `pub fn php_apache_tls_ports() -> (u64, u64) { (${APACHE_TLS_PORT}u64, ${APACHE_TLS_FALLBACK_PORT}u64) }`,
+  "",
+  ...(() => {
+    const rows = Object.entries(PHP_DB_CLIENT_VERSIONS).flatMap(([family, versions]) =>
+      versions.map((version) => {
+        const [step] = phpDbClientBuildStepsForSources([{ family, version }]);
+        return { family, version, command: step.command, source: step.buildKeyInputs.dbClient.source };
+      }),
+    );
+    return [
+      `pub fn php_db_client_command(family: str, version: str) -> Option<str> { match (family, version) { ${rows
+        .map((row) => `        (${literal(row.family)}, ${literal(row.version)}) => .Some(${literal(row.command)}),`)
+        .join("\n")} _ => .None, } }`,
+      "",
+      `pub fn php_db_client_source(family: str, version: str) -> Option<std.json.Value> { match (family, version) { ${rows
+        .map((row) => `        (${literal(row.family)}, ${literal(row.version)}) => .Some(${jsonBlood(row.source)}),`)
+        .join("\n")} _ => .None, } }`,
+    ];
+  })(),
   "",
   `pub fn php_generated_tls_endpoint_name(service: str) -> str { "${'${service}'}-https" }`,
   "",

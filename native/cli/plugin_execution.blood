@@ -124,17 +124,19 @@ priv layer ProjectActivation: ops.ActivationHooks
         std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Unix, std.sys.Stdio } {
     fn before_apply(desired: plan.AppPlan) fails { ops.Failure } {
         let .Some(stamp) = desired.extensions.lookup("@lando/sdk/activation") else { return }
+        PluginBudget.resume()
         let (roots, plugins) = current_selection() ?? fail activation_failure(.Untrusted)
         let current = plugins.activation_key() ?? fail activation_failure(.Untrusted)
         if desired.root != roots.project || stamp != .Str(current) { fail activation_failure(.ConcurrentChange) }
         let tasks = plugins.post_start(desired.services.keys_view().to_vec()) ?? fail activation_failure(.Document)
         for task in tasks { if !task.approved { fail activation_failure(.Capability) } }
         PluginBudget.spend(.Check) catch { error => fail activation_failure(error) }
+        PluginBudget.pause_for_lifecycle()
     }
 
-    fn after_start(desired: plan.AppPlan, applied: ops.AppliedSession, apply_ns: u64) fails { ops.Failure } {
+    fn after_start(desired: plan.AppPlan, applied: ops.AppliedSession) fails { ops.Failure } {
+        PluginBudget.resume()
         let .Some(raw) = desired.extensions.lookup("@lando/sdk/post-start") else { return }
-        PluginBudget.exclude_apply(apply_ns)
         let tasks = std.json.decode<Vec<sdk.PlannedTask>>(raw.encode()) ?? fail activation_failure(.Document)
         for task in tasks {
             let roots = project_roots(plugin_roots() ?? fail activation_failure(.Scope)) ?? fail activation_failure(.Document)

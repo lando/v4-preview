@@ -54,10 +54,12 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
-        match try desired_project(roots, []) {
+        match try desired_project(roots, document, []) {
             .Ok(project) => {
                 if id == "app:start" || id == "app:restart" {
                     for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
+                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation))
+                    PluginBudget.pause_for_lifecycle()
                 }
                 request.planned = .Some((pin, trust.ProjectInput { document, plan: project.desired }))
             },

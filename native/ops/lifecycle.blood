@@ -99,7 +99,6 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     fails { Failure } {
     let record = change.record
     session.recheck_approval()?
-    let applying = std.sys.Clock.now()
     if change.stop_first { let _ = stop_containers(change.engine, change.lock, change.previous ?? record, session.cancel)? }
     let outcome = match try provider_runtime.apply(change.engine, change.lock, prepared, session.cancel) {
         .Ok(value) => value,
@@ -116,7 +115,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         started.push(started_service(record, service, change.before.lookup(name), after.lookup(name), outcome, view))
     }
     ActivationHooks.after_start(session.desired, AppliedSession { engine: change.engine.clone(),
-        lock: change.lock.clone(), cancel: session.cancel }, std.sys.Clock.now() - applying)?
+        lock: change.lock.clone(), cancel: session.cancel })?
     let result = StartResult { app: record.name.clone(), services_started: started }
     Completed { value: result, warnings: start_warnings(record, change.serves_routes) }
 }

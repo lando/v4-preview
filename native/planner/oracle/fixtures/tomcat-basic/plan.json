@@ -1,0 +1,332 @@
+{
+ "ok": true,
+ "document": {
+  "name": "tomcat-basic",
+  "services": {
+   "app": {
+    "type": "tomcat:10",
+    "webroot": "target/myapp"
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "tomcat-basic",
+  "name": "tomcat-basic",
+  "slug": "tomcat-basic",
+  "root": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/tomcat-basic",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/tomcat-basic",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "9e453e37fee2d1137c61bd25190e7e9d93956c37150647e28e3f2884f245be03",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "tomcat-basic"
+  },
+  "provider": "lando",
+  "services": {
+   "app": {
+    "name": "app",
+    "type": "tomcat",
+    "serviceTypeId": "tomcat:10",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "tomcat:10.1.63-jre21@sha256:6a434554c0407a133e7a8be5eb422e996d602550a64aaa4c0ed1e3949cda1c59"
+    },
+    "init": true,
+    "environment": {
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "tomcat-basic",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "tomcat-basic",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_CERT": "/etc/lando/certs/leaf/app.crt",
+     "LANDO_SERVICE_KEY": "/etc/lando/certs/leaf/app.key",
+     "LANDO_SERVICE_NAME": "app",
+     "LANDO_SERVICE_TYPE": "tomcat",
+     "LANDO_WEBROOT": "/app/target/myapp",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "persisted",
+     "target": "/root",
+     "store": "lando-tomcat-basic--app--home--root-92f082dc",
+     "user": "root"
+    },
+    "workingDirectory": "/app",
+    "documentRoot": "/app/target/myapp",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/tomcat-basic",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "volume",
+      "store": "lando-tomcat-basic--app--home--root-92f082dc",
+      "target": "/root",
+      "readOnly": false,
+      "origin": "derived"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/9e453e37fee2d1137c61bd25190e7e9d93956c37150647e28e3f2884f245be03/lando-local-ca.pem",
+      "target": "/etc/lando/certs/lando-local-ca.pem",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "derived"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/9e453e37fee2d1137c61bd25190e7e9d93956c37150647e28e3f2884f245be03/app-a172cedcae47474b615c54d510a5d84a.crt",
+      "target": "/etc/lando/certs/leaf/app.crt",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "service"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/9e453e37fee2d1137c61bd25190e7e9d93956c37150647e28e3f2884f245be03/app-a172cedcae47474b615c54d510a5d84a.key",
+      "target": "/etc/lando/certs/leaf/app.key",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "service"
+     },
+     {
+      "type": "inline",
+      "target": "/usr/local/tomcat/conf/server.xml",
+      "content": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Modified by Lando: active HTTP connector port is configurable, and the engine trusts the router's forwarded scheme and port. -->\n<!--\n  Licensed to the Apache Software Foundation (ASF) under one or more\n  contributor license agreements.  See the NOTICE file distributed with\n  this work for additional information regarding copyright ownership.\n  The ASF licenses this file to You under the Apache License, Version 2.0\n  (the \"License\"); you may not use this file except in compliance with\n  the License.  You may obtain a copy of the License at\n\n      http://www.apache.org/licenses/LICENSE-2.0\n\n  Unless required by applicable law or agreed to in writing, software\n  distributed under the License is distributed on an \"AS IS\" BASIS,\n  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n  See the License for the specific language governing permissions and\n  limitations under the License.\n-->\n<!-- Note:  A \"Server\" is not itself a \"Container\", so you may not\n     define subcomponents such as \"Valves\" at this level.\n     Documentation at /docs/config/server.html\n -->\n<Server port=\"8005\" shutdown=\"SHUTDOWN\">\n  <Listener className=\"org.apache.catalina.startup.VersionLoggerListener\" />\n  <!-- Security listener. Documentation at /docs/config/listeners.html\n  <Listener className=\"org.apache.catalina.security.SecurityListener\" />\n  -->\n  <!-- OpenSSL support using Tomcat Native -->\n  <Listener className=\"org.apache.catalina.core.AprLifecycleListener\" />\n  <!-- OpenSSL support using FFM API from Java 22 -->\n  <!-- <Listener className=\"org.apache.catalina.core.OpenSSLLifecycleListener\" /> -->\n  <!-- Prevent memory leaks due to use of particular java/javax APIs-->\n  <Listener className=\"org.apache.catalina.core.JreMemoryLeakPreventionListener\" />\n  <Listener className=\"org.apache.catalina.mbeans.GlobalResourcesLifecycleListener\" />\n  <Listener className=\"org.apache.catalina.core.ThreadLocalLeakPreventionListener\" />\n\n  <!-- Global JNDI resources\n       Documentation at /docs/jndi-resources-howto.html\n  -->\n  <GlobalNamingResources>\n    <!-- Editable user database that can also be used by\n         UserDatabaseRealm to authenticate users\n    -->\n    <Resource name=\"UserDatabase\" auth=\"Container\"\n              type=\"org.apache.catalina.UserDatabase\"\n              description=\"User database that can be updated and saved\"\n              factory=\"org.apache.catalina.users.MemoryUserDatabaseFactory\"\n              pathname=\"conf/tomcat-users.xml\" />\n  </GlobalNamingResources>\n\n  <!-- A \"Service\" is a collection of one or more \"Connectors\" that share\n       a single \"Container\" Note:  A \"Service\" is not itself a \"Container\",\n       so you may not define subcomponents such as \"Valves\" at this level.\n       Documentation at /docs/config/service.html\n   -->\n  <Service name=\"Catalina\">\n\n    <!--The connectors can use a shared executor, you can define one or more named thread pools-->\n    <!--\n    <Executor name=\"tomcatThreadPool\" namePrefix=\"catalina-exec-\"\n        maxThreads=\"150\" minSpareThreads=\"4\"/>\n    -->\n\n\n    <!-- A \"Connector\" represents an endpoint by which requests are received\n         and responses are returned. Documentation at :\n         HTTP Connector: /docs/config/http.html\n         AJP  Connector: /docs/config/ajp.html\n         Define a non-SSL/TLS HTTP/1.1 Connector on port 8080\n    -->\n    <Connector port=\"8080\" protocol=\"HTTP/1.1\"\n               connectionTimeout=\"20000\"\n               redirectPort=\"8443\"\n               maxParameterCount=\"1000\"\n               />\n    <!-- A \"Connector\" using the shared thread pool-->\n    <!--\n    <Connector executor=\"tomcatThreadPool\"\n               port=\"8080\" protocol=\"HTTP/1.1\"\n               connectionTimeout=\"20000\"\n               redirectPort=\"8443\"\n               maxParameterCount=\"1000\"\n               />\n    -->\n    <!-- Define an SSL/TLS HTTP/1.1 Connector on port 8443 with HTTP/2\n         This connector uses the NIO implementation. The default\n         SSLImplementation will depend on the presence of the APR/native\n         library and the useOpenSSL attribute of the AprLifecycleListener.\n         Either JSSE or OpenSSL style configuration may be used regardless of\n         the SSLImplementation selected. JSSE style configuration is used below.\n    -->\n    <!--\n    <Connector port=\"8443\" protocol=\"org.apache.coyote.http11.Http11NioProtocol\"\n               maxThreads=\"150\" SSLEnabled=\"true\"\n               maxParameterCount=\"1000\"\n               >\n        <UpgradeProtocol className=\"org.apache.coyote.http2.Http2Protocol\" />\n        <SSLHostConfig>\n            <Certificate certificateKeystoreFile=\"conf/localhost-rsa.jks\"\n                         certificateKeystorePassword=\"changeit\" type=\"RSA\" />\n        </SSLHostConfig>\n    </Connector>\n    -->\n\n    <!-- Define an AJP 1.3 Connector on port 8009 -->\n    <!--\n    <Connector protocol=\"AJP/1.3\"\n               address=\"::1\"\n               port=\"8009\"\n               redirectPort=\"8443\"\n               maxParameterCount=\"1000\"\n               />\n    -->\n\n    <!-- An Engine represents the entry point (within Catalina) that processes\n         every request.  The Engine implementation for Tomcat stand alone\n         analyzes the HTTP headers included with the request, and passes them\n         on to the appropriate Host (virtual host).\n         Documentation at /docs/config/engine.html -->\n\n    <!-- You should set jvmRoute to support load-balancing via AJP ie :\n    <Engine name=\"Catalina\" defaultHost=\"localhost\" jvmRoute=\"jvm1\">\n    -->\n    <Engine name=\"Catalina\" defaultHost=\"localhost\">\n      <Valve className=\"org.apache.catalina.valves.RemoteIpValve\" protocolHeader=\"X-Forwarded-Proto\" portHeader=\"X-Forwarded-Port\" />\n\n      <!--For clustering, please take a look at documentation at:\n          /docs/cluster-howto.html  (simple how to)\n          /docs/config/cluster.html (reference documentation) -->\n      <!--\n      <Cluster className=\"org.apache.catalina.ha.tcp.SimpleTcpCluster\"/>\n      -->\n\n      <!-- Use the LockOutRealm to prevent attempts to guess user passwords\n           via a brute-force attack -->\n      <Realm className=\"org.apache.catalina.realm.LockOutRealm\">\n        <!-- This Realm uses the UserDatabase configured in the global JNDI\n             resources under the key \"UserDatabase\".  Any edits\n             that are performed against this UserDatabase are immediately\n             available for use by the Realm.  -->\n        <Realm className=\"org.apache.catalina.realm.UserDatabaseRealm\"\n               resourceName=\"UserDatabase\"/>\n      </Realm>\n\n      <Host name=\"localhost\"  appBase=\"webapps\"\n            unpackWARs=\"true\" autoDeploy=\"true\">\n\n        <!-- SingleSignOn valve, share authentication between web applications\n             Documentation at: /docs/config/valve.html -->\n        <!--\n        <Valve className=\"org.apache.catalina.authenticator.SingleSignOn\" />\n        -->\n\n        <!-- Access log processes all example.\n             Documentation at: /docs/config/valve.html\n             Note: The pattern used is equivalent to using pattern=\"common\" -->\n        <Valve className=\"org.apache.catalina.valves.AccessLogValve\" directory=\"logs\"\n               prefix=\"localhost_access_log\" suffix=\".txt\"\n               pattern=\"%h %l %u %t &quot;%r&quot; %s %b\" />\n\n      </Host>\n    </Engine>\n  </Service>\n</Server>\n",
+      "mode": 292,
+      "readOnly": true,
+      "origin": "service"
+     },
+     {
+      "type": "inline",
+      "target": "/usr/local/tomcat/conf/Catalina/localhost/ROOT.xml",
+      "content": "<Context docBase=\"/app/target/myapp\"><Resources cachingAllowed=\"false\"/></Context>\n",
+      "mode": 292,
+      "readOnly": true,
+      "origin": "service"
+     }
+    ],
+    "endpoints": [
+     {
+      "kind": "internal",
+      "protocol": "http",
+      "port": 8080,
+      "name": "app",
+      "primary": true,
+      "scan": {
+       "path": "/",
+       "okCodes": []
+      }
+     }
+    ],
+    "plannedPort": 8080,
+    "routes": [
+     {
+      "index": 0
+     }
+    ],
+    "dependsOn": [],
+    "healthcheck": {
+     "kind": "tcp",
+     "target": {
+      "port": 8080,
+      "transport": "tcp",
+      "names": [],
+      "primary": false
+     },
+     "intervalSeconds": 10,
+     "timeoutSeconds": 5,
+     "retries": 5,
+     "startPeriodSeconds": 20
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "certs": {
+     "cn": "app.tomcat-basic.internal",
+     "sans": [
+      "app",
+      "app.tomcat-basic.internal",
+      "app.tomcat-basic.lndo.site",
+      "localhost",
+      "127.0.0.1"
+     ],
+     "caId": "mkcert"
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T10:28:18.373Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/tomcat-basic/.lando.yml",
+     "runtime": 4
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.tomcat",
+       "lando.env",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "buildSteps": [
+       {
+        "id": "lando.security:local-ca-trust",
+        "phase": "app",
+        "command": [
+         "sh",
+         "-c",
+         "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi"
+        ],
+        "advisory": {
+         "code": "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+         "message": "Service app could not add the local Lando CA to its system trust store.",
+         "remediation": "Clients in app that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert \"$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start."
+        },
+        "user": "root"
+       }
+      ],
+      "dataTrees": []
+     },
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     }
+    }
+   }
+  },
+  "primaryService": "app",
+  "routes": [
+   {
+    "priority": 65540,
+    "hostname": "app.tomcat-basic.lndo.site",
+    "scheme": "https",
+    "service": "app",
+    "endpoint": "app",
+    "backend": {
+     "service": "app",
+     "protocol": "http",
+     "port": 8080
+    }
+   }
+  ],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-tomcat-basic",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e9c781ee95b39848",
+    "aliases": {
+     "app": [
+      "app.tomcat-basic.internal"
+     ]
+    }
+   }
+  },
+  "stores": [
+   {
+    "name": "lando-tomcat-basic--app--home--root-92f082dc",
+    "scope": "service",
+    "kind": "data"
+   }
+  ],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "app": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T10:28:18.373Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-lang/native/planner/oracle/fixtures/apps/tomcat-basic/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {},
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "app": {
+      "serviceTypeId": "tomcat:10"
+     }
+    },
+    "provenance": {}
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true,
+   "id": "traefik"
+  },
+  "requires": {
+   "globalServices": [
+    "traefik"
+   ]
+  },
+  "events": {}
+ }
+}

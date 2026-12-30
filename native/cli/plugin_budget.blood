@@ -6,7 +6,8 @@ priv enum Charge { Worker(u64), Output(u64), Effect(u64), Check }
 priv service PluginBudget {
     fn spend(charge: Charge) fails { sdk.PluginError };
     fn remaining_ms() -> u64 fails { sdk.PluginError };
-    fn exclude_apply(duration_ns: u64);
+    fn pause_for_lifecycle();
+    fn resume();
 }
 
 test "a late resolver cannot start a worker beyond the invocation deadline" {
@@ -35,14 +36,20 @@ test "project reads and worker messages share one byte allowance" {
     }
 }
 
-test "native image pulls do not consume or reset the SDK execution window" {
+test "native approval waits and image pulls do not consume or reset the SDK execution window" {
     provide { std.sys.Clock.Test } {
         let budget = allowance()
         provide { InvocationBudget(budget) } {
             PluginBudget.spend(.Worker(1024))?
-            std.sys.Clock.Test.advance(std.time.millis(600))
+            std.sys.Clock.Test.advance(std.time.millis(400))
+            PluginBudget.pause_for_lifecycle()
+            std.sys.Clock.Test.advance(std.time.millis(3000))
+            PluginBudget.resume()
+            assert PluginBudget.remaining_ms()? == 1600
+            std.sys.Clock.Test.advance(std.time.millis(200))
+            PluginBudget.pause_for_lifecycle()
             std.sys.Clock.Test.advance(std.time.millis(12000))
-            PluginBudget.exclude_apply(12_000_000_000)
+            PluginBudget.resume()
             assert PluginBudget.remaining_ms()? == 1400
             std.sys.Clock.Test.advance(std.time.millis(1401))
             assert (try PluginBudget.spend(.Effect(1))) is .Err(.Limit)
@@ -52,20 +59,27 @@ test "native image pulls do not consume or reset the SDK execution window" {
 
 priv struct Allowance {
     started: std.cell.Cell<u64>
+    paused: std.cell.Cell<Option<u64>>
     workers: std.cell.Cell<u64>
     effects: std.cell.Cell<u64>
     bytes: std.cell.Cell<u64>
 }
 
 priv fn allowance() -> Allowance needs { std.sys.Clock } {
-    Allowance { started: std.cell.Cell.new(std.sys.Clock.now()), workers: std.cell.Cell.new(16u64),
+    Allowance { started: std.cell.Cell.new(std.sys.Clock.now()), paused: std.cell.Cell.new<Option<u64>>(.None), workers: std.cell.Cell.new(16u64),
         effects: std.cell.Cell.new(32u64), bytes: std.cell.Cell.new(524288u64) }
 }
 
 // Reserve the entire supervised wall window before admitting a child.
 priv layer InvocationBudget(left: view Allowance): PluginBudget needs { std.sys.Clock } {
-    fn exclude_apply(duration_ns: u64) {
-        left.started.set(left.started.get() + duration_ns)
+    fn pause_for_lifecycle() {
+        left.paused.set(.Some(std.sys.Clock.now()))
+    }
+    fn resume() {
+        if left.paused.get() is .Some(at) {
+            left.started.set(left.started.get() + (std.sys.Clock.now() - at))
+            left.paused.set(.None)
+        }
     }
     fn remaining_ms() -> u64 fails { sdk.PluginError } {
         let elapsed = std.sys.Clock.now() - left.started.get()

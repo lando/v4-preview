@@ -56,25 +56,24 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
     }
 }
 
-fn desired_project(roots: sdk.PluginRoots, grants: Vec<str>) -> sdk_planning.Project
+fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants: Vec<str>) -> sdk_planning.Project
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
-    let value = plugin_document(roots)?
+    let source = loaded.clone()
+    source.document = plugin_document(roots)?
     let plugins = selected_plugins(roots, .Project)?
     let items = plugins.list()
     for name in roots.selected {
         let index = items.find_index { row => row.name == name } ?? fail .Document
         if !items[index].active { fail .Untrusted }
     }
-    let document = std.json.decode<planner.Document>(value.encode()) ?? fail .Document
+    let .Ok(document) = planner.typed_document(source) else { fail .Document }
     let host = resolver_host()?
-    let redactor = ui.redactor([])
-    let request = planner.PlanRequest {
-        document, raw_document: .Some(value), app_root: roots.project.clone(),
+    let config = planner.PlanConfig {
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-        host: planner.HostFacts { os: host.os, arch: host.arch, home: host.home, user: host.user, uid: host.uid, gid: host.gid },
+        files: provide { ProjectSources(roots.project.clone()) } { ops.project_files(roots.project, document) },
     }
     let result = provide { ProjectFiles(roots, grants) } {
-        sdk_planning.plan_project(plugins, move request, redactor) catch {
+        sdk_planning.plan_project(plugins, source, host, move config) catch {
             planner.Issue { .. } => fail .Document,
             _ => ?,
         }

@@ -1,0 +1,17 @@
+namespace planner
+
+/// The files at the app's root that language families read.
+pub const FAMILY_FILES: [str; 4] = ["package.json", ".yarnrc.yml", ".nvmrc", "composer.json"]
+
+/// Every file a service names in `configFiles`, by its path in the app.
+pub fn config_file_paths(document: Document) -> Vec<str> {
+    let files: Vec<str> = []
+    for name in document.services.keys() {
+        let .Some(config) = document.services.lookup(name) else { continue }
+        let .Some(named) = config.config_files else { continue }
+        for file in [named.server.clone(), named.php.clone()] {
+            if file is .Some(path) { files.push(path.clone()) }
+        }
+    }
+    files
+}

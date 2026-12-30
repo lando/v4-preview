@@ -108,6 +108,13 @@ def mail(cli: Shell) -> None:
     local.unlink()
     plan = json.loads(cli.run("plugin:plan", "--full"))
     service = plan["services"]["mail"]
+    assert "@lando/sdk/activation" not in plan["extensions"]
+    assert service["type"] == service["serviceTypeId"] == service["environment"]["LANDO_SERVICE_TYPE"] == "mailpit"
+    tooling = plan["extensions"]["@lando/core/effective-tooling"]
+    assert tooling["launcherServices"]["mail"] == {"serviceTypeId": "mailpit"}
+    features = service["extensions"]["@lando/core/service-features"]
+    assert features["featureIds"][2] == "service-lando.mailpit"
+    assert plan["extensions"]["@lando/core/invocation-authority"]["environmentSites"] == []
     assert service["artifact"] == {"kind": "ref", "ref": "docker.io/axllent/mailpit:v1.30.1"}
     assert service["environment"]["MP_SMTP_BIND_ADDR"] == "0.0.0.0:1025"
     assert service["home"]["target"] == "/root"
@@ -120,13 +127,18 @@ def mail(cli: Shell) -> None:
         {"kind": "internal", "name": "ui", "protocol": "http", "port": 8025, "scan": {"path": "/", "okCodes": []}},
     ]
     assert plan["routes"][0]["backend"] == {"service": "mail", "protocol": "http", "port": 8025}
+    local.write_text("services:\n  mail: {type: garden-mail}\n")
+    standalone = json.loads(cli.run("plugin:plan", "--full"))["services"]["mail"]
+    assert standalone["extensions"]["@lando/core/service-features"]["featureIds"][2:4] == ["garden.mail", "garden.ready"]
+    for key in ("artifact", "endpoints", "healthcheck", "home"):
+        assert standalone[key] == service[key]
     info = json.loads(cli.run("info", "--format=json"))["result"]
     assert info["services"][0]["type"] == "garden-mail"
     assert not info["services"][0]["runtimeObserved"]
     start = json.loads(cli.run("start", "--dry-run", "--format=json"))["envelope"]["result"]
     assert start["services"] == [{"service": "mail", "action": "unknown"}]
     (cli.cwd / ".lando.local.yml").write_text(
-        "services:\n  mail:\n    environment: {MP_SMTP_BIND_ADDR: custom}\n    command: [serve]\n"
+        "services:\n  mail:\n    type: garden-mail\n    environment: {MP_SMTP_BIND_ADDR: custom}\n    command: [serve]\n"
     )
     overridden = json.loads(cli.run("plugin:plan", "--full"))["services"]["mail"]
     assert overridden["environment"]["MP_SMTP_BIND_ADDR"] == "custom"

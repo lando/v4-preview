@@ -10,7 +10,9 @@ claims and type references are checked before guest code.
 Authored fields win, then the type defaults, its requested features in order,
 then matching app defaults. Environment keys and dependency names fill gaps;
 duplicate tooling within a service and conflicting listeners are errors.
-The SDK passes typed service config and load-scoped facts to `planner.plan_app`.
+The SDK passes owned `Family` records and load-scoped facts to
+`planner.resolve_with_families`. The resolver fills the same `ServiceDraft`
+as bundled families, recording every selected service feature in request order.
 Only the planner orders built-in features and decides routes, publication,
 tooling precedence, secrets and admission. JSON previews and JSON info for
 selected apps report desired state. Neither authorizes service execution.
@@ -33,8 +35,9 @@ cooperative CPU, 250 ms cooperative wall, 500 ms supervised wall, one-second
 hard CPU and 128 MiB address-space limits. No weaker in-process fallback.
 The host budgets one command or plan across all packages: 16 workers,
 32 broker effects, 512 KiB for source, input, output and reserved reads
-and captures combined, and two seconds of SDK time. Native apply, including
-image pulls, doesn't consume or reset the remaining allowance. Check the
+and captures combined, and two seconds of SDK time. Native approval waits,
+lock acquisition, preparation and apply don't consume or reset the remaining
+allowance. Grant rechecks and post-start actions do count. Check the
 deadline between operations and reserve a full worker window before spawn.
 This is admission control, not preemption of blocking host I/O.
 On macOS the required boundary is a fresh process, resource limits, closed
@@ -65,7 +68,12 @@ from running the guest.
 }
 ```
 
-Service types are family contributions. `base`, optional built-in `extends`,
+Service types are family contributions. A pure alias such as
+`{"id":"garden-inbox","base":"lando","aliasOf":"mailpit"}` runs the
+bundled resolver and retains its canonical service, launcher and feature IDs.
+An alias cannot supply a resolver, defaults, images or versions. Use `extends`
+instead to keep the new type's identity and add defaults.
+For a new type, `base`, optional built-in `extends`,
 versions and artifacts, image identity, planned port, project file requests
 and a resolution feed the planner. Specify either `resolution` or `worker: true`.
 Both produce a `TypeResolution`: optional `defaults` (one `ServiceDefaults`)
