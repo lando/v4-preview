@@ -240,6 +240,15 @@ fn malformed_flag(command: str, flag: str, issue: str, inv: Invocation) -> suppo
     }.emit(inv)
 }
 
+fn malformed_flag_with_remedy(command: str, flag: str, issue: str, remedy: str, inv: Invocation) -> support.Response {
+    let option = "--$flag"
+    Diagnostic {
+        command: command.clone(), tag: "MalformedCliFlagValueError",
+        message: "$option has a malformed value.",
+        remedy: remedy.clone(), key: "flag", detail: flag.clone(), issue: issue.clone(),
+    }.emit(inv)
+}
+
 fn not_implemented(id: str, inv: Invocation) -> support.Response {
     if id == "meta:update" {
         return Diagnostic {

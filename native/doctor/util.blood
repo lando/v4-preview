@@ -1,0 +1,124 @@
+namespace doctor
+
+pub fn config_bool(tree: state.Json, path: Vec<str>) -> Option<bool> {
+    match tree.get_path(path) {
+        .Some(.Bool(value)) => .Some(value),
+        _ => .None,
+    }
+}
+
+pub fn config_str(tree: state.Json, path: Vec<str>) -> Option<str> {
+    match tree.get_path(path) {
+        .Some(.Str(value)) => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+pub fn config_list_len(tree: state.Json, path: Vec<str>) -> u64 {
+    match tree.get_path(path) {
+        .Some(.List(items)) => items.len(),
+        _ => 0,
+    }
+}
+
+pub fn config_list_strings(tree: state.Json, path: Vec<str>) -> Vec<str> {
+    match tree.get_path(path) {
+        .Some(.List(items)) => {
+            let out: Vec<str> = []
+            for item in items {
+                if item is .Str(text) { out.push(text.clone()) }
+            }
+            out
+        },
+        _ => [],
+    }
+}
+
+pub fn config_has_nonempty_string(tree: state.Json, path: Vec<str>) -> bool {
+    match tree.get_path(path) {
+        .Some(.Str(value)) => !value.is_empty(),
+        _ => false,
+    }
+}
+
+pub fn config_is_null(tree: state.Json, path: Vec<str>) -> bool {
+    match tree.get_path(path) {
+        .Some(.Null) => true,
+        _ => false,
+    }
+}
+
+pub fn config_string_or_empty(tree: state.Json, path: Vec<str>) -> str {
+    config_str(tree, path) ?? ""
+}
+
+pub fn format_mode(mode: u32) -> str {
+    let value = mode & 0o7777
+    let out = ""
+    out.push("0")
+    let digits = "01234567"
+    let shift = 9u32
+    while shift > 0 {
+        shift -= 3
+        let digit = (value >> shift) & 7u32
+        out.push_char(std.text.Char(48u32 + digit))
+    }
+    out
+}
+
+pub fn octal_bits(mode: u32) -> u32 {
+    mode & 0o7777
+}
+
+/// Whether an octal mode is private to its owner (no group/other write; group write is
+/// accepted only when the gid is the user's own primary group).
+pub fn write_access_private(mode: u32, gid: u64, uid: u64, own_gid: u64) -> Option<str> {
+    let bits = mode & 0o7777
+    if (bits & 0o002) != 0 { return .Some("world-writable") }
+    if (bits & 0o020) == 0 { return .None }
+    if gid == own_gid && gid == uid { return .None }
+    if gid == own_gid { return .None }
+    .Some("group-unproven")
+}
+
+pub fn write_access_reason(mode: u32, gid: u64, own_gid: u64) -> Option<str> {
+    let bits = mode & 0o7777
+    if (bits & 0o002) != 0 { return .Some("world-writable") }
+    if (bits & 0o020) == 0 { return .None }
+    if gid == own_gid { return .None }
+    .Some("group-unproven")
+}
+
+pub fn private_write_remedy(reason: str, path: str, kind: str) -> str {
+    let quoted = "'${path.replace("'", "'\\''")}'"
+    if reason == "world-writable" {
+        return "Make $quoted not writable by others with `chmod o-w $quoted`."
+    }
+    if reason == "shared-group-writable" {
+        return "Make $quoted not writable by its group with `chmod g-w $quoted`."
+    }
+    if reason == "group-unproven" {
+        return "Lando could not prove the group on $quoted is private to its owner; make it not writable by its group with `chmod g-w $quoted`."
+    }
+    if reason == "foreign-owner" {
+        return "$quoted belongs to another user, who could replace it. Keep Lando's paths below ones owned by you or root."
+    }
+    if reason == "not-directory" {
+        return "Replace $quoted with a directory; it is not a directory."
+    }
+    if reason == "symlink" {
+        return "Replace $quoted with a real directory; Lando will not follow a symlink there."
+    }
+    if reason == "unreadable" {
+        return "Make $quoted readable by your user so Lando can check its permissions."
+    }
+    if reason == "insecure-mode" {
+        let digit = if kind == "file" { "600" } else { "700" }
+        return "Make $quoted owner-only with `chmod $digit $quoted`."
+    }
+    "Fix the permissions on $quoted."
+}
+
+pub fn quote_value(value: str) -> str {
+    "'${value.replace("'", "'\\''")}'"
+}

@@ -25,6 +25,7 @@ fn finish(inv: Invocation, move response: support.Response) -> support.Response 
 }
 
 fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
+    if id == "meta:doctor" { return .None }
     let .Some(spec) = load_spec(id) else { return .None }
     if inv.rest.is_empty() { return .None }
     let input = parse_command(spec, inv.rest)
@@ -35,7 +36,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
     WorktreeGit, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc,
     fetch.Native, acquire.Sources, state.StateHost } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
@@ -104,7 +105,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
+    std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc } {
     let args = std.os.args()
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {

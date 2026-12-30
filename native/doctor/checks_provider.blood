@@ -1,0 +1,1033 @@
+namespace doctor
+
+pub struct ProviderFailure {
+    pub tag: str
+    pub message: str
+    pub remediation: str
+}
+
+pub struct ProviderFacts {
+    pub selection: Selection
+    pub id: str
+    pub name: str
+    pub kind: str
+    pub version: str
+    pub capabilities_json: Option<str> = .None
+    pub available: bool = true
+    pub failure_kind: str = ""
+    pub failure: Option<ProviderFailure> = .None
+    pub state: str = "failed"
+    pub status_message: Option<str> = .None
+    pub runtime_version: Option<str> = .None
+    pub bundle_version: Option<str> = .None
+    pub status_probe: Option<str> = .None
+    pub platform: str = "linux"
+    pub orphan_pids: Vec<str> = []
+    pub amd64_registration: Option<str> = .None
+}
+
+pub struct ProviderResult {
+    pub finding: Finding
+    pub provider: Provider
+}
+
+fn parse_json_opt(text: str) -> Option<std.json.Value> {
+    let parsed: Option<std.json.Value> = try {
+        .Some(std.json.Value.parse(text.clone())?)
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    parsed
+}
+
+pub fn setup_solution_for(provider_id: str) -> Solution {
+    if provider_id == "docker" || provider_id == "podman" {
+        let command = "lando setup --provider=${provider_id}"
+        return manual_cmd(
+            "Selected runtime provider is not running. Run `$command` to prepare that runtime, then retry.",
+            command,
+        )
+    }
+    manual_cmd(
+        "Selected runtime provider is not running. Run `lando setup` to provision the managed runtime, then retry.",
+        "lando setup",
+    )
+}
+
+pub fn provider_from_facts(facts: ProviderFacts) -> Provider {
+    let capabilities: Option<std.json.Value> = if facts.available && facts.state != "failed" {
+        if facts.capabilities_json is .Some(text) { parse_json_opt(text.clone()) } else { .None }
+    } else if facts.failure_kind != "selection" {
+        if facts.capabilities_json is .Some(text) { parse_json_opt(text.clone()) } else { .None }
+    } else {
+        .None
+    }
+    if facts.failure_kind == "selection" {
+        return Provider {
+            id: facts.id.clone(),
+            kind: facts.kind.clone(),
+            selection: facts.selection.clone(),
+            name: .Some(facts.name.clone()),
+            version: .Some(facts.version.clone()),
+            runtime_status: .Some("unavailable".clone()),
+            runtime: .None,
+            capabilities: .None,
+        }
+    }
+    let message: str = if facts.failure is .Some(failure) {
+        failure.message.clone()
+    } else if facts.status_message is .Some(status) {
+        status.clone()
+    } else {
+        "running".clone()
+    }
+    let runtime = Runtime {
+        running: facts.state == "running",
+        message: .Some(message.clone()),
+        version: facts.runtime_version.clone(),
+    }
+    let status_text = if facts.status_message is .Some(status) { status.clone() } else { message.clone() }
+    Provider {
+        id: facts.id.clone(),
+        kind: facts.kind.clone(),
+        selection: facts.selection.clone(),
+        name: .Some(facts.name.clone()),
+        version: .Some(facts.version.clone()),
+        runtime_status: .Some(status_text),
+        runtime: .Some(runtime),
+        capabilities,
+    }
+}
+
+pub fn selected_provider_check(facts: ProviderFacts) -> ProviderResult {
+    let id = facts.id.clone()
+    let platform = facts.platform.clone()
+    let failure = facts.failure.clone()
+    let selection = facts.selection.clone()
+    if facts.failure_kind == "selection" {
+        let .Some(failure) = failure else {
+            return ProviderResult { finding: pass_check("selected-provider", []), provider: provider_from_facts(facts) }
+        }
+        let fields: Vec<(str, ContextValue)> = [
+            kv("platform", platform),
+            kv("runtimeStatus", "unavailable"),
+            kv("message", failure.message.clone()),
+            kv("failure", failure.tag.clone()),
+        ]
+        let finding = fail_check("selected-provider", fields, [
+            manual(failure.remediation.clone()),
+            setup_solution_for(id),
+        ])
+        return ProviderResult { finding, provider: provider_from_facts(facts) }
+    }
+    if facts.failure_kind == "status" || facts.state == "failed" {
+        let .Some(failure) = failure else {
+            return ProviderResult { finding: pass_check("selected-provider", []), provider: provider_from_facts(facts) }
+        }
+        let fields: Vec<(str, ContextValue)> = [kv("platform", platform)]
+        if facts.runtime_version is .Some(version) { fields.push(kv("runtimeVersion", version)) }
+        if facts.bundle_version is .Some(version) { fields.push(kv("bundleVersion", version)) }
+        if facts.status_probe is .Some(probe) { fields.push(kv("statusProbe", probe)) }
+        fields.push(kv("message", failure.message.clone()))
+        fields.push(kv("failure", failure.tag.clone()))
+        let finding = fail_check("selected-provider", fields, [manual(failure.remediation.clone())])
+        return ProviderResult { finding, provider: provider_from_facts(facts) }
+    }
+    let fields: Vec<(str, ContextValue)> = [kv("platform", platform)]
+    if facts.runtime_version is .Some(version) { fields.push(kv("runtimeVersion", version)) }
+    if facts.bundle_version is .Some(version) { fields.push(kv("bundleVersion", version)) }
+    if facts.amd64_registration is .Some(registration) {
+        fields.push(kv("amd64Registration", registration))
+    }
+    if !facts.orphan_pids.is_empty() {
+        fields.push(kvs("orphanPids", facts.orphan_pids.clone()))
+        let pids = std.text.join(facts.orphan_pids.clone(), " ")
+        let finding = warn_check("selected-provider", fields, [
+            manual_cmd(
+                "Found orphaned runtime-service process(es) ${std.text.join(facts.orphan_pids, ", ")} not owned by Lando. If they are leftover Lando runtime processes, terminate them with the command below.",
+                "kill $pids",
+            ),
+        ])
+        return ProviderResult { finding, provider: provider_from_facts(facts) }
+    }
+    ProviderResult { finding: pass_check("selected-provider", fields), provider: provider_from_facts(facts) }
+}
+
+pub struct RuntimeBaseRejected {
+    pub path: str
+    pub reason: str
+    pub mode: Option<str> = .None
+}
+
+pub struct ManagedRuntimeDirFacts {
+    pub provider_id: str = ""
+    pub platform_family: str = "linux"
+    pub has_user_data_root: bool = false
+    pub base: Option<str> = .None
+    pub private_runtime_dir: Option<str> = .None
+    pub rejected: Vec<RuntimeBaseRejected> = []
+}
+
+fn runtime_base_remedy(rejected: RuntimeBaseRejected) -> str {
+    if rejected.reason == "missing" {
+        return "Create or restore ${std.json.encode(rejected.path)} as a directory you own."
+    }
+    if rejected.reason == "world-writable" {
+        return "Make ${quote_value(rejected.path)} not writable by others with `chmod o-w ${quote_value(rejected.path)}`."
+    }
+    if rejected.reason == "shared-group-writable" {
+        return "Make ${quote_value(rejected.path)} not writable by its group with `chmod g-w ${quote_value(rejected.path)}`."
+    }
+    if rejected.reason == "group-unproven" {
+        return "Lando could not prove the group on ${quote_value(rejected.path)} is private to its owner; make it not writable by its group with `chmod g-w ${quote_value(rejected.path)}`."
+    }
+    if rejected.reason == "foreign-owner" {
+        return "${quote_value(rejected.path)} belongs to another user, who could replace it. Keep Lando's paths below ones owned by you or root."
+    }
+    if rejected.reason == "not-directory" {
+        return "Replace ${quote_value(rejected.path)} with a directory; it is not a directory."
+    }
+    if rejected.reason == "symlink" {
+        return "Replace ${quote_value(rejected.path)} with a real directory; Lando will not follow a symlink there."
+    }
+    "Make ${quote_value(rejected.path)} readable by your user so Lando can check its permissions."
+}
+
+fn managed_runtime_base_remediation(rejected: Vec<RuntimeBaseRejected>) -> str {
+    if rejected.is_empty() {
+        return "Ensure /run/user/$(id -u) exists, is owned by your user, and has mode 0700 (owner-only, or group-write through a group only your user can use), or export XDG_RUNTIME_DIR to a directory with the same properties."
+    }
+    let parts: Vec<str> = []
+    for item in rejected { parts.push(runtime_base_remedy(item)) }
+    "${std.text.join(parts, " ")} You can also set `XDG_RUNTIME_DIR` to a different directory you own with private write access."
+}
+
+pub fn managed_runtime_dir_check(facts: ManagedRuntimeDirFacts) -> Option<Finding> {
+    if facts.provider_id != "lando" || facts.platform_family != "linux" || !facts.has_user_data_root {
+        return .None
+    }
+    if facts.private_runtime_dir is .Some(private) && facts.base is .Some(base) {
+        let fallback = !facts.rejected.is_empty()
+        let fields: Vec<(str, ContextValue)> = [
+            kv("base", base),
+            kv("privateRuntimeDir", private.clone()),
+        ]
+        if fallback {
+            let paths: Vec<str> = []
+            for item in facts.rejected { paths.push(item.path.clone()) }
+            fields.push(kvs("fallbackFrom", paths))
+            let status = "The managed runtime uses ${private}; the preferred base ${std.text.join(paths, ", ")} was not usable."
+            let finding = pass_check("managed-runtime-dir-base", fields)
+            return .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-dir-base"))
+        }
+        let finding = pass_check("managed-runtime-dir-base", fields)
+        return .Some(with_contributor(
+            with_runtime_status(finding, "The managed runtime uses ${private}."),
+            "managed-runtime-dir-base",
+        ))
+    }
+    if facts.rejected.is_empty() { return .None }
+    let preferred = facts.rejected[0].clone()
+    let remaining = facts.rejected.len() - 1
+    let more = if remaining > 0 {
+        if remaining == 1 { " and 1 other rejected candidate" } else { " and ${remaining} other rejected candidates" }
+    } else { "" }
+    let status = "No usable private runtime directory base for the managed runtime: ${preferred.path} (${preferred.reason})$more."
+    let fields: Vec<(str, ContextValue)> = [kv("reason", preferred.reason.clone()), kv("path", preferred.path.clone())]
+    if preferred.mode is .Some(mode) { fields.push(kv("mode", mode)) }
+    let description = "${managed_runtime_base_remediation(facts.rejected)} Then rerun `lando doctor`."
+    let finding = warn_check("managed-runtime-dir-base", fields, [manual(description)])
+    .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-dir-base"))
+}
+
+pub struct ManagedRuntimeCgroupFacts {
+    pub provider_id: str = ""
+    pub platform_family: str = "linux"
+    pub has_user_data_root: bool = false
+    pub pid_present: bool = false
+    pub service_cgroup: Option<str> = .None
+    pub service_placement: str = ""
+    pub containers_without_cgroup: u64 = 0
+    pub containers_unreadable: bool = false
+    pub systemd_eligible: bool = false
+    pub systemd_run: Option<str> = .None
+    pub eligibility_reason: str = ""
+}
+
+fn delegated_scope_remediation(reason: str) -> str {
+    if reason == "unsupported-platform" {
+        return "The lando provider applies deploy.resources only on Linux for now."
+    }
+    if reason == "missing-launcher" {
+        return "Lando starts its runtime with the host's systemd-run and /bin/sh so containers get their own cgroups; install systemd and a POSIX shell at /bin/sh, then start the app again."
+    }
+    if reason == "no-user-manager" {
+        return "Lando starts its runtime in a systemd user scope so containers get their own cgroups, and no systemd user manager runs for your user. Rerun `lando setup` in a terminal and approve enabling lingering (or rerun it with `--enable-linger`), or run `loginctl enable-linger $$USER` yourself, then start the app again."
+    }
+    if reason == "cgroup-v1" {
+        return "This host uses cgroup v1, where containers cannot get their own cgroups without root; boot with the unified cgroup v2 hierarchy (`systemd.unified_cgroup_hierarchy=1`), then start the app again."
+    }
+    "Your systemd user manager does not delegate the memory, pids and cpu controllers. Create /etc/systemd/system/user@.service.d/delegate.conf with `[Service]` and `Delegate=cpu cpuset io memory pids`, run `sudo systemctl daemon-reload`, log in again, then start the app again."
+}
+
+pub fn managed_runtime_cgroup_check(facts: ManagedRuntimeCgroupFacts) -> Option<Finding> {
+    if facts.provider_id != "lando" || facts.platform_family != "linux" || !facts.has_user_data_root {
+        return .None
+    }
+    let runtime = Runtime { running: false }
+    if !facts.pid_present || facts.service_cgroup is .None {
+        if facts.systemd_eligible {
+            let fields: Vec<(str, ContextValue)> = [
+                kv("nextLaunch", "delegated"),
+                kv("systemdRun", facts.systemd_run ?? ""),
+            ]
+            let finding = pass_check("managed-runtime-container-cgroups", fields)
+            let finding = with_contributor(
+                with_runtime_status(finding, "The next runtime launch uses a delegated systemd user scope."),
+                "managed-runtime-container-cgroups",
+            )
+            return .Some(with_runtime(finding, runtime))
+        }
+        let fields: Vec<(str, ContextValue)> = [
+            kv("nextLaunch", "shared"),
+            kv("reason", facts.eligibility_reason.clone()),
+        ]
+        let finding = warn_check("managed-runtime-container-cgroups", fields, [
+            manual(delegated_scope_remediation(facts.eligibility_reason)),
+        ])
+        let finding = with_contributor(
+            with_runtime_status(
+                finding,
+                "The next runtime launch cannot use a delegated systemd user scope, so containers will not get their own cgroups and deploy.resources is unavailable.",
+            ),
+            "managed-runtime-container-cgroups",
+        )
+        return .Some(with_runtime(finding, runtime))
+    }
+    let .Some(cgroup) = facts.service_cgroup else { return .None }
+    if facts.service_placement == "shared" {
+        let fields: Vec<(str, ContextValue)> = [
+            kv("servicePlacement", "shared"),
+            kv("serviceCgroup", cgroup.clone()),
+        ]
+        let description = if facts.systemd_eligible {
+            "Run `lando poweroff`, then start your apps again: the next launch uses a delegated systemd user scope."
+        } else {
+            delegated_scope_remediation(facts.eligibility_reason.clone())
+        }
+        let finding = warn_check("managed-runtime-container-cgroups", fields, [manual(description)])
+        let finding = with_contributor(
+            with_runtime_status(
+                finding,
+                "The runtime service runs in $cgroup, which is not delegated to your user, so containers get no cgroup of their own and resource limits do not apply.",
+            ),
+            "managed-runtime-container-cgroups",
+        )
+        return .Some(with_runtime(finding, Runtime { running: true }))
+    }
+    let fields: Vec<(str, ContextValue)> = [
+        kv("servicePlacement", "delegated"),
+        kv("serviceCgroup", cgroup.clone()),
+    ]
+    if facts.containers_unreadable { fields.push(kv("containers", "unreadable")) }
+    if facts.containers_without_cgroup > 0 {
+        fields.push(kv("containersWithoutCgroup", "${facts.containers_without_cgroup}"))
+        let finding = warn_check("managed-runtime-container-cgroups", fields, [
+            manual("Recreate the affected apps' containers with `lando rebuild` so they get their own cgroups."),
+        ])
+        let finding = with_contributor(
+            with_runtime_status(
+                finding,
+                "The runtime service runs in a delegated systemd user scope, but ${facts.containers_without_cgroup} running containers were created before it moved there and have no cgroup of their own, so their resource limits do not apply.",
+            ),
+            "managed-runtime-container-cgroups",
+        )
+        return .Some(with_runtime(finding, Runtime { running: true }))
+    }
+    let finding = pass_check("managed-runtime-container-cgroups", fields)
+    let finding = with_contributor(
+        with_runtime_status(
+            finding,
+            "The runtime service runs in a delegated systemd user scope; containers get their own cgroups.",
+        ),
+        "managed-runtime-container-cgroups",
+    )
+    .Some(with_runtime(finding, Runtime { running: true }))
+}
+
+pub fn managed_runtime_socket_path_check(provider_id: str, platform_family: str,
+    has_user_data_root: bool, socket_path: str) -> Option<Finding> {
+    if provider_id != "lando" || platform_family != "linux" || !has_user_data_root { return .None }
+    let invalid: Vec<str> = []
+    for c in socket_path.chars() {
+        let label = if c == 63 { "?" }
+            else if c == 58 { ":" }
+            else if c == 0 { "NUL" }
+            else if c == 10 { "LF" }
+            else if c == 13 { "CR" }
+            else { "" }
+        if !label.is_empty() && !invalid.contains(label.clone()) { invalid.push(label.clone()) }
+    }
+    if !invalid.is_empty() {
+        let chars = std.text.join(invalid, ", ")
+        let message = "The managed Podman data-root path contains unsupported character(s) ($chars) that break rootless Podman or POSIX PATH resolution."
+        let fields: Vec<(str, ContextValue)> = [
+            kv("socketPath", socket_path),
+            kv("invalidCharacters", chars),
+        ]
+        let finding = fail_check("managed-runtime-socket-path", fields, [
+            manual("Set LANDO_USER_DATA_ROOT to a path without ?, :, NUL, or line breaks (at most 83 bytes), then rerun the command."),
+        ])
+        let finding = with_contributor(with_runtime_status(finding, message), "managed-runtime-socket-path")
+        return .Some(finding)
+    }
+    let bytes = socket_path.len()
+    if bytes <= 107 { return .None }
+    let message = "The managed Podman socket path is ${bytes} bytes, exceeding the Linux Unix socket limit of 107 bytes."
+    let fields: Vec<(str, ContextValue)> = [
+        kv("socketPath", socket_path),
+        kv("bytes", "${bytes}"),
+        kv("limit", "107"),
+        kv("maxDataRootBytes", "83"),
+    ]
+    let finding = fail_check("managed-runtime-socket-path", fields, [
+        manual("Set LANDO_USER_DATA_ROOT to a path of at most 83 bytes, then rerun the command."),
+    ])
+    .Some(with_contributor(with_runtime_status(finding, message), "managed-runtime-socket-path"))
+}
+
+fn version_parts(version: str) -> Vec<u64> {
+    let parts: Vec<u64> = []
+    for piece in version.split(".") {
+        let digits = ""
+        for c in piece.chars() {
+            if c >= 48 && c <= 57 { digits.push_char(c) } else { break }
+        }
+        if digits.is_empty() { parts.push(0) } else {
+            let parsed: Option<u64> = try { .Some(std.num.parse_u64(digits.clone())?) } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+            parts.push(parsed ?? 0)
+        }
+    }
+    parts
+}
+
+fn version_less(left: str, right: str) -> bool {
+    let a = version_parts(left)
+    let b = version_parts(right)
+    let count = if a.len() > b.len() { a.len() } else { b.len() }
+    for i in 0..count {
+        let x = a.get_cloned(i) ?? 0
+        let y = b.get_cloned(i) ?? 0
+        if x < y { return true }
+        if x > y { return false }
+    }
+    false
+}
+
+pub struct ManagedRuntimeCurrentFacts {
+    pub provider_id: str = ""
+    pub platform_family: str = "linux"
+    pub has_user_data_root: bool = false
+    pub installed_version: Option<str> = .None
+    pub pinned_version: str = "0.1.9"
+    pub native_health_scheduling: str = "scheduled"
+    pub scheduling_by_service: bool = false
+    pub scheduling_reason: str = ""
+    pub scheduling_remediation: str = ""
+}
+
+pub fn managed_runtime_current_check(facts: ManagedRuntimeCurrentFacts) -> Option<Finding> {
+    if facts.provider_id != "lando" || facts.platform_family != "linux" || !facts.has_user_data_root {
+        return .None
+    }
+    let .Some(installed) = facts.installed_version else { return .None }
+    if installed.is_empty() { return .None }
+    let context: Vec<(str, ContextValue)> = [
+        kv("installedVersion", installed.clone()),
+        kv("pinnedVersion", facts.pinned_version.clone()),
+        kv("nativeHealthScheduling", facts.native_health_scheduling.clone()),
+    ]
+    if version_less(installed.clone(), facts.pinned_version.clone()) {
+        let health = if facts.native_health_scheduling == "scheduled" {
+            ""
+        } else {
+            " Native healthchecks are not scheduled until it runs 0.1.8 or newer, so their health reads `unknown`."
+        }
+        let description = "Run `lando setup` to update the Lando runtime."
+        let finding = warn_check("managed-runtime-current", context, [manual(description)])
+        let status = "The Lando runtime is $installed, older than ${facts.pinned_version}, which this Lando build installs.$health"
+        return .Some(with_contributor(
+            with_runtime_status(finding, status),
+            "managed-runtime-current",
+        ))
+    }
+    if facts.native_health_scheduling == "scheduled" {
+        let status = if facts.scheduling_by_service {
+            "The Lando runtime $installed is current, and its service schedules native healthchecks."
+        } else {
+            "The Lando runtime $installed is current; the next time Lando launches its service, that service schedules native healthchecks."
+        }
+        let finding = pass_check("managed-runtime-current", context)
+        return .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-current"))
+    }
+    if facts.scheduling_reason == "unacknowledged" {
+        let finding = warn_check("managed-runtime-current", context, [manual(facts.scheduling_remediation.clone())])
+        let status = "The Lando runtime $installed is current, and its running service was launched to schedule native healthchecks but never acknowledged that it does, so health reads `unknown`."
+        return .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-current"))
+    }
+    let finding = pass_check("managed-runtime-current", context)
+    let status = "The Lando runtime $installed is current for this Lando build. Native healthchecks need runtime 0.1.8 or newer, which this build does not install, so their health reads `unknown`."
+    .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-current"))
+}
+
+fn fields(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split(" ") {
+        if !part.is_empty() { out.push(part.clone()) }
+    }
+    out
+}
+
+fn digits_only(text: str) -> bool {
+    if text.is_empty() { return false }
+    for c in text.chars() { if c < 48 || c > 57 { return false } }
+    true
+}
+
+pub fn parse_root_mount_propagation(mountinfo: str) -> str {
+    for line in mountinfo.lines() {
+        let sep = line.find(" - ") ?? line.len()
+        if sep == line.len() { continue }
+        let mount = line[..sep].trim()
+        let fs = line[sep + 3..line.len()].trim()
+        let mount_fields = fields(mount)
+        if mount_fields.len() < 6 || mount_fields[4] != "/" { continue }
+        let fs_fields = fields(fs)
+        if fs_fields.len() < 3 { return "unknown" }
+        let mount_id = mount_fields[0]
+        if !digits_only(mount_id) { return "unknown" }
+        if !digits_only(mount_fields[1]) { return "unknown" }
+        let device = mount_fields[2]
+        let colon = device.find(":") ?? device.len()
+        if colon == device.len() { return "unknown" }
+        if colon == 0 || colon + 1 >= device.len() || !digits_only(device[..colon].clone()) ||
+            !digits_only(device[colon + 1..device.len()].clone()) { return "unknown" }
+        if !mount_fields[3].starts_with("/") || mount_fields[5].is_empty() ||
+            fs_fields[0].is_empty() || fs_fields[1].is_empty() || fs_fields[2].is_empty() {
+            return "unknown"
+        }
+        for i in 6..mount_fields.len() {
+            if mount_fields[i].starts_with("shared:") && digits_only(mount_fields[i][7..mount_fields[i].len()].clone()) {
+                return "shared"
+            }
+        }
+        return "private"
+    }
+    "unknown"
+}
+
+pub fn wsl_mount_propagation_check(platform: str, mountinfo: Option<str>) -> Option<Finding> {
+    if platform != "wsl" { return .None }
+    let .Some(content) = mountinfo else { return .None }
+    if parse_root_mount_propagation(content) != "private" { return .None }
+    let fields: Vec<(str, ContextValue)> = [
+        kv("platform", "wsl"),
+        kv("rootMountPropagation", "private"),
+    ]
+    let finding = warn_check("wsl-root-mount-propagation", fields, [
+        manual_cmd("Make the root mount recursively shared for the current WSL session.", "sudo mount --make-rshared /"),
+        manual("Persist the setting in /etc/wsl.conf with a [boot] command such as command=\"mount --make-rshared /\", then restart WSL."),
+    ])
+    .Some(with_contributor(
+        with_runtime_status(finding, "root mount propagation is private"),
+        "wsl-root-mount-propagation",
+    ))
+}
+
+pub struct RouterBindFacts {
+    pub configured: Option<str> = .None
+    pub env_bind: Option<str> = .None
+    pub persisted: bool = false
+    pub persisted_bind: Option<str> = .None
+    pub persisted_mode: Option<str> = .None
+    pub applied_present: bool = false
+    pub applied_matches: bool = false
+    pub last_applied_bind: Option<str> = .None
+}
+
+fn normalize_bind(value: str) -> str {
+    let trimmed = value.trim()
+    let unwrapped = if trimmed.starts_with("[") && trimmed.ends_with("]") && trimmed.len() >= 2 {
+        trimmed[1..trimmed.len() - 1].clone()
+    } else { trimmed.clone() }
+    let lower = std.text.ascii_lower_str(unwrapped.clone())
+    if lower == "localhost" { "127.0.0.1".clone() } else { lower }
+}
+
+fn classify_bind(address: str) -> str {
+    let value = normalize_bind(address)
+    if value == "0.0.0.0" || value == "::" { return "unspecified" }
+    if value == "127.0.0.1" || value == "::1" { return "loopback" }
+    let parts = value.split(".")
+    if parts.len() == 4 && parts[0] == "127" {
+        let valid = true
+        for part in parts {
+            let n: Option<u64> = try { .Some(std.num.parse_u64(part.clone())?) } catch {
+                std.Malformed { .. } => .None,
+                std.Overflow { .. } => .None,
+            }
+            let number = n ?? 256
+            if number > 255 { valid = false }
+        }
+        if valid { return "loopback" }
+    }
+    "specific"
+}
+
+pub fn router_bind_address_check(facts: RouterBindFacts) -> Finding {
+    let fallback = if facts.configured is .Some(value) {
+        normalize_bind(value)
+    } else if facts.env_bind is .Some(value) {
+        normalize_bind(value)
+    } else {
+        "127.0.0.1".clone()
+    }
+    let persisted_advertised: Option<str> = if facts.persisted {
+        if facts.persisted_mode is .Some(mode) && mode == "socket-helper" {
+            .Some("127.0.0.1".clone())
+        } else if facts.persisted_bind is .Some(bind) {
+            .Some(normalize_bind(bind))
+        } else {
+            .Some("127.0.0.1".clone())
+        }
+    } else { .None }
+    let bind = match persisted_advertised {
+        .Some(value) => value,
+        .None => fallback,
+    }
+    if facts.persisted && (!facts.applied_present || !facts.applied_matches) {
+        let fields: Vec<(str, ContextValue)> = [kv("bindAddress", bind.clone())]
+        if facts.applied_present {
+            if facts.last_applied_bind is .Some(last) { fields.push(kv("lastAppliedBindAddress", normalize_bind(last))) }
+        }
+        let finding = warn_check("router-bind-address", fields, [
+            manual("Run lando start to apply and verify the router bind before relying on its exposure."),
+        ])
+        return with_contributor(
+            with_runtime_status(finding, "bind-application-unconfirmed"),
+            "router-bind-address",
+        )
+    }
+    let kind = classify_bind(bind.clone())
+    if kind == "unspecified" {
+        let message = "Your proxy is reachable from your local network; unset router.bindAddress or set 127.0.0.1"
+        let fields: Vec<(str, ContextValue)> = [
+            kv("bindAddress", bind),
+            kv("kind", kind),
+        ]
+        let finding = warn_check("router-bind-address", fields, [manual(message)])
+        return with_contributor(with_runtime_status(finding, message), "router-bind-address")
+    }
+    if kind == "specific" {
+        let fields: Vec<(str, ContextValue)> = [
+            kv("bindAddress", bind),
+            kv("kind", kind),
+            kv("note", "intentional LAN sharing"),
+        ]
+        let finding = pass_check("router-bind-address", fields)
+        return with_contributor(
+            with_runtime_status(finding, "intentional LAN sharing"),
+            "router-bind-address",
+        )
+    }
+    let fields: Vec<(str, ContextValue)> = [
+        kv("bindAddress", bind),
+        kv("kind", kind),
+    ]
+    let finding = pass_check("router-bind-address", fields)
+    with_contributor(with_runtime_status(finding, "loopback"), "router-bind-address")
+}
+
+pub struct SocketArtifact {
+    pub present: bool = false
+    pub readable: bool = false
+    pub content: str = ""
+    pub unsafe: bool = false
+}
+
+pub struct SocketProxyFacts {
+    pub platform: str = ""
+    pub has_user_data_root: bool = false
+    pub current_root: str = ""
+    pub artifacts: Vec<SocketArtifact> = []
+    pub existing_roots: Vec<str> = []
+    pub sockets_active: bool = false
+    pub router_port_helper: Option<bool> = .None
+    pub acquisition_mode: Option<str> = .None
+}
+
+
+struct SocketClass {
+    kind: str
+    reason: str
+    owner_root: Option<str>
+    installed: bool
+}
+
+fn marked_unit(content: str) -> bool {
+    for line in content.split("\n") {
+        if line == "# lando-proxy-socket-helper" || line == "// lando-proxy-socket-helper" { return true }
+    }
+    false
+}
+
+struct StampParse { kind: str, root: Option<str> }
+
+fn owner_stamp(content: str) -> StampParse {
+    let count = 0u64
+    let value: Option<str> = .None
+    for line in content.split("\n") {
+        let rest = if line.starts_with("# lando-data-root:") {
+            line[18..line.len()].trim().clone()
+        } else if line.starts_with("// lando-data-root:") {
+            line[19..line.len()].trim().clone()
+        } else {
+            continue
+        }
+        count += 1
+        let parsed = parse_json_opt(rest)
+        if parsed is .Some(.Str { value: text }) {
+            if text.starts_with("/") { value = .Some(text.clone()) }
+            else { value = .None }
+        } else { return StampParse { kind: "malformed", root: .None } }
+    }
+    if count == 0 { return StampParse { kind: "none", root: .None } }
+    if count != 1 { return StampParse { kind: "malformed", root: .None } }
+    if value is .Some(root) { StampParse { kind: "ok", root: .Some(root) } }
+    else { StampParse { kind: "malformed", root: .None } }
+}
+
+fn first_removal_command() -> str {
+    "sudo systemctl disable --now lando-proxy-http.socket lando-proxy-https.socket lando-proxy-http.service lando-proxy-https.service"
+}
+
+fn classify_socket_proxy(facts: SocketProxyFacts) -> SocketClass {
+    let installed = true
+    for i in 0..4 {
+        if i >= facts.artifacts.len() { installed = false; break }
+        if !facts.artifacts[i].present { installed = false }
+    }
+    if facts.artifacts.len() >= 5 && facts.artifacts[4].present && facts.artifacts[4].unsafe {
+        return SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed }
+    }
+    for artifact in facts.artifacts {
+        if artifact.present && artifact.unsafe {
+            return SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed }
+        }
+    }
+    let use_polkit = facts.artifacts.len() >= 5
+    let present_count = 0u64
+    let unreadable = false
+    let marked_count = 0u64
+    let unit_count = 4u64
+    let limit = if use_polkit { 5u64 } else { facts.artifacts.len() }
+    let some_unit_readable = false
+    for i in 0..limit {
+        let artifact = facts.artifacts[i].clone()
+        if artifact.present {
+            present_count += 1
+            if !artifact.readable { unreadable = true }
+            else if i < unit_count { some_unit_readable = true }
+        }
+    }
+    let polkit_unreadable = use_polkit && facts.artifacts[4].present && !facts.artifacts[4].readable
+    let include_polkit = !(polkit_unreadable && some_unit_readable)
+    let present = if include_polkit { present_count } else { present_count - 1 }
+    if present == 0 {
+        return SocketClass { kind: "absent", reason: "", owner_root: .None, installed }
+    }
+    if unreadable && !polkit_unreadable {
+        return SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed }
+    }
+    if polkit_unreadable && !some_unit_readable {
+        return SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed }
+    }
+    let marked_units = 0u64
+    let readable_total = 0u64
+    for i in 0..limit {
+        let artifact = facts.artifacts[i].clone()
+        if !artifact.present { continue }
+        if i == 4 && !include_polkit { continue }
+        readable_total += 1
+        if artifact.readable && marked_unit(artifact.content.clone()) { marked_units += 1 }
+    }
+    if marked_units == 0 { return SocketClass { kind: "unmarked", reason: "", owner_root: .None, installed } }
+    if marked_units != readable_total {
+        return SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed }
+    }
+    let distinct_roots = Set.new<str>()
+    let saw_none = false
+    let malformed = false
+    for i in 0..limit {
+        let artifact = facts.artifacts[i].clone()
+        if !artifact.present { continue }
+        if i == 4 && !include_polkit { continue }
+        let stamp = owner_stamp(artifact.content.clone())
+        if stamp.kind == "malformed" { malformed = true }
+        else if stamp.kind == "none" { saw_none = true }
+        else if stamp.root is .Some(root) { distinct_roots.insert(root) }
+    }
+    if malformed { return SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed } }
+    let variants = distinct_roots.len() + if saw_none { 1u64 } else { 0u64 }
+    if variants != 1 { return SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed } }
+    if saw_none {
+        return SocketClass { kind: "foreign", reason: "unattributed", owner_root: .None, installed }
+    }
+    let owner_root: Option<str> = .None
+    for root in distinct_roots.items_view() { owner_root = .Some(root.clone()); break }
+    if owner_root is .Some(root) {
+        if root == facts.current_root {
+            return SocketClass { kind: "owned", reason: "", owner_root: .Some(root.clone()), installed }
+        }
+        let reason = if facts.existing_roots.contains(root) { "other-root" } else { "missing-root" }
+        return SocketClass { kind: "foreign", reason, owner_root: .Some(root.clone()), installed }
+    }
+    SocketClass { kind: "foreign", reason: "mixed", owner_root: .None, installed }
+}
+
+pub fn socket_proxy_helper_check(facts: SocketProxyFacts) -> Option<Finding> {
+    if facts.platform != "linux" && facts.platform != "wsl" { return .None }
+    if !facts.has_user_data_root { return .None }
+    let owned = classify_socket_proxy(facts.clone())
+    if facts.router_port_helper is .Some(false) {
+        if owned.kind == "absent" || owned.kind == "owned" { return .None }
+        let ownership = if owned.kind == "foreign" { owned.reason.clone() } else { owned.kind.clone() }
+        let fields: Vec<(str, ContextValue)> = [
+            kv("portHelper", "disabled"),
+            kv("ownership", ownership),
+        ]
+        if owned.kind == "foreign" && owned.owner_root is .Some(root) { fields.push(kv("ownerRoot", root)) }
+        let finding = pass_check("socket-proxy-helper", fields)
+        return .Some(with_contributor(
+            with_runtime_status(finding, "Existing socket proxy artifacts were left unchanged"),
+            "socket-proxy-helper",
+        ))
+    }
+    if owned.kind == "absent" || owned.kind == "unmarked" { return .None }
+    if owned.kind == "owned" {
+        if owned.installed && facts.sockets_active {
+            let finding = pass_check("socket-proxy-helper", [kv("ownership", "owned")])
+            return .Some(with_contributor(
+                with_runtime_status(finding, "owned and active"),
+                "socket-proxy-helper",
+            ))
+        }
+        if facts.acquisition_mode != .Some("socket-helper".clone()) { return .None }
+        let fields: Vec<(str, ContextValue)> = [
+            kv("ownership", "owned"),
+            kv("acquisition", "socket-helper"),
+        ]
+        let finding = warn_check("socket-proxy-helper", fields, [
+            manual_cmd("Run `lando setup` to start this install's socket proxy.", "lando setup"),
+        ])
+        return .Some(with_contributor(
+            with_runtime_status(finding, "owned helper is inactive"),
+            "socket-proxy-helper",
+        ))
+    }
+    if owned.reason == "other-root" {
+        let fields: Vec<(str, ContextValue)> = [kv("ownership", "other-root")]
+        if owned.owner_root is .Some(root) { fields.push(kv("ownerRoot", root)) }
+        let finding = pass_check("socket-proxy-helper", fields)
+        return .Some(with_contributor(
+            with_runtime_status(finding, "served by another Lando install"),
+            "socket-proxy-helper",
+        ))
+    }
+    if owned.reason == "missing-root" || owned.reason == "unattributed" {
+        let fields: Vec<(str, ContextValue)> = [kv("ownership", owned.reason.clone())]
+        if owned.owner_root is .Some(root) { fields.push(kv("ownerRoot", root)) }
+        let status = if owned.reason == "missing-root" {
+            if owned.owner_root is .Some(root) {
+                "Lando cannot use the port helper left by a removed Lando install ($root)."
+            } else {
+                "Lando cannot use the port helper left by a removed Lando install.".clone()
+            }
+        } else {
+            "Lando cannot use the port helper from an older Lando build. Run `lando setup` to take it over.".clone()
+        }
+        let description = if owned.reason == "unattributed" {
+            "Run `lando setup` in a terminal and confirm the takeover (older-build helpers are never replaced without confirmation)."
+        } else {
+            "Run `lando setup` to take over the socket proxy for this install."
+        }
+        let finding = warn_check("socket-proxy-helper", fields, [
+            manual_cmd(description, "lando setup"),
+            manual_cmd("Or remove the socket proxy yourself, then run `lando setup`.", first_removal_command()),
+        ])
+        return .Some(with_contributor(with_runtime_status(finding, status), "socket-proxy-helper"))
+    }
+    let finding = warn_check("socket-proxy-helper", [kv("ownership", "mixed")], [
+        manual_cmd(
+            "Check the socket proxy units and polkit rule; remove them yourself if no Lando install uses them.",
+            first_removal_command(),
+        ),
+    ])
+    .Some(with_contributor(
+        with_runtime_status(finding, "helper artifacts need manual review"),
+        "socket-proxy-helper",
+    ))
+}
+
+pub struct Lando3LeftoversFacts {
+    pub app_context: bool = false
+    pub provider_id: str = ""
+    pub resources_available: bool = false
+}
+
+pub fn lando3_leftovers_check(facts: Lando3LeftoversFacts) -> Finding {
+    if !facts.app_context {
+        let finding = pass_check_with_solutions("lando3-leftovers", [kv("reason", "no-app-context")], [
+            manual_cmd("Run `lando doctor` inside an app to check for Lando 3 leftovers.", "lando doctor"),
+        ])
+        let finding = with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
+        return finding
+    }
+    if facts.provider_id == "lando" {
+        let finding = pass_check("lando3-leftovers", [kv("reason", "managed-provider")])
+        return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
+    }
+    if facts.provider_id != "docker" && facts.provider_id != "podman" {
+        let finding = pass_check("lando3-leftovers", [kv("reason", "unsupported-provider")])
+        return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
+    }
+    if !facts.resources_available {
+        let finding = pass_check("lando3-leftovers", [kv("reason", "no-inspector")])
+        return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
+    }
+    let finding = pass_check("lando3-leftovers", [kv("reason", "none-found")])
+    with_contributor(with_runtime_status(finding, "none-found"), "lando3-leftovers")
+}
+
+pub struct ExecutableLocationFacts {
+    pub running_basename: str = ""
+    pub running_path: Option<str> = .None
+    pub candidate_kind: str = "missing"
+    pub candidate_path: Option<str> = .None
+    pub ambiguous_reason: Option<str> = .None
+}
+
+pub fn lando3_shadow_check(facts: ExecutableLocationFacts) -> Finding {
+    if facts.running_basename != "lando" && facts.running_basename != "lando4" {
+        let finding = pass_check("lando3-shadow", [kv("reason", "not-running-as-lando")])
+        return with_contributor(with_runtime_status(finding, "skipped"), "lando3-shadow")
+    }
+    if facts.candidate_kind == "missing" {
+        let finding = pass_check("lando3-shadow", [])
+        return with_contributor(with_runtime_status(finding, "no-lando-on-path"), "lando3-shadow")
+    }
+    if facts.candidate_kind == "ambiguous" {
+        let finding = pass_check("lando3-shadow", [kv("reason", facts.ambiguous_reason ?? "")])
+        return with_contributor(with_runtime_status(finding, "unverified"), "lando3-shadow")
+    }
+    let candidate = facts.candidate_path ?? ""
+    if facts.running_path is .None {
+        let fields: Vec<(str, ContextValue)> = [
+            kv("candidate", candidate),
+            kv("reason", "The running executable path could not be resolved, so this candidate was not compared."),
+        ]
+        let finding = pass_check("lando3-shadow", fields)
+        return with_contributor(with_runtime_status(finding, "unverified"), "lando3-shadow")
+    }
+    let running = facts.running_path ?? ""
+    let fields: Vec<(str, ContextValue)> = [
+        kv("candidate", candidate.clone()),
+        kv("runningPath", running.clone()),
+    ]
+    if candidate == running {
+        let finding = pass_check("lando3-shadow", fields)
+        return with_contributor(with_runtime_status(finding, "same-executable"), "lando3-shadow")
+    }
+    let finding = pass_check_with_solutions("lando3-shadow", fields, [manual(
+        "A different `lando` is on PATH. Lando 4 did not run or inspect it and makes no claim about its version. Put the Lando 4 executable first on PATH and use an explicit executable path for Lando 3.",
+    )])
+    with_contributor(with_runtime_status(finding, "potential-shadow"), "lando3-shadow")
+}
+
+pub struct DockerEndpointFacts {
+    pub provider_id: str = ""
+    pub endpoint: Option<str> = .None
+    pub source: str = "default"
+    pub context_name: Option<str> = .None
+    pub transport: str = "socket"
+    pub failure_message: Option<str> = .None
+    pub failure_reason: Option<str> = .None
+    pub failure_remediation: Option<str> = .None
+}
+
+fn docker_source_label(facts: DockerEndpointFacts) -> str {
+    if facts.source == "context" {
+        return "Docker context ${facts.context_name ?? ""}"
+    }
+    facts.source.clone()
+}
+
+pub fn docker_endpoint_check(facts: DockerEndpointFacts) -> Option<Finding> {
+    if facts.provider_id != "docker" { return .None }
+    if facts.failure_message is .Some(message) {
+        let fields: Vec<(str, ContextValue)> = []
+        if facts.source == "context" {
+            fields.push(kv("source", "context"))
+            if facts.context_name is .Some(name) { fields.push(kv("contextName", name)) }
+        } else {
+            fields.push(kv("source", facts.source.clone()))
+        }
+        if facts.failure_reason is .Some(reason) { fields.push(kv("reason", reason)) }
+        let finding = fail_check("docker-endpoint", fields, [
+            manual(facts.failure_remediation ?? ""),
+        ])
+        return .Some(with_contributor(
+            with_runtime_status(finding, message),
+            "docker-endpoint",
+        ))
+    }
+    let endpoint = facts.endpoint ?? ""
+    let fields: Vec<(str, ContextValue)> = [kv("endpoint", endpoint.clone())]
+    if facts.source == "context" {
+        fields.push(kv("source", "context"))
+        if facts.context_name is .Some(name) { fields.push(kv("contextName", name)) }
+    } else {
+        fields.push(kv("source", facts.source.clone()))
+    }
+    fields.push(kv("transport", facts.transport.clone()))
+    let finding = pass_check("docker-endpoint", fields)
+    let status = "$endpoint (${docker_source_label(facts)})"
+    .Some(with_contributor(with_runtime_status(finding, status), "docker-endpoint"))
+}
+
+pub struct ExecUmaskFacts {
+    pub engine_version: Option<str> = .None
+    pub exec_umask: str = "unprobed"
+    pub effective_exec_umask: str = "unprobed"
+    pub compensating: bool = false
+    pub probe_status: str = "unprobed"
+}
+
+pub fn exec_umask_check(facts: ExecUmaskFacts) -> Finding {
+    let engine = facts.engine_version ?? "unknown"
+    let warn = facts.probe_status == "unprobed" || facts.exec_umask == "0000"
+    let fields: Vec<(str, ContextValue)> = [
+        kv("engineVersion", engine),
+        kv("execUmask", facts.exec_umask.clone()),
+        kv("effectiveExecUmask", facts.effective_exec_umask.clone()),
+        kv("compensating", bool_text(facts.compensating)),
+        kv("probeStatus", facts.probe_status.clone()),
+    ]
+    let solutions: Vec<Solution> = if facts.compensating {
+        [manual("The raw exec probe reported umask 0000. A probe through Lando's exec wrapper reported 0022. Commands that set their own umask can produce different permissions.")]
+    } else { [] }
+    if warn { warn_check("exec-umask", fields, solutions) } else { pass_check("exec-umask", fields) }
+}

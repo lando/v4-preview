@@ -209,12 +209,13 @@ def write_handlers():
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
         ("experimental:config:fold", "fold(inv)"),
+        ("meta:doctor", "doctor(id, inv)"),
     ]
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {""", file=out)
+    std.sys.Unix, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
@@ -225,7 +226,6 @@ def write_handlers():
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
     if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
-    if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
     if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }

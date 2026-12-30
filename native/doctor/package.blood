@@ -1,0 +1,9 @@
+Package {
+    name: "doctor"
+    caps: [.Fs, .Env, .Clock, .Process, .Net]
+    deps: [
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "platform", caps: [.Env, .Process] }
+        Dep { name: "selection", caps: [] }
+    ]
+}

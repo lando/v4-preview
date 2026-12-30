@@ -1,0 +1,455 @@
+namespace doctor
+
+pub struct CertsFacts {
+    pub fix: bool = false
+    pub status: str = "root-unavailable"
+    pub subsystem_id: str = "mkcert"
+    pub detail: str = ""
+    pub remediation: str = ""
+    pub trusted: bool = false
+    pub stores_degraded: Vec<str> = []
+    pub stores_detail: Option<str> = .None
+    pub failure_reason: str = ""
+    pub failure_detail: str = ""
+}
+
+pub fn certs_check(facts: CertsFacts) -> Finding {
+    if facts.status == "selected" {
+        if facts.trusted && facts.stores_degraded.is_empty() {
+            let context: Vec<(str, ContextValue)> = [
+                kv("subsystem", "certs"),
+                kv("subsystemId", facts.subsystem_id.clone()),
+                kv("ready", "true"),
+                kv("certsTrusted", "true"),
+            ]
+            let finding = pass_check("certs", context)
+            return with_recovery(finding, "manual")
+        }
+        if facts.trusted {
+            let context: Vec<(str, ContextValue)> = [
+                kv("subsystem", "certs"),
+                kv("subsystemId", facts.subsystem_id.clone()),
+                kv("ready", "true"),
+                kv("certsTrusted", "true"),
+            ]
+            let reason = if facts.stores_degraded.contains("untrusted".clone()) { "store-untrusted" } else { "store-unknown" }
+            let context = append_context(context, "certsReason", reason)
+            let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
+            let solutions: Vec<Solution> = []
+            for store in facts.stores_degraded { solutions.push(manual(store)) }
+            let finding = warn_check("certs", context, solutions)
+            return with_recovery(finding, "manual")
+        }
+        let context: Vec<(str, ContextValue)> = [
+            kv("subsystem", "certs"),
+            kv("subsystemId", facts.subsystem_id.clone()),
+            kv("ready", "false"),
+            kv("certsTrusted", "false"),
+            kv("certsReason", "untrusted"),
+        ]
+        let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
+        let finding = warn_check("certs", context, [manual_cmd(
+            "Browsers will warn on HTTPS URLs until this machine trusts the local CA. Run `lando setup` without `--skip-install-ca`.",
+            "lando setup",
+        )])
+        return with_recovery(finding, "manual")
+    }
+    if facts.status == "root-unavailable" {
+        let context: Vec<(str, ContextValue)> = [
+            kv("subsystem", "certs"),
+            kv("subsystemId", facts.subsystem_id.clone()),
+            kv("ready", "false"),
+            kv("certsReason", "root-unavailable"),
+            kv("certsDetail", facts.detail.clone()),
+        ]
+        let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
+        let finding = warn_check("certs", context, [manual_cmd(facts.remediation.clone(), "lando setup")])
+        return with_recovery(finding, "manual")
+    }
+    let subsystem_id = if facts.status == "selected" || facts.status == "root-unavailable" {
+        facts.subsystem_id.clone()
+    } else { "unavailable".clone() }
+    let context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "certs"),
+        kv("subsystemId", subsystem_id),
+        kv("ready", "false"),
+        kv("certsReason", facts.failure_reason.clone()),
+        kv("certsDetail", facts.failure_detail.clone()),
+    ]
+    let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
+    let finding = warn_check("certs", context, [manual_cmd(
+        "The local certificate authority is not installed. Run `lando setup` to install and trust the dev CA.",
+        "lando setup",
+    )])
+    with_recovery(finding, "manual")
+}
+
+pub fn append_context(context: Vec<(str, ContextValue)>, key: str, value: str) -> Vec<(str, ContextValue)> {
+    let out = context.clone()
+    out.push(kv(key, value))
+    out
+}
+
+pub fn append_list_context(context: Vec<(str, ContextValue)>, key: str, values: Vec<str>) -> Vec<(str, ContextValue)> {
+    let out = context.clone()
+    out.push(kvs(key, values))
+    out
+}
+
+pub struct RouterFacts {
+    pub fix: bool = false
+    pub unavailable: Option<RouterUnavailable> = .None
+    pub subsystem_id: str = "traefik"
+    pub state: Option<str> = .None
+    pub port_helper: bool = true
+}
+
+pub struct RouterUnavailable {
+    pub message: str
+    pub remediation: str
+    pub proxy_id: str = "unavailable"
+}
+
+pub fn router_subsystem_check(facts: RouterFacts) -> Finding {
+    if facts.unavailable is .Some(unavailable) {
+        let context: Vec<(str, ContextValue)> = [
+            kv("subsystem", "router"),
+            kv("subsystemId", facts.subsystem_id.clone()),
+            kv("ready", "false"),
+            kv("routerId", unavailable.proxy_id.clone()),
+        ]
+        let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
+        let finding = warn_check("router", context, [
+            manual("${unavailable.message} ${unavailable.remediation}"),
+        ])
+        return with_recovery(finding, "manual")
+    }
+    let running = facts.state is .Some(state) && state == "running"
+    let context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "router"),
+        kv("subsystemId", facts.subsystem_id.clone()),
+        kv("ready", bool_text(running)),
+    ]
+    let context = if facts.port_helper { context } else { append_context(context, "portHelper", "disabled") }
+    let context = if facts.state is .Some(state) { append_context(context, "state", state.clone()) } else { context }
+    if running {
+        let finding = pass_check("router", context)
+        return with_recovery(finding, "automatic")
+    }
+    let finding = warn_check("router", context, [automatic_cmd(
+        "The HTTPS router is not running. Run `lando doctor --fix` to re-provision Traefik routing through the global app.",
+        "lando doctor --fix",
+    )])
+    with_recovery(finding, "automatic")
+}
+
+pub struct SshFacts {
+    pub fix: bool = false
+    pub mode: str = "managed"
+    pub subsystem_id: str = "sidecar"
+    pub upstream_source: str = "managed"
+    pub upstream_reachable: bool = false
+    pub identities: Option<u64> = .None
+    pub reason: Option<str> = .None
+    pub socket_path: Option<str> = .None
+    pub dangling_env_socket: Option<str> = .None
+    pub delivery: str = "bind-directory"
+    pub runtime_volume: Option<str> = .None
+    pub gpg_ready: Option<bool> = .None
+    pub gpg_upstream_reachable: bool = false
+    pub gpg_keyring_exported: bool = false
+}
+
+
+fn ssh_details(facts: SshFacts) -> std.json.Value {
+    let upstream = std.json.object()
+    upstream.push("source", .Str(facts.upstream_source.clone()))
+    upstream.push("reachable", .Bool(facts.upstream_reachable))
+    if facts.identities is .Some(identities) { upstream.push("identities", std.json.Value.from_u64(identities)) }
+    if facts.reason is .Some(reason) { upstream.push("reason", .Str(reason.clone())) }
+    if facts.socket_path is .Some(path) { upstream.push("socketPath", .Str(path.clone())) }
+    if facts.dangling_env_socket is .Some(socket) { upstream.push("danglingEnvSocket", .Str(socket.clone())) }
+    let obj = std.json.object()
+    obj.push("mode", .Str(facts.mode.clone()))
+    obj.push("upstream", upstream.finish())
+    obj.push("delivery", .Str(facts.delivery.clone()))
+    if facts.runtime_volume is .Some(volume) { obj.push("runtimeVolume", .Str(volume.clone())) }
+    obj.push("security", .Str(if facts.mode == "managed" {
+        "The sidecar loads unencrypted keys from ~/.ssh into a Lando-managed agent that opted-in services can use.".clone()
+    } else {
+        "Services that opt in can request signatures from your host agent and private keys stay on the host.".clone()
+    }))
+    obj.finish()
+}
+
+pub fn ssh_subsystem_check(facts: SshFacts) -> Finding {
+    let ready = facts.upstream_reachable && facts.delivery != "none"
+    let recovery = if facts.mode == "managed" { "automatic" } else { "manual" }
+    let security_posture = if facts.mode == "managed" {
+        "sidecar-managed-keys"
+    } else {
+        "host-signatures"
+    }
+    let security = if facts.mode == "managed" {
+        "The sidecar loads unencrypted keys from ~/.ssh into a Lando-managed agent that opted-in services can use."
+    } else {
+        "Services that opt in can request signatures from your host agent and private keys stay on the host."
+    }
+    let context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "ssh"),
+        kv("subsystemId", if facts.mode == "managed" { facts.subsystem_id.clone() } else { "host".clone() }),
+        kv("ready", bool_text(ready)),
+        kv("state", if ready { "ready" } else { "degraded" }),
+        kv("mode", facts.mode.clone()),
+        kv("upstreamSource", facts.upstream_source.clone()),
+        kv("upstreamReachable", bool_text(facts.upstream_reachable)),
+    ]
+    let context = if facts.identities is .Some(count) { append_context(context, "identities", "${count}") } else { context }
+    let context = if facts.reason is .Some(reason) { append_context(context, "reason", reason.clone()) } else { context }
+    let context = if facts.socket_path is .Some(path) { append_context(context, "socketPath", path.clone()) } else { context }
+    let context = if facts.dangling_env_socket is .Some(socket) {
+        let next = append_context(context, "danglingEnvSocket", socket.clone())
+        append_context(next, "note", "SSH_AUTH_SOCK points at a socket that no longer exists; using the host agent instead.")
+    } else { context }
+    let context = append_context(context, "delivery", facts.delivery.clone())
+    let context = if facts.runtime_volume is .Some(volume) {
+        append_context(context, "runtimeVolume", volume.clone())
+    } else { context }
+    let context = append_context(context, "securityPosture", security_posture.clone())
+    let context = append_context(context, "security", security.clone())
+    let context = if facts.fix && facts.mode == "host" {
+        append_context(context, "fixOutcome", "skipped-manual")
+    } else { context }
+    if ready {
+        let finding = pass_check("ssh", context)
+        let finding = with_details(finding, ssh_details(facts.clone()))
+        return with_recovery(finding, recovery)
+    }
+    let host_solution = if facts.reason == .Some("env-socket-dangling".clone()) {
+        "The shell's agent socket points at one that no longer exists (common after VS Code or SSH reconnects). Open a new terminal, then restart the app. Select a provider with agentSocket delivery; host forwarding fails closed when unavailable."
+    } else {
+        "Start your SSH agent and set sshAgent.socket or SSH_AUTH_SOCK to its socket path. Select a provider with agentSocket delivery; host forwarding fails closed when unavailable."
+    }
+    let managed_base = if facts.fix {
+        "SSH agent forwarding is degraded. Run `lando setup` for managed mode, or start your host agent and set sshAgent.socket or SSH_AUTH_SOCK for host mode."
+    } else {
+        "SSH agent forwarding is degraded. In managed mode, run `lando doctor --fix` or `lando setup`. In host mode, start your agent and set sshAgent.socket or SSH_AUTH_SOCK."
+    }
+    let description = if facts.mode == "host" {
+        host_solution.clone()
+    } else {
+        "${managed_base} Select a provider with agentSocket delivery if delivery is none. Sidecar forwarding is best-effort."
+    }
+    let kind = if facts.fix || facts.mode == "host" { "manual" } else { "automatic" }
+    let solution: Solution = if facts.mode == "managed" {
+        Solution {
+            kind,
+            description,
+            command: .Some(if facts.fix { "lando setup" } else { "lando doctor --fix" }.clone()),
+        }
+    } else {
+        manual(description)
+    }
+    let finding = warn_check("ssh", context, [solution])
+    let finding = with_details(finding, ssh_details(facts.clone()))
+    let finding = with_recovery(finding, recovery)
+    if facts.gpg_ready is .Some(false) && facts.mode == "host" {
+        // The gpg-agent check appears only when the sidecar was skipped; kept for parity surfaces.
+    }
+    finding
+}
+
+pub fn gpg_agent_check(reachable: bool, exported: bool) -> Finding {
+    let ready = reachable && exported
+    let context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "gpg-agent"),
+        kv("upstreamReachable", bool_text(reachable)),
+        kv("keyringExported", bool_text(exported)),
+    ]
+    if ready { pass_check("gpg-agent", context) } else {
+        with_recovery(
+            warn_check("gpg-agent", context, [manual(
+                "Restore your host GPG agent and public keyring export, then rerun `lando doctor`.",
+            )]),
+            "manual",
+        )
+    }
+}
+
+pub struct HostDnsFacts {
+    pub fix: bool = false
+    pub base_domain: str = "lndo.site"
+    pub addresses: Vec<str> = []
+}
+
+pub fn host_dns_check(facts: HostDnsFacts) -> Finding {
+    let base_domain = std.text.ascii_lower_str(facts.base_domain.clone())
+    let loopback = "127.0.0.1".clone()
+    let hostname = "lando-doctor-probe.$base_domain"
+    let ready = facts.addresses.len() > 0 &&
+        facts.addresses.contains("127.0.0.1".clone()) &&
+        facts.addresses.all { addr => addr == "127.0.0.1" || addr == "::1" }
+    let context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "host-dns"),
+        kv("baseDomain", base_domain.clone()),
+        kv("loopback", loopback.clone()),
+        kv("dnsHostname", hostname.clone()),
+        kv("dnsResolved", bool_text(ready)),
+    ]
+    let context = if facts.addresses.is_empty() { context } else {
+        append_list_context(context, "dnsAddresses", facts.addresses.clone())
+    }
+    if ready {
+        let finding = pass_check("host-dns", context)
+        return with_recovery(finding, "manual")
+    }
+    // Rewrite the dnsAddresses context into a list value for the failure contexts.
+    let list_context: Vec<(str, ContextValue)> = [
+        kv("subsystem", "host-dns"),
+        kv("baseDomain", base_domain.clone()),
+        kv("loopback", loopback.clone()),
+        kv("dnsHostname", hostname.clone()),
+        kv("dnsResolved", "false"),
+    ]
+    let list_context = if facts.addresses.is_empty() { list_context } else {
+        append_list_context(list_context, "dnsAddresses", facts.addresses.clone())
+    }
+    let cause = if base_domain == "lndo.site" {
+        "$base_domain relies on public DNS, which fails offline or behind a resolver that drops loopback answers (DNS-rebinding protection)."
+    } else {
+        "Lando does not configure DNS for $base_domain."
+    }
+    let ipv6_only = !facts.addresses.is_empty() && facts.addresses.all { addr => addr == "::1" }
+    let manual_remediation = if ipv6_only {
+        "Host DNS for $hostname resolved only to ::1 (IPv6 loopback), while Lando's default router binds $loopback. Configure your OS resolver or hosts setup so $base_domain and *.$base_domain also resolve to $loopback, then run `lando doctor` again."
+    } else if base_domain == "localhost" {
+        "Host DNS does not resolve $hostname to $loopback. Make $hostname resolve to $loopback with a hosts entry or resolver configuration, then run `lando doctor` again."
+    } else {
+        "Host DNS does not resolve $hostname to $loopback. $cause Add a local DNS rule (dnsmasq or your OS resolver) that resolves *.$base_domain to $loopback, then run `lando doctor` again."
+    }
+    let list_context = if facts.fix { append_context(list_context, "fixOutcome", "skipped-manual") } else { list_context }
+    let finding = warn_check("host-dns", list_context, [manual(manual_remediation)])
+    with_recovery(finding, "manual")
+}
+
+pub struct GlobalAppFacts {
+    pub installed: bool = false
+    pub dist_path: str = ""
+    pub user_path: str = ""
+    pub contributing_plugins: Vec<str> = []
+    pub readable: bool = true
+    pub read_error: str = ""
+    pub last_install_timestamp: Option<str> = .None
+    pub services: Vec<str> = []
+}
+
+pub fn global_app_check(facts: GlobalAppFacts) -> Finding {
+    let context: Vec<(str, ContextValue)> = [
+        kv("installed", bool_text(facts.installed)),
+        kv("distLandofilePath", facts.dist_path.clone()),
+        kv("userLandofilePath", facts.user_path.clone()),
+    ]
+    let context = if facts.contributing_plugins.is_empty() { context } else {
+        append_list_context(context, "contributingPlugins", facts.contributing_plugins.clone())
+    }
+    if !facts.installed {
+        let finding = warn_check("global-app", context, [manual_cmd(
+            "The global app is not installed yet. Starting an app that needs Traefik, Mailpit, or ssh-agent will provision it automatically. To materialize the stack now, run `lando global:reconcile`.",
+            "lando global:reconcile",
+        )])
+        return finding
+    }
+    let context = if facts.last_install_timestamp is .Some(timestamp) {
+        append_context(context, "lastInstallTimestamp", timestamp.clone())
+    } else { context }
+    if !facts.readable {
+        let context = append_context(context, "readError", facts.read_error.clone())
+        return fail_check("global-app", context, [manual(
+            "The global app dist Landofile exists but could not be read. Check file permissions and rerun `lando global:reconcile` if needed.",
+        )])
+    }
+    let context = append_list_context(context, "services", facts.services.clone())
+    pass_check("global-app", context)
+}
+
+pub struct McpFacts {
+    pub allowlist_fresh: bool = true
+    pub allowlist_size: u64 = 28
+    pub catalog_generated: bool = true
+    pub catalog_tools: u64 = 1
+    pub canary_round_trip: bool = true
+    pub canary_redacted: bool = true
+    pub allowlist_error: Option<str> = .None
+    pub canary_error: Option<str> = .None
+}
+
+pub fn mcp_check(facts: McpFacts) -> Finding {
+    let passed = facts.allowlist_fresh && facts.catalog_generated && facts.canary_round_trip && facts.canary_redacted
+    let context: Vec<(str, ContextValue)> = [
+        kv("allowlistFresh", bool_text(facts.allowlist_fresh)),
+        kv("allowlistSize", "${facts.allowlist_size}"),
+        kv("catalogGenerated", bool_text(facts.catalog_generated)),
+        kv("catalogTools", "${facts.catalog_tools}"),
+        kv("canaryRoundTrip", bool_text(facts.canary_round_trip)),
+        kv("canaryRedacted", bool_text(facts.canary_redacted)),
+    ]
+    let context = if facts.allowlist_error is .Some(error) {
+        append_context(context, "allowlistError", error.clone())
+    } else { context }
+    let context = if facts.canary_error is .Some(error) {
+        append_context(context, "canaryError", error.clone())
+    } else { context }
+    if passed { return pass_check("mcp", context) }
+    let solutions: Vec<Solution> = []
+    if !facts.allowlist_fresh {
+        solutions.push(manual_cmd(
+            "The committed MCP default allowlist is stale. Regenerate `mcp/src/generated/mcp-allowlist.ts` from the compiled command index.",
+            "bun run scripts/build-mcp-allowlist.ts",
+        ))
+    }
+    if !facts.catalog_generated {
+        solutions.push(manual_cmd(
+            "The MCP catalog failed to project command metadata. Rerun `lando doctor`; if it persists this is a regression in the MCP projection.",
+            "lando doctor",
+        ))
+    }
+    if !facts.canary_round_trip || !facts.canary_redacted {
+        solutions.push(manual_cmd(
+            "The MCP canary round-trip or redaction self-check failed. Rerun `lando doctor`; if it persists this is a regression in MCP dispatch or redaction.",
+            "lando doctor",
+        ))
+    }
+    fail_check("mcp", context, solutions)
+}
+
+pub struct DebuggerFacts {
+    pub fix: bool = false
+    pub platform: str = "linux"
+    pub configured_host: Option<str> = .None
+}
+
+pub fn debugger_host_finding(facts: DebuggerFacts) -> Option<Finding> {
+    if facts.platform != "wsl" && facts.configured_host is .None { return .None }
+    let configured = facts.configured_host ?? ""
+    let base: Vec<(str, ContextValue)> = [
+        kv("subsystem", "debugger-host"),
+        kv("platform", facts.platform.clone()),
+        kv("alias", "debugger.lando.internal"),
+        kv("configuredHost", if configured.is_empty() { "unset".clone() } else { configured.clone() }),
+        kv("effectiveHost", if configured == "windows" { "unresolved".clone() } else if configured.is_empty() { "host-gateway".clone() } else { configured.clone() }),
+        kv("ideReachability", "unobserved"),
+        kv("note", "Configuration/discovery only; no TCP connection was attempted."),
+    ]
+    if facts.configured_host is .Some(host) && host != "windows" {
+        let context = append_context(base, "source", "configured-address")
+        let context = append_context(context, "networkingMode", "unobserved")
+        let finding = pass_check("debugger-host", context)
+        return .Some(with_recovery(finding, "manual"))
+    }
+    // Discovery for windows/config unset is runtime-shaped; on non-WSL default it is skipped above.
+    let context = append_context(base, "source", "default")
+    let context = append_context(context, "effectiveHost", "host-gateway")
+    let context = append_context(context, "networkingMode", "unobserved")
+    let finding = pass_check("debugger-host", context)
+    .Some(with_recovery(finding, "manual"))
+}
