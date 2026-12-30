@@ -118,16 +118,24 @@ pub fn revoke_plugin(paths: state.Paths, registration: PluginIdentity) -> Result
     .Ok(())
 }
 
-// Revocation must be durable before publication. A grant written between the
-// two locks cancels publication, including when both digests are identical.
-pub fn publish_revoked(paths: state.Paths, registration: PluginIdentity, publish: () -> ()) -> Result<(), Refusal>
+pub enum PluginPublication { Replace(PluginIdentity), Stage(PluginIdentity) }
+
+// Replacements revoke the entire registration first, even for identical
+// bytes. Staging only appends an absent digest. Never publish it over a
+// preexisting grant, and don't revoke the other apps' retained releases.
+pub fn publish_plugin(paths: state.Paths, change: PluginPublication, publish: () -> ()) -> Result<(), Refusal>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
-    if revoke_plugin(paths, registration) is .Err(error) { return .Err(.PluginStore(error)) }
+    if change is .Replace(registration) {
+        if revoke_plugin(paths, registration) is .Err(error) { return .Err(.PluginStore(error)) }
+    }
     let bucket = state.plugin_consent_bucket(paths)
     let granted = false
     let result = bucket.update { previous =>
         let rows = decode_plugin(bucket, previous)?
-        granted = rows.any({ row => same_registration(row, registration) })
+        granted = match change {
+            .Replace(registration) => rows.any({ row => same_registration(row, registration) }),
+            .Stage(release) => rows.any({ row => plugin_identity(row) == release }),
+        }
         if !granted { publish() }
         .Ok(.Keep)
     }

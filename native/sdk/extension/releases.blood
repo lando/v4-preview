@@ -1,0 +1,66 @@
+namespace sdk
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct StagedRelease {
+    files: PluginFiles
+    @std.Json(omit_empty) acquired: Option<AcquiredPlugin> = .None
+}
+
+@derive(std.Json)
+pub struct ReleaseInfo {
+    pub digest: str
+    pub version: str
+    @std.Json(omit_empty) pub acquired: Option<AcquiredPlugin> = .None
+}
+
+priv struct SelectedRelease {
+    package: PackageSnapshot
+    acquired: Option<AcquiredPlugin>
+    releases: Vec<ReleaseInfo>
+}
+
+// Only captured bytes identify a release. No digest supplied by the registry
+// or the Landofile can substitute for hashing the actual execution input.
+priv fn release_for(row: Record, pin: Option<str>) -> SelectedRelease needs { PluginStore } fails { PluginError } {
+    let current = capture_record(row)?
+    let result = SelectedRelease { package: current, acquired: row.acquired.clone(), releases: [] }
+    if !row.staged.is_empty() {
+        result.releases.push(ReleaseInfo { version: result.package.manifest.version.clone(),
+            digest: result.package.digest.clone(), acquired: row.acquired.clone() })
+    }
+    for copy in row.staged {
+        let package = capture_record(Record { name: row.name.clone(), files: .Some(copy.files.clone()), acquired: copy.acquired.clone() })?
+        if result.releases.any({ item => item.digest == package.digest }) { fail .Storage }
+        result.releases.push(ReleaseInfo { version: package.manifest.version.clone(),
+            digest: package.digest.clone(), acquired: copy.acquired.clone() })
+        if pin == .Some(package.digest.clone()) {
+            result.package = package
+            result.acquired = copy.acquired.clone()
+        }
+    }
+    if pin is .Some(expected) && expected != result.package.digest { fail .ConcurrentChange }
+    result
+}
+
+priv fn stage_release(old: Record, candidate: Record, digest: str) -> Record needs { PluginStore } fails { PluginError } {
+    let saved = release_for(old, .None)?
+    if saved.package.digest == digest || saved.releases.any({ item => item.digest == digest }) { fail .AlreadyInstalled }
+    if old.staged.len() >= 16 { fail .Limit }
+    let updated = old.clone()
+    updated.staged.push(StagedRelease { files: candidate.files.clone() ?? fail .WrongKind, acquired: candidate.acquired.clone() })
+    updated
+}
+
+pub fn PluginRoots.select(mut roots: PluginRoots, spec: str) fails { PluginError } {
+    let name = spec.clone()
+    if (try std.text.split_once(spec, "@sha256:")) is .Ok(parts) {
+        name = parts.before.clone()
+        let hex = parts.after
+        if hex.len() != 64 || std.text.ascii_lower_str(hex) != hex { fail .Document }
+        for i in 0..64 { if !std.text.is_ascii_hexdigit(hex.byte(i)) { fail .Document } }
+        roots.pins.insert(name.clone(), hex.clone())
+    }
+    if !valid_plugin_name(name) || roots.selected.contains(name) { fail .Document }
+    roots.selected.push(name)
+}

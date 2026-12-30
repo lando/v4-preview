@@ -106,6 +106,34 @@ with `lando plugin:list` before approving it again. Both commands accept
 `--offline` for previously cached remote sources. If the cache misses,
 retry online with the same source and registry.
 
+### Keep two apps on different releases
+
+Add the first release normally. In each app, replace the bare name with
+`"@garden/tools@sha256:HEX"` in `x-lando-plugins`. Use the 64 lowercase
+hex digits of the package digest, not the archive checksum. A bare name
+still selects the first release.
+
+To try another release without changing those apps:
+
+```sh
+lando plugin:update @garden/tools ./garden-2.0.0.tgz --stage
+lando plugin:list
+read -rp 'Reviewed new package digest: ' next
+lando plugin:trust @garden/tools --digest="$next"
+```
+
+Compare the new entry in `releases` with the publisher's digest and inspect
+the files before recording review. Change just the trial app's pin. From
+its root, run `lando plugin:trust @garden/tools --digest="$next" --app="$(pwd -P)"`.
+Review effects and the resulting service plan again. Switch back by restoring
+the previous pin. A pin never bypasses a higher-priority installation,
+and an unavailable digest never selects another version.
+
+Staging works for copies, not links. It keeps up to 16 additional releases
+within the registry's 4 MiB limit. Once staged, use `--stage` for further
+updates. Ordinary replacement is refused. Revocation and removal affect
+**all releases in that scope**, including other apps using that registration.
+
 ## Select and approve the package for one app
 
 The [example Landofile](example/.lando.yml) you copied selects the package:

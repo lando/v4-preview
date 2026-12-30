@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 
 from .native_plugins import COMMAND, EXAMPLE, SDK, Shell
+from .releases import pins
 
 
 def descriptor(cli: Shell) -> None:
@@ -216,7 +217,7 @@ def release(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (outside_package, descriptor, author, typescript_only, scaffold, release):
+    for check in (outside_package, pins, descriptor, author, typescript_only, scaffold, release):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Native plugin {check.__name__} passed")

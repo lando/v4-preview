@@ -95,7 +95,7 @@ priv fn capture_plugin(source: PluginSource, roots: sdk.PluginRoots, move reques
 priv fn install_package(roots: sdk.PluginRoots, opts: PluginOptions) -> sdk.PluginIdentity
     needs { acquire.Sources, sdk.PluginStore, std.sys.Fs, std.sys.Env } fails { sdk.PluginError, PluginSourceError } {
     let spec = opts.words[opts.words.len()-1].clone()
-    let request = sdk.Install { path: "", scope: opts.scope }
+    let request = sdk.Install { path: "", scope: opts.scope, stage: opts.stage }
     if opts.words.len() == 2 {
         // Inventory hides shadowed copies; only the requested scope may be replaced.
         let current = sdk.observe_registration(roots, opts.scope, opts.words[0])?

@@ -113,7 +113,10 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         let paths = consent_paths()?
         let record = consent_record(plugin, grant)?
         match trust.check_plugin(paths, record) {
-            .Allowed => {},
+            .Allowed => {
+                let current = provide { PluginStorage } { observe_consent(plugin, grant) }
+                if current != .Some(record.clone()) { fail .ConcurrentChange }
+            },
             .Needs(.Plugin(intent)) => {
                 if intent.missing() != record { fail .Untrusted }
                 let result = provide { PluginStorage } {
@@ -145,9 +148,12 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         buf.to_str_range(0, n - 1) ?? fail .Storage
     }
 
-    fn replace_revoked(plugin: sdk.PluginRegistration, before: str, after: str) fails { sdk.PluginError } {
+    fn publish(change: sdk.Publication, before: str, after: str) fails { sdk.PluginError } {
+        let plugin = match change { .Replace(key) | .Stage(key) => key.clone() }
+        let identity = consent_identity(plugin)?
+        let publication: trust.PluginPublication = match change { .Stage(_) => .Stage(identity), .Replace(_) => .Replace(identity) }
         let status = 0u64
-        match trust.publish_revoked(consent_paths()?, consent_identity(plugin)?, { =>
+        match trust.publish_plugin(consent_paths()?, publication, { =>
             status = InstalledRegistry.replace(plugin.root, before, after)
         }) {
             .Ok(_) => {},

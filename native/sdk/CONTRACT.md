@@ -49,6 +49,18 @@ supported until its containment and negative tests run on that target.
 
 ## What authors ship
 
+The manifest and worker protocol use one exact integer revision, currently
+`api: 3`. The host advertises it in `plugin:schema` (`properties.api.const`).
+There is no guest handshake or downgrade. The package's `version` is its
+own release number, not a protocol range. Revision 3 hosts accept existing
+revision 3 packages, including the [archived release](test/garden-1.0.0.tgz).
+Within this revision, additions must be optional for existing packages.
+Workers must tolerate additional host input fields; host decoders reject
+unknown manifest and reply fields. New required inputs, changes in meaning
+and incompatible reply shapes require a new revision. No overlap with
+experimental revisions 1 or 2 or the TypeScript API 4 is supported. Port
+those packages before installation; changing only the version isn't a port.
+
 `plugin.json` is UTF-8 JSON, at most 16 KiB. Unknown fields, duplicate keys,
 duplicate IDs, unsupported APIs and nonempty capabilities are errors.
 `lando plugin:schema` emits the structural JSON Schema derived from `Manifest`,
@@ -204,6 +216,14 @@ Neither `--trust-project`, a name wildcard, a serialized proposal, a challenge
 nor the old `plugin-trust.yml` authoring-root list can authorize execution.
 
 `plugins/registry-v2.json` stores copies and user links, never consent.
+Each registration has a default and may retain staged releases. Pick the
+winning scope first, then match the app's digest against captured bytes.
+Staging checks for duplicate releases and refuses a pre-existing grant
+for the incoming identity under the consent lock. It publishes by comparing
+the original registry bytes, leaving the default and its grants intact.
+Package review can name any retained digest. Activation and effects must
+match the current winner and pin. Revoke and remove cover the entire
+registration.
 `trust.check_plugin` and `trust.approve_plugin` use the shared user
 `native-plugin-consent.json` bucket. Each grant requires `--digest` for
 the reviewed package. Add `--app` for activation at the current absolute
