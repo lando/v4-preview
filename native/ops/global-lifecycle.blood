@@ -167,15 +167,10 @@ fn global_row(record: plan.AppliedAppPlan, service: plan.ServicePlan, ensured: p
             service: service.name.clone(), reason: "not-running", exit_code: match run { .Some(found) => found.exit_code, .None => .None },
         }))
     }
-    let artifact = started_artifact(service, run)
-    if artifact is .Some(value) {
-        let outcome = match ensured.image { .Referenced => "referenced", .Reused => "reused", .Built => "built" }
-        artifact = .Some(StartedArtifact { outcome: .Some(outcome), ..value.clone() })
-    }
     StartedService {
         name: service.name.clone(), state: "ready",
         container: StartedContainer { action: match ensured.change { .Kept => "kept", .Started => "started", .Created => "created", .Replaced => "replaced" } },
-        artifact, connections: project_connections(record, service, "ready", run), routes: project_routes(record, service, "ready", view),
+        artifact: .Some(started_artifact(ensured.image)), connections: project_connections(record, service, "ready", run), routes: project_routes(record, service, "ready", view),
     }
 }
 
@@ -366,7 +361,7 @@ pub fn global_destroy(ctx: globalapp.EnsureRuntimeContext, options: GlobalDestro
         let result = GlobalDestroyResult { materialized: globalapp.is_materialized(ctx) }
         let warnings = Vec.new<Warning>()
         if found.present && found.engine is .Some(engine) {
-            let scope = DestroyScope.App { had_record: record.is_some(), keep_data: !options.volumes && !options.purge }
+            let scope = DestroyScope.App { had_record: record.is_some(), keep_data: !options.volumes && !options.purge, keep_images: !options.purge }
             let done = destroy_record(engine, lock, found.target, ctx.cancel, scope)?
             result = result.destroyed(done.value, service_names(found.target.services))
             warnings = done.warnings.clone()
@@ -374,9 +369,16 @@ pub fn global_destroy(ctx: globalapp.EnsureRuntimeContext, options: GlobalDestro
         } else {
             take_global_routes(ctx, found.target)?
             let _ = remove_prepared_files(found.target, ctx.paths)?
-            if !found.idle { warnings = update_router_networks(ctx, lock, found.engine, found.target) }
+            if !found.idle { warnings = update_router_networks(ctx, lock, found.engine.clone(), found.target) }
+            let engine = found.engine.clone()
+            if engine.is_none() && options.purge {
+                let built = provider_runtime.has_builds(lock, found.target) catch { error => fail provider_failure(error, "build-results") }
+                if built { engine = .Some(ready_global_engine(ctx)?) }
+            }
+            let images = provider_runtime.release_builds(engine, lock, found.target, !options.purge, ctx.cancel)
+            if images.incomplete is .Some(error) { warnings.push(images_left(provider_failure(error, "image.remove"), "lando")) }
+            result.built_images = image_removal(images)
         }
-        result.built_images = retire_global_images(ctx, lock, found, options.purge)?
         Completed { value: result, warnings }
     } })?
     done?
@@ -420,24 +422,7 @@ fn GlobalDestroyResult.destroyed(result: GlobalDestroyResult, done: DestroyResul
     GlobalDestroyResult {
         outcome: done.outcome.clone(), services_destroyed: planned.filter { name => done.services_destroyed.contains(name) },
         data_volumes_removed: done.data_volumes_removed, cache_volumes_removed: done.cache_volumes_removed,
-        shutdown_observations: if endings.is_empty() { Option.None } else { Option.Some(endings) }, ..result.clone()
-    }
-}
-
-fn retire_global_images(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, found: GlobalRemains, remove: bool) -> BuiltImageRemoval
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        state.StateHost } fails { Failure } {
-    let owner = record_owner(found.target).owner_key()
-    let done = provider_runtime.RetiredBuilds {}
-    let built = provider_runtime.has_image_builds(ctx.paths, "lando", owner) catch { error => fail provider_failure(error, "build-results") }
-    if remove && built {
-        let engine = match found.engine { .Some(value) => value, .None => ready_global_engine(ctx)? }
-        done = provider_runtime.remove_image_builds(engine, lock, "lando", owner, ctx.cancel) catch { error => fail provider_failure(error, "image.remove") }
-    } else if built {
-        done = provider_runtime.release_image_builds(lock, "lando", owner) catch { error => fail provider_failure(error, "build-results") }
-    }
-    BuiltImageRemoval {
-        removed: done.removed, released: done.released,
-        in_use: [BuiltImageInUse { r#ref: kept.reference.clone(), containers: kept.containers.clone(), reason: kept.reason.clone() } for kept in done.in_use],
+        shutdown_observations: if endings.is_empty() { Option.None } else { Option.Some(endings) },
+        built_images: done.built_images.clone() ?? BuiltImageRemoval {}, ..result.clone()
     }
 }

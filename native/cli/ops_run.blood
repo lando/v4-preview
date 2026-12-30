@@ -6,9 +6,9 @@ namespace lando
 /// Flags the reference has and the native command does not do yet.
 fn unported_flags(id: str) -> Vec<str> {
     match id {
-        "app:start" => ["dry-run", "park", "web", "no-snapshot", "restore-point"],
-        "app:restart" => ["dry-run", "no-snapshot", "restore-point"],
-        "app:rebuild" => ["dry-run", "no-snapshot", "restore-point"],
+        "app:start" => ["park", "web", "no-snapshot", "restore-point"],
+        "app:restart" => ["no-snapshot", "restore-point"],
+        "app:rebuild" => ["no-snapshot", "restore-point"],
         "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
         "app:info" => ["deep", "create-config", "web"],
         "app:exec" => ["interactive"],
@@ -39,6 +39,66 @@ layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
             .Ready => {},
         }
     }
+    fn note(text: str) -> () { std.sys.Stdio.eprintln(ui.plain_message(.Info { body: ui.escape_diagnostic(text) })) }
+}
+
+/// Collects what a lifecycle command resolved from secret stores, so that nothing it prints can repeat it.
+layer HiddenSecrets(values: std.sync.Shared<std.sync.Mutex<Vec<str>>>): ops.SecretOutput {
+    fn hide(found: Vec<str>) -> () {
+        values.with_mutex { known => for value in found { if !known.contains(value) { known.push(value.clone()) } } }
+    }
+}
+
+/// How a program can print `values`, as the reference's output layers spell them: with either
+/// line ending, URI-encoded, escaped in JSON, and in base64. A spelling too plain to tell from
+/// ordinary output is left out, as it is there.
+fn hidden_spellings(values: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for value in values {
+        let endings: Vec<str> = [value.clone()]
+        if value.contains("\n") {
+            let lf = std.text.replace(value, "\r\n", "\n")
+            endings.push(lf.clone())
+            endings.push(std.text.replace(lf, "\n", "\r\n"))
+        }
+        for spelling in endings {
+            let strict = planner.encode_uri_component(spelling)
+            let loose = strict.clone()
+            for (escaped, plain) in [("%21", "!"), ("%2A", "*"), ("%27", "'"), ("%28", "("), ("%29", ")")] {
+                loose = std.text.replace(loose, escaped, plain)
+            }
+            let quoted = std.json.encode(spelling)
+            let bytes = std.bytes.of_str(spelling)
+            for variant in [spelling.clone(), loose, strict, quoted[1..quoted.len() - 1].clone(),
+                std.enc.base64_str(bytes.view_of(), .Standard), std.enc.base64_str(bytes.view_of(), .StandardNoPad),
+                std.enc.base64_str(bytes.view_of(), .Url), std.enc.base64_str(bytes.view_of(), .UrlNoPad)] {
+                if ops.usable_redaction(variant) && !out.contains(variant) { out.push(variant.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// A value can come back in any text, such as an engine's answer or what a container printed.
+fn without_secrets(move response: support.Response, values: Vec<str>) -> support.Response {
+    if values.is_empty() { return response }
+    let hide = ui.redactor(hidden_spellings(values))
+    response.text = hide.literals(response.text)
+    response.notice = hide.literals(response.notice)
+    response.events = [hide.literals(event) for event in response.events]
+    response
+}
+
+test "what a secret store supplied is hidden in every spelling the reference hides" {
+    let shown = support.Response {
+        text: "{\"error\":\"auth s3cr3t-Demo/Value+1 failed\",\"header\":\"Basic czNjcjN0LURlbW8vVmFsdWUrMQ==\",\"quoted\":\"say \\\"hi\\\" 4ever\"}",
+        notice: "retry with ?token=s3cr3t-Demo%2FValue%2B1", events: ["line one\r\nline two", "port 1234"],
+    }
+    let hidden = without_secrets(move shown, ["s3cr3t-Demo/Value+1", "say \"hi\" 4ever", "line one\nline two", "1234"])
+    assert hidden.text == "{\"error\":\"auth [redacted] failed\",\"header\":\"Basic [redacted]\",\"quoted\":\"[redacted]\"}"
+    assert hidden.notice == "retry with ?token=[redacted]"
+    // Four digits are too common to hide, so they hide nothing.
+    assert hidden.events == ["[redacted]", "port 1234"]
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
@@ -52,7 +112,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     let previews = id is "app:start" | "app:restart" | "app:rebuild" && is_set(input, "dry-run")
     if previews && inv.trust_project { return preview_conflict(id, inv) }
     for name in unported_flags(id) {
-        if is_set(input, name) && !(previews && name == "dry-run") { return not_ported(id, "--$name", inv) }
+        if is_set(input, name) { return not_ported(id, "--$name", inv) }
     }
     if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
@@ -98,14 +158,15 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }
     }
     if previews {
-        return match try ops.check_preview(request, id) {
-            .Ok(_) => not_ported(id, "--dry-run", inv),
+        return match try ops.preview(request, id) {
+            .Ok(result) => completed(id, std.json.encode(result), preview_text(result), [], inv),
             .Err(error) => ops_failure(id, error, "", inv),
         }
     }
     if activating || id is "app:stop" | "app:destroy" {
         let failure: Option<str> = .None
-        let result = provide { AppImageProgress } {
+        let hidden = std.sync.Shared.new_mutex(Vec.new<str>())
+        let answered = provide { AppImageProgress, HiddenSecrets(hidden) } {
             run_lifecycle(id, request, input, inv) catch {
                 ops.StartFailure { error, left } => {
                     failure = .Some(error.tag())
@@ -119,6 +180,8 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
                 },
             }
         }
+        let result = without_secrets(move answered, hidden.with_mutex { known => known.clone() })
+        hidden.release_mutex()
         if observer is .Some(activation) {
             PluginBudget.resume()
             let event = sdk.CommandTerminal { commandId: id.clone(), durationMs: (std.sys.Clock.now() - began) / 1000000,
@@ -140,9 +203,9 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             completed(id, std.json.encode(result), info_text(result), [], inv)
         },
         "app:exec" => executed(id, request, input, inv),
-        "db:export" => exported_database(request, input, inv),
-        "db:import" => imported_database(request, input, inv),
-        "db:snapshot" => snapshot_database(request, input, inv),
+        "db:export" => provide { AppImageProgress } { exported_database(request, input, inv) },
+        "db:import" => provide { AppImageProgress } { imported_database(request, input, inv) },
+        "db:snapshot" => provide { AppImageProgress } { snapshot_database(request, input, inv) },
         "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
@@ -190,7 +253,7 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
     }
     let keyboard = std.sys.Stdio.is_tty(0)
     if keyboard && std.sys.Stdio.is_tty(1) && !is_set(input, "no-interactive") {
-        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input, or use the complete Lando CLI.")
+        std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input instead.")
     }
     let unreadable = false
     let unread = false
@@ -314,10 +377,20 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 }
 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    failure_with_cleanup(id, error, .None, notice, inv)
+}
+
+/// The failure, and after it a cleanup problem that must not take its place.
+fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure>, notice: str, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     let status: u8 = match error {
         .Cancelled => 130, .NotPorted { .. } => 2, .Global { error: found } => if found.tag == "NativeUnsupportedError" { 2 } else { 1 }, _ => 1,
     }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
+    let body = message.clone()
+    if error is .SecretsUnavailable { failures } {
+        for failure in failures { body.push("\n${std.text.join(failure.services, ", ")}: ${failure.message} ${failure.remediation}") }
+    }
     let fields = error.fields()
     let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
         .Some(validation.map { issue => issue.validation_json() })
@@ -326,12 +399,15 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
         let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), issues, extra: fields }
-        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged,
+            additional: if cleanup is .Some(problem) { [ui.Secondary { role: .Cleanup, error: ui.TaggedError {
+                tag: problem.tag(), message: problem.message(), remediation: problem.remediation(), extra: problem.fields() } }] } else { [] },
+        }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
-        if error is .Web(_) && field.0 == "app" { continue }
+        if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
             .Number(value) => {
@@ -349,7 +425,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
                 let names = Vec.new<str>()
                 for i in 0..items.len() { if items[i] is .Str(name) { names.push(name.clone()) } }
                 if field.0 == "steps" { steps = names }
-                else if field.0 == "installOptions" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
+                else if field.0 == "path" { extra.push(ui.Detail { key: "path", value: std.text.join(names, ".") }) }
+                else if field.0 == "installOptions" || field.0 == "consumers" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
             },
             _ => {},
         }
@@ -361,9 +438,11 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra,
+        primary: ui.Failure { code: error.tag(), body, remediation: error.remediation(), extra,
             structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
+        additional: if cleanup is .Some(problem) { [ui.AdditionalError { role: .Cleanup, failure: ui.Failure {
+            code: problem.tag(), body: problem.message(), remediation: problem.remediation() } }] } else { [] },
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
     }, status)
     if !notice.is_empty() { reply.text.push("\n⚠ $notice") }
@@ -398,7 +477,7 @@ fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
 
 /// The reference's report names these first, in this order.
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["providerId", "cause", "kind", "operation", "service", "flag", "exitCode"].to_vec()
+    let first = ["providerId", "cause", "kind", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }

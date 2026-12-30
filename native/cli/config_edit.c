@@ -121,7 +121,7 @@ static int read_source(int dir, int proc, const char *name, int optional, struct
     struct stat *s = &out->stat;
     int ok = 0;
     if (!fstat(pin, s) && S_ISREG(s->st_mode) && s->st_nlink == 1 &&
-        s->st_uid == geteuid() && !(s->st_mode & 07022) &&
+        s->st_uid == geteuid() && !(s->st_mode & 07000) && lando_owner_writes(s) &&
         s->st_size >= 0 && s->st_size <= FILE_LIMIT) {
         char path[32];
         snprintf(path, sizeof(path), "%d", pin);
@@ -242,7 +242,8 @@ uint64_t lando_edit_commit_v1(const uint8_t *root, size_t size, const uint8_t *f
         const struct source *target = edit.local ? &edit.overlay : &edit.base;
         struct lando_single_file request = {
             .directory = dir, .name = edit.local ? local : canonical, .body = body, .length = bytes,
-            .mode = target->stat.st_mode & 0777, .exists = target->present,
+            .mode = target->stat.st_mode & 0777, .create_mode = 0600, .exact_create_mode = 1,
+            .exists = target->present,
             .context = &edit, .check = unchanged, .settled = settled,
         };
         result = lando_publish_single_file(&request);

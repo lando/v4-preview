@@ -26,20 +26,20 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     if options.provider != "lando" {
         return .Err(config_failure(
             "Native setup implements only the lando managed provider; requested provider is ${options.provider}.",
-            "Pass --provider=lando or use the reference CLI for another provider.",
+            "Pass --provider=lando, --provider=docker or --provider=podman.",
         ))
     }
     match installation.host {
         .Linux => {},
         _ => return .Err(unavailable(
             "Native managed runtime setup is implemented for Linux only.",
-            "Use the reference CLI on this platform.",
+            "Run Lando on Linux. This build does not support this platform.",
         )),
     }
     if !(std.os.target() is .Linux) {
         return .Err(unavailable(
             "Native managed runtime setup is implemented for Linux only.",
-            "Use the reference CLI on this platform.",
+            "Run Lando on Linux. This build does not support this platform.",
         ))
     }
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
@@ -339,20 +339,20 @@ pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
         },
         .Wsl => .Err(unavailable(
             "Native ensure_ready does not implement the WSL managed runtime.",
-            "Use the reference CLI for WSL targets.",
+            "Run Lando on Linux. This build does not support WSL.",
         )),
         .MacOSMachine => .Err(unavailable(
             "Native ensure_ready does not implement the macOS Podman machine.",
-            "Use the reference CLI on macOS.",
+            "Run Lando on Linux. This build does not support macOS.",
         )),
         .WindowsMachine => .Err(unavailable(
             "Native ensure_ready does not implement the Windows Podman machine.",
-            "Use the reference CLI on Windows.",
+            "Run Lando on Linux. This build does not support Windows.",
         )),
     }
 }
 
-fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
+fn shutdown_locked(paths: state.Paths, require_quiet: bool) -> Result<ShutdownResult, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let uid = current_uid()?
@@ -364,7 +364,7 @@ fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
         },
     }
     let before = receipt_generation_before_shutdown(paths.clone())
-    let result = teardown_runtime(paths.clone(), private_dir, uid)?
+    let result = teardown_runtime(paths.clone(), private_dir, uid, require_quiet)?
     if result.quiescent && before is .Some(generation) {
         let _ = quiesce_runtime(paths.clone(), generation)
     }
@@ -377,7 +377,7 @@ pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {
         .Linux => {
-            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone()) }) {
+            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone(), false) }) {
                 .Ok(result) => result,
                 .Err(error) => .Err(Failure.ShutdownLock {
                     message: "The managed runtime was not stopped. ${error.message()}",
@@ -394,15 +394,15 @@ pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
         }),
         .Wsl => .Err(unavailable(
             "Native shutdown does not implement the WSL managed runtime.",
-            "Use the reference CLI for WSL targets.",
+            "Run Lando on Linux. This build does not support WSL.",
         )),
         .MacOSMachine => .Err(unavailable(
             "Native shutdown does not implement the macOS Podman machine.",
-            "Use the reference CLI on macOS.",
+            "Run Lando on Linux. This build does not support macOS.",
         )),
         .WindowsMachine => .Err(unavailable(
             "Native shutdown does not implement the Windows Podman machine.",
-            "Use the reference CLI on Windows.",
+            "Run Lando on Linux. This build does not support Windows.",
         )),
     }
 }

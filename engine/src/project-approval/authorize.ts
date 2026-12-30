@@ -188,6 +188,11 @@ interface ApprovalPrompt {
    * other script or content, so one that is added or changes before it runs is refused.
    */
   trustedScripts?: ReadonlyMap<string, string>;
+  /**
+   * Set when `--trust-project` was passed to a command that finds its projects itself. The command adds
+   * each one before it asks about it, and the flag answers for no other.
+   */
+  trustedRoots?: Set<string>;
 }
 export const ProjectApprovalPrompt = Context.Reference<ApprovalPrompt | undefined>(
   "@lando/engine/ProjectApprovalPrompt",
@@ -304,6 +309,7 @@ export const requireProjectApprovals = Effect.fnUntraced(function* (
     prompt?.dryRun !== "preview" &&
     !replaced &&
     (scratch?.trusted === true ||
+      (decide !== undefined && prompt?.trustedRoots?.has(canonicalRoot) === true) ||
       (yield* decide?.(
         scratch === undefined
           ? subject

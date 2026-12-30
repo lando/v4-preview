@@ -1,0 +1,95 @@
+namespace lando
+
+@derive(Copy)
+enum ReleaseObservation { Preview, Advance, ProbeFailure, PermissionFailure }
+
+fn manifest_version(text: str) -> Option<ReleaseVersion> {
+    if text.starts_with("v") || text.contains("+") && text.split("+")[0].contains("-") { return .None }
+    release_version(text)
+}
+
+priv fn channel_floor(entry: state.Json, legacy: bool) -> Option<str> {
+    let .Obj(fields) = entry else { return .None }
+    let .Some(.Str(latest)) = entry.get("latest") else { return .None }
+    let version = manifest_version(latest) ?? return .None
+    if fields.len() == 1 { return .Some(latest.clone()) }
+    let .Some(failure) = entry.get("lastFailure") else { return .None }
+    let .Obj(details) = failure else { return .None }
+    if fields.len() != 2 || details.len() != 3 { return .None }
+    let .Some(.Str(category)) = failure.get("category") else { return .None }
+    if !(category is "signature_failure" | "launch_probe_failure" | "network_failure" | "permission_failure") ||
+        !(failure.get("platform") is .Some(.Str(_))) { return .None }
+    let .Some(.Str(target)) = failure.get("targetVersion") else { return .None }
+    let attempted = manifest_version(target) ?? return .None
+    if attempted.order(version) is .Greater {
+        return if legacy { .Some(target.clone()) } else { .None }
+    }
+    .Some(latest.clone())
+}
+
+// A delayed failure describes the last attempt, never a lower floor.
+// Successful observations retain the last failure on every channel.
+priv fn merge_manifest(frame: state.Envelope, release: VerifiedRelease, observation: ReleaseObservation)
+    -> state.ManifestDecision {
+    let .Obj(channels) = frame.data else { return .Invalid }
+    let data = frame.data.clone()
+    let channel = release.channel
+    let target = release.build.version
+    let latest = target.clone()
+    for member in channels {
+        if !(member.key is "stable" | "next" | "dev") { return .Invalid }
+        let floor = channel_floor(member.value, frame.version == 1) ?? return .Invalid
+        data = data.put_path([member.key.clone(), "latest"], .Str(floor.clone()))
+        if member.key == channel { latest = floor.clone() }
+    }
+    let cached = manifest_version(latest) ?? return .Invalid
+    let candidate = manifest_version(target) ?? return .Invalid
+    if candidate.order(cached) is .Less {
+        if observation is .Preview | .Advance { return .Replay(latest) }
+    } else { data = data.put_path([channel.clone(), "latest"], .Str(target.clone())) }
+    let category = match observation {
+        .Preview | .Advance => return .Accept(data),
+        .ProbeFailure => "launch_probe_failure",
+        .PermissionFailure => "permission_failure",
+    }
+    .Accept(data.put_path([channel.clone(), "lastFailure"], .Obj([
+        state.Field { key: "category", value: .Str(category) },
+        state.Field { key: "targetVersion", value: .Str(target.clone()) },
+        state.Field { key: "platform", value: .Str(release.platform.clone()) },
+    ])))
+}
+
+fn observe_release(paths: state.Paths, release: VerifiedRelease, observation: ReleaseObservation)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { ReplacementFailure } {
+    let result = state.update_manifest(paths, !(observation is .Preview), { frame => merge_manifest(frame, release, observation) })
+    // Failure bookkeeping is best effort: retain the original replacement
+    // error even if a later writer made the record unreadable.
+    if observation is .ProbeFailure | .PermissionFailure { return }
+    match result {
+        .Err(problem) => fail .Freshness(problem),
+        .Ok(.Some(cached)) => fail .Replay { channel: release.channel.clone(), cached, manifest: release.build.version.clone() },
+        .Ok(.None) => {},
+    }
+}
+
+fn freshness_error(problem: state.StoreError) -> ui.TaggedError {
+    let cause = std.json.object()
+    cause.push("_tag", .Str("StateStoreError"))
+    let reason = match problem.reason {
+        "version" => if problem.stored_version > problem.supported_version { "newer-version" } else { "version" },
+        "decode" | "path" | "lock" => problem.reason.clone(),
+        _ => "io",
+    }
+    cause.push("reason", .Str(reason))
+    cause.push("operation", .Str(if problem.reason == "write" { "update" } else { "get" }))
+    cause.push("path", .Str(problem.path.clone()))
+    cause.push("message", .Str(problem.message.clone()))
+    cause.push("remediation", .Str(problem.remediation.clone()))
+    if problem.reason == "version" {
+        cause.push("storedVersion", json_value("${problem.stored_version}"))
+        cause.push("supportedVersion", json_value("${problem.supported_version}"))
+    }
+    ui.TaggedError { tag: "UpdateNetworkError",
+        message: "Update manifest freshness state at ${problem.path}: ${problem.message}",
+        remediation: problem.remediation.clone(), extra: [("url", .Str(problem.path.clone())), ("cause", cause.finish())] }
+}

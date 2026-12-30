@@ -64,19 +64,41 @@ EOF
 touch healthy
 
 mismatches=0
+capture() {
+    local state=$1 name=$2 format=$3 binary=$reference code=0
+    shift 3
+    [[ $name = reference ]] || binary=$native
+    run "$binary" doctor --format="$format" "$@" </dev/null \
+        > "$out/$state-$name.$format" 2> "$out/$state-$name.$format.stderr" || code=$?
+    printf '%s\n' "$code" > "$out/$state-$name.$format.exit"
+}
+
 compare() {
-    local state=$1 binary name code format
+    local state=$1 name format
     shift
     for name in reference native; do
-        binary=$reference
-        [[ $name = reference ]] || binary=$native
+        for format in json text; do capture "$state" "$name" "$format" --app "$@"; done
+    done
+    judge "$state"
+}
+
+# Each run repairs what it finds, so each gets a service stopped afresh. The
+# second run sees what the first one repaired.
+compare_repair() {
+    local state=$1 service=$2 name format
+    for name in reference native; do
         for format in json text; do
-            code=0
-            run "$binary" doctor --app --format="$format" "$@" \
-                > "$out/$state-$name.$format" 2> "$out/$state-$name.$format.stderr" || code=$?
-            printf '%s\n' "$code" > "$out/$state-$name.$format.exit"
+            run "$reference" global:stop --service="$service" --format=json > "$out/$state-$name-$format-stop.json"
+            capture "$state" "$name" "$format" --fix --section=subsystems
+            capture "$state-again" "$name" "$format" --fix --section=subsystems
         done
     done
+    judge "$state"
+    judge "$state-again"
+}
+
+judge() {
+    local state=$1
     if ! python3 -B - "$out" "$state" <<'PY'
 import json
 import difflib
@@ -172,6 +194,8 @@ mv -- "$out/route.yml" "$route"
 
 run "$reference" global:stop --service=traefik --format=json > "$out/router-stop.json"
 compare traefik-stopped
+compare_repair traefik-repaired traefik
+compare_repair ssh-agent-repaired ssh-agent
 start_app router-resumed
 
 cert="$dynamic/certs/$owner.crt"
@@ -220,7 +244,15 @@ fi
 extra_env=()
 cd "$project"
 
+# A worker that was killed leaves its record behind when the engine stops.
+worker=$(echo "$data/run/$app-"*)
+[[ -f "$worker/worker.json" ]] || { echo 'Fixture has no host-proxy worker record' >&2; exit 2; }
+cp -a -- "$worker" "$out/worker"
 close_engine
 compare engine-off
+[[ ! -e $worker ]] || mv -- "$worker" "$out/worker-after-poweroff"
+cp -a -- "$out/worker" "$worker"
+compare engine-off-stale-worker
+rm -r -- "$worker"
 
 [[ $mismatches -eq 0 ]]

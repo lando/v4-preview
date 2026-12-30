@@ -34,26 +34,6 @@ fn router_runtime_state(paths: state.Paths, runtime: Observation<provider_runtim
     .Observed(if rows.len() == 1 && rows[0].status == "running" { "running" } else { "stopped" })
 }
 
-fn router_acquisition_context(paths: state.Paths, running: bool) -> Vec<(str, ContextValue)> needs { std.sys.Fs } {
-    let context = Vec.new<(str, ContextValue)>()
-    let .Some(root) = acquisition_file(paths) else { return context }
-    if !valid_acquisition_state(root) { return context }
-    let mode = json_field_str(root, "mode") ?? return context
-    let (http, https, _) = advertised_pair(paths)
-    context.push(kv("acquisitionMode", if mode == "socket-helper" { "helper" } else { mode.clone() }))
-    if mode == "direct" { return context }
-    context.push(kv("httpPort", "$http"))
-    context.push(kv("httpsPort", "$https"))
-    let reasons = root.get_view("fallbackReasons") ?? .Null
-    let refused = root.get_view("refusedBy") ?? .Null
-    for scheme in ["http", "https"] {
-        if json_field_str(reasons, scheme) is .Some(reason) { context.push(kv("${scheme}FallbackReason", reason)) }
-        if json_field_str(refused, scheme) == .Some("engine") { context.push(kv("${scheme}RefusedBy", "engine")) }
-    }
-    if running && mode == "fallback" { context.push(kv("urlHint", "Run lando info in the app to see its URL.")) }
-    context
-}
-
 fn managed_ssh_facts(paths: state.Paths, runtime: Observation<provider_runtime.CheckedEngine>, fix: bool, version: str, ends: u64) -> Observation<SshFacts>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     match runtime {
@@ -85,7 +65,10 @@ fn managed_ssh_facts(paths: state.Paths, runtime: Observation<provider_runtime.C
         return .NotPorted("The SSH sidecar container could not be inspected.")
     }
     let .Some(state) = state else { return .Observed(move facts) }
-    if !state.running { return .Observed(move facts) }
+    if !state.running {
+        facts.detail = "SSH agent sidecar container status: ${state.status}."
+        return .Observed(move facts)
+    }
     let .Some(probe) = sidecar.readiness else { return .Observed(move facts) }
     let .Command { command, .. } = probe.kind else { return .Observed(move facts) }
     if probe.execution_target == .Some(plan.HealthcheckPlanExecutionTarget.Host) { return .Observed(move facts) }
@@ -94,5 +77,8 @@ fn managed_ssh_facts(paths: state.Paths, runtime: Observation<provider_runtime.C
         return .NotPorted("The SSH sidecar readiness command could not be completed.")
     }
     facts.upstream_reachable = result.exit_code == 0
+    if result.exit_code != 0 {
+        facts.detail = "SSH readiness command exited with code ${result.exit_code}.${if result.stderr.is_empty() { "" } else { " ${result.stderr}" }}"
+    }
     .Observed(move facts)
 }

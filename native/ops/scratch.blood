@@ -1,0 +1,305 @@
+namespace ops
+
+// Scratch apps: disposable copies of a project or a recipe that Lando names,
+// keeps under its own data root and removes whole. This file names them, finds
+// them and describes them; starting and removing them is in the files beside it.
+
+/// A scratch app as later commands address it.
+@derive(std.Json)
+pub struct ScratchRef {
+    pub kind: str = "scratch",
+    pub id: str,
+    pub root: str,
+}
+
+@derive(std.Json)
+pub struct ScratchHandle {
+    pub id: str,
+    pub app: ScratchRef,
+}
+
+@derive(std.Json)
+pub struct ScratchSummary {
+    pub id: str,
+    pub app: ScratchRef,
+    /// `{kind: fork}`, `{kind: recipe, ref}` or `{kind: config}`.
+    pub source: std.json.Value,
+    pub mode: str,
+    pub created: str,
+    /// `detached`, `attached` to a command that still runs, or `orphan` once that command is gone.
+    pub status: str,
+}
+
+@derive(std.Json)
+pub struct ScratchMount {
+    pub service: str,
+    pub target: str,
+    @std.Json(omit_empty)
+    pub source: Option<str> = .None,
+    pub kind: str,
+    @std.Json(rename: "readOnly")
+    pub read_only: bool,
+}
+
+@derive(std.Json)
+pub struct ScratchNetwork {
+    @std.Json(rename: "perAppBridge", omit_empty)
+    pub per_app_bridge: Option<str> = .None,
+    @std.Json(rename: "sharedNetwork", omit_empty)
+    pub shared_network: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct ScratchEndpoint {
+    pub protocol: str,
+    @std.Json(omit_empty)
+    pub port: Option<u64> = .None,
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct ScratchServiceEndpoints {
+    pub service: str,
+    pub endpoints: Vec<ScratchEndpoint>,
+}
+
+@derive(std.Json)
+pub struct ScratchInfo {
+    pub id: str,
+    pub app: ScratchRef,
+    pub source: std.json.Value,
+    pub mode: str,
+    pub created: str,
+    pub status: str,
+    pub mounts: Vec<ScratchMount>,
+    pub network: ScratchNetwork,
+    pub endpoints: Vec<ScratchServiceEndpoints>,
+}
+
+const SCRATCH_BASE_MAX: u64 = 25
+
+/// The `<base>` of a `scratch-<base>-<6 hex>` id, made from `--name` or the source's name.
+pub fn scratch_base(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name.trim())
+    let out = ""
+    let gap = false
+    for at in 0..lower.len() {
+        let c = lower.byte(at)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if gap { out.push("-") }
+            gap = false
+            out.push(lower[at..at + 1])
+        } else { gap = true }
+    }
+    if gap { out.push("-") }
+    let cut = if out.len() > SCRATCH_BASE_MAX { out[0..SCRATCH_BASE_MAX].clone() } else { out }
+    while cut.starts_with("-") { cut = cut[1..].clone() }
+    while cut.ends_with("-") { cut = cut[0..cut.len() - 1].clone() }
+    if cut.is_empty() { "scratch" } else { cut }
+}
+
+/// Whether `id` is an id Lando gives a scratch app: `scratch-<base>-<6 hex>`, at most 40 bytes.
+pub fn is_scratch_id(id: str) -> bool {
+    if id.len() > 40 || id.len() < 16 || !id.starts_with("scratch-") { return false }
+    let base = id[8..id.len() - 7].clone()
+    if id.byte(id.len() - 7) != '-' || base.starts_with("-") || base.ends_with("-") || base.contains("--") { return false }
+    for at in 0..base.len() {
+        let c = base.byte(at)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    for at in id.len() - 6..id.len() {
+        let c = id.byte(at)
+        if !((c >= 'a' && c <= 'f') || (c >= '0' && c <= '9')) { return false }
+    }
+    true
+}
+
+fn id_base(id: str) -> Option<str> {
+    if is_scratch_id(id) { .Some(id[8..id.len() - 7].clone()) } else { .None }
+}
+
+fn synthesize_scratch_id(base: str) -> str needs { std.sys.Process, std.sys.Random } fails { Failure } {
+    let random = std.sys.Random.bytes(8) ?? fail .Scratch {
+        operation: "acquire", message: "Unable to name a new scratch app.", remediation: "Retry the command.",
+    }
+    let seed = "$base:${std.sys.Process.pid()}:${std.enc.hex_str(random)}"
+    "scratch-${scratch_base(base)}-${planner.sha256_hex(seed)[0..6]}"
+}
+
+fn scratch_not_found(reference: str, suggestions: Vec<str>) -> Failure {
+    .ScratchNotFound {
+        reference: reference.clone(), suggestions: suggestions.clone(), message: "Scratch app $reference was not found.",
+        remediation: "Run `lando apps:scratch:list` to see currently registered scratch apps.",
+    }
+}
+
+/// The one registered scratch app the user means: the exact id, else the app
+/// whose id was made from that name. Several apps of one name are never guessed between.
+fn resolve_scratch(entries: Vec<state.ScratchEntry>, reference: str) -> state.ScratchEntry fails { Failure } {
+    for entry in entries { if entry.id == reference { return entry.clone() } }
+    let base = scratch_base(reference)
+    let named = entries.filter { entry => id_base(entry.id) == .Some(base.clone()) }
+    if named.len() == 1 { return named[0].clone() }
+    if named.len() > 1 {
+        let ids = named.map { entry => entry.id.clone() }
+        fail .ScratchNotFound {
+            reference: reference.clone(), suggestions: ids.clone(), message: "${ids.len()} scratch apps were started with the name $reference.",
+            remediation: "Pass one of these scratch ids instead: ${std.text.join(ids, ", ")}.",
+        }
+    }
+    let close = Vec.new<str>()
+    for entry in entries {
+        let near = match id_base(entry.id) { .Some(found) => found.starts_with(base) || base.starts_with(found), .None => false }
+        if entry.id.starts_with(reference) || near { close.push(entry.id.clone()) }
+    }
+    fail scratch_not_found(reference, close)
+}
+
+fn registry_failure(error: state.StoreError, operation: str) -> Failure {
+    .Scratch {
+        operation: operation.clone(),
+        message: if operation == "registry.read" { "Unable to read the scratch registry." } else { "Unable to write the scratch registry." },
+        remediation: error.remediation.clone(),
+        cause: .Some(Failure.State { message: error.message.clone(), remediation: error.remediation.clone(), path: error.path.clone() }.as_cause()),
+    }
+}
+
+fn scratch_entries(paths: state.Paths) -> Vec<state.ScratchEntry>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    match state.scratch_registry(paths).list() {
+        .Ok(found) => found,
+        .Err(error) => fail registry_failure(error, "registry.read"),
+    }
+}
+
+fn step_scratch(paths: state.Paths, step: state.ScratchStep, entry: state.ScratchEntry)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let next = entry.clone()
+    next.updated_at = scratch_now()
+    if state.scratch_registry(paths).write(step, next) is .Err(error) { fail registry_failure(error, "registry.write") }
+}
+
+/// The time as the registry writes it, to the millisecond.
+fn scratch_now() -> str needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    let text = std.time.format_rfc3339(std.time.Timestamp { ns: ns - ns % 1_000_000_000 })
+    let ms = ns % 1_000_000_000 / 1_000_000
+    let digits = if ms < 10 { "00$ms" } else if ms < 100 { "0$ms" } else { "$ms" }
+    "${text[0..19]}.${digits}Z"
+}
+
+/// Whether the command that held a foreground scratch app is gone.
+fn owner_gone(entry: state.ScratchEntry) -> bool needs { std.sys.Process } {
+    if entry.detached { return false }
+    let pid = entry.owner_pid ?? return false
+    (try std.sys.Process.kill(pid, 0)) is .Err(error) && error.code == std.os.ESRCH
+}
+
+fn summary_of(entry: state.ScratchEntry) -> ScratchSummary needs { std.sys.Process } {
+    // A scratch app made from inline settings keeps where they came from to itself.
+    let source = if planner.object_str(entry.source, "kind") == .Some("config") {
+        let only = std.json.object()
+        only.push("kind", .Str("config"))
+        only.finish()
+    } else { entry.source.clone() }
+    ScratchSummary {
+        id: entry.id.clone(), app: ScratchRef { id: entry.id.clone(), root: entry.root_path.clone() }, source,
+        mode: entry.isolate.clone(), created: entry.created_at.clone(),
+        status: if entry.detached { "detached" } else if owner_gone(entry) { "orphan" } else { "attached" },
+    }
+}
+
+fn handle_of(entry: state.ScratchEntry) -> ScratchHandle {
+    ScratchHandle { id: entry.id.clone(), app: ScratchRef { id: entry.id.clone(), root: entry.root_path.clone() } }
+}
+
+/// Every registered scratch app, in id order.
+pub fn scratch_list() -> Vec<ScratchSummary>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let paths = installation()?
+    scratch_entries(paths)?.map { entry => summary_of(entry) }
+}
+
+/// The plan a scratch app was started from, if its cache still holds one this Lando reads.
+fn cached_scratch_plan(paths: state.Paths, id: str) -> Option<plan.AppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } {
+    let .Ok(.Some(stored)) = state.scratch_plan_bucket(std.path.join(paths.scratch_dir, id)).read() else { return .None }
+    (try plan.decode(state.encode_json(stored))).ok()
+}
+
+fn require_scratch_reference(reference: str) fails { Failure } {
+    if reference.trim().is_empty() { fail .ScratchIdInvalid { id: reference.clone() } }
+}
+
+/// One scratch app with what its plan mounts, joins and listens on.
+pub fn scratch_info(reference: str) -> ScratchInfo
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    require_scratch_reference(reference)?
+    let paths = installation()?
+    let entry = resolve_scratch(scratch_entries(paths)?, reference)?
+    let summary = summary_of(entry)
+    let topology: Option<plan.AppPlanBase> = match cached_scratch_plan(paths, entry.id) {
+        .Some(cached) => .Some(cached.topology()),
+        .None => {
+            let found: Option<plan.AppPlanBase> = .None
+            for record in all_records(paths)? {
+                if record.id == entry.id && record_root(record) == entry.root_path { found = .Some(record.topology()) }
+            }
+            found
+        },
+    }
+    let info = ScratchInfo {
+        id: summary.id.clone(), app: summary.app.clone(), source: summary.source.clone(), mode: summary.mode.clone(),
+        created: summary.created.clone(), status: summary.status.clone(), mounts: [], network: ScratchNetwork {}, endpoints: [],
+    }
+    let app = topology ?? return info
+    if !app.routes.is_empty() { fail .NotPorted { command: "apps:scratch:info", feature: "The routes of a scratch app" } }
+    for name in app.services.keys_view() {
+        let service = app.services.lookup(name) ?? continue
+        for mount in service.mounts { info.mounts.push(scratch_mount(name, mount)) }
+        let endpoints = Vec.new<ScratchEndpoint>()
+        for endpoint in service.endpoints {
+            endpoints.push(match endpoint {
+                .Internal { value } => ScratchEndpoint { protocol: std.text.ascii_lower_str("${value.protocol}"), port: .Some(value.port.number().to_u64()), name: value.name.clone() },
+                .Published { value } => ScratchEndpoint { protocol: std.text.ascii_lower_str("${value.protocol}"), port: .Some(value.port.number().to_u64()), name: value.name.clone() },
+                .Unix { value } => ScratchEndpoint { protocol: "unix", name: value.name.clone() },
+            })
+        }
+        info.endpoints.push(ScratchServiceEndpoints { service: name.clone(), endpoints })
+    }
+    if app.networking is .Some(networking) {
+        info.network = ScratchNetwork {
+            per_app_bridge: networking.per_app_bridge.clone().map { move bridge => bridge.name },
+            shared_network: networking.shared_network_membership.clone().map { move shared => shared.name },
+        }
+    }
+    info
+}
+
+fn scratch_mount(service: str, mount: plan.MountPlan) -> ScratchMount {
+    match mount {
+        .Bind { value } => ScratchMount {
+            service: service.clone(), target: value.target.clone(), read_only: value.read_only,
+            kind: if value.role is .Some(.App) { "app" } else { "bind" }, source: .Some(value.source.clone()),
+        },
+        .Volume { value } => ScratchMount { service: service.clone(), target: value.target.clone(), read_only: value.read_only, kind: "volume", source: .Some(value.store.clone()) },
+        .Tmpfs { value } => ScratchMount { service: service.clone(), target: value.target.clone(), read_only: value.read_only, kind: "tmpfs" },
+        // An inline file is a read-only bind of a private copy: no host source to name.
+        .Inline { value } => ScratchMount { service: service.clone(), target: value.target.clone(), read_only: true, kind: "bind" },
+    }
+}
+
+/// Hold a scratch app's lifecycle lock, which serializes its start, its removal
+/// and every sweep that might remove it.
+fn hold_scratch(paths: state.Paths, id: str, act: () -> ())
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let app = state.AppRef { id: id.clone(), root: std.path.join(paths.scratch_dir, id), kind: "scratch", name: id.clone() }
+    match try mutate_app(paths, app, { _ => act() }) {
+        .Ok(_) => {},
+        .Err(.Cancelled) => fail .Cancelled,
+        .Err(error) => fail .Scratch {
+            operation: "lock", message: "Unable to lock scratch app $id.", remediation: error.remediation(), cause: .Some(error.as_cause()),
+        },
+    }
+}

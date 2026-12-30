@@ -73,7 +73,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .CertificateAuthority { remediation, .. } | .ShellProfile { remediation, .. } => remediation.clone(),
         .ShutdownInventory => "Restore access to the managed runtime API, then retry `lando poweroff`.",
         .ShutdownBusy { .. } => "Stop the named containers through their owning app or provider, then retry `lando poweroff`.",
-        .UnportedSetup { .. } => "Use the reference CLI for these setup steps.",
+        .UnportedSetup { .. } => "Retry without the options that ask for these steps. This build does not support them.",
         .RouterChange(.InstallFailed) => "Review the helper with `lando doctor`, then rerun `lando setup`. Lando keeps its fallback ports.",
         .RouterChange(_) => "Rerun `lando setup` so Lando can plan it again.",
         .BundleFetch(download) => "${download.remediation()} Then run `lando setup` to finish installing the Lando runtime.",

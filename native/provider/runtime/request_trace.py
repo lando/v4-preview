@@ -50,6 +50,10 @@ class Symbols:
         table = self.tables.setdefault(family, {})
         return table.setdefault(value, f"<{family}-{len(table) + 1}>")
 
+    def created(self, family: str, name: str, token: str) -> None:
+        """This recorder derives resource IDs from create names, so the name identifies one in any order."""
+        self.tables.setdefault(family, {})[sha256(token.encode()).hexdigest()] = f"<{family}:{name}>"
+
 
 @dataclass(frozen=True, slots=True)
 class Trace:
@@ -126,8 +130,9 @@ def normalize(requests: Iterable[Request], dynamic: DynamicBindings, symbols: Sy
         if resource == ["networks", "create"] and isinstance(body, dict):
             name = body.get("Name", body.get("name"))
             if isinstance(name, str):
-                # This recorder assigns network IDs from their create names.
-                symbols.replace("networks", sha256(name.encode()).hexdigest())
+                symbols.created("networks", name, name)
+        if resource == ["containers", "create"] and (names := query.get("name")):
+            symbols.created("containers", names[0], f"/{names[0]}")
         if resource == ["volumes", "create"]:
             if isinstance(body, dict):
                 labels = body.get("Labels", body.get("labels"))
@@ -174,6 +179,14 @@ def normalize(requests: Iterable[Request], dynamic: DynamicBindings, symbols: Sy
                                         entry["HostPort"] = symbols.replace("port", port)
                                     elif port not in ("", None):
                                         invalid.append(f"{request['path']}: invalid dynamic port")
+        if len(resource) == 3 and resource[0] == "containers" and resource[2] == "exec" and isinstance(body, dict):
+            command = body.get("Cmd")
+            if isinstance(command, list) and command[1:3] == ["exec-run", "--nonce"] and len(command) > 3:
+                nonce = command[3]
+                if isinstance(nonce, str) and re.fullmatch("[0-9a-f]{32}", nonce):
+                    command[3] = symbols.replace("nonce", nonce)
+                else:
+                    invalid.append(f"{request['path']}: invalid supervisor nonce")
         if resource == ["build"] and "session" in query:
             for index, value in enumerate(query["session"]):
                 if UUID.fullmatch(value):

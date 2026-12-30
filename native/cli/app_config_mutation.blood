@@ -23,8 +23,8 @@ fn app_config_mutation(id: str, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc,
         ConfigEditFiles, EnvironmentNames, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
-    let input = parse_command(spec, inv.rest)
+    if refused_output(if inv.owner.is_empty() { id } else { inv.owner }, spec, inv) is .Some(refusal) { return refusal }
+    let input = command_input(spec, inv)
     let set = id == "app:config:set"
     let edit = id == "app:config:edit"
     let command = if inv.owner.is_empty() { id.clone() } else { inv.owner.clone() }
@@ -87,6 +87,8 @@ fn app_config_mutation(id: str, inv: Invocation) -> support.Response
         let .Some(candidate) = key_candidate(write, verb, key, change) else { continue }
         return write_result(command, inv, write, candidate)
     }
+    // The reference reports mistakes that were there before the edit; this build cannot yet.
+    if !valid_config_write(write, write.text()) { return unsupported(inv) }
     write_rejected(command, inv, write.file, "The change does not round-trip to a valid Landofile.")
 }
 

@@ -74,7 +74,7 @@ fn can_select_external(paths: state.Paths) -> Result<(), Failure> needs { std.sy
 
 fn external_switch_failure() -> Failure {
     config_failure("Native setup cannot change the provider while this installation has global service state.",
-        "Use the reference CLI to switch providers without discarding existing global service state.")
+        "Keep the current provider. This build cannot move global service state to another provider.")
 }
 
 fn selected_external_socket(provider: ExternalProvider, paths: state.Paths) -> Result<str, Failure>
@@ -116,7 +116,7 @@ pub fn plan_external_setup(paths: state.Paths, options: SetupOptions, persist: b
     needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
     if !(paths.host is .Linux) {
         return .Err(unavailable("Native setup for external engines is implemented for Linux only.",
-            "Use the reference CLI on this platform."))
+            "Run Lando on Linux. This build does not support this platform."))
     }
     let provider: ExternalProvider = if options.provider == "docker" { .Docker } else { .Podman }
     let socket = selected_external_socket(provider, paths)?

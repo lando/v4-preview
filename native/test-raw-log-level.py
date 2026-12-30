@@ -22,7 +22,7 @@ UNSUPPORTED = {
     "error": {
         "_tag": "NativeUnsupportedError",
         "message": "This operation is unavailable in the native preview.",
-        "remediation": "Use the complete Lando CLI.",
+        "remediation": "This build cannot do this. Change or remove the options you passed, or use another command.",
     },
     "warnings": [], "deprecations": [],
 }

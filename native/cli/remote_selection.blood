@@ -1,0 +1,11 @@
+namespace lando
+
+fn remote_name_hints(inv: Invocation) -> Vec<str> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let .Ok(paths) = installation_paths(["userDataRoot"]) else { return [] }
+    let .Ok(root) = config_app_root("app:remote:remove", inv, paths) else { return [] }
+    let .Ready(app) = landofile.load(.OnDisk { root }).outcome else { return [] }
+    let doc = ui.redactor([]).value(app.document) ?? return []
+    let names = landofile.object_keys(landofile.object_get(doc, "remotes") ?? .Null)
+    names.sort()
+    names
+}

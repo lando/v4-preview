@@ -86,6 +86,12 @@ priv fn replace_literals(r: Redactor, input: str) -> str {
     out
 }
 
+/// Only the registered values, for text that was already rendered for output.
+pub fn Redactor.literals(r: Redactor, input: str) -> str {
+    if r.rejected || input.len() > 1048576 { return "[redacted]" }
+    replace_literals(r, input)
+}
+
 // Literal replacements can hide an assignment name or delimiter. When both
 // mechanisms apply, suppress the line if their ordering changes the result.
 // A replacement can itself create a registered literal. Bound convergence.

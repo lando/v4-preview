@@ -1,0 +1,158 @@
+namespace provider_runtime
+
+fn read_database_publication(check: RetainedCheck, target: RetainedStore) -> Option<ImportPublication>
+    needs { std.sys.Fs } fails { Failure } {
+    let path = volume_publication_path(check.paths, target.lock_key)
+    match try std.sys.Fs.lstat(path) {
+        .Err(error) => if error.kind == .NotFound { return .None } else { fail invalid_publication(target) },
+        .Ok(file) => if file.kind != .File { fail invalid_publication(target) },
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 65536) ?? fail invalid_publication(target)
+    let text = std.bytes.to_str(bytes.view_of()) ?? fail invalid_publication(target)
+    let envelope = std.json.decode<ImportPublicationEnvelope>(text) ?? fail invalid_publication(target)
+    if envelope.version < 1 || envelope.version > 3 { fail invalid_publication(target) }
+    let record = envelope.data ?? return .None
+    if record.state != "publishing" || record.coordinationKey != target.lock_key || record.nativeName != target.store.name ||
+        record.transactionId.is_empty() || !(record.operation is "import" | "restore-archive" | "restore-native" | "upgrade") ||
+        (try std.time.parse_rfc3339(record.startedAt)).is_err() {
+        fail invalid_publication(target)
+    }
+    .Some(record.clone())
+}
+
+priv fn invalid_publication(target: RetainedStore) -> Failure {
+    .Refused { message: "The publication record for volume ${target.store.name} cannot be verified. It was left intact." }
+}
+
+fn finish_database_publication(check: RetainedCheck, engine: EngineIdentity, activation: RetainedActivation,
+    target: RetainedStore, force: bool, own: OwnServers) -> PublicationOutcome
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+        std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+    let plan = activation.desired
+    let activating = own == .Stop
+    let site = UnfinishedPublication { service: target.service.clone(), store: target.store.name.clone(),
+        action: publication_action(.None, activating), activating, refusal: .Record }
+    let record = read_database_publication(check, target) catch { error => fail site.failed(.Record, error) }
+    if record.is_none() && !force { return .Unchanged }
+    if record is .Some(entry) {
+        site.action = publication_action(.Some(entry.operation.clone()), activating)
+        if entry.providerId != plan.provider || (entry.engine is .Some(bound) && bound.fingerprint != engine.fingerprint) {
+            fail site.because(.EngineUnverified)
+        }
+        if entry.ownerRoot is .Some(owner) && owner != app_root(plan) { fail site.because(.Cleanup) }
+    }
+    let initial = locate_retained_volume(check, plan, target.store) catch { error => fail site.failed(.Observation, error) }
+    if initial.is_none() || (initial is .Some(volume) && record is .Some(entry) &&
+        entry.generation is .Some(generation) && generation != owned_volume_generation(volume) && !force) {
+        if record.is_some() { retire_database_publication(check, target) catch { error => fail site.failed(.Cleanup, error) } }
+        return .Unchanged
+    }
+    let volume = initial ?? return .Unchanged
+    let control = control_of(check.cancel)
+    let owned: Vec<(str, str)> = []
+    let foreign: Vec<str> = []
+    let helpers = true
+    let holders = volume_consumers(check, volume) catch { error => fail site.failed(.Observation, error) }
+    for id in holders {
+        let found = (inspect_container(check.client, id, control) catch { error => fail site.failed(.Observation, error) }) ?? continue
+        if found.Id != id { fail site.because(.Observation) }
+        if abandoned_database_helper(found, plan.provider) {
+            remove_container_by_id(check.client, id, engineapi.Control { deadline_ms: 5000 }) catch {
+                error => fail site.failed(.Observation, error),
+            }
+            continue
+        }
+        let labels = container_labels_of(found)
+        if holder_returns(activation, found) { owned.push((id.clone(), labels.service ?? "")); continue }
+        let name = found.Name.clone()
+        foreign.push(if name.starts_with("/") { name[1..].clone() } else { name })
+        let config = found.Config.clone().and_then { move value => value.Labels }
+        if !(config is .Some(all) && all.lookup(ROLE_LABEL) == .Some("data-helper")) { helpers = false }
+    }
+    if !foreign.is_empty() { fail site.because(.Held { names: foreign, helpers }) }
+    if !owned.is_empty() && own != .Stop {
+        if own == .Defer { return .Deferred }
+        fail site.because(.OwnServer)
+    }
+    let image = storage_helper(check.client, control) catch { error => fail site.failed(.HelperImage, error) }
+    if !owned.is_empty() {
+        let names: Vec<str> = []
+        for holder in owned {
+            stop_container(check.client, holder.0, control)?
+            if !names.contains(holder.1) { names.push(holder.1.clone()) }
+        }
+        names.sort()
+        ImageProgress.note("Stopped ${std.text.join(names, " and ")} to finish an interrupted ${site.action}.")
+    }
+    let current = locate_retained_volume(check, plan, target.store) catch { error => fail site.failed(.Observation, error) }
+    if !(current is .Some(current_volume) && owned_volume_generation(current_volume) == owned_volume_generation(volume)) ||
+        (awake_on_volume(check, volume) catch { error => fail site.failed(.Observation, error) }) {
+        fail site.because(.VolumeChanged)
+    }
+    let outcome = run_database_reconcile(check, image, volume, plan.provider) catch { error => fail site.failed(.HelperFailed, error) }
+    if record.is_some() { retire_database_publication(check, target) catch { error => fail site.failed(.Cleanup, error) } }
+    site.tell(outcome)
+    outcome
+}
+
+priv fn holder_returns(activation: RetainedActivation, container: ContainerInspect) -> bool {
+    let labels = container_labels_of(container)
+    let service = labels.service ?? return false
+    if !activation.selection.is_empty() && !activation.selection.contains(service) { return false }
+    container_labels_owned(activation.desired, service, labels) ||
+        (activation.applied is .Some(applied) && container_labels_owned(applied, service, labels))
+}
+
+priv fn retire_database_publication(check: RetainedCheck, target: RetainedStore)
+    needs { std.sys.Fs, state.StateHost } fails { Failure } {
+    let path = volume_publication_path(check.paths, target.lock_key)
+    let dir = std.path.parent(path) ?? fail invalid_publication(target)
+    let name = std.path.file_name(path) ?? fail invalid_publication(target)
+    let owned = state.own_dir(dir) catch { _ => fail invalid_publication(target) }
+    clear_database_publication(owned, dir, name)?
+}
+
+priv fn run_database_reconcile(check: RetainedCheck, image: str, volume: OwnedVolume, provider: str)
+    -> PublicationOutcome needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failure } {
+    let name = owned_volume_name(volume)
+    let mount = database_volume_mount(name, "/lando-data", false)
+    let host = json_object([("NetworkMode", q("none")), ("Mounts", "[$mount]"),
+        ("ReadonlyRootfs", "true"), ("LogConfig", DB_HELPER_LOG.clone())])
+    let cmd: Vec<str> = ["sh", "-c", database_swap_script(RECONCILE_DATABASE_SWAP)]
+    let body = json_object([("Image", q(image)), ("Entrypoint", "[]"), ("Cmd", json_string_array(cmd)),
+        ("User", q("0")), ("HostConfig", host), ("Labels", database_helper_labels(name, provider, check.client.runtime.data_root)?)])
+    let id = (std.Uuid.v4() ?? fail stage_refused("Could not allocate a volume recovery helper.")).text()
+    let control = control_of(check.cancel)
+    let helper = create_container(check.client, "lando-db-reconcile-$id", ContainerRequest { body, gateway_priority: false }, control)?
+    let outcome = try database_reconcile_verdict(check.client, helper, control)
+    remove_container_by_id(check.client, helper, engineapi.Control { deadline_ms: 5000 })?
+    outcome?
+}
+
+priv fn database_reconcile_verdict(client: Client, id: str, control: engineapi.Control)
+    -> PublicationOutcome needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    start_container(client, id, control)?
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "wait"]), [("condition", "not-running")])
+    let waited = post_empty(client, path, control, "db.reconcile.wait")?
+    if waited.status != 200 || jint(parse_or_fail(waited, "db.reconcile.wait")?, "StatusCode") != .Some(0) {
+        fail stage_refused("The volume recovery helper did not complete.")
+    }
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "logs"]), [("stdout", "true")])
+    let logs = get(client, path, control, "db.reconcile.logs")?
+    let mux = engineapi.Multiplexer.progressive()
+    let frames: Vec<engineapi.Frame> = []
+    mux.feed(logs.body.view_of(), mut frames)
+    let text = std.bytes.Bytes.new()
+    for frame in frames {
+        if frame.stream != 1 || frame.data.len() > 128 - text.len() { fail stage_refused("The volume recovery verdict could not be read.") }
+        text.push_bytes(frame.data.view_of())
+    }
+    let verdict = (std.bytes.to_str(text.view_of()) ?? "").trim()
+    if logs.status != 200 || !mux.complete() { fail stage_refused("The volume recovery verdict could not be read.") }
+    match verdict {
+        "lando-volume-reconcile:finished-swap" => .Finished,
+        "lando-volume-reconcile:discarded-staging" => .Discarded,
+        "lando-volume-reconcile:nothing-to-do" => .Unchanged,
+        _ => fail stage_refused("The volume recovery verdict could not be read."),
+    }
+}
