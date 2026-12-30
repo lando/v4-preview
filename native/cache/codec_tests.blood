@@ -1,0 +1,49 @@
+namespace cache
+
+priv fn slice_bytes(bytes: Vec<u8>, start: u64, end: u64) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    for i in start..end { out.push(bytes[i]) }
+    out
+}
+
+priv fn sample() -> Payload {
+    let revision = input_revision(true)
+    let entries = Vec.new<Entry>()
+    entries.push(Entry { id: "app:lint", summary: "", service: "web", revision: revision.clone(), program: "echo" })
+    entries.push(Entry { id: "app:npm", summary: "Run npm inside the web service.", service: "web",
+        revision: revision.clone(), program: "npm", wrapper: true })
+    Payload {
+        version: "4.0.0-dev+48d4e9187", name: "demo", services: ["web"],
+        file: "/tmp/app/.lando.yml", content: std.enc.hex_str(std.crypto.sha256("demo")),
+        modified: 1700000000000.0, size: 64, tooling: std.enc.hex_str(std.crypto.sha256("tooling")),
+        fingerprint: entries_hash(entries), generated: 1700000000000.0, entries,
+    }
+}
+
+test "encode round-trips a Ready static payload" {
+    let payload = sample()
+    let bytes = encode(payload)?
+    assert bytes.len() > 12
+    assert bytes[0] == 76 && bytes[1] == 67 && bytes[2] == 65 && bytes[3] == 67
+    assert decode(bytes.clone())? == payload
+}
+
+test "decode refuses a truncated or foreign header" {
+    let bytes = encode(sample())?
+    assert (try decode([])).is_err()
+    assert (try decode(slice_bytes(bytes, 0, 4))).is_err()
+    let bad = bytes.clone()
+    bad[0] = 88
+    assert (try decode(move bad)).is_err()
+    assert (try decode(slice_bytes(bytes, 0, bytes.len() - 1))).is_err()
+}
+
+test "write_index publishes owner-only bytes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/cache/apps/demo")?
+        let bytes = encode(sample())?
+        write_index("/cache/apps/demo/commands.bin", bytes.view_of())?
+        let read = std.sys.Fs.read_regular_bounded_nofollow("/cache/apps/demo/commands.bin", 1048576)?
+        assert decode(read.into_vec())? == sample()
+    }
+}

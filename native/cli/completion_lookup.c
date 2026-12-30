@@ -89,11 +89,12 @@ static int record(const uint8_t *cache, size_t len, const char *bucket, struct s
     int app = owned_dir(apps, bucket);
     close(apps);
     if (app < 0) return -1;
-    int file = lando_pin(app, "commands.v1.json");
+    int file = lando_pin(app, "commands.bin");
     close(app);
     if (file < 0) return -1;
     if (!fstat(file, st) && S_ISREG(st->st_mode) && st->st_nlink == 1 &&
-        st->st_uid == geteuid() && (st->st_mode & 07777) == 0600 &&
+        st->st_uid == geteuid() && !(st->st_mode & 022) &&
+        ((st->st_mode & 07777) == 0600 || (st->st_mode & 07777) == 0644) &&
         st->st_size > 0 && st->st_size <= 1048576) return file;
     close(file);
     return -1;
@@ -310,7 +311,7 @@ static enum Slot cache_slot(const uint8_t *cache, size_t len, const char *bucket
         if (child < 0) return child == -2 ? MISSING : CONFLICT;
         dir = child;
     }
-    int file = lando_pin(dir, "commands.v1.json");
+    int file = lando_pin(dir, "commands.bin");
     if (file < 0) {
         enum Slot state = errno == ENOENT ? MISSING : CONFLICT;
         close(dir);
@@ -322,7 +323,7 @@ static enum Slot cache_slot(const uint8_t *cache, size_t len, const char *bucket
         before.st_nlink == 1 && (before.st_mode & 07777) == 0600 && before.st_size == (off_t)size) {
         uint8_t *data = malloc(size);
         if (data && lando_read_pin(file, data, size, &before) && !memcmp(data, body, size) &&
-            !fstatat(dir, "commands.v1.json", &after, AT_SYMLINK_NOFOLLOW) &&
+            !fstatat(dir, "commands.bin", &after, AT_SYMLINK_NOFOLLOW) &&
             lando_equal(&before, &after)) state = CURRENT;
         free(data);
     }
@@ -352,7 +353,7 @@ static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
     }
     struct stat st;
     if (existing == 3 &&
-        (!fstatat(deepest, "commands.v1.json", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)) goto done;
+        (!fstatat(deepest, "commands.bin", &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)) goto done;
     if (!source_matches(root, root_len, source, size, identity, modified, check)) goto done;
 
     // Keep bytes unnamed until the final no-replace publication. The procfs
@@ -387,7 +388,7 @@ static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
     if (!same || !source_matches(root, root_len, source, size, identity, modified, check)) goto done;
     char fd[24];
     snprintf(fd, sizeof(fd), "%d", file);
-    ok = !linkat(proc, fd, deepest, "commands.v1.json", AT_SYMLINK_FOLLOW);
+    ok = !linkat(proc, fd, deepest, "commands.bin", AT_SYMLINK_FOLLOW);
 done:
     free(check);
     if (proc >= 0) close(proc);
@@ -399,13 +400,13 @@ done:
 #endif
 
 #ifdef LANDO_HANDLES
-enum { GENERATION_KEY_LEN = 12 + 1 + 64 };
+enum { GENERATION_KEY_LEN = 12 };
 
 static int valid_generation_key(const uint8_t *key, size_t n) {
-    if (!key || n != GENERATION_KEY_LEN || key[12] != '-') return 0;
+    if (!key || n != GENERATION_KEY_LEN) return 0;
     for (size_t i = 0; i < n; i++) {
         uint8_t c = key[i];
-        if (i != 12 && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return 0;
+        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return 0;
     }
     return 1;
 }
