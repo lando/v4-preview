@@ -1,0 +1,253 @@
+namespace lando
+
+priv struct StartExposure {
+    kind: str,
+    service: str,
+    key: str = "",
+    name: str = "",
+    expression: str = "",
+    outside: str = "",
+    mount: str = "",
+    read_only: bool = false,
+}
+
+fn start_preview_invocation(args: Vec<str>) -> bool {
+    args == ["app:start", "--dry-run", "--format=json"] ||
+        args == ["start", "--dry-run", "--format=json"]
+}
+
+priv fn start_preview_environment() -> Option<support.EnvironmentNames> needs { EnvironmentNames, std.sys.Env } {
+    let bytes = [0u8; 65536]
+    let size = EnvironmentNames.collect(mut bytes)
+    let .Some(frame) = support.environment_names(bytes, size) else { return .None }
+    let allowed: Vec<str> = ["LANDO_CONFIG__TELEMETRY__ENABLED", "LANDO_USER_CACHE_ROOT",
+        "LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT",
+        "LANDO_PROVIDER", "LANDO_TEST_PODMAN_SOCKET", "LANDO_TEST_DOCKER_SOCKET"]
+    for name in support.ordered_environment_names(frame) {
+        if std.text.ascii_lower_str(name).starts_with("lando") &&
+            !allowed.contains(name) && !name.starts_with("LANDO_SECRET_") { return .None }
+    }
+    let .Ok(value) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
+    if !(support.telemetry_opt_out(frame, value) is .Explicit) { return .None }
+    .Some(frame)
+}
+
+priv fn start_preview_slug(name: str) -> bool {
+    static_slug(name) && std.text.is_ascii_alpha(name.byte(0)) && view_atom(name)
+}
+
+// Only explicit sibling roots with owned, reachable parents and absent
+// leaves. Existing state or an approval record requires a state reader.
+priv fn start_preview_absent(path: str, parent: str) -> bool needs { CompletionSymbols } {
+    if !path.starts_with("$parent/") { return false }
+    let leaf = path[parent.len()+1..].clone()
+    if leaf == "." || leaf == ".." || !view_atom(leaf) { return false }
+    CompletionSymbols.directory(path, 1) == 1
+}
+
+priv fn start_preview_roots(parent: str) -> bool needs { CompletionSymbols, std.sys.Env } {
+    if CompletionSymbols.directory(parent, 0) != 1 { return false }
+    let seen = Set.new<str>()
+    for name in ["LANDO_USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
+        let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return false }
+        if !start_preview_absent(path, parent) || !seen.insert(path) { return false }
+    }
+    true
+}
+
+// Use unavailable-runtime semantics solely for an explicitly selected
+// Podman profile whose configured endpoint is confirmed absent. No provider
+// probing, environment-value resolution, or applied-state inference.
+priv fn start_preview_offline(parent: str) -> bool needs { CompletionSymbols, std.sys.Env } {
+    let .Ok(.Some(provider)) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return false }
+    if provider != "podman" { return false }
+    let .Ok(.Some(socket)) = try std.sys.Env.var_strict("LANDO_TEST_PODMAN_SOCKET") else { return false }
+    start_preview_absent(socket, parent)
+}
+
+priv fn start_preview_capture(root: str) -> Option<str> needs { CompletionSymbols, std.sys.Fs } {
+    let .Ok(entries) = try std.sys.Fs.list(root) else { return .None }
+    for entry in entries {
+        if entry.name.starts_with(".env") { return .None }
+        if entry.name.starts_with(".lando") && entry.name != ".lando.yml" { return .None }
+    }
+    let bytes = [0u8; 16424]
+    let size = CompletionSymbols.source(root, mut bytes)
+    if size <= 40 || size > bytes.len() { return .None }
+    let .Ok(content) = try std.bytes.to_str(bytes[40..size]) else { return .None }
+    .Some(content)
+}
+
+priv fn start_preview_identifier(name: str) -> bool {
+    if !view_atom(name) || !std.text.is_ascii_alpha(name.byte(0)) { return false }
+    for c in name.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95) { return false }
+    }
+    true
+}
+
+// A single trivial expression or secret reference can be reported without
+// evaluation. All other expressions fail closed.
+priv fn start_preview_reference(text: str, service: str, key: str) -> Option<StartExposure> {
+    let dollar = "$"
+    let store = "$dollar{secret:"
+    if text.starts_with(store) && text.ends_with("}") {
+        let name = text[store.len()..text.len()-1].clone()
+        if !start_preview_identifier(name) { return .None }
+        return .Some(StartExposure { kind: "secret-reference", service: service.clone(), key: key.clone(), name })
+    }
+    if !text.starts_with("{{") || !text.ends_with("}}") || text.len() < 8 { return .None }
+    let inner = text[2..text.len()-2].trim()
+    let parts = inner.split(".")
+    if parts.len() != 2 || !start_preview_identifier(parts[1]) { return .None }
+    let scope = parts[0]
+    if scope != "env" && scope != "secret" { return .None }
+    .Some(StartExposure { kind: scope.clone(), service: service.clone(), key: key.clone(), name: parts[1].clone(), expression: text.clone() })
+}
+
+// One observable off-root sibling in the isolated project parent. The
+// metadata proof checks ownership without reading the mounted directory.
+priv struct StartLocation { root: str, parent: str }
+
+priv fn start_preview_bind(text: str, service: str, location: StartLocation) -> Option<StartExposure> needs { CompletionSymbols } {
+    let parts = text.split(":")
+    if parts.len() != 3 || !parts[0].starts_with("../") ||
+        parts[2] != "ro" && parts[2] != "rw" { return .None }
+    let sibling = parts[0][3..].clone()
+    let target = parts[1].clone()
+    if !start_preview_slug(sibling) || !target.starts_with("/") || !view_path(target) ||
+        target != std.path.normalize(target) || target == "/" ||
+        ui.redactor([]).text(target) != target || target.contains("                     ") ||
+        location.parent.contains("                     ") { return .None }
+    let path = "${location.parent}/$sibling"
+    if path == location.root || CompletionSymbols.directory(path, 0) != 1 { return .None }
+    .Some(StartExposure { kind: "bind-mount", service: service.clone(), outside: path, mount: target, read_only: parts[2] == "ro" })
+}
+
+priv struct StartPreview { name: str, exposure: Option<StartExposure> }
+
+priv fn start_preview_shape(doc: config.Document, item: u64, location: StartLocation) -> Option<StartPreview> needs { CompletionSymbols } {
+    if doc.nodes.len() > 256 || doc.nodes[item].kind != .Object || doc.nodes[item].keys.len() != 2 { return .None }
+    for node in doc.nodes { if !node.directive.is_empty() { return .None } }
+    let name = lint_field(doc, item, "name")
+    if !lint_app_name(name) { return .None }
+    let .Some(group) = doc.get(item, "services") else { return .None }
+    let services = doc.nodes[group]
+    if services.kind != .Object || services.keys.is_empty() || services.keys.len() > 8 { return .None }
+    let exposure: Option<StartExposure> = .None
+    for i in 0..services.keys.len() {
+        let service = services.keys[i]
+        let spec = services.children[i]
+        if !start_preview_slug(service) || doc.nodes[spec].kind != .Object { return .None }
+        let type_id = lint_field(doc, spec, "type")
+        if type_id != "node:22" && type_id != "node:24" && type_id != "node:26" { return .None }
+        for key in doc.nodes[spec].keys {
+            if key == "type" { continue }
+            let .Some(field) = doc.get(spec, key) else { return .None }
+            let data = doc.nodes[field]
+            if key == "environment" {
+                if data.kind != .Object || data.keys.len() > 16 { return .None }
+                for j in 0..data.keys.len() {
+                    let label = data.keys[j]
+                    let value = doc.nodes[data.children[j]]
+                    if (label != "APP_ENV" && !start_preview_identifier(label)) || value.kind != .String { return .None }
+                    if view_atom(value.text) { continue }
+                    if exposure.is_some() { return .None }
+                    let .Some(reference) = start_preview_reference(value.text, service, label) else { return .None }
+                    exposure = .Some(reference)
+                }
+            } else if key == "volumes" {
+                if exposure.is_some() || data.kind != .Array || data.children.len() != 1 ||
+                    doc.nodes[data.children[0]].kind != .String { return .None }
+                let .Some(bind) = start_preview_bind(doc.nodes[data.children[0]].text, service, location) else { return .None }
+                exposure = .Some(bind)
+            } else if key == "depends_on" {
+                if data.kind != .Array || data.children.len() > 8 { return .None }
+                for dependency in data.children {
+                    if doc.nodes[dependency].kind != .String ||
+                        !services.keys.contains(doc.nodes[dependency].text) { return .None }
+                }
+            } else { return .None }
+        }
+    }
+    // The exact one-item refusal is conclusive only on a single literal
+    // service with the relevant field and without additional dependencies.
+    if exposure.is_some() && (services.keys.len() != 1 ||
+        doc.nodes[services.children[0]].keys.len() != 2) { return .None }
+    .Some(StartPreview { name, exposure })
+}
+
+priv fn start_preview_frame(payload: str, ok: bool) -> support.Response {
+    let envelope = support.envelope("app:start", ok, payload)
+    support.Response {
+        text: "{\"_tag\":\"result\",\"envelope\":$envelope}",
+        status: if ok { 0u8 } else { 1u8 },
+    }
+}
+
+priv fn start_preview_refusal(root: str, exposure: StartExposure, names: Vec<str>) -> support.Response {
+    let file = std.json.encode("$root/.lando.yml")
+    let env_path: Vec<str> = ["services", exposure.service.clone(), "environment", exposure.key.clone()]
+    let path = std.json.encode(env_path)
+    let source = "{\"file\":$file,\"layer\":\"canonical\",\"path\":$path}"
+    let missing = "env.${exposure.name}"
+    if exposure.kind == "env" && !names.contains(exposure.name) {
+        let message = std.json.encode("$missing is not set.")
+        let remedy = std.json.encode("Set ${exposure.name}, or give a default, such as default($missing, '0').")
+        let expression = std.json.encode(exposure.expression)
+        let value = std.json.encode(missing)
+        return start_preview_frame("{\"_tag\":\"ConfigExpressionError\",\"message\":$message,\"remediation\":$remedy,\"expression\":$expression,\"path\":$path,\"filePath\":$file,\"missingValue\":$value,\"source\":$source}", false)
+    }
+    if exposure.kind == "secret" {
+        let issue = "Expression references unknown scope \"secret\"."
+        let hint = std.json.encode("Did you mean \"secrets\"?")
+        let message = std.json.encode("${std.text.join(env_path, ".")}: $issue")
+        return start_preview_frame("{\"_tag\":\"LandofileValidationError\",\"message\":$message,\"remediation\":$hint,\"issues\":[{\"path\":$path,\"message\":${std.json.encode(issue)},\"suggestion\":$hint,\"source\":$source}],\"file\":$file}", false)
+    }
+    let item = if exposure.kind == "bind-mount" {
+        let access = if exposure.read_only { "read" } else { "read and change" }
+        let place = if exposure.outside.contains(" ") { std.json.encode(exposure.outside) } else { exposure.outside.clone() }
+        let mount = if exposure.mount.contains(" ") { std.json.encode(exposure.mount) } else { exposure.mount.clone() }
+        let lines: Vec<str> = ["Let service ${exposure.service} $access $place", "  The service sees it as $mount."]
+        let detail = std.json.encode(lines)
+        let outside = std.json.encode(exposure.outside)
+        "{\"kind\":\"bind-mount\",\"file\":$file,\"path\":[\"services\",${std.json.encode(exposure.service)},\"volumes\",0],\"detail\":$detail,\"outside\":[{\"path\":$outside,\"leadsTo\":{\"kind\":\"path\",\"target\":$outside}}]}"
+    } else {
+        let kind = if exposure.kind == "env" { "environment" } else { "secret-reference" }
+        let detail = if exposure.kind == "env" { "Read ${exposure.name} from your environment" }
+            else { "Read the secret ${exposure.name}" }
+        let lines: Vec<str> = [detail]
+        "{\"kind\":${std.json.encode(kind)},\"file\":$file,\"path\":$path,\"detail\":${std.json.encode(lines)}}"
+    }
+    let app_root = std.json.encode(root)
+    start_preview_frame("{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`.\",\"appRoot\":$app_root,\"items\":[$item]}", false)
+}
+
+fn start_preview() -> support.Response needs { EnvironmentNames, CompletionSymbols, std.sys.Env, std.sys.Fs } {
+    let inv = Invocation { format: "json" }
+    let .Some(frame) = start_preview_environment() else { return unsupported(inv) }
+    let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
+    let .Ok(parent) = try std.path.parent(root) else { return unsupported(inv) }
+    if !view_path(root) || root == parent || ui.redactor([]).text(root) != root ||
+        !start_preview_roots(parent) { return unsupported(inv) }
+    let .Ok(marker) = try std.sys.Fs.lstat("$parent/.lando.stop") else { return unsupported(inv) }
+    if !(marker.kind is .File) { return unsupported(inv) }
+    let .Some(content) = start_preview_capture(root) else { return unsupported(inv) }
+    if !literal_layer(content) { return unsupported(inv) }
+    let doc = config.document()
+    let .Ok(item) = try config.parse(mut doc, "", "canonical", content) else { return unsupported(inv) }
+    let location = StartLocation { root, parent }
+    let .Some(shape) = start_preview_shape(doc, item, location) else { return unsupported(inv) }
+    if shape.exposure is .Some(exposure) {
+        return start_preview_refusal(location.root, exposure, support.ordered_environment_names(frame))
+    }
+    if !start_preview_offline(location.parent) { return unsupported(inv) }
+    let .Ok(state) = try app.fromStrict(content) else { return unsupported(inv) }
+    let targets: Option<Vec<str>> = try state.targets(.Start, [])
+    let .Some(services) = targets else { return unsupported(inv) }
+    let rows = Vec.new<str>()
+    for name in services { rows.push("{\"service\":${std.json.encode(name)},\"action\":\"unknown\"}") }
+    let app = std.json.encode(shape.name)
+    let note = "The container runtime is not running, and the preview does not start it. Lando did not read any container or image."
+    start_preview_frame("{\"dryRun\":true,\"app\":$app,\"operation\":\"start\",\"runtime\":\"unavailable\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[{\"code\":\"runtime-not-observed\",\"message\":${std.json.encode(note)}}]}", true)
+}
