@@ -3790,6 +3790,147 @@ impl Wire for AppPlan {
     }
 }
 
+pub fn AppPlan.topology(x: AppPlan) -> AppPlanBase {
+    AppPlanBase {
+        value_model: x.value_model,
+        id: x.id.clone(),
+        name: x.name.clone(),
+        slug: x.slug.clone(),
+        root: x.root.clone(),
+        identity: x.identity.clone(),
+        provider: x.provider.clone(),
+        services: x.services.clone(),
+        primary_service: x.primary_service.clone(),
+        routes: x.routes.clone(),
+        networking: x.networking.clone(),
+        stores: x.stores.clone(),
+        file_sync: x.file_sync.clone(),
+        file_sync_policy: x.file_sync_policy.clone(),
+        committed_literal_digests: x.committed_literal_digests.clone(),
+        metadata: x.metadata.clone(),
+        extensions: x.extensions.clone(),
+        router: x.router.clone(),
+        r#requires: x.r#requires.clone(),
+    }
+}
+
+pub fn AppliedAppPlan.topology(x: AppliedAppPlan) -> AppPlanBase {
+    AppPlanBase {
+        value_model: x.value_model,
+        id: x.id.clone(),
+        name: x.name.clone(),
+        slug: x.slug.clone(),
+        root: x.root.clone(),
+        identity: x.identity.clone(),
+        provider: x.provider.clone(),
+        services: x.services.clone(),
+        primary_service: x.primary_service.clone(),
+        routes: x.routes.clone(),
+        networking: x.networking.clone(),
+        stores: x.stores.clone(),
+        file_sync: x.file_sync.clone(),
+        file_sync_policy: x.file_sync_policy.clone(),
+        committed_literal_digests: x.committed_literal_digests.clone(),
+        metadata: x.metadata.clone(),
+        extensions: x.extensions.clone(),
+        router: x.router.clone(),
+        r#requires: x.r#requires.clone(),
+    }
+}
+
+pub fn applied_record(move x: AppPlan, engine_identity: Option<EngineIdentity>) -> AppliedAppPlan {
+    AppliedAppPlan {
+        value_model: x.value_model,
+        id: x.id,
+        name: x.name,
+        slug: x.slug,
+        root: x.root,
+        identity: x.identity,
+        provider: x.provider,
+        services: x.services,
+        primary_service: x.primary_service,
+        routes: x.routes,
+        networking: x.networking,
+        stores: x.stores,
+        file_sync: x.file_sync,
+        file_sync_policy: x.file_sync_policy,
+        committed_literal_digests: x.committed_literal_digests,
+        metadata: x.metadata,
+        extensions: x.extensions,
+        router: x.router,
+        r#requires: x.r#requires,
+        engine_identity: engine_identity.clone(),
+    }
+}
+
+impl Wire for EngineIdentity {
+    fn read(n: std.json.DocNode) -> EngineIdentity fails { DecodeError } {
+        check_object(n, ["fingerprint", "endpoint"])?
+        let fingerprint = read_key<str>(n, "fingerprint")?
+        check_field_limits(n, "fingerprint", Limits { min_size: .Some(1) })?
+        let endpoint = read_key<str>(n, "endpoint")?
+        check_field_limits(n, "endpoint", Limits { min_size: .Some(1) })?
+        EngineIdentity { fingerprint, endpoint }
+    }
+    fn write(x: EngineIdentity, mut w: std.json.Writer) {
+        w.begin_object()
+        write_key(mut w, "fingerprint", x.fingerprint)
+        write_key(mut w, "endpoint", x.endpoint)
+        w.end_object()
+    }
+}
+
+impl Wire for AppliedAppPlan {
+    fn read(n: std.json.DocNode) -> AppliedAppPlan fails { DecodeError } {
+        check_object(n, ["valueModel", "id", "name", "slug", "root", "identity", "provider", "services", "primaryService", "routes", "networking", "stores", "fileSync", "fileSyncPolicy", "committedLiteralDigests", "metadata", "extensions", "router", "requires", "engineIdentity"])?
+        let value_model = optional_key<AppPlanValueModel>(n, "valueModel")?
+        let id = read_key<str>(n, "id")?
+        let name = read_key<str>(n, "name")?
+        let slug = read_key<str>(n, "slug")?
+        let root = read_key<str>(n, "root")?
+        let identity = optional_key<AppIdentity>(n, "identity")?
+        let provider = read_key<str>(n, "provider")?
+        let services = read_key<Map<str, ServicePlan>>(n, "services")?
+        let primary_service = optional_key<str>(n, "primaryService")?
+        let routes = read_key<Vec<RoutePlan>>(n, "routes")?
+        let networking = optional_key<NetworkingPlan>(n, "networking")?
+        let stores = read_key<Vec<DataStorePlan>>(n, "stores")?
+        let file_sync = read_key<Vec<FileSyncPlan>>(n, "fileSync")?
+        let file_sync_policy = optional_key<FileSyncPolicy>(n, "fileSyncPolicy")?
+        let committed_literal_digests = optional_key<Vec<str>>(n, "committedLiteralDigests")?
+        let metadata = read_key<PlanMetadata>(n, "metadata")?
+        let extensions = read_key<Map<str, std.json.Value>>(n, "extensions")?
+        let router = optional_key<RouterPlan>(n, "router")?
+        let r#requires = optional_key<GlobalRequirements>(n, "requires")?
+        let engine_identity = optional_key<EngineIdentity>(n, "engineIdentity")?
+        AppliedAppPlan { value_model, id, name, slug, root, identity, provider, services, primary_service, routes, networking, stores, file_sync, file_sync_policy, committed_literal_digests, metadata, extensions, router, r#requires, engine_identity }
+    }
+    fn write(x: AppliedAppPlan, mut w: std.json.Writer) {
+        w.begin_object()
+        write_optional(mut w, "valueModel", x.value_model)
+        write_key(mut w, "id", x.id)
+        write_key(mut w, "name", x.name)
+        write_key(mut w, "slug", x.slug)
+        write_key(mut w, "root", x.root)
+        write_optional(mut w, "identity", x.identity)
+        write_key(mut w, "provider", x.provider)
+        write_key(mut w, "services", x.services)
+        write_optional(mut w, "primaryService", x.primary_service)
+        write_key(mut w, "routes", x.routes)
+        write_optional(mut w, "networking", x.networking)
+        write_key(mut w, "stores", x.stores)
+        write_key(mut w, "fileSync", x.file_sync)
+        write_optional(mut w, "fileSyncPolicy", x.file_sync_policy)
+        write_optional(mut w, "committedLiteralDigests", x.committed_literal_digests)
+        write_key(mut w, "metadata", x.metadata)
+        write_key(mut w, "extensions", x.extensions)
+        write_optional(mut w, "router", x.router)
+        write_optional(mut w, "requires", x.r#requires)
+        write_optional(mut w, "engineIdentity", x.engine_identity)
+        w.end_object()
+    }
+}
+
 impl Wire for ServiceDataTreePlannedUser {
     fn read(n: std.json.DocNode) -> ServiceDataTreePlannedUser fails { DecodeError } {
         check_object(n, ["target", "owner", "seededOwners"])?

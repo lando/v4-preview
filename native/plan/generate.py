@@ -109,7 +109,8 @@ class Generator:
                 reads.append(f"        require_literal(n, {k}, {literal(constant)})?")
                 writes.append(f"        w.field_{typ}({k}, {literal(constant)})")
                 continue
-            typ = "ResolvedAt" if key == "resolvedAt" else self.project(value, name + camel(key))
+            owner = "AppPlan" if name == "AppliedAppPlan" and key != "engineIdentity" else name
+            typ = "ResolvedAt" if key == "resolvedAt" else self.project(value, owner + camel(key))
             field = field_name(key)
             call = "read_key" if key in required else "optional_key"
             wire = "write_key" if key in required else "write_optional"
@@ -134,6 +135,8 @@ class Generator:
         read = [f"        check_object(n, [{keys}])?", *reads, f"        {name} {{ {members} }}"]
         write = ["        w.begin_object()", *writes, "        w.end_object()"]
         self.codec(name, "\n".join(read), "\n".join(write))
+        if name == "AppPlan":
+            self.plan_topology(fields[:-1])
 
     def union(self, name: str, members: list[Schema]) -> None:
         if name == "ServicePlan":
@@ -239,6 +242,21 @@ class Generator:
                 conditions.append(f'field_is(n, "defer", .{KINDS[text(mode)]})')
             read.append(f"        if {' && '.join(conditions)} {{ return .{label}(Wire.read<{typ}>(n)?) }}")
         read.append(f'        fail error(.InvalidValue, "valid {name} shape")')
+
+    def plan_topology(self, fields: list[str]) -> None:
+        names = [field.split(":")[0].split()[-1] for field in fields]
+        self.models["AppPlanBase"] = "pub struct AppPlanBase {\n" + "\n".join(fields) + "\n}"
+        borrowed = ",\n        ".join(
+            f"{name}: x.{name}" + ("" if name == "value_model" else ".clone()") for name in names
+        )
+        moved = ",\n        ".join(f"{name}: x.{name}" for name in names)
+        self.codecs["AppPlanBase"] = "\n\n".join([
+            *(f"pub fn {name}.topology(x: {name}) -> AppPlanBase {{\n"
+              f"    AppPlanBase {{\n        {borrowed},\n    }}\n}}"
+              for name in ("AppPlan", "AppliedAppPlan")),
+            "pub fn applied_record(move x: AppPlan, engine_identity: Option<EngineIdentity>) -> AppliedAppPlan {\n"
+            f"    AppliedAppPlan {{\n        {moved},\n        engine_identity: engine_identity.clone(),\n    }}\n}}",
+        ])
 
 
 def main() -> None:
