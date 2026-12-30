@@ -28,3 +28,22 @@ priv fn digest(h: Hash) -> str needs { Bridge } fails { Failure } {
     if Bridge.hash_finish(h, mut bytes) != 0 { fail .Persist }
     std.enc.hex_32(bytes)
 }
+
+pub linear struct Sha256 { priv hash: Hash }
+
+pub fn sha256_start() -> Sha256 needs { Native } fails { Failure } {
+    Sha256 { hash: Bridge.hash_new() ?? fail .Persist }
+}
+
+pub fn sha256_update(mut state: Sha256, bytes: [u8]) needs { Native } fails { Failure } {
+    if Bridge.hash_update(state.hash, bytes) != 0 { fail .Persist }
+}
+
+pub fn sha256_close(move state: Sha256) needs { Native } {
+    let Sha256 { hash } = state
+    Bridge.hash_free(hash)
+}
+
+pub fn sha256_finish(mut state: Sha256) -> str needs { Native } fails { Failure } {
+    digest(state.hash)?
+}
