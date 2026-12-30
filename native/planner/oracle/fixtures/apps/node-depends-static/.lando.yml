@@ -1,0 +1,8 @@
+name: node-depends-static
+services:
+  web:
+    type: "node:22"
+    depends_on:
+      - assets
+  assets:
+    type: static

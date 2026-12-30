@@ -12,6 +12,7 @@ def main():
     name = sys.argv[1]
     app = HERE / "fixtures" / "apps" / name
     home = HERE / "fixtures" / "home"
+    home.mkdir(parents=True, exist_ok=True)
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0"}
     bun = "/home/aaron/.bun/bin/bun"
     out = home / f".{name}.oracle.json"

@@ -1,0 +1,5 @@
+name: node-scanner-false
+services:
+  web:
+    type: "node:22"
+    scanner: false

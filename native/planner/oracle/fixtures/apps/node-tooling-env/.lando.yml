@@ -1,0 +1,13 @@
+name: node-tooling-env
+services:
+  web:
+    type: "node:22"
+tooling:
+  greet:
+    service: web
+    description: Run
+    cmd:
+      - echo
+      - run
+    user: root
+    dir: /app

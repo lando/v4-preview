@@ -1,0 +1,35 @@
+{
+ "document": {
+  "name": "lando-image-volume",
+  "services": {
+   "tool": {
+    "type": "lando",
+    "image": "busybox:1.36",
+    "command": "sleep infinity",
+    "volumes": [
+     {
+      "type": "bind",
+      "source": "./shared",
+      "target": "/shared",
+      "readOnly": true,
+      "createHostPath": true
+     }
+    ]
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "lando-image-volume",
+ "resolvedAt": "2026-12-30T09:34:02.091Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/lando-image-volume/.lando.yml",
+ "files": {}
+}

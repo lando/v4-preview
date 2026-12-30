@@ -34,13 +34,57 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             _ => {},
         }
     }
-    if draft.app_mount is .Some(app) {
+    let app_mount_target = ""
+    if draft.app_mount is .Some(app) { app_mount_target = app.target.clone() }
+    for volume_raw in draft.config.volumes.clone() {
+        let source = ""
+        let target = ""
+        let read_only = false
+        match volume_raw {
+            .Str { value: spec } => {
+                let parts = spec.split(":")
+                if parts.len() < 2 { continue }
+                source = parts[0].clone()
+                target = parts[1].clone()
+                let mode = if parts.len() > 2 { parts[2].clone() } else { "" }
+                read_only = mode.contains("ro")
+            },
+            .Object { keys, values } => {
+                let ks = keys.view_of()
+                let vs = values.view_of()
+                for idx in 0..ks.len() {
+                    if ks[idx] == "source" {
+                        if vs[idx] is .Str { value: text } { source = text.clone() }
+                    } else if ks[idx] == "target" {
+                        if vs[idx] is .Str { value: text } { target = text.clone() }
+                    } else if ks[idx] == "readOnly" {
+                        if vs[idx] is .Bool { value: flag } { read_only = flag }
+                    }
+                }
+            },
+            _ => continue,
+        }
+        let relative = source.starts_with(".")
+        let resolved = if relative {
+            let rest = if source.starts_with("./") { source[2..].clone() } else if source == "." { "" } else { source[1..].clone() }
+            if rest.is_empty() { ctx.app_root.clone() } else { "${ctx.app_root}/${rest}" }
+        } else { source }
         mounts.push(.Bind { value: plan.BindMountPlan {
-            source: app.source.clone(), target: app.target.clone(), read_only: app.read_only,
-            realization: .Passthrough, role: .Some(.App),
-            excludes: .Some(app.excludes.clone()), includes: .Some(app.includes.clone()),
-            origin: .Some(.Service), relative_to: .Some(.App),
+            source: resolved, target: target.clone(), read_only,
+            realization: .Passthrough, origin: .Some(.Authored),
+            relative_to: if relative { .Some(.App) } else { .None },
         } })
+    }
+    if draft.app_mount is .Some(app) {
+        if app.target != app_mount_target { app_mount_target = app.target.clone() }
+        if app.target != "" {
+            mounts.push(.Bind { value: plan.BindMountPlan {
+                source: app.source.clone(), target: app.target.clone(), read_only: app.read_only,
+                realization: .Passthrough, role: .Some(.App),
+                excludes: .Some(app.excludes.clone()), includes: .Some(app.includes.clone()),
+                origin: .Some(.Service), relative_to: .Some(.App),
+            } })
+        }
     }
     for mount in draft.mounts.clone() { mounts.push(mount.clone()) }
     for store in draft.stores.clone() {
@@ -126,9 +170,49 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         extension_set(mut draft, "@lando/core/command-supervision", json_str("service-run"))
     }
     let route_refs = Vec.new<plan.RouteRef>()
-    if route is .Some(info) { route_refs.push(plan.RouteRef { index: info.index.to_f64() }) }
+    if route is .Some(info) {
+        for index in info.indexes.clone() { route_refs.push(plan.RouteRef { index: index.to_f64() }) }
+    }
     let endpoints = Vec.new<plan.EndpointPlan>()
     for spec in draft.endpoints.clone() { endpoints.push(endpoint_plan(spec)) }
+    for port_raw in draft.config.ports.clone() {
+        let host_port = 0u64
+        let container_port = 0u64
+        match port_raw {
+            .Str { value: spec } => {
+                let parts = spec.split(":")
+                if parts.len() < 2 { continue }
+                host_port = std.num.parse_u64(parts[0].clone()) ?? 0u64
+                container_port = std.num.parse_u64(parts[1].clone()) ?? 0u64
+            },
+            .Object { keys, values } => {
+                let ks = keys.view_of()
+                let vs = values.view_of()
+                for idx in 0..ks.len() {
+                    if ks[idx] == "target" {
+                        match vs[idx] { .Number { value } => container_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
+                    } else if ks[idx] == "published" {
+                        match vs[idx] { .Number { value } => host_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
+                    }
+                }
+            },
+            _ => continue,
+        }
+        for published_for in draft.endpoints.clone() {
+            if published_for.port != container_port.to_i64() { continue }
+            let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" { .Udp } else { .Tcp }
+            let scan: Option<plan.EndpointScan> = if published_for.protocol == "http" || published_for.protocol == "https" {
+                .Some(plan.EndpointScan { path: .Some("/"), ok_codes: .Some([]) })
+            } else { .None }
+            endpoints.push(.Published { value: plan.EndpointPlanPublished {
+                protocol, port: container_port.to_i64(),
+                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(host_port.to_i64()) },
+                name: .Some(published_for.name.clone()),
+                primary: if published_for.primary { .Some(.Yes) } else { .None },
+                scan,
+            } })
+        }
+    }
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
     let planned_port: Option<i64> = match draft.planned_port {

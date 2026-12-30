@@ -1,0 +1,7 @@
+name: node-build-app
+services:
+  web:
+    type: "node:22"
+    build:
+      app:
+        - npm run migrate

@@ -1,0 +1,8 @@
+name: node-storage-object
+services:
+  web:
+    type: "node:22"
+    storage:
+      - store: shared
+        target: /shared
+        scope: app

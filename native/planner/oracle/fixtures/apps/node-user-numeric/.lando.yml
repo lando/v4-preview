@@ -1,0 +1,5 @@
+name: node-user-numeric
+services:
+  web:
+    type: "node:22"
+    user: "1000:1000"
