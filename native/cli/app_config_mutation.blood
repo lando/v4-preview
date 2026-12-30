@@ -15,7 +15,7 @@ priv fn write_input_failure(id: str, inv: Invocation, error: WriteInputIssue) ->
     cli_failure(id, inv, cli_report(id, ui.Failure {
         code: "LandofileWriteValidationError", body: error.message.clone(), remediation: error.remediation.clone(),
         structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
-        extra: [ui.Detail { key: "file", value: error.file.clone() }, ui.Detail { key: "issues", value: "\n${error.issue}" }],
+        extra: [ui.Detail { key: "file", value: error.file.clone() }],
     }), 1)
 }
 
