@@ -1,0 +1,85 @@
+namespace lando
+
+enum InitAnswerError {
+    Unknown,
+    Invalid { name: str, kind: str, remediation: str },
+    Excluded { name: str, kind: str, reason: str },
+    Manifest,
+}
+
+priv fn coerce_init_option(type: std.json.Value, input: str) -> Option<std.json.Value> needs { templates.Publication } {
+    match field_text(type, "kind") {
+        "enum" => {
+            for candidate in init_list(landofile.object_get(type, "values") ?? .Null) {
+                if landofile.as_text(candidate) == input { return .Some(candidate.clone()) }
+            }
+            .None
+        },
+        "boolean" => match input { "true" => .Some(.Bool(true)), "false" => .Some(.Bool(false)), _ => .None },
+        "string" => {
+            // The bundled descriptors use ERE syntax except for noncapturing groups.
+            let pattern = field_text(type, "pattern").replace("(?:", "(")
+            if pattern.is_empty() || templates.Publication.matches(pattern, input) == 1 {
+                .Some(landofile.json_str(input))
+            } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+struct InitAnswers { result: std.json.Value, options: std.json.Value }
+
+fn init_answers(row: InitManifest, name: str, supplied: std.json.Value) -> InitAnswers
+    needs { templates.Publication } fails { InitAnswerError } {
+    let result = landofile.json_object()
+    for key in landofile.object_keys(supplied) {
+        if key == "name" { continue }
+        let type = landofile.object_get(row.options, key) ?? fail .Unknown
+        let input = field_text(supplied, key)
+        let .Some(value) = coerce_init_option(type, input) else {
+            let message = ""
+            for prompt in row.prompts {
+                if prompt.name == key { message = field_text(prompt.validate, "message") }
+            }
+            if message.is_empty() { message = "Supply a value matching the recipe option descriptor." }
+            fail .Invalid { name: key.clone(), kind: field_text(type, "kind"), remediation: message }
+        }
+        result = landofile.object_put(result, key, value.clone())
+    }
+    result = landofile.object_put(result, "name", landofile.json_str(name))
+    let options = landofile.json_object()
+    for prompt in row.prompts {
+        let key = prompt.name
+        let fixed = landofile.object_get(result, key)
+        let value = fixed ?? landofile.object_get(row.defaults, key) ?? fail .Manifest
+        let scope = init_scope(name, options)
+        let excluded = Vec.new<std.json.Value>()
+        for constraint in prompt.constraints {
+            let selected = try { init_when(constraint.when, scope)? } catch { landofile.Error { .. } => fail .Manifest }
+            if !selected { continue }
+            for candidate in constraint.exclude {
+                if !excluded.contains(candidate) { excluded.push(candidate.clone()) }
+            }
+            if fixed.is_some() && constraint.exclude.contains(value) {
+                let reason = try { landofile.render_text_template(row.id, constraint.message, scope)? }
+                    catch { landofile.Error { .. } => fail .Manifest }
+                fail .Excluded { name: key.clone(), kind: prompt.type.clone(), reason }
+            }
+        }
+        if fixed.is_none() && excluded.contains(value) {
+            let type = landofile.object_get(row.options, key) ?? fail .Manifest
+            let choices = init_list(landofile.object_get(type, "values") ?? .Null)
+            let found = false
+            for choice in choices {
+                if excluded.contains(choice) { continue }
+                value = choice.clone()
+                found = true
+                break
+            }
+            if !found { fail .Manifest }
+        }
+        options = landofile.object_put(options, key, value.clone())
+        result = landofile.object_put(result, key, value.clone())
+    }
+    InitAnswers { result, options }
+}

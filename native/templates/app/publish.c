@@ -386,6 +386,7 @@ uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
     return 0;
 }
 #endif
+
 uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
                                   const uint8_t *plan, size_t length,
                                   uint64_t mode, uint64_t allow_lando) {
@@ -399,6 +400,27 @@ uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
 }
 #endif
 
+#if defined(__linux__) || defined(__APPLE__)
+#include <regex.h>
+uint64_t lando_template_matches_v1(const uint8_t *pattern, size_t size,
+                                   const uint8_t *text, size_t length) {
+    if (!size || size > 255 || length > 4096 || memchr(text, 0, length)) return 0;
+    char expr[256] = {0}, value[4097] = {0};
+    memcpy(expr, pattern, size);
+    memcpy(value, text, length);
+    regex_t re;
+    if (regcomp(&re, expr, REG_EXTENDED | REG_NOSUB)) return 0;
+    int result = regexec(&re, value, 0, NULL, 0);
+    regfree(&re);
+    return result == 0;
+}
+#else
+uint64_t lando_template_matches_v1(const uint8_t *pattern, size_t size,
+                                   const uint8_t *text, size_t length) {
+    (void)pattern; (void)size; (void)text; (void)length;
+    return 0;
+}
+#endif
 uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size,
                                         const uint8_t *plan, size_t length, uint64_t dry_run,
                                         const uint8_t *cwd, size_t cwd_len) {

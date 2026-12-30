@@ -106,7 +106,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     unknown(token, inv)
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock } {
     let args = std.os.args()
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
@@ -119,6 +119,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         }
         return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
     }
+    let host = ui.host()
+    let inv = parse(args, host)
+    if provide { templates.Publication } { run_named_init(inv) } is .Some(status) { return status }
     let bundled_create = templates.owned_bundled_create(args)
     let bundled_init = bundled_init_request(args)
     if !bundled_create.is_none() || !bundled_init.is_none() {
@@ -134,8 +137,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
-    let host = ui.host()
-    let inv = parse(args, host)
     let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(inv) }
     if scoped is .Some(response) {
         let terminal = ui.committer()
