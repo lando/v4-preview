@@ -42,6 +42,10 @@ Shared behavior is implemented once in `features.blood` (`lando.env`, `lando.app
 
 Installed plugins use the same `Family`/`FeatureSpec`/`ServiceDraft` contract. Keep `TypeDef`/`TypeResolution` data plain and owned so the SDK can construct plugin contributions without importing the planner core; the planner core only consumes the resolved seed and draft.
 
+## Waiting on Landofile source mapping
+
+Recipe tooling provenance (lamp, backdrop, joomla, laravel `mariadb`, craft) compares as `variants/N/config/...` in the TypeScript plan and `tooling/<task>` or `services/<name>/type` in this planner. That is not a native path-construction bug: `engine/src/planner/tooling-provenance.ts` calls `getLandofileValueSource(input.provenance, ["tooling", name])`, which rewrites the flattened path through the load-time site map to the recipe source (`variants/N/config/tooling/create-project`, `variants/N/config/services/database/type`, and nested override paths). The oracle `compare.py` input has no that map, so this planner must not invent it. `landofile.LoadScoped` is the owner; when it records file, line and path per node, pass that map into `PlanRequest` / `plan_app` and resolve origins the same way `getLandofileValueSource` does. Until then those five recipes stay waiting.
+
 ## App-level facts
 
 After family resolution and feature application, `assemble_plan.blood` derives routes, networking, stores, file-sync policy, effective tooling, provenance, launchers and invocation sites from the finished drafts in one pass each. Families never write a `ServicePlan` and never teach the app assembler about their type.
