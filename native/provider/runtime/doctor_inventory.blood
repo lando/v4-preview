@@ -130,6 +130,17 @@ pub fn listed_snapshots(engine: CheckedEngine, cancel: CancelToken) -> Vec<Liste
     std.json.decode<Vec<ListedSnapshot>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
 }
 
+pub fn listed_external_podman_snapshots(paths: state.Paths, endpoint: str, cancel: CancelToken) -> Vec<ListedSnapshot>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let socket = std.text.strip_prefix(endpoint, "unix://") ?? fail .DockerEndpoint
+    if !std.path.is_abs(socket) || std.path.normalize(socket) != socket || socket == paths.provider_socket_path {
+        fail .DockerEndpoint
+    }
+    let engine = open_engine(Runtime { dialect: .Podman, socket, data_root: paths.roots.user_data_root.clone(),
+        cache_root: paths.roots.user_cache_root.clone() }, .None, cancel)?
+    listed_snapshots(engine, cancel)?
+}
+
 pub fn managed_scheduler(engine: CheckedEngine) -> (Option<str>, bool)
     needs { std.sys.Fs } fails { Failure } {
     let .Some(proof) = engine.client.managed else { fail managed_refused() }

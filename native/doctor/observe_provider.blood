@@ -692,7 +692,7 @@ pub fn observe_socket_proxy(paths: state.Paths, host: state.Host, config_tree: s
 }
 
 pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, host: state.Host,
-    env: state.Env, options: DoctorOptions) -> ProviderSectionResult needs {
+    env: state.Env, options: DoctorOptions, version: str) -> ProviderSectionResult needs {
     std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, state.StateHost,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
@@ -769,13 +769,15 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         let bin = resolve_runtime_bin_dir(paths)
         let bin_opt: Option<str> = if bin.is_empty() { .None } else { .Some(bin) }
         let http = observe_loopback_snapshot(pair.0, "http", bin_opt, platform)
+        let https = observe_loopback_snapshot(pair.1, "https", bin_opt, platform, false)
         if http.kind == "leftover-rootlessport" {
             skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTP forwarder could not be associated with a stopped router."))
-        } else {
-            for finding in proxy_loopback_ports_checks([http]) { findings.push(at("provider", finding.clone())) }
         }
-        if tcp_probe("127.0.0.1", pair.1, 200) != "refused" {
+        if https.kind == "unknown" {
             skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTPS forwarder's HTTP response was not verified."))
+        }
+        for finding in proxy_loopback_ports_checks(if http.kind == "leftover-rootlessport" { [https] } else { [http, https] }) {
+            findings.push(at("provider", finding.clone()))
         }
     } else {
         for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
@@ -829,12 +831,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         findings.push(at("provider", finding))
     }
     // Lando 3 plugin contributions.
-    let app_context = options.app
-    findings.push(at("provider", lando3_leftovers_check(Lando3LeftoversFacts {
-        app_context,
-        provider_id: id.clone(),
-        resources_available: false,
-    })))
+    findings.push(at("provider", lando3_leftovers_check(observe_legacy_resources(paths, options.app, id, version))))
     let shadow_facts = observe_executable_location(env.clone(), platform.clone())
     findings.push(at("provider", lando3_shadow_check(shadow_facts)))
     let readiness = observe_setup_readiness(paths)
@@ -848,11 +845,11 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
     if facts.available && facts.state != "idle" {
         let umask: Observation<ExecUmaskFacts> = if facts.state == "running" && docker is .Some((_, endpoint)) {
             match try provider_runtime.docker_has_running_containers(endpoint.socket_path, .{ deadline_ms: 1500 }) {
-                .Ok(true) => .NotPorted("Exec umask probes for this provider are unavailable."),
+                .Ok(true) => observe_umask(paths, facts, version),
                 .Ok(false) => .Absent,
                 .Err(_) => .NotPorted("The Docker container inventory could not be read."),
             }
-        } else { observe_umask(paths, facts) }
+        } else { observe_umask(paths, facts, version) }
         match umask {
             .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
             .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
