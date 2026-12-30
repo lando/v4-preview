@@ -1,0 +1,107 @@
+namespace lando
+
+fn landofile_failure(id: str, inv: Invocation, err: landofile.Error) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    let fields: Vec<ui.Detail> = []
+    if !err.file.is_empty() { fields.push(ui.Detail { key: "filePath", value: err.file.clone() }) }
+    if !err.path.is_empty() { fields.push(ui.Detail { key: "path", value: err.path.clone() }) }
+    cli_failure(id, inv, cli_report(id, ui.Failure { code: err.tag.clone(),
+        body: err.message.clone(), remediation: err.remediation.clone(), extra: fields }),
+        if err.tag.ends_with("UnsupportedError") || err.tag == "Unsupported" { 2 } else { 1 })
+}
+
+priv fn read_global(paths: std.json.Value, validate: bool) -> landofile.Document
+    needs { std.sys.Fs, std.sys.Env } fails { landofile.Error, std.sys.IoError } {
+    let dist = (paths.get("distLandofile") ?? .Null).as_str() ?? ""
+    let overlay = (paths.get("userLandofile") ?? .Null).as_str() ?? ""
+    let files: Vec<str> = []
+    let layers: Vec<str> = []
+    let contents: Vec<str> = []
+    if std.sys.Fs.exists(dist)? {
+        files.push(dist.clone())
+        layers.push("dist")
+        contents.push(landofile.utf8_lossy(std.sys.Fs.read(dist)?))
+    }
+    if (validate || !files.is_empty()) && std.sys.Fs.exists(overlay)? {
+        files.push(overlay.clone())
+        layers.push("canonical")
+        contents.push(landofile.utf8_lossy(std.sys.Fs.read(overlay)?))
+    }
+    if files.is_empty() {
+        let value = std.json.object()
+        value.push("name", .Str("global"))
+        value.push("services", std.json.object().finish())
+        return landofile.Document { value: value.finish() }
+    }
+    landofile.compile_contents(files, layers, contents, "global")?
+}
+
+fn global_config(id: str, inv: Invocation) -> support.Response
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let nested = id == "meta:global:config"
+    let verb = if nested { input.positionals.get_cloned(0) ?? "view" } else { "validate" }
+    let key = input.positionals.get_cloned(1) ?? (input.values("path").get_cloned(0) ?? "")
+    if verb == "describe" { return config_description(id, inv, key, "Global Landofile") }
+    if verb != "view" && verb != "get" && verb != "validate" { return not_implemented(id, inv) }
+    if verb == "get" && key.is_empty() { return not_implemented(id, inv) }
+    let installation = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let handle = match in_use(installation) {
+        .Ok(handle) => handle,
+        .Err(error) => return in_use_failure(id, inv, error),
+    }
+    defer handle.release()
+    let root = installation.global_app_root
+    let dist = std.path.join(root, ".lando.dist.yml")
+    let overlay = std.path.join(root, ".lando.yml")
+    let paths = std.json.object()
+    paths.push("root", .Str(root))
+    paths.push("distLandofile", .Str(dist.clone()))
+    paths.push("userLandofile", .Str(overlay.clone()))
+    let path_value = paths.finish()
+    let doc = try { read_global(path_value, verb == "validate")? } catch {
+        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
+            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
+        std.sys.IoError { .. } => return not_implemented(id, inv),
+    }
+    if doc.issues.get_view(0) is .Some(issue) { return landofile_failure(id, inv, issue) }
+    let out = std.json.object()
+    if verb == "validate" {
+        out.push("subcommand", .Str("validate"))
+        out.push("valid", .Bool(true))
+        out.push("issues", landofile.json_list())
+        out.push("filePath", .Str(overlay.clone()))
+        return safe_config_result(id, inv, out.finish(), "$overlay: valid.")
+    }
+    let .Ok(safe) = try ui.redactor([]).value(doc.value) else { return not_implemented(id, inv) }
+    if !key.is_empty() {
+        if verb == "get" {
+            out.push("subcommand", .Str("get"))
+            out.push("key", .Str(key.clone()))
+        } else {
+            out.push("source", .Str("global"))
+            out.push("path", .Str(key.clone()))
+        }
+        let .Ok(selected) = config_selector(safe, key) else { return not_implemented(id, inv) }
+        if selected is .Some(value) { out.push("value", value.clone()) }
+        return safe_config_result(id, inv, out.finish(), config_value_text(selected))
+    }
+    let app = (safe.get("name") ?? .Null).as_str() ?? "global"
+    let materialized = !doc.sources.is_empty()
+    let services_value = safe.get("services") ?? .Null
+    let services = config_members(services_value)
+    let names = if services.is_empty() { "(none)" } else { std.text.join(services, ", ") }
+    let source = if materialized { "generated" } else { "not installed" }
+    out.push("app", .Str(app.clone()))
+    out.push("source", .Str("global"))
+    out.push("materialized", .Bool(materialized))
+    out.push("distLandofile", .Str(dist.clone()))
+    out.push("userLandofile", .Str(overlay.clone()))
+    out.push("paths", path_value)
+    out.push("landofile", safe)
+    safe_config_result(id, inv, out.finish(), "app\t$app\nsource\t$source\ndist\t$dist\noverlay\t$overlay\nservices\t$names")
+}

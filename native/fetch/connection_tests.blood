@@ -1,0 +1,39 @@
+namespace fetch
+
+test "both header and total deadlines bound a stalled resolver" {
+    provide { std.sys.Host } {
+        for control in [Control { headers_ms: 10 }, Control { deadline_ms: 10 }] {
+            let deadline = until(control.headers_ms, until(control.deadline_ms, std.u64.MAX))
+            let polls = 0u64
+            let result = try wait_lookup(control, deadline) { =>
+                polls += 1
+                if polls > 100 { -1i32 } else { 0i32 }
+            }
+            assert result is .Err(.Timeout)
+        }
+    }
+}
+
+test "connection_target bypasses lookup of a non-resolving URL host" {
+    provide { std.sys.Host, Native } {
+        let control = Control { deadline_ms: 2000, headers_ms: 2000, idle_ms: 2000 }
+        let trust = Trust { allow_private_hosts: ["127.0.0.1"], proxy: .Some(Proxy {}) }
+        let targeted = Request {
+            url: "https://this-host-must-not-resolve.invalid:9/",
+            redirect: .Manual,
+            control: control,
+            trust: trust.clone(),
+            connection_target: .Some("127.0.0.1"),
+        }
+        let hit = try stream(targeted) { _, _ => .None }
+        assert !(hit is .Err(.HostNotFound) | .Err(.DnsTemporary))
+        let missing = Request {
+            url: "https://this-host-must-not-resolve.invalid:9/",
+            redirect: .Manual,
+            control: control,
+            trust: trust,
+        }
+        let miss = try stream(missing) { _, _ => .None }
+        assert miss.is_err()
+    }
+}

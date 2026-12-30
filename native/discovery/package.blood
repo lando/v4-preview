@@ -1,6 +1,6 @@
 Package {
     name: "discovery"
     entry: "discovery.main"
-    caps: [.Fs, .Stdio, .Env]
-    deps: [Dep { name: "support", caps: [] }, Dep { name: "config", source: .Path { path: "../config" }, caps: [] }, Dep { name: "cache", caps: [] }]
+    caps: [.Fs, .Stdio, .Env, .Clock, .Process]
+    deps: [Dep { name: "support", caps: [] }, Dep { name: "config", source: .Path { path: "../config" }, caps: [] }, Dep { name: "cache", caps: [] }, Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }]
 }

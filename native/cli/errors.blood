@@ -164,7 +164,8 @@ fn selection_error(inv: Invocation) -> support.Response {
 }
 
 priv fn format_diagnostic(command: str, inv: Invocation) -> Diagnostic {
-    let formats = if command == "meta:recipes:list" { "text, json, yaml, table" } else { "text, json, yaml" }
+    let formats = if load_spec(command) is .Some(spec) { std.text.join(advertised_formats(spec), ", ") }
+        else { "text, json, yaml" }
     Diagnostic {
         command: command.clone(), tag: "RendererSelectionError",
         message: "$command does not support result format \"${inv.format}\". Allowed: $formats.",
@@ -240,6 +241,13 @@ fn malformed_flag(command: str, flag: str, issue: str, inv: Invocation) -> suppo
 }
 
 fn not_implemented(id: str, inv: Invocation) -> support.Response {
+    if id == "meta:update" {
+        return Diagnostic {
+            command: id.clone(), tag: "NotImplementedError", key: "commandId", detail: id.clone(),
+            message: "Command meta:update is not implemented. Native updates require signed release manifests and offline Sigstore verification.",
+            remedy: "Use the installer that manages this copy, or install a verified release manually. No files were changed.",
+        }.emit(inv)
+    }
     let plan: Option<UnavailableNotice> = Option.None
     if load_spec(id) is .Some(spec) { plan = spec.unavailable }
     let message = if plan is .Some(row) { "Command $id is not implemented. ${row.summary}" }

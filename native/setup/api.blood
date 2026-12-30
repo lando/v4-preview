@@ -40,12 +40,10 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
             "Use the reference CLI on this platform.",
         ))
     }
-    if !options.skip_install_ca || !options.skip_proxy || !options.skip_shell_integration {
-        return .Err(unavailable(
-            "Native setup implements only the managed runtime; certificate trust, proxy and shell integration are not ported.",
-            "Pass --skip-install-ca --skip-proxy --skip-shell-integration for this build.",
-        ))
-    }
+    let features = Vec.new<str>()
+    if !options.skip_install_ca { features.push("system certificate trust installation") }
+    if !options.skip_proxy { features.push("proxy ports and private DNS") }
+    if !features.is_empty() { return .Err(.UnportedSetup { features }) }
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
     let .Some(pin) = bundle_pin(arch.clone()) else {
         return .Err(bundle_checksum(
@@ -67,7 +65,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     let skipped = Vec.new<str>()
     skipped.push("certificate authority trust")
     skipped.push("proxy")
-    skipped.push("shell integration")
+    if options.skip_shell_integration { skipped.push("shell integration") }
     let plan = SetupPlan {
         provider: "lando",
         platform: pin.platform.clone(),
@@ -82,6 +80,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         skipped,
         changes: Vec.new<str>(),
         paths: installation.clone(),
+        skip_shell: options.skip_shell_integration,
     }
     let final_plan = SetupPlan {
         provider: plan.provider.clone(),
@@ -97,6 +96,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         skipped: plan.skipped.clone(),
         changes: plan_changes(plan.clone()),
         paths: plan.paths.clone(),
+        skip_shell: plan.skip_shell,
     }
     .Ok(final_plan)
 }
@@ -129,7 +129,6 @@ fn adopt_existing_setup(paths: state.Paths, pin: BundlePin, private_dir: str, ui
     let cgroups = recorded_cgroups(paths.clone(), pid) ?? "shared"
     let runtime = ready_from_launch(paths.clone(), RUNTIME_VERSION.clone(), podman.clone(), pid, cgroups, true)
     write_setup_state(paths.clone(), podman.clone(), pin)?
-    write_readiness(paths.clone(), runtime.clone(), podman)?
     .Ok(runtime)
 }
 
@@ -198,15 +197,40 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     let runtime = ready_from_launch(paths.clone(), RUNTIME_VERSION.clone(), podman.clone(), launched.pid,
         launched.container_cgroups.clone(), false)
     write_setup_state(paths.clone(), podman.clone(), plan.bundle)?
-    write_readiness(paths.clone(), runtime.clone(), podman)?
     .Ok(runtime)
+}
+
+fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
+    write_readiness(plan.paths, .Applying)?
+    let outcome: Result<ReadyRuntime, Failure> = match ensure_local_ca() {
+        .Ok(_) => apply_locked(plan),
+        .Err(error) => .Err(error),
+    }
+    match outcome {
+        .Ok(runtime) => {
+            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell })?
+            .Ok(runtime)
+        },
+        .Err(error) => {
+            let _ = write_readiness(plan.paths, .Failed)
+            .Err(error)
+        },
+    }
 }
 
 pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
-        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let plan = approved.plan.clone()
-    match state.with_provider_launch_lock(plan.paths.clone(), { => apply_locked(plan.clone()) }) {
+    let nft_found = for directory in host_value("PATH").split(":") {
+        if !directory.starts_with("/") { continue }
+        if (try std.sys.Fs.stat(std.path.join(directory, "nft"))) is .Ok(info) &&
+            info.kind is .File && (info.mode & 73u16) != 0 { break true }
+    } else { false }
+    if !nft_found { return .Err(.UnportedSetup { features: ["managed nftables helper provisioning (no executable nft on PATH)"] }) }
+    match state.with_provider_launch_lock(plan.paths.clone(), { => record_setup(plan) }) {
         .Ok(result) => result,
         .Err(error) => .Err(lock_failure(error)),
     }
@@ -307,11 +331,19 @@ pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
     }
 }
 
-fn shutdown_locked(paths: state.Paths, private_dir: str, uid: u64) -> Result<ShutdownResult, Failure>
+fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
+    let uid = current_uid()?
+    let private_dir = match private_dir_from_launch_record(paths.clone()) {
+        .Some(value) => value,
+        .None => match resolve_runtime_base(paths.clone()) {
+            .Ok(pair) => pair.1.clone(),
+            .Err(_) => "",
+        },
+    }
     let before = receipt_generation_before_shutdown(paths.clone())
-    let result = teardown_runtime(paths.clone(), private_dir, uid)
+    let result = teardown_runtime(paths.clone(), private_dir, uid)?
     if result.quiescent && before is .Some(generation) {
         let _ = quiesce_runtime(paths.clone(), generation)
     }
@@ -324,17 +356,12 @@ pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {
         .Linux => {
-            let uid = current_uid()?
-            let private_dir = match private_dir_from_launch_record(paths.clone()) {
-                .Some(value) => value,
-                .None => match resolve_runtime_base(paths.clone()) {
-                    .Ok(pair) => pair.1.clone(),
-                    .Err(_) => "",
-                },
-            }
-            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone(), private_dir.clone(), uid) }) {
+            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone()) }) {
                 .Ok(result) => result,
-                .Err(_) => .Ok(teardown_runtime(paths, private_dir, uid)),
+                .Err(error) => .Err(Failure.ShutdownLock {
+                    message: "The managed runtime was not stopped. ${error.message()}",
+                    remediation: error.remediation(),
+                }),
             }
         },
         .External => .Ok(ShutdownResult {

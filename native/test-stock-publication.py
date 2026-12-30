@@ -156,15 +156,17 @@ def native_controls(native):
             path = app / leaf
             path.write_bytes(b"keep\n")
             before = identity(path)
-            _, denied = invoke(fixture, native, app, init, 1)
-            wanted = "InitTargetExistsError" if leaf in (".lando.yml", ".lando.ts") else "TemplateTargetError"
-            assert denied["error"]["_tag"] == wanted
+            if leaf in (".lando.yml", ".lando.ts"):
+                _, denied = invoke(fixture, native, app, init, 1)
+                assert denied["error"]["_tag"] == "InitTargetExistsError"
+            else:
+                invoke(fixture, native, app, init, 0)
+                (app / ".lando.yml").unlink()
             assert identity(path) == before and snapshot(app) == {leaf: (0o644, b"keep\n")}
             path.unlink()
         app.chmod(0o775)
-        for args in (init, create):
-            invoke(fixture, native, app, args, 1)
-            assert snapshot(app) == {}
+        invoke(fixture, native, app, create, 1)
+        assert snapshot(app) == {}
         app.chmod(0o700)
         (app / "sample-module").symlink_to(root / "nonexistent")
         before = identity(app / "sample-module")

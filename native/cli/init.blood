@@ -1,0 +1,286 @@
+namespace lando
+
+priv struct InitDiagnostic {
+    tag: str, message: str, remediation: str,
+    fields: Vec<(str, str)> = [],
+    cause: Option<InitCause> = .None,
+}
+
+@derive(std.Json)
+priv struct InitCause { reason: str, _tag: str, message: str, remediation: str }
+
+priv fn init_failure(inv: Invocation, error: InitDiagnostic) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    if inv.format == "json" || inv.format == "yaml" {
+        let out = std.json.Writer.new()
+        out.begin_object()
+        out.field_str("_tag", error.tag)
+        out.field_str("message", error.message)
+        out.field_str("remediation", error.remediation)
+        for field in error.fields { out.field_str(field.0, field.1) }
+        if error.cause is .Some(cause) { out.field("cause", cause) }
+        out.end_object()
+        let envelope = support.envelope("apps:init", false, out.finish())
+        let text = if inv.format == "json" { envelope } else {
+            let .Ok(doc) = try std.json.Value.parse(envelope) else { return 1 }
+            let .Ok(yaml) = try ui.yaml_document(doc) else { return 1 }
+            yaml
+        }
+        return ui.committer().commit([ui.line(.Stdout, text)], 1)
+    } else {
+        let text = "${error.message}\n  ↳ ${error.remediation}\ncode: ${error.tag}\ncommandId: apps:init"
+        for field in error.fields { text.push("\n${field.0}: ${field.1}") }
+        if lint_paths() is .Some(roots) { text.push("\nlogsDir: ${roots.cache}/logs\ncacheDir: ${roots.cache}") }
+        std.sys.Stdio.eprintln(text)
+    }
+    1
+}
+
+priv fn init_unavailable(inv: Invocation, recipe: str, reason: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let _ = init_failure(inv, InitDiagnostic { tag: "NotImplementedError",
+        message: "Native apps:init cannot initialize recipe $recipe: $reason",
+        remediation: "Use the reference CLI for this input." })
+    2
+}
+
+priv fn init_answer_failure(inv: Invocation, error: InitAnswerError) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let diagnostic = match error {
+        .Unknown | .Manifest => InitDiagnostic { tag: "RecipeInitBlockedError",
+            message: "Recipe initialization blocked at validate; no scaffold was written.",
+            remediation: "Correct the recipe inputs, translator, or encoder before retrying initialization.",
+            fields: [("stage", "validate")],
+        },
+        .Invalid { name, kind, remediation } => InitDiagnostic { tag: "RecipePromptValidationError",
+            message: "Invalid answer for recipe option $name.", remediation: remediation.clone(),
+            fields: [("promptName", name.clone()), ("promptType", kind.clone()), ("issue", "Option does not match its declared type.")],
+        },
+        .Excluded { name, kind, reason } => InitDiagnostic { tag: "PromptValidationError",
+            message: "Invalid value for prompt \"$name\": $reason", remediation: reason.clone(),
+            fields: [("promptName", name.clone()), ("promptType", kind.clone()), ("issue", reason.clone())],
+        },
+    }
+    init_failure(inv, diagnostic)
+}
+
+priv fn init_default_name(path: str) -> str {
+    let parts = path.split("/")
+    let raw = std.text.ascii_lower_str(parts[parts.len() - 1])
+    let slug = ""
+    let gap = false
+    for c in raw.chars() {
+        if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+            if gap && !slug.is_empty() { slug.push("-") }
+            slug.push_scalar(c)
+            gap = false
+        } else { gap = true }
+    }
+    if slug.is_empty() { return "app" }
+    if !std.text.is_ascii_lower(slug.byte(0)) || !templates.reserved_slug(slug).is_empty() {
+        return "app-$slug"
+    }
+    slug
+}
+
+priv fn canonical_init_root(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    match try std.sys.Fs.resolve(path) {
+        .Ok(root) => root,
+        .Err(e) => {
+            if !(e.kind is .NotFound) { fail e }
+            match try std.sys.Fs.lstat(path) {
+                .Ok(_) => fail e,
+                .Err(missing) => if !(missing.kind is .NotFound) { fail missing },
+            }
+            let .Ok(parent) = try std.path.parent(path) else { fail e }
+            if parent == path { fail e }
+            let ancestor = canonical_init_root(parent)?
+            let parts = path.split("/")
+            std.path.join(ancestor, parts[parts.len() - 1])
+        },
+    }
+}
+
+fn run_bundled_init(inv: Invocation) -> Option<u8>
+    needs { templates.Publication, state.StateHost, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
+    if canonical(inv.command) != "apps:init" || inv.help || inv.version || !inv.error.is_empty() ||
+        inv.has_jq || (inv.format != "text" && inv.format != "json" && inv.format != "yaml") { return .None }
+    let .Some(spec) = load_spec("apps:init") else { return .None }
+    let input = parse_command(spec, inv.rest)
+    if !input.error.is_empty() || input.positionals.len() > 1 { return .None }
+    let recipe = input.values("recipe").get_cloned(0) ?? "empty"
+    let named = input.values("name").get_cloned(0) ?? ""
+    let destination = input.positionals.get_cloned(0) ?? if named.is_empty() { "." } else { named.clone() }
+    if inv.format == "text" && inv.policy.interactive && !inv.policy.yes &&
+        input.values("interactive").get_cloned(0) != .Some("false") {
+        return .Some(init_unavailable(inv, recipe, "interactive prompts are not available; supply --yes or --no-interactive."))
+    }
+    let supported: Vec<str> = ["yes", "recipe", "name", "answer", "answers", "option", "interactive", "trust"]
+    for flag in input.flags { if !supported.contains(flag.name) { return .None } }
+    let .Ok(rows) = try std.json.decode<Vec<InitManifest>>(recipe_init_manifest()) else { return .Some(2) }
+    let host = state.current_host()
+    let sources = state.read_sources(host, state.Env.from_process(), state.RootOverrides {}, true, true)
+    if sources.has_env_rejections() || sources.has_errors() || !sources.valid_installation() {
+        return .Some(init_unavailable(inv, recipe, "installation configuration is invalid."))
+    }
+    let .Ok(roots) = sources.resolve_roots(["userConfRoot", "userCacheRoot", "userDataRoot", "systemPluginRoot"]) else {
+        return .Some(init_unavailable(inv, recipe, "installation roots could not be resolved."))
+    }
+    let paths = state.paths_for(roots, host)
+    .Some(match state.with_in_use(paths, .Shared, { => {
+        initialize_with_sources(inv, input, rows, destination, recipe, paths)
+    } }) {
+        .Ok(status) => status,
+        .Err(.Timeout { .. }) => init_failure(inv, InitDiagnostic {
+            tag: "LandoInUseError", message: "Lando is being uninstalled.",
+            remediation: "Wait for uninstall to finish, then try again.", fields: [("reason", "uninstall-running")],
+        }),
+        .Err(error) => init_unavailable(inv, recipe, error.message()),
+    })
+}
+
+priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<InitManifest>, destination: str, recipe: str, paths: state.Paths) -> u8
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let store = acquire.Store { user_cache_root: paths.roots.user_cache_root.clone(), user_data_root: paths.roots.user_data_root.clone() }
+    if (try acquire.prepare_source_leases(store)).is_err() { return init_unavailable(inv, recipe, "cannot open the source cache.") }
+    for row in rows {
+        if recipe == row.id { return initialize_recipe(inv, input, row, destination, paths.roots.user_data_root) }
+    }
+    init_unavailable(inv, recipe, "not a bundled recipe.")
+}
+
+priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifest, destination: str, data_root: str) -> u8
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+    let cwd = try { std.sys.Fs.resolve(".")? } catch { std.sys.IoError { .. } => return init_unavailable(inv, row.id, "cannot resolve the working directory.") }
+    let directory = std.path.normalize(if destination.starts_with("/") { destination.clone() } else { std.path.join(cwd, destination) })
+    let supplied = landofile.json_object()
+    if input.values("answers").get_cloned(0) is .Some(path) {
+        let text: Option<str> = try std.sys.Fs.read_text(path)
+        let .Some(text) = text else { return init_unavailable(inv, row.id, "cannot read the answers file.") }
+        let .Ok(wire) = try std.json.Value.parse(text) else { return init_unavailable(inv, row.id, "invalid answers file.") }
+        if !wire.is_object() { return init_unavailable(inv, row.id, "invalid answers file.") }
+        for key in landofile.object_keys(wire) {
+            let value = landofile.object_get(wire, key) ?? .Null
+            if !(value is .Str(_)) { return init_unavailable(inv, row.id, "invalid answers file value.") }
+        }
+        supplied = wire
+    }
+    let answer_list = input.values("answer")
+    for option in input.values("option") { answer_list.push(option.clone()) }
+    for answer in answer_list {
+        let index = answer.find("=") ?? answer.len()
+        if index == 0 || index == answer.len() { continue }
+        let key = answer[..index].trim()
+        if key.is_empty() { continue }
+        supplied = landofile.object_put(supplied, key, landofile.json_str(answer[index + 1..].clone()))
+    }
+    let name = (input.values("name").get_cloned(0) ?? field_text(supplied, "name")).trim().clone()
+    if name.is_empty() { name = init_default_name(directory) }
+    let reserved = templates.reserved_slug(name)
+    if !reserved.is_empty() {
+        let base = reserved.clone()
+        while base.starts_with("scratch-") { base = base[8..].clone() }
+        let suggested = if !reserved.starts_with("scratch-") { "app-$reserved" }
+            else if !base.is_empty() && std.text.is_ascii_lower(base.byte(0)) { base.clone() }
+            else { "app-$base" }
+        let message = if !reserved.starts_with("scratch-") {
+            "The app id \"$reserved\" is reserved for the global Lando app and cannot be used as a project name."
+        } else { "The app name \"$reserved\" is reserved. Names like scratch-<name>-<6 hex digits> are used by scratch apps." }
+        return init_failure(inv, InitDiagnostic { tag: "AppIdReservedError", message,
+            remediation: "Choose a different app name, e.g. --name $suggested.",
+            fields: [("reserved", reserved), ("suggested", suggested)] })
+    }
+    if templates.Publication.matches("^[a-z][a-z0-9-]*$", name) != 1 {
+        let issue = "App name must be lowercase kebab-case."
+        return init_failure(inv, InitDiagnostic { tag: "PromptValidationError",
+            message: "Invalid value for prompt \"name\": $issue",
+            remediation: "Update --answer name=<value> with a value that satisfies the recipe constraint.",
+            fields: [("promptName", "name"), ("promptType", "text"), ("issue", issue)] })
+    }
+    let answers = try { init_answers(row, name, supplied)? } catch {
+        error => return init_answer_failure(inv, error),
+    }
+    let rendered: Option<RenderedInit> = try render_init(row, name, answers.options)
+    let .Some(rendered) = rendered else {
+        return init_unavailable(inv, row.id, "the bundled scaffold could not be rendered.")
+    }
+    let bytes = Vec.new<u8>()
+    for file in rendered.files {
+        if file.path == ".lando.yml" { continue }
+        bytes.push_str(file.path)
+        bytes.push(0)
+        bytes.push_str(file.content)
+        bytes.push(0)
+    }
+    bytes.push_str(".lando.yml")
+    bytes.push(0)
+    bytes.push_str(rendered.landofile)
+    bytes.push(0)
+    let uuid = [0u8; 36]
+    if templates.Publication.receipt_id(mut uuid) != 0 { return init_unavailable(inv, row.id, "receipt creation failed.") }
+    let root = try { canonical_init_root(directory)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .Other { code } && code == std.os.ENAMETOOLONG {
+                return init_invalid_path(inv)
+            }
+            return init_answer_failure(inv, .Manifest)
+        },
+    }
+    let parts = root.split("/")
+    let base = parts[parts.len() - 1]
+    let safe_base = ""
+    for c in base.chars() {
+        if c < 128 && (std.text.is_ascii_alnum(c.to_u8()) || "-_.".contains(std.text.from_scalar(c))) {
+            safe_base.push_scalar(c)
+        } else { safe_base.push("-") }
+    }
+    let key = "$safe_base-${std.enc.hex_str(std.crypto.sha256(root))}"
+    let journal = std.path.join(data_root, "managed-files/$key")
+    let timer = std.time.Timer.start()
+    let code = templates.Publication.init_batch(root, journal, bytes)
+    if code == 1 || code == 2 {
+        if code == 2 { return init_answer_failure(inv, .Manifest) }
+        return init_failure(inv, InitDiagnostic { tag: "TemplateTargetError",
+            message: "Could not open the initialization destination.",
+            remediation: "Choose an accessible directory." })
+    }
+    if code == 5 || code == 6 {
+        let path = std.path.join(directory, if code == 5 { ".lando.yml" } else { ".lando.ts" })
+        return init_failure(inv, InitDiagnostic { tag: "InitTargetExistsError",
+            message: "Init target already has a Landofile: $path",
+            remediation: "Remove the existing Landofile or choose a different directory.",
+            fields: [("path", path)] })
+    }
+    if code == 19 { return init_invalid_path(inv) }
+    if code == 18 {
+        let remediation = init_transaction_remediation()
+        let message = "Filesystem error: permission-denied."
+        return init_failure(inv, InitDiagnostic { tag: "RecipeInitCommitError",
+            message: "Recipe static publication failed (commit/io). $message Published files were not rolled back.",
+            remediation: remediation.clone(), fields: [("reason", "io"), ("phase", "commit")],
+            cause: .Some(InitCause { reason: "io", _tag: "ManagedFileTransactionError", message, remediation }),
+        })
+    }
+    if code != 0 && code != 16 {
+        return init_failure(inv, InitDiagnostic { tag: "RecipeInitCommitError",
+            message: "Recipe ${row.id} publication could not be completed at $directory.",
+            remediation: "Preserve existing files and retry with the same Lando build and destination to recover the batch.",
+            fields: [("phase", "commit"), ("reason", if code == 17 { "journal" } else { "io" })] })
+    }
+    let skipped: Vec<str> = []
+    if code == 16 {
+        for i in 1..rendered.files.len() { skipped.push(rendered.files[i].path.clone()) }
+        rendered.files = [rendered.files[0].clone()]
+    }
+    let published = InitPublished { name, directory, answers: answers.result, rendered, skipped, id: std.text.from_utf8_lossy(uuid[..]) }
+    render_init_output(inv, published, std.time.Timer.elapsed_ms(timer))
+}
+
+priv fn init_transaction_remediation() -> str {
+    "Review the listed files and backups, resolve any conflict, then retry the command."
+}
+
+priv fn init_invalid_path(inv: Invocation) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    init_failure(inv, InitDiagnostic { tag: "ManagedFileTransactionError",
+        message: "A filesystem operation failed during the managed-file transaction.",
+        remediation: init_transaction_remediation(),
+        fields: [("reason", "io"), ("phase", "inspect"), ("path", ""), ("detail", "Filesystem error: invalid-path.")],
+    })
+}

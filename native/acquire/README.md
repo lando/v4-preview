@@ -42,8 +42,9 @@ entry is a miss offline. Online replacement leaves `.replaced-*` for the
 reference GC. A lease protects against GC, not edits by another process.
 
 Archives are tar or gzip tar, including extended PAX and GNU names. The
-compressed and expanded sizes are each capped at 2 GiB and may both be
-resident. Absolute names, colon components, hard links, special files and
+compressed and expanded sizes are each capped at 2 GiB. Gzip expands into a
+private staging file; extraction copies 64 KiB at a time. Each extended
+metadata record is limited to 1 MiB. Absolute names, colon components, hard links, special files and
 cyclic or escaping links are refused. Run `python3 -B -m acquire.interop`
 from `native` with Bun dependencies installed to exercise both cache
 directions and reference GC with a held and a released native lease.
@@ -66,7 +67,9 @@ are written for the reference store, not used to silently select stale code.
 The client requests shallow v0 packs where available, checks the pack hash
 and computes each object's Git id before walking the requested commit's tree.
 It does not run Git, hooks, filters or submodule fetches. Gitlinks become
-empty directories. Limits: 32 MiB advertisement, 256 MiB response, 512 MiB
+empty directories. The response stays in memory; expanded objects go to
+a private staging file. Inflation and delta application need memory for the
+current object and its base. Limits: 32 MiB advertisement, 256 MiB response, 512 MiB
 expanded objects, 250,000 objects and 128 tree levels. Forward delta bases,
 thin packs and non-UTF-8 paths are unsupported. SSH and HTTPS authentication
 challenges require separate host approval and transport, not yet wired.

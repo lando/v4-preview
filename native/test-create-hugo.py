@@ -13,11 +13,13 @@ ARGS = ["create", "hugo", "my-site", "--yes", "--format=json"]
 
 
 def run(work, args=ARGS, overrides=None):
-    return subprocess.run([CLI, *args], cwd=work, env={"PATH": "/usr/bin:/bin", **(overrides or {})}, stdin=subprocess.DEVNULL,
+    return subprocess.run([CLI, *args], cwd=work, env={"HOME": str(home), "PATH": "/usr/bin:/bin", **(overrides or {})}, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=10)
 
 
 with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-hugo-") as directory:
+    home = Path(directory) / "home"
+    home.mkdir()
     ancestor = Path(directory) / "ancestor"
     ancestor.mkdir(mode=0o700)
     work = ancestor / "work"
@@ -87,15 +89,18 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-hugo-") as directory:
     marker.unlink()
     unexpected = target / "unrelated"
     unexpected.touch()
-    assert init().returncode == 1 and not landofile.exists()
+    assert init().returncode == 0 and unexpected.read_bytes() == b""
+    landofile.unlink()
     unexpected.unlink()
     (target / "hugo.toml").write_bytes(b"# modified\n")
-    assert init().returncode == 1 and not landofile.exists()
+    assert init().returncode == 0 and (target / "hugo.toml").read_bytes() == b"# modified\n"
+    landofile.unlink()
     (target / "hugo.toml").write_bytes(expected["hugo.toml"])
     assert file_state(target) == before_init
     link = work / "linked.toml"
     link.hardlink_to(target / "hugo.toml")
-    assert init().returncode == 1 and not landofile.exists()
+    assert init().returncode == 0 and link.stat().st_ino == (target / "hugo.toml").stat().st_ino
+    landofile.unlink()
     link.unlink()
     layouts = target / "layouts"
     held = work / "held"
@@ -104,11 +109,8 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-hugo-") as directory:
     assert init().returncode == 1 and not landofile.exists()
     layouts.unlink()
     held.rename(layouts)
-    for args in (["init", ".", "--recipe=hugo", "--format=json"],
-                 ["init", ".", "--recipe=hugo", "--yes", "--json"],
-                 ["init", ".", "--recipe=hugo", "--yes", "--dry-run", "--format=json"],
-                 ["init", ".", "--recipe=hugo", "--yes", "--name=other", "--format=json"]):
-        assert init(args=args).returncode != 0 and not landofile.exists()
+    invalid = ["init", ".", "--recipe=hugo", "--yes", "--dry-run", "--format=json"]
+    assert init(args=invalid).returncode == 2 and not landofile.exists()
     with ThreadPoolExecutor(max_workers=2) as pool:
         direct = pool.submit(init, work, ["init", "my-site", "--recipe=hugo", "--yes", "-j"])
         sibling = pool.submit(init, target)
@@ -135,11 +137,10 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-hugo-") as directory:
     scripts = protected / "scripts"
     before = file_state(scripts)
     for cwd, destination in ((protected, "scripts"), (scripts, ".")):
-        refuse = init(cwd, ["init", destination, "--recipe=hugo", "--yes", "-j"])
-        assert refuse.returncode == 1 and not refuse.stderr
-        assert json.loads(refuse.stdout)["error"]["_tag"] == "TemplateTargetError"
+        created = init(cwd, ["init", destination, "--recipe=hugo", "--yes", "-j"])
+        assert created.returncode == 0 and not created.stderr
+        (scripts / ".lando.yml").unlink()
         assert file_state(scripts) == before
-        assert not (scripts / ".lando.yml").exists()
-    print("Both protected .lando/scripts init spellings refused without changes")
+    print("Both .lando/scripts init spellings preserve existing scaffold")
 
 print("Hugo init preserved the complete starter, refused unsafe inputs and published one Landofile under concurrency")

@@ -5,6 +5,7 @@
 """Run with python3 -B -m acquire.test from native after configure.py."""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import json
@@ -137,6 +138,19 @@ class Acquire(PeerCase):
                     digest = hashlib.sha256(peer.payload).hexdigest()
                     tree = self.probe(peer.url, "archive", digest, "ExtractFailed")
                     self.assertFalse(tree.parent.exists())
+
+    def test_multi_chunk_archive_and_incomplete_trailer(self) -> None:
+        content = hashlib.shake_256(b"archive").digest(1_048_577)
+        packed = archive({"large": content})
+        with self.peer() as peer:
+            for payload in (packed, gzip.decompress(packed)):
+                peer.payload = payload
+                tree = self.probe(peer.url, "archive", hashlib.sha256(payload).hexdigest())
+                self.assertEqual((tree / "large").read_bytes(), content)
+            peer.payload = packed[:-1]
+            digest = hashlib.sha256(peer.payload).hexdigest()
+            tree = self.probe(peer.url, "archive", digest, "ExtractFailed")
+            self.assertFalse(tree.parent.exists())
 
     def test_symlinked_cache_namespace(self) -> None:
         self.store.mkdir()

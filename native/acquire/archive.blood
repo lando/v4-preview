@@ -78,15 +78,15 @@ priv fn check_link(root: str, link: str) needs { std.sys.Fs } fails { Failure } 
     }
 }
 
-priv fn unpack(tar: [u8], root: str) needs { std.sys.Fs } fails { Failure } {
+priv fn unpack(tar: std.os.Fd, root: str) needs { std.sys.Fs } fails { Failure } {
     let links = Map.new<str, str>()
     let global = Map.new<str, str>()
     let next = Map.new<str, str>()
     let at = 0u64
-    if tar.len() < 512 { fail .ExtractFailed }
-    while at < tar.len() {
-        if tar.len() - at < 512 { fail .ExtractFailed }
-        let header = tar[at..at + 512]
+    let length = (std.sys.Fs.stat_fd(tar) ?? fail .Cache).len
+    if length < 512 || length > LIMIT { fail .ExtractFailed }
+    while at < length {
+        let header = std.sys.Fs.read_exact_at(tar, at, 512) ?? fail .ExtractFailed
         if header[0] == 0 { break }
         let sum = 0u64
         for i in 0..512 {
@@ -99,13 +99,14 @@ priv fn unpack(tar: [u8], root: str) needs { std.sys.Fs } fails { Failure } {
             size = std.text.parse_u64(raw) ?? fail .ExtractFailed
         }
         let start = at + 512
-        if size > tar.len() - start { fail .ExtractFailed }
-        let bytes = tar[start..start + size]
+        if size > length - start { fail .ExtractFailed }
         at = start + (size + 511) / 512 * 512
-        if at > tar.len() { fail .ExtractFailed }
-        if kind == 'g' { pax(mut global, bytes)?; continue }
-        if kind == 'x' { pax(mut next, bytes)?; continue }
-        if kind == 'L' || kind == 'K' {
+        if at > length { fail .ExtractFailed }
+        if kind is 'L' | 'K' | 'g' | 'x' {
+            if size > 1_048_576 { fail .ExtractFailed }
+            let bytes = std.sys.Fs.read_exact_at(tar, start, size) ?? fail .ExtractFailed
+            if kind == 'g' { pax(mut global, bytes)?; continue }
+            if kind == 'x' { pax(mut next, bytes)?; continue }
             next.insert(if kind == 'L' { "path" } else { "linkpath" }, text(bytes)?)
             continue
         }
@@ -134,7 +135,7 @@ priv fn unpack(tar: [u8], root: str) needs { std.sys.Fs } fails { Failure } {
             let _ = links.remove(path)
             if regular(path, .File) { std.sys.Fs.remove(path) ?? fail .ExtractFailed }
             let executable = (octal(header[100..108])? & 0o100) != 0
-            create(path, bytes, if executable { 0o755 } else { 0o644 }) ?? fail .ExtractFailed
+            copy_range(tar, start, size, path, if executable { 0o755 } else { 0o644 })?
         } else { fail .ExtractFailed }
     }
     // No file or directory writes after the first link is installed.
@@ -143,13 +144,4 @@ priv fn unpack(tar: [u8], root: str) needs { std.sys.Fs } fails { Failure } {
         std.sys.Fs.symlink(links.get(path) ?? fail .ExtractFailed, path) ?? fail .ExtractFailed
     }
     // tree_digest checks every installed link after extraction, and on reuse.
-}
-
-priv fn extract(data: std.bytes.Bytes, root: str) needs { std.sys.Fs } fails { Failure } {
-    if data.len() >= 2 && data.byte(0) == 0x1f && data.byte(1) == 0x8b {
-        let tar = std.compress.gzip.decompress(data.view_of(), LIMIT) ?? fail .ExtractFailed
-        unpack(tar, root)?
-    } else {
-        unpack(data.view_of(), root)?
-    }
 }

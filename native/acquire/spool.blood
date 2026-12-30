@@ -1,0 +1,64 @@
+namespace acquire
+
+priv fn spool(stage: str, name: str) -> std.os.Fd needs { std.sys.Fs } fails { Failure } {
+    let path = std.path.OsPath.from_str(std.path.join(stage, name))
+    std.sys.Fs.open_mode_os(path, .ReadWriteCreateNew, 0o600) ?? fail .Cache
+}
+
+priv fn copy_range(src: std.os.Fd, start: u64, size: u64, path: str, mode: u32)
+    needs { std.sys.Fs } fails { Failure } {
+    let dst = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode) ?? fail .ExtractFailed
+    let result = try copy_bytes(src, dst, start, size)
+    std.sys.Fs.close(move dst) ?? fail .Cache
+    if result is .Err(e) { fail e }
+}
+
+priv fn copy_bytes(src: std.os.Fd, dst: std.os.Fd, start: u64, size: u64)
+    needs { std.sys.Fs } fails { Failure } {
+    let at = 0u64
+    while at < size {
+        let n = if size - at > 65536 { 65536u64 } else { size - at }
+        let bytes = std.sys.Fs.read_exact_at(src, start + at, n) ?? fail .ExtractFailed
+        std.sys.Fs.write_all(dst, bytes) ?? fail .Cache
+        at += n
+    }
+}
+
+priv fn gunzip(src: std.os.Fd, dst: std.os.Fd) needs { std.sys.Fs } fails { Failure } {
+    let decoder = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: LIMIT })
+    let buf = std.bytes.Bytes.new()
+    let out = Vec.new<u8>()
+    loop {
+        buf.clear()
+        let n = std.sys.Fs.read_some_max(src, mut buf, 65536) ?? fail .Cache
+        if n == 0 { break }
+        let at = 0u64
+        while at < n {
+            out.clear()
+            let (used, _) = decoder.push_bounded(buf.view_range(at, n), 65536, mut out) ?? fail .ExtractFailed
+            if used == 0 && out.is_empty() { fail .ExtractFailed }
+            std.sys.Fs.write_all(dst, out) ?? fail .Cache
+            at += used
+        }
+    }
+    loop {
+        out.clear()
+        let _ = decoder.finish_bounded(65536, mut out) ?? fail .ExtractFailed
+        std.sys.Fs.write_all(dst, out) ?? fail .Cache
+        if decoder.is_finished() { return }
+        if out.is_empty() { fail .ExtractFailed }
+    }
+}
+
+priv fn extract(path: str, stage: str, root: str) needs { std.sys.Fs } fails { Failure } {
+    let src = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Cache
+    defer std.sys.Fs.close_quiet(move src)
+    let stat = std.sys.Fs.stat_fd(src) ?? fail .Cache
+    if stat.kind != .File || stat.len > LIMIT { fail .ExtractFailed }
+    let magic = std.sys.Fs.read_exact_at(src, 0, 2) ?? fail .ExtractFailed
+    if magic[0] != 0x1f || magic[1] != 0x8b { return unpack(src, root)? }
+    let tar = spool(stage, "expanded.tar")?
+    defer std.sys.Fs.close_quiet(move tar)
+    gunzip(src, tar)?
+    unpack(tar, root)?
+}

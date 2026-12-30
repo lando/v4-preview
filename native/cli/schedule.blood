@@ -57,7 +57,7 @@ priv fn schedule_error(
     message: str,
     remediation: str,
     extra: Vec<ui.Detail>,
-) -> support.Response needs { std.sys.Env } {
+) -> support.Response needs { std.sys.Env, std.sys.Fs } {
     let command = "schedule:run"
     let result = support.envelope(command, false, error)
     if inv.format == "json" { return support.Response { text: result, status } }
@@ -84,7 +84,7 @@ priv fn schedule_error(
     support.failure(ui.plain_report(report), status)
 }
 
-priv fn schedule_input_error(inv: Invocation, required: bool) -> support.Response needs { std.sys.Env } {
+priv fn schedule_input_error(inv: Invocation, required: bool) -> support.Response needs { std.sys.Env, std.sys.Fs } {
     let error = ""
     let message = ""
     let remediation = ""

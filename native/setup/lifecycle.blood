@@ -11,12 +11,14 @@ struct LaunchRecord {
 
 @derive(std.Json)
 struct ContainerRow {
+    @std.Json(omit_empty) Id: Option<str> = .None
+    Names: Vec<str> = []
     @std.Json(omit_empty) State: Option<str> = .None
 }
 
 struct Inventory {
     running: u64
-    quiescent: bool
+    blockers: Vec<str>
 }
 
 fn allowed_host_env() -> Vec<(str, str)> needs { std.sys.Env } {
@@ -199,18 +201,17 @@ fn container_inventory(paths: state.Paths) -> Option<Inventory>
     let .Ok(body) = try std.bytes.to_str(response.body.clone()) else { return .None }
     let .Ok(rows) = try std.json.decode<Vec<ContainerRow>>(body) else { return .None }
     let running = 0u64
-    let quiescent = true
+    let blockers = Vec.new<str>()
     for row in rows {
-        match row.State {
-            .Some(state) => {
-                let low = std.text.ascii_lower_str(state.clone())
-                if low == "running" || low == "paused" { running += 1 }
-                if low == "running" || low == "paused" || low == "created" { quiescent = false }
-            },
-            .None => { quiescent = false },
-        }
+        let low = std.text.ascii_lower_str(row.State ?? "")
+        if low == "exited" || low == "stopped" || low == "dead" { continue }
+        if low == "running" || low == "paused" { running += 1 }
+        let status = if low == "running" || low == "paused" || low == "created" { low } else { "unknown state" }
+        let name = row.Names.get_cloned(0) ?? row.Id.clone() ?? "unidentified container"
+        blockers.push("${std.json.encode(name)} ($status)")
     }
-    .Some(Inventory { running, quiescent })
+    blockers.sort()
+    .Some(Inventory { running, blockers })
 }
 
 fn count_running_containers(paths: state.Paths) -> Option<u64>
@@ -804,40 +805,30 @@ fn terminate_managed_pause(private_dir: str, uid: u64) -> bool needs { std.sys.F
     }
 }
 
-fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> ShutdownResult
+fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> Result<ShutdownResult, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let .Some(recorded) = recorded_pid(paths.clone()) else {
-        return ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None }
+        return .Ok(ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None })
     }
     if !process_alive(recorded.to_u64()) || !(is_owned_pid(paths.clone(), recorded, private_dir.clone(), uid) ||
         is_service_pid(paths.clone(), recorded, uid)) {
-        return ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None }
+        return .Ok(ShutdownResult { state: "idle", pid: .None, quiescent: false, running_containers: .None, warning: .None })
     }
-    let inventory = container_inventory(paths.clone())
-    let running: Option<u64> = match inventory { .Some(value) => Option.Some(value.running), .None => Option.None }
-    let was_quiescent = match inventory { .Some(value) => value.quiescent, .None => false }
+    let .Some(inventory) = container_inventory(paths.clone()) else { return .Err(.ShutdownInventory) }
+    if !inventory.blockers.is_empty() { return .Err(.ShutdownBusy { containers: inventory.blockers.clone() }) }
     let exited = terminate_pid(recorded)
     if !exited {
-        return ShutdownResult {
+        return .Ok(ShutdownResult {
             state: "running",
             pid: .Some(recorded),
             quiescent: false,
-            running_containers: running,
+            running_containers: .Some(0),
             warning: .None,
-        }
+        })
     }
     let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.sock")
     let _ = remove_owned(paths.runtime_run_dir.clone(), "podman.pid")
-    if !was_quiescent {
-        return ShutdownResult {
-            state: "stopped",
-            pid: .Some(recorded),
-            quiescent: false,
-            running_containers: running,
-            warning: .None,
-        }
-    }
     let selected: Option<str> = match private_dir_from_launch_record(paths.clone()) {
         .Some(value) => Option.Some(value),
         .None => match resolve_runtime_base(paths.clone()) {
@@ -846,24 +837,24 @@ fn teardown_runtime(paths: state.Paths, private_dir: str, uid: u64) -> ShutdownR
         },
     }
     let .Some(private) = selected else {
-        return ShutdownResult {
-            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: running,
+        return .Ok(ShutdownResult {
+            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: .Some(0),
             warning: .Some("Skipped private pause cleanup because no usable private runtime directory base was found."),
-        }
+        })
     }
     let base = match try std.path.parent(private.clone()) { .Ok(value) => value, .Err(_) => "" }
     if base.is_empty() || prove_runtime_base(base.clone(), uid) != .Ok(base.clone()) {
-        return ShutdownResult {
-            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: running,
+        return .Ok(ShutdownResult {
+            state: "stopped", pid: .Some(recorded), quiescent: false, running_containers: .Some(0),
             warning: .Some("Skipped private pause cleanup because the selected runtime base is no longer usable."),
-        }
+        })
     }
     let cleaned = terminate_managed_pause(private, uid)
-    ShutdownResult {
+    .Ok(ShutdownResult {
         state: "stopped",
         pid: .Some(recorded),
         quiescent: cleaned,
-        running_containers: running,
+        running_containers: .Some(0),
         warning: .None,
-    }
+    })
 }

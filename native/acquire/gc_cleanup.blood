@@ -1,0 +1,101 @@
+namespace acquire
+
+priv fn running(pid: u32) -> bool needs { std.sys.Process } fails { Failure } {
+    if pid == 0 || pid > 2147483647 { fail .Cache }
+    // Only ESRCH proves absence. Permission errors and unknown platforms
+    // cannot authorize eviction.
+    if std.os.target() is .Windows { return true }
+    match try std.sys.Process.kill(pid.to_u64(), 0) {
+        .Ok(_) => true,
+        .Err(e) => e.code != 3,
+    }
+}
+
+priv fn leftover(mut view: Inventory, path: str, move row: Leftover)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Failure } {
+    if view.report.prune && row.eligible {
+        retire(mut view, path)?
+        row.outcome = "removed"
+    }
+    view.report.leftovers.push(row)
+}
+
+priv fn leases(mut view: Inventory)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Failure } {
+    let dir = std.path.join_in(std.path.host_flavor(), view.root, ".leases")
+    for name in names(dir)? {
+        if !name.ends_with(".json") { continue }
+        let path = std.path.join(dir, name)
+        let st = std.sys.Fs.lstat(path) ?? fail .Cache
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608) ?? fail .Cache
+        let lease = std.json.decode_bytes<Lease>(bytes.view_of()) ?? fail .Cache
+        let live = running(lease.pid)?
+        if live { view.live = true }
+        for key in lease.keys {
+            let id = match key.kind {
+                "git" => key.commit ?? fail .Cache,
+                "file" | "archive" => key.sha256 ?? fail .Cache,
+                _ => fail .Cache,
+            }
+            if !hex_id(id, if key.kind == "git" { 40 } else { 64 }) { fail .Cache }
+            if live { let _ = view.leased.insert("${key.kind}/$id") }
+        }
+        leftover(mut view, path, Leftover { kind: "lease", id: name.clone(), bytes: st.len,
+            lastUsedAt: iso(st.modified.ns / 1_000_000), eligible: !live, pid: .Some(lease.pid),
+            outcome: if live { "busy" } else { "kept" }, reason: if live { "live-lease" } else { "dead-lease" } })?
+    }
+}
+
+priv fn leftovers(mut view: Inventory, files: Vec<str>)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Failure } {
+    let root_index = 0u64
+    for name in files {
+        let pieces = name.split("-")
+        if pieces.len() < 2 { continue }
+        let kind = pieces[0]
+        let stage = kind is ".staging" | ".replaced" | ".gc"
+        if !stage && (!(kind is "npm" | "ref" | "root") || pieces.len() != 2 || !hex_id(pieces[1], 64)) { continue }
+        let path = std.path.join(view.root, name)
+        let st = std.sys.Fs.lstat(path) ?? fail .Cache
+        let row = Leftover { kind: kind.clone(), id: name.clone(), bytes: st.len,
+            lastUsedAt: iso(st.modified.ns / 1_000_000), eligible: false, outcome: "kept", reason: "" }
+        if stage {
+            if pieces.len() < 3 { continue }
+            let pid = std.num.parse_u64(pieces[1]) ?? continue
+            if pid == 0 || pid > 2147483647 { continue }
+            let live = running(pid.to_u32())?
+            row.pid = .Some(pid.to_u32())
+            row.kind = kind[1..].clone()
+            row.bytes = measure(path, 0)?
+            row.reason = if live { "live-owner" } else { "dead-owner" }
+            row.eligible = !live
+            if live { row.outcome = "busy" }
+        } else if kind == "root" {
+            let root = view.pins.roots.get(root_index) ?? fail .Cache
+            root_index += 1
+            row.eligible = root.status == "missing"
+            row.reason = if row.eligible { "missing-lockfile" } else { "lockfile-present" }
+            if view.live && view.report.prune { row.eligible = false; row.outcome = "busy"; row.reason = "live-lease" }
+        } else {
+            if kind == "ref" {
+                let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? fail .Cache
+                let frame = std.json.decode_bytes<RefFrame>(raw.view_of()) ?? fail .Cache
+                if frame.version != 1 || !hex_id(frame.data.commit, 40) { fail .Cache }
+                row.eligible = inspect(std.path.join(std.path.join(view.root, "git"), frame.data.commit))?.is_none()
+            } else {
+                row.kind = "npm-index"
+                let item = view.pins.indexes.get(name) ?? fail .Cache
+                if view.pins.packages.contains("${item.name}\0${item.version}") {
+                    row.reason = "referenced"
+                } else if view.pins.incomplete {
+                    row.reason = "incomplete-reachability"
+                    row.outcome = "withheld"
+                } else {
+                    row.eligible = inspect(std.path.join(std.path.join(view.root, "archive"), item.sha256))?.is_none()
+                }
+            }
+            if row.reason.is_empty() { row.reason = if row.eligible { "missing-entry" } else { "entry-present" } }
+        }
+        leftover(mut view, path, move row)?
+    }
+}

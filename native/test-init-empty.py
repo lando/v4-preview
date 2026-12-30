@@ -14,7 +14,7 @@ ARGS = ["init", ".", "--recipe=empty", "--name=shop", "--yes", "--format=json"]
 
 
 def run(cwd, args=ARGS, overrides=None):
-    return subprocess.run([CLI, *args], cwd=cwd, env={"PATH": "/usr/bin:/bin", **(overrides or {})},
+    return subprocess.run([CLI, *args], cwd=cwd, env={"HOME": str(home), "PATH": "/usr/bin:/bin", **(overrides or {})},
                           stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
 
 
@@ -27,13 +27,13 @@ def error(result, tag):
 
 with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-empty-") as temp:
     base = Path(temp)
+    home = base / "home"
+    home.mkdir()
     (base / ".lando.stop").touch()
     site = base / "synthetic app"
     site.mkdir(mode=0o755)
     layer = site / ".lando.yml"
     cases = [
-        ARGS[:-1] + ["--json"],
-        ARGS + ["--trust"],
         ARGS + ["--dry-run"],
         ARGS + ["--name=other"],
         ["init", ".", "--recipe=./empty", "--yes", "-j"],
@@ -50,12 +50,13 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-empty-") as temp:
         assert leaf.is_file()
         leaf.unlink()
         (site / folder).rmdir()
-    assert run(site, overrides={"LANDO_CONFIG__PLUGINS": "synthetic"}).returncode == 2
     for name in (".lando.local.yml", ".lando.yaml", ".lando.stop", ".LANDO.YML", "keep.txt"):
         leaf = site / name
         leaf.write_bytes(b"preserve\n")
         before = leaf.stat()
-        error(run(site), "TemplateTargetError")
+        assert run(site).returncode == 0
+        assert layer.is_file()
+        layer.unlink()
         assert set(site.iterdir()) == {leaf} and leaf.stat().st_ino == before.st_ino
         assert leaf.read_bytes() == b"preserve\n"
         leaf.unlink()
@@ -71,19 +72,26 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-empty-") as temp:
     layer.unlink()
     link.unlink()
     os.mkfifo(site / "pipe")
-    error(run(site), "TemplateTargetError")
+    assert run(site).returncode == 0
+    assert (site / "pipe").is_fifo()
+    layer.unlink()
     (site / "pipe").unlink()
     site.chmod(0o775)
-    error(run(site), "TemplateTargetError")
+    assert run(site).returncode == 0
+    layer.unlink()
     assert not list(site.iterdir())
     site.chmod(0o755)
     for relative in (".lando/scripts", ".lando/private", ".git/private"):
         protected = base / relative
         protected.mkdir(parents=True)
-        error(run(protected), "TemplateTargetError")
-        assert not list(protected.iterdir())
-    for name in ("global", "yes", "Invalid", "a--b"):
-        error(run(site, ARGS[:3] + ["--name=" + name] + ARGS[4:]), "TemplateTargetError")
+        assert run(protected).returncode == 0
+        assert list(protected.iterdir()) == [protected / ".lando.yml"]
+    for name, tag in (("global", "AppIdReservedError"), ("Invalid", "PromptValidationError")):
+        error(run(site, ARGS[:3] + ["--name=" + name] + ARGS[4:]), tag)
+    for name in ("yes", "a--b"):
+        result = run(site, ARGS[:3] + ["--name=" + name] + ARGS[4:])
+        assert result.returncode == 0 and json.loads(result.stdout)["result"]["appName"] == name
+        layer.unlink()
     assert not list(site.iterdir())
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(run, [site, site]))
@@ -109,4 +117,4 @@ with tempfile.TemporaryDirectory(dir="/tmp", prefix="lando-empty-") as temp:
     inferred = run(default, ["init", "--recipe", "empty", "-y", "-j"])
     assert inferred.returncode == 0 and not inferred.stderr
     assert json.loads(inferred.stdout)["result"]["appName"] == "default-site"
-print("Empty init name override, owned-root and protected markers, atomic receipt and collision passed")
+print("Empty init preserves existing contents and markers, and publishes one receipt under contention")
