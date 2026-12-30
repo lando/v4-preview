@@ -137,7 +137,14 @@ const authorizeFailure = (
   });
 };
 
-const admitTypeScriptLayers = Effect.fnUntraced(function* (root: AbsolutePath) {
+/** From here on `--trust-project` answers for this folder too, in a command that carries it. */
+const trustRoot = Effect.fnUntraced(function* (root: AbsolutePath) {
+  (yield* ProjectApprovalPrompt)?.trustedRoots?.add(String(root));
+});
+
+/** Ask about the folder's TypeScript layers, which nothing may read before. */
+export const admitTypeScriptLayers = Effect.fnUntraced(function* (root: AbsolutePath) {
+  yield* trustRoot(root);
   const layers = yield* presentLandofileLayers(String(root));
   const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
   yield* admitProjectTypeScript(String(root), files, confirmProjectHostApproval);
