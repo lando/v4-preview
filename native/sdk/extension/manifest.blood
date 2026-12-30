@@ -2,10 +2,15 @@ namespace sdk
 
 @derive(Copy, Show)
 pub enum PluginError {
+    Malformed { line: u64, column: u64 },
+    InvalidField(ManifestField),
     Manifest, Archive, UnsupportedApi, Capability, Remote, Storage, ConcurrentChange,
     Missing, AlreadyInstalled, WrongKind, Scope, Untrusted, Collision,
     Arguments, Engine, Execution, Limit, Document
 }
+
+@derive(Copy, Show)
+pub enum ManifestField { Identity, Contributions, Entry, Commands, Requests, Flags, Keys }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -104,16 +109,29 @@ priv fn plugin_image(image: str) -> bool {
 }
 
 priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
-    if files.manifest.len() > 16384 || files.source.len() > 16384 || files.source.contains("\0") ||
-        !(distinct_keys(std.json.Cursor.new(files.manifest), 0) ?? false) { fail .Manifest }
-    let item = std.json.decode<Manifest>(files.manifest) ?? fail .Manifest
+    if files.manifest.len() > 16384 || files.source.len() > 16384 || files.source.contains("\0") { fail .Manifest }
+    let distinct = distinct_keys(std.json.Cursor.new(files.manifest), 0) catch {
+        bad => {
+            let at = bad.location(files.manifest)
+            fail .Malformed { line: at.line, column: at.column }
+        },
+    }
+    if !distinct { fail .InvalidField(.Keys) }
+    let item = std.json.decode<Manifest>(files.manifest) catch {
+        bad => {
+            let at = bad.location(files.manifest)
+            fail .Malformed { line: at.line, column: at.column }
+        },
+    }
     if item.api != plugin_api() { fail .UnsupportedApi }
     if !item.capabilities.is_empty() { fail .Capability }
     let identity = if item.name.starts_with("@") { item.name.clone() } else { "@local/${item.name}" }
     let count = item.commands.len() + item.serviceTypes.len() + item.postStart.len() +
         item.serviceFeatures.len() + item.appFeatures.len()
-    if !valid_identity(identity, item.version) || (!item.name.starts_with("@") && !token(item.name)) ||
-        count == 0 || count > 64 { fail .Manifest }
+    if !valid_identity(identity, item.version) || (!item.name.starts_with("@") && !token(item.name)) {
+        fail .InvalidField(.Identity)
+    }
+    if count == 0 || count > 64 { fail .InvalidField(.Contributions) }
     let worker = !item.commands.is_empty()
     let tasks = Set.new<str>()
     for task in item.postStart {
@@ -136,22 +154,22 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
         if service.worker { worker = true }
     }
     if !worker {
-        if !item.entry.is_empty() || !files.source.is_empty() { fail .Manifest }
-    } else if item.entry != "index.js" || files.source.trim().is_empty() { fail .Manifest }
+        if !item.entry.is_empty() || !files.source.is_empty() { fail .InvalidField(.Entry) }
+    } else if item.entry != "index.js" || files.source.trim().is_empty() { fail .InvalidField(.Entry) }
     let commands = Set.new<str>()
     let requests = Set.new<str>()
     for request in item.requests {
-        if !token(request.id) || !requests.insert(request.id.clone()) { fail .Manifest }
+        if !token(request.id) || !requests.insert(request.id.clone()) { fail .InvalidField(.Requests) }
         let _ = host_action(request)?
     }
     for cmd in item.commands {
         if (try check_id(cmd.id)).is_err() || !commands.insert(cmd.id.clone()) ||
-            !printable(cmd.summary, 256) || cmd.summary.trim().is_empty() { fail .Manifest }
+            !printable(cmd.summary, 256) || cmd.summary.trim().is_empty() { fail .InvalidField(.Commands) }
         let ids = Set.new<str>()
-        for id in cmd.requests { if !requests.contains(id) || !ids.insert(id.clone()) { fail .Manifest } }
+        for id in cmd.requests { if !requests.contains(id) || !ids.insert(id.clone()) { fail .InvalidField(.Requests) } }
         let flags = Set.new<str>()
         for name in cmd.flags {
-            if !token(name) || name == "allow-request" || !flags.insert(name.clone()) { fail .Manifest }
+            if !token(name) || name == "allow-request" || !flags.insert(name.clone()) { fail .InvalidField(.Flags) }
         }
     }
     let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(files)))

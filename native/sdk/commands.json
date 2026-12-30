@@ -4,6 +4,14 @@
     "args": [{"name": "PATH", "required": true}],
     "flags": [{"name": "scope", "kind": "option", "description": "Choose user, system or app."}]
   },
+  "plugin:new": {
+    "summary": "Create a native command package and demo app in a new directory.",
+    "args": [{"name": "NAME", "required": true}]
+  },
+  "plugin:build": {
+    "summary": "Validate a native plugin and write a release archive in its directory.",
+    "args": [{"name": "PATH"}]
+  },
   "plugin:link": {
     "summary": "Use a local plugin checkout without copying it.",
     "args": [{"name": "PATH"}]

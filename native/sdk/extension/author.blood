@@ -1,5 +1,32 @@
 namespace sdk
 
+pub fn scaffold(name: str) -> PluginFiles fails { PluginError } {
+    if !token(name) || name.len() > 89 || (try check_id("$name:hello")).is_err() { fail .Arguments }
+    let command = PluginCommand { id: "$name:hello", summary: "Say hello." }
+    let manifest = Manifest { api: plugin_api(), name: name.clone(), version: "1.0.0",
+        capabilities: [], commands: [command], entry: "index.js" }
+    PluginFiles { manifest: "${std.json.encode(manifest)}\n", source: r#"({ command, args }) => {
+  const text = `${command}: Hello ${args[0] || "world"}`;
+  return { kind: "result", result: text, text };
+};
+"# }
+}
+
+pub struct Release { pub digest: str, pub bytes: Vec<u8> }
+
+pub fn build_plugin(path: str) -> Release needs { PluginStore } fails { PluginError } {
+    let files = PluginStore.capture(path, true)?
+    let package = snapshot(files)?
+    let writer = tar.Writer.new()
+    let bytes = Vec.new<u8>()
+    writer.write_entry(tar.Header.file("plugin.json", files.manifest.len()), files.manifest, mut bytes) ?? fail .Archive
+    if !files.source.is_empty() {
+        writer.write_entry(tar.Header.file("index.js", files.source.len()), files.source, mut bytes) ?? fail .Archive
+    }
+    writer.finish(mut bytes) ?? fail .Archive
+    Release { digest: package.digest, bytes: std.compress.gzip.compress(bytes.view_of()) }
+}
+
 priv layer FixtureInputs(values: view Map<str, std.json.Value>): PluginBroker {
     fn perform(owner: RequestOwner, request: DeclaredRequest) -> std.json.Value fails { PluginError } {
         let value = values.lookup(request.id) ?? fail .Arguments
@@ -21,7 +48,10 @@ priv layer FixtureInputs(values: view Map<str, std.json.Value>): PluginBroker {
 pub fn test_plugin(path: str, call: CommandInput, inputs: str) -> StepOutcome
     needs { PluginStore, PluginWorker } fails { PluginError } {
     let package = snapshot(PluginStore.capture(path, false)?)?
-    let index = package.manifest.commands.find_index { cmd => cmd.id == call.command } ?? fail .Missing
+    let index = if call.command.is_empty() {
+        if package.manifest.commands.len() != 1 { fail .Arguments }
+        0u64
+    } else { package.manifest.commands.find_index { cmd => cmd.id == call.command } ?? fail .Missing }
     let cmd = package.manifest.commands[index]
     if inputs.len() > 65536 || !(distinct_keys(std.json.Cursor.new(inputs), 0) ?? false) { fail .Arguments }
     let values = std.json.decode<Map<str, std.json.Value>>(inputs) ?? fail .Arguments

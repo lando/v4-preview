@@ -26,6 +26,39 @@ def author(cli: Shell) -> None:
     assert not cli.registry.exists()
 
 
+def scaffold(cli: Shell) -> None:
+    cli.refuse("PluginArgumentsError", "plugin:new", "../escape")
+    cli.run("plugin:new", "herbs")
+    package = cli.cwd / "herbs"
+    cli.refuse("PluginStorageError", "plugin:new", "herbs")
+    cli.cwd = package
+    test = ("--command=herbs:hello", "--", "Ada")
+    assert json.loads(cli.run("meta:plugin:test"))["result"] == "herbs:hello: Hello world"
+    assert json.loads(cli.run("meta:plugin:test", *test))["result"] == "herbs:hello: Hello Ada"
+    (package / "private.txt").write_text("private-canary")
+    release = json.loads(cli.run("meta:plugin:build", "--format=json"))["result"]
+    archive = Path(release["path"])
+    assert json.loads(cli.run("plugin:build")) == release
+    with tarfile.open(archive) as built:
+        assert built.getnames() == ["plugin.json", "index.js"]
+    assert json.loads(cli.run("plugin:test", archive, *test))["result"] == "herbs:hello: Hello Ada"
+    assert not cli.registry.exists()
+    assert json.loads(cli.run("meta:plugin:link"))["digest"] == release["digest"]
+    cli.approve("herbs")
+    assert cli.run("herbs:hello", "Ada") == "herbs:hello: Hello Ada\n"
+    cli.run("plugin:unlink", "herbs")
+    archive.write_text("not a release")
+    cli.refuse("PluginStorageError", "plugin:build")
+    assert archive.read_text() == "not a release"
+    manifest = package / "plugin.json"
+    manifest.write_text(manifest.read_text().replace("herbs:hello", "private-canary"))
+    assert json.loads(cli.run("plugin:build", "--format=json", status=2))["error"]["field"] == "commands"
+    manifest.write_text('{\n  "api": "private-canary"\n}')
+    failure = json.loads(cli.run("meta:plugin:build", "--format=json", status=2))["error"]
+    assert failure["_tag"] == "PluginManifestError" and failure["line"] == 2
+    assert archive.exists()
+
+
 def publish(root: Path) -> Path:
     root.mkdir()
     owner = "@outside/mailhog"
@@ -123,7 +156,7 @@ def release(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (author, release):
+    for check in (author, scaffold, release):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Native plugin {check.__name__} passed")

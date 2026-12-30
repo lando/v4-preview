@@ -120,39 +120,16 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
     std.json.encode(name)
 }
 
-priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> support.Response {
-    let remedy = match error {
-        .Manifest => "Check plugin.json and index.js against the native plugin contract.",
-        .Archive => "Use an intact tar or tar.gz with regular files and safe relative paths.",
-        .UnsupportedApi => "Use native plugin API 3.",
-        .Capability => "Review plugin:list. For a supported request, use plugin:trust NAME --digest=SHA256 --app=ROOT --effects=EFFECT_SHA256.",
-        .Remote => "Network installation is unavailable. Supply a local directory or tarball.",
-        .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
-        .ConcurrentChange => "The registration or its bytes changed. Review plugin:list before retrying.",
-        .Missing => "Check the name and scope with plugin:list.",
-        .AlreadyInstalled => "Remove or unlink the existing registration first.",
-        .WrongKind => "Use plugin:unlink for a link or plugin:remove for a copy.",
-        .Scope => "Check the scope and roots. Links require user scope.",
-        .Untrusted => "Review plugin:list. Run plugin:trust NAME --digest=SHA256, then repeat with --app=ROOT to activate the selected package.",
-        .Collision => "Remove the conflicting contribution or choose a different name.",
-        .Arguments => "Check command help and the argument size limit.",
-        .Engine => "Use a Linux x64 build with the supervised plugin worker.",
-        .Execution => "Check the running service with lando info or the worker with lando plugin:test.",
-        .Limit => "Reduce plugin CPU time, memory use or output size.",
-        .Document => "Check .lando.yml, the selected service types and their trust status.",
-    }
-    let tag = "${error}Error".replace("PluginError.", "Plugin")
-    if inv.format == "text" { return support.failure("$tag: $remedy", 2) }
-    let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
-        error: ui.TaggedError { tag, message: "Plugin operation refused.", remediation: remedy },
-    }) }
-    support.Response { text: ui.json_envelope(doc), status: 2 }
-}
-
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
     needs { sdk.PluginStore, sdk.PluginWorker, PluginBudget, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     if target.starts_with("plugin:") && !page_data(target).is_empty() {
         let opts = plugin_options(target, inv.rest)?
+        if target == "plugin:new" || target == "plugin:build" {
+            if opts.words.len() > 1 { fail .Arguments }
+            let result = if target == "plugin:new" { new_plugin(opts.words.get(0) ?? fail .Arguments)? }
+                else { build_plugin(local_package(opts.words.get(0) ?? ".")?)? }
+            return .Some(support.line(if inv.format == "json" { support.envelope(inv.command, true, result) } else { result }))
+        }
         if target == "plugin:schema" {
             if !inv.rest.is_empty() { fail .Arguments }
             let schema = sdk.manifest_schema().encode()
@@ -160,7 +137,10 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
         }
         if target == "plugin:test" {
             if opts.words.len() > 1 { fail .Arguments }
-            let call = sdk.CommandInput { command: opts.command ?? fail .Arguments, args: opts.argv, format: "json" }
+            if opts.command == .Some("") { fail .Arguments }
+            let command = if inv.command == "meta:plugin:test" { opts.command ?? "" }
+                else { opts.command ?? fail .Arguments }
+            let call = sdk.CommandInput { command: command.clone(), args: opts.argv, format: "json" }
             let path = local_package(opts.words.get(0) ?? ".")?
             let outcome = sdk.test_plugin(path, call, opts.inputs ?? "{}")?
             let result = match outcome {
@@ -168,7 +148,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
                 .Failure(error) => std.json.encode(error),
             }
             let ok = outcome is .Success(_)
-            let text = if inv.format == "json" { support.envelope(target, ok, result) } else { result }
+            let text = if inv.format == "json" { support.envelope(inv.command, ok, result) } else { result }
             return .Some(support.Response { text, status: if ok { 0 } else { 2 } })
         }
         let roots = plugin_roots()?
@@ -181,7 +161,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
         if opts.app.is_some() { roots = project_roots(roots)? }
         if target == "plugin:list" && (try project_roots(roots.clone())) is .Ok(project) { roots = project }
         let result = manage_plugin(target, roots, opts)?
-        return .Some(support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result }))
+        return .Some(support.line(if inv.format == "json" { support.envelope(inv.command, true, result) } else { result }))
     }
     let base = plugin_roots()?
     if base.app.is_none() { return .None }
@@ -242,7 +222,13 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
     let token = if indirect { inv.rest[0].clone() } else { inv.command.clone() }
     if token.is_empty() || token.starts_with("-") && !(indirect && token == "--all" && inv.format == "text") { return .None }
     let id = canonical(token)
-    let target = if id.starts_with("plugin:") && !page_data(id).is_empty() {
+    let author = id == "meta:plugin:build" || id == "meta:plugin:link" ||
+        id == "meta:plugin:test" && (inv.rest.is_empty() || inv.rest.any({ arg => arg.starts_with("--command=") }))
+    let target = if author {
+        if indirect || inv.help { return .None }
+        if id != "meta:plugin:test" && command_flags(id, inv) is .Some(error) { return .Some(error) }
+        id[5..].clone()
+    } else if id.starts_with("plugin:") && !page_data(id).is_empty() {
         if indirect || inv.help { return .None }
         if inv.json_list { return .Some(unsupported(inv)) }
         id
@@ -254,7 +240,7 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
         .Ok(reply) => reply,
         .Err(error) => {
             if target == "--all" { return .None }
-            .Some(plugin_failure(diagnostic_token(target), inv, error))
+            .Some(plugin_failure(diagnostic_token(if author { id } else { target }), inv, error))
         },
     }
 }

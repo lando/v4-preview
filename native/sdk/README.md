@@ -1,6 +1,8 @@
 # Write a native Lando plugin
 
-Use [the template](template) to add a service type or a command. A data-only
+Start with [your first command](FIRST-COMMAND.md) to create, test, build and
+link a package from an empty directory. Use [the template](template) to add
+a service type or a command. A data-only
 plugin needs just `plugin.json`. Commands and computed defaults also need
 one self-contained `index.js` expression. Lando doesn't install dependencies,
 import modules or run package scripts. Use the Linux x64 build with the
