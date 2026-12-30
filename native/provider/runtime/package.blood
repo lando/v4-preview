@@ -1,0 +1,8 @@
+Package {
+    name: "provider_runtime"
+    caps: [.Fs, .Net, .Random]
+    deps: [
+        Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "plan", caps: [] }
+    ]
+}

@@ -1,0 +1,165 @@
+namespace engineapi_probe
+
+fn parse_u64_arg(text: str) -> u64 {
+    std.num.parse_u64(text) ?? 0
+}
+
+fn parse_i32_arg(text: str) -> i32 {
+    (std.num.parse_i64(text) ?? -1).to_i32()
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Unix, std.sys.Net, std.sys.Poll } {
+    let args = std.os.args()
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("usage: probe <stream|upload|request|inject> <socket> ...")
+        return 2
+    }
+    let mode = args[0].clone()
+    let socket = args[1].clone()
+    let endpoint = engineapi.Endpoint.Unix { path: socket }
+    match mode {
+        "stream" => {
+            let path = args[2].clone()
+            let deadline = parse_u64_arg(args[3])
+            let cancel_fd = if args.len() > 4 { parse_i32_arg(args[4]) } else { -1i32 }
+            let req = engineapi.Request {
+                method: .Get,
+                path,
+                control: engineapi.Control { deadline_ms: deadline, cancel_fd },
+            }
+            let opened = match try engineapi.open_stream(endpoint, req) {
+                .Ok(value) => value,
+                .Err(failure) => {
+                    std.sys.Stdio.eprintln("fail ${failure}")
+                    return 1
+                },
+            }
+            let stream = opened
+            let total = 0u64
+            loop {
+                match try stream.next() {
+                    .Ok(.Some(bytes)) => total += bytes.len(),
+                    .Ok(.None) => {
+                        stream.close()
+                        std.sys.Stdio.eprintln("end total=${total}")
+                        return 0
+                    },
+                    .Err(failure) => {
+                        stream.close()
+                        std.sys.Stdio.eprintln("fail ${failure} total=${total}")
+                        return 1
+                    },
+                }
+            }
+            0
+        },
+        "request" => {
+            let path = args[2].clone()
+            let req = engineapi.Request {
+                method: .Get,
+                path,
+                control: engineapi.Control { deadline_ms: 3000 },
+            }
+            match try engineapi.request(endpoint, req) {
+                .Ok(response) => {
+                    let text = std.bytes.to_str(response.body.view_of()) ?? ""
+                    std.sys.Stdio.write_out(std.bytes.of_str("status=${response.status} body=${text}\n")) ?? ()
+                    0
+                },
+                .Err(failure) => {
+                    std.sys.Stdio.eprintln("fail ${failure}")
+                    1
+                },
+            }
+        },
+        "upload" => {
+            let path = args[2].clone()
+            let chunked = args[3] == "chunked"
+            let count = parse_u64_arg(args[4])
+            let chunk_size = parse_u64_arg(args[5])
+            let req = engineapi.Request {
+                method: .Post,
+                path,
+                content_type: "application/octet-stream",
+                control: engineapi.Control { deadline_ms: 10000 },
+            }
+            let length: Option<u64> = if chunked { .None } else { .Some(count * chunk_size) }
+            let streamed = match try engineapi.open_stream_upload(endpoint, req,
+                { i => if i < count { .Some(Vec.filled<u8>(chunk_size, 97)) } else { .None } }, length) {
+                .Ok(value) => value,
+                .Err(failure) => {
+                    std.sys.Stdio.eprintln("fail ${failure}")
+                    return 1
+                },
+            }
+            let stream = streamed
+            let status = stream.status
+            let body = std.bytes.Bytes.new()
+            loop {
+                match try stream.next() {
+                    .Ok(.Some(bytes)) => body.push_bytes(bytes.view_of()),
+                    .Ok(.None) => break,
+                    .Err(failure) => {
+                        stream.close()
+                        std.sys.Stdio.eprintln("fail ${failure}")
+                        return 1
+                    },
+                }
+            }
+            stream.close()
+            let text = std.bytes.to_str(body.view_of()) ?? ""
+            std.sys.Stdio.write_out(std.bytes.of_str("status=${status} body=${text}\n")) ?? ()
+            0
+        },
+        "inject" => {
+            let which = args[2].clone()
+            let req = if which == "path" {
+                engineapi.Request {
+                    method: .Get,
+                    path: "/ok HTTP/1.1\r\nX-Evil: 1\r\n\r\n",
+                    control: engineapi.Control { deadline_ms: 1000 },
+                }
+            } else if which == "header-name" {
+                engineapi.Request {
+                    method: .Get,
+                    path: "/ok",
+                    headers: [engineapi.Header { name: "Bad Name", value: "x" }],
+                    control: engineapi.Control { deadline_ms: 1000 },
+                }
+            } else if which == "header-value" {
+                engineapi.Request {
+                    method: .Get,
+                    path: "/ok",
+                    headers: [engineapi.Header { name: "X-Test", value: "x\r\nEvil: 1" }],
+                    control: engineapi.Control { deadline_ms: 1000 },
+                }
+            } else {
+                engineapi.Request {
+                    method: .Get,
+                    path: "/ok",
+                    content_type: "text/plain\r\nEvil: 1",
+                    control: engineapi.Control { deadline_ms: 1000 },
+                }
+            }
+            match try engineapi.request(endpoint, req) {
+                .Ok(_) => {
+                    std.sys.Stdio.eprintln("accepted")
+                    return 1
+                },
+                .Err(.InvalidRequest) => {
+                    std.sys.Stdio.eprintln("rejected InvalidRequest")
+                    return 0
+                },
+                .Err(failure) => {
+                    std.sys.Stdio.eprintln("wrong ${failure}")
+                    return 1
+                },
+            }
+            0
+        },
+        _ => {
+            std.sys.Stdio.eprintln("unknown mode ${mode}")
+            2
+        },
+    }
+}

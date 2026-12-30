@@ -1,0 +1,283 @@
+namespace provider_runtime
+
+pub struct ExecResult {
+    pub exit_code: i64,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+fn exec_base(client: Client, plan: plan.AppPlanBase, service_name: str, argv: Vec<str>,
+    stdin_text: str, user: Option<str>, workdir: Option<str>, control: engineapi.Control)
+    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let service = match plan.services.lookup(service_name.clone()) {
+        .Some(value) => value,
+        .None => fail Failure.MissingService { service: service_name.clone() },
+    }
+    let container = container_name(plan, service.name)
+    let found = inspect_container(client, container, control)?
+    match found {
+        .None => fail Failure.Refused { message: "Service ${service_name} has no container.".clone() },
+        .Some(inspect) => {
+            verify_container_owned(plan, service.name, inspect)?
+            let running = match inspect.State {
+                .Some(state) => state.Running,
+                .None => false,
+            }
+            if !running { fail Failure.Refused { message: "Service ${service_name} is not running.".clone() } }
+        },
+    }
+    let stdin_bytes = std.bytes.of_str(stdin_text)
+    let (stdout, exit_code, stderr) = exec_argv(client, container, argv, user, workdir, control, stdin_bytes)?
+    ExecResult { exit_code, stdout, stderr }
+}
+
+pub struct LogChunk {
+    pub stream: u64,
+    pub data: Vec<u8>,
+}
+
+pub linear struct LogFollower {
+    stream: engineapi.Stream,
+    mux: engineapi.Multiplexer,
+    ready: Vec<engineapi.Frame>,
+    done: bool,
+}
+
+fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, follow: bool,
+    tail: Option<i64>, timestamps: bool, control: engineapi.Control)
+    -> Option<LogFollower> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let service = match plan.services.lookup(service_name.clone()) {
+        .Some(value) => value,
+        .None => fail Failure.MissingService { service: service_name.clone() },
+    }
+    let container = container_name(plan, service.name)
+    let params = Vec.new<(str, str)>()
+    params.push(("stdout", "true"))
+    params.push(("stderr", "true"))
+    params.push(("follow", "${follow}".clone()))
+    params.push(("timestamps", "${timestamps}".clone()))
+    match tail {
+        .Some(count) => params.push(("tail", "${count}".clone())),
+        .None => {},
+    }
+    let path = engineapi.path_with_query(
+        engineapi.build_path(["containers", container.clone(), "logs"]), params)
+    let req = engineapi.Request {
+        method: .Get,
+        path: "${prefix(client.runtime)}$path",
+        control,
+    }
+    let stream = match try engineapi.open_stream(endpoint(client.runtime), req) {
+        .Ok(value) => value,
+        .Err(reason) => fail transport("logs.open", reason),
+    }
+    let status = stream.status
+    if status == 404 {
+        stream.close()
+        return .None
+    }
+    if status != 200 {
+        stream.close()
+        fail Failure.Http { operation: "logs.open", status, body: "" }
+    }
+    .Some(LogFollower {
+        stream,
+        mux: engineapi.Multiplexer.new(),
+        ready: Vec.new(),
+        done: false,
+    })
+}
+
+pub fn LogFollower.next(mut follower: LogFollower) -> Option<LogChunk>
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    loop {
+        if !follower.ready.is_empty() {
+            match try follower.ready.pop() {
+                .Ok(frame) => return .Some(LogChunk { stream: frame.stream, data: frame.data }),
+                .Err(_) => {},
+            }
+        }
+        if follower.done { return .None }
+        match try follower.stream.next() {
+            .Ok(.Some(chunk)) => {
+                let frames = Vec.new<engineapi.Frame>()
+                follower.mux.feed(chunk.view_of(), mut frames)
+                let i = frames.len()
+                while i > 0 {
+                    i -= 1
+                    if frames.get_cloned(i) is .Some(frame) { follower.ready.push(frame) }
+                }
+            },
+            .Ok(.None) => {
+                follower.done = true
+            },
+            .Err(reason) => {
+                follower.done = true
+                fail transport("logs.read", reason)
+            },
+        }
+    }
+}
+
+pub fn LogFollower.close(move follower: LogFollower) needs { std.sys.Net, std.sys.Poll } {
+    let LogFollower { stream, mux, ready, done } = follower
+    stream.close()
+}
+
+pub struct RemoveReport {
+    pub containers: u64,
+    pub networks: u64,
+    pub volumes: u64,
+}
+
+fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
+    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
+    let filters = "{\"label\":[\"${APP_LABEL}=${plan.id}\"]}"
+    let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
+        [("all", "true"), ("filters", filters)])
+    let listing = get(client, list_path, control, "container.list")?
+    if listing.status != 200 {
+        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
+    }
+    let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
+        .Ok(value) => value,
+        .Err(_) => fail Failure.InvalidJson { operation: "container.list" },
+    }
+    for row in rows {
+        let labels = match row.Labels {
+            .Some(map) => labels_from_map(map),
+            .None => Labels {},
+        }
+        let service = labels.service ?? ""
+        if service.is_empty() || !container_labels_owned(plan, service, labels) {
+            fail Failure.Refused { message: "Container ${row.Id} carries an app label without coherent ownership; refusing to remove it.".clone() }
+        }
+        remove_container_by_id(client, row.Id, control)?
+        report.containers += 1
+    }
+    let networks = Vec.new<str>()
+    if app_network_name(plan) is .Some(raw) { networks.push(raw.clone()) }
+    match plan.networking {
+        .Some(net) => match net.authored_networks {
+            .Some(list) => for network in list {
+                if !network.external { networks.push(network.name.clone()) }
+            },
+            .None => {},
+        },
+        .None => {},
+    }
+    for name in networks {
+        let inspected = get(client, network_path(client, name), control, "network.inspect")?
+        if inspected.status == 404 { continue }
+        if inspected.status != 200 {
+            fail Failure.Http { operation: "network.inspect", status: inspected.status, body: body_text(inspected) }
+        }
+        let found = match try std.json.decode<NetworkInspect>(body_text(inspected)) {
+            .Ok(value) => value,
+            .Err(_) => fail Failure.InvalidJson { operation: "network.inspect" },
+        }
+        let labels = match found.Labels {
+            .Some(map) => labels_from_map(map),
+            .None => Labels {},
+        }
+        if !network_labels_owned(plan, name, labels) {
+            fail Failure.Refused { message: "Network ${name} is not verifiably owned by this app; refusing to remove it.".clone() }
+        }
+        let id = if found.Id.is_empty() { name.clone() } else { found.Id.clone() }
+        let deleted = delete(client, network_path(client, id), control, "network.remove")?
+        if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
+            fail Failure.Http { operation: "network.remove", status: deleted.status, body: body_text(deleted) }
+        }
+        report.networks += 1
+    }
+    if remove_volumes {
+        for store in plan.stores {
+            if is_global_cache(store) { continue }
+            let inspected = get(client, volume_path(client, store.name), control, "volume.inspect")?
+            if inspected.status == 404 { continue }
+            if inspected.status != 200 {
+                fail Failure.Http { operation: "volume.inspect", status: inspected.status, body: body_text(inspected) }
+            }
+            let found = match try std.json.decode<VolumeInspect>(body_text(inspected)) {
+                .Ok(value) => value,
+                .Err(_) => fail Failure.InvalidJson { operation: "volume.inspect" },
+            }
+            let labels = match found.Labels {
+                .Some(map) => labels_from_map(map),
+                .None => Labels {},
+            }
+            if !volume_labels_owned(plan, store, labels) {
+                fail Failure.Refused { message: "Volume ${store.name} is not verifiably owned by this app; refusing to remove it.".clone() }
+            }
+            let deleted = delete(client, volume_path(client, store.name), control, "volume.remove")?
+            if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
+                fail Failure.Http { operation: "volume.remove", status: deleted.status, body: body_text(deleted) }
+            }
+            report.volumes += 1
+        }
+    }
+    report
+}
+
+pub struct ServiceObservation {
+    pub service: str,
+    pub container_id: str,
+    pub status: str,
+    pub running: bool,
+    pub health: Option<str>,
+    pub exit_code: Option<i64>,
+}
+
+fn inspect_base(client: Client, plan: plan.AppPlanBase, service_name: str, control: engineapi.Control)
+    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let service = match plan.services.lookup(service_name.clone()) {
+        .Some(value) => value,
+        .None => fail Failure.MissingService { service: service_name.clone() },
+    }
+    let container = container_name(plan, service.name)
+    let found = inspect_container(client, container, control)?
+    match found {
+        .None => .None,
+        .Some(inspect) => {
+            let state = match inspect.State {
+                .Some(value) => value,
+                .None => ContainerState {},
+            }
+            let health: Option<str> = match state.Health {
+                .Some(value) => .Some(value.Status.clone()),
+                .None => .None,
+            }
+            .Some(ServiceObservation {
+                service: service.name.clone(),
+                container_id: inspect.Id.clone(),
+                status: state.Status.clone(),
+                running: state.Running,
+                health,
+                exit_code: .Some(state.ExitCode),
+            })
+        },
+    }
+}
+
+pub fn exec_command(client: Client, record: plan.AppliedAppPlan, service_name: str, argv: Vec<str>,
+    stdin_text: str, user: Option<str>, workdir: Option<str>, control: engineapi.Control)
+    -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    exec_base(client, record.topology(), service_name, argv, stdin_text, user, workdir, control)?
+}
+
+pub fn open_logs(client: Client, record: plan.AppliedAppPlan, service_name: str, follow: bool,
+    tail: Option<i64>, timestamps: bool, control: engineapi.Control)
+    -> Option<LogFollower> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    open_logs_base(client, record.topology(), service_name, follow, tail, timestamps, control)?
+}
+
+pub fn remove(client: Client, record: plan.AppliedAppPlan, control: engineapi.Control, remove_volumes: bool)
+    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    remove_base(client, record.topology(), control, remove_volumes)?
+}
+
+pub fn inspect_service(client: Client, record: plan.AppliedAppPlan, service_name: str, control: engineapi.Control)
+    -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    inspect_base(client, record.topology(), service_name, control)?
+}
