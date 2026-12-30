@@ -199,7 +199,7 @@ fn stop_global_locked(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutati
             for wanted in services { if !known.contains(wanted) { fail unknown_global_service("stop", wanted, known) } }
             if !services.is_empty() { return Completed { value: result } }
             take_global_routes(ctx, record)?
-            return Completed { value: result, warnings: update_router_networks(ctx, lock, .None, record) }
+            return Completed { value: result }
         },
         .Down(observed) => fail runtime_failure(observed),
     }
@@ -240,10 +240,12 @@ fn take_global_routes(ctx: globalapp.EnsureRuntimeContext, record: plan.AppliedA
 
 /// Every route change also puts the router on the app networks that need it and
 /// takes it off the others. That only concerns names inside containers, so a
-/// failure is a warning. Without an engine nothing can be updated.
+/// failure is a warning. An idle engine runs no router, so nothing is out of
+/// date; one that is missing or broken cannot be asked.
 fn update_router_networks(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, engine: Option<provider_runtime.CheckedEngine>, record: plan.AppliedAppPlan) -> Vec<Warning>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } {
     let updated: Result<Option<globalapp.GlobalWarning>, Failure> = try {
+        if engine is .None && reach_engine(global_selection(ctx, .None), ctx.cancel)? is .Down(.Idle) { return [] }
         let ready = engine ?? fail Failure.Cancelled
         let runs = observe_app(ready, record.id, record_root(record), ctx.cancel)?
         if !traefik_runs(runs) { return [] }
