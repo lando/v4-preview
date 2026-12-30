@@ -391,6 +391,12 @@ fn LegacyService.builder_options(mut s: LegacyService, raw: bool, overrides: std
         s.note("dropped", [key.clone()], "Lando 3 ignored $key on ${s.id}.", "Remove $key, or set up what you intended on the generated service.")
     }
     for (key, message, remediation) in DROPPED_OPTIONS { if s.has(key) && !s.ignores(key) { s.note("dropped", [key.clone()], message, remediation) } }
+    for key in landofile.object_keys(s.service) {
+        if !raw && is_builder_internal(key) {
+            s.note("dropped", [key.clone()], "$key changed how the Lando 3 plugin built this service. Lando 4 builds it another way.",
+                "Set up the behavior you need on the generated service.")
+        }
+    }
     if s.has("path") && !s.ignores("path") {
         if s.get("path").is_array() && legacy_texts(s.get("path")) is .Some(authored) {
             let entries = authored.clone()
