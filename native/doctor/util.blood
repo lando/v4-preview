@@ -56,7 +56,6 @@ pub fn format_mode(mode: u32) -> str {
     let value = mode & 0o7777
     let out = ""
     out.push("0")
-    let digits = "01234567"
     let shift = 9u32
     while shift > 0 {
         shift -= 3

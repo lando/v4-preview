@@ -24,33 +24,33 @@ fn hash_hex(bytes: Vec<u8>) -> str {
 }
 
 fn move_str(option: Option<str>) -> str {
-    if option is .Some(value) { value.clone() } else { "".clone() }
+    if option is .Some(value) { value.clone() } else { "" }
 }
 
 fn caroot_path(host: state.Host, env: state.Env) -> Option<str> {
     if env.get_non_empty("CAROOT") is .Some(value) { return .Some(value) }
     if host is .Win32 {
         let local = env.get_non_empty("LOCALAPPDATA") ?? env.get_non_empty("LocalAppData") ?? return .None
-        return .Some(join_path(local, "mkcert".clone()))
+        return .Some(join_path(local, "mkcert"))
     }
     if env.get_non_empty("XDG_DATA_HOME") is .Some(value) {
-        return .Some(join_path(value, "mkcert".clone()))
+        return .Some(join_path(value, "mkcert"))
     }
     let .Some(home) = env.get_non_empty("HOME") else { return .None }
     if host is .Darwin {
-        .Some(join_path(home, "Library/Application Support/mkcert".clone()))
+        .Some(join_path(home, "Library/Application Support/mkcert"))
     } else {
-        .Some(join_path(home, ".local/share/mkcert".clone()))
+        .Some(join_path(home, ".local/share/mkcert"))
     }
 }
 
 fn system_ca_bundles(host: state.Host) -> Vec<str> {
     if host is .Win32 { return [] }
-    if host is .Darwin { return ["/etc/ssl/cert.pem".clone()] }
+    if host is .Darwin { return ["/etc/ssl/cert.pem"] }
     [
-        "/etc/ssl/certs/ca-certificates.crt".clone(),
-        "/etc/ssl/cert.pem".clone(),
-        "/etc/pki/tls/certs/ca-bundle.crt".clone(),
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/ssl/cert.pem",
+        "/etc/pki/tls/certs/ca-bundle.crt",
     ]
 }
 
@@ -67,7 +67,7 @@ fn system_trusts_root(root_pem: str, host: state.Host) -> bool needs { std.sys.F
     let .Some(block) = pem_block(root_pem) else { return false }
     for path in system_ca_bundles(host) {
         let .Some(content) = read_text_optional(path) else { continue }
-        if content.contains(block.clone()) { return true }
+        if content.contains(block) { return true }
     }
     false
 }
@@ -75,19 +75,19 @@ fn system_trusts_root(root_pem: str, host: state.Host) -> bool needs { std.sys.F
 pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: bool) -> CertsFacts needs { std.sys.Fs, std.os.Libc } {
     let binary_name = if host is .Win32 { "mkcert.exe" } else { "mkcert" }
     let binary = join_path(paths.bin_dir.clone(), binary_name.clone())
-    let version_marker = join_path(paths.bin_dir.clone(), ".mkcert.version".clone())
+    let version_marker = join_path(paths.bin_dir.clone(), ".mkcert.version")
     let installed_version = match read_text_optional(version_marker) {
         .Some(text) => text.trim().clone(),
-        .None => "".clone(),
+        .None => "",
     }
     let fingerprint_marker = join_path(paths.bin_dir.clone(), "${binary_name}.sha256".clone())
-    let base_remediation = "Run `lando setup` to download mkcert and install the local CA.".clone()
+    let base_remediation = "Run `lando setup` to download mkcert and install the local CA."
     let mut_installed = false
     if installed_version == "v1.4.4" && is_file(binary.clone()) {
         let bytes = read_bytes_optional(binary.clone())
         let recorded = match read_text_optional(fingerprint_marker) {
             .Some(text) => text.trim().clone(),
-            .None => "".clone(),
+            .None => "",
         }
         if bytes is .Some(data) && !recorded.is_empty() && hash_hex(data.clone()) == recorded {
             mut_installed = true
@@ -96,24 +96,24 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
     if !mut_installed {
         return CertsFacts {
             fix,
-            status: "root-unavailable".clone(),
-            subsystem_id: "mkcert".clone(),
+            status: "root-unavailable",
+            subsystem_id: "mkcert",
             detail: "mkcert v1.4.4 is not installed at $binary.".clone(),
             remediation: base_remediation,
             trusted: false,
         }
     }
-    let .Some(caroot) = caroot_path(host.clone(), env) else {
+    let .Some(caroot) = caroot_path(host, env) else {
         return CertsFacts {
-            fix, status: "root-unavailable".clone(), subsystem_id: "mkcert".clone(),
-            detail: "mkcert could not report its CA root.".clone(),
+            fix, status: "root-unavailable", subsystem_id: "mkcert",
+            detail: "mkcert could not report its CA root.",
             remediation: base_remediation, trusted: false,
         }
     }
-    let root_file = join_path(caroot.clone(), "rootCA.pem".clone())
+    let root_file = join_path(caroot.clone(), "rootCA.pem")
     let .Some(root_pem) = read_text_optional(root_file.clone()) else {
         return CertsFacts {
-            fix, status: "root-unavailable".clone(), subsystem_id: "mkcert".clone(),
+            fix, status: "root-unavailable", subsystem_id: "mkcert",
             detail: "mkcert has no local CA in $caroot.".clone(),
             remediation: base_remediation, trusted: false,
         }
@@ -121,10 +121,10 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
     let trusted = system_trusts_root(root_pem, host)
     CertsFacts {
         fix,
-        status: "selected".clone(),
-        subsystem_id: "mkcert".clone(),
-        detail: "".clone(),
-        remediation: "".clone(),
+        status: "selected",
+        subsystem_id: "mkcert",
+        detail: "",
+        remediation: "",
         trusted,
     }
 }
@@ -132,64 +132,64 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
 fn host_agent_socket(env: state.Env, config_tree: state.Json) -> (str, Option<str>, bool, Option<str>) needs { std.os.Libc } {
     if env.get_non_empty("SSH_AUTH_SOCK") is .Some(socket) {
         if lstat_host(socket.clone()) is .Some(_) {
-            return ("env".clone(), .Some(socket), true, .None)
+            return ("env", .Some(socket), true, .None)
         }
-        return ("env".clone(), .None, false, .Some("env-socket-dangling".clone()))
+        return ("env", .None, false, .Some("env-socket-dangling"))
     }
-    let configured = config_str(config_tree, ["sshAgent".clone(), "socket".clone()].to_vec())
+    let configured = config_str(config_tree, ["sshAgent", "socket"].to_vec())
     if configured is .Some(socket) {
         if lstat_host(socket.clone()) is .Some(_) {
-            return ("explicit".clone(), .Some(socket), true, .None)
+            return ("explicit", .Some(socket), true, .None)
         }
-        return ("explicit".clone(), .Some(socket), false, .Some("explicit-socket-missing".clone()))
+        return ("explicit", .Some(socket), false, .Some("explicit-socket-missing"))
     }
-    ("none".clone(), .None, false, .None)
+    ("none", .None, false, .None)
 }
 
 pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: state.Host, env: state.Env,
     options: DoctorOptions) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns } {
     let findings: Vec<Finding> = []
-    let port_helper = config_bool(config_tree.clone(), ["router".clone(), "portHelper".clone()].to_vec()) ?? true
-    let default_router = config_str(config_tree.clone(), ["defaultRouter".clone()].to_vec())
+    let port_helper = config_bool(config_tree.clone(), ["router", "portHelper"].to_vec()) ?? true
+    let default_router = config_str(config_tree.clone(), ["defaultRouter"].to_vec())
     let mut_router_unavailable: Option<RouterUnavailable> = .None
     if default_router is .Some(id) && id != "traefik" {
         mut_router_unavailable = .Some(RouterUnavailable {
-            message: "RouterService is not selected.".clone(),
-            remediation: "Install and select the bundled Traefik router plugin, then run `lando setup` to provision the global app.".clone(),
+            message: "RouterService is not selected.",
+            remediation: "Install and select the bundled Traefik router plugin, then run `lando setup` to provision the global app.",
             proxy_id: id.clone(),
         })
     }
     findings.push(at("subsystems", router_subsystem_check(RouterFacts {
         fix: options.fix,
         unavailable: mut_router_unavailable,
-        subsystem_id: "traefik".clone(),
-        state: .Some("stopped".clone()),
+        subsystem_id: "traefik",
+        state: .Some("stopped"),
         port_helper,
     })))
-    let mode = config_str(config_tree.clone(), ["sshAgent".clone(), "mode".clone()].to_vec()) ?? "managed".clone()
+    let mode = config_str(config_tree.clone(), ["sshAgent", "mode"].to_vec()) ?? "managed"
     if mode == "managed" {
         findings.push(at("subsystems", ssh_subsystem_check(SshFacts {
             fix: options.fix,
-            mode: "managed".clone(),
-            subsystem_id: "sidecar".clone(),
-            upstream_source: "managed".clone(),
+            mode: "managed",
+            subsystem_id: "sidecar",
+            upstream_source: "managed",
             upstream_reachable: false,
-            delivery: "bind-directory".clone(),
+            delivery: "bind-directory",
         })))
     } else {
         let host_agent = host_agent_socket(env.clone(), config_tree.clone())
         findings.push(at("subsystems", ssh_subsystem_check(SshFacts {
             fix: options.fix,
-            mode: "host".clone(),
-            subsystem_id: "host".clone(),
+            mode: "host",
+            subsystem_id: "host",
             upstream_source: host_agent.0,
             upstream_reachable: host_agent.2,
             reason: host_agent.3,
             socket_path: host_agent.1,
-            delivery: "bind-directory".clone(),
+            delivery: "bind-directory",
         })))
     }
-    let base_domain = config_str(config_tree.clone(), ["router".clone(), "defaultDomain".clone()].to_vec()) ?? "lndo.site".clone()
+    let base_domain = config_str(config_tree.clone(), ["router", "defaultDomain"].to_vec()) ?? "lndo.site"
     let hostname = "lando-doctor-probe.${std.text.ascii_lower_str(base_domain.clone())}"
     let addresses: Vec<str> = match try std.sys.Dns.resolve(hostname.clone()) {
         .Ok(values) => values,
@@ -202,14 +202,14 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
     })))
     let skipped: Vec<Skip> = [
         Skip {
-            section: "subsystems".clone(),
-            check: .Some("healthcheck".clone()),
-            reason: "No service healthcheck was executed against a selected available provider. Service readiness and build gates inspect healthchecks during lando start and rebuild.".clone(),
+            section: "subsystems",
+            check: .Some("healthcheck"),
+            reason: "No service healthcheck was executed against a selected available provider. Service readiness and build gates inspect healthchecks during lando start and rebuild.",
         },
         Skip {
-            section: "subsystems".clone(),
-            check: .Some("scanner".clone()),
-            reason: "No app endpoints were inspected against a selected available provider. Endpoint scanning runs after lando start.".clone(),
+            section: "subsystems",
+            check: .Some("scanner"),
+            reason: "No app endpoints were inspected against a selected available provider. Endpoint scanning runs after lando start.",
         },
     ]
     SectionResult { findings, skipped }
@@ -271,11 +271,11 @@ fn parse_service_ids(content: str) -> Vec<str> {
 }
 
 pub fn observe_global_app(paths: state.Paths) -> GlobalAppFacts needs { std.sys.Fs, std.os.Libc } {
-    let dist = join_path(paths.global_app_root.clone(), ".lando.dist.yml".clone())
-    let user = join_path(paths.global_app_root.clone(), ".lando.yml".clone())
+    let dist = join_path(paths.global_app_root.clone(), ".lando.dist.yml")
+    let user = join_path(paths.global_app_root.clone(), ".lando.yml")
     let downloaded = exists_path(dist.clone())
     let contributing: Vec<str> = [
-        "@lando/proxy-traefik".clone(), "@lando/service-lando".clone(), "@lando/ssh-agent".clone(),
+        "@lando/proxy-traefik", "@lando/service-lando", "@lando/ssh-agent",
     ]
     if !downloaded {
         return GlobalAppFacts {
@@ -306,7 +306,7 @@ pub fn observe_global_app(paths: state.Paths) -> GlobalAppFacts needs { std.sys.
             user_path: user,
             contributing_plugins: contributing,
             readable: false,
-            read_error: "The global app dist Landofile could not be read.".clone(),
+            read_error: "The global app dist Landofile could not be read.",
             last_install_timestamp: timestamp,
         },
     }
@@ -329,7 +329,7 @@ pub fn observe_mcp() -> McpFacts {
     for i in 1..allowlist.len() {
         if allowlist[i - 1] >= allowlist[i] { sorted = false }
     }
-    let destructive: Vec<str> = ["app:destroy".clone(), "apps:poweroff".clone(), "meta:uninstall".clone()]
+    let destructive: Vec<str> = ["app:destroy", "apps:poweroff", "meta:uninstall"]
     let fresh = sorted && allowlist.len() == 28
     for i in 0..allowlist.len() {
         if destructive.contains(allowlist[i].clone()) { fresh = false }
@@ -350,16 +350,16 @@ pub fn observe_mcp() -> McpFacts {
 
 pub fn observe_debugger(config_tree: state.Json, host: state.Host, options: DoctorOptions) -> SectionResult {
     let platform = host_platform_name(host)
-    let configured = config_str(config_tree, ["debugger".clone(), "host".clone()].to_vec())
+    let configured = config_str(config_tree, ["debugger", "host"].to_vec())
     if debugger_host_finding(DebuggerFacts { fix: options.fix, platform: platform.clone(), configured_host: configured }) is .Some(finding) {
         return SectionResult { findings: [at("debugger-host", finding)], skipped: [] }
     }
     SectionResult {
         findings: [],
         skipped: [Skip {
-            section: "debugger-host".clone(),
+            section: "debugger-host",
             check: .None,
-            reason: "Not on WSL and debugger.host is unset; no debugger discovery was performed.".clone(),
+            reason: "Not on WSL and debugger.host is unset; no debugger discovery was performed.",
         }],
     }
 }
@@ -385,14 +385,14 @@ fn budget(mut state: WalkState) -> bool {
 }
 
 fn owned_fact(path: str, recursive: bool, in_storage: bool) -> RootOwnedFact {
-    RootOwnedFact { path: path.clone(), kind: "owned".clone(), recursive, in_storage, command: "", remediation: "" }
+    RootOwnedFact { path: path.clone(), kind: "owned", recursive, in_storage, command: "", remediation: "" }
 }
 
 fn hard_link_fact(path: str, in_root_owned_dir: bool) -> RootOwnedFact {
     RootOwnedFact {
-        path: path.clone(), kind: "hard-link".clone(), recursive: false, in_storage: false,
+        path: path.clone(), kind: "hard-link", recursive: false, in_storage: false,
         command: if in_root_owned_dir { "sudo rm -f ${quote_value(path)}" } else { "rm -f ${quote_value(path)}" }.clone(),
-        remediation: "".clone(),
+        remediation: "",
     }
 }
 
@@ -401,7 +401,7 @@ fn walk_subtree(dir: str, root_owned_dir: bool, storage: str, mut state: WalkSta
     let children: Option<Vec<str>> = match try std.sys.Fs.list(dir.clone()) {
         .Ok(items) => {
             let list: Vec<str> = []
-            for item in items { list.push(join_path(dir.clone(), item.name.clone())) }
+            for item in items { list.push(join_path(dir, item.name)) }
             .Some(list)
         },
         .Err(_) => {
@@ -431,7 +431,7 @@ fn walk_subtree(dir: str, root_owned_dir: bool, storage: str, mut state: WalkSta
             if root_owned { out.push(owned_fact(child.clone(), false, false)) }
             continue
         }
-        let inside = walk_subtree(child.clone(), root_owned, storage.clone(), mut state)
+        let inside = walk_subtree(child, root_owned, storage, mut state)
         if !inside.0 { safe = false }
         if root_owned && inside.0 {
             out.push(owned_fact(child.clone(), true, false))
@@ -482,9 +482,9 @@ pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> Roo
     let storage = paths.runtime_storage_dir.clone()
     let descendants: Vec<str> = [
         paths.plugins_dir.clone(),
-        join_path(paths.roots.user_data_root.clone(), "plugin-state".clone()),
+        join_path(paths.roots.user_data_root.clone(), "plugin-state"),
         paths.bin_dir.clone(),
-        join_path(paths.roots.user_data_root.clone(), "setup".clone()),
+        join_path(paths.roots.user_data_root.clone(), "setup"),
     ]
     let roots: Vec<str> = [
         paths.roots.user_data_root.clone(),
@@ -498,7 +498,7 @@ pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> Roo
         let .Some(root_stat) = lstat_host(root.clone()) else { continue }
         if root_stat.kind == "symlink" { continue }
         if root_stat.uid == 0 {
-            let found = record_root_owned(root.clone(), storage.clone(), mut state_scan)
+            let found = record_root_owned(root, storage, mut state_scan)
             for item in found { entries.push(item.clone()) }
             continue
         }
@@ -506,7 +506,7 @@ pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> Roo
         let names: Option<Vec<str>> = match try std.sys.Fs.list(root.clone()) {
             .Ok(items) => {
                 let list: Vec<str> = []
-                for item in items { list.push(join_path(root.clone(), item.name.clone())) }
+                for item in items { list.push(join_path(root, item.name)) }
                 .Some(list)
             },
             .Err(_) => {
@@ -521,7 +521,7 @@ pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> Roo
             let .Some(stat) = lstat_host(child.clone()) else { continue }
             if stat.kind == "symlink" { continue }
             if stat.uid == 0 {
-                let found = record_root_owned(child.clone(), storage.clone(), mut state_scan)
+                let found = record_root_owned(child, storage, mut state_scan)
                 for item in found { entries.push(item.clone()) }
                 continue
             }
@@ -529,7 +529,7 @@ pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> Roo
             let grandchildren: Option<Vec<str>> = match try std.sys.Fs.list(child.clone()) {
                 .Ok(items) => {
                     let list: Vec<str> = []
-                    for item in items { list.push(join_path(child.clone(), item.name.clone())) }
+                    for item in items { list.push(join_path(child, item.name)) }
                     .Some(list)
                 },
                 .Err(_) => {
@@ -544,7 +544,7 @@ pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> Roo
                 let .Some(stat2) = lstat_host(grandchild.clone()) else { continue }
                 if stat2.kind == "symlink" { continue }
                 if stat2.uid == 0 {
-                    let found = record_root_owned(grandchild.clone(), storage.clone(), mut state_scan)
+                    let found = record_root_owned(grandchild, storage, mut state_scan)
                     for item in found { entries.push(item.clone()) }
                 }
             }
@@ -560,13 +560,13 @@ pub fn observe_root_ownership(paths: state.Paths, options: DoctorOptions) -> Roo
 // ---------- lando-roots: git global ignore ----------
 
 fn safe_abs(path: str) -> Option<str> {
-    if path.is_empty() { return .Some("relative-path".clone()) }
-    if !path.starts_with("/") { return .Some("relative-path".clone()) }
+    if path.is_empty() { return .Some("relative-path") }
+    if !path.starts_with("/") { return .Some("relative-path") }
     for c in path.chars() {
-        if c == 0 || c == 10 || c == 13 || c == 0xfffd { return .Some("unsafe-path".clone()) }
+        if c == 0 || c == 10 || c == 13 || c == 0xfffd { return .Some("unsafe-path") }
     }
     for part in path.split("/") {
-        if part == ".." { return .Some("unsafe-path".clone()) }
+        if part == ".." { return .Some("unsafe-path") }
     }
     .None
 }
@@ -585,7 +585,7 @@ fn expand_tilde(path: str, home: str) -> str {
 fn parse_git_excludes_file(config_text: str) -> (bool, str) {
     // returns (present, value)
     let present = false
-    let value = "".clone()
+    let value = ""
     let in_core = false
     for raw in config_text.split("\n") {
         let line = raw.trim().clone()
@@ -614,21 +614,21 @@ fn read_git_excludes_setting(env: state.Env, home: str, config_dir: str)
         if safe_abs(global.clone()) is .Some(reason) {
             return .Err("global:${reason}".clone())
         }
-        if global == "/dev/null" { return .Ok((false, "".clone(), .Some(global.clone()))) }
+        if global == "/dev/null" { return .Ok((false, "", .Some(global.clone()))) }
         match read_text_optional(global.clone()) {
             .Some(text) => {
                 let parsed = parse_git_excludes_file(text)
                 return .Ok((parsed.0, parsed.1, .Some(global.clone())))
             },
-            .None => return .Ok((false, "".clone(), .Some(global.clone()))),
+            .None => return .Ok((false, "", .Some(global.clone()))),
         }
     }
     let files: Vec<str> = [
-        join_path(join_path(config_dir, "git".clone()), "config".clone()),
-        join_path(home, ".gitconfig".clone()),
+        join_path(join_path(config_dir, "git"), "config"),
+        join_path(home, ".gitconfig"),
     ]
     let present = false
-    let value = "".clone()
+    let value = ""
     let origin: Option<str> = .None
     for file in files {
         if read_text_optional(file.clone()) is .Some(text) {
@@ -668,7 +668,7 @@ fn gitignore_covers(content: str, name: str) -> bool {
         let matches = if mut_pattern.contains("/") {
             mut_pattern == name
         } else {
-            glob_match(mut_pattern.clone(), name.clone())
+            glob_match(mut_pattern, name)
         }
         if matches { ignored = !negated }
     }
@@ -683,15 +683,15 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
     }
     if safe_abs(home.clone()) is .Some(reason) {
         return GitIgnoreFacts {
-            available: true, status: "unsafe".clone(), reason,
-            path_setting: .Some(if env.get("HOME").is_some() { "HOME".clone() } else { "USERPROFILE".clone() }),
+            available: true, status: "unsafe", reason,
+            path_setting: .Some(if env.get("HOME").is_some() { "HOME" } else { "USERPROFILE" }),
         }
     }
-    let config_dir = env.get_non_empty("XDG_CONFIG_HOME") ?? join_path(home.clone(), ".config".clone())
+    let config_dir = env.get_non_empty("XDG_CONFIG_HOME") ?? join_path(home.clone(), ".config")
     if safe_abs(config_dir.clone()) is .Some(reason) {
         return GitIgnoreFacts {
-            available: true, status: "unsafe".clone(), reason,
-            path_setting: .Some(if env.get_non_empty("XDG_CONFIG_HOME").is_some() { "XDG_CONFIG_HOME".clone() } else { "HOME".clone() }),
+            available: true, status: "unsafe", reason,
+            path_setting: .Some(if env.get_non_empty("XDG_CONFIG_HOME").is_some() { "XDG_CONFIG_HOME" } else { "HOME" }),
         }
     }
     let setting = read_git_excludes_setting(env.clone(), home.clone(), config_dir.clone())
@@ -699,50 +699,50 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
         if tag.starts_with("global:") {
             let reason = if tag == "global:relative-path" { "relative-path" } else { "unsafe-path" }
             return GitIgnoreFacts {
-                available: true, status: "unsafe".clone(), reason: reason.clone(),
-                path_setting: .Some("GIT_CONFIG_GLOBAL".clone()),
+                available: true, status: "unsafe", reason: reason.clone(),
+                path_setting: .Some("GIT_CONFIG_GLOBAL"),
             }
         }
         return GitIgnoreFacts { available: false }
     }
     let .Ok(parsed) = setting else { return GitIgnoreFacts { available: false } }
-    let mut_path = join_path(join_path(config_dir.clone(), "git".clone()), "ignore".clone())
-    let mut_path_setting = if env.get_non_empty("XDG_CONFIG_HOME").is_some() { "XDG_CONFIG_HOME".clone() } else { "HOME".clone() }
+    let mut_path = join_path(join_path(config_dir.clone(), "git"), "ignore")
+    let mut_path_setting = if env.get_non_empty("XDG_CONFIG_HOME").is_some() { "XDG_CONFIG_HOME" } else { "HOME" }
     if parsed.0 {
-        mut_path_setting = "core.excludesFile".clone()
+        mut_path_setting = "core.excludesFile"
         if parsed.1.is_empty() {
             return GitIgnoreFacts {
-                available: true, status: "unsafe".clone(), reason: "disabled".clone(),
-                path_setting: .Some("core.excludesFile".clone()),
+                available: true, status: "unsafe", reason: "disabled",
+                path_setting: .Some("core.excludesFile"),
                 config_source: parsed.2,
             }
         }
         let expanded = expand_tilde(parsed.1.clone(), home.clone())
         if safe_abs(expanded.clone()) is .Some(reason) {
             return GitIgnoreFacts {
-                available: true, status: "unsafe".clone(), reason,
-                path: if expanded.is_empty() { "".clone() } else { expanded.clone() },
-                path_setting: .Some("core.excludesFile".clone()),
+                available: true, status: "unsafe", reason,
+                path: if expanded.is_empty() { "" } else { expanded.clone() },
+                path_setting: .Some("core.excludesFile"),
                 config_source: parsed.2,
             }
         }
         mut_path = std.path.normalize(expanded.clone())
     }
     let base_home = home.clone()
-    let in_home = within_path(base_home.clone(), mut_path.clone())
+    let in_home = within_path(base_home, mut_path.clone())
     let in_config = within_path(config_dir.clone(), mut_path.clone())
     if !in_home && !in_config {
         return GitIgnoreFacts {
-            available: true, status: "unsafe".clone(), reason: "outside-home".clone(),
+            available: true, status: "unsafe", reason: "outside-home",
             path: mut_path, path_setting: .Some(mut_path_setting), config_source: parsed.2,
             target_path: .Some(mut_path.clone()),
         }
     }
-    let protected = join_path(home.clone(), ".gitconfig".clone())
-    let config_git = join_path(join_path(config_dir.clone(), "git".clone()), "config".clone())
+    let protected = join_path(home.clone(), ".gitconfig")
+    let config_git = join_path(join_path(config_dir.clone(), "git"), "config")
     if mut_path == home || mut_path == config_dir || mut_path == protected || mut_path == config_git {
         return GitIgnoreFacts {
-            available: true, status: "unsafe".clone(), reason: "protected-path".clone(),
+            available: true, status: "unsafe", reason: "protected-path",
             path: mut_path.clone(), path_setting: .Some(mut_path_setting),
             target_path: .Some(mut_path),
         }
@@ -757,26 +757,26 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
         .Some(stat) => {
             if stat.kind == "symlink" {
                 return GitIgnoreFacts {
-                    available: true, status: "unsafe".clone(), reason: "symlink".clone(),
-                    path: mut_path.clone(), kind: .Some("file".clone()),
+                    available: true, status: "unsafe", reason: "symlink",
+                    path: mut_path.clone(), kind: .Some("file"),
                     target_path: .Some(mut_path.clone()),
                     path_setting: .Some(mut_path_setting), config_source: parsed.2,
                 }
             }
             if stat.kind != "file" {
                 return GitIgnoreFacts {
-                    available: true, status: "unsafe".clone(), reason: "not-regular-file".clone(),
-                    path: mut_path.clone(), kind: .Some("file".clone()),
+                    available: true, status: "unsafe", reason: "not-regular-file",
+                    path: mut_path.clone(), kind: .Some("file"),
                     target_path: .Some(mut_path.clone()),
                     path_setting: .Some(mut_path_setting), config_source: parsed.2,
                     mode: .Some(format_mode(stat.mode)),
                 }
             }
             mut_mode = .Some(format_mode(stat.mode))
-            if stat.nlink > 1 { mut_refusal = .Some("hard-link".clone()) }
-            else if stat.uid != uid { mut_refusal = .Some("foreign-owner".clone()) }
-            else if stat.mode & 0o200 == 0 { mut_refusal = .Some("read-only".clone()) }
-            else if stat.mode & 0o7000 != 0 { mut_refusal = .Some("special-mode-bits".clone()) }
+            if stat.nlink > 1 { mut_refusal = .Some("hard-link") }
+            else if stat.uid != uid { mut_refusal = .Some("foreign-owner") }
+            else if stat.mode & 0o200 == 0 { mut_refusal = .Some("read-only") }
+            else if stat.mode & 0o7000 != 0 { mut_refusal = .Some("special-mode-bits") }
             else if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
                 mut_refusal = .Some(reason.clone())
             }
@@ -784,44 +784,44 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
             let bytes = read_bytes_optional(mut_path.clone())
             if bytes is .Some(raw) {
                 if raw.len() > 1048576 {
-                    if mut_refusal is .None { mut_refusal = .Some("too-large".clone()) }
+                    if mut_refusal is .None { mut_refusal = .Some("too-large") }
                 } else {
                     let has_nul = false
                     for b in raw { if b == 0 { has_nul = true } }
                     if has_nul {
-                        if mut_refusal is .None { mut_refusal = .Some("not-text".clone()) }
+                        if mut_refusal is .None { mut_refusal = .Some("not-text") }
                     } else {
                         mut_content = read_text_optional(mut_path.clone())
-                        if mut_content is .None && mut_refusal is .None { mut_refusal = .Some("not-text".clone()) }
+                        if mut_content is .None && mut_refusal is .None { mut_refusal = .Some("not-text") }
                     }
                 }
-            } else if mut_refusal is .None { mut_refusal = .Some("unreadable".clone()) }
+            } else if mut_refusal is .None { mut_refusal = .Some("unreadable") }
         },
-        .None => { mut_content = .Some("".clone()) },
+        .None => { mut_content = .Some("") },
     }
     let content = mut_content ?? ""
     let patterns = [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"]
     let missing: Vec<str> = []
     for pattern in patterns {
-        if !gitignore_covers(content.clone(), pattern.clone()) { missing.push(pattern.clone()) }
+        if !gitignore_covers(content, pattern) { missing.push(pattern.clone()) }
     }
     if mut_refusal is .Some(reason) {
         return GitIgnoreFacts {
             available: true,
-            status: "unsafe".clone(),
+            status: "unsafe",
             reason,
             path: mut_path,
             missing,
             mode: mut_mode,
             target_path: mut_target_path,
             config_source: parsed.2,
-            kind: .Some("file".clone()),
+            kind: .Some("file"),
             path_setting: .Some(mut_path_setting),
         }
     }
     GitIgnoreFacts {
         available: true,
-        status: "inspected".clone(),
+        status: "inspected",
         path: mut_path,
         missing,
         path_setting: .Some(mut_path_setting),
@@ -834,12 +834,12 @@ pub fn observe_git_ignore(env: state.Env, paths: state.Paths) -> GitIgnoreFacts 
 
 fn privacy_refusal(path: str, uid: u64, own_gid: u64, kind: str) -> Option<PermissionRefusal> needs { std.os.Libc } {
     let .Some(stat) = lstat_host(path.clone()) else { return .None }
-    if stat.kind == "symlink" { return .Some(PermissionRefusal { reason: "symlink".clone(), path: path.clone(), mode: .None }) }
+    if stat.kind == "symlink" { return .Some(PermissionRefusal { reason: "symlink", path: path.clone(), mode: .None }) }
     if stat.kind != "dir" && kind == "directory" {
-        return .Some(PermissionRefusal { reason: "not-directory".clone(), path: path.clone(), mode: .Some(format_mode(stat.mode)) })
+        return .Some(PermissionRefusal { reason: "not-directory", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
     }
     if stat.uid != uid {
-        return .Some(PermissionRefusal { reason: "foreign-owner".clone(), path: path.clone(), mode: .Some(format_mode(stat.mode)) })
+        return .Some(PermissionRefusal { reason: "foreign-owner", path: path.clone(), mode: .Some(format_mode(stat.mode)) })
     }
     if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
         return .Some(PermissionRefusal { reason, path: path.clone(), mode: .Some(format_mode(stat.mode)) })
@@ -850,27 +850,27 @@ fn privacy_refusal(path: str, uid: u64, own_gid: u64, kind: str) -> Option<Permi
 pub fn observe_seed_root(paths: state.Paths, options: DoctorOptions) -> SeedRootFacts needs { std.sys.Fs, std.os.Libc } {
     let root = paths.roots.user_data_root.clone()
     let (uid, own_gid) = read_uid_gid()
-    let seed = join_path(join_path(root.clone(), "db-admin".clone()), "key.v1".clone())
+    let seed = join_path(join_path(root.clone(), "db-admin"), "key.v1")
     let seed_exists = exists_path(seed.clone())
-    let refusal = privacy_refusal(root.clone(), uid, own_gid, "directory".clone())
+    let refusal = privacy_refusal(root.clone(), uid, own_gid, "directory")
     SeedRootFacts { path: root, refusal, seed_exists, fix_enabled: options.fix }
 }
 
 pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebReportFacts needs { std.sys.Fs, std.os.Libc } {
     let cache = paths.roots.user_cache_root.clone()
-    let report = join_path(cache.clone(), "web-reports".clone())
+    let report = join_path(cache.clone(), "web-reports")
     let (uid, own_gid) = read_uid_gid()
     if !cache.starts_with("/") {
         return WebReportFacts {
             path: report,
-            refusal: .Some(PermissionRefusal { reason: "relative-path".clone(), path: cache, mode: .None }),
+            refusal: .Some(PermissionRefusal { reason: "relative-path", path: cache, mode: .None }),
             fix_enabled: options.fix,
         }
     }
     if lstat_host(cache.clone()) is .None {
         return WebReportFacts { path: report, refusal: .None, fix_enabled: options.fix }
     }
-    if privacy_refusal(cache.clone(), uid, own_gid, "directory".clone()) is .Some(refusal) {
+    if privacy_refusal(cache.clone(), uid, own_gid, "directory") is .Some(refusal) {
         return WebReportFacts { path: report, refusal: .Some(refusal), fix_enabled: options.fix }
     }
     let .Some(child) = lstat_host(report.clone()) else {
@@ -879,28 +879,28 @@ pub fn observe_web_report(paths: state.Paths, options: DoctorOptions) -> WebRepo
     if child.kind == "symlink" {
         return WebReportFacts {
             path: report.clone(),
-            refusal: .Some(PermissionRefusal { reason: "symlink".clone(), path: report, mode: .None }),
+            refusal: .Some(PermissionRefusal { reason: "symlink", path: report, mode: .None }),
             fix_enabled: options.fix,
         }
     }
     if child.kind != "dir" {
         return WebReportFacts {
             path: report.clone(),
-            refusal: .Some(PermissionRefusal { reason: "not-directory".clone(), path: report, mode: .Some(format_mode(child.mode)) }),
+            refusal: .Some(PermissionRefusal { reason: "not-directory", path: report, mode: .Some(format_mode(child.mode)) }),
             fix_enabled: options.fix,
         }
     }
     if child.uid != uid {
         return WebReportFacts {
             path: report.clone(),
-            refusal: .Some(PermissionRefusal { reason: "foreign-owner".clone(), path: report, mode: .Some(format_mode(child.mode)) }),
+            refusal: .Some(PermissionRefusal { reason: "foreign-owner", path: report, mode: .Some(format_mode(child.mode)) }),
             fix_enabled: options.fix,
         }
     }
     if child.mode & 0o777 != 0o700 {
         return WebReportFacts {
             path: report.clone(),
-            refusal: .Some(PermissionRefusal { reason: "insecure-mode".clone(), path: report, mode: .Some(format_mode(child.mode)) }),
+            refusal: .Some(PermissionRefusal { reason: "insecure-mode", path: report, mode: .Some(format_mode(child.mode)) }),
             fix_enabled: options.fix,
         }
     }
@@ -924,7 +924,7 @@ pub fn observe_legacy_catalogs(paths: state.Paths) -> LegacyCatalogsFacts needs 
         .Ok(items) => items,
         .Err(error) => {
             if error.kind is .NotFound { return LegacyCatalogsFacts { paths: [], error: .None } }
-            return LegacyCatalogsFacts { paths: [], error: .Some("Could not read the snapshot folder.".clone()) }
+            return LegacyCatalogsFacts { paths: [], error: .Some("Could not read the snapshot folder.") }
         },
     }
     let found: Vec<str> = []
@@ -933,10 +933,10 @@ pub fn observe_legacy_catalogs(paths: state.Paths) -> LegacyCatalogsFacts needs 
         if hex64_name(name.clone()) {
             continue
         }
-        let sub = join_path(directory.clone(), name.clone())
+        let sub = join_path(directory, name)
         let .Some(stat) = lstat_host(sub.clone()) else { continue }
         if stat.kind != "dir" && stat.kind != "symlink" { continue }
-        let catalog = join_path(sub.clone(), "index.bin".clone())
+        let catalog = join_path(sub.clone(), "index.bin")
         match lstat_host(catalog.clone()) {
             .Some(_) => found.push(catalog.clone()),
             .None => {},
@@ -948,29 +948,29 @@ pub fn observe_legacy_catalogs(paths: state.Paths) -> LegacyCatalogsFacts needs 
 
 pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemWatchFacts needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let platform = host_platform_name(host)
-    let mut_watches = "unavailable:ENOENT".clone()
-    let mut_instances = "unavailable:ENOENT".clone()
-    let mut_queue = "unavailable:ENOENT".clone()
+    let mut_watches = "unavailable:ENOENT"
+    let mut_instances = "unavailable:ENOENT"
+    let mut_queue = "unavailable:ENOENT"
     if platform != "win32" {
-        if read_text_optional("/proc/sys/fs/inotify/max_user_watches".clone()) is .Some(value) { mut_watches = value.trim().clone() }
-        if read_text_optional("/proc/sys/fs/inotify/max_user_instances".clone()) is .Some(value) { mut_instances = value.trim().clone() }
-        if read_text_optional("/proc/sys/fs/inotify/max_queued_events".clone()) is .Some(value) { mut_queue = value.trim().clone() }
+        if read_text_optional("/proc/sys/fs/inotify/max_user_watches") is .Some(value) { mut_watches = value.trim().clone() }
+        if read_text_optional("/proc/sys/fs/inotify/max_user_instances") is .Some(value) { mut_instances = value.trim().clone() }
+        if read_text_optional("/proc/sys/fs/inotify/max_queued_events") is .Some(value) { mut_queue = value.trim().clone() }
     }
-    let temp_root = env.get_non_empty("TMPDIR") ?? env.get_non_empty("TMP") ?? env.get_non_empty("TEMP") ?? "/tmp".clone()
+    let temp_root = env.get_non_empty("TMPDIR") ?? env.get_non_empty("TMP") ?? env.get_non_empty("TEMP") ?? "/tmp"
     let ns = std.sys.Clock.wall().ns
     let pid = std.sys.Process.pid()
     let probe = join_path(temp_root, "lando-doctor-watch-${pid}-${ns}".clone())
-    let allocation_stage = "complete".clone()
-    let errno = "none".clone()
-    let cleanup = "complete".clone()
+    let allocation_stage = "complete"
+    let errno = "none"
+    let cleanup = "complete"
     match try std.sys.Fs.make_dir_all(probe.clone()) {
         .Ok(_) => {
             if (try std.sys.Fs.remove_tree(probe.clone())).is_err() {
                 return FilesystemWatchFacts {
                     platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
-                    max_queued_events: mut_queue, allocation_stage: "cleanup".clone(),
-                    errno: "UNKNOWN".clone(), cleanup: "directory-remove:UNKNOWN".clone(),
-                    event_delivery: "unobserved".clone(),
+                    max_queued_events: mut_queue, allocation_stage: "cleanup",
+                    errno: "UNKNOWN", cleanup: "directory-remove:UNKNOWN",
+                    event_delivery: "unobserved",
                 }
             }
         },
@@ -981,15 +981,15 @@ pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemW
                 else { "UNKNOWN" }
             return FilesystemWatchFacts {
                 platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
-                max_queued_events: mut_queue, allocation_stage: "setup".clone(),
-                errno: code.clone(), cleanup: "complete".clone(), event_delivery: "unobserved".clone(),
+                max_queued_events: mut_queue, allocation_stage: "setup",
+                errno: code.clone(), cleanup: "complete", event_delivery: "unobserved",
             }
         },
     }
     FilesystemWatchFacts {
         platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
         max_queued_events: mut_queue, allocation_stage, errno, cleanup,
-        event_delivery: "unobserved".clone(),
+        event_delivery: "unobserved",
     }
 }
 
@@ -1002,7 +1002,7 @@ fn inspect_applied_file(provider_id: str, path: str, app_id: Option<str>) -> Opt
     if lstat_host(path.clone()) is .None { return .None }
     let .Some(text) = read_text_optional(path.clone()) else {
         return .Some(StateIssueFact {
-            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable".clone(), app_id: app_id.clone(), remediation: .None,
+            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable", app_id: app_id.clone(), remediation: .None,
         })
     }
     let parsed: Option<std.json.Value> = match try std.json.Value.parse(text) {
@@ -1011,12 +1011,12 @@ fn inspect_applied_file(provider_id: str, path: str, app_id: Option<str>) -> Opt
     }
     let .Some(root) = parsed else {
         return .Some(StateIssueFact {
-            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable".clone(), app_id: app_id.clone(), remediation: .None,
+            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable", app_id: app_id.clone(), remediation: .None,
         })
     }
-    let version = json_u64(root.clone(), "version".clone())
+    let version = json_u64(root.clone(), "version")
     if version is .Some(value) && value > 28 {
-        let written_by: Option<str> = match root.get_view("writtenBy".clone()) {
+        let written_by: Option<str> = match root.get_view("writtenBy") {
             .Some(.Str { value: text }) => {
                 let trimmed = text.trim()
                 if trimmed.len() > 0 && trimmed.len() <= 64 { Option<str>.Some(trimmed.clone()) } else { Option<str>.None }
@@ -1026,7 +1026,7 @@ fn inspect_applied_file(provider_id: str, path: str, app_id: Option<str>) -> Opt
         return .Some(StateIssueFact {
             provider_id: provider_id.clone(),
             path: path.clone(),
-            reason: "newer-version".clone(),
+            reason: "newer-version",
             app_id: app_id.clone(),
             stored_version: .Some(value),
             supported_version: .Some(28),
@@ -1036,7 +1036,7 @@ fn inspect_applied_file(provider_id: str, path: str, app_id: Option<str>) -> Opt
     }
     if version is .None {
         return .Some(StateIssueFact {
-            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable".clone(), app_id: app_id.clone(), remediation: .None,
+            provider_id: provider_id.clone(), path: path.clone(), reason: "unreadable", app_id: app_id.clone(), remediation: .None,
         })
     }
     .None
@@ -1044,16 +1044,16 @@ fn inspect_applied_file(provider_id: str, path: str, app_id: Option<str>) -> Opt
 
 pub fn observe_state_compatibility(paths: state.Paths) -> StateCompatibilityFacts needs { std.sys.Fs, std.os.Libc } {
     let providers: Vec<(str, str)> = [
-        ("lando".clone(), "@lando/provider-lando".clone()),
-        ("docker".clone(), "@lando/provider-docker".clone()),
-        ("podman".clone(), "@lando/provider-podman".clone()),
+        ("lando", "@lando/provider-lando"),
+        ("docker", "@lando/provider-docker"),
+        ("podman", "@lando/provider-podman"),
     ]
     let issued: Vec<StateIssueFact> = []
     for entry in providers {
         let provider_id = entry.0
         let plugin_id = entry.1
-        let state_dir = join_path(join_path(paths.roots.user_data_root.clone(), "plugin-state".clone()), plugin_id.clone())
-        let plans_dir = join_path(state_dir.clone(), "applied-plans".clone())
+        let state_dir = join_path(join_path(paths.roots.user_data_root, "plugin-state"), plugin_id)
+        let plans_dir = join_path(state_dir.clone(), "applied-plans")
         let names = match try std.sys.Fs.list(plans_dir.clone()) {
             .Ok(items) => items,
             .Err(_) => [],
@@ -1065,13 +1065,13 @@ pub fn observe_state_compatibility(paths: state.Paths) -> StateCompatibilityFact
         sorted.sort()
         for name in sorted {
             let app_id = name[..name.len() - 5].clone()
-            let file = join_path(plans_dir.clone(), name.clone())
-            if inspect_applied_file(provider_id.clone(), file, .Some(app_id.clone())) is .Some(issue) {
+            let file = join_path(plans_dir, name)
+            if inspect_applied_file(provider_id, file, .Some(app_id)) is .Some(issue) {
                 if issued.len() >= 50 { return StateCompatibilityFacts { issues: issued, truncated: true } }
                 issued.push(issue.clone())
             }
         }
-        let record = join_path(state_dir.clone(), "applied-plans.json".clone())
+        let record = join_path(state_dir.clone(), "applied-plans.json")
         if inspect_applied_file(provider_id.clone(), record, .None) is .Some(issue) {
             if issued.len() >= 50 { return StateCompatibilityFacts { issues: issued, truncated: true } }
             issued.push(issue.clone())
@@ -1081,7 +1081,7 @@ pub fn observe_state_compatibility(paths: state.Paths) -> StateCompatibilityFact
 }
 
 pub fn observe_accelerated_starts(paths: state.Paths) -> Vec<AcceleratedStartFact> needs { std.sys.Fs, std.os.Libc } {
-    let directory = join_path(paths.roots.user_data_root.clone(), "accelerated-starts".clone())
+    let directory = join_path(paths.roots.user_data_root.clone(), "accelerated-starts")
     let names = match try std.sys.Fs.list(directory.clone()) {
         .Ok(items) => items,
         .Err(_) => return [],
@@ -1090,17 +1090,17 @@ pub fn observe_accelerated_starts(paths: state.Paths) -> Vec<AcceleratedStartFac
     for entry in names {
         let name = entry.name.clone()
         if name.len() != 69 || !name.ends_with(".json") { continue }
-        let file = join_path(directory.clone(), name.clone())
+        let file = join_path(directory, name)
         let .Some(text) = read_text_optional(file.clone()) else {
             facts.push(AcceleratedStartFact {
-                name: "accelerated-start-journal".clone(),
+                name: "accelerated-start-journal",
                 subject: file.clone(),
                 context: [
                     kv("journalPath", file.clone()),
-                    kv("errorTag", "StateStoreError".clone()),
-                    kv("error", "The accelerated-start journal could not be read.".clone()),
+                    kv("errorTag", "StateStoreError"),
+                    kv("error", "The accelerated-start journal could not be read."),
                 ],
-                description: "Restore a readable journal from a trusted backup or repair its durable-state format using the Lando version that wrote it. Preserve this journal and its resources until ownership can be verified.".clone(),
+                description: "Restore a readable journal from a trusted backup or repair its durable-state format using the Lando version that wrote it. Preserve this journal and its resources until ownership can be verified.",
             })
             continue
         }
@@ -1110,29 +1110,29 @@ pub fn observe_accelerated_starts(paths: state.Paths) -> Vec<AcceleratedStartFac
         }
         let .Some(root) = parsed else {
             facts.push(AcceleratedStartFact {
-                name: "accelerated-start-journal".clone(), subject: file.clone(),
-                context: [kv("journalPath", file.clone()), kv("errorTag", "StateStoreError".clone()), kv("error", "The accelerated-start journal could not be read.".clone())],
-                description: "Restore a readable journal from a trusted backup or repair its durable-state format using the Lando version that wrote it. Preserve this journal and its resources until ownership can be verified.".clone(),
+                name: "accelerated-start-journal", subject: file.clone(),
+                context: [kv("journalPath", file.clone()), kv("errorTag", "StateStoreError"), kv("error", "The accelerated-start journal could not be read.")],
+                description: "Restore a readable journal from a trusted backup or repair its durable-state format using the Lando version that wrote it. Preserve this journal and its resources until ownership can be verified.",
             })
             continue
         }
-        let data: std.json.Value = match try std.json.Value.get(root.clone(), "data".clone()) {
+        let data: std.json.Value = match try std.json.Value.get(root.clone(), "data") {
             .Ok(value) => value,
             .Err(_) => root.clone(),
         }
-        let phase = match data.get_view("phase".clone()) { .Some(.Str { value: text }) => text.clone(), _ => "".clone() }
+        let phase = match data.get_view("phase") { .Some(.Str { value: text }) => text.clone(), _ => "" }
         if phase == "completed" || phase.is_empty() { continue }
-        let app_root = match data.get_view("appRoot".clone()) { .Some(.Str { value: text }) => text.clone(), _ => "".clone() }
+        let app_root = match data.get_view("appRoot") { .Some(.Str { value: text }) => text.clone(), _ => "" }
         if !app_root.is_empty() && !exists_path(app_root.clone()) { continue }
-        let app_id = match data.get_view("appId".clone()) { .Some(.Str { value: text }) => text.clone(), _ => "".clone() }
-        let attempt_id = match data.get_view("attemptId".clone()) { .Some(.Str { value: text }) => text.clone(), _ => "".clone() }
-        let provider_id = match data.get_view("providerId".clone()) { .Some(.Str { value: text }) => text.clone(), _ => "".clone() }
-        let engine_id = match data.get_view("engineId".clone()) { .Some(.Str { value: text }) => text.clone(), _ => "".clone() }
+        let app_id = match data.get_view("appId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        let attempt_id = match data.get_view("attemptId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        let provider_id = match data.get_view("providerId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
+        let engine_id = match data.get_view("engineId") { .Some(.Str { value: text }) => text.clone(), _ => "" }
         let mut_sessions: Vec<str> = []
-        match data.get_view("sessions".clone()) {
+        match data.get_view("sessions") {
             .Some(.List { items }) => {
                 for i in 0..items.len() {
-                    if json_field(items[i].clone(), "name".clone()) is .Some(value) { mut_sessions.push(value.clone()) }
+                    if json_field(items[i].clone(), "name") is .Some(value) { mut_sessions.push(value.clone()) }
                 }
             },
             _ => {},
@@ -1150,7 +1150,7 @@ pub fn observe_accelerated_starts(paths: state.Paths) -> Vec<AcceleratedStartFac
             kvs("volumes", volumes),
         ]
         facts.push(AcceleratedStartFact {
-            name: "accelerated-start".clone(),
+            name: "accelerated-start",
             subject: app_root.clone(),
             context,
             description: "Run `lando start` (or `lando restart` or `lando rebuild`) in the app root to finish the attempt. `lando stop` and `lando destroy --keep-data` also work from any phase. Journal: `${file}`.".clone(),
@@ -1168,10 +1168,10 @@ fn json_field(value: std.json.Value, key: str) -> Option<str> {
 
 fn json_volume_names(data: std.json.Value) -> Vec<str> {
     let out: Vec<str> = []
-    match data.get_view("targets".clone()) {
+    match data.get_view("targets") {
         .Some(.List { items }) => {
             for i in 0..items.len() {
-                if json_field(items[i].clone(), "volumeName".clone()) is .Some(value) { out.push(value.clone()) }
+                if json_field(items[i].clone(), "volumeName") is .Some(value) { out.push(value.clone()) }
             }
         },
         _ => {},

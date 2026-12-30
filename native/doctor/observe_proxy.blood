@@ -1,7 +1,7 @@
 namespace doctor
 
 fn proxy_dynamic_dir(paths: state.Paths) -> str {
-    join_path(join_path(paths.global_app_root.clone(), "proxy-traefik".clone()), "dynamic".clone())
+    join_path(join_path(paths.global_app_root.clone(), "proxy-traefik"), "dynamic")
 }
 
 fn route_file_name(name: str) -> bool {
@@ -97,12 +97,12 @@ fn rule_hostname_valid(rule: str) -> bool {
 fn persisted_https_config(content: str) -> bool {
     let .Some(root) = parse_yaml_value(content) else { return false }
     if !state_is_object(root.clone()) { return false }
-    let http = match state_field(root.clone(), "http".clone()) {
+    let http = match state_field(root.clone(), "http") {
         .Some(value) => value,
         .None => return false,
     }
     if !state_is_object(http.clone()) { return false }
-    let routers = match state_field(http, "routers".clone()) {
+    let routers = match state_field(http, "routers") {
         .Some(value) => value,
         .None => return false,
     }
@@ -112,7 +112,7 @@ fn persisted_https_config(content: str) -> bool {
         let router = field.value.clone()
         if !state_is_object(router.clone()) { return false }
         let mut_rule: Option<str> = .None
-        match state_field(router.clone(), "rule".clone()) {
+        match state_field(router.clone(), "rule") {
             .Some(value) => match value {
                 .Str(value) => mut_rule = .Some(value),
                 _ => return false,
@@ -120,7 +120,7 @@ fn persisted_https_config(content: str) -> bool {
             .None => {},
         }
         let mut_entries: Vec<str> = []
-        match state_field(router.clone(), "entryPoints".clone()) {
+        match state_field(router.clone(), "entryPoints") {
             .Some(value) => match value {
                 .List(items) => {
                     for item in items {
@@ -135,7 +135,7 @@ fn persisted_https_config(content: str) -> bool {
             .None => {},
         }
         let mut_service: Option<str> = .None
-        match state_field(router.clone(), "service".clone()) {
+        match state_field(router.clone(), "service") {
             .Some(value) => match value {
                 .Str(value) => mut_service = .Some(value),
                 _ => return false,
@@ -177,7 +177,7 @@ fn host_certificate_path(dynamic_dir: str, content: str, field: str) -> Option<s
     if !container.starts_with(prefix) { return .None }
     let filename = container[prefix.len()..container.len()].clone()
     if filename.is_empty() || filename.contains("/") || filename.contains("\\") { return .None }
-    .Some(join_path(join_path(dynamic_dir, "certs".clone()), filename))
+    .Some(join_path(join_path(dynamic_dir, "certs"), filename))
 }
 
 fn readable_regular_file(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
@@ -188,8 +188,8 @@ fn readable_regular_file(path: str) -> bool needs { std.sys.Fs, std.os.Libc } {
 
 fn default_certificate_present(dynamic_dir: str, config: Option<str>) -> bool needs { std.sys.Fs, std.os.Libc } {
     let .Some(content) = config else { return false }
-    let .Some(cert) = host_certificate_path(dynamic_dir.clone(), content.clone(), "certFile".clone()) else { return false }
-    let .Some(key) = host_certificate_path(dynamic_dir, content, "keyFile".clone()) else { return false }
+    let .Some(cert) = host_certificate_path(dynamic_dir.clone(), content.clone(), "certFile") else { return false }
+    let .Some(key) = host_certificate_path(dynamic_dir, content, "keyFile") else { return false }
     readable_regular_file(cert) && readable_regular_file(key)
 }
 
@@ -203,19 +203,19 @@ pub fn observe_proxy_tls(paths: state.Paths) -> ProxyTlsFacts needs { std.sys.Fs
     for entry in entries {
         let name = entry.name.clone()
         if !route_file_name_with_token(name.clone()) { continue }
-        let .Some(content) = read_text_optional(join_path(directory.clone(), name)) else { continue }
+        let .Some(content) = read_text_optional(join_path(directory, name)) else { continue }
         if persisted_https_config(content.clone()) { https_configs.push(content.clone()) }
     }
     if https_configs.is_empty() {
         return ProxyTlsFacts { applicable: true }
     }
-    let default_config = read_text_optional(join_path(directory.clone(), "tls-default.yml".clone()))
+    let default_config = read_text_optional(join_path(directory.clone(), "tls-default.yml"))
     let default_present = default_config is .Some(_)
     let default_ready = default_certificate_present(directory.clone(), default_config)
     let missing = 0u64
     for content in https_configs.clone() {
-        let cert = host_certificate_path(directory.clone(), content.clone(), "certFile".clone())
-        let key = host_certificate_path(directory.clone(), content, "keyFile".clone())
+        let cert = host_certificate_path(directory, content, "certFile")
+        let key = host_certificate_path(directory, content, "keyFile")
         let ready = match (cert, key) {
             (.Some(cert_path), .Some(key_path)) => readable_regular_file(cert_path) && readable_regular_file(key_path),
             _ => false,
@@ -266,8 +266,8 @@ fn strip_ansi(text: str) -> str {
 }
 
 pub fn observe_watcher_record(paths: state.Paths) -> WatcherFacts needs { std.sys.Fs } {
-    let file = join_path(join_path(paths.global_app_root.clone(), "proxy-traefik".clone()),
-        "watcher-diagnostic.json".clone())
+    let file = join_path(join_path(paths.global_app_root.clone(), "proxy-traefik"),
+        "watcher-diagnostic.json")
     let .Some(text) = read_text_optional(file) else { return WatcherFacts {} }
     let parsed = match try std.json.Value.parse(text) {
         .Ok(value) => value,
@@ -413,8 +413,8 @@ fn json_string(value: str) -> str {
 
 fn json_compact(value: state.Json) -> str {
     match value {
-        .Null => "null".clone(),
-        .Bool(v) => if v { "true".clone() } else { "false".clone() },
+        .Null => "null",
+        .Bool(v) => if v { "true" } else { "false" },
         .Num(text) => text.clone(),
         .Str(text) => json_string(text),
         .List(items) => {
@@ -492,8 +492,8 @@ fn middleware_valid(value: state.Json) -> bool {
         _ => return false,
     }
     if kind == "stripPrefix" {
-        if has_excess_field(inner_fields.clone(), ["prefixes".clone()]) || inner_fields.len() != 1 { return false }
-        match state_field(inner, "prefixes".clone()) {
+        if has_excess_field(inner_fields.clone(), ["prefixes"]) || inner_fields.len() != 1 { return false }
+        match state_field(inner, "prefixes") {
             .Some(.List(items)) => {
                 if items.len() != 1 { return false }
                 return match items[0] { .Str(_) => true, _ => false }
@@ -502,12 +502,12 @@ fn middleware_valid(value: state.Json) -> bool {
         }
     }
     if kind == "addPrefix" {
-        if has_excess_field(inner_fields.clone(), ["prefix".clone()]) || inner_fields.len() != 1 { return false }
-        return match state_field(inner, "prefix".clone()) { .Some(.Str(_)) => true, _ => false }
+        if has_excess_field(inner_fields.clone(), ["prefix"]) || inner_fields.len() != 1 { return false }
+        return match state_field(inner, "prefix") { .Some(.Str(_)) => true, _ => false }
     }
     if kind == "headers" {
         if inner_fields.len() != 1 { return false }
-        if has_excess_field(inner_fields.clone(), ["customRequestHeaders".clone(), "customResponseHeaders".clone()]) { return false }
+        if has_excess_field(inner_fields.clone(), ["customRequestHeaders", "customResponseHeaders"]) { return false }
         let map_fields = match inner_fields[0].value.clone() {
             .Obj(items) => items,
             _ => return false,
@@ -519,16 +519,16 @@ fn middleware_valid(value: state.Json) -> bool {
         return true
     }
     if kind == "redirectRegex" {
-        if has_excess_field(inner_fields.clone(), ["regex".clone(), "replacement".clone(), "permanent".clone()]) { return false }
-        match state_field(inner.clone(), "regex".clone()) {
+        if has_excess_field(inner_fields.clone(), ["regex", "replacement", "permanent"]) { return false }
+        match state_field(inner.clone(), "regex") {
             .Some(.Str(value)) => if value != "^.*$" { return false },
             _ => return false,
         }
-        match state_field(inner.clone(), "replacement".clone()) {
+        match state_field(inner.clone(), "replacement") {
             .Some(.Str(_)) => {},
             _ => return false,
         }
-        match state_field(inner, "permanent".clone()) {
+        match state_field(inner, "permanent") {
             .Some(permanent) => if !(permanent is .Bool(_)) { return false },
             .None => {},
         }
@@ -575,7 +575,7 @@ fn legacy_rule_pattern(rule: str) -> bool {
 }
 
 fn legacy_quoted_argument(text: str) -> (bool, str) {
-    if !text.starts_with("\"") { return (false, "".clone()) }
+    if !text.starts_with("\"") { return (false, "") }
     let end = 1u64
     let escaped = false
     while end < text.len() {
@@ -585,7 +585,7 @@ fn legacy_quoted_argument(text: str) -> (bool, str) {
         if b == 34u8 { return (true, text[end + 1..text.len()].clone()) }
         end += 1
     }
-    (false, "".clone())
+    (false, "")
 }
 
 fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacyService>, Vec<(str, state.Json)>, Option<(str, str)>)> {
@@ -594,17 +594,17 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
         .Obj(fields) => fields,
         _ => return .None,
     }
-    if has_excess_field(root_fields.clone(), ["http".clone(), "tls".clone()]) { return .None }
-    let http = state_field(.Obj(root_fields.clone()), "http".clone())?
+    if has_excess_field(root_fields.clone(), ["http", "tls"]) { return .None }
+    let http = state_field(.Obj(root_fields.clone()), "http")?
     let http_fields = match http.clone() {
         .Obj(fields) => fields,
         _ => return .None,
     }
-    if has_excess_field(http_fields.clone(), ["routers".clone(), "services".clone(), "middlewares".clone()]) {
+    if has_excess_field(http_fields.clone(), ["routers", "services", "middlewares"]) {
         return .None
     }
     let routers: Vec<LegacyRouter> = []
-    match state_field(http.clone(), "routers".clone()) {
+    match state_field(http.clone(), "routers") {
         .Some(.Null) => {},
         .Some(.Obj(fields)) => {
             for field in fields {
@@ -613,29 +613,29 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
                     _ => return .None,
                 }
                 if has_excess_field(router_fields.clone(), [
-                    "rule".clone(), "entryPoints".clone(), "priority".clone(),
-                    "service".clone(), "tls".clone(), "middlewares".clone(),
+                    "rule", "entryPoints", "priority",
+                    "service", "tls", "middlewares",
                 ]) { return .None }
-                let rule = match state_field(field.value.clone(), "rule".clone()) {
+                let rule = match state_field(field.value.clone(), "rule") {
                     .Some(.Str(value)) => value,
                     _ => return .None,
                 }
-                let entries = match state_field(field.value.clone(), "entryPoints".clone()) {
+                let entries = match state_field(field.value.clone(), "entryPoints") {
                     .Some(value) => string_list(value)?,
                     .None => return .None,
                 }
                 for entry in entries.clone() {
                     if entry != "web" && entry != "websecure" { return .None }
                 }
-                let priority = match state_field(field.value.clone(), "priority".clone()) {
+                let priority = match state_field(field.value.clone(), "priority") {
                     .Some(.Num(value)) => value,
                     _ => return .None,
                 }
-                let service = match state_field(field.value.clone(), "service".clone()) {
+                let service = match state_field(field.value.clone(), "service") {
                     .Some(.Str(value)) => value,
                     _ => return .None,
                 }
-                let tls = match state_field(field.value.clone(), "tls".clone()) {
+                let tls = match state_field(field.value.clone(), "tls") {
                     .Some(value) => match value {
                         .Obj(items) => {
                             if !items.is_empty() { return .None }
@@ -645,7 +645,7 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
                     },
                     .None => false,
                 }
-                let middlewares: Option<Vec<str>> = match state_field(field.value.clone(), "middlewares".clone()) {
+                let middlewares: Option<Vec<str>> = match state_field(field.value.clone(), "middlewares") {
                     .Some(value) => Option.Some(string_list(value)?),
                     .None => Option.None,
                 }
@@ -659,7 +659,7 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
                         out.push("]")
                         out
                     },
-                    .None => "undefined".clone(),
+                    .None => "undefined",
                 }
                 routers.push(LegacyRouter {
                     name: field.key.clone(), rule, entry_points: entries, priority,
@@ -670,7 +670,7 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
         _ => return .None,
     }
     let services: Vec<LegacyService> = []
-    match state_field(http.clone(), "services".clone()) {
+    match state_field(http.clone(), "services") {
         .Some(.Null) => {},
         .Some(.Obj(fields)) => {
             for field in fields {
@@ -678,14 +678,14 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
                     .Obj(items) => items,
                     _ => return .None,
                 }
-                if has_excess_field(service_fields.clone(), ["loadBalancer".clone()]) { return .None }
-                let load_balancer = state_field(field.value.clone(), "loadBalancer".clone())?
+                if has_excess_field(service_fields.clone(), ["loadBalancer"]) { return .None }
+                let load_balancer = state_field(field.value.clone(), "loadBalancer")?
                 let lb_fields = match load_balancer.clone() {
                     .Obj(items) => items,
                     _ => return .None,
                 }
-                if has_excess_field(lb_fields, ["servers".clone()]) { return .None }
-                let servers = match state_field(load_balancer, "servers".clone()) {
+                if has_excess_field(lb_fields, ["servers"]) { return .None }
+                let servers = match state_field(load_balancer, "servers") {
                     .Some(.List(items)) => items,
                     _ => return .None,
                 }
@@ -694,8 +694,8 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
                     .Obj(items) => items,
                     _ => return .None,
                 }
-                if has_excess_field(server_fields, ["url".clone()]) { return .None }
-                let url = match state_field(servers[0].clone(), "url".clone()) {
+                if has_excess_field(server_fields, ["url"]) { return .None }
+                let url = match state_field(servers[0].clone(), "url") {
                     .Some(.Str(value)) => value,
                     _ => return .None,
                 }
@@ -705,7 +705,7 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
         _ => return .None,
     }
     let middlewares: Vec<(str, state.Json)> = []
-    match state_field(http.clone(), "middlewares".clone()) {
+    match state_field(http.clone(), "middlewares") {
         .Some(.Null) => {},
         .Some(.Obj(fields)) => {
             for field in fields {
@@ -716,14 +716,14 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
         .None => {},
         _ => return .None,
     }
-    let certificate: Option<(str, str)> = match state_field(.Obj(root_fields), "tls".clone()) {
+    let certificate: Option<(str, str)> = match state_field(.Obj(root_fields), "tls") {
         .Some(value) => {
             let tls_fields = match value.clone() {
                 .Obj(items) => items,
                 _ => return .None,
             }
-            if has_excess_field(tls_fields.clone(), ["certificates".clone()]) { return .None }
-            let certificates = match state_field(value, "certificates".clone()) {
+            if has_excess_field(tls_fields.clone(), ["certificates"]) { return .None }
+            let certificates = match state_field(value, "certificates") {
                 .Some(.List(items)) => items,
                 _ => return .None,
             }
@@ -732,12 +732,12 @@ fn parse_legacy_content(content: str) -> Option<(Vec<LegacyRouter>, Vec<LegacySe
                 .Obj(items) => items,
                 _ => return .None,
             }
-            if has_excess_field(cert_fields, ["certFile".clone(), "keyFile".clone()]) { return .None }
-            let cert_file = match state_field(certificates[0].clone(), "certFile".clone()) {
+            if has_excess_field(cert_fields, ["certFile", "keyFile"]) { return .None }
+            let cert_file = match state_field(certificates[0].clone(), "certFile") {
                 .Some(.Str(value)) => value,
                 _ => return .None,
             }
-            let key_file = match state_field(certificates[0].clone(), "keyFile".clone()) {
+            let key_file = match state_field(certificates[0].clone(), "keyFile") {
                 .Some(.Str(value)) => value,
                 _ => return .None,
             }
@@ -768,7 +768,7 @@ fn recognize_legacy_route_file(name: str, content: str) -> bool {
     }
     if routers.is_empty() { return false }
     let prefix = "route-${encoded}-"
-    let lines: Vec<str> = ["http:".clone(), "  routers:".clone()]
+    let lines: Vec<str> = ["http:", "  routers:"]
     let used_middlewares: Vec<str> = []
     for index in 0..services.len() {
         let service = services[index].clone()
@@ -776,7 +776,7 @@ fn recognize_legacy_route_file(name: str, content: str) -> bool {
         if service.name != expected_name { return false }
         if !legacy_url_valid(service.url.clone()) { return false }
         let group: Vec<LegacyRouter> = []
-        for router in routers.clone() {
+        for router in routers {
             if router.service == service.name { group.push(router.clone()) }
         }
         if group.is_empty() || group.len() > 2 { return false }
@@ -788,8 +788,8 @@ fn recognize_legacy_route_file(name: str, content: str) -> bool {
             }
         }
         for router in group {
-            let scheme = if router.name == "${service.name}-http" { "http".clone() }
-                else if router.name == "${service.name}-https" { "https".clone() }
+            let scheme = if router.name == "${service.name}-http" { "http" }
+                else if router.name == "${service.name}-https" { "https" }
                 else { return false }
             if !legacy_rule_pattern(router.rule.clone()) { return false }
             if router.entry_points.len() != 1 { return false }
@@ -801,13 +801,13 @@ fn recognize_legacy_route_file(name: str, content: str) -> bool {
             lines.push("      entryPoints: [${router.entry_points[0]}]".clone())
             lines.push("      priority: ${router.priority}".clone())
             lines.push("      service: ${service.name}".clone())
-            if scheme == "https" { lines.push("      tls: {}".clone()) }
+            if scheme == "https" { lines.push("      tls: {}") }
             if router.middlewares is .Some(names) {
                 if names.is_empty() { return false }
-                lines.push("      middlewares:".clone())
+                lines.push("      middlewares:")
                 for filter_index in 0..names.len() {
                     let middleware_name = names[filter_index].clone()
-                    let .Some(middleware_value) = lookup_middleware(middlewares.clone(), middleware_name.clone()) else {
+                    let .Some(middleware_value) = lookup_middleware(middlewares, middleware_name.clone()) else {
                         return false
                     }
                     let kind = middleware_type(middleware_value.clone())
@@ -820,21 +820,21 @@ fn recognize_legacy_route_file(name: str, content: str) -> bool {
     }
     for router in routers {
         let found = false
-        for service in services.clone() {
+        for service in services {
             if service.name == router.service { found = true }
         }
         if !found { return false }
     }
     if used_middlewares.len() != middlewares.len() { return false }
-    lines.push("  services:".clone())
+    lines.push("  services:")
     for service in services {
         lines.push("    ${service.name}:".clone())
-        lines.push("      loadBalancer:".clone())
-        lines.push("        servers:".clone())
+        lines.push("      loadBalancer:")
+        lines.push("        servers:")
         lines.push("          - url: ${service.url}".clone())
     }
     if !middlewares.is_empty() {
-        lines.push("  middlewares:".clone())
+        lines.push("  middlewares:")
         for entry in middlewares {
             lines.push("    ${json_string(entry.0.clone())}: ${json_compact(entry.1.clone())}".clone())
         }
@@ -846,12 +846,12 @@ fn recognize_legacy_route_file(name: str, content: str) -> bool {
         if cert != "${cert_prefix}${encoded}.crt" || key != "${cert_prefix}${encoded}.key" {
             return false
         }
-        lines.push("tls:".clone())
-        lines.push("  certificates:".clone())
+        lines.push("tls:")
+        lines.push("  certificates:")
         lines.push("    - certFile: ${cert}".clone())
         lines.push("      keyFile: ${key}".clone())
     }
-    lines.push("".clone())
+    lines.push("")
     std.text.join(lines, "\n") == content
 }
 
@@ -863,18 +863,18 @@ fn lookup_middleware(middlewares: Vec<(str, state.Json)>, name: str) -> Option<s
 }
 
 fn middleware_type(value: state.Json) -> str {
-    let fields = match value.clone() { .Obj(items) => items.clone(), _ => return "".clone() }
-    if fields.is_empty() { return "".clone() }
+    let fields = match value.clone() { .Obj(items) => items.clone(), _ => return "" }
+    if fields.is_empty() { return "" }
     let kind = fields[0].key.clone()
-    if kind == "stripPrefix" { return "stripPrefix".clone() }
-    if kind == "addPrefix" { return "addPrefix".clone() }
-    if kind == "redirectRegex" { return "redirect".clone() }
+    if kind == "stripPrefix" { return "stripPrefix" }
+    if kind == "addPrefix" { return "addPrefix" }
+    if kind == "redirectRegex" { return "redirect" }
     if kind == "headers" {
         let headers = fields[0].value.clone()
-        if state_field(headers, "customRequestHeaders".clone()) is .Some(_) { return "requestHeader".clone() }
-        return "responseHeader".clone()
+        if state_field(headers, "customRequestHeaders") is .Some(_) { return "requestHeader" }
+        return "responseHeader"
     }
-    "".clone()
+    ""
 }
 
 pub fn observe_legacy_route_files(paths: state.Paths) -> LegacyRouteFacts needs { std.sys.Fs } {
@@ -891,7 +891,7 @@ pub fn observe_legacy_route_files(paths: state.Paths) -> LegacyRouteFacts needs 
     let generated: Vec<str> = []
     let unrecognized: Vec<str> = []
     for name in candidates {
-        let path = join_path(directory.clone(), name.clone())
+        let path = join_path(directory, name)
         let .Some(content) = read_text_optional(path.clone()) else { continue }
         if owner_layout_route_file(name.clone(), content.clone()) { continue }
         if recognize_legacy_route_file(name, content) {
@@ -914,7 +914,7 @@ struct HolderObs {
 
 fn proc_pids() -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
-    let entries = match try std.sys.Fs.list("/proc".clone()) {
+    let entries = match try std.sys.Fs.list("/proc") {
         .Ok(items) => items,
         .Err(_) => return out,
     }
@@ -1048,7 +1048,7 @@ fn split_ws(line: str) -> Vec<str> {
 fn listen_inodes_for(address: str, port: u64) -> Vec<str> needs { std.sys.Fs } {
     let inodes: Vec<str> = []
     let expected_hex = "${hex_digit((port >> 12) & 15u64)}${hex_digit((port >> 8) & 15u64)}${hex_digit((port >> 4) & 15u64)}${hex_digit(port & 15u64)}".clone()
-    for table in ["/proc/net/tcp".clone(), "/proc/net/tcp6".clone()] {
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
         let .Some(content) = read_text_optional(table.clone()) else { continue }
         let table_v6 = table.ends_with("tcp6")
         for line in content.split("\n") {
@@ -1062,7 +1062,7 @@ fn listen_inodes_for(address: str, port: u64) -> Vec<str> needs { std.sys.Fs } {
             let port_hex = std.text.ascii_upper_str(local[colon + 1..local.len()].clone())
             if port_hex != expected_hex { continue }
             let host_hex = local[..colon].clone()
-            if listener_conflicts(address.clone(), host_hex, table_v6) && !inodes.contains(inode.clone()) {
+            if listener_conflicts(address, host_hex, table_v6) && !inodes.contains(inode.clone()) {
                 inodes.push(inode)
             }
         }
@@ -1071,7 +1071,7 @@ fn listen_inodes_for(address: str, port: u64) -> Vec<str> needs { std.sys.Fs } {
 }
 
 fn identify_loopback_holder(port: u64) -> Option<HolderObs> needs { std.sys.Fs } {
-    let inodes = listen_inodes_for("127.0.0.1".clone(), port)
+    let inodes = listen_inodes_for("127.0.0.1", port)
     if inodes.is_empty() { return .None }
     for pid in proc_pids() {
         let .Some(comm) = read_comm(pid.clone()) else { continue }
@@ -1090,13 +1090,13 @@ fn identify_loopback_holder(port: u64) -> Option<HolderObs> needs { std.sys.Fs }
 }
 
 fn identify_any_port_holder(port: u64) -> Option<HolderObs> needs { std.sys.Fs } {
-    let inodes = listen_inodes_for("127.0.0.1".clone(), port)
+    let inodes = listen_inodes_for("127.0.0.1", port)
     if inodes.is_empty() { return .None }
     for pid in proc_pids() {
         for link in proc_fd_links(pid.clone()) {
             let .Some(inode) = socket_inode(link) else { continue }
             if !inodes.contains(inode) { continue }
-            let .Some(comm) = read_comm(pid.clone()) else { continue }
+            let .Some(comm) = read_comm(pid) else { continue }
             return .Some(HolderObs {
                 comm,
                 pid: parse_pid(pid.clone()),
@@ -1108,7 +1108,7 @@ fn identify_any_port_holder(port: u64) -> Option<HolderObs> needs { std.sys.Fs }
 }
 
 fn tcp_probe(host: str, port: u64, timeout_ms: u64) -> str needs { std.sys.Net } {
-    if port == 0 || port > 65535u64 { return "refused".clone() }
+    if port == 0 || port > 65535u64 { return "refused" }
     let port16 = port.to_u16()
     let addr = std.sys.SocketAddr.localhost(port16)
     if host == "::1" {
@@ -1116,7 +1116,7 @@ fn tcp_probe(host: str, port: u64, timeout_ms: u64) -> str needs { std.sys.Net }
     } else if host != "127.0.0.1" {
         match try std.sys.SocketAddr.parse_ip(host.clone(), port16) {
             .Ok(value) => addr = value,
-            .Err(_) => return "refused".clone(),
+            .Err(_) => return "refused",
         }
     }
     let timeout = std.os.Timespec {
@@ -1126,19 +1126,19 @@ fn tcp_probe(host: str, port: u64, timeout_ms: u64) -> str needs { std.sys.Net }
     match try std.sys.Net.connect(addr, .Some(timeout)) {
         .Ok(fd) => {
             std.sys.Net.close_quiet(move fd)
-            "open".clone()
+            "open"
         },
         .Err(error) => match error.kind {
-            .TimedOut => "unknown".clone(),
-            .Other { code } => if code == std.os.ECONNREFUSED { "refused".clone() } else { "unknown".clone() },
-            _ => "unknown".clone(),
+            .TimedOut => "unknown",
+            .Other { code } => if code == std.os.ECONNREFUSED { "refused" } else { "unknown" },
+            _ => "unknown",
         },
     }
 }
 
-fn send_and_read(fd: std.os.Fd, payload: str, timeout_ms: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Poll } {
+fn send_and_read(fd: std.os.Fd, payload: [u8], timeout_ms: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Poll } {
     let empty: Vec<u8> = []
-    if (try std.sys.Net.send(fd, std.bytes.of_str(payload))) is .Err(_) { return empty }
+    if (try std.sys.Net.send(fd, payload)) is .Err(_) { return empty }
     std.sys.Net.set_nonblocking(fd, true) ?? ()
     let .Ok(opened) = try std.sys.Poll.open() else { return empty }
     let poll = opened
@@ -1185,12 +1185,12 @@ fn probe_http(host: str, port: u64, role: str) -> bool needs { std.sys.Net, std.
     defer std.sys.Net.close_quiet(move fd)
     if role == "https" {
         let hello = tls_client_hello()
-        let bytes = send_and_read(fd, hello, 500u64)
+        let bytes = send_and_read(fd, hello.view_of(), 500u64)
         if bytes.len() < 6 { return false }
         return bytes[0] == 22u8 && bytes[5] == 2u8
     }
     let request = "GET / HTTP/1.1\r\nHost: ${host}:${port}\r\nConnection: close\r\n\r\n"
-    let bytes = send_and_read(fd, request, 500u64)
+    let bytes = send_and_read(fd, std.bytes.of_str(request), 500u64)
     if bytes.len() < 12 { return false }
     let prefix = "HTTP/"
     for i in 0..5 {
@@ -1206,9 +1206,9 @@ fn probe_http(host: str, port: u64, role: str) -> bool needs { std.sys.Net, std.
     true
 }
 
-fn tls_client_hello() -> str {
-    // Minimal TLS 1.2 ClientHello with SNI "localhost"; only needs to elicit ServerHello.
-    let body = ""
+fn tls_client_hello() -> std.bytes.Bytes {
+    // Minimal TLS 1.2 ClientHello to elicit a ServerHello.
+    let body = std.bytes.Bytes.new()
     body.push_byte(3u8)
     body.push_byte(3u8)
     // random
@@ -1223,31 +1223,24 @@ fn tls_client_hello() -> str {
     body.push_byte(0x35u8)
     body.push_byte(1u8)
     body.push_byte(0u8)
-    // extensions
-    let extensions = ""
-    extensions.push_byte(0u8)
-    extensions.push_byte(0u8)
-    body.push_byte((extensions.len() >> 8).to_u8())
-    body.push_byte((extensions.len() & 255).to_u8())
-    body.push(extensions)
-    let handshake = ""
+    let handshake = std.bytes.Bytes.new()
     handshake.push_byte(1u8)
     handshake.push_byte(((body.len() >> 16) & 255).to_u8())
     handshake.push_byte(((body.len() >> 8) & 255).to_u8())
     handshake.push_byte((body.len() & 255).to_u8())
-    handshake.push(body)
-    let record = ""
+    handshake.push_bytes(body.view_of())
+    let record = std.bytes.Bytes.new()
     record.push_byte(22u8)
     record.push_byte(3u8)
     record.push_byte(1u8)
     record.push_byte(((handshake.len() >> 8) & 255).to_u8())
     record.push_byte((handshake.len() & 255).to_u8())
-    record.push(handshake)
+    record.push_bytes(handshake.view_of())
     record
 }
 
 fn acquisition_file(paths: state.Paths) -> Option<std.json.Value> needs { std.sys.Fs } {
-    let file = join_path(proxy_dynamic_dir(paths), ".lando-port-acquisition.json".clone())
+    let file = join_path(proxy_dynamic_dir(paths), ".lando-port-acquisition.json")
     let .Some(text) = read_text_optional(file) else { return .None }
     match try std.json.Value.parse(text) {
         .Ok(value) => .Some(value),
@@ -1287,11 +1280,11 @@ fn std_json_str(value: std.json.Value, key: str) -> Option<str> {
 
 fn acquisition_publish_pair(paths: state.Paths) -> (u64, u64) needs { std.sys.Fs } {
     let .Some(root) = acquisition_file(paths) else { return (38080u64, 38443u64) }
-    let mode = std_json_str(root.clone(), "mode".clone())
-    let http = std_json_u64(root.clone(), "httpPort".clone())
-    let https = std_json_u64(root.clone(), "httpsPort".clone())
-    let bind_http = std_json_u64(root.clone(), "bindHttpPort".clone())
-    let bind_https = std_json_u64(root.clone(), "bindHttpsPort".clone())
+    let mode = std_json_str(root.clone(), "mode")
+    let http = std_json_u64(root.clone(), "httpPort")
+    let https = std_json_u64(root.clone(), "httpsPort")
+    let bind_http = std_json_u64(root.clone(), "bindHttpPort")
+    let bind_https = std_json_u64(root.clone(), "bindHttpsPort")
     if bind_http is .Some(h) && bind_https is .Some(s) { return (h, s) }
     if mode is .Some(value) && value == "socket-helper" { return (38080u64, 38443u64) }
     if http is .Some(h) && https is .Some(s) { return (h, s) }
@@ -1304,34 +1297,34 @@ fn normalize_bind_address(value: str) -> str {
         text[1..text.len() - 1].clone()
     } else { text.clone() }
     let lower = std.text.ascii_lower_str(stripped)
-    if lower == "localhost" { "127.0.0.1".clone() } else { lower }
+    if lower == "localhost" { "127.0.0.1" } else { lower }
 }
 
 fn advertised_pair(paths: state.Paths) -> (u64, u64, str) needs { std.sys.Fs } {
-    let .Some(root) = acquisition_file(paths) else { return (80u64, 443u64, "127.0.0.1".clone()) }
-    let mode = std_json_str(root.clone(), "mode".clone())
-    let sockets_active = match std_json_field(root.clone(), "socketsActive".clone()) {
+    let .Some(root) = acquisition_file(paths) else { return (80u64, 443u64, "127.0.0.1") }
+    let mode = std_json_str(root.clone(), "mode")
+    let sockets_active = match std_json_field(root.clone(), "socketsActive") {
         .Some(.Bool(value)) => value,
         _ => false,
     }
     if (mode is .Some(value) && value == "socket-helper") || sockets_active {
-        return (80u64, 443u64, "127.0.0.1".clone())
+        return (80u64, 443u64, "127.0.0.1")
     }
-    let http = std_json_u64(root.clone(), "httpPort".clone())
-    let https = std_json_u64(root.clone(), "httpsPort".clone())
+    let http = std_json_u64(root.clone(), "httpPort")
+    let https = std_json_u64(root.clone(), "httpsPort")
     let (http_port, https_port) = match (http, https) {
         (.Some(h), .Some(s)) => (h, s),
-        _ => return (80u64, 443u64, "127.0.0.1".clone()),
+        _ => return (80u64, 443u64, "127.0.0.1"),
     }
-    let bind = match std_json_field(root.clone(), "fingerprint".clone()) {
-        .Some(fingerprint) => match std_json_str(fingerprint, "bindAddress".clone()) {
+    let bind = match std_json_field(root.clone(), "fingerprint") {
+        .Some(fingerprint) => match std_json_str(fingerprint, "bindAddress") {
             .Some(value) => {
-                if mode is .Some(value) && value == "socket-helper" { "127.0.0.1".clone() }
+                if mode is .Some(value) && value == "socket-helper" { "127.0.0.1" }
                 else { normalize_bind_address(value) }
             },
-            .None => "127.0.0.1".clone(),
+            .None => "127.0.0.1",
         },
-        .None => "127.0.0.1".clone(),
+        .None => "127.0.0.1",
     }
     (http_port, https_port, bind)
 }
@@ -1339,9 +1332,9 @@ fn advertised_pair(paths: state.Paths) -> (u64, u64, str) needs { std.sys.Fs } {
 fn preferred_claim(paths: state.Paths) -> PreferredHostPortClaim needs { std.sys.Fs } {
     let .Some(root) = acquisition_file(paths) else { return PreferredHostPortClaim {} }
     PreferredHostPortClaim {
-        mode: std_json_str(root.clone(), "mode".clone()),
-        http_port: std_json_u64(root.clone(), "httpPort".clone()),
-        https_port: std_json_u64(root.clone(), "httpsPort".clone()),
+        mode: std_json_str(root.clone(), "mode"),
+        http_port: std_json_u64(root.clone(), "httpPort"),
+        https_port: std_json_u64(root.clone(), "httpsPort"),
     }
 }
 
@@ -1355,25 +1348,25 @@ fn resolve_runtime_bin_dir(paths: state.Paths) -> str needs { std.sys.Fs } {
 fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>, platform: str) -> LoopbackPortSnapshot needs {
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     if platform != "linux" && platform != "wsl" { return LoopbackPortSnapshot { port } }
-    let tcp = tcp_probe("127.0.0.1".clone(), port, 200u64)
+    let tcp = tcp_probe("127.0.0.1", port, 200u64)
     if tcp == "refused" { return LoopbackPortSnapshot { port } }
     if tcp == "unknown" {
-        return LoopbackPortSnapshot { port, listening: true, kind: "unknown".clone() }
+        return LoopbackPortSnapshot { port, listening: true, kind: "unknown" }
     }
     let holder = identify_loopback_holder(port)
     let origin = match holder {
         .Some(value) => classify_rootlessport_origin(value.exe.clone(), runtime_bin_dir.clone()),
-        .None => "unknown".clone(),
+        .None => "unknown",
     }
     let other_root = origin == "other-data-root"
-    if !other_root && probe_http("127.0.0.1".clone(), port, role) {
-        return LoopbackPortSnapshot { port, listening: true, kind: "healthy-proxy".clone() }
+    if !other_root && probe_http("127.0.0.1", port, role) {
+        return LoopbackPortSnapshot { port, listening: true, kind: "healthy-proxy" }
     }
     let .Some(value) = holder else {
-        return LoopbackPortSnapshot { port, listening: true, kind: "unknown".clone() }
+        return LoopbackPortSnapshot { port, listening: true, kind: "unknown" }
     }
     let owner_bin = runtime_bin_dir_of_exe_opt(value.exe.clone())
-    let kind = if origin == "other-data-root" { "other-data-root-forwarder".clone() } else { "leftover-rootlessport".clone() }
+    let kind = if origin == "other-data-root" { "other-data-root-forwarder" } else { "leftover-rootlessport" }
     LoopbackPortSnapshot {
         port,
         listening: true,
@@ -1392,14 +1385,14 @@ pub fn observe_proxy_loopback_ports(paths: state.Paths, host: state.Host) -> Vec
     let bin = resolve_runtime_bin_dir(paths)
     let runtime_bin: Option<str> = if bin.is_empty() { Option.None } else { Option.Some(bin) }
     [
-        observe_loopback_snapshot(pair.0, "http".clone(), runtime_bin.clone(), platform.clone()),
-        observe_loopback_snapshot(pair.1, "https".clone(), runtime_bin.clone(), platform.clone()),
+        observe_loopback_snapshot(pair.0, "http", runtime_bin.clone(), platform.clone()),
+        observe_loopback_snapshot(pair.1, "https", runtime_bin.clone(), platform.clone()),
     ]
 }
 
 fn observe_preferred_snapshot(port: u64, platform: str, runtime_bin_dir: Option<str>) -> PreferredHostPortSnapshot needs {
     std.sys.Fs, std.sys.Net } {
-    let tcp = tcp_probe("127.0.0.1".clone(), port, 200u64)
+    let tcp = tcp_probe("127.0.0.1", port, 200u64)
     if tcp == "refused" { return PreferredHostPortSnapshot { port } }
     if platform != "linux" && platform != "wsl" {
         return PreferredHostPortSnapshot { port, listening: true }
@@ -1415,9 +1408,9 @@ fn observe_preferred_snapshot(port: u64, platform: str, runtime_bin_dir: Option<
     } else { Option.None }
     let kind: Option<str> = if comm_looks_like_rootlessport(holder.comm.clone()) {
         if classify_rootlessport_origin(exe_raw.clone(), runtime_bin_dir.clone()) == "other-data-root" {
-            Option.Some("other-data-root-router".clone())
+            Option.Some("other-data-root-router")
         } else {
-            Option.Some("leftover-rootlessport".clone())
+            Option.Some("leftover-rootlessport")
         }
     } else { Option.None }
     let owner_bin = runtime_bin_dir_of_exe_opt(exe_raw.clone())
@@ -1456,12 +1449,12 @@ pub fn observe_advertised_proxy_ports(paths: state.Paths) -> (str, Vec<Advertise
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let pair = advertised_pair(paths)
     let bind = pair.2
-    let host = if bind == "0.0.0.0" { "127.0.0.1".clone() }
-        else if bind == "::" { "::1".clone() }
+    let host = if bind == "0.0.0.0" { "127.0.0.1" }
+        else if bind == "::" { "::1" }
         else { bind.clone() }
     (host.clone(), [
-        observe_advertised_snapshot(host.clone(), pair.0, "http".clone()),
-        observe_advertised_snapshot(host, pair.1, "https".clone()),
+        observe_advertised_snapshot(host.clone(), pair.0, "http"),
+        observe_advertised_snapshot(host, pair.1, "https"),
     ])
 }
 
@@ -1470,7 +1463,7 @@ fn valid_port_number(value: std.json.Value) -> Option<u64> {
     match value {
         .Number { value } => {
             let text = value.text.trim().clone()
-            let parsed: Option<u64> = try { .Some(std.num.parse_u64(text.clone())?) } catch {
+            let parsed: Option<u64> = try { .Some(std.num.parse_u64(text)?) } catch {
                 std.Malformed { .. } => .None,
                 std.Overflow { .. } => .None,
             }
@@ -1494,11 +1487,11 @@ fn valid_port_list(value: std.json.Value) -> Option<Vec<u64>> {
 
 fn valid_fingerprint(value: std.json.Value) -> Option<(Vec<u64>, Vec<u64>, str)> {
     let .Object { .. } = value else { return .None }
-    let .Some(http_value) = std_json_field(value.clone(), "http".clone()) else { return .None }
-    let .Some(https_value) = std_json_field(value.clone(), "https".clone()) else { return .None }
+    let .Some(http_value) = std_json_field(value.clone(), "http") else { return .None }
+    let .Some(https_value) = std_json_field(value.clone(), "https") else { return .None }
     let .Some(http) = valid_port_list(http_value) else { return .None }
     let .Some(https) = valid_port_list(https_value) else { return .None }
-    let .Some(bind) = std_json_str(value, "bindAddress".clone()) else { return .None }
+    let .Some(bind) = std_json_str(value, "bindAddress") else { return .None }
     Option.Some((http, https, bind))
 }
 
@@ -1511,26 +1504,26 @@ fn valid_fallback_reason(value: std.json.Value) -> bool {
 
 pub fn valid_acquisition_state(root: std.json.Value) -> bool {
     let .Object { .. } = root else { return false }
-    let .Some(mode) = std_json_str(root.clone(), "mode".clone()) else { return false }
+    let .Some(mode) = std_json_str(root.clone(), "mode") else { return false }
     if !(mode == "direct" || mode == "fallback" || mode == "needs-helper" || mode == "socket-helper") {
         return false
     }
-    let .Some(http_port) = std_json_u64(root.clone(), "httpPort".clone()) else { return false }
-    let .Some(https_port) = std_json_u64(root.clone(), "httpsPort".clone()) else { return false }
+    let .Some(http_port) = std_json_u64(root.clone(), "httpPort") else { return false }
+    let .Some(https_port) = std_json_u64(root.clone(), "httpsPort") else { return false }
     if http_port < 1u64 || http_port > 65535u64 || https_port < 1u64 || https_port > 65535u64 {
         return false
     }
-    let .Some(fingerprint_value) = std_json_field(root.clone(), "fingerprint".clone()) else { return false }
+    let .Some(fingerprint_value) = std_json_field(root.clone(), "fingerprint") else { return false }
     let .Some((fp_http, fp_https, _)) = valid_fingerprint(fingerprint_value) else { return false }
-    match std_json_field(root.clone(), "appliedFingerprint".clone()) {
+    match std_json_field(root.clone(), "appliedFingerprint") {
         .Some(value) => if valid_fingerprint(value).is_none() { return false },
         .None => {},
     }
-    match std_json_field(root.clone(), "engine".clone()) {
+    match std_json_field(root.clone(), "engine") {
         .Some(value) => {
             let .Object { .. } = value else { return false }
-            if std_json_str(value.clone(), "providerId".clone()).is_none() { return false }
-            match std_json_field(value, "fingerprint".clone()) {
+            if std_json_str(value.clone(), "providerId").is_none() { return false }
+            match std_json_field(value, "fingerprint") {
                 .Some(.Str { .. }) => {},
                 .Some(_) => return false,
                 .None => {},
@@ -1539,44 +1532,44 @@ pub fn valid_acquisition_state(root: std.json.Value) -> bool {
         .None => {},
     }
     if mode == "socket-helper" {
-        match std_json_field(root.clone(), "helperInstalled".clone()) {
+        match std_json_field(root.clone(), "helperInstalled") {
             .Some(.Bool { value }) => if !value { return false },
             _ => return false,
         }
-        match std_json_field(root.clone(), "socketsActive".clone()) {
+        match std_json_field(root.clone(), "socketsActive") {
             .Some(.Bool { value }) => if !value { return false },
             _ => return false,
         }
-        let .Some(bind_http) = std_json_u64(root.clone(), "bindHttpPort".clone()) else { return false }
-        let .Some(bind_https) = std_json_u64(root.clone(), "bindHttpsPort".clone()) else { return false }
+        let .Some(bind_http) = std_json_u64(root.clone(), "bindHttpPort") else { return false }
+        let .Some(bind_https) = std_json_u64(root.clone(), "bindHttpsPort") else { return false }
         if bind_http < 1u64 || bind_http > 65535u64 || bind_https < 1u64 || bind_https > 65535u64 {
             return false
         }
-        if std_json_field(root.clone(), "fallbackReasons".clone()).is_some() { return false }
-        if std_json_field(root.clone(), "refusedBy".clone()).is_some() { return false }
+        if std_json_field(root.clone(), "fallbackReasons").is_some() { return false }
+        if std_json_field(root.clone(), "refusedBy").is_some() { return false }
         return true
     }
-    match std_json_field(root.clone(), "socketsActive".clone()) {
+    match std_json_field(root.clone(), "socketsActive") {
         .Some(.Bool { value }) => if value { return false },
         .Some(_) => return false,
         .None => {},
     }
-    if std_json_field(root.clone(), "bindHttpPort".clone()).is_some() { return false }
-    if std_json_field(root.clone(), "bindHttpsPort".clone()).is_some() { return false }
-    match std_json_field(root.clone(), "helperInstalled".clone()) {
+    if std_json_field(root.clone(), "bindHttpPort").is_some() { return false }
+    if std_json_field(root.clone(), "bindHttpsPort").is_some() { return false }
+    match std_json_field(root.clone(), "helperInstalled") {
         .Some(.Bool { .. }) => {},
         .Some(_) => return false,
         .None => {},
     }
     if mode != "fallback" {
-        if std_json_field(root.clone(), "fallbackReasons".clone()).is_some() { return false }
-        if std_json_field(root.clone(), "refusedBy".clone()).is_some() { return false }
+        if std_json_field(root.clone(), "fallbackReasons").is_some() { return false }
+        if std_json_field(root.clone(), "refusedBy").is_some() { return false }
         return true
     }
-    let .Some(reasons_value) = std_json_field(root.clone(), "fallbackReasons".clone()) else { return false }
+    let .Some(reasons_value) = std_json_field(root.clone(), "fallbackReasons") else { return false }
     let .Object { .. } = reasons_value.clone() else { return false }
-    let reason_http = std_json_field(reasons_value.clone(), "http".clone())
-    let reason_https = std_json_field(reasons_value.clone(), "https".clone())
+    let reason_http = std_json_field(reasons_value.clone(), "http")
+    let reason_https = std_json_field(reasons_value.clone(), "https")
     if reason_http is .None && reason_https is .None { return false }
     if reason_http is .Some(value) && !valid_fallback_reason(value.clone()) { return false }
     if reason_https is .Some(value) && !valid_fallback_reason(value.clone()) { return false }
@@ -1586,12 +1579,12 @@ pub fn valid_acquisition_state(root: std.json.Value) -> bool {
     let https_differs = !(fp_https_first is .Some(value) && value == https_port)
     if (reason_http is .Some(_)) != http_differs { return false }
     if (reason_https is .Some(_)) != https_differs { return false }
-    match std_json_field(root.clone(), "refusedBy".clone()) {
+    match std_json_field(root.clone(), "refusedBy") {
         .Some(value) => {
             let .Object { .. } = value.clone() else { return false }
-            let has_engine = std_json_field(root.clone(), "engine".clone()).is_some()
+            let has_engine = std_json_field(root.clone(), "engine").is_some()
             if !has_engine { return false }
-            match std_json_field(value.clone(), "http".clone()) {
+            match std_json_field(value.clone(), "http") {
                 .Some(.Str { value }) => {
                     if value != "engine" { return false }
                     match reason_http {
@@ -1602,7 +1595,7 @@ pub fn valid_acquisition_state(root: std.json.Value) -> bool {
                 .Some(_) => return false,
                 .None => {},
             }
-            match std_json_field(value, "https".clone()) {
+            match std_json_field(value, "https") {
                 .Some(.Str { value }) => {
                     if value != "engine" { return false }
                     match reason_https {

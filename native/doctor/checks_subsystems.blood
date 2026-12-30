@@ -32,7 +32,7 @@ pub fn certs_check(facts: CertsFacts) -> Finding {
                 kv("ready", "true"),
                 kv("certsTrusted", "true"),
             ]
-            let reason = if facts.stores_degraded.contains("untrusted".clone()) { "store-untrusted" } else { "store-unknown" }
+            let reason = if facts.stores_degraded.contains("untrusted") { "store-untrusted" } else { "store-unknown" }
             let context = append_context(context, "certsReason", reason)
             let context = if facts.fix { append_context(context, "fixOutcome", "skipped-manual") } else { context }
             let solutions: Vec<Solution> = []
@@ -68,7 +68,7 @@ pub fn certs_check(facts: CertsFacts) -> Finding {
     }
     let subsystem_id = if facts.status == "selected" || facts.status == "root-unavailable" {
         facts.subsystem_id.clone()
-    } else { "unavailable".clone() }
+    } else { "unavailable" }
     let context: Vec<(str, ContextValue)> = [
         kv("subsystem", "certs"),
         kv("subsystemId", subsystem_id),
@@ -175,9 +175,9 @@ fn ssh_details(facts: SshFacts) -> std.json.Value {
     obj.push("delivery", .Str(facts.delivery.clone()))
     if facts.runtime_volume is .Some(volume) { obj.push("runtimeVolume", .Str(volume.clone())) }
     obj.push("security", .Str(if facts.mode == "managed" {
-        "The sidecar loads unencrypted keys from ~/.ssh into a Lando-managed agent that opted-in services can use.".clone()
+        "The sidecar loads unencrypted keys from ~/.ssh into a Lando-managed agent that opted-in services can use."
     } else {
-        "Services that opt in can request signatures from your host agent and private keys stay on the host.".clone()
+        "Services that opt in can request signatures from your host agent and private keys stay on the host."
     }))
     obj.finish()
 }
@@ -197,7 +197,7 @@ pub fn ssh_subsystem_check(facts: SshFacts) -> Finding {
     }
     let context: Vec<(str, ContextValue)> = [
         kv("subsystem", "ssh"),
-        kv("subsystemId", if facts.mode == "managed" { facts.subsystem_id.clone() } else { "host".clone() }),
+        kv("subsystemId", if facts.mode == "managed" { facts.subsystem_id.clone() } else { "host" }),
         kv("ready", bool_text(ready)),
         kv("state", if ready { "ready" } else { "degraded" }),
         kv("mode", facts.mode.clone()),
@@ -225,7 +225,7 @@ pub fn ssh_subsystem_check(facts: SshFacts) -> Finding {
         let finding = with_details(finding, ssh_details(facts.clone()))
         return with_recovery(finding, recovery)
     }
-    let host_solution = if facts.reason == .Some("env-socket-dangling".clone()) {
+    let host_solution = if facts.reason == .Some("env-socket-dangling") {
         "The shell's agent socket points at one that no longer exists (common after VS Code or SSH reconnects). Open a new terminal, then restart the app. Select a provider with agentSocket delivery; host forwarding fails closed when unavailable."
     } else {
         "Start your SSH agent and set sshAgent.socket or SSH_AUTH_SOCK to its socket path. Select a provider with agentSocket delivery; host forwarding fails closed when unavailable."
@@ -284,10 +284,10 @@ pub struct HostDnsFacts {
 
 pub fn host_dns_check(facts: HostDnsFacts) -> Finding {
     let base_domain = std.text.ascii_lower_str(facts.base_domain.clone())
-    let loopback = "127.0.0.1".clone()
+    let loopback = "127.0.0.1"
     let hostname = "lando-doctor-probe.$base_domain"
     let ready = facts.addresses.len() > 0 &&
-        facts.addresses.contains("127.0.0.1".clone()) &&
+        facts.addresses.contains("127.0.0.1") &&
         facts.addresses.all { addr => addr == "127.0.0.1" || addr == "::1" }
     let context: Vec<(str, ContextValue)> = [
         kv("subsystem", "host-dns"),
@@ -435,8 +435,8 @@ pub fn debugger_host_finding(facts: DebuggerFacts) -> Option<Finding> {
         kv("subsystem", "debugger-host"),
         kv("platform", facts.platform.clone()),
         kv("alias", "debugger.lando.internal"),
-        kv("configuredHost", if configured.is_empty() { "unset".clone() } else { configured.clone() }),
-        kv("effectiveHost", if configured == "windows" { "unresolved".clone() } else if configured.is_empty() { "host-gateway".clone() } else { configured.clone() }),
+        kv("configuredHost", if configured.is_empty() { "unset" } else { configured.clone() }),
+        kv("effectiveHost", if configured == "windows" { "unresolved" } else if configured.is_empty() { "host-gateway" } else { configured.clone() }),
         kv("ideReachability", "unobserved"),
         kv("note", "Configuration/discovery only; no TCP connection was attempted."),
     ]

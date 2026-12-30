@@ -44,7 +44,7 @@ struct HostReadContext {
 
 // Both samples must come from the same adapter and live root loan. The adapter
 // resolves all selection inputs before probing the registry for that winner.
-fn bind_host_read(before: HostObservation, current: HostObservation,
+priv fn bind_host_read(before: HostObservation, current: HostObservation,
     start_ms: u64, now_ms: u64, budget_ms: u64) -> HostReadContext fails { HostRefusal } {
     if before != current { fail .Changed }
     if current.selection.provider != current.registry_provider { fail .Unavailable }
@@ -68,7 +68,7 @@ fn bind_host_read(before: HostObservation, current: HostObservation,
 
 // Revalidate before the read and before committing its result. The transport
 // must enforce this same deadline during I/O, independently of these checks.
-fn host_read_remaining(context: HostReadContext, current: HostObservation,
+priv fn host_read_remaining(context: HostReadContext, current: HostObservation,
     now_ms: u64) -> u64 fails { HostRefusal } {
     if context.observation != current { fail .Changed }
     if now_ms < context.start_ms || now_ms >= context.deadline_ms { fail .Expired }

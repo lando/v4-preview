@@ -1,9 +1,12 @@
 Package {
     name: "doctor"
-    caps: [.Fs, .Env, .Clock, .Process, .Net]
+    caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio]
     deps: [
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "platform", caps: [.Env, .Process] }
         Dep { name: "selection", caps: [] }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
+        Dep { name: "ui", caps: [.Env, .Stdio] }
     ]
 }

@@ -69,3 +69,7 @@ cleanup changes on engine identity, live-use tracking and journal failure tests.
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native `doctor` does not echo a malformed `DOCKER_HOST` endpoint: a value
+that cannot be parsed can contain credentials that cannot be separated
+from the rest of the endpoint.

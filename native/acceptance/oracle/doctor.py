@@ -88,6 +88,10 @@ def config_bad_yaml(base, home, env):
     conf("router: [unterminated\n")(base, home, env)
 
 
+def landofile_bad_yaml(base: Path, _home: Path, _env: dict[str, str]) -> None:
+    (base / ".lando.yml").write_text("services: [\n")
+
+
 def config_invalid(base, home, env):
     conf("router:\n  httpPort: 70000\n")(base, home, env)
 
@@ -254,6 +258,9 @@ def acquisition_fallback(base, home, env):
 
 SCENARIOS = {
     "fresh": {"setup": None, "listeners": []},
+    "landofile-bad-yaml": {"args": ["--section=app-config"], "setup": landofile_bad_yaml, "listeners": []},
+    "landofile-missing": {"args": ["--section=app-config"], "setup": None, "listeners": []},
+    "ca-missing-fix": {"args": ["--section=certificate-authority", "--fix"], "setup": None, "listeners": []},
     "config-bad-yaml": {"setup": config_bad_yaml, "listeners": []},
     "config-invalid-setting": {"setup": config_invalid, "listeners": []},
     "config-env-conflict": {"setup": config_conflict_env, "listeners": []},

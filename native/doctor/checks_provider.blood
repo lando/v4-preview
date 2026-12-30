@@ -69,7 +69,7 @@ pub fn provider_from_facts(facts: ProviderFacts) -> Provider {
             selection: facts.selection.clone(),
             name: .Some(facts.name.clone()),
             version: .Some(facts.version.clone()),
-            runtime_status: .Some("unavailable".clone()),
+            runtime_status: .Some("unavailable"),
             runtime: .None,
             capabilities: .None,
         }
@@ -79,7 +79,7 @@ pub fn provider_from_facts(facts: ProviderFacts) -> Provider {
     } else if facts.status_message is .Some(status) {
         status.clone()
     } else {
-        "running".clone()
+        "running"
     }
     let runtime = Runtime {
         running: facts.state == "running",
@@ -103,7 +103,6 @@ pub fn selected_provider_check(facts: ProviderFacts) -> ProviderResult {
     let id = facts.id.clone()
     let platform = facts.platform.clone()
     let failure = facts.failure.clone()
-    let selection = facts.selection.clone()
     if facts.failure_kind == "selection" {
         let .Some(failure) = failure else {
             return ProviderResult { finding: pass_check("selected-provider", []), provider: provider_from_facts(facts) }
@@ -564,7 +563,7 @@ fn normalize_bind(value: str) -> str {
         trimmed[1..trimmed.len() - 1].clone()
     } else { trimmed.clone() }
     let lower = std.text.ascii_lower_str(unwrapped.clone())
-    if lower == "localhost" { "127.0.0.1".clone() } else { lower }
+    if lower == "localhost" { "127.0.0.1" } else { lower }
 }
 
 fn classify_bind(address: str) -> str {
@@ -593,15 +592,15 @@ pub fn router_bind_address_check(facts: RouterBindFacts) -> Finding {
     } else if facts.env_bind is .Some(value) {
         normalize_bind(value)
     } else {
-        "127.0.0.1".clone()
+        "127.0.0.1"
     }
     let persisted_advertised: Option<str> = if facts.persisted {
         if facts.persisted_mode is .Some(mode) && mode == "socket-helper" {
-            .Some("127.0.0.1".clone())
+            .Some("127.0.0.1")
         } else if facts.persisted_bind is .Some(bind) {
             .Some(normalize_bind(bind))
         } else {
-            .Some("127.0.0.1".clone())
+            .Some("127.0.0.1")
         }
     } else { .None }
     let bind = match persisted_advertised {
@@ -731,7 +730,6 @@ fn classify_socket_proxy(facts: SocketProxyFacts) -> SocketClass {
     let use_polkit = facts.artifacts.len() >= 5
     let present_count = 0u64
     let unreadable = false
-    let marked_count = 0u64
     let unit_count = 4u64
     let limit = if use_polkit { 5u64 } else { facts.artifacts.len() }
     let some_unit_readable = false
@@ -825,7 +823,7 @@ pub fn socket_proxy_helper_check(facts: SocketProxyFacts) -> Option<Finding> {
                 "socket-proxy-helper",
             ))
         }
-        if facts.acquisition_mode != .Some("socket-helper".clone()) { return .None }
+        if facts.acquisition_mode != .Some("socket-helper") { return .None }
         let fields: Vec<(str, ContextValue)> = [
             kv("ownership", "owned"),
             kv("acquisition", "socket-helper"),
@@ -854,10 +852,10 @@ pub fn socket_proxy_helper_check(facts: SocketProxyFacts) -> Option<Finding> {
             if owned.owner_root is .Some(root) {
                 "Lando cannot use the port helper left by a removed Lando install ($root)."
             } else {
-                "Lando cannot use the port helper left by a removed Lando install.".clone()
+                "Lando cannot use the port helper left by a removed Lando install."
             }
         } else {
-            "Lando cannot use the port helper from an older Lando build. Run `lando setup` to take it over.".clone()
+            "Lando cannot use the port helper from an older Lando build. Run `lando setup` to take it over."
         }
         let description = if owned.reason == "unattributed" {
             "Run `lando setup` in a terminal and confirm the takeover (older-build helpers are never replaced without confirmation)."

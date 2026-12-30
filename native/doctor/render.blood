@@ -206,9 +206,9 @@ fn issue_path_text(value: std.json.Value) -> Option<str> {
 
 fn issue_source_name(source: std.json.Value) -> Option<str> {
     let .Object { .. } = source else { return .None }
-    if detail_string(source.clone(), "file".clone()) is .Some(file) { return .Some(file) }
-    let layer = detail_string(source.clone(), "layer".clone())
-    let variable = detail_string(source, "variable".clone())
+    if detail_string(source.clone(), "file") is .Some(file) { return .Some(file) }
+    let layer = detail_string(source.clone(), "layer")
+    let variable = detail_string(source, "variable")
     if layer is .Some(value) && value == "env" && variable is .Some(name) { return .Some(name) }
     .None
 }
@@ -232,10 +232,10 @@ fn escape_issue_text(text: str) -> str {
 
 fn format_structured_issue(issue: std.json.Value) -> Option<str> {
     let .Object { .. } = issue else { return .None }
-    let where = detail_field(issue.clone(), "path".clone()) ?? return .None
+    let where = detail_field(issue.clone(), "path") ?? return .None
     let where_text = issue_path_text(where) ?? return .None
-    let message = detail_string(issue.clone(), "message".clone()) ?? return .None
-    let suggestion = detail_string(issue.clone(), "suggestion".clone())
+    let message = detail_string(issue.clone(), "message") ?? return .None
+    let suggestion = detail_string(issue.clone(), "suggestion")
     let shown_message = escape_issue_text(message.clone())
     let mut_hint = ""
     if suggestion is .Some(value) {
@@ -243,13 +243,13 @@ fn format_structured_issue(issue: std.json.Value) -> Option<str> {
         mut_hint = if ends { " " } else { ". " }
         mut_hint.push(escape_issue_text(value.clone()))
     }
-    let source = detail_field(issue.clone(), "source".clone())
+    let source = detail_field(issue.clone(), "source")
     let source_file: Option<str> = match source {
         .Some(value) => issue_source_name(value.clone()),
         .None => .None,
     }
-    let line = detail_field(issue.clone(), "line".clone())
-    let column = detail_field(issue.clone(), "column".clone())
+    let line = detail_field(issue.clone(), "line")
+    let column = detail_field(issue.clone(), "column")
     let mut_position = ""
     if line is .Some(value) {
         if detail_number_text(value.clone()) is .Some(text) {
@@ -260,14 +260,14 @@ fn format_structured_issue(issue: std.json.Value) -> Option<str> {
         }
     }
     let source_path: Option<std.json.Value> = match source {
-        .Some(value) => detail_field(value, "path".clone()),
+        .Some(value) => detail_field(value, "path"),
         .None => .None,
     }
     let indexed: Option<str> = match source_path {
         .Some(value) => issue_path_text(value),
         .None => .None,
     }
-    let display_path = detail_string(issue.clone(), "displayPath".clone())
+    let display_path = detail_string(issue.clone(), "displayPath")
     let mut_authored: Option<str> = .None
     let mut_primary = where_text.clone()
     if indexed is .Some(indexed_text) {
@@ -289,13 +289,13 @@ fn format_structured_issue(issue: std.json.Value) -> Option<str> {
         }
     }
     let mut_related = ""
-    if detail_field(issue.clone(), "related".clone()) is .Some(.List { items }) {
+    if detail_field(issue.clone(), "related") is .Some(.List { items }) {
         for i in 0..items.len() {
             let entry = items[i].clone()
             let .Object { .. } = entry.clone() else { continue }
-            let .Some(rel_path_value) = detail_field(entry.clone(), "path".clone()) else { continue }
+            let .Some(rel_path_value) = detail_field(entry.clone(), "path") else { continue }
             let .Some(rel_path) = issue_path_text(rel_path_value) else { continue }
-            let name: Option<str> = match detail_field(entry, "source".clone()) {
+            let name: Option<str> = match detail_field(entry, "source") {
                 .Some(value) => issue_source_name(value),
                 .None => .None,
             }
@@ -305,7 +305,7 @@ fn format_structured_issue(issue: std.json.Value) -> Option<str> {
         }
     }
     let prefix = if mut_location.is_empty() && mut_primary.is_empty() {
-        "".clone()
+        ""
     } else if mut_primary.is_empty() {
         mut_location.clone()
     } else {
@@ -317,8 +317,8 @@ fn format_structured_issue(issue: std.json.Value) -> Option<str> {
 fn failure_issue_lines(details: std.json.Value) -> Vec<str> {
     let lines: Vec<str> = []
     let .Object { .. } = details.clone() else { return lines }
-    if !(detail_string(details.clone(), "_tag".clone()) is .Some(tag) && tag == "ConfigError") { return lines }
-    let .Some(.List { items }) = detail_field(details, "issues".clone()) else { return lines }
+    if !(detail_string(details.clone(), "_tag") is .Some(tag) && tag == "ConfigError") { return lines }
+    let .Some(.List { items }) = detail_field(details, "issues") else { return lines }
     for i in 0..items.len() {
         if format_structured_issue(items[i].clone()) is .Some(line) { lines.push(line) }
     }
@@ -381,12 +381,12 @@ fn render_check_section(mut lines: Vec<str>, section: str, checks: Vec<Finding>,
             push_field(mut lines, "subject", context_value_text(.Text(subject.clone()), all))
         }
         for key in context_keys(head.clone()) {
-            let .Some(first) = context_lookup(head.clone(), key.clone()) else { continue }
+            let .Some(first) = context_lookup(head, key) else { continue }
             let mut_shared = true
             if group.checks.len() > 1 {
                 let signature = value_signature(first.clone())
                 for check in group.checks {
-                    let .Some(other) = context_lookup(check, key.clone()) else {
+                    let .Some(other) = context_lookup(check, key) else {
                         mut_shared = false
                         break
                     }
@@ -420,7 +420,7 @@ fn render_check_section(mut lines: Vec<str>, section: str, checks: Vec<Finding>,
             push_field(mut lines, "subject", context_value_text(.Text(subject.clone()), all))
         }
         for key in ["probe", "reason", "message"] {
-            if context_lookup(check.clone(), key.clone()) is .Some(value) {
+            if context_lookup(check, key) is .Some(value) {
                 push_field(mut lines, key, context_value_text(value, all))
             }
         }
@@ -535,9 +535,9 @@ pub fn render_text(report: Report, options: RenderOptions) -> str {
         for entry in provider.selection.inputs {
             let key = entry.0
             let suffix = if key == "capabilityDefault" {
-                "Default".clone()
+                "Default"
             } else if key.is_empty() {
-                "".clone()
+                ""
             } else {
                 let first = key[0..1].clone()
                 "${std.text.ascii_upper_str(first)}${key[1..key.len()]}"
@@ -546,7 +546,7 @@ pub fn render_text(report: Report, options: RenderOptions) -> str {
         }
     }
     if !report.skipped.is_empty() {
-        lines.push("Skipped:".clone())
+        lines.push("Skipped:")
         for skip in report.skipped {
             let label = skip.check ?? skip.section
             lines.push("$label: SKIPPED")
@@ -555,14 +555,14 @@ pub fn render_text(report: Report, options: RenderOptions) -> str {
         }
     }
     for section in section_ids() {
-        render_check_section(mut lines, section, report.checks.clone(), options.all)
+        render_check_section(mut lines, section, report.checks, options.all)
     }
     if options.all && report.provider is .Some(provider) {
         capabilities_lines(mut lines, provider)
     }
     let steps = next_steps(report.clone(), options.clone())
     if !steps.is_empty() {
-        lines.push("next steps:".clone())
+        lines.push("next steps:")
         for step in steps { lines.push(step.clone()) }
     }
     lines.push(counts_footer(report, options.all))

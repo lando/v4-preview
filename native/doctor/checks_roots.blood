@@ -29,7 +29,7 @@ fn root_entry_command(facts: RootOwnershipFacts, entry: RootOwnedFact) -> str {
     if entry.kind == "hard-link" {
         return "rm -f ${quote_value(entry.path)}"
     }
-    if entry.kind == "unfinished" { return "lando setup".clone() }
+    if entry.kind == "unfinished" { return "lando setup" }
     let recursive = if entry.recursive && !entry.in_storage { "-R " } else { "" }
     "sudo chown $recursive${facts.uid}:${facts.gid} ${quote_value(entry.path)}"
 }
@@ -42,11 +42,11 @@ fn root_entry_remediation(facts: RootOwnershipFacts, entry: RootOwnedFact, offer
     let remedy = if entry.kind == "hard-link" {
         hard_link_remedy()
     } else if !offered {
-        "Give it back to your user".clone()
-    } else if facts.fix_outcome == .Some("skipped-manual".clone()) {
-        "This run cannot ask for your approval, so doctor changed nothing. Run `lando setup --yes` to let Lando give it back, or give it back yourself".clone()
+        "Give it back to your user"
+    } else if facts.fix_outcome == .Some("skipped-manual") {
+        "This run cannot ask for your approval, so doctor changed nothing. Run `lando setup --yes` to let Lando give it back, or give it back yourself"
     } else {
-        "Run `lando doctor --fix` or `lando setup` (Lando asks before giving these back to you)".clone()
+        "Run `lando doctor --fix` or `lando setup` (Lando asks before giving these back to you)"
     }
     "${entry.path} belongs to root, so Lando cannot write it. This usually happens after running lando with sudo. $remedy, then run lando without sudo: Lando asks for administrator access itself when a step needs it."
 }
@@ -54,7 +54,7 @@ fn root_entry_remediation(facts: RootOwnershipFacts, entry: RootOwnedFact, offer
 pub fn root_ownership_checks(facts: RootOwnershipFacts) -> Vec<Finding> {
     if facts.uid == 0 { return [] }
     let checks: Vec<Finding> = []
-    if facts.fix_outcome == .Some("recovered".clone()) && facts.recovered {
+    if facts.fix_outcome == .Some("recovered") && facts.recovered {
         let finding = pass_check("root-owned-entries", [kv("fixOutcome", "recovered")])
         checks.push(with_recovery(finding, "automatic"))
     }
@@ -65,11 +65,11 @@ pub fn root_ownership_checks(facts: RootOwnershipFacts) -> Vec<Finding> {
         let context = if offered && facts.fix_outcome is .Some(outcome) {
             append_context(context, "fixOutcome", outcome.clone())
         } else { context }
-        let context = if offered && facts.fix_outcome == .Some("failed".clone()) && facts.fix_error is .Some(error) {
+        let context = if offered && facts.fix_outcome == .Some("failed") && facts.fix_error is .Some(error) {
             append_context(context, "fixError", error.clone())
         } else { context }
-        let command = root_entry_command(facts.clone(), entry.clone())
-        let description = root_entry_remediation(facts.clone(), entry.clone(), offered)
+        let command = root_entry_command(facts, entry)
+        let description = root_entry_remediation(facts, entry, offered)
         let finding = fail_check("root-owned-entries", context, [manual_cmd(description, command)])
         let finding = with_subject(finding, entry.path.clone())
         let finding = with_recovery(finding, if offered { "automatic" } else { "manual" })
@@ -235,7 +235,7 @@ fn git_ignore_config_cause(facts: GitIgnoreFacts) -> Option<str> {
 
 fn git_ignore_unsafe_remedy(facts: GitIgnoreFacts) -> str {
     let reason = facts.reason.clone()
-    let where_quoted = if facts.path.is_empty() { "the reported path".clone() } else { quote_value(facts.path.clone()) }
+    let where_quoted = if facts.path.is_empty() { "the reported path" } else { quote_value(facts.path.clone()) }
     let kind = facts.kind ?? "file"
     if reason == "world-writable" || reason == "shared-group-writable" || reason == "group-unproven" ||
         reason == "foreign-owner" || reason == "not-directory" || reason == "symlink" ||
@@ -575,16 +575,16 @@ pub fn filesystem_watch_check(facts: FilesystemWatchFacts) -> Finding {
     }
     let allocation = if facts.platform == "win32" {
         if facts.allocation_stage == "complete" && facts.event_delivery != "confirmed" {
-            "event-not-confirmed".clone()
+            "event-not-confirmed"
         } else if facts.allocation_stage == "complete" {
-            "event-delivered".clone()
+            "event-delivered"
         } else if facts.allocation_stage == "setup" {
-            if facts.errno == "ENOSPC" { "temporary-storage-full".clone() } else { "temporary-directory-unavailable".clone() }
+            if facts.errno == "ENOSPC" { "temporary-storage-full" } else { "temporary-directory-unavailable" }
         } else if facts.allocation_stage == "watch" {
-            if facts.errno == "EACCES" || facts.errno == "EPERM" { "permission-denied".clone() } else { "watch-unavailable".clone() }
+            if facts.errno == "EACCES" || facts.errno == "EPERM" { "permission-denied" } else { "watch-unavailable" }
         } else if facts.allocation_stage == "delivery" {
-            if facts.errno == "ETIMEDOUT" { "event-not-delivered".clone() } else { "probe-file-unavailable".clone() }
-        } else { "cleanup-failed".clone() }
+            if facts.errno == "ETIMEDOUT" { "event-not-delivered" } else { "probe-file-unavailable" }
+        } else { "cleanup-failed" }
     } else {
         watch_reason(facts.allocation_stage.clone(), facts.errno.clone())
     }

@@ -14,6 +14,25 @@
   "code": 1,
   "stdout": "version: VERSION\nprovider: lando\nproviderName: Lando Runtime Provider\nproviderVersion: VERSION\nproviderKind: managed\nruntimeStatus: The managed runtime bundle is not installed.\nselectionSource: default\nselectionInputDefault: lando\nSkipped:\nhealthcheck: SKIPPED\nsection: subsystems\nreason: No service healthcheck was executed against a selected available provider. Service readiness and build gates inspect healthchecks during lando start and rebuild.\nscanner: SKIPPED\nsection: subsystems\nreason: No app endpoints were inspected against a selected available provider. Endpoint scanning runs after lando start.\ndebugger-host: SKIPPED\nreason: Not on WSL and debugger.host is unset; no debugger discovery was performed.\nprovider:\nselected-provider: fail\nplatform: linux\nstatusProbe: failure\nmessage: The managed runtime bundle is not installed.\nfailure: ProviderUnavailableError\nRun `lando setup` to install the managed runtime.\nproxy-advertised-ports: warn\nhost: 127.0.0.1\nports: 49152\nRestart the global proxy so advertised URLs reach Traefik again. Run `lando global:restart`. If restart does not fix it, restore the managed runtime and retry. Run `lando setup`.\nsocket-proxy-helper: warn\nownership: unattributed\nRun `lando setup` in a terminal and confirm the takeover (older-build helpers are never replaced without confirmation). Or remove the socket proxy yourself, then run `lando setup`. Run `sudo systemctl disable --now lando-proxy-http.socket lando-proxy-https.socket lando-proxy-http.service lando-proxy-https.service`.\nexec-umask: warn\nengineVersion: unknown\nexecUmask: unprobed\neffectiveExecUmask: unprobed\ncompensating: false\nprobeStatus: unprobed\ncertificate-authority:\ncerts: warn\nsubsystem: certs\nsubsystemId: mkcert\nready: false\ncertsReason: root-unavailable\ncertsDetail: mkcert v1.4.4 is not installed at <ROOT>/home/data/bin/mkcert.\nRun `lando setup` to download mkcert and install the local CA.\nsubsystems:\nrouter: warn\nsubsystem: router\nsubsystemId: traefik\nready: false\nstate: stopped\nThe HTTPS router is not running. Run `lando doctor --fix` to re-provision Traefik routing through the global app.\nssh: warn\nsubsystem: ssh\nsubsystemId: sidecar\nready: false\nstate: degraded\nmode: managed\nupstreamSource: managed\nupstreamReachable: false\ndelivery: bind-directory\nsecurityPosture: sidecar-managed-keys\nsecurity: The sidecar loads unencrypted keys from ~/.ssh into a Lando-managed agent that opted-in services can use.\nSSH agent forwarding is degraded. In managed mode, run `lando doctor --fix` or `lando setup`. In host mode, start your agent and set sshAgent.socket or SSH_AUTH_SOCK. Select a provider with agentSocket delivery if delivery is none. Sidecar forwarding is best-effort.\nglobal-app:\nglobal-app: warn\ninstalled: false\ndistLandofilePath: <ROOT>/home/data/global/.lando.dist.yml\nuserLandofilePath: <ROOT>/home/data/global/.lando.yml\ncontributingPlugins: @lando/proxy-traefik, @lando/service-lando, @lando/ssh-agent\nThe global app is not installed yet. Starting an app that needs Traefik, Mailpit, or ssh-agent will provision it automatically. To materialize the stack now, run `lando global:reconcile`.\nlando-roots:\ngit-global-ignore: warn\npath: <ROOT>/home/.config/git/ignore\nmissing: .lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts\nRun `lando setup` to restore missing global Git ignore rules: .lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts.\nnext steps:\nlando global:restart\nlando setup\nlando doctor --fix\nlando global:reconcile\n25 checks · 1 failed · 8 warnings · lando doctor --all lists every check\n"
  },
+ "ca-missing-fix/json": {
+  "argv": [
+   "doctor",
+   "--section=certificate-authority",
+   "--fix",
+   "--format=json"
+  ],
+  "code": 0,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"meta:doctor\",\"ok\":true,\"result\":{\"version\":\"VERSION\",\"checks\":[{\"id\":\"global-config/global-config\",\"section\":\"global-config\",\"name\":\"global-config\",\"status\":\"pass\",\"severity\":\"info\",\"context\":{},\"solutions\":[]},{\"id\":\"certificate-authority/certs\",\"section\":\"certificate-authority\",\"name\":\"certs\",\"status\":\"warn\",\"severity\":\"warn\",\"context\":{\"subsystem\":\"certs\",\"subsystemId\":\"mkcert\",\"ready\":\"false\",\"certsReason\":\"root-unavailable\",\"certsDetail\":\"mkcert v1.4.4 is not installed at <ROOT>/home/data/bin/mkcert.\",\"fixOutcome\":\"skipped-manual\"},\"solutions\":[{\"kind\":\"manual\",\"description\":\"Run `lando setup` to download mkcert and install the local CA.\",\"command\":\"lando setup\"}],\"recovery\":\"manual\"}],\"skipped\":[],\"summary\":{\"checks\":2,\"passed\":1,\"warned\":1,\"failed\":0,\"selfFailed\":0}},\"warnings\":[],\"deprecations\":[]}\n"
+ },
+ "ca-missing-fix/text": {
+  "argv": [
+   "doctor",
+   "--section=certificate-authority",
+   "--fix"
+  ],
+  "code": 0,
+  "stdout": "version: VERSION\ncertificate-authority:\ncerts: warn\nsubsystem: certs\nsubsystemId: mkcert\nready: false\ncertsReason: root-unavailable\ncertsDetail: mkcert v1.4.4 is not installed at <ROOT>/home/data/bin/mkcert.\nfixOutcome: skipped-manual\nRun `lando setup` to download mkcert and install the local CA.\nnext steps:\nlando setup\n2 checks · 0 failed · 1 warning · lando doctor --all lists every check\n"
+ },
  "config-bad-yaml/json": {
   "argv": [
    "doctor",
@@ -133,6 +152,40 @@
   ],
   "code": 1,
   "stdout": "version: VERSION\nprovider: lando\nproviderName: Lando Runtime Provider\nproviderVersion: VERSION\nproviderKind: managed\nruntimeStatus: The managed runtime bundle is not installed.\nselectionSource: default\nselectionInputDefault: lando\nSkipped:\nhealthcheck: SKIPPED\nsection: subsystems\nreason: No service healthcheck was executed against a selected available provider. Service readiness and build gates inspect healthchecks during lando start and rebuild.\nscanner: SKIPPED\nsection: subsystems\nreason: No app endpoints were inspected against a selected available provider. Endpoint scanning runs after lando start.\ndebugger-host: SKIPPED\nreason: Not on WSL and debugger.host is unset; no debugger discovery was performed.\nprovider:\nselected-provider: fail\nplatform: linux\nstatusProbe: failure\nmessage: The managed runtime bundle is not installed.\nfailure: ProviderUnavailableError\nRun `lando setup` to install the managed runtime.\nsocket-proxy-helper: warn\nownership: unattributed\nRun `lando setup` in a terminal and confirm the takeover (older-build helpers are never replaced without confirmation). Or remove the socket proxy yourself, then run `lando setup`. Run `sudo systemctl disable --now lando-proxy-http.socket lando-proxy-https.socket lando-proxy-http.service lando-proxy-https.service`.\nexec-umask: warn\nengineVersion: unknown\nexecUmask: unprobed\neffectiveExecUmask: unprobed\ncompensating: false\nprobeStatus: unprobed\ncertificate-authority:\ncerts: warn\nsubsystem: certs\nsubsystemId: mkcert\nready: false\ncertsReason: root-unavailable\ncertsDetail: mkcert v1.4.4 is not installed at <ROOT>/home/data/bin/mkcert.\nRun `lando setup` to download mkcert and install the local CA.\nsubsystems:\nrouter: warn\nsubsystem: router\nsubsystemId: traefik\nready: false\nstate: stopped\nThe HTTPS router is not running. Run `lando doctor --fix` to re-provision Traefik routing through the global app.\nssh: warn\nsubsystem: ssh\nsubsystemId: sidecar\nready: false\nstate: degraded\nmode: managed\nupstreamSource: managed\nupstreamReachable: false\ndelivery: bind-directory\nsecurityPosture: sidecar-managed-keys\nsecurity: The sidecar loads unencrypted keys from ~/.ssh into a Lando-managed agent that opted-in services can use.\nSSH agent forwarding is degraded. In managed mode, run `lando doctor --fix` or `lando setup`. In host mode, start your agent and set sshAgent.socket or SSH_AUTH_SOCK. Select a provider with agentSocket delivery if delivery is none. Sidecar forwarding is best-effort.\nlando-roots:\ngit-global-ignore: warn\npath: <ROOT>/home/.config/git/ignore\nmissing: .lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts\nRun `lando setup` to restore missing global Git ignore rules: .lando.local.yml, .lando.local.ts, .lando.user.yml, .lando.user.ts.\nnext steps:\nlando setup\nlando doctor --fix\n24 checks · 1 failed · 6 warnings · lando doctor --all lists every check\n"
+ },
+ "landofile-bad-yaml/json": {
+  "argv": [
+   "doctor",
+   "--section=app-config",
+   "--format=json"
+  ],
+  "code": 1,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"meta:doctor\",\"ok\":true,\"result\":{\"version\":\"VERSION\",\"checks\":[{\"id\":\"global-config/global-config\",\"section\":\"global-config\",\"name\":\"global-config\",\"status\":\"pass\",\"severity\":\"info\",\"context\":{},\"solutions\":[]},{\"id\":\"app-config/landofile.load/<ROOT>/.lando.yml#(root)\",\"section\":\"app-config\",\"name\":\"landofile.load\",\"subject\":\"<ROOT>/.lando.yml#(root)\",\"status\":\"fail\",\"severity\":\"error\",\"context\":{\"file\":\"<ROOT>/.lando.yml\",\"location\":\"(root)\",\"message\":\"Unclosed inline list.\",\"reason\":\"LandofileParseError\",\"line\":\"1\",\"column\":\"11\",\"source\":\"canonical\"},\"solutions\":[{\"kind\":\"manual\",\"description\":\"Close the list on the line it starts on and quote any value that contains #, or write it as an indented block.\"}],\"details\":{\"rule\":\"landofile.load\",\"reason\":\"LandofileParseError\",\"severity\":\"error\",\"path\":[],\"message\":\"Unclosed inline list.\",\"suggestion\":\"Close the list on the line it starts on and quote any value that contains #, or write it as an indented block.\",\"line\":1,\"column\":11,\"scopes\":[\"effective\"],\"source\":{\"file\":\"<ROOT>/.lando.yml\",\"layer\":\"canonical\",\"path\":[]}}}],\"skipped\":[{\"section\":\"app-config\",\"check\":\"effective\",\"reason\":\"Full effective validation, service resolution, and final planning did not run because loading failed at <ROOT>/.lando.yml.\"}],\"summary\":{\"checks\":2,\"passed\":1,\"warned\":0,\"failed\":1,\"selfFailed\":0}},\"warnings\":[],\"deprecations\":[]}\n"
+ },
+ "landofile-bad-yaml/text": {
+  "argv": [
+   "doctor",
+   "--section=app-config"
+  ],
+  "code": 1,
+  "stdout": "version: VERSION\nSkipped:\neffective: SKIPPED\nsection: app-config\nreason: Full effective validation, service resolution, and final planning did not run because loading failed at <ROOT>/.lando.yml.\napp-config:\nlandofile.load: fail\nsubject: <ROOT>/.lando.yml#(root)\nfile: <ROOT>/.lando.yml\nlocation: (root)\nmessage: Unclosed inline list.\nreason: LandofileParseError\nline: 1\ncolumn: 11\nsource: canonical\nClose the list on the line it starts on and quote any value that contains #, or write it as an indented block.\n2 checks · 1 failed · lando doctor --all lists every check\n"
+ },
+ "landofile-missing/json": {
+  "argv": [
+   "doctor",
+   "--section=app-config",
+   "--format=json"
+  ],
+  "code": 1,
+  "stdout": "{\"apiVersion\":\"v4\",\"command\":\"meta:doctor\",\"ok\":true,\"result\":{\"version\":\"VERSION\",\"checks\":[{\"id\":\"global-config/global-config\",\"section\":\"global-config\",\"name\":\"global-config\",\"status\":\"pass\",\"severity\":\"info\",\"context\":{},\"solutions\":[]},{\"id\":\"app-config/landofile.discovery/(none)#(root)\",\"section\":\"app-config\",\"name\":\"landofile.discovery\",\"subject\":\"(none)#(root)\",\"status\":\"fail\",\"severity\":\"error\",\"context\":{\"file\":\"(none)\",\"location\":\"(root)\",\"message\":\"No .lando.yml or .lando.ts found. Searched from <ROOT> through /; stopped at the filesystem root.\"},\"solutions\":[],\"details\":{\"rule\":\"landofile.discovery\",\"severity\":\"error\",\"path\":[],\"message\":\"No .lando.yml or .lando.ts found. Searched from <ROOT> through /; stopped at the filesystem root.\",\"scopes\":[\"fragment\"]}}],\"skipped\":[],\"summary\":{\"checks\":2,\"passed\":1,\"warned\":0,\"failed\":1,\"selfFailed\":0}},\"warnings\":[],\"deprecations\":[]}\n"
+ },
+ "landofile-missing/text": {
+  "argv": [
+   "doctor",
+   "--section=app-config"
+  ],
+  "code": 1,
+  "stdout": "version: VERSION\napp-config:\nlandofile.discovery: fail\nsubject: (none)#(root)\nfile: (none)\nlocation: (root)\nmessage: No .lando.yml or .lando.ts found. Searched from <ROOT> through /; stopped at the filesystem root.\n2 checks · 1 failed · lando doctor --all lists every check\n"
  },
  "legacy-catalog/json": {
   "argv": [

@@ -50,7 +50,7 @@ fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion) -> str {
 }
 
 fn doctor(id: str, inv: Invocation) -> support.Response needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let .Some(spec) = load_spec("meta:doctor") else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
@@ -124,13 +124,13 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         return response
     }
     let selection: Vec<str> = []
-    for section in sections { selection.push("--section".clone()); selection.push(section.clone()) }
-    if doctor_flag_true(input, "app") { selection.push("--app".clone()) }
-    if doctor_flag_true(input, "deprecations") { selection.push("--deprecations".clone()) }
+    for section in sections { selection.push("--section"); selection.push(section.clone()) }
+    if doctor_flag_true(input, "app") { selection.push("--app") }
+    if doctor_flag_true(input, "deprecations") { selection.push("--deprecations") }
     if input.values("provider").get_cloned(0) is .Some(value) {
-        selection.push("--provider".clone()); selection.push(value.clone())
+        selection.push("--provider"); selection.push(value.clone())
     }
-    for status in statuses { selection.push("--status".clone()); selection.push(status.clone()) }
+    for status in statuses { selection.push("--status"); selection.push(status.clone()) }
     let all = inv.format == "text" &&
         (doctor_flag_true(input, "all") || !statuses.is_empty() || limit_text is .Some(_))
     let text = doctor.render_text(report, doctor.RenderOptions { all, selection })

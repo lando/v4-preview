@@ -49,7 +49,7 @@ fn port_strings(snapshots: Vec<LoopbackPortSnapshot>) -> Vec<str> {
 
 fn loopback_leftover_report(snapshots: Vec<LoopbackPortSnapshot>) -> Finding {
     let first = snapshots[0]
-    let holder = if first.comm.is_empty() { "rootlessport".clone() } else { first.comm.clone() }
+    let holder = if first.comm.is_empty() { "rootlessport" } else { first.comm.clone() }
     let context: Vec<(str, ContextValue)> = [
         kv("host", "127.0.0.1"),
         kvs("ports", port_strings(snapshots.clone())),
@@ -68,7 +68,7 @@ fn loopback_leftover_report(snapshots: Vec<LoopbackPortSnapshot>) -> Finding {
 
 fn loopback_other_root_report(snapshots: Vec<LoopbackPortSnapshot>) -> Finding {
     let first = snapshots[0]
-    let holder = if first.comm.is_empty() { "rootlessport".clone() } else { first.comm.clone() }
+    let holder = if first.comm.is_empty() { "rootlessport" } else { first.comm.clone() }
     let mut_context: Vec<(str, ContextValue)> = [
         kv("host", "127.0.0.1"),
         kvs("ports", port_strings(snapshots.clone())),
@@ -80,7 +80,7 @@ fn loopback_other_root_report(snapshots: Vec<LoopbackPortSnapshot>) -> Finding {
     let second = if owner_bin is .Some(value) {
         "Stop the Lando install whose runtime bin is ${value}, or point this Lando at that data root (LANDO_USER_DATA_ROOT), or choose free router ports for this root.".clone()
     } else {
-        "Stop the other Lando install that owns the forwarder, or point this Lando at that data root (LANDO_USER_DATA_ROOT), or choose free router ports for this root.".clone()
+        "Stop the other Lando install that owns the forwarder, or point this Lando at that data root (LANDO_USER_DATA_ROOT), or choose free router ports for this root."
     }
     let solutions: Vec<Solution> = [
         manual("Another Lando data root's live rootlessport forwarder holds these loopback ports. Do not terminate that process from this data root."),
@@ -203,7 +203,7 @@ fn occupancy_solutions(kind: str, comm: Option<str>, pid: Option<u64>) -> Vec<So
     } else if has_pid {
         "pid ${pid ?? 0}".clone()
     } else {
-        "the process holding the port".clone()
+        "the process holding the port"
     }
     [manual("Stop $who, or change router.httpPort / router.httpsPort so Lando uses free ports.")]
 }
@@ -227,7 +227,7 @@ pub fn preferred_host_ports_checks(snapshots: Vec<PreferredHostPortSnapshot>,
     let occupied: Vec<PreferredHostPortSnapshot> = []
     for snapshot in snapshots {
         if !snapshot.listening { continue }
-        if claims_port(claim.clone(), snapshot.port) { continue }
+        if claims_port(claim, snapshot.port) { continue }
         if preferred_is_leftover(snapshot.clone()) { continue }
         occupied.push(snapshot.clone())
     }
@@ -261,13 +261,13 @@ pub fn preferred_host_ports_checks(snapshots: Vec<PreferredHostPortSnapshot>,
             .None => runtime_bin_dir_of_exe_opt(first.exe.clone()),
         }
         let data_root = runtime_data_root_of(owner_bin.clone(), runtime_bin_dir.clone(), current_root.clone())
-        let mut_context = occupancy_context(peer.clone(), "lando-router".clone(), first.comm.clone(), first.pid)
+        let mut_context = occupancy_context(peer.clone(), "lando-router", first.comm.clone(), first.pid)
         if owner_bin is .Some(value) { mut_context.push(kv("ownerRuntimeBinDir", value.clone())) }
         if data_root is .Some(value) { mut_context.push(kv("ownerDataRoot", value.clone())) }
         let second = if data_root is .Some(root) {
             "Stop the Lando install whose data root is ${root} (run `lando global:stop` with `LANDO_USER_DATA_ROOT` set to that root), or use this install's fallback ports under router:.".clone()
         } else {
-            "Stop the other Lando install's global services, or use this install's fallback ports under router:.".clone()
+            "Stop the other Lando install's global services, or use this install's fallback ports under router:."
         }
         let solutions: Vec<Solution> = [
             manual("Another Lando install's live router holds these preferred ports. Do not stop that rootlessport process from this data root."),
@@ -319,11 +319,11 @@ pub struct WatcherFacts {
 fn watcher_remediations(failure_class: str, watcher_host: str, platform: str) -> Vec<Solution> {
     if failure_class == "inotify-limit" {
         let first = if platform == "wsl" {
-            "WSL 2 distributions share one kernel. Stop unnecessary watchers under the same user ID across all distributions, including editors and sync tools, then run lando global:restart.".clone()
+            "WSL 2 distributions share one kernel. Stop unnecessary watchers under the same user ID across all distributions, including editors and sync tools, then run lando global:restart."
         } else {
             "Stop unnecessary file watchers on ${watcher_host}, then run lando global:restart.".clone()
         }
-        let where = if platform == "wsl" { "the shared WSL kernel".clone() } else { watcher_host.clone() }
+        let where = if platform == "wsl" { "the shared WSL kernel" } else { watcher_host.clone() }
         return [
             manual_cmd(first, "lando global:restart"),
             manual_cmd("Read the configured inotify limits on ${watcher_host}. These limits do not show current usage.",
@@ -393,8 +393,8 @@ fn legacy_file_fields(prefix: str, files: Vec<str>) -> Vec<(str, ContextValue)> 
 pub fn legacy_route_files_check(facts: LegacyRouteFacts, platform: str) -> Option<Finding> {
     if facts.generated.is_empty() && facts.unrecognized.is_empty() { return .None }
     let mut_context: Vec<(str, ContextValue)> = [kv("proxyId", "traefik")]
-    for field in legacy_file_fields("generated".clone(), facts.generated.clone()) { mut_context.push(field.clone()) }
-    for field in legacy_file_fields("unrecognized".clone(), facts.unrecognized.clone()) { mut_context.push(field.clone()) }
+    for field in legacy_file_fields("generated", facts.generated.clone()) { mut_context.push(field.clone()) }
+    for field in legacy_file_fields("unrecognized", facts.unrecognized.clone()) { mut_context.push(field.clone()) }
     let solutions: Vec<Solution> = []
     if !facts.generated.is_empty() {
         solutions.push(manual_cmd(
@@ -443,12 +443,12 @@ fn normalize_lexical_path(path: str) -> str {
         }
         stack.push(part.clone())
     }
-    let out = if absolute { "/".clone() } else { "".clone() }
+    let out = if absolute { "/" } else { "" }
     for i in 0..stack.len() {
         if i > 0 { out.push("/") }
         out.push(stack[i].clone())
     }
-    if out.is_empty() { ".".clone() } else { out }
+    if out.is_empty() { "." } else { out }
 }
 
 fn runtime_bin_dir_of_exe_opt(exe: Option<str>) -> Option<str> {
