@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         shutil.copytree(ROOT / package, workspace / package,
                         ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
 
-    for member in ("lib", "selection", "identity", "doctorread", "unix", "windows"):
+    for member in ("lib", "selection", "identity", "doctorread", "unix", "windows", "runtime"):
         shutil.copytree(ROOT / "provider" / member, workspace / "provider" / member)
 
     shutil.copytree(ROOT / "vendor", workspace / "vendor")
@@ -35,7 +35,7 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ops", "plan", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/planner", ".local/provider", ".local/http1", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture", "state", "cache", "landofile", ".local/fetch", "acquire", "setup", "engineapi", "platform"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ops", "plan", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/planner", ".local/provider", ".local/http1", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture", "state", "cache", "landofile", ".local/fetch", "acquire", "setup", "engineapi", "platform", "provider/runtime"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))

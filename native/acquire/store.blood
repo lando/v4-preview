@@ -137,16 +137,21 @@ priv fn regular(path: str, kind: std.sys.FileKind) -> bool needs { std.sys.Fs } 
 }
 
 priv fn cached(e: Entry) -> Option<str> needs { std.sys.Fs, fetch.Native } {
-    if !regular(e.target, .Dir) { return .None }
-    let path = std.path.join(e.target, "entry.json")
+    verified_source_entry(e.target, e.kind, e.id)
+}
+
+pub fn verified_source_entry(target: str, kind: str, id: str) -> Option<str> needs { std.sys.Fs, fetch.Native } {
+    if !(kind is "file" | "archive" | "git") || !hex_id(id, if kind == "git" { 40 } else { 64 }) ||
+        !regular(target, .Dir) { return .None }
+    let path = std.path.join(target, "entry.json")
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? return .None
     let record = std.json.decode_bytes<Record>(raw.view_of()) ?? return .None
-    if record.version != 1 || record.id != e.id || record.kind != e.kind || record.format != e.format {
+    if record.version != 1 || record.id != id || record.kind != kind || record.format != (if kind == "archive" { 2u64 } else { 1u64 }) {
         return .None
     }
-    let root = std.path.join(e.target, "tree")
+    let root = std.path.join(target, "tree")
     if !regular(root, .Dir) { return .None }
-    let actual = tree_digest(root, e.file) ?? return .None
+    let actual = tree_digest(root, if kind == "file" { .Some(id.clone()) } else { .None }) ?? return .None
     if actual == record.treeDigest { .Some(actual) } else { .None }
 }
 

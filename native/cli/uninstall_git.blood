@@ -95,7 +95,7 @@ fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, state
     }
 }
 
-fn uninstall_git(paths: state.Paths, env: state.Env) -> UninstallStep
+fn uninstall_git(paths: state.Paths, env: state.Env, purge: bool) -> UninstallStep
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
     let step = UninstallStep { id: "git-global-ignore", label: "global Git ignore rules", destructive: false,
         target: "Git global excludes file", detail: "Could not verify the global Git ignore file. Review it manually." }
@@ -112,7 +112,10 @@ fn uninstall_git(paths: state.Paths, env: state.Env) -> UninstallStep
     }
     match ignore_block(content, std.enc.hex_str(std.crypto.sha256(root))) {
         .Absent => step.detail = "No Lando Git ignore block is present.",
-        .Owned => step.detail = "Preserve the Git ignore block unless purging.",
+        .Owned => if purge {
+            step.status = "owned"
+            step.detail = "Remove this installation's Git ignore block."
+        } else { step.detail = "Preserve the Git ignore block unless purging." },
         .Foreign => {
             step.status = "user-owned"
             step.detail = "Leave another installation's Git ignore block in place."

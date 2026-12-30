@@ -51,10 +51,10 @@ def fixture(home: Path, kind: str) -> None:
         record.chmod(0o666 if kind == "worldwrite" else 0o600)
 
 
-def invoke(cli: Path, home: Path, args: tuple[str, ...]) -> subprocess.CompletedProcess[str]:
+def invoke(cli: Path, home: Path, args: tuple[str, ...], **settings: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [cli, "uninstall", *args], cwd=home / "projects/app",
-        env={"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0"},
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin", "LANDO_TELEMETRY": "0", **settings},
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
     )
 
@@ -94,6 +94,21 @@ def compare(cli: Path, kinds: tuple[str, ...], variants: tuple[tuple[str, ...], 
 
 
 def observations(cli: Path) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        home = Path(root).resolve()
+        fixture(home, "ok")
+        data = home / ".local/share/lando"
+        sentinel = data / "in-use.lck"
+        sentinel.touch(mode=0o600)
+        args = ("--purge", "--yes", "--format=json")
+        blocked = invoke(cli, home, args, LANDO_SHELL_PROFILE=str(sentinel))
+        assert blocked.returncode == 1 and sentinel.read_bytes() == b""
+        report = data / "uninstall/report.json"
+        report.parent.mkdir(exist_ok=True)
+        report.write_bytes(b'{"status":"failed","steps":[]}')
+        blocked = invoke(cli, home, args, CAROOT=str(report.parent))
+        assert blocked.returncode == 1 and report.read_bytes() == b'{"status":"failed","steps":[]}'
+        assert (data / "install/record.json").exists() and (data / "bin/lando").exists()
     with tempfile.TemporaryDirectory() as root:
         home = Path(root).resolve()
         fixture(home, "norecord")

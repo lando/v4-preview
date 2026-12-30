@@ -51,16 +51,54 @@ fn execution_steps(report: UninstallReport, persisted: bool) -> state.Json {
 }
 
 fn uninstall_json(report: UninstallReport) -> str {
-    if report.dryRun || report.refused { return std.json.encode(report) }
+    let preview = report.dryRun || report.refused
+    if preview && report.engines.is_none() { return std.json.encode(report) }
     let fields: Vec<state.Field> = [
-        state.Field { key: "dryRun", value: .Bool(false) },
-        state.Field { key: "refused", value: .Bool(false) },
+        state.Field { key: "dryRun", value: .Bool(report.dryRun) },
+        state.Field { key: "refused", value: .Bool(report.refused) },
         state.Field { key: "mode", value: .Str(report.mode.clone()) },
         state.Field { key: "failed", value: .Bool(report.failed) },
     ]
     if report.reportPath is .Some(path) { fields.push(state.Field { key: "reportPath", value: .Str(path.clone()) }) }
-    fields.push(state.Field { key: "steps", value: execution_steps(report, false) })
+    let steps = if preview { state.parse_json(std.json.encode(report.steps)) ?? return std.json.encode(report) }
+        else { execution_steps(report, false) }
+    fields.push(state.Field { key: "steps", value: steps })
+    append_engines(mut fields, report)
     state.encode_json(.Obj(fields))
+}
+
+priv fn append_engines(mut fields: Vec<state.Field>, report: UninstallReport) {
+    let .Some(engines) = report.engines else { return }
+    let rows = Vec.new<state.Json>()
+    for engine in engines {
+        let row: Vec<state.Field> = [state.Field { key: "provider", value: .Str(engine.provider.clone()) }]
+        if engine.placement is .Some(place) { row.push(state.Field { key: "placement", value: .Str(place.clone()) }) }
+        row.push(state.Field { key: "endpoint", value: .Str(engine.endpoint.clone()) })
+        let scope = state.Field { key: "scope", value: .Str(engine.scope.clone()) }
+        if engine.placement.is_none() { row.push(scope.clone()) }
+        row.push(state.Field { key: "inspection", value: state.parse_json(std.json.encode(engine.inspection)) ?? return })
+        if engine.placement.is_some() { row.push(scope) }
+        if engine.result is .Some(result) {
+            row.push(state.Field { key: "result", value: state.parse_json(std.json.encode(result)) ?? return })
+        }
+        rows.push(.Obj(row))
+    }
+    fields.push(state.Field { key: "engines", value: .List(rows) })
+}
+
+fn purge_engine_text(engine: PurgeEngine) -> str {
+    let reason = engine.inspection.reason.clone() ?? ""
+    if engine.scope == "data-root" { return "\n- ${engine.provider} (data-root) at ${engine.endpoint}: Skipped: $reason" }
+    let text = "\n- lando (private Linux runtime) at ${engine.endpoint}: Private Linux runtime: "
+    let .Some(counts) = engine.inspection.counts else { return "${text}could not be counted (${std.text.strip_suffix(reason, ".") ?? reason})." }
+    let parts = Vec.new<str>()
+    for pair in [(counts.container, "container"), (counts.pod, "pod"), (counts.volume, "volume"),
+        (counts.network, "network"), (counts.image, "image")] {
+        parts.push("${pair.0} ${pair.1}${if pair.0 == 1 { "" } else { "s" }}")
+    }
+    text.push("${std.text.join(parts, ", ")}.")
+    if engine.result.is_some() { text.push(" Reset; nothing was removed.") }
+    text
 }
 
 fn save_uninstall_report(paths: state.Paths, report: UninstallReport) -> Option<str>
@@ -73,12 +111,14 @@ fn save_uninstall_report(paths: state.Paths, report: UninstallReport) -> Option<
     let ms = std.sys.Clock.wall().ns / 1_000_000
     let date = std.time.format_rfc3339(std.time.Timestamp { ns: (ms - ms % 1000) * 1_000_000 })
     let fraction = "${1000 + ms % 1000}"
-    let doc = state.encode_json_pretty(.Obj([
+    let fields: Vec<state.Field> = [
         state.Field { key: "status", value: .Str("failed") },
         state.Field { key: "mode", value: .Str(report.mode.clone()) },
         state.Field { key: "updatedAt", value: .Str("${date[..19]}.${fraction[1..]}Z") },
         state.Field { key: "steps", value: execution_steps(report, true) },
-    ]))
+    ]
+    append_engines(mut fields, report)
+    let doc = state.encode_json_pretty(.Obj(fields))
     if state.publish_file(owned, "report.json", std.bytes.of_str("$doc\n"), .Some(0o600)) is .Err(_) { return .None }
     .Some(std.path.join(dir, "report.json"))
 }
