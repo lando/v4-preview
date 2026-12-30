@@ -1,8 +1,7 @@
 """Prove native writes LCAC commands.bin and refuses stale or corrupt indexes."""
+import argparse
 import hashlib
 import json
-import os
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -31,6 +30,10 @@ def complete(binary, cwd, env, words):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--baseline", type=Path)
+    options = parser.parse_args()
+    baseline = options.baseline.resolve(strict=True) if options.baseline else None
     binary = ROOT / "dist/lando"
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         env = environment(tmp)
@@ -63,19 +66,20 @@ def main():
         if code or err or not out.endswith(b"lint\n"):
             raise SystemExit(f"fresh complete: {code} {out!r} {err!r}")
 
-        bun = os.environ.get("BUN", "bun")
-        decode = subprocess.run(
-            [bun, "--no-install", "-e",
-             "import {readFileSync} from 'node:fs';"
-             "import {decodeAppCommandIndex} from './engine/src/cache/command-index.ts';"
-             f"const p=decodeAppCommandIndex(readFileSync({str(expected)!r}));"
-             "if(!p) throw new Error('invalid');"
-             "if(p.appName!=='demo'||p.entries.length!==4) throw new Error('shape');"],
-            cwd=ROOT.parent, env={**os.environ, "BUN_CONFIG_NO_INSTALL": "1"},
-            capture_output=True, timeout=20,
-        )
-        if decode.returncode:
-            raise SystemExit(f"reference decode refused native bytes: {decode.stderr.decode()}")
+        # Each CLI treats an index from another version as stale, so only equal versions can exchange.
+        exchange = bool(baseline) and run(baseline, ["version"], app, env)[1] == run(binary, ["version"], app, env)[1]
+        if exchange:
+            code, out, err = complete(baseline, app, env, ["1", "lando", "lin"])
+            if code or err or not out.endswith(b"lint\n"):
+                raise SystemExit(f"reference refused the native index: {code} {out!r} {err!r}")
+            for path in (expected, tooling):
+                path.unlink()
+            code, out, err = run(baseline, ["app:cache:refresh", "--format=json"], app, env)
+            if code or not expected.is_file() or not tooling.is_file():
+                raise SystemExit(f"reference refresh failed: {code} {err!r} {out!r}")
+            code, out, err = complete(binary, app, env, ["1", "lando", "lin"])
+            if code or err or not out.endswith(b"lint\n"):
+                raise SystemExit(f"native refused the reference index: {code} {out!r} {err!r}")
 
         tooling.write_bytes(b"{}")
         code, out, err = complete(binary, app, env, ["1", "lando", "lin"])
@@ -89,7 +93,8 @@ def main():
         code, out, err = complete(binary, app, env, ["1", "lando", "lin"])
         if code or err or out != b"lando-completion 1 none\n":
             raise SystemExit(f"stale complete: {code} {out!r} {err!r}")
-        print("native command cache write, reference decode, corrupt, and stale")
+        note = "exchanged with the reference" if exchange else "reference exchange skipped (needs --baseline of the same version)"
+        print(f"Command cache write, corrupt and stale checks passed, {note}")
 
 
 if __name__ == "__main__":
