@@ -1,0 +1,142 @@
+namespace planner
+
+// Plain owned service-type metadata. No references into planner state so SDK
+// plugin contributions can construct these values without importing the planner core.
+
+pub struct FileRequest {
+    pub path: str,
+    pub max_bytes: u64 = 1048576,
+}
+
+pub struct ImageProjectUser {
+    pub name: str,
+    pub uid: i64,
+    pub gid: i64,
+}
+
+pub struct ImageIdentity {
+    pub default_user: str = "",
+    pub homes: Map<str, str> = Map.new<str, str>(),
+    pub prepared_homes: Vec<str> = [],
+    pub project_user_name: str = "",
+    pub project_user_uid: i64 = 0,
+    pub project_user_gid: i64 = 0,
+    pub project_user_default: bool = false,
+}
+
+pub struct TypeDef {
+    pub id: str,
+    pub family: str,
+    pub base: str,
+    pub extends: Option<str> = .None,
+    pub versions: Vec<str> = [],
+    pub artifacts: Map<str, str> = Map.new<str, str>(),
+    pub default_artifact: str = "",
+    pub default_port: Option<u64> = .None,
+    pub image_identity: ImageIdentity = ImageIdentity {},
+    pub file_requests: Vec<FileRequest> = [],
+}
+
+pub fn type_artifact(type_def: TypeDef, version: str) -> Option<str> {
+    type_def.artifacts.lookup(version)
+}
+
+// Exact ID lookup comes before version fallback, matching the reference service-type loader.
+pub fn lookup_type(types: Vec<TypeDef>, reference: str) -> Option<(TypeDef, Option<str>)> {
+    for type_def in types.clone() {
+        if type_def.id == reference { return .Some((type_def.clone(), .None)) }
+    }
+    let last = reference.rfind(":") ?? 999999u64
+    if last >= reference.len() { return .None }
+    let base = reference[0..last].clone()
+    let version = reference[last + 1..].clone()
+    if base.is_empty() || version.is_empty() { return .None }
+    for type_def in types.clone() {
+        if type_def.id == base { return .Some((type_def.clone(), .Some(version))) }
+    }
+    .None
+}
+
+pub fn lookup_family_for(types: Vec<TypeDef>, reference: str) -> Option<str> {
+    match lookup_type(types, reference) {
+        .Some(pair) => .Some(pair.0.family),
+        .None => .None,
+    }
+}
+
+pub fn node_identity() -> ImageIdentity {
+    let homes = Map.new<str, str>()
+    homes.insert("root", "/root")
+    homes.insert("node", "/home/node")
+    ImageIdentity { default_user: "root", homes }
+}
+
+pub fn static_identity() -> ImageIdentity {
+    let homes = Map.new<str, str>()
+    homes.insert("root", "/root")
+    ImageIdentity {
+        default_user: "root", homes,
+        project_user_name: "nginx", project_user_uid: 101, project_user_gid: 101,
+        project_user_default: true,
+    }
+}
+
+pub fn node_types() -> Vec<TypeDef> {
+    let artifacts = Map.new<str, str>()
+    artifacts.insert("lts", "node:26")
+    artifacts.insert("22", "node:22")
+    artifacts.insert("24", "node:24")
+    artifacts.insert("26", "node:26")
+    let versions = Vec.new<str>()
+    versions.push("lts"); versions.push("22"); versions.push("24"); versions.push("26")
+    let files = Vec.new<FileRequest>()
+    files.push(FileRequest { path: "package.json" })
+    files.push(FileRequest { path: ".yarnrc.yml" })
+    let defs = Vec.new<TypeDef>()
+    defs.push(TypeDef {
+        id: "node", family: "node", base: "lando",
+        default_port: .Some(3000), image_identity: node_identity(),
+        file_requests: {
+            let reqs = Vec.new<FileRequest>()
+            reqs.push(FileRequest { path: ".nvmrc" })
+            reqs.push(FileRequest { path: "package.json" })
+            reqs.push(FileRequest { path: ".yarnrc.yml" })
+            reqs
+        },
+    })
+    for pair in [("node:lts", "node:26"), ("node:22", "node:22"), ("node:24", "node:24"), ("node:26", "node:26")] {
+        defs.push(TypeDef {
+            id: pair.0.clone(), family: "node", base: "lando",
+            versions: versions.clone(), artifacts: artifacts.clone(), default_artifact: pair.1.clone(),
+            default_port: .Some(3000), image_identity: node_identity(), file_requests: files.clone(),
+        })
+    }
+    defs
+}
+
+pub fn static_types() -> Vec<TypeDef> {
+    let defs = Vec.new<TypeDef>()
+    defs.push(TypeDef {
+            id: "static", family: "static", base: "lando",
+            default_artifact: "nginx:1.30-alpine", default_port: .Some(80),
+            image_identity: static_identity(),
+        })
+    defs.push(TypeDef {
+            id: "static:nginx", family: "static", base: "lando",
+            default_artifact: "nginx:1.30-alpine", default_port: .Some(80),
+            image_identity: static_identity(),
+    })
+    defs
+}
+
+pub fn lando_types() -> Vec<TypeDef> {
+    let defs = Vec.new<TypeDef>()
+    defs.push(TypeDef { id: "lando", family: "lando", base: "lando" })
+    defs
+}
+
+pub fn compose_types() -> Vec<TypeDef> {
+    let defs = Vec.new<TypeDef>()
+    defs.push(TypeDef { id: "compose", family: "compose", base: "l337" })
+    defs
+}

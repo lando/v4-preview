@@ -1,0 +1,442 @@
+namespace planner
+
+// PHP ini rendering, webroot resolution and service config validation helpers.
+
+fn php_canonical_path(path: str) -> str {
+    if !path.starts_with("/") { return path.clone() }
+    let parts = Vec.new<str>()
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if parts.len() > 0 { let _ = parts.pop() ?? "" }
+            continue
+        }
+        parts.push(part.clone())
+    }
+    if parts.is_empty() { return "/" }
+    let out = ""
+    for part in parts { out.push("/"); out.push(part) }
+    out
+}
+
+fn php_path_resolve(base: str, value: str) -> str {
+    if value.starts_with("/") { return php_canonical_path(value.clone()) }
+    if value.is_empty() || value == "." { return php_canonical_path(base.clone()) }
+    php_canonical_path("${base}/${value}")
+}
+
+fn php_mount_target_covers(mount_target: str, target: str) -> bool {
+    let mount = php_canonical_path(mount_target.clone())
+    let file = php_canonical_path(target.clone())
+    if mount == file { return true }
+    if mount == "/" { return true }
+    file.starts_with("${mount}/")
+}
+
+fn php_authored_mount_targets(raw_mounts: Vec<std.json.Value>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for raw in raw_mounts {
+        if php_json_field(raw.clone(), "target") is .Some(value) {
+            if php_json_text(value.clone()) is .Some(text) { out.push(text.clone()) }
+        }
+    }
+    out
+}
+
+fn php_mount_conflict(targets: Vec<str>, file: str) -> Option<str> {
+    for target in targets {
+        if php_mount_target_covers(target.clone(), file.clone()) { return .Some(target.clone()) }
+    }
+    .None
+}
+
+fn php_app_mount_target(config: ServiceConfig) -> str {
+    match config.app_mount.clone() {
+        .Some(.Bool { value: false }) => "/app",
+        .Some(.Object { keys, values }) => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "target" {
+                    if vs[i] is .Str { value: text } { return php_canonical_path(text.clone()) }
+                }
+            }
+            "/app"
+        },
+        _ => "/app",
+    }
+}
+
+fn php_app_mount_disabled(config: ServiceConfig) -> bool {
+    if config.app_mount is .Some(.Bool { value: false }) { return true }
+    false
+}
+
+fn php_webroot_safe(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45 || c == 47
+        if !ok { return false }
+    }
+    true
+}
+
+fn php_resolve_webroot(name: str, config: ServiceConfig) -> std.Result<str, Issue> {
+    let authored = match config.webroot.clone() { .Some(value) => value.clone(), .None => "." }
+    let disabled = php_app_mount_disabled(config.clone())
+    if disabled && !authored.starts_with("/") {
+        return .Err(php_issue(name, ["webroot"],
+            "PHP webroot \"${authored}\" is relative to the app mount, but appMount is false.".clone(),
+            "Set webroot to an absolute container path, or remove appMount: false."))
+    }
+    let mount = php_app_mount_target(config.clone())
+    let safe = php_webroot_safe(authored.clone())
+    if !safe {
+        return .Err(php_issue(name, ["webroot"],
+            "PHP webroot must be a path relative to the app mount (${mount}), such as public, or an absolute container path, using only letters, digits, '.', '_', '-', and '/'.".clone(),
+            "Set webroot to a safe relative path or an absolute container path."))
+    }
+    let resolved = php_path_resolve(mount.clone(), authored.clone())
+    if !authored.starts_with("/") && resolved != mount && !resolved.starts_with("${mount}/") {
+        return .Err(php_issue(name, ["webroot"],
+            "PHP webroot ${authored} leaves the app mount (${mount}).".clone(),
+            "Use an absolute container path instead."))
+    }
+    .Ok(resolved)
+}
+
+fn php_upload_dir_safe(value: str) -> bool {
+    if value.is_empty() || value == "*" || value.starts_with("/") || value.ends_with("/") { return false }
+    if value.contains("//") || value.contains("..") || value.contains("**") { return false }
+    let segments = value.split("/")
+    for segment in segments {
+        if segment.is_empty() || segment == "." || segment == ".." { return false }
+    }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45 || c == 42 || c == 47
+        if !ok { return false }
+    }
+    true
+}
+
+fn php_validate_upload_dirs(name: str, dirs: Vec<str>) -> std.Result<(), Issue> {
+    for index in 0..dirs.len() {
+        if !php_upload_dir_safe(dirs[index].clone()) {
+            return .Err(php_issue(name, ["uploadDirs", "${index}".clone()],
+                "uploadDirs entries must be non-empty webroot-relative directory paths using letters, digits, '.', '_', '/', '-' and single-segment '*'. They cannot be a bare '*', start or end with '/', contain empty, '.' or '..' segments, contain '**', or include spaces or server metacharacters.",
+                "Use a webroot-relative path with only letters, digits, '.', '_', '/', '-' and single-segment '*'."))
+        }
+    }
+    .Ok(())
+}
+
+fn php_upload_dir_regex(path: str, index: u64) -> str {
+    let out = ""
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c == 46 { out.push("\\.") } else if c == 42 { out.push("[^/]*") } else { out.push(path[i..i + 1].clone()) }
+    }
+    let _ = index
+    out
+}
+
+fn php_ini_key_safe(key: str) -> bool {
+    if key.is_empty() { return false }
+    let first = key.byte(0)
+    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95) { return false }
+    let prev_dot = false
+    for i in 1..key.len() {
+        let c = key.byte(i)
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45 {
+            prev_dot = false
+            continue
+        }
+        if c != 46 { return false }
+        if prev_dot { return false }
+        prev_dot = true
+    }
+    !prev_dot
+}
+
+fn php_ini_reserved_word(text: str) -> bool {
+    let lower = std.text.ascii_lower_str(text)
+    lower == "on" || lower == "off" || lower == "yes" || lower == "no" || lower == "true" || lower == "false" || lower == "none" || lower == "null"
+}
+
+fn php_identifier(text: str) -> bool {
+    if text.is_empty() { return false }
+    let first = text.byte(0)
+    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95) { return false }
+    for i in 1..text.len() {
+        let c = text.byte(i)
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95) { return false }
+    }
+    true
+}
+
+fn php_ini_bare(text: str) -> bool {
+    if text.is_empty() { return false }
+    let first = text.byte(0)
+    if !((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || (first >= 48 && first <= 57)) { return false }
+    for i in 1..text.len() {
+        let c = text.byte(i)
+        if !((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45) { return false }
+    }
+    true
+}
+
+fn php_ini_integer(text: str) -> bool {
+    if text.is_empty() { return false }
+    let start = if text.byte(0) == 45 { 1u64 } else { 0u64 }
+    if start >= text.len() { return false }
+    for i in start..text.len() {
+        let c = text.byte(i)
+        if c < 48 || c > 57 { return false }
+    }
+    true
+}
+
+fn php_ini_expression(text: str) -> bool {
+    let has_upper = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= 65 && c <= 90 { has_upper = true }
+    }
+    if !has_upper { return false }
+    let tokens = Vec.new<str>()
+    let i = 0u64
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12 { i += 1; continue }
+        let op = c == 124 || c == 38 || c == 94 || c == 126 || c == 33 || c == 40 || c == 41
+        if op {
+            tokens.push(text[i..i + 1].clone())
+            i += 1
+            continue
+        }
+        let upper = c >= 65 && c <= 90
+        let digit = c >= 48 && c <= 57
+        if upper || digit {
+            let j = i + 1
+            while j < text.len() {
+                let d = text.byte(j)
+                let ok = if upper { (d >= 65 && d <= 90) || (d >= 48 && d <= 57) || d == 95 } else { d >= 48 && d <= 57 }
+                if !ok { break }
+                j += 1
+            }
+            tokens.push("operand")
+            i = j
+            continue
+        }
+        return false
+    }
+    if tokens.len() == 0 { return false }
+    // Grammar: unary := ~ unary | ! unary | ( expression ) | operand; expression := unary ((| & ^) unary)*.
+    let position = 0u64
+    let ok = php_ini_parse_expression(tokens.clone(), position, 0u64)
+    ok.ok && ok.next == tokens.len()
+}
+
+struct PhpExprResult {
+    ok: bool,
+    next: u64,
+}
+
+fn php_ini_parse_unary(tokens: Vec<str>, position: u64, depth: u64) -> PhpExprResult {
+    if depth > 64 || position >= tokens.len() { return PhpExprResult { ok: false, next: position } }
+    let token = tokens[position].clone()
+    if token == "~" || token == "!" {
+        return php_ini_parse_unary(tokens, position + 1, depth + 1)
+    }
+    if token == "(" {
+        let inner = php_ini_parse_expression(tokens.clone(), position + 1, depth + 1)
+        if !inner.ok { return PhpExprResult { ok: false, next: position } }
+        if inner.next >= tokens.len() || tokens[inner.next] != ")" { return PhpExprResult { ok: false, next: position } }
+        return PhpExprResult { ok: true, next: inner.next + 1 }
+    }
+    if token == "operand" { return PhpExprResult { ok: true, next: position + 1 } }
+    PhpExprResult { ok: false, next: position }
+}
+
+fn php_ini_parse_expression(tokens: Vec<str>, position: u64, depth: u64) -> PhpExprResult {
+    let first = php_ini_parse_unary(tokens.clone(), position, depth)
+    if !first.ok { return first }
+    let at = first.next
+    while at < tokens.len() {
+        let token = tokens[at].clone()
+        if token != "|" && token != "&" && token != "^" { break }
+        let next = php_ini_parse_unary(tokens.clone(), at + 1, depth)
+        if !next.ok { return PhpExprResult { ok: false, next: at } }
+        at = next.next
+    }
+    PhpExprResult { ok: true, next: at }
+}
+
+fn php_control_character(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c <= 31 || c == 127 { return true }
+    }
+    false
+}
+
+fn php_ini_value_text(key: str, raw: std.json.Value) -> ResultValue {
+    match raw.clone() {
+        .Bool { value } => ResultValue { ok: true, text: if value { "On" } else { "Off" }, reason: "", message: "", suggestion: "" },
+        .Number { value } => ResultValue { ok: true, text: value.text.clone(), reason: "", message: "", suggestion: "" },
+        .Str { value: text } => {
+            if key == "error_reporting" {
+                if php_ini_integer(text.clone()) || php_ini_expression(text.clone()) {
+                    return ResultValue { ok: true, text: text.trim().clone(), reason: "", message: "", suggestion: "" }
+                }
+                return ResultValue { ok: false, text: "", reason: "settings.value",
+                    message: "error_reporting takes an integer or a constant expression such as E_ALL & ~E_DEPRECATED.",
+                    suggestion: "Write error_reporting with constant names, integers, parentheses, and | & ^ ~ ! only." }
+            }
+            if php_ini_bare(text.clone()) && !php_ini_reserved_word(text.clone()) && !php_identifier(text.clone()) {
+                return ResultValue { ok: true, text: text.clone(), reason: "", message: "", suggestion: "" }
+            }
+            if !text.contains("'") {
+                return ResultValue { ok: true, text: "'${text}'".clone(), reason: "", message: "", suggestion: "" }
+            }
+            if !text.contains("$${") {
+                let escaped = text.replace("\\", "\\\\").replace("\"", "\\\"")
+                return ResultValue { ok: true, text: "\"${escaped}\"".clone(), reason: "", message: "", suggestion: "" }
+            }
+            ResultValue { ok: false, text: "", reason: "settings.unrepresentable",
+                message: "PHP INI cannot hold this ${key} value literally: it contains both a single quote and $${, which double quotes would expand.".clone(),
+                suggestion: "Remove the single quote or the $${ sequence from the value." }
+        },
+        _ => ResultValue { ok: false, text: "", reason: "settings.value", message: "${key} must be a scalar value.".clone(), suggestion: "" },
+    }
+}
+
+struct ResultValue {
+    ok: bool,
+    text: str,
+    reason: str,
+    message: str,
+    suggestion: str,
+}
+
+struct PhpIniRender {
+    has_value: bool,
+    text: str,
+    issue: Option<Issue>,
+}
+
+fn php_ini_render(name: str, raw: Option<std.json.Value>, artifact_source: str, base_family_reason: str) -> PhpIniRender {
+    let .Some(ini_raw) = raw else { return PhpIniRender { has_value: false, text: "", issue: .None } }
+    let .Object { keys, values } = ini_raw.clone() else { return PhpIniRender { has_value: false, text: "", issue: .None } }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    if ks.len() == 0 { return PhpIniRender { has_value: false, text: "", issue: .None } }
+    if artifact_source != "stock" {
+        let runs = if artifact_source == "context-build" {
+            "builds its own image"
+        } else if base_family_reason == "replacement-build" {
+            "builds its own image"
+        } else {
+            "runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image"
+        }
+        let message = if runs == "builds its own image" {
+            "This PHP service builds its own image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ini: settings."
+        } else {
+            "This PHP service ${runs}, so Lando cannot tell which directory its PHP reads ini files from and cannot apply ini: settings.".clone()
+        }
+        return PhpIniRender { has_value: true, text: "",
+            issue: .Some(php_issue(name, ["ini"], message,
+                "Mount your own .ini file into your image's PHP ini scan directory with mounts:, or remove image: or the build context to use Lando's PHP image.")) }
+    }
+    let order = Vec.new<str>()
+    for key in ks { order.push(key.clone()) }
+    order.sort()
+    let lines = Vec.new<str>()
+    lines.push("; Lando writes this file from the ini: settings of this service in the Landofile.")
+    lines.push("; Change them there, then run lando restart.")
+    for key in order.clone() {
+        let mut_index = 0u64
+        for i in 0..ks.len() { if ks[i] == key { mut_index = i } }
+        let value = vs[mut_index].clone()
+        if php_control_character(key.clone()) {
+            return PhpIniRender { has_value: true, text: "",
+                issue: .Some(php_issue(name, ["ini", key.clone()],
+                    "This key contains a newline or another control character, which would split or corrupt the settings file.",
+                    "Remove control characters from the key.")) }
+        }
+        if !php_ini_key_safe(key.clone()) {
+            return PhpIniRender { has_value: true, text: "",
+                issue: .Some(php_issue(name, ["ini", key.clone()],
+                    "${std.json.encode(key.clone())} is not a php.ini directive name.".clone(),
+                    "Use the directive name exactly as php.ini spells it: letters, digits, _ and -, with dots between segments, such as date.timezone.")) }
+        }
+        if php_ini_reserved_word(key.clone()) {
+            return PhpIniRender { has_value: true, text: "",
+                issue: .Some(php_issue(name, ["ini", key.clone()],
+                    "${key} is a word PHP's INI parser reserves, so it cannot be a directive name.".clone(),
+                    "Rename the setting to a php.ini directive.")) }
+        }
+        match value {
+            .Str { .. } | .Number { .. } | .Bool { .. } => {
+                if value is .Str { value: text } {
+                    if php_control_character(text.clone()) {
+                        return PhpIniRender { has_value: true, text: "",
+                            issue: .Some(php_issue(name, ["ini", key.clone()],
+                                "This value contains a newline or another control character, which would split or corrupt the settings file.",
+                                "Remove control characters from the value.")) }
+                    }
+                }
+                let rendered = php_ini_value_text(key.clone(), value.clone())
+                if !rendered.ok {
+                    return PhpIniRender { has_value: true, text: "",
+                        issue: .Some(php_issue(name, ["ini", key.clone()], rendered.message, rendered.suggestion)) }
+                }
+                lines.push("${key} = ${rendered.text}".clone())
+            },
+            .List { items } => {
+                let repeatable = key == "extension" || key == "zend_extension"
+                if !repeatable {
+                    return PhpIniRender { has_value: true, text: "",
+                        issue: .Some(php_issue(name, ["ini", key.clone()],
+                            "${key} takes one value; the target program keeps only the last of repeated lines.".clone(),
+                            "Set ${key} to a single value instead of a list.".clone())) }
+                }
+                let xs = items.view_of()
+                if xs.len() == 0 {
+                    return PhpIniRender { has_value: true, text: "",
+                        issue: .Some(php_issue(name, ["ini", key.clone()],
+                            "${key} is an empty list.".clone(),
+                            "List at least one value, or remove ${key}.".clone())) }
+                }
+                for j in 0..xs.len() {
+                    let rendered = php_ini_value_text(key.clone(), xs[j].clone())
+                    if !rendered.ok {
+                        return PhpIniRender { has_value: true, text: "",
+                            issue: .Some(php_issue(name, ["ini", key.clone(), "${j}".clone()], rendered.message, rendered.suggestion)) }
+                    }
+                    lines.push("${key} = ${rendered.text}".clone())
+                }
+            },
+            _ => return PhpIniRender { has_value: true, text: "",
+                issue: .Some(php_issue(name, ["ini", key.clone()], "Unsupported ini value.", "Use a scalar or list of scalars.")) },
+        }
+    }
+    PhpIniRender { has_value: true, text: "${std.text.join(lines, "\n")}\n".clone(), issue: .None }
+}
+
+fn php_config_file(name: str, raw: Option<ConfigFilesConfig>, artifact_source: str) -> std.Result<Option<str>, Issue> {
+    let .Some(config_files) = raw else { return .Ok(.None) }
+    let .Some(value) = config_files.php.clone() else { return .Ok(.None) }
+    if artifact_source != "stock" {
+        let message = if artifact_source == "context-build" {
+            "This PHP service builds its own image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply the configFiles.php file."
+        } else {
+            "This PHP service runs an image Lando cannot prove is an official php:<version>-<variant>-<debian-suite> image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply the configFiles.php file."
+        }
+        return .Err(php_issue(name, ["configFiles", "php"], message,
+            "Mount your own .ini file into your image's PHP ini scan directory with mounts:, or remove image: or the build context to use Lando's PHP image."))
+    }
+    .Ok(.Some(value.clone()))
+}

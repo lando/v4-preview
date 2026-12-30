@@ -1,0 +1,30 @@
+namespace planner
+
+// App features run after all service seeds resolve. They select drafts by type or
+// capability, declare endpoints before routes are chosen, and mutate drafts before
+// finalization. New app features register in builtin_app_features without changing
+// the planner core.
+
+pub struct AppFeature {
+    pub id: str,
+    pub declare_endpoints: fn(PlannerContext, mut Vec<ServiceDraft>) -> (),
+    pub apply: fn(PlannerContext, mut Vec<ServiceDraft>) -> (),
+}
+
+pub fn builtin_app_features() -> Vec<AppFeature> {
+    [nginx_php_fpm_wire_feature()]
+}
+
+pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+    for feature in builtin_app_features() {
+        let declare = feature.declare_endpoints
+        declare(ctx, mut drafts)
+    }
+}
+
+pub fn apply_app_features(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+    for feature in builtin_app_features() {
+        let apply = feature.apply
+        apply(ctx, mut drafts)
+    }
+}

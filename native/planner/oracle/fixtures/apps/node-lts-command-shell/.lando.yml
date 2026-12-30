@@ -1,0 +1,6 @@
+name: node-lts-command-shell
+services:
+  web:
+    type: "node:lts"
+    command: node app.js
+    port: 3000

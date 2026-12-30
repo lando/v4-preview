@@ -399,11 +399,11 @@ priv struct StaticServicePlan { typeId: str, artifact: str, port: u64 }
 
 priv fn static_service_result(command: str, text: str) -> Option<str> {
     let .Some(proposal) = sdk.static_service_proposal(text) else { return .None }
-    let service = app.Service {
+    let service = planner.Service {
         name: proposal.name.clone(), reference: proposal.type.clone(), port: .Some(proposal.port),
-        settings: .Some(app.Settings { webroot: proposal.webroot.clone(), mountTarget: "/app" }),
+        settings: .Some(planner.Settings { webroot: proposal.webroot.clone(), mountTarget: "/app" }),
     }
-    let .Ok(plan) = try app.plan(app.Config { name: "sdk-contribution", services: [service] }, app.builtins()) else { return .None }
+    let .Ok(plan) = try planner.plan(planner.Config { name: "sdk-contribution", services: [service] }, planner.builtins()) else { return .None }
     if plan.services.len() != 1 { return .None }
     let resolved = plan.services[0]
     let .Some(port) = resolved.plannedPort else { return .None }

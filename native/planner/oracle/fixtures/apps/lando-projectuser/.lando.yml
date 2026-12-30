@@ -1,0 +1,6 @@
+name: lando-projectuser
+services:
+  tool:
+    type: lando
+    image: "busybox:1.36"
+    projectUser: false
