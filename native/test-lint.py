@@ -8,9 +8,9 @@ from fixtures import environment
 from smoke import ROOT, run
 
 views = runpy.run_path(str(Path(__file__).with_name("test-authored.py")))
-check = views["check"]
 fixture_root = views["fixture_root"]
 snapshot = views["snapshot"]
+MARKER = views["MARKER"]
 APP = "name: lint-sample\n"
 WEB = APP + "primary: web\nservices:\n  web:\n    type: node:22\n"
 CLI = ["app:config:lint", "--format=json"]
@@ -56,6 +56,29 @@ INVALID_POLICY = {
     "LANDO_CONFIG__service_defaults__env_file": "false",
     "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT": "other",
 }
+
+def check(files: dict[str, str], baseline: Path | None = None, code: int = 0) -> str | None:
+    with fixture_root() as root:
+        env = environment(str(root))
+        (root / ".lando.stop").touch()
+        app = root / "app"
+        app.mkdir()
+        for name, content in files.items():
+            (app / name).write_text(content)
+        before = snapshot(root)
+        actual = run(ROOT / "dist/lando", CLI, app, env)
+        if before != snapshot(root):
+            return "native process changed the fixture or its isolated roots"
+        if MARKER.encode() in actual[1] + actual[2]:
+            return "synthetic marker leaked"
+        if baseline is None:
+            return None if actual[0] == 2 else f"expected refusal exit 2, got {actual[0]}"
+        expected = run(baseline, CLI, app, env)
+        if expected[0] != code:
+            return f"reference fixture failed: {expected!r}"
+        if actual != expected:
+            return f"expected {expected!r}, got {actual!r}"
+    return None
 
 
 def shell_checks(reference):
@@ -200,7 +223,7 @@ def main():
     shell_checks(options.baseline.resolve(strict=True) if options.baseline else None)
     host_checks(options.baseline.resolve(strict=True) if options.baseline else None)
     for index, files in enumerate(REFUSED):
-        error = check(files, CLI)
+        error = check(files)
         if error:
             raise SystemExit(f"lint refusal {index}: {error}")
     print(f"Lint refusals {len(REFUSED)}/{len(REFUSED)}")
@@ -208,7 +231,7 @@ def main():
         reference = options.baseline.resolve(strict=True)
         for index, content in enumerate(EXAMPLES):
             code = int("packageCache: True" in content)
-            error = check({".lando.yml": content}, CLI, reference, code)
+            error = check({".lando.yml": content}, reference, code)
             if error:
                 raise SystemExit(f"lint comparison {index}: {error}")
         print(f"Lint reference comparisons {len(EXAMPLES)}/{len(EXAMPLES)}")
