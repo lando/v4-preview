@@ -111,26 +111,7 @@ fn artifact_json(artifact: Option<plan.Artifact>) -> str {
 }
 
 fn artifact_steps_json(service: plan.ServicePlan) -> str {
-    let items = Vec.new<str>()
-    match service.extensions.lookup("@lando/core/service-features") {
-        .Some(features) => match features.get_view("buildSteps") {
-            .Some(steps) => if steps.is_array() {
-                for i in 0..steps.len() {
-                    match steps.at_view(i) {
-                        .Some(step) => {
-                            let phase = jstr(step, "phase") ?? ""
-                            if phase == "app" { continue }
-                            items.push(canonical_json_value(step))
-                        },
-                        .None => {},
-                    }
-                }
-            },
-            .None => {},
-        },
-        .None => {},
-    }
-    cj_arr(items)
+    cj_arr([canonical_json_value(step) for step in artifact_source_rows(service)])
 }
 
 fn artifact_input_identity(service: plan.ServicePlan) -> str {
@@ -184,11 +165,9 @@ fn entrypoint_argv(command: Option<plan.CommandSpec>) -> Option<Vec<str>> {
 fn env_json(service: plan.ServicePlan) -> str {
     let pairs = Vec.new<(str, str)>()
     let env = env_of_service(service)
-    let proxy_env: Vec<str> = ["LANDO_HOST_PROXY_DEPTH", "LANDO_HOST_PROXY_SOCKET", "LANDO_HOST_PROXY_TRANSPORT",
-        "LANDO_HOST_PROXY_URL"]
     for pair in env {
         if pair.0 == "LANDO_HOST_IP" { continue }
-        if proxy_env.contains(pair.0) { continue }
+        if is_proxy_env(pair.0) { continue }
         if pair.0 == "SSH_AUTH_SOCK" && ssh_overlay(service) { continue }
         if gpg_overlay(service) && (
             pair.0 == "GNUPGHOME" && pair.1 == "/tmp/lando-gnupg" ||

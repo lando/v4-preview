@@ -32,12 +32,22 @@ fn host_proxy_contract(service: plan.ServicePlan) -> Option<str> {
     .Some(digest)
 }
 
+fn is_proxy_env(name: str) -> bool {
+    let names: Vec<str> = ["LANDO_HOST_PROXY_DEPTH", "LANDO_HOST_PROXY_SOCKET", "LANDO_HOST_PROXY_TRANSPORT",
+        "LANDO_HOST_PROXY_URL"]
+    names.contains(name)
+}
+
+fn is_proxy_mount(target: str) -> bool {
+    let proxy_targets: Vec<str> = ["/run/lando/host-proxy", "/run/lando/host-proxy.sock", "/usr/local/bin/lando",
+        "/usr/local/bin/open", "/usr/local/bin/xdg-open"]
+    proxy_targets.contains(target)
+}
+
 fn is_session_mount(service: plan.ServicePlan, target: str) -> bool {
     if target == SSH_AGENT_DIRECTORY { return ssh_overlay(service) }
     if target == GPG_AGENT_DIRECTORY || target == GPG_KEYRING_TARGET { return gpg_overlay(service) }
-    let proxy_targets: Vec<str> = ["/run/lando/host-proxy", "/run/lando/host-proxy.sock", "/usr/local/bin/lando",
-        "/usr/local/bin/open", "/usr/local/bin/xdg-open"]
-    proxy_targets.contains(target) && host_proxy_contract(service).is_some()
+    is_proxy_mount(target) && host_proxy_contract(service).is_some()
 }
 
 fn helper_source(service: plan.ServicePlan) -> Option<str> {
@@ -91,6 +101,14 @@ fn helper_bind(source: str, target: str) -> plan.MountPlan {
 }
 
 const HELPER_COMMANDS: [str; 4] = ["lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"]
+
+fn is_helper_mount(target: str) -> bool {
+    if target == CONTAINER_HELPER_TARGET || target == CONTAINER_HELPER_PROFILE_TARGET { return true }
+    for command in HELPER_COMMANDS {
+        if target == "/usr/local/bin/${command}" { return true }
+    }
+    false
+}
 
 fn append_helper_mounts(mut service: plan.ServicePlan, root: str) fails { Failure } {
     let additions: Vec<plan.MountPlan> = [helper_bind(root, CONTAINER_HELPER_TARGET)]

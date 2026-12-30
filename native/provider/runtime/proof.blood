@@ -46,6 +46,7 @@ fn owned_volume_generation(owned: OwnedVolume) -> str {
 
 pub struct PreparedApply {
     priv plan: plan.AppPlanBase
+    priv record: plan.AppliedAppPlan
 }
 
 pub struct ApplyOutcome {
@@ -79,10 +80,6 @@ fn claim_container(plan: plan.AppPlanBase, service: str, inspect: ContainerInspe
         fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
     }
     owned_container(inspect.Id)
-}
-
-fn prepared_plan(prepared: PreparedApply) -> plan.AppPlanBase {
-    prepared.plan.clone()
 }
 
 fn verified_plan(target: VerifiedAppliedTarget) -> plan.AppPlanBase {

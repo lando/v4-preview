@@ -1,5 +1,6 @@
 namespace provider_runtime
 
+@derive(std.Json)
 pub struct EngineIdentity {
     pub fingerprint: str
     pub endpoint: str
@@ -17,14 +18,7 @@ pub fn CheckedEngine.identity(engine: CheckedEngine) -> EngineIdentity {
 }
 
 fn clone_client(client: Client) -> Client {
-    Client { runtime: Runtime.new(
-        client.runtime.dialect,
-        client.runtime.socket.clone(),
-        client.runtime.data_root.clone(),
-        client.runtime.cache_root.clone(),
-        client.runtime.helper_root.clone(),
-        client.runtime.acquisition_root.clone(),
-    ) }
+    Client { runtime: client.runtime.clone() }
 }
 
 fn identity_fingerprint(parts: Vec<str>) -> str {

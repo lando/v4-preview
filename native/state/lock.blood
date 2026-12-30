@@ -145,6 +145,14 @@ pub fn resolve_lock_path(location: LockLocation) -> Result<str, LockError> needs
     match location {
         .Sentinel { path } => realpath_parent(path.clone()),
         .Target { path } => {
+            match try std.sys.Fs.lstat(path.clone()) {
+                .Ok(_) => {},
+                .Err(error) => if error.kind is .NotFound {
+                    return realpath_parent("${path}.lck")
+                } else {
+                    return .Err(LockError.Io { path: path.clone(), message: "Could not inspect the lock target." })
+                },
+            }
             match try std.sys.Fs.resolve(path.clone()) {
                 .Ok(resolved) => .Ok("${resolved}.lck".clone()),
                 .Err(error) => if error.kind is .NotFound {

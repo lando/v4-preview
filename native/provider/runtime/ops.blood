@@ -226,7 +226,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
     }
     if remove_volumes {
         for store in plan.stores {
-            if is_global_cache(store) { continue }
+            if store.scope is .Global { continue }
             let inspected = get(client, volume_path(client, store.name), control, "volume.inspect")?
             if inspected.status == 404 { continue }
             if inspected.status != 200 {
@@ -622,11 +622,21 @@ pub fn LogStream.close(move stream: LogStream) needs { std.sys.Net, std.sys.Poll
 }
 
 pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken, volumes: bool)
-    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     let client = engine_client(engine, token)?
     let plan = verified_plan(target)
     require_locked_app(locked, plan)?
-    remove_base(client, plan, control_of(token), volumes)?
+    let paths = locked.installation()
+    if read_applied_plan(paths, plan.provider, plan.id)? is .Some(record) {
+        require_locked_app(locked, record.topology())?
+        verify_record_placement(engine, record)?
+    }
+    verify_ownership_record(locked, plan)?
+    let removed = remove_base(client, plan, control_of(token), volumes)?
+    retire_ownership(locked, plan, record_engine(engine, paths), volumes)?
+    retire_applied(locked, plan)?
+    clear_app_builds(build_records(locked, plan))?
+    removed
 }
 
 pub fn observe(engine: CheckedEngine, target: ObserveTarget, token: CancelToken)

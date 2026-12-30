@@ -1,0 +1,145 @@
+namespace provider_runtime
+
+fn stable_string_entries(mut pairs: Vec<(str, str)>) -> str {
+    pairs.sort_by { a, b => utf16_order(a.0, b.0) }
+    json_array([json_array([q(pair.0), pair.1.clone()]) for pair in pairs])
+}
+
+fn app_build_environment(service: plan.ServicePlan) -> str {
+    let proxy: Vec<str> = ["http_proxy", "https_proxy", "all_proxy", "no_proxy", "node_use_env_proxy"]
+    let pairs = Vec.new<(str, str)>()
+    for pair in env_of_service(service) {
+        if pair.0 == "LANDO" || pair.0.starts_with("LANDO_") ||
+            proxy.contains(std.text.ascii_lower_str(pair.0)) { continue }
+        pairs.push((pair.0.clone(), q(pair.1)))
+    }
+    stable_string_entries(mut pairs)
+}
+
+fn app_build_mounts(service: plan.ServicePlan) -> str {
+    let binds = Vec.new<plan.BindMountPlan>()
+    for mount in service.mounts {
+        if mount is .Bind { value } {
+            if value.origin is .Some(.Integration) && is_helper_mount(value.target) { continue }
+            binds.push(value.clone())
+        }
+    }
+    let items = Vec.new<str>()
+    for bind in binds {
+        let pairs: Vec<(str, str)> = [
+            ("type", q("bind")), ("target", q(bind.target)), ("readOnly", cj_bool(bind.read_only)),
+            ("realization", q(if bind.realization is .Passthrough { "passthrough" } else { "accelerated" })),
+        ]
+        if bind.role is .Some(.App) {
+            if bind.excludes is .Some(excludes) { pairs.push(("excludes", std.json.encode(excludes))) }
+            if bind.includes is .Some(includes) { pairs.push(("includes", std.json.encode(includes))) }
+        }
+        items.push(cj_obj(mut pairs))
+    }
+    json_array(items)
+}
+
+fn app_build_command(step: BuildStep, command: AppCommand, env: Vec<(str, str)>) -> str {
+    let pairs: Vec<(str, str)> = [("command", std.json.encode(command.argv))]
+    if step.command is .Some(authored) && authored.is_object() {
+        for name in ["cwd", "stdin", "tty"] {
+            if authored.get_view(name) is .Some(value) { pairs.push((name.clone(), canonical_json_value(value))) }
+        }
+    }
+    let explicit_env = if step.command is .Some(authored) { authored.get_view("env").is_some() } else { false }
+    if !env.is_empty() || explicit_env {
+        let values = Map.new<str, str>()
+        for pair in env { values.insert(pair.0.clone(), pair.1.clone()) }
+        let fields = Vec.new<(str, str)>()
+        values.for_each { name, value => fields.push((name.clone(), q(value))) }
+        pairs.push(("env", cj_obj(mut fields)))
+    }
+    cj_obj(mut pairs)
+}
+
+fn app_build_key(version: str, service: plan.ServicePlan, step_id: str,
+    command: str, user: Option<str>) -> str {
+    let details: Vec<(str, str)> = [
+        ("landoVersion", q(version)), ("stepId", q(step_id)), ("command", command.clone()),
+        ("service", cj_obj(mut [
+            ("name", q(service.name)), ("artifact", artifact_json(service.artifact)),
+            ("environment", app_build_environment(service)), ("mounts", app_build_mounts(service)),
+        ])),
+    ]
+    if user is .Some(name) { details.push(("user", q(name))) }
+    sha256_hex(cj_obj(mut details))
+}
+
+fn artifact_source_rows(service: plan.ServicePlan) -> Vec<std.json.Value> {
+    let found = service.extensions.lookup("@lando/core/service-features") ?? return []
+    let steps = found.get_view("buildSteps") ?? return []
+    let out = Vec.new<std.json.Value>()
+    for i in 0..steps.len() {
+        if steps.at_view(i) is .Some(step) && jstr(step, "phase") != .Some("app") {
+            out.push(step.to_owned())
+        }
+    }
+    out
+}
+
+fn artifact_key_step(step: std.json.Value) -> str fails { Failure } {
+    let pairs = Vec.new<(str, str)>()
+    for key in ["id", "phase", "command", "user", "dependsOn", "buildKeyInputs"] {
+        if step.get_view(key) is .Some(value) { pairs.push((key.clone(), canonical_json_value(value))) }
+    }
+    if step.get_view("laterStepEnvironment").is_some() || step.get_view("caFiles").is_some() {
+        fail Failure.Unsupported { feature: "Artifact build step environment or CA files" }
+    }
+    if step.get_view("acquisitions") is .Some(acquisitions) {
+        let projected = Vec.new<str>()
+        for i in 0..acquisitions.len() {
+            let item = acquisitions.at_view(i) ?? fail invalid_record("artifact.acquisition")
+            if jstr(item, "kind") != .Some("file") { fail Failure.Unsupported { feature: "Non-file build acquisition" } }
+            let fields = Vec.new<(str, str)>()
+            for key in ["kind", "sha256", "contextName", "path", "executable"] {
+                if item.get_view(key) is .Some(value) { fields.push((key.clone(), canonical_json_value(value))) }
+            }
+            projected.push(cj_obj(mut fields))
+        }
+        pairs.push(("acquisitions", json_array(projected)))
+    }
+    cj_obj(mut pairs)
+}
+
+fn artifact_build_key(version: str, service: plan.ServicePlan, artifact: plan.ArtifactRef) -> str fails { Failure } {
+    if service.build_secrets.is_some() { fail Failure.Unsupported { feature: "Build secrets" } }
+    let steps = Vec.new<str>()
+    for step in artifact_source_rows(service) { steps.push(artifact_key_step(step)?) }
+    let sources = Vec.new<(str, str)>()
+    if service.extensions.lookup("@lando/core/service-features") is .Some(features) &&
+        features.get_view("configSources") is .Some(values) {
+        for i in 0..values.len() {
+            let item = values.at_view(i) ?? fail invalid_record("artifact.config-source")
+            let key = jstr(item, "key") ?? fail invalid_record("artifact.config-source")
+            let fields: Vec<(str, str)> = [("key", q(key))]
+            if jstr(item, "digest") is .Some(digest) { fields.push(("digest", q(digest))) }
+            sources.push((key.clone(), cj_obj(mut fields)))
+        }
+    }
+    sources.sort_by { a, b => utf16_order(a.0, b.0) }
+    let settings: Vec<(str, str)> = [
+        ("name", q(service.name)), ("type", q(service.r#type)),
+        ("artifact", artifact_json(.Some(.Ref { value: artifact.clone() }))),
+        ("buildSteps", json_array(steps)),
+        ("configSources", json_array([pair.1.clone() for pair in sources])),
+    ]
+    if service.user is .Some(user) { settings.push(("user", q(user))) }
+    let platform = match std.os.target() {
+        .Linux => "linux",
+        .MacOs => "darwin",
+        .Windows => "win32",
+        .Wasm => fail Failure.Unsupported { feature: "Provider build identity on WebAssembly" },
+    }
+    sha256_hex(cj_obj(mut [
+        ("landoVersion", q(version)),
+        ("provider", cj_obj(mut [
+            ("id", q(service.provider)), ("version", q("4.0.0-dev")), ("platform", q(platform)),
+        ])),
+        ("service", cj_obj(mut settings)),
+    ]))
+}

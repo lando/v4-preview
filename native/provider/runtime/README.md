@@ -174,9 +174,9 @@ pub fn LogStream.close(move stream: LogStream)
 
 // Durable applied-plan records shared with the reference CLI.
 pub enum AppliedResolution { Exact, Ancestor }
-pub fn resolve_applied_plan(root: str, provider: Option<str>, mode: AppliedResolution)
+pub fn resolve_applied_plan(paths: state.Paths, root: str, provider: Option<str>, mode: AppliedResolution)
     -> Option<plan.AppliedAppPlan> fails { Failure }
-pub fn list_applied() -> Vec<plan.AppliedAppPlan> fails { Failure }
+pub fn list_applied(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPlan> fails { Failure }
 ```
 
 Provider functions are effectful services. `prepare`, `apply`, `stop`, `remove`
@@ -202,8 +202,8 @@ std.sys.Poll }` and `exec_command` also `{ std.sys.Clock }`.
 - `runtime.blood`: create/replace/start, dependency order, health/completion
   gates, app-phase steps, cancellation rollback, apply/stop.
 - `ops.blood`: exec, logs, removal, observation.
-- `records.blood`: durable applied plans, ownership receipts, build results,
-  resolution and listing through the `state` package.
+- `applied-records.blood`, `ownership-records.blood`, `build-records.blood`:
+  reference-compatible records through the `state` package.
 
 ## Semantics
 
@@ -230,4 +230,7 @@ std.sys.Poll }` and `exec_command` also `{ std.sys.Clock }`.
   dropped.
 - **Durable records**: applied plans, ownership receipts and build results use
   the reference JSON/LSB1 shapes under the `state` roots. Unreadable or newer
-  records refuse mutation with the reference error.
+  ownership or applied records refuse mutation. `apply` records ownership
+  before mutation and writes the realized plan on success; callers must not
+  overwrite it with a desired plan. Composition supplies the core version on
+  `Runtime.core_version` so both CLIs produce the same build keys.

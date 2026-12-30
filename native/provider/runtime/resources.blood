@@ -265,8 +265,9 @@ struct RealizedImage {
     artifact: plan.ArtifactRef,
 }
 
-fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, control: engineapi.Control)
-    -> RealizedImage needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan, control: engineapi.Control)
+    -> RealizedImage needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
+        std.sys.Process, state.StateHost } fails { Failure } {
     let artifact = match service.artifact {
         .Some(.Ref { value }) => value,
         .Some(.Build { .. }) => fail Failure.InvalidPlan { message: "Service ${service.name} uses an authored image build, which this provider does not implement yet.".clone() },
@@ -284,29 +285,48 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         let step = features.buildSteps[i].clone()
         if step.phase != "app" { build_steps.push(step) }
     }
-    if build_steps.is_empty() || artifact.origin is .Some(.Build) {
-        let image = inspect_image(client, base, control)?
-        if image.is_none() && !(artifact.origin is .Some(.Build)) {
-            pull_image(client, base, control)?
-            image = inspect_image(client, base, control)?
-        }
-        let observed = image ?? fail Failure.Refused { message: "Image ${base} is not present locally.".clone() }
-        let realized = artifact.clone()
-        if realized.origin.is_none() && realized.digest.is_none() {
-            realized.digest = repo_digest(observed, artifact.r#ref)
-        }
-        return RealizedImage { reference: base, artifact: realized }
+    let image = inspect_image(client, base, control)?
+    if artifact.origin.is_none() && !(service.pull_policy is .Some(.Never)) &&
+        (image.is_none() || service.pull_policy is .Some(.Always)) {
+        pull_image(client, base, control)?
+        image = inspect_image(client, base, control)?
     }
-    let store = sha256_hex(client.runtime.cache_root)[0..8]
-    let key_text = build_key(service, base, build_steps)
-    let tag = "lando-build-${store}-${component(plan.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
+    let observed = image ?? fail Failure.Refused { message: "Image ${base} is not present locally.".clone() }
+    let source = artifact.clone()
+    if source.origin.is_none() && source.digest.is_none() {
+        source.digest = repo_digest(observed, artifact.r#ref)
+    }
+    if build_steps.is_empty() || artifact.origin is .Some(.Build) {
+        return RealizedImage { reference: base, artifact: source }
+    }
+    let lock = acquire_build_lock(records)?
+    defer lock.release()
+    let started_at = std.sys.Clock.now()
+    let cache_root = match state.canonical_missing_app_root(records.paths.roots.user_cache_root) {
+        .Ok(path) => path,
+        .Err(error) => fail Failure.State {
+            operation: "artifact.cache-root", message: error.message(), remediation: error.remediation(),
+        },
+    }
+    let store = sha256_hex(cache_root)[0..8]
+    let key_text = artifact_build_key(client.runtime.core_version, service, source)?
+    let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
     let built = RealizedImage {
         reference: tag.clone(),
         artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
     }
-    if inspect_image(client, tag, control)? is .Some(_) { return built }
-    if inspect_image(client, base, control)? is .None {
-        pull_image(client, base, control)?
+    let receipt = ArtifactBuildReceipt {
+        owner: records.owner.clone(), providerId: service.provider.clone(), service: service.name.clone(),
+        buildKey: key_text.clone(), artifactRef: tag.clone(), sourceArtifactRef: source.r#ref.clone(),
+        sourceArtifactDigest: source.digest.clone(), durationMs: 0.0, completedAt: "",
+        transcriptPath: transcript_path(records, "artifact", service.name, key_text),
+    }
+    if inspect_image(client, tag, control)? is .Some(local) {
+        let owned = local.Config.and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
+        if owned != .Some(store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
+        if source.digest.is_some() && !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
+            return built
+        }
     }
     let (dockerfile, payload) = derived_build(client, base, build_steps)?
     let labels = "{\"${BUILD_STORE_LABEL}\":\"${store}\"}"
@@ -352,6 +372,9 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
     if inspect_image(client, tag, control)? is .None {
         fail Failure.Refused { message: "Image build for ${service.name} produced no ${tag}.".clone() }
     }
+    receipt.durationMs = (std.sys.Clock.now() - started_at).to_f64() / 1000000.0
+    receipt.completedAt = std.time.format_rfc3339(std.sys.Clock.wall())
+    write_artifact_build(records, receipt)?
     built
 }
 
@@ -386,22 +409,6 @@ fn repo_digest(image: ImageInspect, reference: str) -> Option<str> {
         if first.is_none() { first = .Some(digest.clone()) }
     }
     first
-}
-
-fn build_key(service: plan.ServicePlan, base: str, steps: Vec<BuildStep>) -> str {
-    let text = "artifact:${base};"
-    for step in steps {
-        text.push(step.id)
-        text.push("|")
-        text.push(step.phase)
-        text.push("|")
-        match step.command {
-            .Some(value) => text.push(value.encode()),
-            .None => {},
-        }
-        text.push(";")
-    }
-    sha256_hex(text)
 }
 
 fn load_acquisition(client: Client, acquisition: Acquisition) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {

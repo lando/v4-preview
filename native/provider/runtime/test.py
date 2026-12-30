@@ -1,5 +1,6 @@
 """Process-level provider runtime tests against a scripted engine socket."""
 import copy
+import hashlib
 import json
 import os
 import socket
@@ -25,7 +26,7 @@ def load_plan(fake_root):
     plan["identity"] = {
         "appRoot": f"{fake_root}/app",
         "dataRoot": f"{fake_root}/.local/share/lando",
-        "ownerKey": "ownerkey",
+        "ownerKey": hashlib.sha256(f"owner\0{plan['root']}".encode()).hexdigest(),
         "dataName": "app",
     }
     os.makedirs(plan["identity"]["dataRoot"], exist_ok=True)
@@ -427,7 +428,7 @@ def main():
         "Labels": {
             "dev.lando.app": "app", "dev.lando.app-root": plan["root"],
             "dev.lando.data-root": plan["identity"]["dataRoot"],
-            "dev.lando.owner": "ownerkey", "dev.lando.provider": plan["provider"],
+            "dev.lando.owner": plan["identity"]["ownerKey"], "dev.lando.provider": plan["provider"],
         },
     }
     try:

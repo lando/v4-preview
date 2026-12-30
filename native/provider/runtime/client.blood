@@ -23,6 +23,7 @@ pub struct Runtime {
     pub cache_root: str = ""
     pub helper_root: Option<str> = .None
     pub acquisition_root: Option<str> = .None
+    pub core_version: str = "4.0.0-dev+native"
 }
 
 pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
