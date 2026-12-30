@@ -13,7 +13,8 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, acquire.Sources } fails 
     let args = std.os.args()
     if args.len() != 4 { return 2 }
     let store = acquire.Store { user_cache_root: args[0].clone(), user_data_root: std.path.join(args[0], "data") }
-    let input = acquire.Input { store, url: args[2].clone(), sha256: args[3].clone(),
+    let size: Option<u64> = if std.sys.Env.var("SIZE") is .Some(text) { .Some(std.num.parse_u64(text) ?? fail .InvalidLocator) } else { .None }
+    let input = acquire.Input { store, url: args[2].clone(), sha256: args[3].clone(), size,
         offline: std.sys.Env.var("OFFLINE") is .Some(_), control: fetch.Control { deadline_ms: 5000 } }
     let snapshot = match args[1] {
         "file" => acquire.Sources.file(input)?,

@@ -133,7 +133,7 @@ fn write_legacy_translation(id: str, inv: Invocation, path: str, data: str, plan
     out.field("written", receipt.written)
     out.field("backups", receipt.backups)
     out.field("removed", receipt.removed)
-    out.field("diagnostics", diagnostics)
+    out.field("diagnostics", translation_notes_json(diagnostics))
     out.field("deletions", plan.deletions)
     out.end_object()
     let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }

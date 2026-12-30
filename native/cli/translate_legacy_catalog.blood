@@ -29,8 +29,8 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
     let notes: Vec<TranslateDiagnostic> = []
     if family == "mongo" {
         notes.push(TranslateDiagnostic {
-            kind: "rewritten", sourceId: input.file.clone(), keyPath: ["services", input.name.clone(), "type"],
-            span: legacy_span(range), message: "Renamed mongo to mongodb.",
+            kind: "rewritten", sourceId: input.file.clone(), keyPath: [.Key("services"), .Key(input.name.clone()), .Key("type")],
+            span: .Some(legacy_span(range)), message: "Renamed mongo to mongodb.",
             remediation: "Review the generated service fields before starting the app.",
         })
     }
@@ -87,8 +87,8 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
             if defaults.environment is .Some(env) { output = landofile.object_put(output, "environment", env) }
             let site = parsed.entry(input.index) ?? return .None
             notes.push(TranslateDiagnostic {
-                kind: defaults.kind, sourceId: input.file.clone(), keyPath: ["services", input.name.clone()],
-                span: legacy_span(site), message: defaults.message, remediation: defaults.remediation,
+                kind: defaults.kind, sourceId: input.file.clone(), keyPath: [.Key("services"), .Key(input.name.clone())],
+                span: .Some(legacy_span(site)), message: defaults.message, remediation: defaults.remediation,
             })
         },
         _ => return .None,

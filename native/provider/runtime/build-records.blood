@@ -163,21 +163,142 @@ struct ArtifactBuildReceipt {
     completedAt: str,
 }
 
-fn artifact_record_exists(store: BuildRecords, receipt: ArtifactBuildReceipt) -> bool
+/// Whether an earlier build is on record as `receipt`. One that a destroy
+/// released is taken back, so the cleanup of released images leaves it alone.
+fn reuse_artifact_build(store: BuildRecords, receipt: ArtifactBuildReceipt) -> bool
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let current = match state.artifact_build_results_bucket(store.paths).read() {
+    let found = artifact_rows(store.paths)?.filter { row => same_artifact_build(row, receipt) }
+    if found.is_empty() { return false }
+    if found.any({ row => row.get("releasedAt").is_none() }) { return true }
+    edit_artifact_rows(store.paths, { rows => [if same_artifact_build(row, receipt) { row.remove_path(["releasedAt"]) } else { row.clone() } for row in rows] })?
+    true
+}
+
+fn same_artifact_build(row: state.Json, receipt: ArtifactBuildReceipt) -> bool {
+    artifact_record_slot(row, receipt) && json_string(row, "artifactRef") == .Some(receipt.artifactRef.clone()) &&
+        json_string(row, "sourceArtifactRef") == receipt.sourceArtifactRef &&
+        json_string(row, "sourceArtifactDigest") == receipt.sourceArtifactDigest && json_string(row, "outcome") == .Some("complete")
+}
+
+fn artifact_rows(paths: state.Paths) -> Vec<state.Json>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let current = match state.artifact_build_results_bucket(paths).read() {
         .Ok(.Some(value)) => value,
-        .Ok(.None) => return false,
+        .Ok(.None) => return [],
         .Err(error) => fail state_failure("artifact-build-results.read", error),
     }
     let .Some(.List(rows)) = current.get("results") else { fail invalid_record("artifact-build-results.decode") }
-    for row in rows {
-        if artifact_record_slot(row, receipt) && json_string(row, "artifactRef") == .Some(receipt.artifactRef.clone()) &&
-            json_string(row, "sourceArtifactRef") == receipt.sourceArtifactRef &&
-            json_string(row, "sourceArtifactDigest") == receipt.sourceArtifactDigest &&
-            json_string(row, "outcome") == .Some("complete") && row.get("releasedAt").is_none() { return true }
+    rows
+}
+
+fn edit_artifact_rows(paths: state.Paths, edit: (Vec<state.Json>) -> Vec<state.Json>)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let invalid = false
+    let stored = state.artifact_build_results_bucket(paths).mutate { current =>
+        let index = current ?? state.Json.Obj([
+            state.Field { key: "results", value: .List([]) },
+            state.Field { key: "claims", value: .List([]) },
+        ])
+        let .Some(.List(rows)) = index.get("results") else { invalid = true; return state.Change.Keep }
+        if !(index.get("claims") is .Some(.List(_))) { invalid = true; return state.Change.Keep }
+        state.Change.Set(index.put_path(["results"], .List(edit(rows))))
     }
-    false
+    if invalid { fail invalid_record("artifact-build-results.decode") }
+    if stored is .Err(error) { fail state_failure("artifact-build-results.write", error) }
+}
+
+pub struct ImageInUse {
+    pub reference: str,
+    pub containers: Vec<str>,
+    pub reason: str,
+}
+
+pub struct RetiredBuilds {
+    pub removed: u64 = 0,
+    pub released: u64 = 0,
+    pub in_use: Vec<ImageInUse> = [],
+}
+
+/// Whether Lando built images for the app with this owner key.
+pub fn has_image_builds(paths: state.Paths, provider: str, owner: str) -> bool
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    artifact_rows(paths)?.any({ row => built_for(row, provider, owner) })
+}
+
+fn built_for(row: state.Json, provider: str, owner: str) -> bool {
+    json_string(row, "owner") == .Some(owner.clone()) && json_string(row, "providerId") == .Some(provider.clone())
+}
+
+/// Give up the images built for a destroyed app. Each service's last one stays
+/// for a week, so the next start can use it again. Reports how many stayed.
+pub fn release_image_builds(locked: state.AppMutation, provider: str, owner: str) -> RetiredBuilds
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let paths = locked.installation()
+    if !has_image_builds(paths, provider, owner)? { return RetiredBuilds {} }
+    let lock = acquire_build_lock(paths)?
+    defer lock.release()
+    let now = std.time.format_rfc3339(std.sys.Clock.wall())
+    let out = RetiredBuilds {}
+    edit_artifact_rows(paths, { rows =>
+        let kept = [row.clone() for row in rows if !built_for(row, provider, owner)]
+        let last = Vec.new<state.Json>()
+        for row in rows {
+            if !built_for(row, provider, owner) || json_string(row, "outcome") != .Some("complete") { continue }
+            last = [other.clone() for other in last if json_string(other, "service") != json_string(row, "service")]
+            last.push(row.put_path(["releasedAt"], .Str(now.clone())))
+        }
+        out.released = last.len()
+        for row in last { kept.push(row.clone()) }
+        kept
+    })?
+    out
+}
+
+/// Delete the images built for a destroyed app, except one another app or a container uses.
+pub fn remove_image_builds(engine: CheckedEngine, locked: state.AppMutation, provider: str, owner: str, token: CancelToken) -> RetiredBuilds
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let paths = locked.installation()
+    let client = engine_client(engine, token)?
+    let lock = acquire_build_lock(paths)?
+    defer lock.release()
+    let rows = artifact_rows(paths)?
+    let shared = [json_string(row, "artifactRef") ?? "" for row in rows if !built_for(row, provider, owner)]
+    let out = RetiredBuilds {}
+    let done = Vec.new<str>()
+    for row in rows {
+        let reference = json_string(row, "artifactRef") ?? continue
+        if !built_for(row, provider, owner) || shared.contains(reference) || done.contains(reference) { continue }
+        done.push(reference.clone())
+        let response = delete(client, engineapi.build_path(["images", reference.clone()]), control_of(token), "image.remove")?
+        match response.status {
+            200 | 204 => out.removed += 1,
+            404 => {},
+            409 => {
+                let reason = parse_json(body_text(response)).and_then { move body => jstr(body, "message") } ?? "The image is in use."
+                out.in_use.push(ImageInUse { reference: reference.clone(), containers: containers_of(client, reference, token)?, reason })
+            },
+            status => fail Failure.Http { operation: "image.remove", status, body: std.Redacted.new(body_text(response)) },
+        }
+    }
+    // An image that stayed keeps its row, so a later cleanup still knows it.
+    edit_artifact_rows(paths, { all => [row.clone() for row in all if !built_for(row, provider, owner) ||
+        out.in_use.any({ kept => Option.Some(kept.reference.clone()) == json_string(row, "artifactRef") })] })?
+    out
+}
+
+fn containers_of(client: Client, image: str, token: CancelToken) -> Vec<str>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let filters = "{\"ancestor\":[${q(image)}]}"
+    let path = engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", filters)])
+    let response = get(client, path, control_of(token), "container.list")?
+    let .Some(.List(rows)) = state.parse_json(body_text(response)) else { return [] }
+    let names = Vec.new<str>()
+    for row in rows {
+        if row.get("Names") is .Some(.List(found)) && !found.is_empty() && found[0].as_str_value() is .Some(name) {
+            names.push((std.text.strip_prefix(name, "/") ?? name).clone())
+        }
+    }
+    names
 }
 
 fn json_string(value: state.Json, key: str) -> Option<str> {
@@ -195,31 +316,16 @@ fn write_artifact_build(store: BuildRecords, receipt: ArtifactBuildReceipt)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     write_build_transcript(receipt.transcriptPath, "Artifact build completed.\n")?
     let value = state.parse_json(std.json.encode(receipt)) ?? fail invalid_record("artifact-build-results.encode")
-    let invalid = false
-    let stored = state.artifact_build_results_bucket(store.paths).mutate { current =>
-        let index = current ?? state.Json.Obj([
-            state.Field { key: "results", value: .List([]) },
-            state.Field { key: "claims", value: .List([]) },
-        ])
-        let .Some(.List(entries)) = index.get("results") else {
-            invalid = true
-            return state.Change.Keep
-        }
-        if !(index.get("claims") is .Some(.List(_))) {
-            invalid = true
-            return state.Change.Keep
-        }
-        let rows = [row.clone() for row in entries if !artifact_record_slot(row, receipt)]
-        rows.push(value.clone())
-        state.Change.Set(index.put_path(["results"], .List(rows)))
-    }
-    if invalid { fail invalid_record("artifact-build-results.decode") }
-    if stored is .Err(error) { fail state_failure("artifact-build-results.write", error) }
+    edit_artifact_rows(store.paths, { rows =>
+        let kept = [row.clone() for row in rows if !artifact_record_slot(row, receipt)]
+        kept.push(value.clone())
+        kept
+    })?
 }
 
-fn acquire_build_lock(store: BuildRecords) -> state.LockHandle
+fn acquire_build_lock(paths: state.Paths) -> state.LockHandle
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
-    let root = store.paths.roots.user_cache_root
+    let root = paths.roots.user_cache_root
     match state.lock_acquire_simple(.Target { path: "${root}/built-artifacts" },
         state.LockOwner { token: "built-artifacts-${std.sys.Process.pid()}", resource: "built images" },
         state.LockOptions { wait: .Operation, timeout_ms: .Some(120000) }) {

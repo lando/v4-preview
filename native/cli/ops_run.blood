@@ -314,7 +314,9 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 }
 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
-    let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
+    let status: u8 = match error {
+        .Cancelled => 130, .NotPorted { .. } => 2, .Global { error: found } => if found.tag == "NativeUnsupportedError" { 2 } else { 1 }, _ => 1,
+    }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
     let fields = error.fields()
     let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
@@ -329,7 +331,7 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
     for field in fields {
-        if error is .Web(_) && field.0 == "app" { continue }
+        if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
             .Number(value) => {
@@ -347,7 +349,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
                 let names = Vec.new<str>()
                 for i in 0..items.len() { if items[i] is .Str(name) { names.push(name.clone()) } }
                 if field.0 == "steps" { steps = names }
-                else if field.0 == "installOptions" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
+                else if field.0 == "path" { extra.push(ui.Detail { key: "path", value: std.text.join(names, ".") }) }
+                else if field.0 == "installOptions" || field.0 == "consumers" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
             },
             _ => {},
         }

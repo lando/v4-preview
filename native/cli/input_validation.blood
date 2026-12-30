@@ -18,6 +18,16 @@ priv fn required_input(spec: CommandSpec, kind: str, field: str, options: Vec<st
 priv fn input_issue(spec: CommandSpec, input: CommandInput) -> Option<InputIssue> {
     let arg = input.positionals.get_cloned(0) ?? ""
     let id = spec.id
+    if id == "meta:update" && is_set(input, "rollback") {
+        for flag in ["channel", "only", "trust-git", "check"] {
+            if !input.values(flag).is_empty() {
+                return .Some(InputIssue { kind: "flag", field: flag.clone(), reason: "invalid", early: true,
+                    message: "--rollback cannot be used with --$flag.",
+                    remedy: if flag == "check" { "Use --rollback --dry-run to preview the previous build." }
+                        else { "Run lando update --rollback without channel, plugin selection or trust flags." } })
+            }
+        }
+    }
     match spec.input_policy {
         "owned" => return .None,
         "nonblank-arg" => {
@@ -127,9 +137,18 @@ fn command_refusal(id: str, inv: Invocation, move failure: ui.Failure) -> suppor
 }
 
 fn validate_catalog_input(spec: CommandSpec, input: CommandInput, inv: Invocation) -> Option<support.Response>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, state.StateHost } {
     let id = spec.id
-    if input_issue(spec, input) is .Some(issue) { return .Some(input_issue_response(id, inv, issue)) }
+    if input_issue(spec, input) is .Some(issue) {
+        if spec.input_policy == "remote-name" {
+            let names = remote_name_hints(inv)
+            if !names.is_empty() {
+                issue.message.push(" Configured remotes: ${std.text.join(names, ", ")}.")
+                issue.remedy = "Pass the remote to remove, e.g. `lando app:remote:remove ${names[0]}`."
+            }
+        }
+        return .Some(input_issue_response(id, inv, issue))
+    }
     let first = input.positionals.get_cloned(0) ?? ""
     let fields: Vec<ui.Detail> = []
     let tag = ""

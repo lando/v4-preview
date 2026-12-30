@@ -158,7 +158,7 @@ fn load_scratch_project(pin: trust.ProjectRoot, paths: state.Paths, shape: Scrat
             }
         },
         .NeedsPlugins { .. } => Failure.NotPorted { command, feature: "A scratch app that uses project plugins" },
-        .Unplanned { issue, .. } => scratch_start_failure(shape.id, "Unable to plan scratch app ${shape.id}.", plan_failure(command, issue)),
+        .Unplanned { document, issue } => scratch_start_failure(shape.id, "Unable to plan scratch app ${shape.id}.", plan_failure(command, document, issue)),
         .Host { failure, .. } => failure.clone(),
     } }
 }

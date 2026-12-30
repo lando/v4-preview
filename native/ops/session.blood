@@ -109,12 +109,18 @@ fn load_project(command: str, root: trust.ProjectRoot, paths: state.Paths) -> tr
             .Ready(_) => invalid_landofile(root.path(), [], []),
         },
         .NeedsPlugins { .. } => Failure.Plan { message: "This app requires a selected plugin plan.", remediation: "Review the app with `lando plugin:plan --full`." },
-        .Unplanned { issue, .. } => plan_failure(command, issue),
+        .Unplanned { document, issue } => plan_failure(command, document, issue),
         .Host { failure, .. } => failure.clone(),
     } }
 }
 
-fn plan_failure(command: str, issue: planner.Issue) -> Failure {
+fn plan_failure(command: str, document: landofile.LoadScoped, issue: planner.Issue) -> Failure {
+    if issue.expression is .Some(expression) {
+        let path = [landofile.PathPart.Key(key.clone()) for key in issue.path]
+        let origin = document.origins.entries.find { entry => entry.path.len() == path.len() && landofile.path_starts_with(entry.path, path) }
+        return .Expression { expression: expression.clone(), path: issue.path.clone(), file: document.entry_file.clone(),
+            origin: origin.map { move entry => entry.value }, message: issue.message.clone(), remediation: issue.remediation.clone() }
+    }
     if issue.tag == "Unsupported" {
         return .NotPorted { command: command.clone(), feature: "The Landofile setting ${std.text.join(issue.path, ".")}" }
     }
