@@ -51,7 +51,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
     // An authored mount at the app's path takes the place of the app mount.
     if !has_app_mount(mounts) { draft.app_mount = .None }
     let volumes: Vec<str> = []
-    for mount in mounts { if mount is .Volume { .. } { volumes.push(mount_target(mount)) } }
+    for mount in mounts { if mount is .Volume { .. } { volumes.push(plan.mount_target(mount)) } }
     draft.data_trees = draft.data_trees.filter { tree => volumes.contains(tree.target) }
     shadow_excludes(ctx, draft, mut mounts)?
     let project = resolve_project_user(ctx, draft)?
@@ -142,6 +142,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
     let scanner_enabled = match draft.config.scanner { .Some(.Bool { value: false }) => false, _ => true }
     let scanner = plan.ScanPlan { enabled: scanner_enabled, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }
     let init: Option<bool> = if draft.init { .Some(true) } else { .None }
+    plan.order_mounts(mut mounts)
     .Ok(plan.ServicePlan {
         name: draft.name.clone(),
         r#type: draft.plan_type.clone(),
@@ -159,7 +160,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         home: .Some(home),
         working_directory: draft.working_directory.clone(),
         document_root: draft.document_root.clone(),
-        mounts: order_mounts(mounts),
+        mounts,
         endpoints,
         planned_port,
         routes: route_refs,

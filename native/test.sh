@@ -8,6 +8,7 @@ fi
 ./build.sh
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
+python3 -B trust/test-review.py dist/lando
 .local/blood/blood --frozen build setupcaller.main --release -o dist/setupcaller
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py

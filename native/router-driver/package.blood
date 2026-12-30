@@ -5,6 +5,7 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
     ffi: Ffi {}
     deps: [
+        Dep { name: "overlays", caps: [] }
         Dep { name: "plan", caps: [] }
         Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "fetch", caps: [], allow_ffi: true }

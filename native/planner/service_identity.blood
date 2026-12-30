@@ -198,7 +198,7 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project: Option<plan.S
     }
     let target = container_target(["services", draft.name.clone(), "home", "path"], path)?
     for mount in mounts {
-        if mount_target(mount) != target { continue }
+        if plan.mount_target(mount) != target { continue }
         let kind: plan.ServiceHomePlanAuthoredMount = match mount {
             .Volume { .. } => .Volume,
             .Tmpfs { .. } => .Tmpfs,
@@ -287,7 +287,7 @@ fn project_user_trees(draft: ServiceDraft, project: plan.ServiceProjectUser, mou
 fn nested_mount_parents(target: str, mounts: Vec<plan.MountPlan>) -> Option<Vec<str>> {
     let parents: Vec<str> = []
     for mount in mounts {
-        let child = mount_target(mount)
+        let child = plan.mount_target(mount)
         if !below(target, child) { continue }
         let parent = child[0..child.rfind("/") ?? 0].clone()
         if parent != target && !parents.contains(parent) { parents.push(parent) }
@@ -303,7 +303,7 @@ fn nested_mount_parents(target: str, mounts: Vec<plan.MountPlan>) -> Option<Vec<
 fn initialize_volume_roots(draft: ServiceDraft, project: Option<plan.ServiceProjectUser>, home: plan.ServiceHomePlan, mounts: Vec<plan.MountPlan>) -> std.Result<Vec<plan.MountPlan>, Issue> {
     if draft.clone_of is .Some(clone) && clone.companion { return .Ok(mounts.clone()) }
     let volumes: Vec<str> = []
-    for mount in mounts { if mount is .Volume { .. } { volumes.push(mount_target(mount)) } }
+    for mount in mounts { if mount is .Volume { .. } { volumes.push(plan.mount_target(mount)) } }
     let trees = draft.data_trees.filter(|tree| volumes.contains(tree.target))
     let shared: Vec<str> = []
     for tree in trees { if tree.owner == "each-writer" { shared.push(tree.target.clone()) } }

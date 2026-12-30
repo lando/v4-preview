@@ -1,0 +1,80 @@
+namespace router_driver
+
+@derive(std.Json)
+priv struct OverlayCase {
+    priv plan: std.json.Value
+    priv data_root: str
+    priv home: str
+    priv global: Option<std.json.Value> = .None
+    priv ssh_host: bool = false
+    priv ssh_socket: Option<str> = .None
+    priv gpg_forward: bool = false
+    priv gpg_socket: Option<str> = .None
+    priv debugger_host: Option<str> = .None
+    priv helper_digest: Option<str> = .None
+    priv helper_path: Option<str> = .None
+    priv bridge: Option<str> = .None
+    priv gateway: Option<str> = .None
+}
+
+// Plan bytes are for the differential runner's private pipe, never a terminal.
+fn overlay_case(action: str) -> u8
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Unix, std.sys.Net, std.sys.Poll,
+        std.sys.Clock, std.sys.Random, state.StateHost } {
+    if std.sys.Stdio.is_tty(1) { return 2 }
+    let input = std.sys.Stdio.read_all_bytes(16_777_216) ?? return 2
+    let row = std.json.decode<OverlayCase>(input.to_str() ?? return 2) ?? return 2
+    let app = plan.decode(row.plan.encode()) ?? return 3
+    if action == "stop-workers" || action == "retire-workers" {
+        let intent: router.WorkerCleanup = if action == "stop-workers" { .Stop } else { .Retire }
+        router.stop_workers(.{ id: app.id, root: app.root }, row.data_root, intent) ?? return 5
+        return 0
+    }
+    let config = router.OverlayConfig {
+        data_root: row.data_root, home: row.home, agents: .BindDirectory, proxy: .Unsupported,
+        debugger_host: row.debugger_host,
+    }
+    if row.global is .Some(global) { config.ready_global = .Some(plan.decode_applied(global.encode()) ?? return 4) }
+    if row.ssh_host { config.ssh = .ApprovedHost(row.ssh_socket) }
+    if row.gpg_forward { config.gpg = .ApprovedHost(row.gpg_socket) }
+    if row.helper_digest is .Some(digest) {
+        let transport: overlays.Transport = .Local
+        if row.bridge is .Some(path) { transport = .Bridge(path.clone()) }
+        if row.gateway is .Some(url) { transport = .Gateway(url.clone()) }
+        config.proxy = .Published { helper_digest: digest.clone(), transport }
+    }
+    if action == "start-workers" {
+        let helper: Option<router.ContainerHelperArtifact> = .None
+        if row.helper_path is .Some(path) {
+            helper = .Some(.{ path: path.clone(), digest: row.helper_digest ?? return 2, arch: "x64" })
+        }
+        let started = match try router.start_workers(app, config, helper) {
+            .Ok(value) => value,
+            .Err(error) => {
+                std.sys.Stdio.eprintln("${error}")
+                return 6
+            },
+        }
+        provide { router.RunningOverlays(started) } {
+            let facts = overlays.observe(app) ?? return 7
+            let projected = overlays.project(app, facts) ?? return 8
+            return if write_out(plan.encode(projected)) { 0 } else { 1 }
+        }
+    }
+    provide { router.StartOverlays(config) } {
+        let result = try { overlays.project(app, overlays.observe(app)?)? }
+        let output = match result {
+            .Ok(applied) => plan.encode(applied),
+            .Err(error) => {
+                let reason = match error {
+                    .Collision { .. } => "collision",
+                    .ApprovalRequired(_) => "approval-required",
+                    .Unavailable { reason, .. } => reason.clone(),
+                    .DebuggerUnavailable(reason) => reason.clone(),
+                }
+                "{\"error\":${std.json.encode(reason)}}"
+            },
+        }
+        if write_out(output) { 0 } else { 1 }
+    }
+}

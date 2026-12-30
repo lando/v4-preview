@@ -1,0 +1,73 @@
+namespace overlays
+
+priv const COMMANDS: [str; 3] = ["/usr/local/bin/lando", "/usr/local/bin/xdg-open", "/usr/local/bin/open"]
+priv const DIRECTORY: str = "/run/lando/host-proxy"
+priv const BRIDGE: str = "/run/lando/host-proxy.sock"
+priv const SESSION_ENV: [str; 7] = [
+    "LANDO_HOST_PROXY_TRANSPORT", "LANDO_HOST_PROXY_SOCKET", "LANDO_HOST_PROXY_URL",
+    "LANDO_HOST_PROXY_TOKEN", "LANDO_HOST_PROXY_SESSION", "LANDO_HOST_PROXY_APP", "LANDO_HOST_PROXY_DEPTH",
+]
+
+// The contract hashes canonical JSON, before filtering covered commands or sorting mounts.
+@derive(std.Json)
+priv struct Binding {
+    @std.Json(rename: "readOnly")
+    priv read_only: bool = true
+    priv source: str
+    priv target: str
+}
+
+@derive(std.Json)
+priv struct Contract {
+    @std.Json(rename: "containerGeneration")
+    priv generation: str
+    priv env: Map<str, str>
+    priv mounts: Vec<Binding>
+    @std.Json(rename: "shimDigest")
+    priv shim_digest: str
+    priv version: u64 = 1
+}
+
+priv fn contract(proxy: Proxy) -> Contract {
+    let dir = std.path.parent(proxy.shim_path) ?? "."
+    let mounts: Vec<Binding> = [Binding { source: std.path.join(dir, "container"), target: DIRECTORY }]
+    let env: Map<str, str> = []
+    env.insert("LANDO_HOST_PROXY_DEPTH", "0")
+    match proxy.transport {
+        .Gateway(url) => {
+            env.insert("LANDO_HOST_PROXY_TRANSPORT", "tcp-host-gateway")
+            env.insert("LANDO_HOST_PROXY_URL", url.clone())
+        },
+        .Local => {
+            env.insert("LANDO_HOST_PROXY_SOCKET", "$DIRECTORY/sock")
+            env.insert("LANDO_HOST_PROXY_TRANSPORT", "unix-socket")
+        },
+        .Bridge(path) => {
+            mounts.push(Binding { source: path.clone(), target: BRIDGE })
+            env.insert("LANDO_HOST_PROXY_SOCKET", BRIDGE.clone())
+            env.insert("LANDO_HOST_PROXY_TRANSPORT", "unix-socket")
+        },
+    }
+    for target in COMMANDS { mounts.push(Binding { source: proxy.shim_path.clone(), target: target.clone() }) }
+    Contract { generation: proxy.generation.clone(), env, mounts, shim_digest: proxy.shim_digest.clone() }
+}
+
+priv fn add_proxy(mut app: plan.AppPlan, proxy: Proxy) fails { Error } {
+    let spec = contract(proxy)
+    let hash = std.enc.hex_str(std.crypto.sha256(std.json.encode(spec)))
+    let ext = std.json.object()
+    ext.push("contractDigest", .Str(hash[..16].clone()))
+    let value = ext.finish()
+    app.services.for_each_mut { _, mut s =>
+        if eligible(s, .Proxy) {
+            for key in SESSION_ENV { let _ = s.environment.shift_remove(key) }
+            spec.env.for_each { key, v => s.environment.insert(key.clone(), .String(v.clone())) }
+            for m in spec.mounts {
+                if m.target != DIRECTORY && m.target != BRIDGE && covered(s.mounts, m.target, true) { continue }
+                s.mounts.push(.Bind(bind(m.source, m.target)))
+            }
+            s.extensions.insert("@lando/core/host-proxy-transport", value.clone())
+            order_checked(mut s, .Proxy)?
+        }
+    }?
+}

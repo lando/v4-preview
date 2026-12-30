@@ -10,26 +10,46 @@ priv fn trust_action(args: Vec<str>) -> Option<TrustAction> {
     .None
 }
 
-priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectInput, trust.HostApprovalRequired>
+priv fn planner_trust_refusal(document: landofile.LoadScoped, issue: planner.Issue) -> trust.Refusal {
+    let path = issue.path.map { segment => state.Json.Str(segment.clone()) }
+    let setting = if issue.path.is_empty() { "this Landofile" } else { "`${std.text.join(issue.path, ".")}`" }
+    let unsupported = issue.tag == "Unsupported"
+    .Project(trust.HostApprovalRequired {
+        app_root: document.root.clone(),
+        items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone(), path }],
+        message: if unsupported { "Native Lando does not support $setting yet, so it approved nothing." } else { issue.message.clone() },
+        remediation: if unsupported { "Use the reference Lando CLI to review this setting." } else { issue.remediation.clone() },
+    })
+}
+
+priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectInput, trust.Refusal>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let path = root.path()
     let file = std.path.join(path, ".lando.yml")
-    let refusal = trust.HostApprovalRequired {
-        app_root: path.clone(), items: [trust.ApprovalItem { kind: "plan-exposure", file }],
-        message: "Lando could not verify the current Landofile.",
-        remediation: "Run `lando app:config:lint`, fix the errors it lists, then run the command again.",
-    }
     let outcome = landofile.load(.OnDisk { root: path.clone() }).outcome
-    let .Ready(document) = outcome else { return .Err(refusal) }
-    let .Ok(decoded) = planner.typed_document(document) else { return .Err(refusal) }
-    let .Ok(facts) = try ops.host_facts() else { return .Err(refusal) }
+    let document = match outcome {
+        .Ready(document) => document.clone(),
+        .Blocked { .. } | .Invalid { .. } => return .Err(trust.load_refusal(root, file, outcome)),
+    }
+    let decoded = match planner.typed_document(document) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
+    }
+    let .Ok(facts) = try ops.host_facts() else {
+        return .Err(.Project(trust.HostApprovalRequired {
+            app_root: path.clone(),
+            items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone() }],
+            message: "Native Lando could not determine the host settings, so it approved nothing.",
+            remediation: "Check that Lando can read the current user and home directory.",
+        }))
+    }
     let config = planner.PlanConfig {
         data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
         resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
     }
     match planner.resolve_plan(document, facts, config) {
         .Ok(admitted) => .Ok(trust.ProjectInput { document, plan: admitted.desired().to_owned() }),
-        .Err(_) => .Err(refusal),
+        .Err(issue) => .Err(planner_trust_refusal(document, issue)),
     }
 }
 
@@ -37,7 +57,7 @@ priv fn review_request(paths: state.Paths, root: trust.ProjectRoot, operation: t
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let input = match review_input(paths, root) {
         .Ok(input) => input,
-        .Err(error) => return .Err(.Project(error)),
+        .Err(error) => return .Err(error),
     }
     let facts = trust.observe_project(root, input)?
     trust.discovered_request(facts, trust.discover_project(input, facts, operation), mode)
