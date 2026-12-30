@@ -12,25 +12,24 @@ pub struct ListFilter {
 }
 
 /// Every app Lando started on this host, with whether any of it runs.
-pub fn list(request: Request, filter: ListFilter) -> ListResult
+pub fn list(request: Request, filter: ListFilter) -> Completed<ListResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
     require_supported_host("apps:list", false)?
     let paths = installation()?
     let records = all_records(paths)?
     let apps = Vec.new<ListedApp>()
-    if records.is_empty() { return ListResult { apps } }
-    let engine = open_engine(paths, request.version, .None, .None, false, request.cancel)?
+    if records.is_empty() { return Completed { value: ListResult { apps } } }
+    let reached = reach_engine(paths, request.version, .None, request.cancel)?
     for record in records {
         let root = record_root(record)
         let scratch = record.extensions.lookup(SCRATCH).is_some()
         if scratch && !filter.scratch || !path_matches(filter.path, root, request.cwd) { continue }
-        let runs = observe_app(engine, record.id, root, request.cancel)?
-        let active = false
-        for name in runs.keys_view() {
-            if runs.lookup(name) is .Some(run) && run.status == "running" { active = true }
+        let status = match reached {
+            .Engine(engine) => if any_running(observe_app(engine, record.id, root, request.cancel)?) { "active" } else { "stopped" },
+            .Down(.Idle) => "stopped",
+            .Down(_) => "unknown",
         }
-        let status = if active { "active" } else { "stopped" }
         if !filter.statuses.is_empty() && !filter.statuses.contains(status) { continue }
         let services = Vec.new<str>()
         for name in record.services.keys_view() { services.push(name.clone()) }
@@ -40,7 +39,21 @@ pub fn list(request: Request, filter: ListFilter) -> ListResult
             services, status, scratch: if scratch { Option.Some(true) } else { Option.None },
         })
     }
-    ListResult { apps }
+    let warnings = Vec.new<Warning>()
+    if reached is .Down(observed) && observed != .Idle {
+        warnings.push(Warning {
+            code: "LANDO_PROVIDER_NOT_OBSERVED", message: "Provider $PROVIDER_ID: ${runtime_failure(observed).message()}",
+            remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.", context: [("providerId", PROVIDER_ID.clone())],
+        })
+    }
+    Completed { value: ListResult { apps }, warnings }
+}
+
+fn any_running(runs: Map<str, provider_runtime.ServiceObservation>) -> bool {
+    for name in runs.keys_view() {
+        if runs.lookup(name) is .Some(run) && run.status == "running" { return true }
+    }
+    false
 }
 
 /// An existing path matches itself and all below it. Any other text matches a

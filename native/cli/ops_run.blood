@@ -47,8 +47,10 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     let spec = load_spec(id) ?? return unsupported(inv)
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
+    let previews = id is "app:start" | "app:restart" | "app:rebuild" && is_set(input, "dry-run")
+    if previews && inv.trust_project { return preview_conflict(id, inv) }
     for name in unported_flags(id) {
-        if is_set(input, name) { return not_ported(id, "--$name", inv) }
+        if is_set(input, name) && !(previews && name == "dry-run") { return not_ported(id, "--$name", inv) }
     }
     if id != "app:exec" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
     let request = ops.Request {
@@ -58,6 +60,12 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+    }
+    if previews {
+        return match try ops.check_preview(request, id) {
+            .Ok(_) => not_ported(id, "--dry-run", inv),
+            .Err(error) => ops_failure(id, error, "", inv),
+        }
     }
     match id {
         "app:start" => provide { AppImageProgress } { started(id, "ready", "Start", rerun_command("start", input), try ops.start(request, { root, items => ask_approval(root, items) }), inv) },
@@ -88,10 +96,30 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             path: first_value(input, "path") ?? "", statuses: input.values("status"),
             scratch: is_set(input, "all") || is_set(input, "include-scratch"),
         }) {
-            .Ok(result) => completed(id, std.json.encode(result), list_table(result, is_set(input, "path") || is_set(input, "status")), [], inv),
+            .Ok(done) => completed(id, std.json.encode(done.value), list_table(done.value, is_set(input, "path") || is_set(input, "status")), done.warnings, inv),
             .Err(error) => ops_failure(id, error, "", inv),
         },
     }
+}
+
+fn preview_conflict(id: str, inv: Invocation) -> support.Response {
+    let message = "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval."
+    let remediation = "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first."
+    if is_machine(inv) {
+        let extra = Vec.new<(str, std.json.Value)>()
+        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", "trust-project"), ("kind", "flag")] {
+            extra.push((pair.0.clone(), std.json.Value.Str(pair.1.clone())))
+        }
+        let document = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
+            error: ui.TaggedError { tag: "CommandInputValidationError", message, remediation, extra },
+        }) }
+        let yaml: Option<str> = if inv.format == "yaml" { (try ui.yaml_envelope(document)).ok() } else { .None }
+        return support.Response { text: yaml ?? ui.json_envelope(document), status: 2 }
+    }
+    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
+        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
+            ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
+    support.failure(ui.plain_report(report), 2)
 }
 
 fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Completed<ops.StartResult>, ops.StartFailure>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
@@ -102,8 +130,8 @@ fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Compl
 }
 
 fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, engineapi.UnixConnector,
-        std.os.Libc, state.StateHost } {
+    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
+        engineapi.UnixConnector, std.os.Libc, state.StateHost } {
     let keep_data = is_set(input, "keep-data")
     if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
     let options = ops.DestroyOptions { confirmed: true, keep_data }
@@ -272,10 +300,15 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     for field in fields {
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
+            .Object { .. } => if field.0 == "cause" {
+                extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
+                extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
+            },
             .List(items) => for i in 0..items.len() { if field.0 == "steps" && items[i] is .Str(step) { steps.push(step.clone()) } },
             _ => {},
         }
     }
+    extra = in_report_order(extra)
     if error is .HostApproval { refusal, declined } && !declined {
         let blocks = wanted.map { item => human_item(item, refusal.app_root) }
         extra.push(ui.Detail { key: "items", value: "\n${std.text.join(blocks, "\n\n")}\n" })
@@ -313,6 +346,15 @@ fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
 
 fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
     ui.redactor([]).value(json_value(state.encode_json(item_list(items)))) ?? std.json.Value.Str("[redacted]")
+}
+
+/// The reference's report names these first, in this order.
+fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
+    let first = ["providerId", "cause", "kind", "operation", "service", "flag"].to_vec()
+    let out = Vec.new<ui.Detail>()
+    for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
+    for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }
+    out
 }
 
 fn listed(names: Vec<str>) -> str { if names.is_empty() { "none" } else { std.text.join(names, ", ") } }

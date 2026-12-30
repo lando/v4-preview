@@ -311,6 +311,21 @@ pub struct ServiceObservation {
     pub stop_timeout: Option<i64> = .None,
     pub mounts: Vec<ObservedMount> = [],
     pub publications: Vec<ObservedPublication> = [],
+    pub labels: Map<str, str> = Map.new(),
+}
+
+/// Lando gave this container the host proxy, so the `lando` command works inside it.
+pub fn ServiceObservation.has_host_proxy(run: ServiceObservation) -> bool { run.labels.contains(HOST_PROXY_CONTRACT_LABEL) }
+
+/// Where Lando mounts its own agents and host proxy in this container.
+pub fn ServiceObservation.integration_targets(run: ServiceObservation) -> Vec<str> {
+    let out = Vec.new<str>()
+    if run.has_host_proxy() {
+        for target in ["/run/lando/host-proxy", "/run/lando/host-proxy.sock", "/usr/local/bin/lando", "/usr/local/bin/xdg-open", "/usr/local/bin/open"] { out.push(target.clone()) }
+    }
+    if run.labels.lookup(SSH_AGENT_OVERLAY_LABEL) == .Some("true") { for target in ["/run/lando/ssh-agent", "/etc/ssh/ssh_known_hosts"] { out.push(target.clone()) } }
+    if run.labels.lookup(GPG_AGENT_OVERLAY_LABEL) == .Some("true") { for target in ["/run/lando/gpg-agent", "/run/lando/gpg-agent-keys"] { out.push(target.clone()) } }
+    out
 }
 
 fn instant_ns(text: str) -> Option<i64> {
@@ -414,6 +429,7 @@ fn observation_from_inspect(inspect: ContainerInspect, fallback_service: str) ->
         stop_timeout: match inspect.Config { .Some(config) => config.StopTimeout, .None => .None },
         mounts: mounts_of(inspect),
         publications: publications_of(inspect),
+        labels: match inspect.Config { .Some(config) => config.Labels.clone() ?? Map.new(), .None => Map.new() },
     }
 }
 

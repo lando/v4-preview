@@ -95,6 +95,7 @@ fn shutdown_rows(names: Vec<str>, endings: Vec<ops.ShutdownObservation>, stops: 
 fn stop_line(result: ops.StopResult) -> str {
     let kept = result.services_kept_running ?? []
     let rest = if kept.is_empty() { "" } else { "; still running: ${std.text.join(kept, ", ")}" }
+    if result.runtime_state == .Some("idle") { return "unchanged: ${result.app} (runtime idle; nothing was running)" }
     if result.outcome == "unchanged" {
         let already = Vec.new<str>()
         for stop in result.containers ?? [] { already.push(stop.service.clone()) }

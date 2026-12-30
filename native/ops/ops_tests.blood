@@ -241,3 +241,34 @@ test "list takes a folder, a relative folder, or part of a path" {
         assert path_matches("/gone/apps", "/gone/apps/shop", top)
     }
 }
+
+test "without a runtime nothing runs, and only noted resources need one" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, std.os.Libc, state.StateHost } {
+        let (paths, desired) = planned("no-runtime", DATABASE_APP)?
+        let session = session_of(paths, desired.root)?
+        assert session.reach()? is .Down(.Missing)
+        assert !session.holds_resources()
+        assert session.destroy_nothing()?.value.outcome == "unchanged"
+        assert session.stop_idle()?.value.outcome == "unchanged"
+        // What `destroy --keep-data` leaves behind: volumes on record, no applied app.
+        let owner = record_owner(session.record()).owner_key()
+        let noted = state.resource_ownership_bucket(paths, PROVIDER_PLUGIN, owner)
+        assert state.Bucket.mutate(noted, { _ => state.Change.Set(state.Json.Str("volumes")) }).is_ok()
+        assert session.holds_resources()
+    }
+}
+
+test "only a database's own data volume needs a known version" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+        let (_, desired) = planned("stored-data", DATABASE_APP)?
+        let (Option.Some(web), Option.Some(db)) = (desired.services.lookup("web"), desired.services.lookup("db")) else { assert false; return }
+        assert database_stores(desired.stores, web).is_empty()
+        let stores = database_stores(desired.stores, db)
+        assert stores.len() == 1 && mounts_store(db, stores[0]) && !mounts_store(web, stores[0])
+        let left = provider_runtime.ServiceObservation { service: "db", container_id: "1", container_name: "db", status: "exited", running: false }
+        left.image = "docker.io/library/${image_of(db)}"
+        assert wrote_with(left, db)
+        left.image = "docker.io/library/postgres:16"
+        assert !wrote_with(left, db)
+    }
+}
