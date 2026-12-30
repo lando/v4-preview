@@ -67,6 +67,8 @@ caller-chosen policies are private.
 pub fn Bucket.read(bucket: Bucket) -> Result<Option<Json>, StoreError>
 pub fn Bucket.mutate(bucket: Bucket, change: (Option<Json>) -> Change)
     -> Result<Option<Json>, StoreError>
+pub fn Bucket.update(bucket: Bucket, change: (Option<Json>) -> Result<Change, StoreError>)
+    -> Result<Option<Json>, StoreError>
 pub fn Bucket.transition(bucket, transitions, operation,
     state_of: (Option<Json>) -> str, next: (str, Option<Json>) -> Option<Json>)
     -> Result<TransitionOutcome, StoreError>
@@ -98,12 +100,19 @@ pub fn volume_initialization_bucket(paths, coordination_key) -> Bucket
     // volume-initialization/<sha256(key)>.json, v3, json, lock, corrupt fail
 pub fn credential_failures_bucket(paths, owner_key) -> Bucket
     // credential-convergence-failures/<ownerKey>.json, v1, json, lock, corrupt fail
+pub fn project_approval_bucket(paths) -> Bucket  // user config host-approvals.json, v3, 0600
+pub fn plugin_consent_bucket(paths) -> Bucket    // user config native-plugin-consent.json, v1, 0600
 pub fn readiness_path(paths) -> str              // setup/readiness.json
 pub fn setup_state_path(paths) -> str            // providers/provider-lando/setup-state.json
 pub fn setup_plugin_state_dir(paths) -> str      // plugin-state/@lando/provider-lando
 pub fn plugin_state_root(paths, plugin_id) -> str
 pub fn app_mutation_key(app: AppRef, canonical_root: str) -> str
 ```
+
+Consent buckets read through a verified regular descriptor without following
+links. They require an owner and mode proof, refuse ambiguous or corrupt
+JSON, and lock only mutations. `Bucket.update` lets the package owner refuse
+an update without writing when the payload or its current inputs fail review.
 
 App mutation locks canonicalize a missing app root through its nearest existing
 parent and refuse dangling symlinks. The key is

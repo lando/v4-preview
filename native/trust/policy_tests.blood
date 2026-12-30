@@ -1,0 +1,111 @@
+namespace trust
+
+test "project digest matches reference UTF-16 order and JavaScript number spelling" {
+    let .Some(input) = state.parse_json(r#"{"￿":"\u2028","𐀀":[0,-0,1e-7,1e-6,1e20,1e21,1.2345678901234567,9007199254740993,5e-324,1.7976931348623157e308],"z":"é"}"#)
+        else { assert false; return }
+    assert project_digest("tooling", input).text() ==
+        "d4b362724a6deb19ea8d84c2f1f96345afb82f7548f623f216f17c99ffb9f28d"
+}
+
+fn test_paths(path: str) -> state.Paths needs { std.sys.Env } {
+    let host = state.current_host()
+    let roots = state.platform_defaults(host, state.Env.from_process())
+    roots.user_conf_root = path.clone()
+    state.paths_for(roots, host)
+}
+
+test "plugin review, app activation, and effect consent are independently persisted" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-plugin")?
+        defer { dir.close_quiet() }
+        let paths = test_paths(dir.path())
+        let plugin = PluginIdentity {
+            name: "example-plugin", scope: .User, root: "/installed",
+            digest: bytes_digest(std.bytes.of_str("reviewed package")),
+        }
+        let request: PluginRecord = .Effects {
+            plugin: plugin.clone(), app_root: "/app-one", effects_digest: bytes_digest(std.bytes.of_str("reviewed effects")),
+        }
+        std.sys.write_text(dir.join("plugin-trust.yml")?, "trustedPlugins:\n  - example-plugin\n")?
+        let .Needs(.Plugin(review)) = check_plugin(paths, request) else { assert false; return }
+        assert review.missing() == .Review(plugin.clone())
+        let changed = PluginRecord.Effects {
+            plugin: plugin.clone(), app_root: "/app-two", effects_digest: bytes_digest(std.bytes.of_str("reviewed effects")),
+        }
+        assert approve_plugin(paths, review, { => .Some(changed.clone()) }).is_err()
+        assert read_plugins(paths)?.is_empty()
+        approve_plugin(paths, review, { => .Some(request.clone()) })?
+        let .Needs(.Plugin(activation)) = check_plugin(paths, request) else { assert false; return }
+        assert activation.missing() == .Activation { plugin: plugin.clone(), app_root: "/app-one" }
+        approve_plugin(paths, activation, { => .Some(request.clone()) })?
+        let .Needs(.Plugin(effects)) = check_plugin(paths, request) else { assert false; return }
+        assert effects.missing() == request
+        approve_plugin(paths, effects, { => .Some(request.clone()) })?
+        assert check_plugin(paths, request) is .Allowed
+        assert check_plugin(paths, changed) is .Needs(_)
+        assert check_plugin(paths, .Effects {
+            plugin: plugin.clone(), app_root: "/app-one", effects_digest: bytes_digest(std.bytes.of_str("edited effects")),
+        }) is .Needs(_)
+        let updated = plugin.clone()
+        updated.digest = bytes_digest(std.bytes.of_str("edited package"))
+        let .Needs(.Plugin(replacement)) = check_plugin(paths, .Review(updated.clone())) else { assert false; return }
+        assert replacement.missing() == .Review(updated)
+        revoke_plugin(paths, plugin)?
+        assert !(std.sys.Fs.exists(dir.join("native-plugin-consent.json")?)?)
+        assert check_plugin(paths, request) is .Needs(_)
+    }
+}
+
+test "wildcard environment consent covers names only during ordinary use" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-environment")?
+        defer { dir.close_quiet() }
+        let paths = test_paths(dir.join("conf")?)
+        let root = observe_project_root(dir.path())?
+        let item = ApprovalItem { kind: "environment", file: dir.join(".lando.yml")? }
+        let present = Set.new<str>()
+        let _ = present.insert("HOME")
+        let _ = present.insert("DEPLOY_KEY")
+        let reads: Vec<EnvironmentRead> = [
+            EnvironmentRead { name: "HOME", item: item.clone() },
+            EnvironmentRead { name: "UNSET", item: item.clone() },
+            EnvironmentRead { name: "DEPLOY_KEY", item: item.clone() },
+        ]
+        let named = environment_grants(present, reads)
+        assert named.len() == 1
+        let all = reads.clone()
+        all.push(EnvironmentRead { name: "*", item })
+        let full = ProjectRequest { root: root.clone(), grants: environment_grants(present, all), mode: .Ask }
+        let .Needs(.Project(wildcard)) = check_project(paths, full) else { assert false; return }
+        approve_project(paths, wildcard, { => .Some(full.clone()) })?
+        let direct = ProjectRequest { root, grants: named, mode: .Check }
+        assert check_project(paths, direct) is .Allowed
+        let replacement = direct.clone()
+        replacement.mode = .Replace
+        let .Needs(.Project(review)) = check_project(paths, replacement) else { assert false; return }
+        approve_project(paths, review, { => .Some(replacement.clone()) })?
+        assert check_project(paths, direct) is .Allowed
+        assert check_project(paths, full) is .Needs(_)
+    }
+}
+
+test "replacing the selected directory refuses the pending approval even with matching content" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-root")?
+        defer { dir.close_quiet() }
+        let path = dir.join("app")?
+        std.sys.Fs.make_dir_all(path)?
+        let root = observe_project_root(path)?
+        let paths = test_paths(dir.join("conf")?)
+        let grant = script_grant(".lando/scripts/example.bun.sh", "$path/.lando/scripts/example.bun.sh",
+            std.bytes.of_str("echo same"), ApprovalItem { kind: "script", file: "$path/.lando/scripts/example.bun.sh" })
+        let before = ProjectRequest { root, grants: [grant.clone()], mode: .Ask }
+        let .Needs(.Project(intent)) = check_project(paths, before) else { assert false; return }
+        std.sys.Fs.rename(path, dir.join("old")?)?
+        std.sys.Fs.make_dir_all(path)?
+        let current = ProjectRequest { root: observe_project_root(path)?, grants: [grant], mode: .Ask }
+        let .Err(.Project(reason)) = approve_project(paths, intent, { => .Some(current.clone()) }) else { assert false; return }
+        assert reason.items[0].kind == "project-root"
+        assert read_projects(paths)?.is_empty()
+    }
+}

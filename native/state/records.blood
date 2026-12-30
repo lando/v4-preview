@@ -85,6 +85,21 @@ pub fn credential_failures_bucket(paths: Paths, owner_key: str) -> Bucket {
     make_bucket(path, "credential-convergence-failures/${owner_key}.json".clone(), 1, .Json, .None, true, .Fail, .Fail, false)
 }
 
+pub fn project_approval_bucket(paths: Paths) -> Bucket {
+    consent_bucket(paths, "host-approvals.json", 3, .Discard)
+}
+
+pub fn plugin_consent_bucket(paths: Paths) -> Bucket {
+    consent_bucket(paths, "native-plugin-consent.json", 1, .Fail)
+}
+
+fn consent_bucket(paths: Paths, key: str, version: u64, older: VersionPolicy) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_conf_root.clone(), key.clone()])
+    let bucket = make_bucket(path, key, version, .Json, .Some(384), false, .Fail, older, false)
+    bucket.spec.require_consent_owner = true
+    bucket
+}
+
 pub fn readiness_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "setup", "readiness.json"])
 }

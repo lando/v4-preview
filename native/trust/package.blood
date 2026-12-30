@@ -1,0 +1,5 @@
+Package {
+    name: "trust"
+    caps: [.Fs, .Env, .Clock, .Process]
+    deps: [Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }]
+}
