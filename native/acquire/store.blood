@@ -56,15 +56,20 @@ priv fn directory(path: str, mode: u32) needs { std.sys.Fs } fails { Failure } {
     if stat.kind != .Dir { fail .Cache }
 }
 
+priv fn absolute_roots(store: Store) -> bool {
+    let flavor = std.path.host_flavor()
+    std.path.is_abs_in(flavor, store.user_cache_root) && std.path.is_abs_in(flavor, store.user_data_root)
+}
+
 priv fn sources_root(store: Store) -> str needs { std.sys.Fs } fails { Failure } {
-    if !std.path.is_abs(store.user_cache_root) || !std.path.is_abs(store.user_data_root) { fail .Cache }
+    if !absolute_roots(store) { fail .Cache }
     std.sys.Fs.make_dir_all(store.user_cache_root) ?? fail .Cache
     let sources = std.path.join(store.user_cache_root, "sources")
     directory(sources, 0o755)?
     std.sys.Fs.resolve(sources) ?? fail .Cache
 }
 
-pub fn prepare_leases(store: Store) -> str needs { std.sys.Fs } fails { Failure } {
+pub fn prepare_source_leases(store: Store) -> str needs { std.sys.Fs } fails { Failure } {
     let leases = std.path.join(sources_root(store)?, ".leases")
     directory(leases, 0o700)?
     leases
@@ -72,12 +77,8 @@ pub fn prepare_leases(store: Store) -> str needs { std.sys.Fs } fails { Failure 
 
 priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
     needs { std.sys.Fs, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
-    if id.len() != (if kind == .Git { 40u64 } else { 64u64 }) { fail .InvalidLocator }
-    for i in 0..id.len() {
-        let c = id.byte(i)
-        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { fail .InvalidLocator }
-    }
-    let leases = prepare_leases(store)?
+    if !hex_id(id, if kind == .Git { 40 } else { 64 }) { fail .InvalidLocator }
+    let leases = prepare_source_leases(store)?
     let root = std.path.parent(leases) ?? fail .Cache
     std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
     let locks = std.path.join(store.user_data_root, "operation-locks")
@@ -235,16 +236,13 @@ priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
         .Err(.Checksum) => fail .ChecksumMismatch,
         .Err(error) => fail .FetchFailed(error),
     }
-    if kind == .Archive {
-        let data = std.sys.Fs.read_regular_bounded_nofollow(blob.path, LIMIT) ?? fail .ExtractFailed
-        extract(data, tree)?
-    }
+    if kind == .Archive { extract(blob.path, e.stage, tree)? }
     publish(e, input.url, .None)?
 }
 
 pub layer Sources.Live: Sources needs {
     std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader,
-    std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Dns, std.sys.TlsRoots
+    std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.TlsRoots
 } {
     fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File)? }
     fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive)? }

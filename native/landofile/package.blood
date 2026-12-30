@@ -2,9 +2,5 @@ Package {
     name: "landofile"
     version: "0.1.0"
     caps: [.Fs, .Env]
-    ffi: Ffi {
-        symbols: ["lando_read_load_file_v1"]
-        common: Link { c_sources: ["file_read.c"] }
-    }
     deps: [Dep { name: "config", caps: [] }]
 }

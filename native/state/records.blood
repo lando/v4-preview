@@ -67,6 +67,18 @@ pub fn resource_ownership_bucket(paths: Paths, provider_plugin: str, owner_key: 
     make_bucket(path, "resource-ownership/${owner_key}.json".clone(), 4, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
+pub fn app_build_results_bucket(paths: Paths, owner: str) -> Bucket {
+    let key = "build-results-owned/${owner}.bin"
+    let path = join_for(.Linux, [paths.roots.user_cache_root.clone(), key.clone()])
+    make_bucket(path, key, 5, .Binary, .None, true, .Quarantine, .Discard, false)
+}
+
+pub fn artifact_build_results_bucket(paths: Paths) -> Bucket {
+    let key = "artifact-build-results.bin"
+    let path = join_for(.Linux, [paths.roots.user_cache_root.clone(), key.clone()])
+    make_bucket(path, key, 2, .Binary, .None, true, .Quarantine, .Discard, false)
+}
+
 pub fn app_data_identity_bucket(paths: Paths, owner_key: str) -> Bucket {
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "app-data-identity", "${owner_key}.json"])
     make_bucket(path, "app-data-identity/${owner_key}.json".clone(), 2, .Json, .None, true, .Fail, .Fail, false)
@@ -191,7 +203,7 @@ fn normalize_absolute_path(path: str) -> str {
 
 /// Resolve an app root that may already be deleted through its nearest existing
 /// parent. A dangling symlink is refused because its destination is unknown.
-fn canonical_missing_app_root(root: str) -> Result<str, LockError> needs { std.sys.Fs } {
+pub fn canonical_missing_app_root(root: str) -> Result<str, LockError> needs { std.sys.Fs } {
     let absolute = if std.path.is_abs(root.clone()) {
         normalize_absolute_path(root.clone())
     } else {
@@ -359,15 +371,20 @@ priv fn in_use_sentinel(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "in-use.lck"])
 }
 
-pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, LockError>
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
+pub fn acquire_in_use(paths: Paths, mode: InUseMode) -> Result<LockHandle, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
     let sentinel = in_use_sentinel(paths)
     let owner = LockOwner { token: "in-use-${std.sys.Process.pid()}-${now_ms()}" }
     let options = match mode {
         .Shared => LockOptions { mode: .Shared, wait: .Brief, timeout_ms: .Some(250) }
         .Exclusive => LockOptions { mode: .Exclusive, wait: .Operation, timeout_ms: .Some(0) }
     }
-    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
+    lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options)
+}
+
+pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    let handle = match acquire_in_use(paths, mode) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
     }

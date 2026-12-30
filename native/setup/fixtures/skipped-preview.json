@@ -1,0 +1,15 @@
+{
+  "apiVersion": "v4",
+  "command": "meta:setup",
+  "ok": true,
+  "result": {
+    "dryRun": true,
+    "providerId": "lando",
+    "selectionSource": "flag",
+    "elevation": { "state": "not-needed" },
+    "changes": [],
+    "notices": ["The network trust probe was skipped."]
+  },
+  "warnings": [],
+  "deprecations": []
+}

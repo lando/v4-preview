@@ -1,7 +1,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "mbedtls/asn1write.h"
 #include "mbedtls/oid.h"
+#include "mbedtls/pem.h"
+#include "mbedtls/platform_util.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
 #ifdef _WIN32
@@ -123,6 +126,29 @@ int lando_fetch_inspect(const char *pem, char *out, size_t cap, uint32_t *ca, ui
     return rc;
 }
 
+/* mkcert reads PrivateKeyInfo, not the PKCS#1 PEM that pk_write_key_pem emits. */
+static int write_pkcs8(const mbedtls_pk_context *key, unsigned char *out, size_t cap) {
+    static const char rsa_encryption[] = MBEDTLS_OID_PKCS1 "\x01";
+    unsigned char der[4096];
+    unsigned char *end = der + sizeof der;
+    int len = mbedtls_pk_write_key_der(key, der, sizeof der);
+    int rc = -1;
+    size_t pem_len = 0;
+    if (len > 0) {
+        unsigned char *p = end - len;
+        if (mbedtls_asn1_write_len(&p, der, (size_t)len) >= 0 &&
+            mbedtls_asn1_write_tag(&p, der, MBEDTLS_ASN1_OCTET_STRING) >= 0 &&
+            mbedtls_asn1_write_algorithm_identifier(&p, der, rsa_encryption, sizeof rsa_encryption - 1, 0) >= 0 &&
+            mbedtls_asn1_write_int(&p, der, 0) >= 0 &&
+            mbedtls_asn1_write_len(&p, der, (size_t)(end - p)) >= 0 &&
+            mbedtls_asn1_write_tag(&p, der, MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE) >= 0)
+            rc = mbedtls_pem_write_buffer("-----BEGIN PRIVATE KEY-----\n", "-----END PRIVATE KEY-----\n",
+                                          p, (size_t)(end - p), out, cap, &pem_len);
+    }
+    mbedtls_platform_zeroize(der, sizeof der);
+    return rc;
+}
+
 int lando_fetch_generate_rsa(uint32_t bits, unsigned char *out, size_t cap) {
     if (bits != 2048 && bits != 3072 && bits != 4096) return -1;
     enter();
@@ -135,7 +161,7 @@ int lando_fetch_generate_rsa(uint32_t bits, unsigned char *out, size_t cap) {
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
     int failed = psa_crypto_init() || psa_generate_key(&attributes, &id) ||
-        mbedtls_pk_copy_from_psa(id, &key) || mbedtls_pk_write_key_pem(&key, out, cap);
+        mbedtls_pk_copy_from_psa(id, &key) || write_pkcs8(&key, out, cap);
     mbedtls_pk_free(&key);
     psa_destroy_key(id);
     psa_reset_key_attributes(&attributes);

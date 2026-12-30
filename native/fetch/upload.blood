@@ -1,0 +1,44 @@
+namespace fetch
+
+priv enum Body { Empty, Bytes(u64), File(std.sys.Stat) }
+
+priv fn prepare_body(method: Method) -> Body needs { std.sys.Fs } fails { Failure } {
+    match method {
+        .Get => .Empty,
+        .Post(bytes) => .Bytes(bytes.len()),
+        .PostFile(path) => {
+            let stat = std.sys.Fs.lstat(path) ?? fail .InvalidRequest
+            if stat.kind != .File { fail .InvalidRequest }
+            .File(stat)
+        },
+    }
+}
+
+priv fn send_body(mut w: Wire, method: Method, body: Body)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, Bridge } fails { Failure } {
+    match body {
+        .Empty => {},
+        .Bytes(_) => {
+            let .Post(bytes) = method else { fail .InvalidRequest }
+            send_bytes(mut w, bytes)?
+        },
+        .File(original) => {
+            let .PostFile(path) = method else { fail .InvalidRequest }
+            let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .InvalidRequest
+            defer std.sys.Fs.close_quiet(move fd)
+            if !same_file(original, std.sys.Fs.stat_fd(fd) ?? fail .InvalidRequest) { fail .InvalidRequest }
+            let chunk = std.bytes.Bytes.with_capacity(BLOCK)
+            let remaining = original.len
+            while remaining > 0 {
+                chunk.clear()
+                let n = std.sys.Fs.read_some_max(fd, mut chunk, BLOCK) ?? fail .InvalidRequest
+                if n == 0 || n > remaining { fail .InvalidRequest }
+                remaining -= n
+                if remaining == 0 && !same_file(original, std.sys.Fs.stat_fd(fd) ?? fail .InvalidRequest) {
+                    fail .InvalidRequest
+                }
+                send_bytes(mut w, chunk.view_of())?
+            }
+        },
+    }
+}

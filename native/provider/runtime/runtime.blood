@@ -1,0 +1,1235 @@
+namespace provider_runtime
+
+@derive(std.Json)
+struct Acquisition {
+    kind: str = "file"
+    url: str = ""
+    sha256: str = ""
+    contextName: str = ""
+    path: str = ""
+    executable: bool = false
+    destination: str = ""
+}
+
+@derive(std.Json)
+struct BuildStep {
+    id: str = ""
+    phase: str = ""
+    command: Option<std.json.Value> = .None
+    user: Option<str> = .None
+    advisory: Option<std.json.Value> = .None
+    acquisitions: Vec<Acquisition> = []
+}
+
+@derive(std.Json)
+struct ProviderCommandSpec {
+    command: Vec<str>
+    cwd: Option<str> = .None
+    env: Option<Map<str, str>> = .None
+    stdin: Option<str> = .None
+    tty: Option<bool> = .None
+}
+
+pub struct AppCommand {
+    pub argv: Vec<str>
+    pub cwd: Option<str> = .None
+    pub env: Vec<(str, str)> = []
+    pub tty: bool = false
+    pub stdin: str = "ignore"
+}
+
+@derive(std.Json)
+struct Features {
+    buildSteps: Vec<BuildStep> = []
+}
+
+@derive(std.Json)
+struct Compose {
+    restart: Option<std.json.Value> = .None
+    shm_size: Option<std.json.Value> = .None
+    stop_signal: Option<std.json.Value> = .None
+    stop_grace_period: Option<std.json.Value> = .None
+    labels: Option<std.json.Value> = .None
+    healthcheck: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+struct ImageConfig {
+    Entrypoint: Option<Vec<str>> = .None
+    User: Option<str> = .None
+    Labels: Option<Map<str, str>> = .None
+}
+
+@derive(std.Json)
+struct ImageInspect {
+    Id: str = ""
+    Config: Option<ImageConfig> = .None
+    RepoDigests: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+struct ContainerState {
+    Status: str = ""
+    Running: bool = false
+    ExitCode: i64 = 0
+    OOMKilled: bool = false
+    Health: Option<ContainerHealth> = .None
+    StartedAt: Option<str> = .None
+    FinishedAt: Option<str> = .None
+}
+
+@derive(std.Json)
+struct ContainerHealth {
+    Status: str = ""
+    Log: Option<Vec<ContainerHealthCheck>> = .None
+}
+
+@derive(std.Json)
+struct ContainerHealthCheck {
+    Start: str = ""
+    End: str = ""
+}
+
+@derive(std.Json)
+struct ContainerMount {
+    Type: str = ""
+    Name: Option<str> = .None
+    Source: Option<str> = .None
+    Destination: str = ""
+    RW: Option<bool> = .None
+}
+
+@derive(std.Json)
+struct ContainerPort {
+    HostIp: str = ""
+    HostPort: str = ""
+}
+
+@derive(std.Json)
+struct ContainerEndpoint {
+    NetworkID: Option<str> = .None
+    Aliases: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+struct ContainerNetworkSettings {
+    Networks: Option<Map<str, ContainerEndpoint>> = .None
+    Ports: Option<Map<str, Option<Vec<ContainerPort>>>> = .None
+}
+
+@derive(std.Json)
+struct ContainerInspect {
+    Id: str = ""
+    Name: str = ""
+    State: Option<ContainerState> = .None
+    Config: Option<ContainerConfig> = .None
+    NetworkSettings: Option<ContainerNetworkSettings> = .None
+    Mounts: Option<Vec<ContainerMount>> = .None
+    RestartCount: Option<i64> = .None
+}
+
+@derive(std.Json)
+struct ContainerConfig {
+    Labels: Option<Map<str, str>> = .None
+    Image: str = ""
+    StopSignal: Option<std.json.Value> = .None
+    StopTimeout: Option<i64> = .None
+}
+
+@derive(std.Json)
+struct ExecCreate {
+    Id: str = ""
+}
+
+@derive(std.Json)
+struct ExecInspect {
+    Running: bool = false
+    ExitCode: Option<i64> = .None
+}
+
+@derive(std.Json)
+struct NetworkInspect {
+    Id: str = ""
+    Name: str = ""
+    Labels: Option<Map<str, str>> = .None
+}
+
+@derive(std.Json)
+struct VolumeInspect {
+    Name: str = ""
+    Labels: Option<Map<str, str>> = .None
+}
+
+@derive(std.Json)
+struct CreateResponse {
+    Id: str = ""
+}
+
+@derive(std.Json)
+struct ListRow {
+    Id: str = ""
+    Names: Option<Vec<str>> = .None
+    Labels: Option<Map<str, str>> = .None
+    State: Option<str> = .None
+    Status: Option<str> = .None
+}
+
+fn features_of(service: plan.ServicePlan) -> Features fails { Failure } {
+    match service.extensions.lookup("@lando/core/service-features") {
+        .Some(value) => match try std.json.decode<Features>(value.encode()) {
+            .Ok(decoded) => decoded,
+            .Err(_) => fail Failure.InvalidPlan {
+                message: "Service ${service.name} has malformed service-features metadata.".clone(),
+            },
+        },
+        .None => Features {},
+    }
+}
+
+fn compose_of(service: plan.ServicePlan) -> Compose fails { Failure } {
+    match service.extensions.lookup("compose") {
+        .Some(value) => match try std.json.decode<Compose>(value.encode()) {
+            .Ok(decoded) => decoded,
+            .Err(_) => fail Failure.InvalidPlan {
+                message: "Service ${service.name} has malformed compose metadata.".clone(),
+            },
+        },
+        .None => Compose {},
+    }
+}
+
+fn extension_str(service: plan.ServicePlan, key: str) -> Option<str> {
+    match service.extensions.lookup(key) {
+        .Some(.Str { value }) => .Some(value),
+        _ => .None,
+    }
+}
+
+fn compose_labels(service: plan.ServicePlan) -> Map<str, str> fails { Failure } {
+    match compose_of(service)?.labels {
+        .Some(value) => decode_string_map(value),
+        .None => Map.new<str, str>(),
+    }
+}
+
+fn decode_string_map(value: std.json.Value) -> Map<str, str> {
+    if !value.is_object() { return Map.new<str, str>() }
+    let text = value.encode()
+    match try std.json.decode<Map<str, str>>(text) {
+        .Ok(map) => map,
+        .Err(_) => Map.new<str, str>(),
+    }
+}
+
+fn last_index(text: str, needle: str) -> i64 {
+    let best = -1i64
+    let at = 0u64
+    loop {
+        if at > text.len() { break }
+        let found = text.find_from(needle, at) ?? break
+        best = found.to_i64()
+        at = found + 1
+    }
+    best
+}
+
+fn add_labels(mut target: Map<str, str>, source: Map<str, str>) {
+    let keys = source.keys_view()
+    for i in 0..keys.len() {
+        match source.lookup(keys[i]) {
+            .Some(value) => target.insert(keys[i].clone(), value),
+            .None => {},
+        }
+    }
+}
+
+
+fn component(value: str, max: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let dash = false
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let lower = if c >= 65 && c <= 90 { c + 32 } else { c }
+        let keep = lower >= 97 && lower <= 122 || lower >= 48 && lower <= 57
+        if keep {
+            if out.len() < max { out.push_byte(lower) }
+            dash = false
+        } else if !dash && out.len() > 0 && out.len() < max {
+            out.push_byte(45)
+            dash = true
+        }
+    }
+    while !out.is_empty() && out.byte(out.len() - 1) == 45 { out.truncate(out.len() - 1) }
+    out.to_str() ?? ""
+}
+
+fn number_text(value: f64) -> str {
+    if value == value.to_i64().to_f64() {
+        let n = value.to_i64()
+        if n < 0 { return "-${-n}" }
+        return "${n}"
+    }
+    "${value}"
+}
+
+fn to_octal(value: u64) -> str {
+    if value == 0 { return "0" }
+    let digits = "01234567"
+    let out = std.bytes.Bytes.new()
+    let n = value
+    let reversed = Vec.new<u8>()
+    while n > 0 {
+        reversed.push_byte(digits.byte(n % 8))
+        n = n / 8
+    }
+    while !reversed.is_empty() {
+        let last = reversed.len() - 1
+        out.push_byte(reversed[last])
+        reversed.pop() ?? 0
+    }
+    out.to_str() ?? "0"
+}
+
+fn make_uuid() -> str needs { std.sys.Random } fails { Failure } {
+    match try std.Uuid.v4() {
+        .Ok(value) => value.text(),
+        .Err(_) => fail Failure.Refused { message: "Cannot generate a volume instance id." },
+    }
+}
+
+fn parse_or_fail(response: engineapi.Response, operation: str) -> std.json.Value fails { Failure } {
+    let text = body_text(response)
+    match parse_json(text) {
+        .Some(value) => value,
+        .None => fail Failure.InvalidJson { operation: operation.clone() },
+    }
+}
+
+fn expect_status(response: engineapi.Response, operation: str, body: str) fails { Failure } {
+    if response.status >= 200 && response.status < 300 { return }
+    fail Failure.Http { operation: operation.clone(), status: response.status }
+}
+
+pub struct ApplyReport {
+    pub services: Vec<str>,
+    pub created: Vec<str>,
+    pub reused: Vec<str>,
+    pub started: Vec<str>,
+}
+
+// How each existing container was brought down. A container that was not running
+// has no elapsed time, because no stop request was sent.
+pub struct StopReceipt {
+    pub service: str,
+    pub container_id: str,
+    pub elapsed_ms: Option<u64> = .None,
+}
+
+pub struct StopReport {
+    pub stopped: Vec<str>,
+    pub receipts: Vec<StopReceipt> = [],
+}
+
+fn is_cancel_failure(error: Failure) -> bool {
+    match error {
+        .Transport { reason, .. } => reason is .Cancelled || reason is .Timeout,
+        _ => false,
+    }
+}
+
+fn rollback_created(client: Client, ids: Vec<str>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    let control = engineapi.Control { cancel_fd: -1, deadline_ms: 8000 }
+    for id in ids {
+        match try remove_container_by_id(client, id.clone(), control) {
+            .Ok(_) => {},
+            .Err(_) => {},
+        }
+    }
+}
+
+// --- Networks -----------------------------------------------------------------
+
+fn container_path(reference: str) -> str {
+    engineapi.build_path(["containers", reference.clone()])
+}
+
+fn inspect_container(client: Client, reference: str, control: engineapi.Control)
+    -> Option<ContainerInspect> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let response = get(client, "${container_path(reference)}/json", control, "container.inspect")?
+    if response.status == 404 { return .None }
+    if response.status != 200 {
+        fail Failure.Http { operation: "container.inspect", status: response.status }
+    }
+    match try std.json.decode<ContainerInspect>(body_text(response)) {
+        .Ok(value) => .Some(value),
+        .Err(_) => fail Failure.InvalidJson { operation: "container.inspect" },
+    }
+}
+
+fn container_labels_of(inspect: ContainerInspect) -> Labels {
+    match inspect.Config {
+        .Some(config) => match config.Labels {
+            .Some(map) => labels_from_map(map),
+            .None => Labels {},
+        },
+        .None => Labels {},
+    }
+}
+
+fn verify_container_owned(plan: plan.AppPlanBase, service: str, inspect: ContainerInspect)
+    -> OwnedContainer fails { Failure } {
+    claim_container(plan, service, inspect)?
+}
+
+fn create_container(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: str,
+    request: ContainerRequest, control: engineapi.Control)
+    -> str needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let name = container_name(plan, service.name)
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", "create"]),
+        [("name", name.clone())])
+    let response = post_json(client, path, request.body, control, "container.create")?
+    if response.status != 201 && response.status != 200 {
+        fail Failure.Http { operation: "container.create", status: response.status }
+    }
+    let created = parse_or_fail(response, "container.create")?
+    let id = jstr(created, "Id") ?? ""
+    if id.is_empty() { fail Failure.InvalidJson { operation: "container.create" } }
+    // Seed the service environment snapshot for login shells.
+    let env_pairs = env_of_service(service)
+    let snapshot = env_snapshot(env_pairs)
+    let tar = Tar.new()
+    let uid = 0u64
+    let gid = 0u64
+    match service.project_user {
+        .Some(project) => {
+            uid = project.uid.to_u64()
+            gid = project.gid.to_u64()
+        },
+        .None => {},
+    }
+    tar.add_owner("lando-service-environment", snapshot, 256, uid, gid)
+    let archive = tar.finish()
+    let archive_len = archive.len()
+    let req = engineapi.Request {
+        method: .Put,
+        path: "${prefix(client.runtime)}${engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "archive"]), [("path", "/etc")])}",
+        content_type: "application/x-tar",
+        control,
+    }
+    match try engineapi.request_upload(mutation_endpoint(client)?, req,
+        { i => if i == 0 { .Some(archive.clone()) } else { .None } }, .Some(archive_len)) {
+        .Ok(archived) => if archived.status != 200 {
+            fail Failure.Http { operation: "container.environment", status: archived.status }
+        },
+        .Err(reason) => fail transport("container.environment", reason),
+    }
+    id
+}
+
+fn start_container(client: Client, reference: str, control: engineapi.Control)
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "start"]), []), control, "container.start")?
+    if response.status == 204 || response.status == 304 || response.status == 200 { return }
+    fail Failure.Http { operation: "container.start", status: response.status }
+}
+
+fn remove_container_by_id(client: Client, id: str, control: engineapi.Control)
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let response = delete(client, engineapi.path_with_query(engineapi.build_path(["containers", id.clone()]), [("force", "true"), ("v", "true")]), control, "container.remove")?
+    if response.status == 200 || response.status == 204 || response.status == 404 { return }
+    fail Failure.Http { operation: "container.remove", status: response.status }
+}
+
+fn step_label(service_name: str, step: BuildStep, index: u64) -> str {
+    if !step.id.is_empty() { return step.id.clone() }
+    "${service_name}:step:${index + 1}"
+}
+
+fn string_list(value: std.json.Value, label: str, service_name: str) -> Vec<str> fails { Failure } {
+    let argv = Vec.new<str>()
+    if !value.is_array() {
+        fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has a command that is not a string or argv array.".clone(),
+        }
+    }
+    for i in 0..value.len() {
+        if value.at_view(i) is .Some(item) {
+            if item.as_str() is .Some(part) {
+                argv.push(part)
+            } else {
+                fail Failure.InvalidPlan {
+                    message: "Build step ${label} for service ${service_name} has a non-string command argument.".clone(),
+                }
+            }
+        }
+    }
+    argv
+}
+
+fn app_command(service_name: str, step: BuildStep, index: u64) -> AppCommand fails { Failure } {
+    let label = step_label(service_name, step, index)
+    let value = match step.command {
+        .Some(value) => value,
+        .None => fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has no command.".clone(),
+        },
+    }
+    let result = AppCommand { argv: Vec.new<str>() }
+    match value {
+        .Str { value } => {
+            result.argv.push("sh")
+            result.argv.push("-c")
+            result.argv.push(value.clone())
+        },
+        .List { .. } => result.argv = string_list(value, label, service_name)?,
+        .Object { .. } => {
+            let spec = match try std.json.decode<ProviderCommandSpec>(value.encode()) {
+                .Ok(decoded) => decoded,
+                .Err(_) => fail Failure.InvalidPlan {
+                    message: "Build step ${label} for service ${service_name} has a malformed provider command object.".clone(),
+                },
+            }
+            if spec.command.is_empty() {
+                fail Failure.InvalidPlan {
+                    message: "Build step ${label} for service ${service_name} has an empty provider command command.".clone(),
+                }
+            }
+            result.argv = spec.command
+            result.cwd = spec.cwd
+            result.tty = spec.tty ?? false
+            match spec.stdin {
+                .None => {},
+                .Some(mode) => if mode == "ignore" {
+                    result.stdin = "ignore"
+                } else if mode == "inherit" {
+                    result.stdin = "inherit"
+                } else {
+                    fail Failure.InvalidPlan {
+                        message: "Build step ${label} for service ${service_name} has an unsupported stdin mode ${mode}.".clone(),
+                    }
+                },
+            }
+            match spec.env {
+                .Some(map) => {
+                    let keys = map.keys_view()
+                    for i in 0..keys.len() {
+                        match map.lookup(keys[i]) {
+                            .Some(v) => result.env.push((keys[i].clone(), v)),
+                            .None => {},
+                        }
+                    }
+                },
+                .None => {},
+            }
+        },
+        _ => fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has a command that is not a string, argv array or provider command object.".clone(),
+        },
+    }
+    if result.argv.is_empty() {
+        fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has an empty command.".clone(),
+        }
+    }
+    result
+}
+
+fn app_step_identity(service: plan.ServicePlan, step: BuildStep, command: AppCommand) -> (Option<str>, Vec<(str, str)>) {
+    let env = Vec.new<(str, str)>()
+    let explicit: Option<str> = match step.user {
+        .Some(value) => .Some(value.clone()),
+        .None => .None,
+    }
+    if explicit is .Some(_) {
+        // explicit identity keeps only the command's own environment
+    } else {
+        match service.project_user {
+            .Some(project) => {
+                match service.home {
+                    .Some(.Persisted { value }) => env.push(("HOME", value.target.clone())),
+                    .Some(.Authored { value }) => env.push(("HOME", value.target.clone())),
+                    _ => {},
+                }
+                env.push(("LANDO_USER", project.name.clone()))
+                env.push(("LANDO_UID", "${project.uid}"))
+                env.push(("LANDO_GID", "${project.gid}"))
+            },
+            .None => {},
+        }
+    }
+    for pair in command.env { env.push((pair.0.clone(), pair.1.clone())) }
+    let user: Option<str> = match explicit {
+        .Some(value) => .Some(value.clone()),
+        .None => match service.project_user {
+            .Some(project) => {
+                let digits = true
+                for i in 0..project.name.len() {
+                    let c = project.name.byte(i)
+                    if c < 48 || c > 57 { digits = false; break }
+                }
+                if digits { .Some("${project.uid}:${project.gid}") } else { .Some(project.name.clone()) }
+            },
+            .None => .None,
+        },
+    }
+    (user, env)
+}
+
+fn validate_build_step(service_name: str, step: BuildStep, index: u64) fails { Failure } {
+    let label = step_label(service_name, step, index)
+    if step.phase == "app" {
+        let command = app_command(service_name, step, index)?
+        if command.tty {
+            fail Failure.Unsupported { feature: "Build step ${label} requests a TTY, which the native app-step runner does not support yet." }
+        }
+        if command.stdin == "inherit" {
+            fail Failure.Unsupported { feature: "Build step ${label} inherits stdin, which the native app-step runner does not support yet." }
+        }
+        return
+    }
+    if step.phase == "build" {
+        let value = match step.command {
+            .Some(value) => value,
+            .None => fail Failure.InvalidPlan {
+                message: "Build step ${label} for service ${service_name} has no command.".clone(),
+            },
+        }
+        match value {
+            .Str { .. } => {},
+            .List { .. } => {
+                let _ = string_list(value, label, service_name)?
+            },
+            _ => fail Failure.Unsupported {
+                feature: "Build step ${label} uses a provider command object in the artifact build phase.",
+            },
+        }
+        for acquisition in step.acquisitions {
+            if acquisition.kind != "file" {
+                fail Failure.Unsupported {
+                    feature: "Build step ${label} uses acquisition kind ${acquisition.kind}, which this provider does not support.",
+                }
+            }
+        }
+        return
+    }
+    fail Failure.Unsupported {
+        feature: "Build step ${label} uses unknown phase ${step.phase}.",
+    }
+}
+
+// Podman writes this on stderr when the exec exits before consuming stdin.
+// The reference drops that exact frame once exec inspect proves completion.
+fn is_podman_attach_copy_error(text: str) -> bool {
+    if !text.starts_with("Error: ") { return false }
+    if !text.ends_with("\n") { return false }
+    let inner = text[7..text.len() - 1]
+    if inner.contains("\n") || inner.contains("\r") { return false }
+    let rest = ""
+    if inner.starts_with("read unixpacket ") {
+        rest = inner[16..]
+    } else if inner.starts_with("write unixpacket ") {
+        rest = inner[17..]
+    } else {
+        return false
+    }
+    let attach = rest.find("/attach: ") ?? std.u64.MAX
+    if attach == 0 || attach >= rest.len() { return false }
+    let after = rest[attach + 9..]
+    after == "read: connection reset by peer" || after == "write: connection reset by peer" ||
+        after == "read: broken pipe" || after == "write: broken pipe"
+}
+
+fn append_frames(mut mux: engineapi.Multiplexer, chunk: [u8],
+    mut stdout: std.bytes.Bytes, mut stderr: std.bytes.Bytes, has_stdin: bool,
+    mut pending_diag: Option<Vec<u8>>) {
+    let frames = Vec.new<engineapi.Frame>()
+    mux.feed(chunk, mut frames)
+    for frame in frames {
+        if frame.stream == 2 {
+            let text = std.bytes.to_str(frame.data.view_of()) ?? ""
+            if has_stdin && is_podman_attach_copy_error(text) {
+                match pending_diag {
+                    .Some(bytes) => stderr.push_bytes(bytes.view_of()),
+                    .None => {},
+                }
+                pending_diag = .Some(frame.data.clone())
+                continue
+            }
+            match pending_diag {
+                .Some(bytes) => {
+                    stderr.push_bytes(bytes.view_of())
+                    pending_diag = .None
+                },
+                .None => {},
+            }
+            stderr.push_bytes(frame.data.view_of())
+        } else {
+            stdout.push_bytes(frame.data.view_of())
+        }
+    }
+}
+
+fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
+    workdir: Option<str>, env: Vec<(str, str)>, control: engineapi.Control, stdin_bytes: Vec<u8>,
+    tty: bool)
+    -> (str, i64, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    let has_stdin = !stdin_bytes.is_empty()
+    let parts = Vec.new<(str, str)>()
+    parts.push(("AttachStdout", "true"))
+    parts.push(("AttachStderr", "true"))
+    parts.push(("AttachStdin", if has_stdin { "true" } else { "false" }))
+    parts.push(("Cmd", std.json.encode(argv)))
+    parts.push(("Tty", if tty { "true" } else { "false" }))
+    match user {
+        .Some(name) => parts.push(("User", q(name))),
+        .None => {},
+    }
+    match workdir {
+        .Some(dir) => parts.push(("WorkingDir", q(dir))),
+        .None => {},
+    }
+    if !env.is_empty() {
+        let items = Vec.new<str>()
+        for pair in env { items.push("${pair.0}=${pair.1}") }
+        parts.push(("Env", json_string_array(items)))
+    }
+    let create = post_json(client, engineapi.build_path(["containers", container.clone(), "exec"]), json_object(parts), control, "exec.create")?
+    if create.status != 201 && create.status != 200 {
+        fail Failure.Http { operation: "exec.create", status: create.status }
+    }
+    let created = parse_or_fail(create, "exec.create")?
+    let exec_id = jstr(created, "Id") ?? ""
+    if exec_id.is_empty() { fail Failure.InvalidJson { operation: "exec.create" } }
+    let start_path = engineapi.build_path(["exec", exec_id.clone(), "start"])
+    let mux = engineapi.Multiplexer.new()
+    let stdout = std.bytes.Bytes.new()
+    let stderr = std.bytes.Bytes.new()
+    let pending_diag: Option<Vec<u8>> = .None
+    if has_stdin {
+        let req = engineapi.Request {
+            method: .Post,
+            path: "${prefix(client.runtime)}$start_path",
+            body: std.bytes.of_str("{\"Detach\":false,\"Tty\":false}"),
+            content_type: "application/json",
+            upgrade: true,
+            control,
+        }
+        let duplex = match try engineapi.open_duplex(mutation_endpoint(client)?, req) {
+            .Ok(value) => value,
+            .Err(reason) => fail transport("exec.start", reason),
+        }
+        let status = duplex.status
+        if status != 101 && status != 200 {
+            duplex.close()
+            fail Failure.Http { operation: "exec.start", status }
+        }
+        let outbound = std.bytes.Bytes.new()
+        outbound.push_bytes(stdin_bytes.view_of())
+        let offset = 0u64
+        let half_closed = false
+        let done = false
+        while !done {
+            let outcome: Option<engineapi.DuplexStepResult> = match try duplex.step(outbound, offset, 50) {
+                .Ok(value) => .Some(value),
+                .Err(reason) => {
+                    if reason is .Closed {
+                        .None
+                    } else {
+                        duplex.close()
+                        fail transport("exec.read", reason)
+                    }
+                },
+            }
+            match outcome {
+                .None => done = true,
+                .Some(step) => match step {
+                    .Read { data } => append_frames(mut mux, data.view_of(), mut stdout, mut stderr, has_stdin, mut pending_diag),
+                    .Wrote { count } => {
+                        offset += count
+                        if offset >= outbound.len() && !half_closed {
+                            duplex.end_stdin()
+                            half_closed = true
+                        }
+                    },
+                    .WriteClosed => {
+                        offset = outbound.len()
+                        half_closed = true
+                    },
+                    .Idle => {
+                        if offset >= outbound.len() && !half_closed {
+                            duplex.end_stdin()
+                            half_closed = true
+                        }
+                    },
+                    .Eof => done = true,
+                },
+            }
+        }
+        duplex.close()
+    } else {
+        let req = engineapi.Request {
+            method: .Post,
+            path: "${prefix(client.runtime)}$start_path",
+            body: std.bytes.of_str("{\"Detach\":false,\"Tty\":false}"),
+            content_type: "application/json",
+            control,
+        }
+        let stream = match try engineapi.open_stream(mutation_endpoint(client)?, req) {
+            .Ok(value) => value,
+            .Err(reason) => fail transport("exec.start", reason),
+        }
+        let status = stream.status
+        if status != 200 && status != 101 {
+            stream.close()
+            fail Failure.Http { operation: "exec.start", status }
+        }
+        loop {
+            let piece = match try stream.next() {
+                .Ok(value) => value,
+                .Err(reason) => { stream.close(); fail transport("exec.read", reason) },
+            }
+            match piece {
+                .Some(chunk) => append_frames(mut mux, chunk.view_of(), mut stdout, mut stderr, has_stdin, mut pending_diag),
+                .None => break,
+            }
+        }
+        stream.close()
+    }
+    let exit_code = wait_exec_exit(client, exec_id, control)?
+    // Exec inspect proved completion; drop Podman's trailing attach-copy diagnostic.
+    let _ = pending_diag
+    (std.bytes.to_str(stdout.view_of()) ?? "", exit_code, std.bytes.to_str(stderr.view_of()) ?? "")
+}
+
+fn wait_exec_exit(client: Client, exec_id: str, control: engineapi.Control) -> i64
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let attempts = 0u64
+    loop {
+        let response = get(client, engineapi.build_path(["exec", exec_id.clone(), "json"]), control, "exec.inspect")?
+        if response.status == 200 {
+            let inspect = match try std.json.decode<ExecInspect>(body_text(response)) {
+                .Ok(value) => value,
+                .Err(_) => fail Failure.InvalidJson { operation: "exec.inspect" },
+            }
+            if !inspect.Running {
+                if inspect.ExitCode is .Some(code) { return code }
+                return -1
+            }
+        }
+        attempts += 1
+        if attempts > 300 { fail Failure.Refused { message: "Exec ${exec_id} did not finish.".clone() } }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}
+
+fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, id: str,
+    control: engineapi.Control) -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let started = std.perf.now_ns()
+    let hc = service.healthcheck ?? return
+    if hc.kind is .None { return }
+    let interval = if hc.interval_seconds <= 0.0 { 1.0 } else { hc.interval_seconds }
+    let retries = if hc.retries <= 0 { 1 } else { hc.retries }
+    let start_period = hc.start_period_seconds ?? 0.0
+    let limit_seconds = start_period + (interval * retries.to_f64()) + hc.timeout_seconds + 5.0
+    let limit_ns = (limit_seconds * 1000000000.0).to_u64()
+    loop {
+        let inspect = inspect_container(client, id, control)?
+        match inspect {
+            .Some(found) => match found.State {
+                .Some(state) => {
+                    if state.Health is .Some(health) {
+                        if health.Status == "healthy" { return }
+                        if health.Status == "unhealthy" {
+                            fail Failure.Refused { message: "Service ${service.name} reported unhealthy.".clone() }
+                        }
+                        if !state.Running && state.Status != "created" {
+                            fail Failure.Refused { message: "Service ${service.name} exited before becoming healthy (exit ${state.ExitCode}).".clone() }
+                        }
+                    } else if !state.Running && state.Status != "created" {
+                        fail Failure.Refused { message: "Service ${service.name} exited during startup (exit ${state.ExitCode}).".clone() }
+                    } else {
+                        return
+                    }
+                },
+                .None => {},
+            },
+            .None => fail Failure.Refused { message: "Service ${service.name} disappeared while waiting for health.".clone() },
+        }
+        if std.perf.now_ns() > started + limit_ns {
+            fail Failure.Refused { message: "Service ${service.name} did not become healthy in time.".clone() }
+        }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+fn wait_completed(client: Client, service: plan.ServicePlan, id: str, control: engineapi.Control)
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let started = std.perf.now_ns()
+    let limit_ns = 600u64 * 1000000000
+    loop {
+        let inspect = inspect_container(client, id, control)?
+        match inspect {
+            .Some(found) => match found.State {
+                .Some(state) => {
+                    if !state.Running && state.Status != "created" {
+                        if state.ExitCode != 0 {
+                            fail Failure.Refused { message: "Service ${service.name} exited with code ${state.ExitCode}.".clone() }
+                        }
+                        return
+                    }
+                },
+                .None => {},
+            },
+            .None => fail Failure.Refused { message: "Service ${service.name} disappeared before completion.".clone() },
+        }
+        if std.perf.now_ns() > started + limit_ns {
+            fail Failure.Refused { message: "Service ${service.name} did not complete in time.".clone() }
+        }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+}
+
+fn service_order(plan: plan.AppPlanBase) -> Vec<str> {
+    let names = Vec.new<str>()
+    let keys = plan.services.keys_view()
+    for i in 0..keys.len() { names.push(keys[i].clone()) }
+    let ordered = Vec.new<str>()
+    let remaining = Vec.new<str>()
+    for name in names { remaining.push(name.clone()) }
+    loop {
+        if remaining.is_empty() { break }
+        let picked = -1i64
+        for i in 0..remaining.len() {
+            let candidate = remaining[i]
+            let service = match plan.services.lookup(candidate.clone()) {
+                .Some(value) => value,
+                .None => continue,
+            }
+            let ready = true
+            for dep in service.depends_on {
+                if ordered.contains(dep.service) || dep.service == candidate { continue }
+                ready = false
+                break
+            }
+            if ready {
+                picked = i.to_i64()
+                break
+            }
+        }
+        if picked < 0 {
+            // Cycle: preserve declaration order for the rest.
+            for item in remaining { ordered.push(item.clone()) }
+            break
+        }
+        let index = picked.to_u64()
+        let chosen = remaining[index].clone()
+        ordered.push(chosen)
+        let next = Vec.new<str>()
+        for i in 0..remaining.len() {
+            if i != index { next.push(remaining[i].clone()) }
+        }
+        remaining = next
+    }
+    ordered
+}
+
+fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails { Failure } {
+    let keys = plan.services.keys_view()
+    for i in 0..keys.len() {
+        let service = match plan.services.lookup(keys[i].clone()) {
+            .Some(value) => value,
+            .None => fail Failure.MissingService { service: keys[i].clone() },
+        }
+        let _features = features_of(service)?
+        if client.runtime.helper_root is .Some(root) && helper_source(service).is_none() {
+            append_helper_mounts(mut service, root)?
+        }
+        let _identity = create_identity(plan, service)?
+        let build_features = features_of(service)?
+        let step_index = 0u64
+        for step in build_features.buildSteps {
+            validate_build_step(service.name, step.clone(), step_index)?
+            step_index += 1
+            if step.phase != "app" {
+                for acquisition in step.acquisitions {
+                    let _bytes = load_acquisition(client, acquisition)?
+                }
+            }
+        }
+        for mount in service.mounts {
+            match mount {
+                .Bind { value } => {
+                    if value.create_host_path is .Some(false) {
+                        if !(std.sys.Fs.exists(value.source) ?? false) {
+                            fail Failure.Refused {
+                                message: "ServiceStartError: cannot start service ${service.name}: bind mount ${value.target} source ${value.source} does not exist and createHostPath is false.".clone(),
+                            }
+                        }
+                    }
+                    if value.file_mode is .Some(_) {
+                        if !(std.sys.Fs.exists(value.source) ?? false) {
+                            fail Failure.Refused {
+                                message: "ServiceStartError: cannot start service ${service.name}: cannot read the file-mode bind source for ${value.target} at ${value.source}.".clone(),
+                            }
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        for dep in service.depends_on {
+            if plan.services.lookup(dep.service).is_none() {
+                fail Failure.InvalidPlan {
+                    message: "Service ${service.name} depends on missing service ${dep.service}.".clone(),
+                }
+            }
+        }
+    }
+}
+
+fn apply_services(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control, mut created_ids: Vec<str>)
+    -> (ApplyReport, Map<str, plan.ServicePlan>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+        std.sys.Clock, std.sys.Process, state.StateHost }
+    fails { Failure } {
+    let report = ApplyReport {
+        services: Vec.new<str>(), created: Vec.new<str>(),
+        reused: Vec.new<str>(), started: Vec.new<str>(),
+    }
+    let order = service_order(plan)
+    let applied = Map.new<str, plan.ServicePlan>()
+    for service_name in order {
+        let service = match plan.services.lookup(service_name.clone()) {
+            .Some(value) => value,
+            .None => fail Failure.MissingService { service: service_name.clone() },
+        }
+        let name = container_name(plan, service.name)
+        let image = ensure_image(client, records, service, control)?
+        let prepared_service = with_realized_artifact(service, image.artifact)?
+        if client.runtime.helper_root is .Some(root) && helper_source(prepared_service).is_none() {
+            append_helper_mounts(mut prepared_service, root)?
+        }
+        let identity = create_identity(plan, prepared_service)?
+        let reusable: Option<OwnedContainer> = .None
+        if inspect_container(client, name, control)? is .Some(found) {
+            let owned = verify_container_owned(plan, service.name, found)?
+            let same = match found.Config {
+                .Some(config) => match config.Labels {
+                    .Some(labels) => labels.lookup(CREATE_CONFIG_LABEL) == .Some(identity.fingerprint.clone()) &&
+                        labels.lookup(HOST_PROXY_CONTRACT_LABEL) == identity.labels.lookup(HOST_PROXY_CONTRACT_LABEL),
+                    .None => false,
+                },
+                .None => false,
+            }
+            if same {
+                reusable = .Some(owned)
+            } else {
+                if found.State is .Some(state) && state.Running {
+                    stop_container(client, owned_container_id(owned), control)?
+                }
+                remove_container_by_id(client, owned_container_id(owned), control)?
+            }
+        }
+        let container_id = match reusable {
+            .Some(owned) => {
+                report.reused.push(service.name.clone())
+                owned_container_id(owned)
+            },
+            .None => {
+                let request = build_container_request(client, plan, prepared_service, image.reference, identity, control)?
+                let id = create_container(client, plan, prepared_service, image.reference, request, control)?
+                created_ids.push(id.clone())
+                report.created.push(service.name.clone())
+                id
+            },
+        }
+        let .Some(current) = inspect_container(client, container_id, control)? else {
+            fail Failure.Refused { message: "The container for ${service.name} disappeared before start.".clone() }
+        }
+        let verified = verify_container_owned(plan, service.name, current)?
+        if owned_container_id(verified) != container_id {
+            fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+        }
+        let running = current.State is .Some(state) && state.Running
+        if !running {
+            start_container(client, container_id, control)?
+            report.started.push(service.name.clone())
+        }
+        // Connect remaining Docker networks.
+        for attachment in service_attachments(plan, service.name) {
+            if client.runtime.dialect is .Docker && attachment.name != (app_network_name(plan) ?? "") {
+                ensure_network_connection(client, attachment.name, container_id, attachment.aliases, control)?
+            }
+        }
+        // App-phase build steps run inside the started container with the
+        // same identity a user command gets.
+        let app_index = 0u64
+        for step in features_of(service)?.buildSteps {
+            if step.phase != "app" { continue }
+            let command = app_command(service.name, step.clone(), app_index)?
+            let step_name = if step.id.is_empty() { "${app_index + 1}" } else { step.id.clone() }
+            let step_id = "${service.name}:app:${step_name}"
+            app_index += 1
+            let (user, env) = app_step_identity(service, step.clone(), command)
+            let attempt = AppBuildAttempt {
+                service: service.name.clone(), step: step_id.clone(), container: container_id.clone(),
+                key: app_build_key(client.runtime.core_version, prepared_service, step_id,
+                    app_build_command(step, command, env), user),
+            }
+            if app_build_cached(records, attempt)? { continue }
+            let started_at = std.sys.Clock.now()
+            let (_, exit_code, _) = exec_argv(client, container_id, command.argv, user, command.cwd, env, control, Vec.new<u8>(), command.tty)?
+            write_app_build(records, attempt, exit_code, (std.sys.Clock.now() - started_at).to_f64() / 1000000.0)?
+            if exit_code != 0 && step.advisory is .None {
+                fail Failure.Refused { message: "App build step ${step.id} for ${service.name} failed with exit code ${exit_code}.".clone() }
+            }
+        }
+        if service_health_completes(plan, service.name) {
+            wait_completed(client, service, container_id, control)?
+        } else {
+            wait_healthy(client, plan, service, container_id, control)?
+        }
+        report.services.push(service.name)
+        applied.insert(service_name.clone(), prepared_service)
+    }
+    (report, applied)
+}
+
+fn apply_base(client: Client, plan: plan.AppPlanBase, records: BuildRecords, control: engineapi.Control)
+    -> (ApplyReport, Map<str, plan.ServicePlan>) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+        std.sys.Clock, std.sys.Process, state.StateHost }
+    fails { Failure } {
+    ensure_networks(client, plan, control)?
+    ensure_volumes(client, plan, control)?
+    let created_ids = Vec.new<str>()
+    match try apply_services(client, plan, records, control, mut created_ids) {
+        .Ok(report) => report,
+        .Err(error) => {
+            if is_cancel_failure(error) {
+                rollback_created(client, created_ids)
+            }
+            fail error
+        },
+    }
+}
+
+pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, token: CancelToken)
+    -> PreparedApply needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let topology = desired.desired().topology()
+    require_locked_app(locked, topology)?
+    preflight(client, topology)?
+    let identity = record_engine(engine, locked.installation()).map { move value =>
+        plan.EngineIdentity { fingerprint: value.fingerprint, endpoint: value.endpoint }
+    }
+    PreparedApply { plan: topology, record: plan.applied_record(desired.desired().to_owned(), identity) }
+}
+
+pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
+    -> ApplyOutcome needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
+        std.sys.Process, state.StateHost }
+    fails { Failure } {
+    let client = engine_client(engine, token)?
+    let plan = prepared.plan.clone()
+    require_locked_app(locked, plan)?
+    let paths = locked.installation()
+    let previous = read_applied_plan(paths, plan.provider, plan.id)?
+    if previous is .Some(record) {
+        require_locked_app(locked, record.topology())?
+        verify_record_placement(engine, record)?
+    }
+    write_ownership(locked, plan, record_engine(engine, paths), previous)?
+    let (report, realized) = apply_base(client, plan, build_records(locked, plan), control_of(token))?
+    let record = prepared.record.clone()
+    record.services = realized
+    persist_applied(locked, record)?
+    ApplyOutcome {
+        services: report.services, created: report.created,
+        reused: report.reused, started: report.started,
+    }
+}
+
+fn service_health_completes(plan: plan.AppPlanBase, service_name: str) -> bool {
+    let keys = plan.services.keys_view()
+    for i in 0..keys.len() {
+        match plan.services.lookup(keys[i]) {
+            .Some(service) => for dep in service.depends_on {
+                if dep.service == service_name && dep.condition is .ServiceCompletedSuccessfully && dep.required {
+                    return true
+                }
+            },
+            .None => {},
+        }
+    }
+    false
+}
+
+fn stop_container(client: Client, reference: str, control: engineapi.Control)
+    -> () needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "stop"]), []), control, "container.stop")?
+    if response.status == 204 || response.status == 304 || response.status == 200 || response.status == 404 { return }
+    fail Failure.Http { operation: "container.stop", status: response.status }
+}
+
+fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
+    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let stopped = Vec.new<str>()
+    let receipts = Vec.new<StopReceipt>()
+    let order = service_order(plan)
+    // Reverse dependency order for stop.
+    let i = order.len()
+    while i > 0 {
+        i -= 1
+        let name = order[i]
+        let service = match plan.services.lookup(name) {
+            .Some(value) => value,
+            .None => continue,
+        }
+        let container = container_name(plan, service.name)
+        let found = inspect_container(client, container, control)?
+        match found {
+            .Some(inspect) => {
+                let owned = verify_container_owned(plan, service.name, inspect)?
+                let running = match inspect.State {
+                    .Some(state) => state.Running,
+                    .None => false,
+                }
+                let elapsed_ms: Option<u64> = .None
+                if running {
+                    let asked = std.perf.now_ns()
+                    stop_container(client, owned_container_id(owned), control)?
+                    elapsed_ms = .Some((std.perf.now_ns() - asked) / 1000000)
+                    stopped.push(service.name.clone())
+                }
+                receipts.push(StopReceipt {
+                    service: service.name.clone(), container_id: owned_container_id(owned), elapsed_ms,
+                })
+            },
+            .None => {},
+        }
+    }
+    StopReport { stopped, receipts }
+}
+
+pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)
+    -> VerifiedAppliedTarget needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let _client = engine_client(engine, token)?
+    let plan = record.topology()
+    require_locked_app(locked, plan)?
+    verify_record_placement(engine, record)?
+    VerifiedAppliedTarget { plan }
+}
+
+fn verify_record_placement(engine: CheckedEngine, record: plan.AppliedAppPlan) fails { Failure } {
+    if record.engine_identity is .Some(recorded) {
+        let identity = EngineIdentity { fingerprint: recorded.fingerprint.clone(), endpoint: recorded.endpoint.clone() }
+        if !placement_matches(identity, engine.identity) { fail placement_refused(identity, engine.identity) }
+    }
+}
+
+pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken)
+    -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let plan = verified_plan(target)
+    require_locked_app(locked, plan)?
+    stop_base(client, plan, control_of(token))?
+}

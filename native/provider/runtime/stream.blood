@@ -1,0 +1,303 @@
+namespace provider_runtime
+
+const STREAM_READ_MAX: u64 = 65536
+
+pub struct ExecSpec {
+    pub argv: Vec<str>
+    pub user: Option<str> = .None
+    pub cwd: Option<str> = .None
+    pub env: Vec<(str, str)> = []
+    pub tty: bool = false
+    pub rows: u64 = 0
+    pub cols: u64 = 0
+    pub attach_stdin: bool = true
+}
+
+pub struct ExecChunk {
+    pub channel: str
+    pub bytes: Vec<u8>
+}
+
+pub enum ExecRead {
+    Data(ExecChunk)
+    Idle
+    Eof
+}
+
+pub struct ExecExit {
+    pub exit_code: i64
+}
+
+pub linear struct ExecStream {
+    duplex: engineapi.Duplex
+    mux: engineapi.Multiplexer
+    ready: Vec<ExecChunk>
+    exec_id: str
+    client: Client
+    control: engineapi.Control
+    stdin_open: bool
+    eof: bool
+}
+
+pub struct LogTarget {
+    pub service: str
+    pub container: OwnedContainer
+}
+
+pub fn own_container(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str, token: CancelToken)
+    -> OwnedContainer needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let found = inspect_container(client, container_name(record.topology(), service), control_of(token))?
+    match found {
+        .None => fail Failure.Refused { message: "Service ${service} has no container.".clone() },
+        .Some(inspect) => claim_container(record.topology(), service, inspect)?,
+    }
+}
+
+pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, token: CancelToken)
+    -> ExecStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let control = control_of(token)
+    let container = owned_container_id(target)
+    let parts = Vec.new<(str, str)>()
+    parts.push(("AttachStdout", "true"))
+    parts.push(("AttachStderr", "true"))
+    parts.push(("AttachStdin", if spec.attach_stdin { "true" } else { "false" }))
+    parts.push(("Cmd", std.json.encode(spec.argv)))
+    parts.push(("Tty", if spec.tty { "true" } else { "false" }))
+    match spec.user {
+        .Some(name) => parts.push(("User", q(name))),
+        .None => {},
+    }
+    match spec.cwd {
+        .Some(dir) => parts.push(("WorkingDir", q(dir))),
+        .None => {},
+    }
+    if !spec.env.is_empty() {
+        let items = Vec.new<str>()
+        for pair in spec.env { items.push("${pair.0}=${pair.1}") }
+        parts.push(("Env", json_string_array(items)))
+    }
+    let create = post_json(client, engineapi.build_path(["containers", container.clone(), "exec"]),
+        json_object(parts), control, "exec.create")?
+    if create.status != 201 && create.status != 200 {
+        fail Failure.Http { operation: "exec.create", status: create.status }
+    }
+    let created = parse_or_fail(create, "exec.create")?
+    let exec_id = jstr(created, "Id") ?? ""
+    if exec_id.is_empty() { fail Failure.InvalidJson { operation: "exec.create" } }
+    let start_path = engineapi.build_path(["exec", exec_id.clone(), "start"])
+    let req = engineapi.Request {
+        method: .Post,
+        path: "${prefix(client.runtime)}$start_path",
+        body: std.bytes.of_str("{\"Detach\":false,\"Tty\":${spec.tty}}"),
+        content_type: "application/json",
+        upgrade: spec.attach_stdin || spec.tty,
+        control,
+    }
+    let duplex = match try engineapi.open_duplex(mutation_endpoint(client)?, req) {
+        .Ok(value) => value,
+        .Err(reason) => fail transport("exec.start", reason),
+    }
+    if duplex.status != 101 && duplex.status != 200 {
+        let status = duplex.status
+        duplex.close()
+        fail Failure.Http { operation: "exec.start", status }
+    }
+    ExecStream {
+        duplex,
+        mux: engineapi.Multiplexer.new(),
+        ready: Vec.new<ExecChunk>(),
+        exec_id,
+        client,
+        control,
+        stdin_open: spec.attach_stdin,
+        eof: false,
+    }
+}
+
+pub fn ExecStream.write(mut stream: ExecStream, bytes: Vec<u8>) -> u64
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    if !stream.stdin_open || bytes.is_empty() { return 0 }
+    let payload = std.bytes.Bytes.new()
+    payload.push_bytes(bytes.view_of())
+    match try stream.duplex.write_some(payload, 0) {
+        .Ok(count) => count,
+        .Err(reason) => fail transport("exec.write", reason),
+    }
+}
+
+pub fn ExecStream.end_stdin(mut stream: ExecStream) needs { std.sys.Net } {
+    if stream.stdin_open {
+        stream.duplex.end_stdin()
+        stream.stdin_open = false
+    }
+}
+
+// One read can carry several frames. They are kept in arrival order, and a frame
+// longer than the caller's limit is returned in pieces, so no output is lost.
+pub fn ExecStream.read(mut stream: ExecStream, max: u64) -> ExecRead
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    let limit = if max == 0 || max > STREAM_READ_MAX { STREAM_READ_MAX } else { max }
+    if !stream.ready.is_empty() {
+        let first = stream.ready[0].clone()
+        if first.bytes.len() <= limit {
+            stream.ready = stream.ready.slice(1, stream.ready.len())
+            return ExecRead.Data(first)
+        }
+        stream.ready[0].bytes = first.bytes.slice(limit, first.bytes.len())
+        return ExecRead.Data(ExecChunk { channel: first.channel, bytes: first.bytes.slice(0, limit) })
+    }
+    if stream.eof { return ExecRead.Eof }
+    let empty = std.bytes.Bytes.new()
+    let step = match try stream.duplex.step(empty, 0, 50) {
+        .Ok(value) => value,
+        .Err(reason) => {
+            if reason is .Closed {
+                stream.eof = true
+                return ExecRead.Eof
+            }
+            fail transport("exec.read", reason)
+        },
+    }
+    match step {
+        .Read { data } => {
+            let frames = Vec.new<engineapi.Frame>()
+            stream.mux.feed(data.view_of(), mut frames)
+            for frame in frames {
+                let channel = if frame.stream == 2 { "stderr" } else { "stdout" }
+                if frame.stream == 2 && is_podman_attach_copy_error(std.bytes.to_str(frame.data.view_of()) ?? "") { continue }
+                stream.ready.push(ExecChunk { channel, bytes: frame.data.clone() })
+            }
+            ExecRead.Idle
+        },
+        .Wrote { .. } => ExecRead.Idle,
+        .WriteClosed => {
+            stream.stdin_open = false
+            ExecRead.Idle
+        },
+        .Idle => ExecRead.Idle,
+        .Eof => {
+            stream.eof = true
+            ExecRead.Eof
+        },
+    }
+}
+
+pub fn ExecStream.resize(mut stream: ExecStream, cols: u64, rows: u64)
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    if cols == 0 || rows == 0 { return }
+    let path = engineapi.path_with_query(
+        engineapi.build_path(["exec", stream.exec_id.clone(), "resize"]),
+        [("w", "${cols}".clone()), ("h", "${rows}".clone())])
+    let response = post_empty(stream.client, path, stream.control, "exec.resize")?
+    if response.status != 200 && response.status != 201 && response.status != 204 {
+        fail Failure.Http { operation: "exec.resize", status: response.status }
+    }
+}
+
+pub fn ExecStream.finish(move stream: ExecStream) -> ExecExit
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let ExecStream { duplex, mux, ready, exec_id, client, control, stdin_open, eof } = stream
+    if stdin_open { duplex.end_stdin() }
+    duplex.close()
+    let exit_code = wait_exec_exit(client, exec_id, control)?
+    ExecExit { exit_code }
+}
+
+pub fn ExecStream.close(move stream: ExecStream) needs { std.sys.Net, std.sys.Poll } {
+    let ExecStream { duplex, mux, ready, exec_id, client, control, stdin_open, eof } = stream
+    duplex.close()
+}
+
+pub fn open_logs(engine: CheckedEngine, target: LogTarget, options: LogOptions, token: CancelToken)
+    -> LogStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = engine_client(engine, token)?
+    let control = control_of(token)
+    let container = owned_container_id(target.container)
+    let params = Vec.new<(str, str)>()
+    params.push(("stdout", "true"))
+    params.push(("stderr", "true"))
+    params.push(("follow", "${options.follow}".clone()))
+    params.push(("timestamps", "${options.timestamps}".clone()))
+    match options.tail {
+        .Some(count) => params.push(("tail", "${count}".clone())),
+        .None => {},
+    }
+    match options.since {
+        .Some(value) => params.push(("since", value.clone())),
+        .None => {},
+    }
+    let path = engineapi.path_with_query(
+        engineapi.build_path(["containers", container.clone(), "logs"]), params)
+    let req = engineapi.Request {
+        method: .Get,
+        path: "${prefix(client.runtime)}$path",
+        control,
+    }
+    let http = match try engineapi.open_stream(endpoint(client), req) {
+        .Ok(value) => value,
+        .Err(reason) => fail transport("logs.open", reason),
+    }
+    if http.status == 404 {
+        http.close()
+        fail Failure.Refused { message: "Service ${target.service} has no logs.".clone() }
+    }
+    if http.status != 200 {
+        let status = http.status
+        http.close()
+        fail Failure.Http { operation: "logs.open", status }
+    }
+    LogStream {
+        ready: Vec.new<LogLine>(),
+        index: 0,
+        leftover: "",
+        leftover_kind: "stdout",
+        service: target.service.clone(),
+        live: true,
+        timestamps: options.timestamps,
+        follower: LogFollower {
+            stream: http,
+            mux: engineapi.Multiplexer.new(),
+            ready: Vec.new<engineapi.Frame>(),
+            done: false,
+        },
+    }
+}
+
+fn stream_caller(engine: CheckedEngine, target: OwnedContainer, token: CancelToken)
+    -> ExecExit needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    let spec = ExecSpec { argv: ["true"], attach_stdin: false }
+    let stream = open_exec(engine, target, spec, token)?
+    match try ExecStream.resize(mut stream, 80, 24) {
+        .Ok(_) => {},
+        .Err(error) => {
+            stream.close()
+            fail error
+        },
+    }
+    match try ExecStream.read(mut stream, 4096) {
+        .Ok(_) => {},
+        .Err(error) => {
+            stream.close()
+            fail error
+        },
+    }
+    ExecStream.end_stdin(mut stream)
+    ExecStream.finish(stream)?
+}
+
+fn logs_caller(engine: CheckedEngine, target: LogTarget, token: CancelToken)
+    -> Option<LogLine> needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let options = LogOptions { follow: false, tail: .Some(10) }
+    let stream = open_logs(engine, target, options, token)?
+    let line = match try LogStream.next(mut stream) {
+        .Ok(value) => value,
+        .Err(error) => {
+            stream.close()
+            fail error
+        },
+    }
+    stream.close()
+    line
+}

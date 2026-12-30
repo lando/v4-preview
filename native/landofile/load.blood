@@ -9,6 +9,7 @@ pub struct Document {
     pub sources: Vec<AuthoredSource> = [],
     pub dependencies: Vec<Dependency> = [],
     pub issues: Vec<Error> = [],
+    pub validation_issues: Vec<Issue> = [],
 }
 
 priv fn layer_stem(layer: str) -> str {
@@ -45,7 +46,7 @@ priv fn utf8_cont(lead: u8, at: u64, b: u8) -> bool {
 }
 
 /// WHATWG decoding: one U+FFFD for each longest valid prefix of a broken sequence.
-pub fn utf8_lossy(bytes: Vec<u8>) -> str {
+pub fn utf8_lossy(bytes: [u8]) -> str {
     let out = std.text.Builder.new()
     let i = 0u64
     while i < bytes.len() {
@@ -66,10 +67,47 @@ pub fn utf8_lossy(bytes: Vec<u8>) -> str {
 }
 
 priv fn read_landofile_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    utf8_lossy(std.sys.Fs.read(path)?)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1048576)?
+    utf8_lossy(bytes.view_of())
 }
 
-priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env, LandofileRead } fails { Error, std.sys.IoError } {
+pub enum SearchStop { Marker, Bound, Root, Excluded }
+
+pub enum SearchResult { Found(str), Stopped { directory: str, reason: SearchStop } }
+
+pub fn search(start: str, excluded: Vec<str>) -> SearchResult needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = start.clone()
+    loop (n: u64 = 0) {
+        for root in excluded {
+            if dir == root || dir.starts_with("$root/") { return .Stopped { directory: dir, reason: .Excluded } }
+        }
+        let entries = std.sys.Fs.list(dir)?
+        for layer in layer_names() {
+            let stem = layer_stem(layer)
+            if present(entries, "$stem.yml") || present(entries, "$stem.ts") { return .Found(dir.clone()) }
+        }
+        if present(entries, ".lando.stop") { return .Stopped { directory: dir, reason: .Marker } }
+        if n == 64 { return .Stopped { directory: dir, reason: .Bound } }
+        let parent = std.path.parent(dir) ?? dir.clone()
+        if parent == dir { return .Stopped { directory: dir, reason: .Root } }
+        dir = parent
+        continue(n + 1)
+    }
+}
+
+pub fn discover(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    match search(start, [])? {
+        .Found(dir) => .Some(dir),
+        .Stopped { .. } => .None,
+    }
+}
+pub struct Layers {
+    pub files: Vec<str>,
+    pub names: Vec<str>,
+    pub contents: Vec<str>,
+}
+
+priv fn read_layers(root: str) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let entries = std.sys.Fs.list(root)?
     let files: Vec<str> = []
     let layers: Vec<str> = []
@@ -87,21 +125,30 @@ priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env, L
         }
         if ts_found { fail Error.typescript("$root/$ts") }
         if !yaml_found { continue }
+        let physical = std.sys.Fs.resolve(path)?
+        if !physical.starts_with("$root/") || !(std.sys.Fs.stat(physical)?.kind is .File) {
+            fail Error.unsupported(path, "", "Landofile must be a regular file inside the project.")
+        }
         files.push(path.clone())
         layers.push(layer.clone())
-        contents.push(read_landofile_text(path)?)
+        contents.push(read_landofile_text(physical)?)
     }
     if files.is_empty() {
         fail Error.syntax(root, "No eligible Landofile layer found at $root.", "Specify a directory containing a Landofile.")
     }
+    Layers { files, names: layers, contents }
+}
+
+priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+    let layers = read_layers(root)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
-    let loaded = compile_contents(files, layers, contents, name, std.sys.Fs.resolve(root)?)?
+    let loaded = compile_contents(layers.files, layers.names, layers.contents, name)?
     loaded.root = root.clone()
     loaded
 }
 
-pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, LandofileRead } {
+pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
     match input {
         .OnDisk { root } => {
             try {
@@ -110,7 +157,8 @@ pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, 
                 if doc.issues.len() > 0 {
                     let issues: Vec<Issue> = []
                     for err in doc.issues { issues.push(Issue.from_error(err)) }
-                    return LoadReport { authored_sources: sources, issues: issues.clone(), outcome: .Invalid { issues } }
+                    return LoadReport { authored_sources: sources, issues: issues.clone(),
+                        validation_issues: doc.validation_issues.clone(), outcome: .Invalid { issues } }
                 }
                 match scoped_from_document(doc) {
                     .Ready(scoped) => LoadReport { authored_sources: sources, outcome: .Ready(scoped) },

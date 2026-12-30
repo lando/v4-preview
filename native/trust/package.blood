@@ -1,5 +1,9 @@
 Package {
     name: "trust"
     caps: [.Fs, .Env, .Clock, .Process]
-    deps: [Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }]
+    deps: [
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
+        Dep { name: "landofile", caps: [.Fs, .Env] },
+        Dep { name: "plan", caps: [] },
+    ]
 }

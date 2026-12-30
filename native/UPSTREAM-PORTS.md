@@ -72,3 +72,9 @@ cd "$(mktemp -d)" && mkdir -p .agents/skills/lando
 printf '%s\n' '# lando-generated:lando:agent-skills:skill owner=lando%3Aagent-skills' 'My local notes' > .agents/skills/lando/SKILL.md
 lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.md
 ```
+
+### Intentional CLI differences
+
+Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
+and **merged** views. The current TypeScript CLI prints their values. Names
+such as `pinned` and `pwdless` are not masked.

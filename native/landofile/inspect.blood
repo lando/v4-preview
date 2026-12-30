@@ -1,0 +1,57 @@
+namespace landofile
+
+pub struct AuthoredLayer {
+    pub file: str,
+    pub layer: str,
+    pub document: std.json.Value,
+    pub includes: bool = false,
+}
+
+pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let file = std.path.join(root, ".lando.yml")
+    let content = read_landofile_text(file)?
+    let doc = config.document()
+    let parsed = try { config.parse(mut doc, file, "canonical", content)? } catch {
+        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
+            fail Error { tag, file, layer, line, column, path, message, remediation },
+    }
+    from_config(doc, parsed)
+}
+
+pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let inputs = read_layers(root)?
+    let doc = config.document()
+    let output: Vec<AuthoredLayer> = []
+    let current: Option<u64> = .None
+    let includes = false
+    for i in 0..inputs.files.len() {
+        let file = inputs.files[i]
+        let layer = inputs.names[i]
+        let content = inputs.contents[i]
+        let parsed = if fold { parsed_root(mut doc, file, layer, content, Scope { root: root.clone() })? }
+            else { try { config.parse(mut doc, file, layer, content)? } catch {
+                config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
+                    fail Error { tag, file, layer, line, column, path, message, remediation },
+            } }
+        if fold {
+            let composition = Composition {}
+            let overlay = compose_source(mut doc, parsed, file, layer, Scope { root: root.clone() }, 0, mut composition)?
+            if composition.issues.len() > 0 { fail composition.issues[0].clone() }
+            if !composition.includes.is_empty() { includes = true }
+            let pending: Vec<Site> = []
+            let problems: Vec<Error> = []
+            let files = FileEvaluation { root: .Some(root.clone()) }
+            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], mut pending, mut problems, mut files)?
+            for error in problems {
+                if error.remediation.starts_with("Write {{ env.") { fail error.clone() }
+            }
+            current = .Some(if current is .Some(base) { merged(mut doc, base, overlay)? } else { overlay })
+        }
+        output.push(AuthoredLayer { file: file.clone(), layer: layer.clone(), document: from_config(doc, parsed) })
+    }
+    if current is .Some(index) {
+        output.push(AuthoredLayer { file: root.clone(), layer: "merged", document: from_config(doc, index), includes })
+    }
+    output
+}

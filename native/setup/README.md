@@ -6,9 +6,9 @@ SHA-256 verification, in-process archive extraction, runtime configuration
 files, private runtime directory preparation, delegated `systemd-run --user
 --scope` launch, state and readiness records, and `shutdown`.
 
-This package is a development entry point only right now; `meta:setup` and
-`apps:poweroff` are NOT routed in the shipped CLI until the Linux setup scope
-below is finished.
+The shipped CLI routes `setup` and `meta:setup` to this package. It refuses
+unported host steps by name before making changes. `apps:poweroff` belongs to
+the lifecycle package and calls the runtime-only shutdown API below.
 
 ## Typed entry points
 
@@ -20,21 +20,27 @@ below is finished.
 - `apply_setup(approved) -> Result<ReadyRuntime, Failure>` acquires the shared
   provider launch lock, re-observes an already healthy matching runtime, and
   otherwise stages, publishes, admits, launches, and verifies readiness.
-- `ensure_ready(ManagedTarget) -> Result<ReadyRuntime, Failure>` adopts or
-  relaunches an installed runtime without downloading and without replacing a
-  live runtime while it has running or paused containers.
-- `shutdown(ManagedTarget) -> Result<ShutdownResult, Failure>` takes the launch
-  lock, reads the container inventory, terminates the exact owned service,
-  removes its launch metadata, and cleans the rootless pause process only when
-  the runtime is quiescent.
+- `setup.ensure_ready(ManagedTarget) -> Result<ReadyRuntime, Failure>` is called
+  once before opening the engine for lifecycle, logs or exec. It returns the
+  answering `socket_path` for the selected target, adopting or relaunching an
+  installed runtime without downloading or replacing a live runtime while it
+  has running or paused containers. A missing install requires `lando setup`.
+  Pass an external target for probe-only behavior. Do not call this from poweroff,
+  which must not start an engine.
+- `setup.shutdown(ManagedTarget) -> Result<ShutdownResult, Failure>` is the last
+  call in poweroff, after lifecycle has stopped apps and decided that background
+  teardown is allowed. It must acquire the launch lock. It will not terminate the
+  managed service if its container inventory cannot be read or lists a container
+  not known to be stopped. `Failure.ShutdownBusy` names the blockers. External
+  engines are not stopped.
 
 `ManagedTarget` is opaque and carries its path-bound kind: Linux, WSL, macOS
 machine, Windows machine, or external. Only the Linux managed runtime and
 external socket probe are implemented here; other kinds refuse before
 mutation.
 
-The development argv parser and renderer stay in `setup/main.blood`; there is
-no exported `setup.run(argv)` command table entry.
+The shipped command uses the common argv parser and renderer. There is no
+standalone setup or poweroff dispatcher in this package.
 
 ## Acquisition and publication safety
 
@@ -49,6 +55,9 @@ runtime has launched and passed readiness. A failed launch restores the
 previous installation. A later setup under the provider launch lock clears
 stale stages, restores a missing runtime bin from the newest backup, and cleans
 old backups only after the replacement is healthy.
+Setup records `in-progress` under the launch lock before runtime changes.
+A normal failure records `failed`; a run interrupted before settlement leaves
+`in-progress` for the next setup to recover.
 
 ## Lifecycle proof
 
@@ -59,12 +68,47 @@ observes the service cgroup placement (`delegated` or `shared`) and records it
 in the launch record. Setup writes the reference `setup-state.json` and
 `readiness.json` shapes. Shutdown verifies the owned PID, reads the container
 inventory before termination, waits for exit, removes socket/pid metadata, and
-terminates only its own rootless pause process when no container is running or
-paused.
+terminates only its own rootless pause process after proving quiescence.
+
+## Local certificate authority
+
+Setup creates the shared local CA even with `--skip-install-ca`, which
+skips trust installation only. On Linux the directory follows `mkcert -CAROOT`:
+`CAROOT`, otherwise `XDG_DATA_HOME/mkcert`, otherwise `HOME/.local/share/mkcert`.
+Native setup uses `fetch.CertificateCrypto` rather than downloading or
+executing mkcert: it writes the same PEM files, encodes the private key as
+PKCS#8 so mkcert can read it, and shares the reference's `lando-root.lck`
+advisory lock. It never adds the CA to a trust store.
+
+The private stage holds the complete pair before `rootCA.pem` is linked into
+place. That certificate is the reference's write-once marker. If interrupted
+between publishing it and its key, native setup resumes only with the staged
+key that cryptographically matches that same certificate. Neither final file
+is replaced. A pre-existing certificate with no matching staged key is kept
+unchanged, even if its private key is missing.
+
+After building `lando`, `setupcaller.main`, and `fetch_probe.main` (the last
+as `dist/ca-fetch-probe`), run `bash setup/test-ca.sh /path/to/reference/lando`
+for the opt-in Linux cross-implementation and SIGKILL test. It uses disposable
+homes and a fake `sudo`, and never installs trust.
+
+## Shell profile
+
+Without `--skip-shell-integration` or `--no-interactive`, setup adds a
+`LANDO4 shellenv` block to the shell's startup file (or to
+`LANDO_SHELL_PROFILE`). It does not evaluate the profile, append a second
+matching block, or change its mode. It replaces stale blocks belonging to
+this installation and leaves foreign or malformed blocks alone. The profile
+write never elevates. The SSH-agent sidecar is a separate, unavailable step.
+
+`bash setup/test-shell-profile.sh /path/to/reference/worktree` compares file
+bytes and modes with the reference profile writer without starting its SSH
+sidecar. Run it after building `lando` and `dist/setupcaller`.
 
 ## Not ported yet
 
-- nftables (`nft`) provisioning for netavark network creation.
-- CA trust, proxy, and shell integration (explicit `--skip-*` flags are
-  required so setup refuses an unported feature instead of guessing).
+- Managed nftables (`nft`) provisioning for netavark network creation. Setup
+  requires an existing executable on `PATH` before it applies the runtime plan.
+- System trust installation, proxy ports and private DNS, and the SSH agent
+  sidecar. The profile writer does not yet update installed-binary receipts.
 - macOS and Windows managed runtimes; WSL targets are refused before mutation.

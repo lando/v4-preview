@@ -1,6 +1,7 @@
 namespace landofile
 
 pub struct Scope {
+    pub root: str = "",
     pub env: std.json.Value = json_object(),
     pub recipe: std.json.Value = json_object(),
     pub vars: std.json.Value = json_object(),

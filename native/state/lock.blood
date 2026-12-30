@@ -6,6 +6,7 @@ pub extern service StateHost {
     fn app_lock_leave(key: [u8]) = "lando_state_app_lock_leave_v1"
     fn consent_owner(fd: i32) -> i64 = "lando_state_consent_owner_v1"
     fn consent_mode(fd: i32) -> i64 = "lando_state_consent_mode_v1"
+    fn account(mut out: [u8]) -> i64 = "lando_state_account_v1"
 }
 
 
@@ -147,8 +148,17 @@ pub fn resolve_lock_path(location: LockLocation) -> Result<str, LockError> needs
     match location {
         .Sentinel { path } => realpath_parent(path.clone()),
         .Target { path } => {
+            match try std.sys.Fs.lstat(path.clone()) {
+                .Ok(_) => {},
+                .Err(error) => if error.kind is .NotFound {
+                    return realpath_parent("${path}.lck")
+                } else {
+                    return .Err(LockError.Io { path: path.clone(), message: "Could not inspect the lock target." })
+                },
+            }
             match try std.sys.Fs.resolve(path.clone()) {
-                .Ok(resolved) => .Ok("${resolved}.lck".clone()),
+                // A path that does not exist yet resolves too, so its directory may still be missing.
+                .Ok(resolved) => realpath_parent("${resolved}.lck"),
                 .Err(error) => if error.kind is .NotFound {
                     match realpath_parent("${path.clone()}.lck".clone()) {
                         .Ok(sentinel) => .Ok(sentinel),

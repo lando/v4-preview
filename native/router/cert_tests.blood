@@ -1,0 +1,199 @@
+namespace router
+
+
+test "setup creates a shared root once and never replaces an existing one" {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
+        let dir = create_temp_dir("router-cert-root-")?
+        defer remove_temp_dir(dir)
+        let first = ensure_root(dir.path, "tester", "host")?
+        assert first.starts_with("-----BEGIN CERTIFICATE-----")
+        assert std.sys.Fs.exists("${dir.path}/rootCA.pem")?
+        let second = ensure_root(dir.path, "other", "otherhost")?
+        assert second == first
+    }
+}
+
+test "issued leaves cover names, usages and lifetime and verify against the shared root" {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
+        let dir = create_temp_dir("router-cert-issue-")?
+        defer remove_temp_dir(dir)
+        let root = ensure_root(dir.path, "tester", "host")?
+        let now = std.sys.Clock.wall().ns / 1000000
+        let spec = CertificateSpec { cn: "web.app.lndo.site", sans: ["web.app.lndo.site", "*.app.lndo.site"] }
+        let issued = issue_leaf(dir.path, spec.clone(), now)?
+        let material = issued.0
+        let names = requested_names(spec)
+        assert certificate_pair_is_current(material.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
+        // A different requested name is not covered.
+        assert !certificate_pair_is_current(material.clone(), ["other.example.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
+        // The wildcard covers one label under it, not a deeper name.
+        assert certificate_pair_is_current(material.clone(), ["x.app.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
+        assert !certificate_pair_is_current(material.clone(), ["x.y.app.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
+        // Near expiry is reissued.
+        let late = now + 795 * 24 * 60 * 60 * 1000
+        assert !certificate_pair_is_current(material.clone(), names.clone(), late, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
+        // A wrong private key is rejected.
+        let other_spec = CertificateSpec { cn: "other.lndo.site", sans: ["other.lndo.site"] }
+        let other = issue_leaf(dir.path, other_spec, now)?
+        let mixed = CertificateMaterial { certificate: material.certificate.clone(), private_key: other.0.private_key.clone() }
+        assert !certificate_pair_is_current(mixed, names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
+        // A different root rejects the leaf.
+        let dir2 = create_temp_dir("router-cert-other-")?
+        defer remove_temp_dir(dir2)
+        let root2 = ensure_root(dir2.path, "tester", "host")?
+        assert !certificate_pair_is_current(material.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root2.clone()))
+        // Issuance itself rejects nothing; the checked result verifies.
+        assert CertificateCrypto.verify(material.certificate.clone(), root.clone(), now)
+    }
+}
+
+test "prepare reuses a current pair without issuance and reissues expired or wrong-name pairs" {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
+        let dir = create_temp_dir("router-cert-prepare-")?
+        defer remove_temp_dir(dir)
+        let root = ensure_root(dir.path, "tester", "host")?
+        let now = std.sys.Clock.wall().ns / 1000000
+        let spec = CertificateSpec { cn: "app.demo.lndo.site", sans: ["app.demo.lndo.site"] }
+        let request = CertificateRequest {
+            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            existing: Option.None, now_ms: now,
+        }
+        let first = prepare_certificate_pair(request)?
+        assert first.source == .Issued
+        let reused_request = CertificateRequest {
+            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            existing: Option.Some(CertificateMaterial { certificate: first.certificate.clone(), private_key: first.private_key.clone() }),
+            now_ms: now,
+        }
+        let second = prepare_certificate_pair(reused_request)?
+        assert second.source == .Reused
+        assert second.certificate == first.certificate
+        // Expired pair is issued fresh.
+        let late = now + 900 * 24 * 60 * 60 * 1000
+        let expired_request = CertificateRequest {
+            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            existing: Option.Some(CertificateMaterial { certificate: first.certificate.clone(), private_key: first.private_key.clone() }),
+            now_ms: late,
+        }
+        let third = prepare_certificate_pair(expired_request)?
+        assert third.source == .Issued
+        assert third.certificate != first.certificate
+        // Wrong name is issued fresh.
+        let wrong_spec = CertificateSpec { cn: "renamed.demo.lndo.site", sans: ["renamed.demo.lndo.site"] }
+        let wrong_request = CertificateRequest {
+            spec: wrong_spec, caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            existing: Option.Some(CertificateMaterial { certificate: first.certificate.clone(), private_key: first.private_key.clone() }),
+            now_ms: now,
+        }
+        let fourth = prepare_certificate_pair(wrong_request)?
+        assert fourth.source == .Issued
+        assert fourth.certificate != first.certificate
+    }
+}
+
+test "service leaf paths follow the readable stem plus name digest" {
+    let paths = service_certificate_paths("/data/certs", "owner", "Web.Service")
+    assert paths.0.starts_with("/data/certs/services/owner/web-service-")
+    assert paths.0.ends_with(".crt") && paths.1.ends_with(".key")
+    assert local_ca_certificate_path("/data/certs", "owner") == "/data/certs/services/owner/lando-local-ca.pem"
+    let bundle = local_ca_bundle_path("/data/certs/services/owner/lando-local-ca.pem", ["b", "a"])
+    assert bundle.starts_with("/data/certs/services/owner/lando-local-ca+")
+    assert bundle.ends_with(".pem")
+    let container = service_leaf_certificate_paths("Web.Service")
+    assert container.0 == "/etc/lando/certs/leaf/Web%2EService.crt"
+}
+
+fn tls_test_metadata() -> plan.PlanMetadata {
+    plan.PlanMetadata {
+        resolved_at: plan.ResolvedAt { epoch_milliseconds: 1 },
+        source: "test",
+        runtime: .V4,
+    }
+}
+
+fn tls_test_plan(owner_key: str, move mounts: Vec<plan.MountPlan>, move certs: Option<plan.CertificatePlan>) -> plan.AppPlan {
+    let services = Map.new<str, plan.ServicePlan>()
+    services.insert("web", plan.ServicePlan {
+        name: "web",
+        r#type: "lando",
+        provider: "lando",
+        environment: Map.new<str, plan.EnvironmentValue>(),
+        process_user: .Image(plan.ServiceProcessUserImage {}),
+        mounts: mounts,
+        endpoints: [],
+        routes: [],
+        depends_on: [],
+        certs: certs,
+        host_aliases: [],
+        metadata: tls_test_metadata(),
+        extensions: Map.new<str, std.json.Value>(),
+    })
+    plan.AppPlan {
+        id: "demo",
+        name: "demo",
+        slug: "demo",
+        root: "/srv/demo",
+        identity: Option.Some(plan.AppIdentity { app_root: "/srv/demo", owner_key: owner_key.clone() }),
+        provider: "lando",
+        services: services,
+        routes: [],
+        stores: [],
+        file_sync: [],
+        metadata: tls_test_metadata(),
+        extensions: Map.new<str, std.json.Value>(),
+        events: Map.new<str, Vec<plan.EventStepPlan>>(),
+    }
+}
+
+test "prepare_service_tls binds owner, certificate request and planned leaf sources" {
+    let owner_key = "owner"
+    let host = service_certificate_paths("/data/certs", owner_key, "web")
+    let leaf = service_leaf_certificate_paths("web")
+    let mounts: Vec<plan.MountPlan> = [
+        .Bind(plan.BindMountPlan {
+            source: host.0.clone(), target: leaf.0.clone(), read_only: true, realization: .Passthrough,
+        }),
+        .Bind(plan.BindMountPlan {
+            source: host.1.clone(), target: leaf.1.clone(), read_only: true, realization: .Passthrough,
+        }),
+    ]
+    let certs = Option.Some(plan.CertificatePlan { cn: "web.demo.lndo.site", sans: ["web.demo.lndo.site"], ca_id: "mkcert" })
+    let prepared = prepare_service_tls(tls_test_plan(owner_key, mounts, certs))?
+    assert RouteOwner.owner_key(PreparedActivation.owner(prepared.clone())) == owner_key
+    assert PreparedActivation.cert_source(prepared.clone()) == host.0
+    assert PreparedActivation.key_source(prepared.clone()) == host.1
+    assert PreparedActivation.request(prepared.clone()) == "mkcert\nweb.demo.lndo.site\nweb.demo.lndo.site"
+    assert PreparedActivation.digest(prepared).len() == 64
+    let missing = prepare_service_tls(tls_test_plan(owner_key, [], Option.Some(plan.CertificatePlan {
+        cn: "web.demo.lndo.site", sans: ["web.demo.lndo.site"], ca_id: "mkcert",
+    })))
+    match missing {
+        .Err(RouteError.Certificate { .. }) => {},
+        _ => assert false,
+    }
+}
+
+test "genuinely expired pair is reissued while a current pair is reused" {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
+        let dir = create_temp_dir("router-cert-expired-")?
+        defer remove_temp_dir(dir)
+        let root = ensure_root(dir.path, "tester", "host")?
+        let spec = CertificateSpec { cn: "old.demo.lndo.site", sans: ["old.demo.lndo.site"] }
+        let root_key = std.sys.Fs.read_text("${dir.path}/rootCA-key.pem")?
+        let start_ms = (std.time.parse_rfc3339("2024-01-01T00:00:00Z") ?? std.time.Timestamp { ns: 0 }).ns / 1000000
+        let end_ms = (std.time.parse_rfc3339("2024-02-01T00:00:00Z") ?? std.time.Timestamp { ns: 0 }).ns / 1000000
+        let issued_old = CertificateCrypto.issue_leaf(root.clone(), root_key, spec.clone(), "test@host", start_ms, end_ms)?
+        let expired = (issued_old, root.clone())
+        let now = std.sys.Clock.wall().ns / 1000000
+        let names = requested_names(spec.clone())
+        assert !certificate_pair_is_current(expired.0.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
+        let request = CertificateRequest {
+            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            existing: Option.Some(expired.0.clone()), now_ms: now,
+        }
+        let reissued = prepare_certificate_pair(request)?
+        assert reissued.source == .Issued
+        assert reissued.certificate != expired.0.certificate
+        assert certificate_pair_is_current(CertificateMaterial { certificate: reissued.certificate.clone(), private_key: reissued.private_key.clone() }, names, now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root))
+    }
+}

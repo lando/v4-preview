@@ -29,12 +29,8 @@ priv fn load_unreadable(file: str, authored: str) -> Error {
     Error.syntax(file, "Landofile load could not read $authored.", "Point load/import at a readable local file.")
 }
 
-pub extern service LandofileRead {
-    fn read(path: [u8], mut bytes: [u8]) -> u64 = "lando_read_load_file_v1"
-}
-
-priv fn load_file_bytes(path: str, source: config.Node, authored: str) -> Vec<u8>
-    needs { std.sys.Fs, LandofileRead } fails { Error } {
+priv fn load_file_bytes(path: str, source: config.Node, authored: str) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { Error } {
     let info = std.sys.Fs.lstat(path) ?? fail load_unreadable(source.file, authored)
     if !(info.kind is .File) { fail load_unreadable(source.file, authored) }
     let limit = 1_048_576u64
@@ -43,10 +39,7 @@ priv fn load_file_bytes(path: str, source: config.Node, authored: str) -> Vec<u8
             message: "Landofile load file $authored is ${info.len} bytes, over the $limit-byte limit.",
             remediation: "Use a smaller local file." }
     }
-    let bytes = Vec.filled(info.len, 0u8)
-    let status = LandofileRead.read(path, mut bytes)
-    if status != 0 { fail load_unreadable(source.file, authored) }
-    bytes
+    std.sys.Fs.read_regular_bounded_nofollow(path, limit) ?? fail load_unreadable(source.file, authored)
 }
 
 priv fn has_file_binding(value: std.json.Value) -> bool {
@@ -61,7 +54,7 @@ priv fn has_file_binding(value: std.json.Value) -> bool {
     false
 }
 
-priv fn decode_file_value(call: FileCall, bytes: Vec<u8>, source: config.Node, physical: str) -> std.json.Value fails { Error } {
+priv fn decode_file_value(call: FileCall, bytes: [u8], source: config.Node, physical: str) -> std.json.Value fails { Error } {
     let text = std.text.from_utf8_slice(bytes) ?? fail Error.syntax(source.file,
         "Landofile load file $physical is not valid UTF-8 text.",
         "Use the bytes decoder for binary content or provide UTF-8 text.")
@@ -81,7 +74,7 @@ priv fn decode_file_value(call: FileCall, bytes: Vec<u8>, source: config.Node, p
 }
 
 priv fn evaluate_file(mut state: FileEvaluation, call: FileCall, source: config.Node, path: Vec<PathPart>) -> std.json.Value
-    needs { std.sys.Fs, LandofileRead } fails { Error } {
+    needs { std.sys.Fs } fails { Error } {
     let .Some(root) = state.root else { fail load_unreadable(source.file, call.authored) }
     let parent = std.path.parent(source.file) ?? root.clone()
     let wanted = if std.path.is_abs(call.authored) { call.authored.clone() } else { std.path.join(parent, call.authored) }
@@ -92,7 +85,8 @@ priv fn evaluate_file(mut state: FileEvaluation, call: FileCall, source: config.
             message: "Landofile load path ${call.authored} is outside the app root.",
             remediation: "Move the file under the app root or run `lando config set landofileLoad.allowOutsideRoot true`." }
     }
-    let bytes = load_file_bytes(physical, source, call.authored)?
+    let content = load_file_bytes(physical, source, call.authored)?
+    let bytes = content.view_of()
     let value = decode_file_value(call, bytes, source, physical)?
     if has_file_binding(value) {
         fail Error.unsupported(source.file, format_path(path), "Reserved binding objects from load/import are not supported.")

@@ -3,6 +3,8 @@ import json
 import os
 import re
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
 
@@ -183,7 +185,8 @@ with open("cli/catalog.blood", "w") as out:
 # Only reviewed command owners may contribute routes. Libraries cannot opt in.
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
-    "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
+    "app:config", "app:config:validate", "app:config:lint", "app:trust", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
+    "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
 }
 
 
@@ -201,17 +204,27 @@ def write_handlers():
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
         ("meta:shellenv", "shellenv(inv)"),
+        ("meta:setup", "run_setup(inv)"),
+        ("meta:config", "meta_config(id, inv)"),
+        ("meta:global:config", "global_config(id, inv)"),
+        ("meta:global:config:validate", "global_config(id, inv)"),
+        ("app:config:describe", 'describe_config_command(id, inv, "Landofile")'),
+        ("meta:global:config:describe", 'describe_config_command(id, inv, "Global Landofile")'),
         ("meta:recipes:list", "recipes(id, inv)"),
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
-        ("app:config", "authored(id, inv)"),
-        ("app:config:validate", "authored(id, inv)"),
+        ("app:config", "app_config_read(id, inv)"),
+        ("app:config:explain", "app_config_explain(id, inv)"),
+        ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
+        ("app:trust", "app_trust(inv)"),
         ("experimental:config:fold", "fold(inv)"),
     ]
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
-        print("fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {", file=out)
+        print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
+    EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
@@ -221,7 +234,6 @@ def write_handlers():
         return .Some(finish(inv, static_cache_refresh()))
     }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
     if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
     if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
     if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
@@ -253,6 +265,22 @@ def write_routes(owners):
         print('    .None\n}', file=out)
 
 
+def embed_helper_payload():
+    helper = Path("../core/container-helper/dist")
+    if (helper / "linux-x64/lando-container-helper").is_file():
+        subprocess.run([sys.executable, "-B", "helper-payload/embed.py", "--dist", str(helper)], check=True)
+        return
+    stub_c = Path("helper-payload/payload.c")
+    if not stub_c.is_file():
+        stub_c.write_text(
+            "#include <stddef.h>\n"
+            "unsigned long long lando_router_helper_payload_len(unsigned int arch) { (void)arch; return 0; }\n"
+            "unsigned long long lando_router_helper_payload_copy(unsigned int arch, unsigned char *out, size_t out_len) {"
+            " (void)arch; (void)out; (void)out_len; return 0; }\n"
+        )
+
+
 if __name__ == "__main__":
+    embed_helper_payload()
     write_handlers()
     write_routes(())

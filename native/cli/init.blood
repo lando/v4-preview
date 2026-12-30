@@ -142,7 +142,7 @@ fn run_bundled_init(inv: Invocation) -> Option<u8>
 priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<InitManifest>, destination: str, recipe: str, paths: state.Paths, settings: state.Json) -> u8
     needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, HostSignals } {
     let store = acquire.Store { user_cache_root: paths.roots.user_cache_root.clone(), user_data_root: paths.roots.user_data_root.clone() }
-    if (try acquire.prepare_leases(store)).is_err() { return init_unavailable(inv, recipe, "cannot open the source cache.") }
+    if (try acquire.prepare_source_leases(store)).is_err() { return init_unavailable(inv, recipe, "cannot open the source cache.") }
     let selected = if !recipe.is_empty() { recipe.clone() } else if init_is_interactive(inv, input) {
         try { init_pick_recipe()? } catch { error => return init_answer_failure(inv, error) }
     } else { "empty" }

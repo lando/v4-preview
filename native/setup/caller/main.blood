@@ -1,0 +1,46 @@
+namespace setupcaller
+
+fn emit(text: str) -> u8 needs { std.sys.Stdio } {
+    if (try std.sys.Stdio.write_out("$text\n")).is_ok() { 0 } else { 2 }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Unix,
+    std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio } {
+    provide { state.StateHost } {
+        let args = std.os.args()
+        if args.len() != 1 { return 2 }
+        let host = state.current_host()
+        let roots = state.platform_defaults(host, state.Env.from_process())
+        let paths = state.paths_for(roots, host)
+        if args[0] == "hold-lock" {
+            return match state.with_provider_launch_lock(paths, { =>
+                if emit("locked") != 0 { 2 } else {
+                    let input = std.bytes.Bytes.new()
+                    if (try std.sys.Stdio.read_in(mut input)).is_ok() { 0u8 } else { 2u8 }
+                }
+            }) {
+                .Ok(status) => status,
+                .Err(_) => 2,
+            }
+        }
+        let target = setup.ManagedTarget.for_host(paths, host, false)
+        let result: Result<str, setup.Failure> = match args[0] {
+            "ready" => match setup.ensure_ready(target.clone()) {
+                .Ok(ready) => .Ok(ready.socket_path.clone()),
+                .Err(error) => .Err(error),
+            },
+            "shutdown" => match setup.shutdown(target.clone()) {
+                .Ok(receipt) => .Ok(receipt.state.clone()),
+                .Err(error) => .Err(error),
+            },
+            _ => return 2,
+        }
+        match result {
+            .Ok(text) => emit(text),
+            .Err(error) => {
+                let _ = emit("${error.tag()} ${error.message()}")
+                1
+            },
+        }
+    }
+}

@@ -1,0 +1,387 @@
+namespace provider_runtime
+
+@derive(Copy, Eq, Show)
+pub enum Dialect { Podman, Docker }
+
+@derive(Show)
+pub enum Failure {
+    Transport { operation: str, reason: engineapi.Failure },
+    Http { operation: str, status: u64 },
+    ImageTransfer { operation: str },
+    Refused { message: str },
+    MissingService { service: str },
+    Io { operation: str, path: str },
+    InvalidPlan { message: str },
+    InvalidJson { operation: str },
+    Unsupported { feature: str },
+    State { operation: str, message: str, remediation: str },
+}
+
+pub struct Runtime {
+    pub dialect: Dialect
+    pub socket: str
+    pub data_root: str = ""
+    pub cache_root: str = ""
+    pub helper_root: Option<str> = .None
+    pub acquisition_root: Option<str> = .None
+    pub core_version: str = "4.0.0-dev+native"
+}
+
+pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
+    helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime {
+    Runtime {
+        dialect, socket: socket.clone(), data_root: data_root.clone(),
+        cache_root: cache_root.clone(), helper_root: helper_root.clone(),
+        acquisition_root: acquisition_root.clone(),
+    }
+}
+
+pub struct Client {
+    pub runtime: Runtime
+    priv managed: Option<ManagedEngine> = .None
+}
+
+// Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
+// readability, EOF or error cancels the exchange promptly. deadline_ms is a
+// relative total budget (0 = none). The provider never closes cancel_fd.
+@derive(Copy, Eq)
+pub struct CancelToken {
+    pub cancel_fd: i32 = -1
+    pub deadline_ms: u64 = 0
+}
+
+pub fn CancelToken.none() -> CancelToken {
+    CancelToken { cancel_fd: -1, deadline_ms: 0 }
+}
+
+fn control_of(token: CancelToken) -> engineapi.Control {
+    engineapi.Control { cancel_fd: token.cancel_fd, deadline_ms: token.deadline_ms }
+}
+
+fn transport(operation: str, reason: engineapi.Failure) -> Failure {
+    Failure.Transport { operation: operation.clone(), reason }
+}
+
+fn endpoint(client: Client) -> engineapi.Endpoint {
+    let path = client.runtime.socket.clone()
+    match client.managed {
+        .Some(proof) => .VerifiedUnix { path, peer: proof.peer },
+        .None => .Unix { path },
+    }
+}
+
+fn mutation_endpoint(client: Client) -> engineapi.Endpoint needs { std.sys.Fs } fails { Failure } {
+    if client.managed is .Some(proof) { reverify_managed(proof)? }
+    endpoint(client)
+}
+
+fn prefix(runtime: Runtime) -> str {
+    match runtime.dialect {
+        .Podman => "/v6.0.0",
+        .Docker => "/v1.44",
+    }
+}
+
+fn send(client: Client, endpoint: engineapi.Endpoint, method: engineapi.Method, path: str, body: str,
+    content_type: str, control: engineapi.Control, operation: str)
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let req = engineapi.Request {
+        method,
+        path: "${prefix(client.runtime)}$path",
+        body: std.bytes.of_str(body),
+        content_type: content_type.clone(), control: control,
+    }
+    match try engineapi.request(endpoint, req) {
+        .Ok(response) => response,
+        .Err(reason) => fail transport(operation, reason),
+    }
+}
+
+fn get(client: Client, path: str, control: engineapi.Control, operation: str)
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    send(client, endpoint(client), .Get, path, "", "", control, operation)?
+}
+
+fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    send(client, mutation_endpoint(client)?, .Delete, path, "", "", control, operation)?
+}
+
+fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    send(client, mutation_endpoint(client)?, .Post, path, body, "application/json", control, operation)?
+}
+
+fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
+    -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    send(client, mutation_endpoint(client)?, .Post, path, "", "", control, operation)?
+}
+
+pub fn body_text(response: engineapi.Response) -> str {
+    std.bytes.to_str(response.body.view_of()) ?? ""
+}
+
+pub fn parse_json(text: str) -> Option<std.json.Value> {
+    match try std.json.decode<std.json.Value>(text) {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
+}
+
+pub fn jstr(value: std.json.Value, key: str) -> Option<str> {
+    if value.get_view(key) is .Some(field) { return field.as_str() }
+    .None
+}
+
+pub fn jint(value: std.json.Value, key: str) -> Option<i64> {
+    if value.get_view(key) is .Some(field) { return field.as_i64() }
+    .None
+}
+
+pub fn jbool(value: std.json.Value, key: str) -> Option<bool> {
+    if value.get_view(key) is .Some(field) { return field.as_bool() }
+    .None
+}
+
+pub fn json_object(pairs: Vec<(str, str)>) -> str {
+    let out = "{"
+    let first = true
+    for pair in pairs {
+        if !first { out.push(",") }
+        first = false
+        out.push(q(pair.0))
+        out.push(":")
+        out.push(pair.1)
+    }
+    out.push("}")
+    out
+}
+
+pub fn json_array(items: Vec<str>) -> str {
+    let out = "["
+    let first = true
+    for item in items {
+        if !first { out.push(",") }
+        first = false
+        out.push(item)
+    }
+    out.push("]")
+    out
+}
+
+pub fn json_string_array(items: Vec<str>) -> str {
+    let out = Vec.new<str>()
+    for item in items { out.push(q(item)) }
+    json_array(out)
+}
+
+pub fn labels_json(labels: Map<str, str>) -> str {
+    let out = "{"
+    let first = true
+    let keys = labels.keys_view()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        match labels.lookup(key) {
+            .Some(value) => {
+                if !first { out.push(",") }
+                first = false
+                out.push(q(key))
+                out.push(":")
+                out.push(q(value))
+            },
+            .None => {},
+        }
+    }
+    out.push("}")
+    out
+}
+
+// Labels this provider checks before it mutates or removes a resource.
+pub struct Labels {
+    pub app: Option<str> = .None,
+    pub app_root: Option<str> = .None,
+    pub data_root: Option<str> = .None,
+    pub service: Option<str> = .None,
+    pub provider: Option<str> = .None,
+    pub owner: Option<str> = .None,
+    pub volume_owner: Option<str> = .None,
+    pub selector: Option<str> = .None,
+    pub store: Option<str> = .None,
+    pub scope: Option<str> = .None,
+    pub kind: Option<str> = .None,
+    pub instance: Option<str> = .None,
+    pub role: Option<str> = .None,
+    pub network_role: Option<str> = .None,
+    pub scratch: Option<str> = .None,
+    pub scratch_id: Option<str> = .None,
+}
+
+pub fn read_labels(value: std.json.Value) -> Labels {
+    if value.get_view("Labels") is .Some(labels) {
+        return Labels {
+            app: jstr(labels, APP_LABEL),
+            app_root: jstr(labels, APP_ROOT_LABEL),
+            data_root: jstr(labels, DATA_ROOT_LABEL),
+            service: jstr(labels, SERVICE_LABEL),
+            provider: jstr(labels, PROVIDER_LABEL),
+            owner: jstr(labels, OWNER_LABEL),
+            volume_owner: jstr(labels, VOLUME_OWNER_LABEL),
+            selector: jstr(labels, VOLUME_SELECTOR_LABEL),
+            store: jstr(labels, STORE_LABEL),
+            scope: jstr(labels, SCOPE_LABEL),
+            kind: jstr(labels, KIND_LABEL),
+            instance: jstr(labels, VOLUME_INSTANCE_LABEL),
+            role: jstr(labels, ROLE_LABEL),
+            network_role: jstr(labels, NETWORK_ROLE_LABEL),
+            scratch: jstr(labels, SCRATCH_LABEL),
+            scratch_id: jstr(labels, SCRATCH_ID_LABEL),
+        }
+    }
+    Labels {}
+}
+
+pub fn container_labels_owned(plan: plan.AppPlanBase, service: str, labels: Labels) -> bool {
+    let app_ok = labels.app is .Some(app) && app == plan.id
+    let root_ok = labels.app_root is .Some(root) && root == app_root(plan)
+    let service_ok = labels.service is .Some(name) && name == service
+    let data_ok = match data_root(plan) {
+        .Some(root) => labels.data_root is .Some(found) && found == root,
+        .None => labels.data_root is .None,
+    }
+    if !(app_ok && root_ok && service_ok && data_ok) { return false }
+    if labels.provider is .Some(provider) && provider != plan.provider { return false }
+    if labels.owner is .Some(owner) && owner != owner_key(plan) { return false }
+    if labels.role is .Some(_) { return false }
+    if labels.scratch is .Some(_) || labels.scratch_id is .Some(_) { return false }
+    true
+}
+
+pub fn network_labels_owned(plan: plan.AppPlanBase, name: str, labels: Labels) -> bool {
+    if shared_network(plan) is .Some(shared) && name == shared {
+        if labels.network_role != .Some(SHARED_NETWORK_ROLE.clone()) { return false }
+        return match data_root(plan) {
+            .Some(root) => labels.data_root is .Some(found) && found == root,
+            .None => labels.data_root is .None,
+        }
+    }
+    let data_ok = match data_root(plan) {
+        .Some(root) => labels.data_root is .Some(found) && found == root,
+        .None => labels.data_root is .None,
+    }
+    data_ok &&
+        labels.app is .Some(app) && app == plan.id &&
+        labels.app_root is .Some(root) && root == app_root(plan) &&
+        labels.owner is .Some(owner) && owner == owner_key(plan) &&
+        (labels.provider is .None || labels.provider is .Some(provider) && provider == plan.provider)
+}
+
+pub fn volume_labels_owned(plan: plan.AppPlanBase, store: plan.DataStorePlan, labels: Labels) -> bool {
+    if is_global_cache(store) {
+        if labels.scope != .Some("global") { return false }
+        if labels.kind != .Some("cache") { return false }
+        if labels.volume_owner != .Some(GLOBAL_CACHE_OWNER.clone()) { return false }
+        if labels.selector != .Some(volume_selector(plan, store)) { return false }
+        if labels.store != .Some(store.name.clone()) { return false }
+        return true
+    }
+    let data_ok = match data_root(plan) {
+        .Some(root) => labels.data_root is .Some(found) && found == root,
+        .None => labels.data_root is .None,
+    }
+    if !data_ok { return false }
+    if labels.volume_owner != .Some(volume_owner(plan, store)) { return false }
+    if labels.selector != .Some(volume_selector(plan, store)) { return false }
+    if labels.store != .Some(store.name.clone()) { return false }
+    if labels.app != .Some(data_id(plan)) { return false }
+    true
+}
+
+pub fn host_path_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) ?? false
+}
+
+// Minimal USTAR archive writer for tar uploads (archive puts and build contexts).
+pub struct Tar {
+    pub out: std.bytes.Bytes,
+}
+
+pub fn Tar.new() -> Tar { Tar { out: std.bytes.Bytes.new() } }
+
+fn fill_octal(mut field: std.bytes.Bytes, value: u64) {
+    let width = field.len() - 1
+    let i = width
+    let n = value
+    while i > 0 {
+        i -= 1
+        field.set(i, 48 + (n % 8).to_u8())
+        n = n / 8
+    }
+    field.set(width, 0)
+}
+
+fn tar_header(name: str, size: u64, mode: u64, uid: u64, gid: u64) -> std.bytes.Bytes {
+    let header = std.bytes.Bytes.zeroed(512)
+    let copy = 0u64
+    while copy < name.len() && copy < 100 {
+        header.set(copy, name.byte(copy))
+        copy += 1
+    }
+    let field = std.bytes.Bytes.zeroed(8)
+    fill_octal(mut field, mode)
+    for i in 0..8 { header.set(100 + i, field.byte(i)) }
+    fill_octal(mut field, uid)
+    for i in 0..8 { header.set(108 + i, field.byte(i)) }
+    fill_octal(mut field, gid)
+    for i in 0..8 { header.set(116 + i, field.byte(i)) }
+    let size_field = std.bytes.Bytes.zeroed(12)
+    fill_octal(mut size_field, size)
+    for i in 0..12 { header.set(124 + i, size_field.byte(i)) }
+    let mtime = std.bytes.Bytes.zeroed(12)
+    fill_octal(mut mtime, 0)
+    for i in 0..12 { header.set(136 + i, mtime.byte(i)) }
+    for i in 0..8 { header.set(148 + i, 32) }
+    header.set(156, 48)
+    let magic = "ustar"
+    for i in 0..magic.len() { header.set(257 + i, magic.byte(i)) }
+    header.set(262, 0)
+    header.set(263, 48)
+    header.set(264, 48)
+    let sum = 0u64
+    for i in 0..512 { sum += header.byte(i).to_u64() }
+    // Checksum is six octal digits, NUL, space.
+    let i = 6u64
+    let n = sum
+    while i > 0 {
+        i -= 1
+        header.set(148 + i, 48 + (n % 8).to_u8())
+        n = n / 8
+    }
+    header.set(154, 0)
+    header.set(155, 32)
+    header
+}
+
+pub fn Tar.add(mut tar: Tar, name: str, content: str, mode: u64) {
+    tar.add_owner(name, content, mode, 0, 0)
+}
+
+pub fn Tar.add_owner(mut tar: Tar, name: str, content: str, mode: u64, uid: u64, gid: u64) {
+    let buffer = std.bytes.of_str(content)
+    tar.add_bytes_owner(name, buffer.view_of(), mode, uid, gid)
+}
+
+pub fn Tar.add_bytes_owner(mut tar: Tar, name: str, bytes: [u8], mode: u64, uid: u64, gid: u64) {
+    let size = bytes.len()
+    let header = tar_header(name, size, mode, uid, gid)
+    tar.out.push_bytes(header.view_of())
+    tar.out.push_bytes(bytes)
+    let pad = (512 - size % 512) % 512
+    let i = 0u64
+    while i < pad { tar.out.push_byte(0); i += 1 }
+}
+
+pub fn Tar.finish(move tar: Tar) -> Vec<u8> {
+    let i = 0u64
+    while i < 1024 { tar.out.push_byte(0); i += 1 }
+    std.bytes.Bytes.into_vec(move tar.out)
+}

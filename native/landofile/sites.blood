@@ -124,7 +124,7 @@ priv fn shell_error(node: config.Node, path: Vec<PathPart>, name: str, operator:
 }
 
 priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
-    needs { std.sys.Fs, LandofileRead } fails { Error } {
+    needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
     if !has_opener(node.text) { return id }
     let tpl = try { parse_template(node.text)? } catch {
@@ -216,7 +216,7 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
 }
 
 priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, mut pending: Vec<Site>, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
-    needs { std.sys.Fs, LandofileRead } fails { Error } {
+    needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
     if node.kind == .String { return eval_string(mut doc, id, scope, path, mut pending, mut issues, mut files)? }
     if node.kind != .Object && node.kind != .Array { return id }
