@@ -24,11 +24,13 @@ def main() -> int:
     matched = 0
     diffs: list[str] = []
     for rid in ids:
-        got = load(APPS / rid)
+        raw = subprocess.check_output([str(BIN), "load", str(APPS / rid)], text=True).strip()
+        got = json.loads(raw)
         want = json.loads((PLANS / f"{rid}.json").read_text())["document"]
+        serialized = raw == json.dumps(want, separators=(",", ":"))
         if got == want:
             matched += 1
-            print(f"ok  {rid}")
+            print(f"ok  {rid}" + ("" if serialized else " (key order differs)"))
         else:
             diffs.append(rid)
             print(f"DIFF {rid}")

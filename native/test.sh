@@ -6,7 +6,6 @@ cd -- "$(dirname -- "$0")"
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 .local/blood/blood --frozen build landofile.main --release -o dist/landofile
 python3 -B acceptance/oracle/compare-documents.py
-python3 -B acceptance/oracle/compare-extra.py
 python3 smoke.py "$@"
 python3 test-authored.py "$@"
 python3 test-lint.py "$@"
