@@ -93,6 +93,12 @@ and `features` (IDs from this package's `serviceFeatures`). Defaults can set
 process, environment, endpoints, storage, app mount, probes, dependencies,
 tooling and launchers. They can bind a parent connection's typed password
 to an environment field, not read its value.
+Storage defaults apply only when the author supplied no storage. With
+`kind: "data"` (the default), `store` names an authored store. With
+`kind: "service-data"`, `store` is a role like `meilisearch-data`. The
+planner derives the volume name from the app's data identity, service and
+role, and records service ownership. An HTTP endpoint contributes routing
+intent, not permission to publish a route or issue a certificate.
 For a standalone type, `phpMail` names a primary TCP endpoint declared by
 the resolved family, for example `"phpMail": "smtp"`. Missing, non-primary
 and non-TCP endpoints fail planning. An alias or extension cannot override

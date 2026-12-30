@@ -55,7 +55,7 @@ fn declarations(types: Vec<sdk.TypeDef>) -> Map<str, planner.Family> fails { sdk
 
 // Defaults fill missing authored settings before the parent interprets them.
 // Keep generated environment out of the authored keys recorded by lando.env.
-priv fn fill(defaults: sdk.ServiceDefaults, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
+priv fn fill(defaults: sdk.ServiceDefaults, slug: str, mut draft: planner.ServiceDraft) -> std.Result<(), planner.Issue> {
     if draft.config.command.is_none() && !defaults.command.is_empty() {
         draft.config.command = .Some(planner.json_str_array(defaults.command))
     }
@@ -73,9 +73,13 @@ priv fn fill(defaults: sdk.ServiceDefaults, mut draft: planner.ServiceDraft) -> 
     if draft.config.app_mount.is_none() && defaults.appMount is .Some(mount) {
         draft.config.app_mount = .Some(std.json.Value.parse(std.json.encode(mount)) ?? return .Err(invalid_defaults(draft.name)))
     }
-    if draft.config.storage.is_empty() {
+    if draft.config.storage.is_empty() && draft.stores.is_empty() {
         for store in defaults.storage {
-            draft.config.storage.push(std.json.Value.parse(std.json.encode(store)) ?? return .Err(invalid_defaults(draft.name)))
+            if store.kind == "service-data" {
+                planner.add_service_volume(mut draft, slug, store.store, store.target)
+            } else {
+                draft.config.storage.push(std.json.Value.parse(std.json.encode(store)) ?? return .Err(invalid_defaults(draft.name)))
+            }
         }
     }
     for dep in defaults.depends_on {
@@ -127,7 +131,7 @@ fn resolve_service(ctx: planner.PlannerContext, family: planner.Family, seed: pl
     if viewed.defaults is .Some(values) { layers.push(values.clone()) }
     for feature in viewed.serviceFeatures { layers.push(feature.defaults.clone()) }
     for feature in viewed.appFeatures { layers.push(feature.defaults.clone()) }
-    for layer in layers { fill(layer, mut draft)? }
+    for layer in layers { fill(layer, ctx.data_slug, mut draft)? }
     let index = types.find_index { def => def.id == viewed.typeId }
     if index is .Some(i) {
         let def = types[i]
