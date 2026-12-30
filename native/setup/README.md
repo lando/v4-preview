@@ -6,9 +6,9 @@ SHA-256 verification, in-process archive extraction, runtime configuration
 files, private runtime directory preparation, delegated `systemd-run --user
 --scope` launch, state and readiness records, and `shutdown`.
 
-This package is a development entry point only right now; `meta:setup` and
-`apps:poweroff` are NOT routed in the shipped CLI until the Linux setup scope
-below is finished.
+The shipped CLI routes `setup` and `meta:setup` to this package. It refuses
+unported host steps by name before making changes. `apps:poweroff` belongs to
+the lifecycle package and calls the runtime-only shutdown API below.
 
 ## Typed entry points
 
@@ -39,8 +39,8 @@ machine, Windows machine, or external. Only the Linux managed runtime and
 external socket probe are implemented here; other kinds refuse before
 mutation.
 
-The development argv parser and renderer stay in `setup/main.blood`; there is
-no exported `setup.run(argv)` command table entry.
+The shipped command uses the common argv parser and renderer. There is no
+standalone setup or poweroff dispatcher in this package.
 
 ## Acquisition and publication safety
 
@@ -70,6 +70,7 @@ terminates only its own rootless pause process after proving quiescence.
 ## Not ported yet
 
 - nftables (`nft`) provisioning for netavark network creation.
-- CA trust, proxy, and shell integration (explicit `--skip-*` flags are
-  required so setup refuses an unported feature instead of guessing).
+- CA creation and system trust installation, proxy ports and private DNS,
+  and SSH agent and shell profile integration. `--skip-install-ca` skips
+  system trust installation, not root creation; apply requires an existing CA.
 - macOS and Windows managed runtimes; WSL targets are refused before mutation.

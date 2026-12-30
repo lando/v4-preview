@@ -1,0 +1,95 @@
+namespace lando
+
+fn setup_failure(inv: Invocation, error: setup.Failure, status: u8) -> support.Response {
+    let doc = ui.Envelope { command: "meta:setup", outcome: .Failure(ui.CommandFailure {
+        error: ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation() },
+    }) }
+    if inv.format == "json" { return support.Response { text: ui.json_envelope(doc), status } }
+    if inv.format == "yaml" {
+        let text = ui.yaml_envelope(doc) ?? ui.json_envelope(doc)
+        return support.Response { text, status }
+    }
+    support.failure(ui.plain_report(ui.Report { command_id: "meta:setup", usage: status == 2,
+        primary: ui.Failure { code: error.tag(), body: error.message(), remediation: error.remediation() },
+    }), status)
+}
+
+fn setup_config_failure() -> setup.Failure {
+    setup.Failure.Configuration {
+        message: "Invalid Lando installation configuration.",
+        remediation: "Resolve the reported configuration issues and retry `lando setup`.",
+    }
+}
+
+fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Process,
+    std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    acquire.Sources, state.StateHost } {
+    let .Some(spec) = load_spec("meta:setup") else { return unsupported(inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format("meta:setup", inv) }
+    if inv.json_list {
+        if inv.has_jq { return version_conflict(inv) }
+        return present(.Keys(spec.result_keys.clone()), inv)
+    }
+    let input = parse_command(spec, inv.rest)
+    if !input.error.is_empty() { return malformed_flag("meta:setup", input.flag, input.issue, inv) }
+    if !input.positionals.is_empty() { return argument_error("meta:setup", "setup", input.positionals[0], inv) }
+    let dry_run = input.values("dry-run") == ["true"]
+    let unsupported_options = Vec.new<str>()
+    for flag in ["skip-provider", "smoke", "enable-linger", "runtime-bundle-url", "runtime-bundle-sha256"] {
+        let values = input.values(flag)
+        if !values.is_empty() && values != ["false"] { unsupported_options.push("--$flag") }
+    }
+    if !unsupported_options.is_empty() {
+        return setup_failure(inv, .UnportedSetup { features: unsupported_options }, 2)
+    }
+    let host = state.current_host()
+    let env = state.Env.from_process()
+    let sources = state.read_sources(host, env, state.RootOverrides {}, true, true)
+    if sources.has_errors() || sources.has_env_rejections() || !sources.valid_installation() {
+        return setup_failure(inv, setup_config_failure(), 1)
+    }
+    let .Ok(roots) = sources.resolve_roots(["userConfRoot", "userCacheRoot", "userDataRoot", "systemPluginRoot"]) else {
+        return setup_failure(inv, setup_config_failure(), 1)
+    }
+    let paths = state.paths_for(roots, host)
+    let (provider_id, source) = if input.values("provider").get_cloned(0) is .Some(flag) { (flag, "flag") }
+        else if env.get("LANDO_PROVIDER") is .Some(id) && !id.is_empty() { (id, "env") }
+        else if sources.setting(["defaultProvider"]) is .Known { value: .Str(id), .. } { (id, "config") }
+        else { ("lando", "default") }
+    let options = setup.SetupOptions {
+        provider: diagnostic_token(provider_id),
+        skip_install_ca: input.values("skip-install-ca") == ["true"],
+        skip_proxy: input.values("skip-proxy") == ["true"],
+        skip_shell_integration: input.values("skip-shell-integration") == ["true"],
+    }
+    let plan = match setup.plan_setup(paths, options) {
+        .Ok(plan) => plan,
+        .Err(error) => return setup_failure(inv, error, 2),
+    }
+    if dry_run {
+        let payload = "{\"dryRun\":true,\"providerId\":\"lando\",\"selectionSource\":${std.json.encode(source)},\"elevation\":{\"state\":\"not-needed\"},\"changes\":[],\"notices\":[\"The network trust probe was skipped.\"]}"
+        let text = "lando setup --dry-run: provider lando ($source). Nothing was changed.\nNo host changes planned.\nThe network trust probe was skipped."
+        return setup_result(inv, text, payload)
+    }
+    let caroot = if env.get("CAROOT") is .Some(path) && !path.is_empty() { path }
+        else if env.get("XDG_DATA_HOME") is .Some(path) && !path.is_empty() { "$path/mkcert" }
+        else if env.get("HOME") is .Some(path) && !path.is_empty() { "$path/.local/share/mkcert" }
+        else { return setup_failure(inv, setup_config_failure(), 1) }
+    let root_file = std.path.join(caroot, "rootCA.pem")
+    if !((try std.sys.Fs.stat(root_file)) is .Ok(info) && info.kind is .File) {
+        return setup_failure(inv, .UnportedSetup { features: ["local certificate authority creation (required even with --skip-install-ca)"] }, 2)
+    }
+    let output = setup.apply_setup(setup.approve_setup(plan))
+    if output is .Err(.UnportedSetup { features }) { return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2) }
+    if output is .Err(error) { return setup_failure(inv, error, 1) }
+    let install_dir = paths.bin_dir
+    let file_sync = if input.values("skip-file-sync") == ["true"] { "deferred" } else { "satisfied" }
+    let payload = "{\"dryRun\":false,\"providerId\":\"lando\",\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":${std.json.encode(file_sync)},\"caInheritConfigured\":false,\"hostChanges\":[]}"
+    setup_result(inv, "setup complete: Lando runtime (lando)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}", payload)
+}
+
+fn setup_result(inv: Invocation, text: str, payload: str) -> support.Response {
+    if inv.format == "text" { return support.line(text) }
+    let value = std.json.decode<std.json.Value>(payload) ?? return unsupported(inv)
+    present_object("meta:setup", value, inv)
+}

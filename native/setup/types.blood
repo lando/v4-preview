@@ -17,6 +17,7 @@ pub enum Failure {
     ShutdownLock { message: str, remediation: str }
     ShutdownInventory
     ShutdownBusy { containers: Vec<str> }
+    UnportedSetup { features: Vec<str> }
 }
 
 pub fn Failure.tag(failure: Failure) -> str {
@@ -31,6 +32,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .ShutdownLock { .. } => "RuntimeShutdownLockError"
         .ShutdownInventory => "RuntimeShutdownInventoryError"
         .ShutdownBusy { .. } => "RuntimeShutdownBusyError"
+        .UnportedSetup { .. } => "NativeSetupUnsupportedError"
     }
 }
 
@@ -42,6 +44,7 @@ pub fn Failure.message(failure: Failure) -> str {
         .Configuration { message, .. } | .ShutdownLock { message, .. } => message.clone(),
         .ShutdownInventory => "The managed runtime was left running because its container inventory could not be read.",
         .ShutdownBusy { containers } => "The managed runtime was left running: ${std.text.join(containers, ", ")}.",
+        .UnportedSetup { features } => "Native setup does not implement ${std.text.join(features, ", ")}. Nothing was changed.",
     }
 }
 
@@ -53,6 +56,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .Configuration { remediation, .. } | .ShutdownLock { remediation, .. } => remediation.clone(),
         .ShutdownInventory => "Restore access to the managed runtime API, then retry `lando poweroff`.",
         .ShutdownBusy { .. } => "Stop the named containers through their owning app or provider, then retry `lando poweroff`.",
+        .UnportedSetup { .. } => "Use the reference CLI for these setup steps.",
     }
 }
 

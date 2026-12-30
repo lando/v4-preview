@@ -40,12 +40,11 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
             "Use the reference CLI on this platform.",
         ))
     }
-    if !options.skip_install_ca || !options.skip_proxy || !options.skip_shell_integration {
-        return .Err(unavailable(
-            "Native setup implements only the managed runtime; certificate trust, proxy and shell integration are not ported.",
-            "Pass --skip-install-ca --skip-proxy --skip-shell-integration for this build.",
-        ))
-    }
+    let features = Vec.new<str>()
+    if !options.skip_install_ca { features.push("system certificate trust installation") }
+    if !options.skip_proxy { features.push("proxy ports and private DNS") }
+    if !options.skip_shell_integration { features.push("SSH agent and shell profile integration") }
+    if !features.is_empty() { return .Err(.UnportedSetup { features }) }
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
     let .Some(pin) = bundle_pin(arch.clone()) else {
         return .Err(bundle_checksum(
@@ -206,6 +205,12 @@ pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
     let plan = approved.plan.clone()
+    let nft_found = for directory in host_value("PATH").split(":") {
+        if !directory.starts_with("/") { continue }
+        if (try std.sys.Fs.stat(std.path.join(directory, "nft"))) is .Ok(info) &&
+            info.kind is .File && (info.mode & 73u16) != 0 { break true }
+    } else { false }
+    if !nft_found { return .Err(.UnportedSetup { features: ["managed nftables helper provisioning (no executable nft on PATH)"] }) }
     match state.with_provider_launch_lock(plan.paths.clone(), { => apply_locked(plan.clone()) }) {
         .Ok(result) => result,
         .Err(error) => .Err(lock_failure(error)),
