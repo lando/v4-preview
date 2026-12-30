@@ -1,8 +1,12 @@
 import { resolveGitCommit } from "@lando/git/commits";
 import type { InertGitHost } from "@lando/git/inert-git";
 import type { GitRepositoryError } from "@lando/git/repository-error";
-import { findWorkspaceRepository } from "@lando/git/workspace-repository";
-import { clonedServiceParent } from "@lando/sdk/schema";
+import {
+  type AbsolutePath,
+  clonedServiceParent,
+  isActiveRunStatus,
+  isIdleRunStatus,
+} from "@lando/sdk/schema";
 import { Duration, Effect, Option, type Scope } from "effect";
 import {
   observePlanRoutes,
@@ -12,9 +16,9 @@ import {
 import type { HostInventory } from "../../operations/host-inventory.ts";
 import { exactUserPlan } from "../../operations/worktree-observation.ts";
 import type { WorkspaceCapabilityError, WorkspaceObservation } from "../capabilities.ts";
-import { workspaceFolder } from "../folder.ts";
 import { unavailable } from "../receipts.ts";
 import type { TargetWorkspace } from "../state.ts";
+import { workspaceRuntimeRoot } from "./git.ts";
 
 export type WorkspaceDetails = {
   readonly appName?: string;
@@ -29,7 +33,8 @@ export const workspaceRuntime = (inventory: HostInventory, root: string): Worksp
   const runtime = inventory.snapshots.flatMap((snapshot) =>
     snapshot.services.filter(({ appRoot, app }) => appRoot === root && app !== "global"),
   );
-  if (runtime.some(({ status }) => status === "running" || status === "restarting")) return "running";
+  if (runtime.some(({ status }) => isActiveRunStatus(status))) return "running";
+  if (!runtime.every(({ status }) => isIdleRunStatus(status))) return "unknown";
   if (inventory.providerIds.length === 0) return "unknown";
   if (inventory.listError !== undefined || inventory.dataRootError !== undefined) return "unknown";
 
@@ -97,21 +102,21 @@ export const workspaceDetails = Effect.fnUntraced(function* (inventory: HostInve
 });
 
 export const workspaceObserver =
-  (host: InertGitHost, inventory: Effect.Effect<HostInventory, never, Scope.Scope>) =>
+  (
+    host: InertGitHost,
+    inventory: Effect.Effect<HostInventory, never, Scope.Scope>,
+    drained?: (root: AbsolutePath) => Effect.Effect<boolean>,
+  ) =>
   (workspace: TargetWorkspace) =>
     Effect.gen(function* (): Effect.fn.Return<WorkspaceObservation, never, Scope.Scope> {
-      let root = workspace.checkout?.root;
-      if (root === undefined) {
-        const path = workspaceFolder(workspace.repository.root, workspace.name, workspace.id);
-        const result = yield* Effect.result(findWorkspaceRepository(host, { path, token: workspace.id }));
-        if (result._tag === "Failure") return { runtime: "unknown" };
-        const found = result.success;
-        if (found.state === "absent" || found.state === "foreign")
-          return { runtime: "absent", drained: true } as const;
-        root = found.pin.root;
-      }
+      const result = yield* Effect.result(workspaceRuntimeRoot(host, workspace));
+      if (result._tag === "Failure") return { runtime: "unknown" };
+      const root = result.success;
+      if (root === undefined) return { runtime: "absent", drained: true };
       const runtime = workspaceRuntime(yield* inventory, root);
-      return runtime === "stopped" || runtime === "absent" ? { runtime, drained: false } : { runtime };
+      return runtime === "stopped" || runtime === "absent"
+        ? { runtime, drained: yield* drained?.(root) ?? Effect.succeed(false) }
+        : { runtime };
     });
 
 export const workspaceHead =

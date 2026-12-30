@@ -5,7 +5,7 @@ import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeDiskBackend, makeManagedFileService } from "@lando/managed-file/service";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { HostApprovalRequiredError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, type ProxyError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppPlan, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   type AppPlanOptions,
@@ -17,6 +17,7 @@ import {
   GlobalAppService,
   HostEnvironment,
   InteractionService,
+  type LandoEvent,
   LandofileService,
   type LandofileServiceError,
   ManagedFileService,
@@ -59,6 +60,7 @@ import { layer as plannerLayer } from "../../src/services/planner.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
 import * as BunShellRunner from "../../src/services/shell-runner.ts";
+import { layer as toolingLayer } from "../../src/services/tooling-engine.ts";
 import type {
   CompletedStep,
   StepCommand,
@@ -102,9 +104,12 @@ export type LocalFixtureOptions = {
   readonly interactive?: boolean;
   readonly landofile?: "yaml" | "ts";
   readonly services?: string;
-  /** Record the applied plan with routes enabled and publish its routes through the test router. */
+  /** Publish routes through the test router when true; disable the router in the fixture Landofile when false. */
   readonly routes?: boolean;
   readonly onApply?: (phase: "before" | "after", plan: AppPlan) => Effect.Effect<void, ProviderError>;
+  readonly beforeBringDown?: Effect.Effect<void, ProviderError>;
+  readonly beforeRemoveRoutes?: Effect.Effect<void, ProxyError>;
+  readonly onEvent?: (event: LandoEvent) => void;
 };
 
 const isStep = <S extends WorkspaceStep>(
@@ -139,6 +144,8 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
         else appliedPlans[index] = recorded;
         return result;
       }),
+    bringDown: (...args: Parameters<typeof testProvider.bringDown>) =>
+      (options.beforeBringDown ?? Effect.void).pipe(Effect.andThen(testProvider.bringDown(...args))),
   } as const;
   const router = makeTestRouterService();
   const parent = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-local-")));
@@ -188,7 +195,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     ".lando.yml",
     options.services === undefined
       ? `name: ${projectName}\n`
-      : `name: ${projectName}\nprovider: test\nservices:\n${options.services}`,
+      : `name: ${projectName}\nprovider: test\n${options.routes === false ? "router:\n  enabled: false\n" : ""}services:\n${options.services}`,
   );
   if (options.landofile === "ts") {
     await rm(join(projectRoot, ".lando.yml"));
@@ -314,6 +321,14 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     });
   const store = layerAt(paths.roots);
   const plugins = registryLayer({ app: false, user: false }, bundledPluginModules());
+  const environmentResolver = EnvironmentValueResolverLayer.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(SecretStore, makeEnvSecretStore({ env: environment })),
+        Layer.succeed(RedactionService, makeRedactionService()),
+      ),
+    ),
+  );
   const runtimeLayer = Layer.mergeAll(
     store,
     BunFileSystem.layer,
@@ -340,19 +355,16 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     PrivateFileAccessService.layer,
     Layer.succeed(SecretStore, makeEnvSecretStore({ env: environment })),
     Layer.succeed(RedactionService, makeRedactionService()),
-    EnvironmentValueResolverLayer.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(SecretStore, makeEnvSecretStore({ env: environment })),
-          Layer.succeed(RedactionService, makeRedactionService()),
-        ),
-      ),
-    ),
+    environmentResolver,
+    toolingLayer.pipe(Layer.provide(environmentResolver)),
     Layer.succeed(
       RouterService,
       RouterService.of({
         ...router,
-        removeRoutes: (owner) => (options.routes === true ? Effect.void : router.removeRoutes(owner)),
+        removeRoutes: (owner) =>
+          (options.beforeRemoveRoutes ?? Effect.void).pipe(
+            Effect.andThen(options.routes === true ? Effect.void : router.removeRoutes(owner)),
+          ),
       }),
     ),
     Layer.succeed(
@@ -365,7 +377,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     Layer.succeed(
       EventService,
       EventService.of({
-        publish: () => Effect.void,
+        publish: (event) => Effect.sync(() => options.onEvent?.(event)),
         subscribe: () => Stream.die("not used"),
         subscribeQueue: Effect.die("not used"),
         waitFor: () => Effect.die("not used"),
@@ -492,6 +504,8 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       commit,
       noTransfer: true as const,
       maxTransferBytes: 32 * 1024 ** 2,
+      cpus: 0.125,
+      memoryBytes: 256 * 1024 ** 2,
       ...overrides,
     }) satisfies Extract<WorkspaceIntent, { method: "create" }>;
   const run = (intent: WorkspaceIntent, resume?: boolean) =>

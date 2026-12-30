@@ -306,6 +306,21 @@ for (const services of [[web, app], [app, web]]) {
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.path[0] == "events") | [.path[2], .reason]]'`} expectExit={1} expect={{ stdout: "[[1,\"refused-command\"],[2,\"refused-command\"]]\n" }} />
     </Step>
   </Scenario>
+  <Scenario id="workspace-event-approval" render={false} reason="Landofile events cannot start or stop a workspace even with confirmation.">
+    <Step name="reject-workspace-steps">
+      <UseFixture name="events-stopped-service" />
+      <Run command={`lando app:config:set events.pre-start '[{lando: apps:workspace:start, args: {workspace: spike}, flags: {yes: true}}, {lando: apps:workspace:stop, args: {workspace: spike}, flags: {yes: true}}]' --type yaml`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.path[0] == "events") | [.path[2], .reason]]'`} expectExit={1} expect={{ stdout: "[[0,\"refused-command\"],[1,\"refused-command\"]]\n" }} />
+    </Step>
+    <Step name="reject-rendered-workspace-steps">
+      <Run command={`lando app:config:set events.pre-start '[{lando: "{{ item.command }}", for: {matrix: {command: [apps:workspace:start]}}, args: {workspace: spike}}]' --type yaml`} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command={`lando start --jq '.error | [._tag, .event, .kind, has("exitCode")]'`} expectExit={1} expect={{ stdout: "[\"LandofileEventStepFailedError\",\"pre-start\",\"command\",false]\n" }} />
+      <Run command={`lando app:config:set events.pre-start '[{lando: "{{ item.command }}", for: {matrix: {command: [apps:workspace:stop]}}, args: {workspace: spike}}]' --type yaml`} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command={`lando start --jq '.error | [._tag, .event, .kind, has("exitCode")]'`} expectExit={1} expect={{ stdout: "[\"LandofileEventStepFailedError\",\"pre-start\",\"command\",false]\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="command-step-result-redaction" render={false} reason="Regression for #3202 and #3724: CLI command event steps render through the active CLI renderer with the same result redaction policy as direct commands, and stay silent on machine stdout.">
     <Step name="run-command-step-start">
       <Run runtime="library" displayCode="lando start" code={`{
