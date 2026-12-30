@@ -47,14 +47,8 @@ fn maintenance(id: str, inv: Invocation) -> support.Response
     }
     let paths = state.paths_for(roots, host)
     if id == "meta:uninstall" { return uninstall(paths, input, inv) }
-    if id is "apps:gc" | "meta:snapshots:gc" {
-        let .Ok(lock) = state.acquire_in_use(paths, .Shared) else {
-            return maintenance_failure(inv, "LandoInUseError", "Cannot lock this installation.", "Wait for other maintenance to finish and retry.")
-        }
-        defer lock.release()
-        if id == "meta:snapshots:gc" { return snapshots_gc(paths, input, inv) }
-        return apps_gc(paths, input, inv)
-    }
+    if id == "meta:snapshots:gc" { return snapshots_gc(paths, input, inv) }
+    if id == "apps:gc" { return apps_gc(paths, input, inv) }
     let age = input.values("older-than").get(0) ?? "30"
     let days = std.num.parse_u64(age) ?? return malformed_flag(id, "older-than", "invalid_integer", inv)
     if days > 100000 { return malformed_flag(id, "older-than", "invalid_integer", inv) }

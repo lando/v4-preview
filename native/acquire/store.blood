@@ -56,13 +56,7 @@ priv fn directory(path: str, mode: u32) needs { std.sys.Fs } fails { Failure } {
     if stat.kind != .Dir { fail .Cache }
 }
 
-priv fn absolute_roots(store: Store) -> bool {
-    let flavor = std.path.host_flavor()
-    std.path.is_abs_in(flavor, store.user_cache_root) && std.path.is_abs_in(flavor, store.user_data_root)
-}
-
 priv fn sources_root(store: Store) -> str needs { std.sys.Fs } fails { Failure } {
-    if !absolute_roots(store) { fail .Cache }
     std.sys.Fs.make_dir_all(store.user_cache_root) ?? fail .Cache
     let sources = std.path.join(store.user_cache_root, "sources")
     directory(sources, 0o755)?

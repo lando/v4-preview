@@ -195,10 +195,50 @@ priv fn write_lint_findings(mut out: std.json.Writer, file: str, findings: Vec<L
 
 enum LintOutcome { Clean, Load(config.Diagnostic), Journal(landofile.Error), Validation(Vec<LintFinding>) }
 
+// `renderConfigLintResult` in core/src/cli/commands/app-config-lint.ts, plain layout.
+priv fn lint_text(file: str, violations: std.json.Value, skipped: std.json.Value) -> Option<str> {
+    let .List(rows) = violations else { return .None }
+    let .List(skips) = skipped else { return .None }
+    let safe = ui.redactor([])
+    let noun = if rows.len() == 1 { "finding" } else { "findings" }
+    let lines: Vec<str> = ["${ui.escape_diagnostic(safe.text(file))}: ${rows.len()} config lint $noun."]
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let source = row.get("source") ?? .Null
+        let effective = ui.issue_path(row.get("path") ?? .Null)?
+        let authored = ui.issue_path(source.get("path") ?? .Null)?
+        let place = if effective.is_empty() { "(root)" } else { effective.clone() }
+        lines.push("  ${ui.escape_diagnostic(place)}: ${lint_part(row, "severity")} [${lint_part(row, "rule")}] ${lint_part(row, "message")}")
+        let at = lint_part(source, "file")
+        for key in ["line", "column"] { if row.get_view(key) is .Some(.Number(number)) { at.push(":${number.text}") } }
+        if !authored.is_empty() && authored != effective { at.push(", authored as ${ui.escape_diagnostic(authored)}") }
+        let scopes = std.json.decode<Vec<str>>((row.get("scopes") ?? .Null).encode()) ?? return .None
+        lines.push("    at $at (${lint_part(source, "layer")} layer; ${std.text.join(scopes, " and ")})")
+        let prefix = "    fix: "
+        for line in lint_string(row, "suggestion").split("\n") {
+            lines.push("$prefix${ui.escape_diagnostic(line)}")
+            prefix = "       | "
+        }
+    }
+    if skips.len() > 0 { lines.push("\nNot checked:") }
+    for i in 0..skips.len() {
+        let stage = lint_part(skips[i], "stage")
+        if skips[i].get_view("path") is .Some(path) { stage.push(" [${ui.escape_diagnostic(ui.issue_path(path)?)}]") }
+        lines.push("  $stage: ${lint_part(skips[i], "message")}")
+    }
+    .Some(std.text.join(lines, "\n"))
+}
+
+priv fn lint_string(value: std.json.Value, key: str) -> str {
+    ui.redactor([]).text((value.get(key) ?? .Null).as_str() ?? "")
+}
+
+priv fn lint_part(value: std.json.Value, key: str) -> str { ui.escape_diagnostic(lint_string(value, key)) }
+
 fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> support.Response {
     if inv.format == "text" {
         if issue is .Clean { return support.line("${ui.escape_diagnostic(path)}: no config lint findings.") }
-        return unsupported(inv)
+        if inv.policy.stdout.styled { return unsupported(inv) }
     }
     let output = std.json.Writer.new()
     output.begin_object()
@@ -222,7 +262,7 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
     } else if issue is .Journal(problem) {
         let source = "{\"file\":${std.json.encode(path)},\"layer\":\"canonical\",\"path\":[]}"
         let violation = "{\"rule\":\"landofile.load\",\"reason\":\"ManagedFileTransactionError\",\"severity\":\"error\",\"path\":[],\"message\":${std.json.encode(problem.message)},\"suggestion\":${std.json.encode(problem.remediation)},\"scopes\":[\"fragment\"],\"source\":$source}"
-        let skipped = "{\"stage\":\"resolve\",\"reason\":\"earlier-errors\",\"message\":\"Resolve checks and final planning did not run because no effective Landofile was available.\"}"
+        let skipped = "{\"stage\":\"resolve\",\"reason\":\"earlier-errors\",\"source\":$source,\"message\":\"Resolve checks and final planning did not run because no effective Landofile was available.\"},{\"stage\":\"planning\",\"reason\":\"earlier-errors\",\"message\":\"Final planning did not run because earlier checks reported errors.\"}"
         let .Ok(row) = try std.json.Value.parse("[$violation]") else { return unsupported(inv) }
         let .Ok(skip) = try std.json.Value.parse("[$skipped]") else { return unsupported(inv) }
         output.field("violations", row)
@@ -237,6 +277,10 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
     }
     output.end_object()
     let .Ok(value) = try std.json.Value.parse(output.finish()) else { return unsupported(inv) }
+    if inv.format == "text" {
+        let text = lint_text(path, value.get("violations") ?? .Null, value.get("skipped") ?? .Null) ?? return unsupported(inv)
+        return support.Response { text, status }
+    }
     let .Ok(envelope) = try ui.redactor([]).success("app:config:lint", value) else { return unsupported(inv) }
     support.Response { text: ui.json_envelope(envelope), status }
 }

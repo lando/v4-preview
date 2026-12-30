@@ -177,9 +177,7 @@ priv fn inventory(root: str, cutoff_ms: i64, move report: GcReport) -> Inventory
 
 pub fn gc(store: Store, days: u64, prune: bool) -> GcReport
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, fetch.Native } fails { Failure } {
-    if days > 100000 || !absolute_roots(store) {
-        fail .InvalidLocator
-    }
+    if days > 100000 { fail .InvalidLocator }
     let cutoff = std.sys.Clock.wall().ns / 1_000_000 - days.to_i64() * 86_400_000
     let report = GcReport { prune, olderThanDays: days, cutoff: iso(cutoff) }
     let path = std.path.join(store.user_cache_root, "sources")
