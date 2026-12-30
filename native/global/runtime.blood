@@ -172,6 +172,7 @@ pub fn provider_error(error: provider_runtime.Failure, operation: str) -> Global
         .DockerEndpoint => return unported("The provider docker"),
         .ConnectUnavailable { .. } | .ManagedNotInstalled { .. } => ("ProviderUnavailableError", "Lando's container engine is not running."),
         .MongoVersion { service, .. } => ("GlobalAppError", "Service $service exited during startup."),
+        .Transport { reason, .. } if reason is .Cancelled => ("CommandCancelledError", "The command was cancelled."),
         .Transport { operation: call, .. } => ("ProviderUnavailableError", "Lando could not reach its container engine for $call."),
         .ImagePull { image, status, cause, .. } => ("ProviderUnavailableError", if status == 200 { "Could not pull container image $image: $cause." }
             else { "Could not pull container image $image (HTTP $status): $cause." }),
