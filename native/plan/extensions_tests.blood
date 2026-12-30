@@ -1,0 +1,57 @@
+namespace plan
+
+test "typed service-feature and tooling writers publish the SDK extension keys" {
+    provide { std.sys.SystemFs } {
+        let app = decode(fixture("compose-build")?)?
+        let service = app.services.get("build")?
+        service.set_service_features(ServiceFeatures {
+            feature_ids: .Some(["native-feature"]),
+            data_trees: .Some([.EachWriter(ServiceDataTreeEachWriter { target: "/scratch" })]),
+            build_steps: .Some([ServiceBuildStep { phase: "build", command: .Argv(["true"]) }]),
+        })?
+        app.services.insert("build", move service)
+        app.set_effective_tooling(EffectiveToolingCurrent {
+            version: .V2, tasks: Map.new(), internal_names: [], connection_clients: Map.new(), provenance: Map.new(),
+        })?
+        let encoded = std.json.Value.parse(encode(app))?
+        let services = encoded.get("services")?.get("build")?.get("extensions")?
+        let features = services.get("@lando/core/service-features")?
+        assert features.get("dataTrees")?.at(0)?.get("owner")?.as_str() == .Some("each-writer")
+        assert features.get("buildSteps")?.at(0)?.get("command")?.at(0)?.as_str() == .Some("true")
+        let tooling = encoded.get("extensions")?.get("@lando/core/effective-tooling")?
+        assert tooling.get("version")?.as_i64() == .Some(2)
+        assert tooling.get("provenance")?.is_object()
+    }
+}
+
+test "effective tooling rejects partial current records but keeps historical applied records readable" {
+    provide { std.sys.SystemFs } {
+        let app = decode(fixture("compose-build")?)?
+        let malformed = [
+            (r#"{"version":2,"tasks":{},"internalNames":[],"provenance":{}}"#, "[\"connectionClients\"]"),
+            (r#"{"version":2,"tasks":{"tool":{}},"internalNames":[],"connectionClients":{},"provenance":{}}"#, "[\"provenance\"][\"tool\"]"),
+            (r#"{"version":2,"tasks":{},"internalNames":[],"connectionClients":{},"provenance":{},"disabledSources":{}}"#, "[\"disabledSources\"]"),
+        ]
+        for row in malformed {
+            app.extensions.insert("@lando/core/effective-tooling", std.json.Value.parse(row.0)?)
+            let .Err(e) = try app.effective_tooling() else { assert false; return }
+            assert e.path == "$$[\"extensions\"][\"@lando/core/effective-tooling\"]${row.1}"
+        }
+        let tasks: Map<str, CompiledToolingTask> = Map.new()
+        tasks.insert("tool", CompiledToolingTask {})
+        let bad = EffectiveToolingCurrent {
+            version: .V2, tasks, internal_names: [], connection_clients: Map.new(), provenance: Map.new(),
+        }
+        let result = try { app.set_effective_tooling(bad)? }
+        assert result.is_err()
+        assert app.extensions.get("@lando/core/effective-tooling")?.encode() == malformed[2].0
+        app.extensions.insert("@lando/core/effective-tooling", std.json.Value.parse(
+            r#"{"tasks":{},"internalNames":[],"disabledSources":{"old":"legacy"}}"#,
+        )?)
+        let record = applied_record(move app, .None)
+        let .Some(tooling) = record.effective_tooling()? else { assert false; return }
+        assert tooling.version.is_none()
+        let .Some(disabled) = tooling.disabled_sources else { assert false; return }
+        assert disabled.get("old")? == "legacy"
+    }
+}

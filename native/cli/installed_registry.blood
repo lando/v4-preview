@@ -223,6 +223,20 @@ priv fn inspect_entry(view: InstalledObservation, id: str, input: str) -> Option
     .None
 }
 
+fn plugin_inspect(inv: Invocation) -> Option<support.Response>
+    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    if inv.format != "json" || inv.rest.is_empty() || inv.rest.len() > 2 { return .None }
+    let input: Option<str> = if inv.rest.len() == 2 { .Some(inv.rest[1].clone()) } else { .None }
+    .Some(inspect_installed_cli(inv.rest[0], input))
+}
+
+fn plugin_run(inv: Invocation) -> Option<support.Response>
+    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    if inv.format != "json" || inv.rest.len() < 2 || inv.rest.len() > 3 { return .None }
+    let input: Option<str> = if inv.rest.len() == 3 { .Some(inv.rest[2].clone()) } else { .None }
+    .Some(run_installed_cli(inv.rest[0], inv.rest[1], input))
+}
+
 fn inspect_installed_cli(id: str, input_flag: Option<str>) -> support.Response
     needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
     let inv = Invocation { format: "json" }
