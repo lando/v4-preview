@@ -1,0 +1,29 @@
+{
+ "document": {
+  "name": "two-node",
+  "services": {
+   "alpha": {
+    "type": "node:lts",
+    "port": 3001
+   },
+   "beta": {
+    "type": "node:22",
+    "port": 3002
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/two-node",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "two-node",
+ "resolvedAt": "2026-12-30T09:13:00.969Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/two-node/.lando.yml",
+ "files": {}
+}

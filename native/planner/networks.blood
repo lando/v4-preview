@@ -1,0 +1,79 @@
+namespace planner
+
+// Diagnostic subset of planner/resolved-validation. Physical names, provider
+// state and address values are deliberately absent from this calculation.
+pub struct NetworkDeclaration {
+    pub key: str,
+    pub external: bool = false,
+    pub driver: bool = false,
+    pub named: bool = false,
+}
+
+pub struct NetworkFinding {
+    pub path: Vec<str>,
+    pub message: str,
+    pub suggestion: str,
+    pub fragment: bool = false,
+}
+
+// Declaration order precedes attachment order. An empty list does not
+// establish validity or authorize planning.
+pub fn networkFindings(declarations: Vec<NetworkDeclaration>, service: str, joined: Vec<str>) -> Vec<NetworkFinding> {
+    let findings: Vec<NetworkFinding> = []
+    let keys: Vec<str> = []
+    for network in declarations {
+        let key = network.key
+        keys.push(key.clone())
+        if key == "default" {
+            findings.push(NetworkFinding {
+                path: ["networks", "default"],
+                message: "Lando owns the default app network.",
+                suggestion: "Declare a separately keyed network and list it on the services that should join it.",
+            })
+        }
+        if network.external && network.driver {
+            findings.push(NetworkFinding {
+                path: ["networks", key.clone(), "driver"],
+                message: "External networks cannot declare a driver.",
+                suggestion: "Remove driver; the existing network owns its driver configuration.",
+            })
+        }
+        if !network.external && network.named {
+            findings.push(NetworkFinding {
+                path: ["networks", key.clone(), "name"],
+                message: "App-owned networks cannot declare a physical name.",
+                suggestion: "Lando names the networks it creates. To join a network that already exists, set external: true.",
+            })
+        }
+    }
+    for key in joined {
+        if key != "default" && !keys.contains(key) {
+            findings.push(NetworkFinding {
+                path: ["services", service.clone(), "networks", key.clone()],
+                message: "Service $service joins undeclared network $key.",
+                suggestion: "Declare $key under top-level networks:, or remove the service attachment.",
+            })
+        }
+    }
+    findings
+}
+
+// SDK compose-dispositions rejects these before effective validation.
+pub fn rejectedAttachment(service: str, key: str, field: str) -> Option<NetworkFinding> {
+    let path: Vec<str> = ["services", service.clone(), "networks", key.clone(), field.clone()]
+    if field == "ipv4_address" {
+        return .Some(NetworkFinding {
+            path, fragment: true,
+            message: "Compose key \"networks.*.ipv4_address\" is rejected: Lando owns network address and interface settings.",
+            suggestion: "Lando doesn't pin network addresses or interface settings. Remove networks.*.ipv4_address and reach the service by its name or an alias.",
+        })
+    }
+    if field == "use_service_name_alias" {
+        return .Some(NetworkFinding {
+            path, fragment: true,
+            message: "Compose key \"networks.*.use_service_name_alias\" is rejected: Lando decides which names a service gets on each network.",
+            suggestion: "Remove networks.*.use_service_name_alias. Lando registers the service name on the app network only; add a name on another network with aliases.",
+        })
+    }
+    .None
+}

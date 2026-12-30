@@ -1,0 +1,271 @@
+namespace planner
+
+test "selecting a rebuild does not reorder subsequent info" {
+    let config = Config { name: "demo", services: [
+        Service { name: "web", reference: "node:lts", dependencies: [Dependency { service: "database" }] },
+        Service { name: "database", reference: "postgres" },
+    ] }
+    let result = plan(config, builtins())?
+    let rebuild = select(result, .Rebuild, ["web"])?
+    let info = select(result, .Info, [])?
+    assert std.text.join(rebuild, ",") == "database,web"
+    assert std.text.join(info, ",") == "web,database"
+    assert result.primary == "web"
+    assert config.primary == ""
+}
+
+test "authored dependency overrides retain contribution order" {
+    let merged = dependencies(
+        [Dependency { service: "db" }, Dependency { service: "cache" }],
+        [Dependency { service: "init" }, Dependency { service: "db", condition: "service_healthy" }],
+    )
+    assert merged.len() == 3
+    assert merged[0].condition == "service_healthy"
+    assert merged[1].service == "cache"
+    assert merged[2].service == "init"
+}
+
+test "version selector falls back to the last colon" {
+    let config = Config { name: "demo", services: [Service { name: "worker", reference: "custom:runtime:v1" }] }
+    let result = plan(config, [ServiceType {
+        id: "custom:runtime", versions: [Version { key: "v1", artifact: "runtime:1" }],
+    }])?
+    assert result.services[0].artifact == "runtime:1"
+}
+
+fn fixtureService(name: str, edges: Vec<Dependency>) -> PlannedService {
+    PlannedService {
+        config: Service { name: name.clone(), reference: "postgres" },
+        typeId: "postgres", plannedPort: .Some(5432), artifact: "postgres:18",
+        readyProbe: true, dependsOn: edges.clone(),
+    }
+}
+
+test "rebuild never returns an acyclic prefix of a cyclic constructed plan" {
+    let cyclic = Plan {
+        name: "demo", primary: "web",
+        services: [
+            fixtureService("cache", []),
+            fixtureService("web", [Dependency { service: "db" }]),
+            fixtureService("db", [Dependency { service: "web" }]),
+        ],
+    }
+    expectPlanIssue(cyclic, .Rebuild, ["cache", "web"], "services.db.depends_on", "Dependency cycle detected")
+    expectPlanIssue(cyclic, .Start, ["cache"], "services.db.depends_on", "Dependency cycle detected")
+    expectPlanIssue(cyclic, .Info, [], "services.db.depends_on", "Dependency cycle detected")
+    expectPlanIssue(cyclic, .Restart, ["cache"], "services.db.depends_on", "Dependency cycle detected")
+}
+
+fn expectPlanIssue(input: Plan, op: Operation, requested: Vec<str>, location: str, reason: str) {
+    try {
+        let _ = select(input, op, requested)?
+        assert false
+    } catch {
+        Issue { path, message, .. } => {
+            assert std.text.join(path, ".") == location
+            assert message.contains(reason)
+        },
+        SelectionError { .. } => { assert false },
+    }
+}
+
+test "constructed plans cannot bypass name and primary validation" {
+    let web = fixtureService("web", [])
+    let duplicate = Plan { name: "demo", primary: "web", services: [web.clone(), web.clone()] }
+    expectPlanIssue(duplicate, .Info, [], "services", "Unsupported services")
+    let unknown = Plan { name: "demo", primary: "wrong", services: [web.clone()] }
+    expectPlanIssue(unknown, .Restart, ["web"], "primary", "is not defined")
+    let missing = Plan { name: "demo", primary: "", services: [web] }
+    expectPlanIssue(missing, .Start, [], "primary", "missing its elected primary")
+}
+
+test "constructed plans enforce required edges and allow absent optional targets" {
+    let required = fixtureService("web", [Dependency { service: "db" }])
+    let broken = Plan { name: "demo", primary: "web", services: [required] }
+    expectPlanIssue(broken, .Start, ["web"], "services.web.depends_on", "missing service db")
+    let optional = fixtureService("web", [Dependency { service: "db", required: false }])
+    let valid = Plan { name: "demo", primary: "web", services: [optional] }
+    assert std.text.join(select(valid, .Rebuild, ["web"])?, ",") == "web"
+}
+
+test "LEMP rebuild follows nginx through FPM to the database" {
+    let result = plan(recipe("lemp", "demo", "example.test")?, builtins())?
+    assert std.text.join(select(result, .Rebuild, ["web"])?, ",") == "database,appserver,web"
+    assert result.services[0].plannedPort == .Some(9000)
+    assert result.services[2].dependsOn[0].condition == "service_healthy"
+}
+
+test "catalog discovery distinguishes static recipes and refuses generated jobs" {
+    assert recipeIds().contains("fastapi")
+    assert !staticRecipeIds().contains("fastapi")
+    let config = Config { name: "demo", services: [
+        Service { name: "db", reference: "postgres" },
+        Service { name: "web", reference: "python:3.12", image: "custom:1" },
+    ] }
+    let result = try plan(config, builtins())
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+    assert issue.remediation.contains("generated environment jobs")
+}
+
+test "dynamic service settings and missing FPM backends fail closed" {
+    let web = Service { name: "web", reference: "nginx", settings: .Some(Settings { backend: "db" }) }
+    let config = Config { name: "demo", services: [web, Service { name: "db", reference: "postgres" }] }
+    let badBackend = try plan(config, builtins())
+    let .Err(backend) = badBackend else { assert false; return }
+    assert backend.tag == "Unsupported"
+    let variable = Variable { key: "URL", value: "{{ services.db.connectionUrl }}" }
+    let dynamic = Service { name: "web", reference: "node:lts", settings: .Some(Settings { environment: [variable] }) }
+    let badEnv = try plan(Config { name: "demo", services: [dynamic] }, builtins())
+    let .Err(env) = badEnv else { assert false; return }
+    assert env.tag == "Unsupported"
+}
+
+test "constructed nginx plans cannot omit the backend edge" {
+    let broken = plan(recipe("lemp", "demo", "example.test")?, builtins())?
+    broken.services[2].dependsOn.clear()
+    expectPlanIssue(broken, .Rebuild, ["web"], "services.web.depends_on", "Missing nginx backend")
+}
+
+test "decoded projection preserves order and infers database dependencies" {
+    let graph = projectionPlan("{\"name\":\"demo\",\"services\":{\"ui\":{\"type\":\"phpmyadmin\"},\"db\":{\"type\":\"mysql\"}}}", .None)?
+    assert std.text.join(select(graph, .Info, [])?, ",") == "ui,db"
+    assert std.text.join(select(graph, .Rebuild, ["ui"])?, ",") == "db,ui"
+}
+
+test "recipe previews with requirements never produce a desired state" {
+    let view = inspectRecipe("laravel")?
+    assert !view.conclusive
+    assert !view.requirements.is_empty()
+    let result = try fromRecipe("laravel", "demo", "example.test")
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "Varnish contributions require a healthy backend" {
+    let config = Config { name: "demo", services: [
+        Service { name: "cache", reference: "varnish", settings: .Some(Settings { backend: "web" }) },
+        Service { name: "web", reference: "mariadb" },
+    ] }
+    let result = plan(config, builtins())?
+    assert result.services[0].dependsOn[0].condition == "service_healthy"
+    assert std.text.join(select(result, .Rebuild, ["cache"])?, ",") == "web,cache"
+}
+
+test "absent optional dependencies still need resolved service names" {
+    let web = fixtureService("web", [Dependency { service: "{{ planner.name }}", required: false }])
+    let broken = Plan { name: "demo", primary: "web", services: [web] }
+    expectPlanIssue(broken, .Info, [], "depends_on", "Unsupported")
+}
+
+test "empty Node TS environment uses both bundled fallbacks" {
+    let config = nodeWithoutEnvironment("demo", "example.test")
+    assert config.services.len() == 1
+    let web = config.services[0]
+    assert web.reference == "node:lts"
+    let .Some(settings) = web.settings else { assert false; return }
+    assert settings.environment.len() == 1
+    assert settings.environment[0].key == "LOG_LEVEL"
+    assert settings.environment[0].value == "info"
+}
+
+test "structural previews are never selectable even with resolved names" {
+    for id in ["django", "fastapi", "drupal-contrib", "wordpress-plugin"] {
+        let info = recipeMetadata(id)?
+        assert info.status == "preview"
+        assert !staticRecipeIds().contains(id)
+        let view = inspectRecipe(id)?
+        assert !view.conclusive
+        assert !view.requirements.is_empty()
+        let result = try fromRecipe(id, "demo", "example.test")
+        let .Err(issue) = result else { assert false; return }
+        assert issue.tag == "Unsupported"
+    }
+}
+
+test "generated jobs cannot shadow authored services" {
+    let .Some(inputs) = previewInputs("fastapi") else { assert false; return }
+    inputs.declarations.push(Service { name: "python-env", reference: "redis" })
+    let result = try previewStack(recipeMetadata("fastapi")?, inputs)
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "a broken structural preview fails without a partial graph" {
+    let .Some(inputs) = previewInputs("drupal-contrib") else { assert false; return }
+    inputs.declarations[0].dependencies.push(Dependency { service: "missing" })
+    let result = try previewStack(recipeMetadata("drupal-contrib")?, inputs)
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "Node TS distinguishes empty and absent log observations" {
+    let absent = Observation { present: false, value: "" }
+    let empty = Observation { present: true, value: "" }
+    let supplied = nodeProfile(NodeEnvironment { LANDO_NODE_VERSION: absent.clone(), LOG_LEVEL: empty.clone() })?
+    let .Some(settings) = supplied.services[0].settings else { assert false; return }
+    assert settings.environment[0].value == ""
+    let defaults = nodeProfile(NodeEnvironment { LANDO_NODE_VERSION: absent.clone(), LOG_LEVEL: absent.clone() })?
+    let .Some(fallback) = defaults.services[0].settings else { assert false; return }
+    assert fallback.environment[0].value == "info"
+    let explicit = nodeProfile(NodeEnvironment {
+        LANDO_NODE_VERSION: absent.clone(), LOG_LEVEL: Observation { present: true, value: "debug" },
+    })?
+    let .Some(actual) = explicit.services[0].settings else { assert false; return }
+    assert actual.environment[0].value == "debug"
+    let invalid = try inspectNodeTs(NodeEnvironment { LANDO_NODE_VERSION: empty, LOG_LEVEL: absent })
+    let .Err(issue) = invalid else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "bare Node pins require compatible major channels" {
+    let pin = Observation { present: true, value: "# fixture\r\nv24.2.1 # selected" }
+    let matchRange = Observation { present: true, value: ">=22 <26" }
+    let selection = inferNode(NodeFacts { nvmrc: pin.clone(), engine: matchRange.clone() })?
+    assert selection.artifact == "node:24.2.1"
+    assert selection.source == ".nvmrc"
+    let absent = Observation { present: false, value: "" }
+    let inferred = inferNode(NodeFacts { nvmrc: absent, engine: matchRange })?
+    assert inferred.artifact == "node:24"
+    assert inferred.source == "package.json"
+    let conflict = try inferNode(NodeFacts { nvmrc: pin, engine: Observation { present: true, value: "^26" } })
+    let .Err(issue) = conflict else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "version observations never relax unconditional node admission" {
+    let selection = inferNode(NodeFacts {
+        nvmrc: Observation { present: true, value: "24" },
+        engine: Observation { present: false, value: "" },
+    })?
+    let result = try plan(Config { name: "demo", services: [
+        Service { name: "web", reference: selection.typeId.clone() },
+    ] }, builtins())
+    let .Err(issue) = result else { assert false; return }
+    assert issue.tag == "Unsupported"
+}
+
+test "start preparation keeps authored rows and orders all prerequisites" {
+    let graph = plan(Config { name: "demo", services: [
+        Service { name: "web", reference: "node:24", dependencies: [Dependency {
+            service: "init", condition: "service_completed_successfully",
+        }] },
+        Service { name: "cache", reference: "redis" },
+        Service { name: "init", reference: "node:22", dependencies: [Dependency { service: "cache" }] },
+    ] }, builtins())?
+    let order = Desired { graph: graph.clone() }.startOrder()?
+    assert order.declaration == ["web", "cache", "init"]
+    assert order.prerequisitesFirst == ["cache", "init", "web"]
+    assert graph.services[0].dependsOn[0].condition == "service_completed_successfully"
+}
+
+test "start preparation rejects an empty desired graph" {
+    let desired = Desired { graph: plan(Config { name: "demo", services: [] }, builtins())? }
+    try {
+        let _ = desired.startOrder()?
+        assert false
+    } catch {
+        Issue { path, .. } => { assert path == ["services"] },
+        SelectionError { .. } => { assert false },
+    }
+}

@@ -31,7 +31,7 @@ priv fn literal_model(doc: config.Document, root: u64, parts: Vec<str>, source: 
         let node = doc.nodes[id]
         if key == "recipe" {
             if source == "resolved" || parts != ["recipe", "id"] || node.keys != ["id"] ||
-                !app.recipeIds().contains(lint_field(doc, id, "id")) { return false }
+                !planner.recipeIds().contains(lint_field(doc, id, "id")) { return false }
             matched = true
         } else if key == "primary" {
             let .Some(group) = doc.get(root, "services") else { return false }
