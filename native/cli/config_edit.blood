@@ -1,0 +1,151 @@
+namespace lando
+
+extern service ConfigEditFiles {
+    fn observe(root: [u8], mut out: [u8]) -> u64 = "lando_edit_observe_v1"
+    fn commit(root: [u8], frame: [u8], body: [u8], publish: u64) -> u64 = "lando_edit_commit_v1"
+}
+
+priv fn edit_name(name: str) -> bool {
+    static_slug(name) && std.text.is_ascii_alpha(name.byte(0)) && lint_app_name(name) && view_atom(name)
+}
+
+priv fn edit_environment() -> bool needs { std.sys.Env, EnvironmentNames } {
+    let bytes = [0u8; 65536]
+    let size = EnvironmentNames.collect(mut bytes)
+    let .Some(frame) = support.environment_names(bytes, size) else { return false }
+    let allowed: Vec<str> = ["LANDO_CONFIG__TELEMETRY__ENABLED", "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT",
+        "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_SHELL_PROFILE"]
+    for name in support.ordered_environment_names(frame) {
+        if !std.text.ascii_lower_str(name).starts_with("lando") { continue }
+        if !allowed.contains(name) { return false }
+    }
+    let .Ok(telemetry) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return false }
+    support.telemetry_opt_out(frame, telemetry) is .Explicit
+}
+
+priv struct EditDocument { name: str, recipe: str = "" }
+
+// YAML parsing owns quoting and duplicate detection. Only the name-only
+// model and the pinned empty bundled recipe can enter this edit route.
+priv fn edit_document(text: str) -> Option<EditDocument> {
+    if !literal_layer(text) { return .None }
+    let doc = config.document()
+    let .Ok(root) = try config.parse(mut doc, "", "canonical", text) else { return .None }
+    if doc.nodes[root].kind != .Object { return .None }
+    let name = lint_field(doc, root, "name")
+    if !edit_name(name) { return .None }
+    if doc.nodes[root].keys == ["name"] { return .Some(EditDocument { name }) }
+    if doc.nodes[root].keys.len() != 3 || lint_field(doc, root, "lando") != "^4" { return .None }
+    let .Some(recipe) = doc.get(root, "recipe") else { return .None }
+    let .Some(options) = doc.get(recipe, "options") else { return .None }
+    let .Some(producer) = doc.get(recipe, "producer") else { return .None }
+    if doc.nodes[recipe].kind != .Object || doc.nodes[recipe].keys.len() != 4 ||
+        lint_field(doc, recipe, "id") != "empty" || lint_field(doc, recipe, "version") != "0.1.0" ||
+        doc.nodes[options].kind != .Object || !doc.nodes[options].keys.is_empty() ||
+        doc.nodes[producer].kind != .Object || doc.nodes[producer].keys.len() != 5 ||
+        lint_field(doc, producer, "sourceKind") != "bundled" ||
+        lint_field(doc, producer, "packageName") != "@lando/recipe-empty" ||
+        lint_field(doc, producer, "recipeId") != "empty" ||
+        lint_field(doc, producer, "manifestVersion") != "0.1.0" { return .None }
+    let digest = lint_field(doc, producer, "contentDigest")
+    if digest != "sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639" { return .None }
+    let fingerprint = std.json.encode(digest)
+    let recipe_json = "{\"id\":\"empty\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-empty\",\"recipeId\":\"empty\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":$fingerprint},\"options\":{}}"
+    .Some(EditDocument { name, recipe: recipe_json })
+}
+
+priv struct EditSource { root: str, frame: str, canonical: EditDocument, local: str }
+
+priv fn edit_source() -> Option<EditSource> needs { std.sys.Fs, ConfigEditFiles } {
+    let .Ok(root) = try std.sys.Fs.resolve(".") else { return .None }
+    if !view_path(root) || ui.redactor([]).text(root) != root { return .None }
+    let bytes = [0u8; 9216]
+    let size = ConfigEditFiles.observe(root, mut bytes)
+    if size == 0 || size > bytes.len() { return .None }
+    let .Ok(frame) = try std.bytes.to_str(bytes[..size]) else { return .None }
+    let parts = frame.split("|")
+    if parts.len() != 3 { return .None }
+    let .Some(canonical) = edit_document(parts[0]) else { return .None }
+    let local = ""
+    if !parts[1].is_empty() {
+        let .Some(document) = edit_document(parts[1]) else { return .None }
+        local = document.name
+        if parts[1] != "name: $local\n" { return .None }
+    }
+    .Some(EditSource { root, frame, canonical, local })
+}
+
+priv fn scoped_config_view() -> Option<support.Response> needs { std.sys.Fs, std.sys.Env, EnvironmentNames, ConfigEditFiles } {
+    if !edit_environment() { return .None }
+    let .Some(source) = edit_source() else { return .None }
+    let recipe = source.canonical.recipe
+    if recipe.is_empty() { return .None }
+    let name = if source.local.is_empty() { source.canonical.name } else { source.local }
+    let value = std.json.encode(name)
+    let payload = "{\"app\":$value,\"source\":\"resolved\",\"landofile\":{\"name\":$value,\"lando\":\"^4\",\"recipe\":$recipe},\"sources\":[]}"
+    .Some(support.line(support.envelope("app:config", true, payload)))
+}
+
+fn scoped_config(args: Vec<str>) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env, EnvironmentNames, ConfigEditFiles } {
+    let inv = Invocation { format: "json" }
+    if args == ["app:config", "--format=json"] { return scoped_config_view() }
+    if args == ["app:config", "get", "name", "--jq", ".result.value"] {
+        if !edit_environment() { return .Some(unsupported(inv)) }
+        let .Some(source) = edit_source() else { return .Some(unsupported(inv)) }
+        return .Some(support.line(if source.local.is_empty() { source.canonical.name } else { source.local }))
+    }
+    if args.len() < 4 || args[args.len()-1] != "--format=json" { return .None }
+    let id = args[0]
+    let subcommand = if id == "app:config" { args[1].clone() }
+        else if id == "app:config:set" { "set" }
+        else if id == "app:config:unset" { "unset" }
+        else { return .None }
+    if subcommand != "set" && subcommand != "unset" { return .None }
+    let set = subcommand == "set"
+    let key = if id == "app:config" { 2u64 } else { 1u64 }
+    let tail = if set { key + 2 } else { key + 1 }
+    if args.len() < tail + 2 || args[key] != "name" { return .None }
+    let name = if set { args[key+1].clone() } else { "" }
+    let dry = args[tail..] == ["--local", "--dry-run", "--format=json"]
+    let typo = args[tail..] == ["--locla", "--format=json"]
+    if !dry && !typo && args[tail..] != ["--local", "--format=json"] { return .None }
+    if set && !edit_name(name) { return .Some(unsupported(inv)) }
+    if typo { return .Some(flag_error(id, "--locla", inv)) }
+    if !edit_environment() { return .Some(unsupported(inv)) }
+    let .Some(source) = edit_source() else { return .Some(unsupported(inv)) }
+    let changed = name != source.local
+    let body = if set { "name: $name\n" } else { "" }
+    let settlement = ConfigEditFiles.commit(source.root, source.frame, body, if changed && !dry { 1 } else { 0 })
+    if settlement == 2 {
+        let out = std.json.Writer.new()
+        out.begin_object()
+        out.field_str("_tag", "LocalConfigPublicationUncertainError")
+        out.field_str("message", "The local edit was published but settlement could not be verified.")
+        out.field_str("remediation", "Inspect the local configuration before retrying.")
+        out.end_object()
+        return .Some(support.Response { text: support.envelope(id, false, out.finish()), status: 1 })
+    }
+    if settlement != 1 { return .Some(unsupported(inv)) }
+
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("filePath", "${source.root}/.lando.local.yml")
+    out.field("dryRun", dry)
+    out.field_str("subcommand", if set { "set" } else { "unset" })
+    let affected: Vec<str> = []
+    if changed { affected.push("name") }
+    out.field("affectedPaths", affected)
+    out.field_str("key", "name")
+    if set { out.field_str("value", name) }
+    out.field("changed", changed)
+    if !set {
+        out.key("effective")
+        out.begin_object()
+        out.field_str("kind", "inherited")
+        out.field_str("layer", "canonical")
+        out.field_str("file", "${source.root}/.lando.yml")
+        out.end_object()
+    }
+    out.end_object()
+    .Some(support.line(support.envelope(id, true, out.finish())))
+}

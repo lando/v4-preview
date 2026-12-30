@@ -123,6 +123,12 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     if args == ["__internal:sdk-worker-v1"] {
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
+    let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(args) }
+    if scoped is .Some(response) {
+        let terminal = ui.committer()
+        let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
+        return terminal.commit([ui.line(channel, response.text)], response.status)
+    }
     let hugo_create = templates.owned_hugo_create(args)
     let hugo_init = hugo_init_request(args)
     if !hugo_create.is_none() || !hugo_init.is_none() {

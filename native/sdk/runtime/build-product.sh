@@ -49,7 +49,7 @@ body = manifest.read_text()
 # Replace only the reviewed CLI common link stanza in the disposable
 # build. Preserve all FFI symbols, sources, target stanzas and dependencies.
 common = ('        common: Link { c_sources: ["names.c", "raw_observation.c", '
-          '"completion_lookup.c", "worktree_git.c", "doctor_host.c", "sdk_eval.c"] }')
+          '"completion_lookup.c", "worktree_git.c", "doctor_host.c", "sdk_eval.c", "config_edit.c"] }')
 lines = body.splitlines(keepends=True)
 matching = [i for i, line in enumerate(lines) if line == common + "\n"]
 if len(matching) != 1:
