@@ -1,0 +1,5 @@
+name: desktop-basic
+services:
+  desk:
+    type: desktop
+    port: 16080

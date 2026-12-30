@@ -14,7 +14,7 @@ fn string_list(items: Vec<str>, key: str) -> bool {
 
 fn core_service_fields(reference: str) -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports"] {
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness"] {
         fields.push(key.clone())
     }
     let base = match lookup_type(builtin_types(), reference) {

@@ -209,6 +209,7 @@ if (process.argv.includes("--write")) {
   writeFileSync(out, content);
   console.log(`wrote ${out}`);
   await Bun.spawnSync(["bun", join(here, "generate_php_data.mjs"), "--write"], { stdout: "inherit" });
+  await Bun.spawnSync(["bun", join(here, "generate_lang_data.mjs"), "--write"], { stdout: "inherit" });
 } else {
   const current = readFileSync(out, "utf8");
   if (current !== content) {
@@ -217,4 +218,6 @@ if (process.argv.includes("--write")) {
   }
   const php = Bun.spawnSync(["bun", join(here, "generate_php_data.mjs")], { stdout: "inherit", stderr: "inherit" });
   if (php.exitCode !== 0) process.exit(php.exitCode ?? 1);
+  const lang = Bun.spawnSync(["bun", join(here, "generate_lang_data.mjs")], { stdout: "inherit", stderr: "inherit" });
+  if (lang.exitCode !== 0) process.exit(lang.exitCode ?? 1);
 }

@@ -5,6 +5,7 @@ namespace planner
 
 pub fn builtin_families() -> Vec<Family> {
     [lando_family(), node_family(), static_family(), compose_family(), php_family(), nginx_family(),
+     python_family(), ruby_family(), go_family(), dotnet_family(), tomcat_family(), desktop_family(),
      postgres_family(), mongodb_family(), mariadb_family(), mysql_family(), redis_family(), valkey_family(),
      memcached_family(), mssql_family(), elasticsearch_family(), opensearch_family(), meilisearch_family(),
      rabbitmq_family(), solr_family(), minio_family()]

@@ -465,10 +465,11 @@ pub fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) ->
                                 }
                             }
                             if run.is_empty() { continue }
+                            let effective_user: Option<str> = match user { .Some(value) => .Some(value), .None => config.user.clone() }
                             steps.push(BuildStepSpec {
                                 id: "authored-${kind}:${j + 1}".clone(), phase: phase.clone(),
                                 command: .Argv { value: ["sh", "-c", run.clone()] },
-                                user, nested_command: kind == "app",
+                                user: effective_user, nested_command: kind == "app",
                             })
                         },
                         _ => {},

@@ -1,0 +1,500 @@
+namespace planner
+
+// Dependency environments are shared sidecar services that prepare one mounted
+// dependency directory (a Python virtualenv) for every service that declares it.
+
+pub struct DepEnvGroup {
+    pub key: str,
+    pub digest: str,
+    pub kind: str,
+    pub store: str,
+    pub target: str,
+    pub owner: str,
+    pub prepare_argv: Vec<str>,
+    pub cache_name: Option<str> = .None,
+    pub cache_target: Option<str> = .None,
+    pub cache_variable: Option<str> = .None,
+    pub inputs: Option<str> = .None,
+    pub members: Vec<str> = [],
+}
+
+pub struct DepEnvFinish {
+    pub drafts: Vec<ServiceDraft>,
+    pub services: Vec<(str, plan.ServicePlan)>,
+}
+
+fn dep_string_escape(text: str) -> str {
+    let out = ""
+    out.push("\"")
+    let hex = "0123456789abcdef"
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 34 {
+            out.push("\\\"")
+        } else if b == 92 {
+            out.push("\\\\")
+        } else if b == 8 {
+            out.push("\\b")
+        } else if b == 12 {
+            out.push("\\f")
+        } else if b == 10 {
+            out.push("\\n")
+        } else if b == 13 {
+            out.push("\\r")
+        } else if b == 9 {
+            out.push("\\t")
+        } else if b < 32 {
+            out.push("\\u00")
+            let hi = b.to_u64() / 16
+            let lo = b.to_u64() % 16
+            out.push(hex[hi..hi + 1].clone())
+            out.push(hex[lo..lo + 1].clone())
+        } else {
+            out.push(text[i..i + 1].clone())
+        }
+    }
+    out.push("\"")
+    out
+}
+
+pub fn canonical_json(value: std.json.Value) -> str {
+    match value {
+        .Null => "null",
+        .Bool { value } => if value { "true" } else { "false" },
+        .Number { value } => value.text.clone(),
+        .Str { value } => dep_string_escape(value),
+        .List { items } => {
+            let out = "["
+            let xs = items.view_of()
+            for i in 0..xs.len() {
+                if i > 0 { out.push(",") }
+                out.push(canonical_json(xs[i].clone()))
+            }
+            out.push("]")
+            out
+        },
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            let pairs = Vec.new<(str, std.json.Value)>()
+            for i in 0..ks.len() { pairs.push((ks[i].clone(), vs[i].clone())) }
+            pairs.sort_by { left, right =>
+                if left.0 < right.0 { .Less } else if left.0 > right.0 { .Greater } else { .Equal }
+            }
+            let out = "{"
+            for i in 0..pairs.len() {
+                if i > 0 { out.push(",") }
+                out.push(dep_string_escape(pairs[i].0.clone()))
+                out.push(":")
+                out.push(canonical_json(pairs[i].1.clone()))
+            }
+            out.push("}")
+            out
+        },
+    }
+}
+
+fn dep_artifact_json(artifact: Option<plan.Artifact>) -> std.json.Value {
+    let .Some(value) = artifact else { return json_object([("kind", json_str("ref")), ("ref", json_str(""))]) }
+    match value {
+        .Ref { value } => {
+            let fields = Vec.new<(str, std.json.Value)>()
+            fields.push(("kind", json_str("ref")))
+            fields.push(("ref", json_str(value.r#ref)))
+            match value.digest { .Some(digest) => fields.push(("digest", json_str(digest))), .None => {} }
+            json_object(fields)
+        },
+        .Build { .. } => json_object([("kind", json_str("build"))]),
+        .InlineBuild { .. } => json_object([("kind", json_str("inline-build"))]),
+    }
+}
+
+fn dep_step_json(step: BuildStepSpec, default_user: str) -> std.json.Value {
+    let fields = Vec.new<(str, std.json.Value)>()
+    fields.push(("id", json_str(step.id)))
+    fields.push(("phase", json_str(step.phase)))
+    let command = match step.command {
+        .Argv { value } => json_str_array(value),
+        .Shell { value } => json_str(value),
+    }
+    fields.push(("command", command))
+    match step.advisory {
+        .Some(advisory) => fields.push(("advisory", json_object([
+            ("code", json_str(advisory.code)),
+            ("message", json_str(advisory.message)),
+            ("remediation", json_str(advisory.remediation)),
+        ]))),
+        .None => {},
+    }
+    match step.build_key_inputs {
+        .Some(inputs) => fields.push(("buildKeyInputs", json_map(inputs))),
+        .None => {},
+    }
+    let user = match step.user { .Some(value) => value, .None => default_user }
+    fields.push(("user", json_str(user)))
+    json_object(fields)
+}
+
+fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
+    let default_user = match draft.user.clone() { .Some(user) => user, .None => "root" }
+    let steps = Vec.new<std.json.Value>()
+    for step in draft.build_steps.clone() {
+        if step.phase != "build" { continue }
+        steps.push(dep_step_json(step, default_user))
+    }
+    for step in authored_build_steps(draft.config.clone(), draft.user.clone()) {
+        if step.phase != "build" { continue }
+        steps.push(dep_step_json(step, default_user))
+    }
+    json_object([
+        ("base", dep_artifact_json(draft.artifact.clone())),
+        ("steps", json_array(steps)),
+    ])
+}
+
+fn dep_owner(draft: ServiceDraft) -> str {
+    let identity = draft.image_identity.clone()
+    if draft.app_mount is .Some(_) && draft.config.project_user != .Some(.Bool { value: false }) {
+        let root_user = match draft.config.user.clone() {
+            .Some(user) => user == "root" || user == "0",
+            .None => false,
+        }
+        if !root_user && !identity.project_user_name.is_empty() {
+            return "${identity.project_user_uid}:${identity.project_user_gid}"
+        }
+    }
+    match draft.user.clone() { .Some(user) => user, .None => "root" }
+}
+
+fn dep_build_key(group_kind: str, identity: std.json.Value, target: str, source: str, owner: str, artifact_sha: str) -> std.json.Value {
+    json_object([
+        ("artifact", json_str(artifact_sha)),
+        ("identity", identity.clone()),
+        ("kind", json_str(group_kind)),
+        ("mapping", json_null()),
+        ("owner", json_str(owner)),
+        ("platform", json_null()),
+        ("source", json_str(source)),
+        ("target", json_str(target)),
+    ])
+}
+
+pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<Vec<DepEnvGroup>, Issue> {
+    let groups = Vec.new<DepEnvGroup>()
+    for i in 0..drafts.len() {
+        let draft = drafts[i].clone()
+        if draft.dependency_environments.len() == 0 { continue }
+        let .Some(app) = draft.app_mount.clone() else { continue }
+        let path_base = Vec.new<str>()
+        path_base.push("services")
+        path_base.push(draft.name.clone())
+        for intent in draft.dependency_environments.clone() {
+            let target = intent.target.clone()
+            let clean = !target.contains("//") && target.starts_with("/")
+            let prefix = if app.target == "/" { "" } else { "${app.target}/" }
+            if !clean || !target.starts_with(prefix.clone()) || target == app.target {
+                return .Err(validation_issue(path_base.clone(),
+                    "Invalid dependency environment target ${target}.",
+                    "Declare a canonical target below the app mount."))
+            }
+            let exists = false
+            for mount in draft.mounts.clone() {
+                let mount_target = match mount {
+                    .Bind { value } => value.target.clone(),
+                    .Volume { value } => value.target.clone(),
+                    .Tmpfs { value } => value.target.clone(),
+                    .Inline { value } => value.target.clone(),
+                }
+                if mount_target == target { exists = true }
+            }
+            if exists {
+                return .Err(validation_issue(path_base.clone(),
+                    "Another feature already mounts ${target}.",
+                    "Choose a distinct target for the dependency environment."))
+            }
+            let owner = dep_owner(draft.clone())
+            let source = if app.source == ctx.app_root { "" } else if app.source.starts_with("${ctx.app_root}/") {
+                app.source["${ctx.app_root}/".len()..app.source.len()].clone()
+            } else { ".." }
+            let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft.clone())))
+            let key_value = dep_build_key(intent.kind.clone(), intent.identity.clone(), target.clone(), source.clone(), owner.clone(), artifact_sha)
+            let key = canonical_json(key_value.clone())
+            let digest = sha256_hex(key.clone())
+            let store = "lando-${segment(ctx.data_slug, 58)}--env--${segment(intent.kind, 32)}-${digest[0..16]}"
+            let found: Option<u64> = .None
+            for gi in 0..groups.len() {
+                if groups[gi].store == store { found = .Some(gi) }
+            }
+            match found {
+                .Some(gi) => {
+                    if groups[gi].key != key {
+                        return .Err(validation_issue(path_base.clone(),
+                            "Dependency environments collide at store ${store}.",
+                            "Change the dependency environment kind or identity."))
+                    }
+                    if !groups[gi].members.contains(draft.name.clone()) {
+                        groups[gi].members.push(draft.name.clone())
+                    }
+                },
+                .None => {
+                    let group = DepEnvGroup {
+                        key, digest: digest.clone(), kind: intent.kind.clone(), store: store.clone(),
+                        target: target.clone(), owner: owner.clone(),
+                        prepare_argv: intent.prepare.clone(), inputs: intent.inputs.clone(),
+                        members: [draft.name.clone()],
+                    }
+                    match intent.cache.clone() {
+                        .Some(cache) => {
+                            group.cache_name = .Some(cache.name.clone())
+                            group.cache_target = .Some(cache.target.clone())
+                            group.cache_variable = .Some(cache.variable.clone())
+                        },
+                        .None => {},
+                    }
+                    groups.push(group)
+                },
+            }
+            add_store(mut draft, StoreSpec {
+                name: store.clone(), target: target.clone(), scope: .App, kind: .Data,
+                key: .Some(digest.clone()), origin: .Service,
+            })
+            for pair in intent.activation.clone() {
+                if !draft.environment.contains(pair.0.clone()) {
+                    env_text(mut draft, pair.0.clone(), pair.1.clone())
+                }
+            }
+        }
+        drafts[i] = draft
+    }
+    .Ok(groups)
+}
+
+fn dep_order_mounts(mounts: Vec<plan.MountPlan>) -> Vec<plan.MountPlan> {
+    let out = mounts.clone()
+    out.sort_by { left, right =>
+        let depth = fn_depth(mount_target_of(left))
+        let other = fn_depth(mount_target_of(right))
+        if depth < other { .Less } else if depth > other { .Greater } else {
+            let lt = mount_target_of(left)
+            let rt = mount_target_of(right)
+            if lt < rt { .Less } else if lt > rt { .Greater } else { .Equal }
+        }
+    }
+    out
+}
+
+fn fn_depth(target: str) -> u64 {
+    let depth = 0u64
+    for part in target.split("/") {
+        if !part.is_empty() { depth += 1 }
+    }
+    depth
+}
+
+fn mount_target_of(mount: plan.MountPlan) -> str {
+    match mount {
+        .Bind { value } => value.target.clone(),
+        .Volume { value } => value.target.clone(),
+        .Tmpfs { value } => value.target.clone(),
+        .Inline { value } => value.target.clone(),
+    }
+}
+
+fn dep_service_app_bind(service: plan.ServicePlan) -> Option<plan.BindMountPlan> {
+    for mount in service.mounts.clone() {
+        if mount is .Bind { value } {
+            if value.role is .Some(.App) { return .Some(value.clone()) }
+        }
+    }
+    .None
+}
+
+fn dep_build_steps_with_user(step: std.json.Value, default_user: str) -> std.json.Value {
+    let .Object { keys, values } = step else { return step.clone() }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    let fields = Vec.new<(str, std.json.Value)>()
+    let has_user = false
+    for i in 0..ks.len() {
+        if ks[i] == "user" {
+            fields.push(("user", json_str(default_user)))
+            has_user = true
+        } else {
+            fields.push((ks[i].clone(), vs[i].clone()))
+        }
+    }
+    if !has_user { fields.push(("user", json_str(default_user))) }
+    json_object(fields)
+}
+
+fn dep_route_host_keys(service: plan.ServicePlan) -> Vec<str> {
+    let out = Vec.new<str>()
+    let .Some(raw) = service.extensions.lookup("@lando/core/route-hostname-env") else { return out }
+    let .Some(keys_value) = json_field(raw, "keys") else { return out }
+    let .List { items } = keys_value else { return out }
+    for item in items.view_of() {
+        if item is .Str { value } { out.push(value.clone()) }
+    }
+    out
+}
+
+fn dep_cache_store_name(cache_name: str) -> str {
+    cache_store_name(cache_name)
+}
+
+pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGroup>, drafts: Vec<ServiceDraft>, mut services: Map<str, plan.ServicePlan>) -> std.Result<DepEnvFinish, Issue> {
+    let extra_drafts = Vec.new<ServiceDraft>()
+    let extra_services = Vec.new<(str, plan.ServicePlan)>()
+    let counts = Map.new<str, u64>()
+    for group in groups.clone() {
+        let current = counts.lookup(group.kind.clone()) ?? 0u64
+        counts.insert(group.kind.clone(), current + 1)
+    }
+    for group in groups {
+        let names = group.members.clone()
+        names.sort()
+        if names.len() == 0 { continue }
+        let first = names[0].clone()
+        let .Some(rep) = services.lookup(first.clone()) else { continue }
+        let .Some(app_bind) = dep_service_app_bind(rep.clone()) else { continue }
+        let count = counts.lookup(group.kind.clone()) ?? 1u64
+        let job_name = if count == 1 { "${group.kind}-env" } else {
+            "${group.kind}-env-${group.digest[0..8].clone()}"
+        }
+        let taken = services.contains(job_name.clone())
+        for item in extra_services.clone() { if item.0 == job_name { taken = true } }
+        if taken {
+            return .Err(validation_issue(["services", first.clone()],
+                "Dependency environment job ${job_name} conflicts with an existing service.",
+                "Rename the conflicting service, hostname or network alias."))
+        }
+        let environment = Map.new<str, plan.EnvironmentValue>()
+        let excluded = dep_route_host_keys(rep.clone())
+        for key in rep.environment.keys_view() {
+            if excluded.contains(key.clone()) { continue }
+            let .Some(value) = rep.environment.lookup(key.clone()) else { continue }
+            environment.insert(key.clone(), value.clone())
+        }
+        let job_mounts = Vec.new<plan.MountPlan>()
+        job_mounts.push(.Bind { value: plan.BindMountPlan {
+            source: app_bind.source.clone(), target: app_bind.target.clone(), read_only: app_bind.read_only,
+            realization: .Passthrough, role: .Some(.App), origin: .Some(.Service), relative_to: .Some(.App),
+        } })
+        let env_target = group.target.clone()
+        job_mounts.push(.Volume { value: plan.VolumeMountPlan {
+            store: group.store.clone(), target: env_target, read_only: false, origin: .Some(.Service),
+        } })
+        let cache_store: Option<StoreSpec> = .None
+        match group.cache_name.clone() {
+            .Some(cache_name) => {
+                let store = dep_cache_store_name(cache_name)
+                let target = group.cache_target.clone() ?? ""
+                let variable = group.cache_variable.clone() ?? ""
+                if !variable.is_empty() { env_text_on_map(mut environment, variable.clone(), target.clone()) }
+                job_mounts.push(.Volume { value: plan.VolumeMountPlan {
+                    store: store.clone(), target: target.clone(), read_only: false, origin: .Some(.Service),
+                } })
+                cache_store = .Some(StoreSpec {
+                    name: store, target, scope: .Global, kind: .Cache, key: .None, origin: .Service,
+                })
+            },
+            .None => {},
+        }
+        let default_user = match rep.user.clone() { .Some(user) => user, .None => "root" }
+        let build_steps = Vec.new<std.json.Value>()
+        match rep.extensions.lookup("@lando/core/service-features") {
+            .Some(features_raw) => match json_field(features_raw, "buildSteps") {
+                .Some(.List { items }) => {
+                    for step in items.view_of() {
+                        let phase = match json_field(step.clone(), "phase") { .Some(.Str { value }) => value, _ => "" }
+                        if phase == "build" {
+                            build_steps.push(dep_build_steps_with_user(step.clone(), default_user))
+                        }
+                    }
+                },
+                _ => {},
+            },
+            .None => {},
+        }
+        let extensions = Map.new<str, std.json.Value>()
+        extensions.insert("compose", json_object([("restart", json_str("no"))]))
+        extensions.insert("@lando/core/service-features", json_object([
+            ("buildSteps", json_array(build_steps)),
+        ]))
+        match rep.extensions.lookup("@lando/core/environment-settings") {
+            .Some(value) => { extensions.insert("@lando/core/environment-settings", value.clone()) },
+            .None => {},
+        }
+        let dep_fields = Vec.new<(str, std.json.Value)>()
+        dep_fields.push(("kind", json_str(group.kind.clone())))
+        dep_fields.push(("consumers", json_str_array(names.clone())))
+        match group.inputs.clone() {
+            .Some(inputs) => dep_fields.push(("inputs", json_str(inputs))),
+            .None => {},
+        }
+        extensions.insert("@lando/core/dependency-environment", json_object(dep_fields))
+        let argv = Vec.new<str>()
+        for part in group.prepare_argv.clone() { argv.push(part.clone()) }
+        argv.push(group.owner.clone())
+        let provenance = Map.new<str, std.json.Value>()
+        provenance.insert("clonedBy", json_object([
+            ("feature", json_str("@lando/core/dependency-environment")),
+            ("from", json_str(first.clone())),
+        ]))
+        let project_user: Option<plan.ServiceProjectUser> = match rep.project_user.clone() {
+            .Some(user) => match rep.extensions.lookup("@lando/container-runtime/project-user-mapping") {
+                .Some(.Str { value }) => if value == "image-renumber" { .None } else { .Some(user) },
+                _ => .Some(user),
+            },
+            .None => .None,
+        }
+        let job = plan.ServicePlan {
+            name: job_name.clone(), r#type: rep.r#type.clone(), service_type_id: .None,
+            provider: rep.provider.clone(), artifact: rep.artifact.clone(), pull_policy: rep.pull_policy,
+            command: .Some(.Argv { value: argv }), entrypoint: .Some(.Argv { value: [] }), init: .Some(true),
+            environment, user: .Some("root"), process_user: .User { value: plan.ServiceProcessUserUser { user: "root" } },
+            project_user, project_user_explanation: .None, home: .None,
+            working_directory: .Some(app_bind.target.clone()), document_root: .None,
+            mounts: dep_order_mounts(job_mounts), endpoints: [], planned_port: .None, routes: [], depends_on: [],
+            healthcheck: .Some(plan.HealthcheckPlan {
+                kind: .None { command: .None, target: .None, url: .None, port: .None },
+                interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
+            }),
+            scanner: .Some(plan.ScanPlan { enabled: true, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }),
+            host_aliases: rep.host_aliases.clone(), metadata: rep.metadata.clone(),
+            provenance: .Some(provenance), extensions,
+        }
+        extra_services.push((job_name.clone(), job))
+        let stores = Vec.new<StoreSpec>()
+        stores.push(StoreSpec {
+            name: group.store.clone(), target: group.target.clone(), scope: .App, kind: .Data,
+            key: .Some(group.digest.clone()), origin: .Service,
+        })
+        match cache_store {
+            .Some(store) => stores.push(store),
+            .None => {},
+        }
+        extra_drafts.push(ServiceDraft {
+            name: job_name.clone(), config: ServiceConfig {}, plan_type: rep.r#type.clone(),
+            service_type_id: "", base: "lando", features: [], stores,
+            app_mount: .Some(AppMountSpec {
+                source: app_bind.source.clone(), target: app_bind.target.clone(),
+                read_only: false, excludes: [], includes: [],
+            }),
+        })
+        for consumer_name in names.clone() {
+            let .Some(found_consumer) = services.lookup(consumer_name.clone()) else { continue }
+            let consumer = found_consumer
+            consumer.depends_on.push(plan.DependencyPlan {
+                service: job_name.clone(), condition: .ServiceCompletedSuccessfully, required: true,
+            })
+            services.insert(consumer_name.clone(), consumer)
+        }
+    }
+    let _ = ctx
+    .Ok(DepEnvFinish { drafts: extra_drafts, services: extra_services })
+}
+
+fn env_text_on_map(mut environment: Map<str, plan.EnvironmentValue>, key: str, value: str) {
+    environment.insert(key.clone(), .String { value: value.clone() })
+}
