@@ -15,7 +15,7 @@ typedef struct {
 
 static int protocol(llhttp_t *p, const char *src, size_t n) {
     response *r = p->data;
-    if (n > 4 - r->protocol || memcmp("HTTP" + r->protocol, src, n)) return HPE_USER;
+    if (n > 4 - r->protocol || memcmp(&"HTTP"[r->protocol], src, n)) return HPE_USER;
     r->protocol += n;
     return 0;
 }
