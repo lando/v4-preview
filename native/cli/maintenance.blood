@@ -1,0 +1,81 @@
+namespace lando
+
+fn maintenance_failure(inv: Invocation, tag: str, message: str, remedy: str) -> support.Response {
+    let id = canonical(inv.command)
+    let error = ui.TaggedError { tag: tag.clone(), message: message.clone(), remediation: remedy.clone() }
+    if inv.format == "text" { return support.failure("$message\n$remedy\ncode: $tag", 1) }
+    let doc = ui.Envelope { command: id, outcome: .Failure(ui.CommandFailure { error }) }
+    let text = if inv.format == "yaml" { ui.yaml_envelope(doc) ?? ui.json_envelope(doc) } else { ui.json_envelope(doc) }
+    support.Response { text, status: 1 }
+}
+
+fn maintenance(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost } {
+    let spec = load_spec(id) ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    if !input.error.is_empty() { return command_flags(id, inv) ?? unsupported(inv) }
+    if !input.positionals.is_empty() { return argument_error(id, inv.command, input.positionals[0], inv) }
+    if inv.json_list { return present(.Keys { keys: spec.result_keys.clone() }, inv) }
+    if !inv.fields.is_empty() || inv.has_jq { return unsupported(inv) }
+    if !(inv.format is "text" | "json" | "yaml") { return unsupported_format(id, inv) }
+    let host = state.current_host()
+    let .Ok(roots) = state.roots_from_env(host, state.Env.from_process()) else {
+        return maintenance_failure(inv, "ConfigError", "Cannot resolve the installation roots.", "Check your Lando root settings.")
+    }
+    let paths = state.paths_for(roots, host)
+    let age = input.values("older-than").get(0) ?? "30"
+    let days = std.num.parse_u64(age) ?? return malformed_flag(id, "older-than", "invalid_integer", inv)
+    if days > 100000 { return malformed_flag(id, "older-than", "invalid_integer", inv) }
+    let prune = input.values("prune") == ["true"]
+    let store = acquire.Store { user_cache_root: roots.user_cache_root.clone(), user_data_root: roots.user_data_root.clone() }
+    let result = if prune {
+        let .Ok(held) = state.with_in_use(paths, .Shared, { => try acquire.gc(store, days, true) }) else {
+            return maintenance_failure(inv, "LandoInUseError", "Cannot lock this installation.", "Wait for uninstall to finish, then retry.")
+        }
+        held
+    } else { try acquire.gc(store, days, false) }
+    let .Ok(report) = result else {
+        return maintenance_failure(inv, "DataTransferError", "Could not inspect or clean the source cache.",
+            "Check cache permissions, records and leases, then rerun lando sources:gc.")
+    }
+    if inv.format == "text" { return support.line(gc_summary(report)) }
+    let json = std.json.encode(report)
+    if inv.format == "json" { return support.line(support.envelope(id, true, json)) }
+    let value = std.json.Value.parse(json) ?? return unsupported(inv)
+    present(.Object { command: id.clone(), value }, inv)
+}
+
+priv fn size_text(bytes: u64) -> str {
+    let base = 1u64
+    for unit in ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] {
+        if bytes / base < 1024 {
+            let whole = bytes / base
+            let tenth = ((bytes % base) * 10 + base / 2) / base
+            if tenth == 10 { return "${whole+1} $unit" }
+            return if tenth == 0 { "$whole $unit" } else { "$whole.$tenth $unit" }
+        }
+        base *= 1024
+    }
+    "$bytes B"
+}
+
+priv fn count_text(count: u64, bytes: u64) -> str {
+    let label = if count == 1 { "entry" } else { "entries" }
+    "$count source-cache $label (${size_text(bytes)})"
+}
+
+priv fn gc_summary(report: acquire.GcReport) -> str {
+    let totals = report.totals
+    let summary = if totals.entries == 0 { "No source-cache entries found." }
+        else if report.prune { "Removed ${count_text(totals.removed, totals.removedBytes)}." }
+        else { "${count_text(totals.entries, totals.bytes)}; ${totals.eligible} eligible (${size_text(totals.eligibleBytes)})." }
+    if !report.prune && totals.eligible > 0 { summary.push(" Run lando sources:gc --prune to remove eligible entries.") }
+    if report.reachability == "incomplete" {
+        let bad = Vec.new<str>()
+        for root in report.roots {
+            if root.status is "corrupt" | "unreadable" { bad.push(root.lockfile.clone()) }
+        }
+        summary.push(" Reachability is incomplete (unreadable/corrupt lockfiles: ${std.text.join(bad, ", ")}).")
+    }
+    summary
+}

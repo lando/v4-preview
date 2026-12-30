@@ -66,11 +66,7 @@ priv fn sources_root(store: Store) -> str needs { std.sys.Fs } fails { Failure }
 
 priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
     needs { std.sys.Fs, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
-    if id.len() != (if kind == .Git { 40u64 } else { 64u64 }) { fail .InvalidLocator }
-    for i in 0..id.len() {
-        let c = id.byte(i)
-        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { fail .InvalidLocator }
-    }
+    if !hex_id(id, if kind == .Git { 40 } else { 64 }) { fail .InvalidLocator }
     let root = sources_root(store)?
     std.sys.Fs.make_dir_all(store.user_data_root) ?? fail .Cache
     let leases = std.path.join(root, ".leases")

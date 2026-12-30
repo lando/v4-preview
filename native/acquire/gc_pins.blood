@@ -1,0 +1,125 @@
+namespace acquire
+
+@derive(std.Json)
+priv struct RootRecord { lockfile: str, updatedAt: i64 }
+@derive(std.Json)
+priv struct RootFrame { version: u64, data: RootRecord }
+
+@derive(std.Json)
+pub struct GcRoot { pub lockfile: str, pub status: str }
+
+priv struct Pins {
+    roots: Vec<GcRoot> = []
+    git: Set<str> = Set.new<str>()
+    packages: Set<str> = Set.new<str>()
+    indexes: Map<str, NpmRecord> = Map.new<str, NpmRecord>()
+    incomplete: bool = false
+}
+
+priv fn hex_id(text: str, size: u64) -> bool {
+    if text.len() != size { return false }
+    for i in 0..size {
+        let c = text.byte(i)
+        if !std.text.is_ascii_digit(c) && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn scalar(raw: str) -> str fails { Failure } {
+    let value = raw.trim()
+    if value.len() >= 2 && value.starts_with("'") && value.ends_with("'") {
+        let inner = value[1..value.len()-1].clone()
+        if inner.replace("''", "").contains("'") { fail .Cache }
+        return inner.replace("''", "'")
+    }
+    if value.is_empty() { fail .Cache }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_alnum(c) && !(c is '.' | '_' | '~' | ':' | '/' | '@' | '+' | '-') { fail .Cache }
+    }
+    value
+}
+
+priv fn pin(mut pins: Pins, fields: Map<str, str>) fails { Failure } {
+    if fields.is_empty() { return }
+    let source = fields.get("source") ?? fail .Cache
+    let resolved = fields.get("resolved") ?? fail .Cache
+    if resolved.is_empty() || !hex_id(fields.get("checksum") ?? fail .Cache, 64) { fail .Cache }
+    if source.starts_with("npm:") {
+        let parts = source[4..].clone().split("/")
+        let name = parts[0].clone()
+        if name.starts_with("@") {
+            if parts.len() < 2 { fail .Cache }
+            name = "$name/${parts[1]}"
+        }
+        if name.is_empty() || (std.text.strip_prefix(name, "@") ?? name.clone()).contains("@") { fail .Cache }
+        let _ = pins.packages.insert("$name\0$resolved")
+    } else if hex_id(resolved, 40) {
+        let _ = pins.git.insert(resolved)
+    } else if !source.starts_with("user:") && (source.contains(":") || source.contains("@")) {
+        fail .Cache
+    }
+}
+
+// The include writer uses only these scalars and indentation. Never turn a
+// damaged or duplicate lock entry into an apparently unpinned source.
+priv fn parse_pins(mut pins: Pins, text: str) fails { Failure } {
+    let header = false
+    let seen = Set.new<str>()
+    let fields = Map.new<str, str>()
+    for line in text.lines() {
+        if line.trim().is_empty() || line.trim().starts_with("#") { continue }
+        if !header && line.starts_with("includes:") && line.trim() == "includes:" {
+            header = true
+            continue
+        }
+        if !header { fail .Cache }
+        if line.starts_with("  - source:") {
+            pin(mut pins, fields)?
+            fields = Map.new<str, str>()
+            let source = scalar(line[11..])?
+            if source.is_empty() || !seen.insert(source.clone()) { fail .Cache }
+            fields.insert("source", source)
+            continue
+        }
+        if !line.starts_with("    ") || fields.is_empty() { fail .Cache }
+        let end = line.find(":") ?? fail .Cache
+        let key = line[4..end].clone()
+        if !(key is "resolved" | "checksum" | "version") || fields.contains(key) { fail .Cache }
+        fields.insert(key, scalar(line[end+1..])?)
+    }
+    if !header { fail .Cache }
+    pin(mut pins, fields)?
+}
+
+priv fn read_pins(mut pins: Pins, path: str) -> str needs { std.sys.Fs } {
+    if !std.path.is_abs(path) || path.contains("\0") { return "corrupt" }
+    let bytes = match try std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608) {
+        .Ok(b) => b,
+        .Err(e) => return if e.kind is .NotFound { "missing" } else { "unreadable" },
+    }
+    let text = bytes.to_str() ?? return "corrupt"
+    if (try parse_pins(mut pins, text)).is_err() { "corrupt" } else { "ok" }
+}
+
+priv fn read_indexes(root: str, files: Vec<str>) -> Pins needs { std.sys.Fs } fails { Failure } {
+    let pins = Pins {}
+    for name in files {
+        let path = std.path.join(root, name)
+        if name.starts_with("npm-") && hex_id(name[4..], 64) {
+            let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? fail .Cache
+            let frame = std.json.decode_bytes<NpmFrame>(raw.view_of()) ?? fail .Cache
+            if frame.version != 1 || !hex_id(frame.data.sha256, 64) { fail .Cache }
+            pins.indexes.insert(name.clone(), frame.data)
+        }
+        if name.starts_with("root-") && hex_id(name[5..], 64) {
+            let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? fail .Cache
+            let frame = std.json.decode_bytes<RootFrame>(raw.view_of()) ?? fail .Cache
+            if frame.version != 1 { fail .Cache }
+            let status = read_pins(mut pins, frame.data.lockfile)
+            if status == "corrupt" || status == "unreadable" { pins.incomplete = true }
+            pins.roots.push(GcRoot { lockfile: frame.data.lockfile, status })
+        }
+    }
+    pins
+}
