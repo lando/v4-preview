@@ -19,6 +19,7 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
     let written = doc.nodes[index]
     if written.kind != .String || !written.directive.is_empty() || written.text.contains("{{") { return .None }
     let family = written.text.split(":")[0]
+    if family is "dotnet" | "go" | "node" | "python" | "ruby" { return lower_literal_builder(doc, parsed, input) }
     let range = parsed.entry(index) ?? return .None
     let selected = select_legacy_type(LegacyTypeAt {
         file: input.file.clone(), service: input.name.clone(), authored: written.text.clone(), span: legacy_span(range),
@@ -45,8 +46,8 @@ fn lower_literal_catalog(doc: config.Document, parsed: config.ParsedSource, inpu
     }
     let basic = node.keys.all { key => key is "type" | "portforward" }
     match family {
-        "apache" | "dotnet" | "elasticsearch" | "go" | "localstack" | "meilisearch" | "memcached" |
-        "nginx" | "node" | "opensearch" | "python" | "rabbitmq" | "ruby" | "solr" | "valkey" => {
+        "apache" | "elasticsearch" | "localstack" | "meilisearch" | "memcached" |
+        "nginx" | "opensearch" | "rabbitmq" | "solr" | "valkey" => {
             if !basic { return .None }
             if family == "apache" {
                 output = landofile.object_put(output, "allowOverride", .Bool(true))

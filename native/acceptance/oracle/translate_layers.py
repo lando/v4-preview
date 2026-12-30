@@ -183,6 +183,37 @@ tooling:
     assert text.returncode == 0 and b"(.lando.yml:tooling.{check, psql})" in text.stdout
 
 
+def verify_shell_builder(binaries: tuple[Path, ...], root: Path) -> None:
+    app = App(root / "app-builder", root / "home-builder")
+    app.root.mkdir()
+    app.home.mkdir()
+    landofile = app.root / ".lando.yml"
+    _ = landofile.write_text(
+        """name: shell-demo
+services:
+  api:
+    type: python:3.6
+    port: 8000
+    ssl: true
+    command: ['echo first', 'echo second']
+"""
+    )
+    preview = check(binaries, app, ("--from", "lando3"))
+    assert preview.returncode == 0, preview
+    assert json.loads(preview.stdout)["result"]["content"] == (
+        f"""{HEADER}name: shell-demo
+services:
+  api:
+    type: python:3.11
+    port: 8000
+    tls:
+      cert: true
+    command: "echo first && echo second"
+"""
+    )
+    assert check(binaries, app, ("--from", "lando3", "--format=text")).returncode == 0
+
+
 def verify(binaries: tuple[Path, ...]) -> None:
     with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="translate-layers-") as tmp:
         root = Path(tmp)
@@ -207,6 +238,7 @@ def verify(binaries: tuple[Path, ...]) -> None:
         refuse_removal_link(binaries, root)
         verify_catalog_versions(binaries, root)
         verify_tooling(binaries, root)
+        verify_shell_builder(binaries, root)
     print("Converted layers, catalog versions and tooling; preserved backup bytes, permissions, and symlink safety")
 
 

@@ -6,6 +6,22 @@ enum CatalogPublication {
     Published { port: str, note: TranslateDiagnostic },
 }
 
+fn legacy_tcp_port(written: config.Node) -> Option<u64> {
+    match written.kind {
+        .Number => {
+            let number = landofile.json_number_text(written.text).as_f64() ?? 0.0
+            if number > 0.0 && number <= 65535.0 && number == number.trunc() { .Some(number.to_u64()) }
+            else { .None }
+        },
+        .String => {
+            for i in 0..written.text.len() { if !std.text.is_ascii_digit(written.text.byte(i)) { return .None } }
+            let number = std.num.parse_u64(written.text) ?? return .None
+            if number > 0 && number <= 65535 { .Some(number) } else { .None }
+        },
+        .Object | .Array | .Bool | .Null => .None,
+    }
+}
+
 fn lower_catalog_publication(doc: config.Document, parsed: config.ParsedSource, input: CatalogServiceInput) -> Option<CatalogPublication> {
     let index = doc.get(input.index, "portforward") ?? return .Some(.NoPublication)
     let written = doc.nodes[index]
@@ -26,20 +42,7 @@ fn lower_catalog_publication(doc: config.Document, parsed: config.ParsedSource, 
     }
     let entry = planner.builtins().find { row => row.id == family }
     let target: Option<u64> = if entry is .Some(row) { row.defaultPort } else { .None }
-    let host: Option<u64> = match written.kind {
-        .Number => {
-            let number = landofile.json_number_text(written.text).as_f64() ?? 0.0
-            if number > 0.0 && number <= 65535.0 && number == number.trunc() { .Some(number.to_u64()) }
-            else { .None }
-        },
-        .String => {
-            let numeric = true
-            for i in 0..written.text.len() { if !std.text.is_ascii_digit(written.text.byte(i)) { numeric = false } }
-            let number = if numeric { std.num.parse_u64(written.text) ?? 0 } else { 0 }
-            if number > 0 && number <= 65535 { .Some(number) } else { .None }
-        },
-        .Object | .Array | .Bool | .Null => .None,
-    }
+    let host = legacy_tcp_port(written)
     if target.is_none() || (written.kind != .Bool && host.is_none()) {
         note.kind = "dropped"
         note.message = if target.is_none() { "Port forwarding has no catalog container port to publish." }
