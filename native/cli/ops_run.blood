@@ -327,10 +327,6 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     let steps = Vec.new<str>()
     for field in fields {
         if error is .Web(_) && field.0 == "app" { continue }
-        if error is .ConnectUnavailable { .. } && field.0 == "operation" {
-            extra.push(ui.Detail { key: "cause", value: "ContainerTransportError" })
-            extra.push(ui.Detail { key: "kind", value: "connect" })
-        }
         match field.1 {
             .Str(value) => if field.0 != "commandId" { extra.push(ui.Detail { key: field.0.clone(), value: value.clone() }) },
             .Object { .. } => if field.0 == "cause" {
