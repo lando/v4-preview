@@ -216,6 +216,45 @@ describe("private-file ACL worker lifecycle", () => {
     expect(await settlesAsRejected(active)).toBe(true);
   });
 
+  test("closes without failing when a killed process is slow to exit", async () => {
+    // Given a start that never answers and a process that has not exited after it was killed
+    const spawn = makeRecordingWorkerSpawn(() => new Promise(() => undefined));
+    let kills = 0;
+    const worker = makePrivateFileAccessWorker({
+      systemRoot: "D:\\Windows",
+      env: {},
+      spawn: (command, options) => {
+        const { stdin, stdout, stderr } = spawn.spawn(command, options);
+        return {
+          stdin,
+          stdout,
+          stderr,
+          exited: new Promise<number>(() => undefined),
+          exitCode: null,
+          kill: () => {
+            kills += 1;
+          },
+        };
+      },
+    });
+    jest.useFakeTimers();
+    try {
+      const active = worker.enforce("D:\\tmp\\active.json");
+      void active.catch(() => undefined);
+      await spawn.firstRequest;
+
+      // When the worker is closed and the exit wait runs out
+      const close = worker.close();
+      jest.advanceTimersByTime(15_000);
+
+      // Then close still succeeds
+      await close;
+      expect(kills).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("rejects queued requests without executing them when closed", async () => {
     // Given one active request and one queued request
     const spawn = makeRecordingWorkerSpawn(() => new Promise(() => undefined));

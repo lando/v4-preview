@@ -1,5 +1,5 @@
 import type { PendingApprovals } from "@lando/engine/project-approval/store";
-import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
+import { setActiveLogLevel, withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/worker";
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
 import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile/operation-scope";
@@ -88,6 +88,7 @@ import { hasLifecyclePreview, isLifecyclePreview } from "./lifecycle-preview";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { projectApprovalPromptEligible } from "./project-approval-interaction";
+import { routingLogLevel } from "./renderer-selection";
 import { runBuiltInCommand } from "./run-built-in-command";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
@@ -296,6 +297,13 @@ const runCompiledCli = async (
     configRenderer: configGlobals.renderer,
     ...(signal === undefined ? {} : { signal }),
     beforeToolingRoute: () => {
+      setActiveLogLevel(
+        routingLogLevel({
+          argv: staticCommandTailGlobals(rawArgv, head),
+          env: context.env,
+          configValue: configGlobals.logLevel,
+        }),
+      );
       const separator = rawArgv.indexOf("--");
       const previews = rawArgv
         .slice(0, separator === -1 ? undefined : separator)
