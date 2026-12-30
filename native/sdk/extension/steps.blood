@@ -1,0 +1,183 @@
+namespace sdk
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ServiceArgv { pub service: str, pub argv: Vec<str> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ProjectRead { pub path: str, pub maxBytes: u64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct DeclaredRequest {
+    pub id: str
+    pub exec: Option<ServiceArgv> = .None
+    pub read: Option<ProjectRead> = .None
+    pub appInfo: bool = false
+}
+
+pub enum HostAction { Exec(ServiceArgv), Read(ProjectRead), AppInfo }
+
+pub struct RequestOwner { pub name: str, pub digest: str, pub command: str }
+
+pub service PluginBroker {
+    fn perform(owner: RequestOwner, action: HostAction) -> std.json.Value fails { PluginError };
+}
+
+priv fn check_read(file: ProjectRead) fails { PluginError } {
+    if file.maxBytes == 0 || file.maxBytes > 32768 || file.path.is_empty() ||
+        !printable(file.path, 512) || file.path.contains("\\") || file.path.contains(":") { fail .Manifest }
+    for part in file.path.split("/") {
+        if part.is_empty() || part == "." || part == ".." { fail .Manifest }
+    }
+}
+
+priv fn host_action(req: DeclaredRequest) -> HostAction fails { PluginError } {
+    if req.exec is .Some(run) {
+        if req.appInfo || req.read.is_some() || !token(run.service) ||
+            run.argv.is_empty() || run.argv.len() > 128 || run.argv[0].is_empty() { fail .Manifest }
+        for arg in run.argv { if arg.contains("\0") { fail .Manifest } }
+        return .Exec(run.clone())
+    }
+    if req.read is .Some(file) {
+        if req.appInfo { fail .Manifest }
+        check_read(file)?
+        return .Read(file.clone())
+    }
+    if !req.appInfo { fail .Manifest }
+    .AppInfo
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StepResult { pub kind: str, pub text: str, pub result: std.json.Value }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StepFailure { pub kind: str, pub code: str, pub message: str, pub remediation: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct StepRequest { kind: str, request: str, state: std.json.Value }
+
+pub enum StepOutcome { Success(StepResult), Failure(StepFailure) }
+
+@derive(std.Json)
+priv struct StepInput {
+    kind: str
+    command: str
+    args: Vec<str> = []
+    flags: Map<str, str> = Map.new<str, str>()
+    format: str
+    event: Option<PluginEvent> = .None
+    subscriber: str = ""
+    state: std.json.Value = std.json.Value.Null
+    reply: std.json.Value = std.json.Value.Null
+}
+
+priv fn public_text(text: str) -> bool {
+    if text.trim().is_empty() { return false }
+    for c in text.chars() {
+        if c < 32 || c >= 127 && c <= 159 || c >= 8232 && c <= 8238 || c >= 8294 && c <= 8297 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn checked_worker(source: str, input: str) -> str needs { PluginWorker } fails { PluginError } {
+    if input.len() > 65536 { fail .Arguments }
+    let wire = PluginWorker.execute(source, input)?
+    if wire.len() > 65534 || !(distinct_keys(std.json.Cursor.new(wire), 0) ?? false) { fail .Execution }
+    wire
+}
+
+priv fn run_steps(package: PackageSnapshot, move input: StepInput, move allowed: Vec<str>) -> StepOutcome
+    needs { PluginWorker, PluginBroker } fails { PluginError } {
+    let owner = RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(),
+        command: input.command.clone() }
+    for step in 0..8 {
+        let wire = checked_worker(package.source, std.json.encode(input))?
+        let kind = std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution
+        match kind {
+            "result" => {
+                let result = std.json.decode<StepResult>(wire) ?? fail .Execution
+                if !public_text(result.text) { fail .Execution }
+                return .Success(result)
+            },
+            "failure" => {
+                let error = std.json.decode<StepFailure>(wire) ?? fail .Execution
+                if !token(error.code) || error.code.len() > 64 || !public_text(error.message) ||
+                    !public_text(error.remediation) { fail .Execution }
+                return .Failure(error)
+            },
+            "request" => {
+                if step == 7 { fail .Limit }
+                let req = std.json.decode<StepRequest>(wire) ?? fail .Execution
+                let permit = allowed.find_index { id => id == req.request } ?? fail .Capability
+                let _ = allowed.remove(permit) ?? fail .Capability
+                let requests = package.manifest.requests
+                let index = requests.find_index { item => item.id == req.request } ?? fail .Capability
+                input.state = req.state
+                input.reply = PluginBroker.perform(owner, host_action(requests[index])?)?
+            },
+            _ => fail .Execution,
+        }
+    }
+    fail .Limit
+}
+
+pub struct CommandInput { pub command: str, pub args: Vec<str>, pub format: str }
+
+priv fn execute_command(package: PackageSnapshot, cmd: PluginCommand, call: CommandInput) -> StepOutcome
+    needs { PluginWorker, PluginBroker } fails { PluginError } {
+    let input = StepInput { kind: "command", command: cmd.id.clone(), format: call.format.clone() }
+    let positional = false
+    let allowed: Vec<str> = []
+    for arg in call.args {
+        if !positional && arg == "--" { positional = true; continue }
+        if positional || !arg.starts_with("--") { input.args.push(arg.clone()); continue }
+        let end = arg.find("=") ?? arg.len()
+        let name = arg[2..end].clone()
+        if name == "allow-request" && end < arg.len() {
+            let id = arg[end+1..].clone()
+            if !cmd.requests.contains(id) || allowed.contains(id) { fail .Arguments }
+            allowed.push(id)
+            continue
+        }
+        if !cmd.flags.contains(name) || input.flags.contains(name) { fail .Arguments }
+        input.flags.insert(name, if end < arg.len() { arg[end+1..].clone() } else { "true" })
+    }
+    run_steps(package, move input, move allowed)?
+}
+
+pub fn Plugins.run(plugins: Plugins, call: CommandInput) -> StepOutcome
+    needs { PluginWorker, PluginBroker } fails { PluginError } {
+    let command = plugins.command(call.command)? ?? fail .Missing
+    for row in plugins.selected {
+        if row.info.commands.contains(command.id) { return execute_command(row.package, command, call)? }
+    }
+    fail .Missing
+}
+
+priv layer NoRequests: PluginBroker {
+    fn perform(owner: RequestOwner, action: HostAction) -> std.json.Value fails { PluginError } { fail .Capability }
+}
+
+@derive(std.Json)
+pub struct TestOutput { pub services: Vec<str>, pub results: Map<str, std.json.Value> }
+
+pub fn test_plugin(path: str, args: Vec<str>) -> TestOutput needs { PluginStore, PluginWorker } fails { PluginError } {
+    let package = snapshot(PluginStore.capture(path, false)?)?
+    let results = Map.new<str, std.json.Value>()
+    for cmd in package.manifest.commands {
+        let call = CommandInput { command: cmd.id.clone(), args: args.clone(), format: "json" }
+        let outcome = provide { NoRequests } { execute_command(package, cmd, call)? }
+        match outcome {
+            .Success(output) => results.insert(cmd.id.clone(), output.result),
+            .Failure(_) => fail .Execution,
+        }
+    }
+    TestOutput { services: [item.id.clone() for item in package.manifest.serviceTypes], results }
+}

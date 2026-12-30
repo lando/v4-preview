@@ -61,16 +61,22 @@ static int plugin_stage_owned(int dir) {
 }
 #endif
 
-uint64_t lando_plugin_document(const uint8_t *root, size_t len, uint8_t *out, size_t cap) {
+uint64_t lando_plugin_project(const uint8_t *root, size_t len, const uint8_t *relative,
+                              size_t size, uint8_t *out, size_t cap) {
 #ifdef LANDO_HANDLES
-    char path[4096];
-    if (!plugin_path(path, root, len)) return 0;
+    char path[4096], name[513] = ".lando.yml";
+    if (!plugin_path(path, root, len) || size >= sizeof(name)) return 0;
+    if (size) {
+        if (!relative || memchr(relative, 0, size) || !cap || cap > 32768) return 0;
+        memcpy(name, relative, size);
+        name[size] = 0;
+    }
     int fd = lando_pin(AT_FDCWD, path);
     if (fd < 0) return 0;
     struct stat base, file;
     size_t n = 0;
-    if (source_dir(fd, &base) && source_layers_absent(fd, 0, 1))
-        n = plugin_read(fd, ".lando.yml", out, cap, cap, 0, &file);
+    if (source_dir(fd, &base) && (size || source_layers_absent(fd, 0, 1)))
+        n = plugin_read(fd, name, out, cap, cap, 0, &file);
     close(fd);
     return n && plugin_matches(AT_FDCWD, path, &base) ? n - 1 : 0;
 #else

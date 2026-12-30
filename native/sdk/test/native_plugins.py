@@ -73,6 +73,10 @@ def lifecycle(cli: Shell) -> None:
     assert COMMAND in cli.run("help", COMMAND)
     assert COMMAND in cli.run(*COMPLETION).splitlines()
     assert cli.run(COMMAND, "Ada", "Lovelace") == "Welcome to the garden, Ada Lovelace!\n"
+    assert cli.run(COMMAND, "--lang=fr", "Léa") == "Bienvenue au jardin, Léa !\n"
+    assert json.loads(cli.run(COMMAND, "Ada", "--format=json"))["result"] == {"visitor": "Ada", "format": "json"}
+    cli.refuse("PluginArgumentsError", COMMAND, "--other")
+    cli.refuse("PluginArgumentsError", COMMAND, "--lang=en", "--lang=fr")
     assert cli.run(COMMAND, "--", "--help") == "Welcome to the garden, --help!\n"
     services = json.loads(cli.run("plugin:plan", "--format=json"))["result"]
     assert services == [
@@ -108,6 +112,10 @@ def scopes(cli: Shell) -> None:
     app.write_bytes(cli.registry.read_bytes())
     cli.refuse("PluginStorageError", COMMAND)
     app.write_bytes(original)
+    app.unlink()
+    cli.run("plugin:add", EXAMPLE, "--scope=app")
+    cli.refuse("PluginUntrustedError", COMMAND)
+    cli.run("plugin:trust", OWNER, "--scope=app")
     cli.env["LANDO_CONFIG__DISABLE_PLUGINS"] = json.dumps([OWNER])
     assert json.loads(cli.run("plugin:list")) == []
     cli.refuse("UnknownCommandError", COMMAND)
@@ -150,7 +158,7 @@ def checkout(cli: Shell) -> None:
     first = json.loads(cli.run("plugin:list"))[0]
     assert first["trusted"] and first["linked"]
     cli.refuse("PluginWrongKindError", "plugin:remove", OWNER)
-    entry.write_text('() => "changed"')
+    entry.write_text('() => ({kind:"result", text:"changed", result:42})')
     cli.refuse("PluginUntrustedError", COMMAND)
     cli.refuse("PluginDocumentError", "plugin:plan")
     cli.run("plugin:trust", OWNER)
@@ -172,7 +180,10 @@ def worker(cli: Shell) -> None:
     entry = root / "index.js"
     for source in (
         "not valid JS", "() => ({})", "() => 42", "() => ''", "() => '\\x1b[31m'",
-        "() => 'x'.repeat(257)", "() => 'a'.repeat(10000000).length ? 'bad' : 'wrong'",
+        "() => ({kind:'result',text:'x'.repeat(65535),result:null})",
+        "() => ({kind:'result',text:'\\x1b[31m',result:true})",
+        "() => ({kind:'result',text:'ok',result:1,extra:0})",
+        "() => ({kind:'result',text:'a'.repeat(10000000),result:1})",
         "() => process.env.PLUGIN_CANARY", "() => require('fs')", "() => Math.random()",
         "() => fetch('https://example.invalid')", "() => new Date()",
         "() => { throw new Error('private-canary') }",
@@ -189,9 +200,36 @@ def worker(cli: Shell) -> None:
     cli.run("plugin:test", EXAMPLE)
 
 
+def automation(cli: Shell) -> None:
+    source = SDK / "automation"
+    cli.run("plugin:add", source, "--trust")
+    report = ("garden:report", "--allow-request=project", "--allow-request=release")
+    cli.refuse("PluginCapabilityError", "garden:version", "--allow-request=nginx")
+    cli.refuse("PluginCapabilityError", report[0])
+    cli.refuse("PluginCapabilityError", report[0], "--", *report[1:])
+    cli.refuse("PluginCapabilityError", "plugin:test", source, "--", *report[1:])
+    release = cli.cwd / "release.txt"
+    release.symlink_to(".lando.yml")
+    cli.refuse("PluginDocumentError", *report)
+    release.unlink()
+    release.write_text("x" * 129)
+    cli.refuse("PluginDocumentError", *report)
+    release.write_text("password=private-canary")
+    assert "[redacted]" in cli.run(*report)
+    release.write_text(" \n")
+    failed = json.loads(cli.run(*report, "--format=json", status=2))
+    assert failed["error"]["reason"] == "empty-release" and failed["error"]["remediation"]
+    assert failed["warnings"][0]["message"] == "garden:report failed"
+    release.write_text("v4.2\n")
+    reply = json.loads(cli.run(*report, "--format=json"))
+    assert reply["result"] == {"name": "garden-demo", "services": ["web", "preview"], "version": "v4.2"}
+    assert reply["warnings"][0]["message"] == "garden:report completed"
+    cli.run("plugin:remove", "@garden/automation")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         shell = Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True))
-        for check in (lifecycle, scopes, archive, checkout, worker):
+        for check in (lifecycle, scopes, archive, checkout, worker, automation):
             check(shell)
             print(f"Native plugin {check.__name__} passed")

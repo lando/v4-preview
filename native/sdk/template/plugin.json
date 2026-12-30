@@ -1,5 +1,5 @@
 {
-  "api": 2,
+  "api": 3,
   "name": "my-plugin",
   "version": "1.0.0",
   "capabilities": [],

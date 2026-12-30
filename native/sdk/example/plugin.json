@@ -1,9 +1,9 @@
 {
-  "api": 2,
+  "api": 3,
   "name": "@garden/tools",
   "version": "1.0.0",
   "capabilities": [],
   "serviceTypes": [{ "id": "garden", "image": "nginx:alpine", "port": 80 }],
-  "commands": [{ "id": "garden:greet", "summary": "Greet a visitor." }],
+  "commands": [{ "id": "garden:greet", "summary": "Greet a visitor.", "flags": ["lang"] }],
   "entry": "index.js"
 }

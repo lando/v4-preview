@@ -122,7 +122,15 @@ pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity ne
     let row = if request.link { Record { name: name.clone(), link: request.path.clone() } }
         else { Record { name: name.clone(), files: .Some(files) } }
     let key = consent_for(revision, request.scope, row, package.digest)
-    forget(mut revision, key)
+    if request.scope == .User { forget(mut revision, key) }
+    else {
+        // A checkout can lose its registry outside Lando. Reinstalling even
+        // identical bytes must not revive the old checkout's grant.
+        let user = load_store(roots, .User)?
+        let count = user.store.grants.len()
+        forget(mut user, key)
+        if count != user.store.grants.len() { commit_store(user)? }
+    }
     if request.trust { revision.store.grants.push(key) }
     revision.store.packages.push(row)
     commit_store(revision)?

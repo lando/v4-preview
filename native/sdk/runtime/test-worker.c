@@ -65,7 +65,7 @@ static void denied_parent_signal(void) {
         assert(!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0));
         assert(!syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &filter));
         uint8_t out[SDK_RESULT];
-        assert(sdk_supervise(fixture, NULL, (const uint8_t *)"s", 1, NULL, 0, out) == 257);
+        assert(sdk_supervise(fixture, NULL, (const uint8_t *)"s", 1, NULL, 0, out) == SDK_LIMIT);
         assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
         _exit(0);
     }
@@ -91,7 +91,7 @@ int main(void) {
     close(canary[1]);
     struct timespec start;
     assert(clock_gettime(CLOCK_MONOTONIC, &start) == 0);
-    assert(sdk_supervise(fixture, NULL, (const uint8_t *)"s", 1, NULL, 0, out) == 257);
+    assert(sdk_supervise(fixture, NULL, (const uint8_t *)"s", 1, NULL, 0, out) == SDK_LIMIT);
     assert(sdk_remaining(start) == 0);
     assert(waitpid(-1, NULL, WNOHANG) < 0 && errno == ECHILD);
     assert(sdk_supervise(fixture, NULL, (const uint8_t *)"m", 1, NULL, 0, out) == 1 && out[0] == 'Y');

@@ -1,0 +1,19 @@
+{
+  "api": 3,
+  "name": "@garden/automation",
+  "version": "1.0.0",
+  "capabilities": [],
+  "entry": "index.js",
+  "commands": [
+    { "id": "garden:report", "summary": "Show the project release.", "requests": ["project", "release"] },
+    { "id": "garden:version", "summary": "Read the web server version.", "requests": ["nginx"] }
+  ],
+  "requests": [
+    { "id": "project", "appInfo": true },
+    { "id": "release", "read": { "path": "release.txt", "maxBytes": 128 } },
+    { "id": "nginx", "exec": { "service": "web", "argv": ["nginx", "-v"] } }
+  ],
+  "subscribers": [
+    { "id": "report-finished", "priority": 100, "family": "cli-command-terminal", "command": "garden:report", "worker": true }
+  ]
+}

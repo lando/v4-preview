@@ -27,6 +27,8 @@ pub struct ServiceDefault {
 pub struct PluginCommand {
     pub id: str
     pub summary: str
+    pub flags: Vec<str> = []
+    pub requests: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -37,6 +39,8 @@ priv struct Manifest {
     version: str
     capabilities: Vec<str>
     commands: Vec<PluginCommand> = []
+    subscribers: Vec<Subscriber> = []
+    requests: Vec<DeclaredRequest> = []
     entry: str = ""
     serviceTypes: Vec<ServiceDefault> = []
 }
@@ -82,19 +86,37 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
     if files.manifest.len() > 16384 || files.source.len() > 16384 || files.source.contains("\0") ||
         !(distinct_keys(std.json.Cursor.new(files.manifest), 0) ?? false) { fail .Manifest }
     let item = std.json.decode<Manifest>(files.manifest) ?? fail .Manifest
-    if item.api != 2 { fail .UnsupportedApi }
+    if item.api != 3 { fail .UnsupportedApi }
     if !item.capabilities.is_empty() { fail .Capability }
     let identity = if item.name.starts_with("@") { item.name.clone() } else { "@local/${item.name}" }
+    let count = item.commands.len() + item.serviceTypes.len() + item.subscribers.len()
     if !valid_identity(identity, item.version) || (!item.name.starts_with("@") && !token(item.name)) ||
-        item.commands.len() + item.serviceTypes.len() > 64 ||
-        item.commands.is_empty() && item.serviceTypes.is_empty() { fail .Manifest }
-    if item.commands.is_empty() {
+        count == 0 || count > 64 { fail .Manifest }
+    let worker = !item.commands.is_empty()
+    let subscribers = Set.new<str>()
+    for sub in item.subscribers {
+        check_subscriber(sub)?
+        if !subscribers.insert(sub.id.clone()) { fail .Manifest }
+        if sub.worker { worker = true }
+    }
+    if !worker {
         if !item.entry.is_empty() || !files.source.is_empty() { fail .Manifest }
     } else if item.entry != "index.js" || files.source.trim().is_empty() { fail .Manifest }
     let commands = Set.new<str>()
+    let requests = Set.new<str>()
+    for request in item.requests {
+        if !token(request.id) || !requests.insert(request.id.clone()) { fail .Manifest }
+        let _ = host_action(request)?
+    }
     for cmd in item.commands {
         if (try check_id(cmd.id)).is_err() || !commands.insert(cmd.id.clone()) ||
             !printable(cmd.summary, 256) || cmd.summary.trim().is_empty() { fail .Manifest }
+        let ids = Set.new<str>()
+        for id in cmd.requests { if !requests.contains(id) || !ids.insert(id.clone()) { fail .Manifest } }
+        let flags = Set.new<str>()
+        for name in cmd.flags {
+            if !token(name) || name == "allow-request" || !flags.insert(name.clone()) { fail .Manifest }
+        }
     }
     let services = Set.new<str>()
     for service in item.serviceTypes {

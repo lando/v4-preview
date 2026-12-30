@@ -65,14 +65,14 @@ static int remove_random(JSContext *ctx) {
     return ok;
 }
 
-enum { SDK_INPUT = 8192 };
+enum { SDK_INPUT = 65536 };
 static int sdk_valid_input(const uint8_t *s, size_t n) {
     return s && n && n <= SDK_INPUT && !memchr(s, 0, n);
 }
 
 static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, const uint8_t *input,
                                size_t input_len, uint8_t *out, size_t cap) {
-    if (!source || !len || len > 16384 || memchr(source, 0, len) || !out || cap != 256) return 0;
+    if (!source || !len || len > 16384 || memchr(source, 0, len) || !out || cap != SDK_RESULT) return 0;
     // QuickJS requires an extra terminator. No path is opened by this adapter.
     char text[16385];
     memcpy(text, source, len);
@@ -99,7 +99,10 @@ static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, const uint8_t 
     // There is no module loader, native callback, libc binding or job pump.
     fn = JS_Eval(ctx, text, len, "index.js", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT);
     if (!JS_IsFunction(ctx, fn) || expired(rt, &b) || JS_IsJobPending(rt)) goto done;
-    result = JS_Call(ctx, fn, JS_UNDEFINED, 1, &argument);
+    JSValue step = JS_Call(ctx, fn, JS_UNDEFINED, 1, &argument);
+    if (JS_IsObject(step) && !expired(rt, &b))
+        result = JS_JSONStringify(ctx, step, JS_UNDEFINED, JS_UNDEFINED);
+    JS_FreeValue(ctx, step);
     if (!JS_IsString(result) || expired(rt, &b) || JS_IsJobPending(rt)) goto done;
     size_t n;
     const char *value = JS_ToCStringLen(ctx, &n, result);
@@ -108,7 +111,7 @@ static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, const uint8_t 
             status = n;
             for (size_t i = 0; i < n; i++) {
                 unsigned char c = value[i];
-                if (c < 32 || c > 126) { status = 0; break; }
+                if (c < 32 || c == 127) { status = 0; break; }
             }
             if (status) memcpy(out, value, n);
         }
@@ -121,7 +124,7 @@ done:
     JS_FreeContext(ctx);
 teardown:
     JS_FreeRuntime(rt);
-    return expired(NULL, &b) ? 257 : status;
+    return expired(NULL, &b) ? SDK_LIMIT : status;
 }
 static int sdk_procfs(void) {
     struct statfs fs;

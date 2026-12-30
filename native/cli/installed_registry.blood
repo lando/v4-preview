@@ -1,19 +1,46 @@
 namespace lando
 
 extern service InstalledRegistry {
-    fn document(root: [u8], mut bytes: [u8]) -> u64 = "lando_plugin_document"
+    fn project(root: [u8], path: [u8], mut bytes: [u8]) -> u64 = "lando_plugin_project"
     fn read(root: [u8], kind: u64, mut bytes: [u8]) -> u64 = "lando_plugin_read"
     fn replace(root: [u8], before: [u8], after: [u8]) -> u64 = "lando_plugin_replace"
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-fn plugin_plan(roots: sdk.PluginRoots) -> str needs { sdk.ServiceTypeSource, InstalledRegistry } fails { sdk.PluginError } {
+priv fn plugin_project(roots: sdk.PluginRoots, path: str, limit: u64) -> str
+    needs { InstalledRegistry } fails { sdk.PluginError } {
     let dir = std.path.parent(roots.app ?? fail .Document) ?? fail .Document
     let root = std.path.parent(dir) ?? fail .Document
-    let bytes = std.bytes.Bytes.zeroed(1048576)
-    let size = InstalledRegistry.document(root, mut bytes.slice_mut(0, bytes.len()))
+    let bytes = std.bytes.Bytes.zeroed(limit)
+    let size = InstalledRegistry.project(root, path, mut bytes.slice_mut(0, bytes.len()))
     if size == 0 || size > bytes.len() { fail .Document }
-    let yaml = bytes.to_str_range(0, size) ?? fail .Document
+    bytes.to_str_range(0, size) ?? fail .Document
+}
+
+@derive(std.Json)
+priv struct ProjectInfo { name: str, services: Vec<str> }
+
+priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { InstalledRegistry } {
+    fn perform(owner: sdk.RequestOwner, action: sdk.HostAction) -> std.json.Value fails { sdk.PluginError } {
+        match action {
+            .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots, file.path, file.maxBytes)?)),
+            .AppInfo => {
+                let yaml = plugin_project(roots, "", 1048576)?
+                let doc = config.document()
+                let root = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
+                let name = doc.get(root, "name") ?? fail .Document
+                let services = doc.get(root, "services") ?? fail .Document
+                if doc.nodes[name].kind != .String || doc.nodes[services].kind != .Object { fail .Document }
+                let result = ProjectInfo { name: doc.nodes[name].text.clone(), services: doc.nodes[services].keys.clone() }
+                std.json.decode<std.json.Value>(std.json.encode(result)) ?? fail .Document
+            },
+            .Exec(_) => fail .Capability,
+        }
+    }
+}
+
+fn plugin_plan(roots: sdk.PluginRoots) -> str needs { sdk.ServiceTypeSource, InstalledRegistry } fails { sdk.PluginError } {
+    let yaml = plugin_project(roots, "", 1048576)?
     let extra: Vec<app.ServiceType> = []
     for item in sdk.ServiceTypeSource.defaults()? {
         extra.push(app.ServiceType { id: item.id.clone(), defaultImage: item.image.clone(), defaultPort: item.port })
@@ -70,11 +97,11 @@ extern service SdkEvaluator {
 layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator } {
     fn execute(source: str, input: str) -> str fails { sdk.PluginError } {
         if SdkEvaluator.available() != 1 { fail .Engine }
-        let output = [0u8; 256]
-        let size = SdkEvaluator.execute(source, input, mut output)
-        if size == 257 { fail .Limit }
+        let output = std.bytes.Bytes.zeroed(65534)
+        let size = SdkEvaluator.execute(source, input, mut output.slice_mut(0, output.len()))
+        if size == 65535 { fail .Limit }
         if size == 0 || size > output.len() { fail .Execution }
-        std.bytes.to_str(output[..size]) ?? fail .Execution
+        output.to_str_range(0, size) ?? fail .Execution
     }
 }
 
