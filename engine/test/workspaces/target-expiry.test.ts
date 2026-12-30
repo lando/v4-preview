@@ -58,6 +58,7 @@ test.each(["complete", "unknown"] as const)(
               return yield* new StateStoreError({ reason: "io", operation: "stop", remediation: "Retry." });
             }),
         });
+        yield* h.target.setBudget({ cpus: 4, memoryBytes: 16 * 1024 ** 3 });
         const { name, machine, scope, workspaceId } = h.create("one");
         const userRequest = {
           method: "start",
