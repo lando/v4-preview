@@ -9,7 +9,7 @@ const BUILD_STEP_GUIDE = `${LANDO_DOCS_URL}guides/services/php-customization/#in
 const PHP_EXTENSION_LIST_PATH = "/usr/local/share/lando/php-extensions.txt";
 
 /**
- * The names `extensions:` accepts on this PHP version, one per line, for the hint below. A mount
+ * The names `extensions:` can add on this PHP version, one per line, for the hint below. A mount
  * keeps them out of the image, so a new catalog entry does not rebuild every PHP service.
  */
 export const phpExtensionListFile = (version: SupportedPhpVersion): InlineFileMount => ({
