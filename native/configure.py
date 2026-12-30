@@ -92,6 +92,21 @@ def literal(text):
         raise SystemExit("Unsafe catalog string delimiter")
     return 'r#"' + text + '"#'
 
+if Path("setup/nft.blood").is_file():
+    nft = json.loads(Path("../plugins/provider-lando/nft-versions.json").read_text())
+    with open("setup/nft-pins.blood", "w") as out:
+        print("namespace setup", file=out)
+        print("const NFT_VERSION: str = " + literal(nft["toolVersion"]), file=out)
+        print("fn nft_packages(platform: str) -> Vec<NftPackage> { match platform {", file=out)
+        for platform, packages in nft["packages"].items():
+            print(f"    {literal(platform)} => [", file=out)
+            for entry in packages:
+                print("        NftPackage { " + ", ".join([
+                    "url: " + literal(entry["url"]), "sha256: " + literal(entry["sha256"]),
+                    "size: " + str(entry["sizeBytes"]), "filename: " + literal(entry["filename"]),
+                ]) + " },", file=out)
+            print("    ],", file=out)
+        print("    _ => [],\n} }", file=out)
 
 with open("cli/catalog.blood", "w") as out:
     print("namespace lando\n", file=out)

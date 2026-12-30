@@ -59,7 +59,7 @@ priv fn uninstall_steps(paths: state.Paths, profiles: Vec<InstalledProfile>, pur
     steps
 }
 
-priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport, prompt: bool = false) -> UninstallReport
+priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport, changes: Vec<setup.HostUndo>, prompt: bool = false) -> UninstallReport
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Process, std.sys.Clock, fetch.Native, state.StateHost,
         engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals } {
     let file = paths.install_record_file
@@ -71,6 +71,13 @@ priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport, prompt:
     }
     let purge = report.mode == "purge"
     report.steps = uninstall_steps(paths, profiles, purge)
+    for change in changes {
+        let step = UninstallStep { id: change.id.clone(), label: change.label.clone(), target: change.target.clone(),
+            detail: change.detail.clone(), status: change.status.clone() }
+        let index = report.steps.find_index({ current => current.id == change.id })
+        if index is .Some(i) { report.steps[i] = step }
+        else { report.steps.push(step) }
+    }
     let binary = UninstallStep { id: "installed-binary", label: "installed binary", target: file.clone(),
         detail: "no-record: Lando 4 has no install record. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. No executable is owned without $file." }
     let record = UninstallStep { id: "install-record", label: "install record", target: file.clone(),
@@ -115,13 +122,27 @@ priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport, prompt:
                         if report.engines is .Some(engines) {
                             for engine in engines { question.push(purge_engine_text(engine)) }
                         }
+                        for change in changes {
+                            if change.selected && change.status != "skipped" { question.push("\n- Undo ${change.label}: ${change.target}") }
+                        }
                         question.push("\nDestroy this installation's apps and data volumes, remove the managed CLI, and delete the entire data folder ${paths.roots.user_data_root}, cache and configuration, including files you added? (y/N): ")
                         execute = ask_yes_no(question) is .Yes
                         report.refused = !execute
                     }
                     if execute {
-                        if (try execute_purge(paths, mut files, mut report)) is .Err(reason) {
-                            purge_refused(mut report, reason)
+                        if changes.any({ change => change.selected && change.status != "skipped" }) {
+                            run_uninstall_host_changes(paths, changes, mut report)
+                            if !report.failed {
+                                match try prepare_purge(paths, mut report, binary, profiles) {
+                                    .Ok(updated) => { files = updated },
+                                    .Err(reason) => purge_refused(mut report, reason),
+                                }
+                            }
+                        }
+                        if !report.failed {
+                            if (try execute_purge(paths, mut files, mut report)) is .Err(reason) {
+                                purge_refused(mut report, reason)
+                            }
                         }
                     }
                 },
@@ -172,12 +193,29 @@ fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> suppor
         engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc, std.sys.Stdio, HostSignals } {
     if !input.values("forget-engine").is_empty() { return maintenance_failure(inv, "NativeUnsupportedError",
         "Native uninstall cannot verify --forget-engine waivers.", "Use the complete Lando CLI to review engine claims.") }
-    if !input.values("undo").is_empty() { return maintenance_failure(inv, "NativeUnsupportedError",
-        "Native uninstall cannot verify --undo host change receipts.", "Use the complete Lando CLI to review host changes.") }
+    let undo = input.values("undo")
     let dry = input.values("dry-run") == ["true"]
     let confirm = input.values("yes") == ["true"]
     let plan = UninstallReport { dryRun: dry, refused: !dry && !confirm,
         mode: if input.values("purge") == ["true"] { "purge" } else { "keep-data" } }
+    if !undo.is_empty() && plan.mode != "purge" {
+        return maintenance_failure(inv, "UninstallUndoNeedsPurgeError",
+            "`--undo` undoes recorded host changes only together with `--purge`; `--keep-data` leaves every one in place.",
+            "Rerun with `--purge` to undo them, or without `--undo` to keep them.")
+    }
+    let changes: Vec<setup.HostUndo> = match setup.host_undo_plans(paths, undo, plan.mode == "purge") {
+        .Ok(value) => value,
+        .Err(error) if !undo.is_empty() =>
+            return maintenance_failure(inv, "UninstallUndoUnavailableError", error.message(), error.remediation()),
+        .Err(_) => [],
+    }
+    for name in undo {
+        if name != "all" && !changes.any({ change => change.receipt_id == name && setup.host_undo_known(change) }) {
+            return maintenance_failure(inv, "UninstallUndoUnknownError",
+                "Lando has no recorded host change it can undo named `$name`.",
+                "Run `lando uninstall --dry-run` to review the recorded changes.")
+        }
+    }
     if plan.mode == "purge" && purge_location(paths) is .Some(reason) {
         plan.failed = !dry && confirm
         plan.steps.push(UninstallStep { id: reason.step.clone(), label: "installation paths",
@@ -187,10 +225,10 @@ fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> suppor
     }
     let prompt = plan.refused && plan.mode == "purge" && inv.format == "text" && input.values("no-interactive") != ["true"] &&
         std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
-    if dry || !confirm && !prompt { return uninstall_output(uninstall_plan(paths, move plan), inv) }
+    if dry || !confirm && !prompt { return uninstall_output(uninstall_plan(paths, move plan, changes), inv) }
     match state.with_in_use(paths, .Exclusive, { =>
         let root: Option<std.sys.Stat> = if plan.mode == "purge" { install_stat(paths.roots.user_data_root) ?? .None } else { .None }
-        (uninstall_plan(paths, plan.clone(), prompt), root)
+        (uninstall_plan(paths, plan.clone(), changes, prompt), root)
     }) {
         .Ok((result, root)) => {
             if !result.failed && !result.refused && root is .Some(info) && info.kind == .Dir {
