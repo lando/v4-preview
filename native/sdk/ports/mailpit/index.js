@@ -9,12 +9,18 @@
   const smtp = service.environment?.MP_SMTP_BIND_ADDR ?? `0.0.0.0:${port}`;
   const ui = bind(service.environment?.MP_UI_BIND_ADDR ?? "0.0.0.0:8025");
   const refuse = (message) => ({
-    kind: "failure", code: "mail-listener", message,
+    kind: "failure",
+    code: "mail-listener",
+    message,
     remediation: "Use a wildcard address and separate SMTP and HTTP ports.",
   });
   if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(name)) {
-    return { kind: "failure", code: "mail-name", message: "Invalid mail service name.",
-      remediation: "Start the service name with a letter, digit or underscore." };
+    return {
+      kind: "failure",
+      code: "mail-name",
+      message: "Invalid mail service name.",
+      remediation: "Start the service name with a letter, digit or underscore.",
+    };
   }
   if (bind(smtp) !== port) return refuse("MP_SMTP_BIND_ADDR must listen on the planned SMTP port.");
   if (!ui || ui === port) return refuse("MP_UI_BIND_ADDR needs a free HTTP port.");

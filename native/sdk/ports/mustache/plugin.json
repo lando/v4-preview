@@ -4,9 +4,11 @@
   "version": "1.0.0",
   "capabilities": [],
   "entry": "index.js",
-  "commands": [{
-    "id": "mustache:render",
-    "summary": "Render a whole template with an explicit JSON context.",
-    "flags": ["context"]
-  }]
+  "commands": [
+    {
+      "id": "mustache:render",
+      "summary": "Render a whole template with an explicit JSON context.",
+      "flags": ["context"]
+    }
+  ]
 }

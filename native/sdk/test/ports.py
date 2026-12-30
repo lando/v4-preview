@@ -6,6 +6,7 @@
 
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -32,12 +33,18 @@ def mailpit(cli: Shell) -> None:
         cli.refuse("PluginDocumentError", *plan)
 
 
+def bundle_mustache(root: Path) -> Path:
+    package = root / "mustache"
+    subprocess.run(["sh", SDK / "ports/mustache/bundle.sh", package], check=True, timeout=5)
+    return package
+
+
 def mustache(cli: Shell) -> None:
     (cli.cwd / ".lando.yml").write_text(
         'name: renderdemo\nx-lando-plugins: ["@outside/template-mustache"]\n'
         "services:\n  web: {type: compose, image: 'alpine:3'}\n"
     )
-    cli.install(SDK / "ports/mustache")
+    cli.install(bundle_mustache(cli.cwd.parent))
     template = "[{{env.HOME}}][{{app.name}}] {{#items}}{{.}}{{/items}}"
     for scope, expected in (("landofile", "[/demo][] "), ("recipe", "[][A&B] 12"), ("mount", "[][A&B] 12")):
         context = {"scope": scope, "env": {"HOME": "/demo"}, "vars": {"app": {"name": "A&B"}, "items": [1, 2]}}

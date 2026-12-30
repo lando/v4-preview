@@ -18,10 +18,13 @@
     if (!(error instanceof Error)) throw error;
     const match = /at (\d+)/.exec(error.message);
     const lines = source.slice(0, Number(match?.[1])).split("\n");
-    return failure("template-compile", `Malformed template at ${lines.length}:${lines[lines.length - 1].length + 1}.`,
-      "Check the opening and closing tags.");
+    return failure(
+      "template-compile",
+      `Malformed template at ${lines.length}:${lines[lines.length - 1].length + 1}.`,
+      "Check the opening and closing tags.",
+    );
   }
-  const view = context.scope === "landofile" ? context : context.vars ?? {};
+  const view = context.scope === "landofile" ? context : (context.vars ?? {});
   try {
     const result = Mustache.render(source, view, undefined, { escape: (value) => value });
     return { kind: "result", result, text: JSON.stringify(result) };
