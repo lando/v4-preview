@@ -1214,6 +1214,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "lifecycle_preview": true,
       "result_keys": [],
       "destructive": true,
       "deprecation": null,
@@ -2622,6 +2623,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "lifecycle_preview": true,
       "result_keys": [
         "app",
         "builtImages",
@@ -3739,6 +3741,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "lifecycle_preview": true,
       "result_keys": [
         "app",
         "checks",
@@ -4254,6 +4257,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "lifecycle_preview": true,
       "result_keys": [
         "app",
         "checks",
@@ -4940,6 +4944,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "lifecycle_preview": true,
       "result_keys": [
         "app",
         "checks",
@@ -7462,6 +7467,7 @@
       "strict": true,
       "positional_service": false,
       "cold": true,
+      "in_use_lock": "shared",
       "result_keys": [
         "affectedPaths",
         "changed",
@@ -7701,6 +7707,7 @@
       "strict": true,
       "positional_service": false,
       "cold": true,
+      "in_use_lock": "shared",
       "result_keys": [
         "checks",
         "page",
@@ -7735,6 +7742,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "in_use_lock": "skip",
       "result_keys": [],
       "destructive": false,
       "deprecation": null,
@@ -9218,6 +9226,7 @@
       "strict": true,
       "positional_service": false,
       "cold": false,
+      "in_use_lock": "skip",
       "result_keys": [
         "diagnostics",
         "omittedDiagnosticCount",
@@ -11091,6 +11100,7 @@
       "strict": true,
       "positional_service": false,
       "cold": true,
+      "in_use_lock": "shared",
       "result_keys": [
         "fromVersion",
         "nextCommands",

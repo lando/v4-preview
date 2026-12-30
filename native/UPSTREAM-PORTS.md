@@ -12,6 +12,9 @@ recorded executable path containing a `..` component, even if it resolves back
 to the expected directory, and a world-writable install record. Neither is
 trusted as proof of ownership. Both the executable and record stay in place.
 
+Native deliberately does not include Bun. `meta:bun` and `meta:x` refuse
+instead of starting another runtime. Run `bun` or `bun x` directly.
+
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|
 | #4390 | no - CI and nightly install reporting | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |
@@ -110,6 +113,10 @@ lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native creates new authored Landofiles at `0600` because local overlays can
+contain secrets. The reference uses `0644` under umask `022`. Both preserve the
+mode of an existing file.
 
 Native checks the bytes and private mode of a pending removal's backup again
 before unlinking the source. TypeScript recovery calls

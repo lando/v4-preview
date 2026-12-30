@@ -130,8 +130,7 @@ fn app_trust(inv: Invocation) -> support.Response
         }
     }
     let cwd = std.sys.Fs.resolve(".") ?? "."
-    let directory = discovery.find_app(cwd, paths.roots.user_data_root) ?? .None
-    let .Some(directory) = directory else {
+    let .Ok(.Found(directory)) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
         return trust_error("LandofileNotFoundError", "No project Landofile was found.",
             "Run this command from a directory inside the project.", [trust_text("cwd", cwd)], inv)
     }
