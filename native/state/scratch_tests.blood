@@ -1,0 +1,104 @@
+namespace state
+
+fn scratch_test_paths(root: str) -> Paths needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = try std.sys.Fs.remove_tree(root)
+    std.sys.Fs.make_dir_all("$root/data")?
+    paths_for(Roots { user_conf_root: "$root/conf", user_cache_root: "$root/cache", user_data_root: "$root/data", system_plugin_root: "$root/system" }, .Linux)
+}
+
+fn scratch_test_entry(id: str) -> ScratchEntry {
+    let source = std.json.object()
+    source.push("kind", .Str("recipe"))
+    source.push("ref", .Str("empty"))
+    ScratchEntry {
+        id: id.clone(), source: source.finish(), isolate: "baked", detached: false, share_global_storage: .Some(false), owner_pid: .Some(42),
+        root_path: "/data/scratch/$id/root", layout: "managed", status: "", created_at: "2026-12-30T20:57:44.652Z", updated_at: "2026-12-30T20:57:44.652Z",
+    }
+}
+
+test "scratch registry steps decide the stored status and keep a detached app detached" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let paths = scratch_test_paths("/tmp/opencode/sdk/state-scratch-steps")?
+        let registry = scratch_registry(paths)
+        assert registry.list()?.is_empty()
+        registry.write(.Acquire, scratch_test_entry("scratch-b-000002"))?
+        registry.write(.Acquire, scratch_test_entry("scratch-a-000001"))?
+        let listed = registry.list()?
+        assert listed.len() == 2 && listed[0].id == "scratch-a-000001" && listed[0].status == "acquiring" && listed[0].owner_pid == .Some(42)
+        assert registry.write(.Acquire, scratch_test_entry("scratch-a-000001")) is .Err(error) && error.reason == "transition" &&
+            error.message == "Scratch app scratch-a-000001 cannot acquire while acquiring; acquire only moves absent to acquiring."
+        registry.write(.Detach, scratch_test_entry("scratch-a-000001"))?
+        registry.write(.MarkRunning, scratch_test_entry("scratch-a-000001"))?
+        let found = registry.get("scratch-a-000001")? ?? scratch_test_entry("missing")
+        assert found.status == "running" && found.detached && found.owner_pid.is_none()
+        assert registry.write(.MarkRunning, scratch_test_entry("scratch-a-000001")) is .Err(_)
+        registry.write(.MarkPendingCleanup, scratch_test_entry("scratch-b-000002"))?
+        assert (registry.get("scratch-b-000002")? ?? scratch_test_entry("missing")).status == "destroyed-pending-cleanup"
+        registry.remove("scratch-b-000002")?
+        registry.remove("scratch-b-000002")?
+        assert registry.list()?.len() == 1
+    }
+}
+
+test "scratch registry writes the reference's file and reads its older versions" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let paths = scratch_test_paths("/tmp/opencode/sdk/state-scratch-format")?
+        let registry = scratch_registry(paths)
+        let entry = scratch_test_entry("scratch-empty-7e3363")
+        entry.detached = true
+        registry.write(.Acquire, entry)?
+        let file = "${paths.scratch_dir}/registry.bin"
+        let written = std.sys.Fs.read_text(file)?
+        let expected: Vec<str> = [
+            r#"{"#,
+            r#"  "version": 4,"#,
+            r#"  "writtenBy": "4.0.0-dev+native","#,
+            r#"  "data": ["#,
+            r#"    {"#,
+            r#"      "id": "scratch-empty-7e3363","#,
+            r#"      "source": {"#,
+            r#"        "kind": "recipe","#,
+            r#"        "ref": "empty""#,
+            r#"      },"#,
+            r#"      "isolate": "baked","#,
+            r#"      "detached": true,"#,
+            r#"      "shareGlobalStorage": false,"#,
+            r#"      "rootPath": "/data/scratch/scratch-empty-7e3363/root","#,
+            r#"      "layout": "managed","#,
+            r#"      "status": "acquiring","#,
+            r#"      "createdAt": "2026-12-30T20:57:44.652Z","#,
+            r#"      "updatedAt": "2026-12-30T20:57:44.652Z""#,
+            r#"    }"#,
+            r#"  ]"#,
+            r#"}"#,
+            r#""#,
+        ]
+        assert written == std.text.join(expected, "\n")
+        assert (std.sys.Fs.stat(file)?.mode & 511u16) == 384u16
+        std.sys.write_text(file, r#"{"version":1,"data":[{"id":"scratch-old-abcdef","source":{"kind":"fork"},"isolate":"full","detached":false,"ownerPid":7,"rootPath":"/apps/old","status":"stopping","createdAt":"a","updatedAt":"b"}]}"#)?
+        let old = registry.list()?
+        assert old.len() == 1 && old[0].layout == "legacy" && old[0].status == "destroyed-pending-cleanup" && old[0].owner_pid == .Some(7)
+        std.sys.write_text(file, r#"{"version":5,"data":[]}"#)?
+        assert registry.list() is .Err(error) && error.reason == "version"
+        std.sys.write_text(file, "not json")?
+        assert registry.list()?.is_empty()
+        assert !(std.sys.Fs.exists(file)?)
+    }
+}
+
+test "a scratch plan of another version counts as none" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let paths = scratch_test_paths("/tmp/opencode/sdk/state-scratch-plan")?
+        let bucket = scratch_plan_bucket(paths.roots.user_data_root)
+        let _ = bucket.mutate({ _ => .Set(.Obj([Field { key: "id", value: .Str("scratch-a-000001") }])) })?
+        let raw = std.sys.Fs.read("${paths.roots.user_data_root}/plan.bin")?
+        assert raw.len() > 8 && raw[0] == 'L' && raw[3] == '1' && raw[7] == 12u8
+        assert bucket.read()? is .Some(_)
+        raw[7] = 13u8
+        std.sys.Fs.write("${paths.roots.user_data_root}/plan.bin", raw)?
+        assert bucket.read()? is .None
+        raw[7] = 11u8
+        std.sys.Fs.write("${paths.roots.user_data_root}/plan.bin", raw)?
+        assert bucket.read()? is .None
+    }
+}

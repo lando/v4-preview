@@ -1,16 +1,5 @@
 namespace lando
 
-@derive(std.Json)
-priv struct ScratchEntry {
-    id: str,
-    source: std.json.Value,
-    isolate: str,
-    detached: bool,
-    ownerPid: Option<u64> = .None,
-    rootPath: str,
-    createdAt: str,
-}
-
 fn scratch_list(id: str, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
@@ -20,14 +9,11 @@ fn scratch_list(id: str, inv: Invocation) -> support.Response
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let .Ok(saved) = state.scratch_registry_bucket(paths).read() else { return unsupported(inv) }
-    let records: Vec<ScratchEntry> = if saved is .Some(value) {
-        std.json.decode<Vec<ScratchEntry>>(state.encode_json(value)) ?? return unsupported(inv)
-    } else { [] }
+    let .Ok(records) = state.scratch_registry(paths).list() else { return unsupported(inv) }
     let rows = std.buf.new<std.json.Value>()
     let lines: Vec<str> = ["ID\tSOURCE\tMODE\tCREATED\tSTATUS"]
     for entry in records {
-        if !(entry.isolate is "full" | "baked" | "cwd") || !std.path.is_abs(entry.rootPath) {
+        if !(entry.isolate is "full" | "baked" | "cwd") || !std.path.is_abs(entry.root_path) {
             return unsupported(inv)
         }
         let source = std.json.object()
@@ -42,7 +28,7 @@ fn scratch_list(id: str, inv: Invocation) -> support.Response
             },
             _ => return unsupported(inv),
         }
-        let lifetime = if entry.detached { "detached" } else if entry.ownerPid is .Some(pid) {
+        let lifetime = if entry.detached { "detached" } else if entry.owner_pid is .Some(pid) {
             if pid == 0 { return unsupported(inv) }
             match try std.sys.Process.kill(pid, 0) {
                 .Ok(_) => "attached",
@@ -52,16 +38,16 @@ fn scratch_list(id: str, inv: Invocation) -> support.Response
         let app = std.json.object()
         app.push("kind", .Str("scratch"))
         app.push("id", .Str(entry.id.clone()))
-        app.push("root", .Str(entry.rootPath.clone()))
+        app.push("root", .Str(entry.root_path.clone()))
         let row = std.json.object()
         row.push("id", .Str(entry.id.clone()))
         row.push("app", app.finish())
         row.push("source", source.finish())
         row.push("mode", .Str(entry.isolate.clone()))
-        row.push("created", .Str(entry.createdAt.clone()))
+        row.push("created", .Str(entry.created_at.clone()))
         row.push("status", .Str(lifetime.clone()))
         rows.push(row.finish())
-        lines.push("${ui.escape_diagnostic(entry.id)}\t${ui.escape_diagnostic(label)}\t${entry.isolate}\t${ui.escape_diagnostic(entry.createdAt)}\t$lifetime")
+        lines.push("${ui.escape_diagnostic(entry.id)}\t${ui.escape_diagnostic(label)}\t${entry.isolate}\t${ui.escape_diagnostic(entry.created_at)}\t$lifetime")
     }
     let result = ui.redactor([]).value(.List(rows)) ?? return unsupported(inv)
     safe_config_result(id, inv, move result, if lines.len() == 1 { "No scratch apps found." }
