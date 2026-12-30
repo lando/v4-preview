@@ -45,7 +45,7 @@ fn publish_helper(directory: str, name: str, bytes: Vec<u8>, mode: u32)
 }
 
 fn publish_helper_engine(dir: state.OwnedDir, directory: str, name: str, artifact: str, source: std.sys.Stat, bytes: Vec<u8>)
-    needs { std.sys.Fs, std.sys.Random } fails { Failure } {
+    needs { std.sys.Fs, std.sys.Random, state.StateHost } fails { Failure } {
     let path = "${directory}/${name}"
     if (try std.sys.Fs.lstat(path)) is .Ok(found) {
         if found.kind is .File && found.dev == source.dev && found.inode == source.inode && found.inode_hi == source.inode_hi { return }

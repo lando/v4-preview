@@ -116,7 +116,7 @@ fn read_certificate_file(path: str) -> Option<str> needs { std.sys.Fs } fails { 
 
 fn publish_certificate_file(dir: str, path: str, content: str, mode: u32) needs { std.sys.Fs, state.StateHost } fails { CaError } {
     let written = match state.ensure_owned_dir(dir, 0o700) {
-        .Ok(owned) => state.publish_file(owned, path[dir.len() + 1..], std.bytes.of_str(content), .Some(mode)).is_ok(),
+        .Ok(owned) => state.publish_file(owned, path[dir.len() + 1..].clone(), std.bytes.of_str(content), .Some(mode)).is_ok(),
         .Err(_) => false,
     }
     if !written {

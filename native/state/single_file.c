@@ -32,7 +32,7 @@ enum lando_publication lando_publish_single_file(const struct lando_single_file 
     int proc = open("/proc/self/fd", O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (proc < 0) return result;
     if (fstatfs(proc, &fs) || fs.f_type != PROC_SUPER_MAGIC) goto done;
-    file = openat(dir, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+    file = openat(dir, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, edit->exists ? 0600 : edit->create_mode);
     if (file < 0) goto done;
     for (size_t offset = 0; offset < edit->length;) {
         ssize_t n = write(file, edit->body + offset, edit->length - offset);
@@ -40,7 +40,8 @@ enum lando_publication lando_publish_single_file(const struct lando_single_file 
         if (n <= 0) goto done;
         offset += (size_t)n;
     }
-    if (fchmod(file, edit->exists ? edit->mode : 0600) || fsync(file)) goto done;
+    if (((edit->exists || edit->exact_create_mode) &&
+         fchmod(file, edit->exists ? edit->mode : edit->create_mode)) || fsync(file)) goto done;
     enum lando_publication checked = edit->check(edit->context);
     if (checked != LANDO_PUBLICATION_SAVED) { result = checked; goto done; }
     if (edit->exists) {

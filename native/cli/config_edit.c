@@ -242,7 +242,8 @@ uint64_t lando_edit_commit_v1(const uint8_t *root, size_t size, const uint8_t *f
         const struct source *target = edit.local ? &edit.overlay : &edit.base;
         struct lando_single_file request = {
             .directory = dir, .name = edit.local ? local : canonical, .body = body, .length = bytes,
-            .mode = target->stat.st_mode & 0777, .exists = target->present,
+            .mode = target->stat.st_mode & 0777, .create_mode = 0600, .exact_create_mode = 1,
+            .exists = target->present,
             .context = &edit, .check = unchanged, .settled = settled,
         };
         result = lando_publish_single_file(&request);

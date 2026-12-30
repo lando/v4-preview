@@ -12,8 +12,8 @@
 
 #if defined(_WIN32)
 int64_t lando_state_fd_owner_v1(int32_t fd) { (void)fd; return 0; }
-int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) {
-    (void)fd;
+int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode, uint32_t *gid) {
+    (void)fd; (void)gid;
     return lando_state_write_access_v1(mode, UINT32_MAX, UINT32_MAX, UINT32_MAX);
 }
 int64_t lando_state_consent_owner_v1(int32_t fd) { (void)fd; return -1; }
@@ -31,7 +31,7 @@ int64_t lando_state_fd_owner_v1(int32_t fd) {
     if (st.st_uid != geteuid()) return -2;
     return 0;
 }
-int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) {
+int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode, uint32_t *gid) {
     struct stat st, after;
     if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 07777) != (mode & 07777))
         return -1;
@@ -40,6 +40,7 @@ int64_t lando_state_fd_dir_access_v1(int32_t fd, uint32_t mode) {
     if (fstat(fd, &after) != 0 || after.st_dev != st.st_dev || after.st_ino != st.st_ino ||
         after.st_uid != st.st_uid || after.st_gid != st.st_gid || after.st_mode != st.st_mode)
         return -1;
+    *gid = st.st_gid;
     return access;
 }
 int64_t lando_state_consent_owner_v1(int32_t fd) {
