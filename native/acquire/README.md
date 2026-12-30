@@ -67,7 +67,9 @@ are written for the reference store, not used to silently select stale code.
 The client requests shallow v0 packs where available, checks the pack hash
 and computes each object's Git id before walking the requested commit's tree.
 It does not run Git, hooks, filters or submodule fetches. Gitlinks become
-empty directories. Limits: 32 MiB advertisement, 256 MiB response, 512 MiB
+empty directories. The response stays in memory; expanded objects go to
+a private staging file. Inflation and delta application need memory for the
+current object and its base. Limits: 32 MiB advertisement, 256 MiB response, 512 MiB
 expanded objects, 250,000 objects and 128 tree levels. Forward delta bases,
 thin packs and non-UTF-8 paths are unsupported. SSH and HTTPS authentication
 challenges require separate host approval and transport, not yet wired.
