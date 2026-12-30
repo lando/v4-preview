@@ -23,6 +23,7 @@ pub struct Invocation {
     pub flag: str = "",
     pub value: str = "",
     pub renderer_flag: bool = false,
+    pub diagnostic_columns: u64 = 0,
 }
 
 // Only consume a space-separated field list if unambiguous. A single key
@@ -81,6 +82,7 @@ priv fn failure_policy(flags: ui.Flags, host: ui.Host) -> ui.Policy {
 }
 
 priv fn Invocation.resolve_policy(mut inv: Invocation, flags: ui.Flags, host: ui.Host) {
+    if host.stderr_tty { inv.diagnostic_columns = ui.columns(host.stderr_columns, true, host.columns) }
     inv.policy = try { ui.resolve(flags, host, ui.Settings {})? } catch {
         ui.SelectionError { _tag, message, value, source, remediation } => {
             let flag = match _tag {

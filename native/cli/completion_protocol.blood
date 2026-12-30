@@ -1,0 +1,109 @@
+namespace lando
+
+@derive(std.Json)
+priv struct Input {
+    name: str, flag: bool = false, short: str = "", aliases: Vec<str> = [],
+    description: str = "", options: Vec<str> = [], boolean: bool = false,
+    attached: bool = false, multiple: bool = false, sensitive: bool = false, integer: bool = false
+}
+
+@derive(std.Json)
+priv struct Target {
+    inputs: Vec<Input> = [], formats: Vec<str> = ["text", "json", "yaml"],
+    services: bool = true, more: bool = false, document: str = "",
+    tail: str = "none", positional: bool = false, owned: Vec<str> = []
+}
+
+priv struct Task { name: str, summary: str, ready: bool = true, target: Target = Target { more: true } }
+priv struct Binding { name: str, id: str }
+priv struct Aliases { enabled: bool = true, excludes: Vec<str> = [], custom: Vec<Binding> = [] }
+priv struct Manifest { name: str, services: Vec<str> = [], tasks: Vec<Task> = [], aliases: Aliases = Aliases {} }
+priv struct Index { status: str, manifest: Manifest = Manifest { name: "" } }
+
+priv fn at(args: Vec<str>, i: u64) -> str {
+    if i < args.len() { args[i].clone() } else { "" }
+}
+
+priv fn safe_text(value: str) -> bool {
+    for c in value.chars() {
+        if c < 32 || c >= 127 && c <= 159 || c == 8232 || c == 8233 { return false }
+    }
+    true
+}
+
+priv fn token(value: str) -> bool {
+    !value.is_empty() && !value.starts_with("-") && !value.contains(" ") && safe_text(value)
+}
+
+priv fn encode(reply: Reply, current: str) -> str {
+    let fallback = if reply.files { "files" } else { "none" }
+    let out = "lando-completion 1 $fallback\n"
+    let seen = Set.new<str>()
+    for row in reply.rows {
+        let value = row.split("\t")[0].clone()
+        if value.is_empty() || !value.starts_with(current) || !safe_text(value) || !seen.insert(value) { continue }
+        out.push("$row\n")
+        if seen.len() == 1000 { break }
+    }
+    out
+}
+
+fn completion_resource(shell: str) -> Option<str> {
+    match shell {
+        "bash" => .Some(bash_script()),
+        "fish" => .Some(fish_script()),
+        "zsh" => .Some(zsh_script()),
+        "powershell" | "pwsh" => .Some(powershell_script()),
+        _ => .None,
+    }
+}
+
+priv fn answer(before: Vec<str>, current: str, index: Index) -> str {
+    encode(complete(before, current, index), current)
+}
+
+fn complete_invocation(args: Vec<str>) -> u8
+    needs { CompletionSymbols, state.StateHost, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let position = at(args, 3)
+    let i = (try std.num.parse_u64(position)).ok() ?? 0u64
+    let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
+    let error = if at(args, 1) != "1" { "Unsupported completion protocol version; expected 1." }
+        else if !shells.contains(at(args, 2)) { "Unsupported completion shell; expected one of: bash, zsh, fish, powershell." }
+        else if args.len() < 5 || i == 0 || position != "$i" || position.len() > 6 || i > args.len() - 4 {
+            "The completion word index must name a word after the program or the next one."
+        } else { "" }
+    if !error.is_empty() { std.sys.Stdio.eprintln(error); return 1 }
+    let index = completion_index()
+    if (try std.sys.Stdio.write_out(answer(args.slice(5, 4+i), at(args, 4+i), index))).is_ok() { 0 } else { 1 }
+}
+
+priv fn completion_index() -> Index needs { CompletionSymbols, state.StateHost, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    let fallback = Index { status: "unproven" }
+    let .Ok(paths) = installation_paths(["userDataRoot", "userCacheRoot"]) else { return fallback }
+    let .Ok(start) = try std.sys.Fs.resolve(".") else { return fallback }
+    let report = loaded_cache_app(start, paths)
+    let .Ready(document) = report.outcome else {
+        if report.outcome is .Blocked { gaps } && gaps.get_view(0) is .Some(.Unreadable { kind: .NotFound, .. }) {
+            return Index { status: "outside" }
+        }
+        return fallback
+    }
+    let .Some(snapshot) = report.input_snapshot else { return fallback }
+    let app = CacheApp { document: document.clone(), sources: report.authored_sources.clone(), snapshot: snapshot.clone() }
+    let bytes = [0u8; 1048576]
+    let n = CompletionSymbols.tooling(paths.roots.user_cache_root, cache.app_root_fingerprint(app.document.root), mut bytes)
+    if n == 0 || n > bytes.len() { return fallback }
+    let raw = Vec.new<u8>()
+    raw.push_bytes(bytes[..n])
+    let .Ok(payload) = try cache.decode(move raw) else { return fallback }
+    let .Ok(data_name) = recorded_cache_name(paths, app) else { return fallback }
+    let .Ok(source) = cache_inputs(app, data_name) else { return fallback }
+    if !cache.source_matches(payload, source, version()) ||
+        !cache.observations_unchanged(app.document.root, source, app.snapshot, payload.project_files) { return fallback }
+    let tasks: Vec<Task> = []
+    for entry in payload.entries {
+        let description = cache.task_description(entry)
+        tasks.push(Task { name: description.name, summary: description.summary })
+    }
+    Index { status: "fresh", manifest: Manifest { name: payload.name.clone(), services: payload.services.clone(), tasks } }
+}

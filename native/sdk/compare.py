@@ -41,15 +41,15 @@ def build(root, commands=()):
 
     if commands:
         # Resolve the staged product packages without granting the fixture
-        # access to discovery, configcli or the filesystem. No recipe or
+        # access to configcli or the filesystem. No recipe or
         # template handlers are copied, so their catalog emitters stay out.
         shutil.copy(NATIVE.parent / ".bun-version", root)
         for path in ("catalog.json", "configure.py", "package.lock"):
             shutil.copy(NATIVE / path, workspace)
-        for package in ("config", "config/configcli", "discovery"):
+        for package in ("config", "config/configcli"):
             copy_package(package)
         shutil.copy(NATIVE / "config/package.lock", workspace / "config")
-        members.extend([".local/config", ".local/configcli", ".local/discovery"])
+        members.extend([".local/config", ".local/configcli"])
         manifest("sdk")
         subprocess.run([sys.executable, "-B", "configure.py"], cwd=workspace, check=True)
         subprocess.run(["blood", "--frozen", "build", "lando.main", "--release", "-o", "control"],

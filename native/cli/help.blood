@@ -39,7 +39,11 @@ priv fn catalog_page(page: Page, token: str, id: str) -> ui.HelpPage {
 // Borrow inherited stdout only for the size query. Give it back still open
 // before handling either result so the one-shot committer retains stdout.
 fn stdout_columns() -> u64 needs { std.sys.Tty } {
-    let fd = std.os.from_raw(1)
+    terminal_columns(1)
+}
+
+fn terminal_columns(stream: i32) -> u64 needs { std.sys.Tty } {
+    let fd = std.os.from_raw(stream)
     let size = try std.sys.Tty.winsize(fd)
     let _ = std.os.into_raw(move fd)
     match size {

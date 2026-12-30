@@ -1,16 +1,11 @@
 namespace lando
 
 fn app_config_explain(id: str, inv: Invocation) -> support.Response
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs, state.StateHost } {
     let paths = match installation_paths(["userDataRoot"]) {
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let root = match config_app_root(id, inv, paths) {
         .Ok(root) => root,
         .Err(error) => return error,
@@ -20,50 +15,136 @@ fn app_config_explain(id: str, inv: Invocation) -> support.Response
     let programmatic = std.sys.Fs.exists(typescript) ?? false
     let has_yaml = std.sys.Fs.exists(yaml) ?? false
     if !programmatic && !has_yaml { return not_implemented(id, inv) }
-    let reason = ""
-    let detail = ""
-    let remediation = ""
-    let form = "absent"
-    let file = yaml.clone()
     if programmatic && !has_yaml {
-        file = typescript
-        form = "programmatic"
-        reason = "programmatic-landofile"
-        detail = "A programmatic Landofile is opaque to provenance comparison and is never executed for it."
-        remediation = "Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly."
-    } else {
-        let canonical = try { landofile.read_canonical_yaml(root)? } catch {
-            landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
-                return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
-            std.sys.IoError { .. } => return not_implemented(id, inv),
-        }
-        if canonical.get_view("recipe").is_some() || canonical.encode().contains("{{") {
-            return not_implemented(id, inv)
-        }
-        if programmatic {
-            reason = "programmatic-landofile"
-            detail = "A programmatic Landofile is opaque to provenance comparison and is never executed for it."
-            remediation = "Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly."
-        } else {
-            reason = "no-recipe"
-            detail = "This Landofile records no `recipe:` provenance."
-            remediation = "Only a Landofile written by `lando init` from a recipe records provenance to explain."
+        return emit_explain(id, inv, ExplainReport {
+            file: typescript, form: "programmatic", comparison: programmatic_comparison(),
+        })
+    }
+    let canonical = try { landofile.read_canonical_yaml(root)? } catch {
+        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
+            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
+        std.sys.IoError { .. } => return not_implemented(id, inv),
+    }
+    let .Ok(shown) = try ui.redactor([]).value(canonical) else { return not_implemented(id, inv) }
+    let provenance = explain_provenance(canonical)
+    let comparison = if programmatic { RecipeComparison { result: programmatic_comparison() } }
+        else if provenance.blocked is .Some(reason) { RecipeComparison { result: reason.clone() } }
+        else if canonical.get_view("includes").is_some() {
+            blocked_recipe(.Includes, "This Landofile pulls in `includes:`, whose content is never followed for comparison.")
+        } else if provenance.data is .Some(recipe) { compare_recipe(yaml, recipe, canonical, shown) }
+        else { blocked_recipe(.NoRecipe, "This Landofile records no `recipe:` provenance.") }
+    emit_explain(id, inv, ExplainReport {
+        file: yaml, form: provenance.form.clone(), recipe: provenance.display.clone(),
+        comparison: comparison.result.clone(), services: comparison.services.clone(),
+        options: explained_options(canonical, shown, provenance.data, comparison),
+    })
+}
+
+priv fn programmatic_comparison() -> ExplainComparison {
+    .Blocked { reason: .Programmatic, detail: "A programmatic Landofile is opaque to provenance comparison and is never executed for it." }
+}
+
+priv struct ExplainProvenance {
+    form: str = "declarative",
+    display: Option<RecipeDisplay> = .None,
+    data: Option<RecipeProvenance> = .None,
+    blocked: Option<ExplainComparison> = .None,
+}
+
+priv fn bad_provenance(raw: std.json.Value, reason: str) -> ExplainProvenance {
+    let id: Option<RecipeDisplay> = if (raw.get("id") ?? .Null).as_str() is .Some(id) {
+        .Some(RecipeDisplay { id: id.clone() })
+    } else { .None }
+    ExplainProvenance { display: id, blocked: .Some(.Blocked {
+        reason: .InvalidProvenance, detail: "Invalid recipe provenance ($reason).",
+    }) }
+}
+
+priv fn option_scalar(value: std.json.Value) -> bool {
+    value is .Str(_) || value is .Number(_) || value is .Bool(_)
+}
+
+priv fn explain_provenance(canonical: std.json.Value) -> ExplainProvenance {
+    let .Ok(raw) = try canonical.get("recipe") else {
+        return ExplainProvenance { form: "absent", blocked: .Some(.Blocked {
+            reason: .NoRecipe, detail: "This Landofile records no `recipe:` provenance.",
+        }) }
+    }
+    let .Ok(recipe) = try std.json.decode<RecipeProvenance>(raw.encode()) else {
+        return bad_provenance(raw, "malformed")
+    }
+    let producer = recipe.producer
+    let kind = producer.sourceKind
+    let digest = producer.contentDigest
+    if recipe.id.is_empty() || producer.packageName.is_empty() || (kind != "bundled" && kind != "plugin" && kind != "local") ||
+        !digest.starts_with("sha256:") || digest.len() != 71 || !(recipe.options is .Object { .. }) {
+        return bad_provenance(raw, "malformed")
+    }
+    for i in 7..digest.len() {
+        if !std.text.is_ascii_hexdigit(digest.byte(i)) { return bad_provenance(raw, "malformed") }
+    }
+    for key in landofile.object_keys(recipe.options) {
+        let child = recipe.options.get(key) ?? .Null
+        if option_scalar(child) { continue }
+        let .List(items) = child else { return bad_provenance(raw, "malformed") }
+        for item in items.view_of() {
+            if !option_scalar(item) { return bad_provenance(raw, "malformed") }
         }
     }
-    let comparison = std.json.object()
-    comparison.push("status", .Str("blocked"))
-    comparison.push("reason", .Str(reason.clone()))
-    comparison.push("detail", .Str(detail.clone()))
-    comparison.push("remediation", .Str(remediation.clone()))
-    let bounds = std.json.object()
-    bounds.push("_tag", .Str("complete"))
-    let out = std.json.object()
-    out.push("landofilePath", .Str(file.clone()))
-    out.push("form", .Str(form))
-    out.push("comparison", comparison.finish())
-    out.push("bounds", bounds.finish())
-    out.push("services", landofile.json_list())
-    out.push("options", landofile.json_list())
-    safe_config_result(id, inv, out.finish(),
-        "Landofile: $file\nRecipe: none recorded\nComparison: blocked ($reason)\n  $detail\n  $remediation\nOptions: none recorded")
+    if recipe.id != producer.recipeId { return bad_provenance(raw, "identity-mismatch") }
+    if recipe.version != producer.manifestVersion { return bad_provenance(raw, "version-mismatch") }
+    let display = RecipeDisplay { id: recipe.id.clone(), version: .Some(recipe.version.clone()), producer: .Some(producer.clone()) }
+    let destinations = Set.new<str>()
+    if recipe.services is .Some(services) {
+        for entry in services.entries() {
+            if entry.1.is_empty() { return bad_provenance(raw, "malformed") }
+            if !destinations.insert(entry.1.clone()) {
+                return ExplainProvenance { display: .Some(display),
+                    data: .Some(RecipeProvenance { services: .None, ..recipe.clone() }),
+                    blocked: .Some(.Blocked { reason: .InvalidServiceMap,
+                        detail: "Invalid recipe provenance (service-map-not-injective)." }) }
+            }
+        }
+    }
+    ExplainProvenance { data: .Some(recipe), display: .Some(display) }
+}
+
+priv fn explained_options(canonical: std.json.Value, shown: std.json.Value, provenance: Option<RecipeProvenance>,
+    comparison: RecipeComparison) -> Vec<ExplainOption> {
+    let recorded = if provenance is .Some(recipe) { recipe.options.clone() } else { landofile.json_object() }
+    let safe_options = (shown.get("recipe") ?? .Null).get("options") ?? .Null
+    let names = landofile.object_keys(recorded)
+    let references = Map.new<str, Vec<RecipeReference>>()
+    for site in landofile.recipe_sites(canonical) {
+        let path = landofile.format_path(site.path)
+        for name in site.options {
+            if !names.contains(name) { names.push(name.clone()) }
+            let existing = references.get(name) ?? []
+            existing.push(RecipeReference { path: path.clone(), expression: ui.redactor([]).text(site.source) })
+            references.insert(name.clone(), existing)
+        }
+    }
+    names.sort()
+    let options: Vec<ExplainOption> = []
+    let matched = comparison.result is .Matched(_)
+    let defaults = comparison.defaults ?? .Null
+    for name in names {
+        let actual = landofile.object_get(recorded, name)
+        let initial = landofile.object_get(defaults, name)
+        let status: Option<str> = if matched && actual.is_some() {
+            .Some(if actual == initial { "accepted-by-value" } else { "chosen-by-value" })
+        } else { .None }
+        let refs = references.get(name) ?? []
+        refs.sort_by { a, b => a.path.cmp(b.path) }
+        let taken = comparison.taken.get(name) ?? []
+        taken.sort_by { a, b => a.path.cmp(b.path) }
+        let safe_default: Option<std.json.Value> = if initial is .Some(value) {
+            let boxed = landofile.object_put(landofile.json_object(), name, value.clone())
+            let .Ok(masked) = try ui.redactor([]).value(boxed) else { continue }
+            landofile.object_get(masked, name)
+        } else { .None }
+        options.push(ExplainOption { name: name.clone(), value: if actual.is_some() { landofile.object_get(safe_options, name) } else { .None },
+            r#default: safe_default, status, references: refs, takenOver: taken })
+    }
+    options
 }

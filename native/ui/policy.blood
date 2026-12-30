@@ -16,6 +16,7 @@ pub struct Host {
     pub stdin_tty: bool = false,
     pub stdout_tty: bool = false,
     pub stderr_tty: bool = false,
+    pub stderr_columns: u64 = 0,
 }
 
 priv fn env(name: str) -> str needs { std.sys.Env } {

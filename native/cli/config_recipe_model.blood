@@ -1,0 +1,176 @@
+namespace lando
+
+@derive(Eq, std.Json)
+struct RecipeProducer {
+    sourceKind: str, packageName: str, recipeId: str, manifestVersion: str, contentDigest: str,
+}
+
+@derive(std.Json)
+struct RecipeProvenance {
+    id: str, version: str, producer: RecipeProducer, options: std.json.Value,
+    @std.Json(omit_empty)
+    services: Option<Map<str, str>> = .None,
+}
+
+@derive(std.Json)
+struct RecipeDisplay {
+    id: str,
+    @std.Json(omit_empty)
+    version: Option<str> = .None,
+    @std.Json(omit_empty)
+    producer: Option<RecipeProducer> = .None,
+}
+
+@derive(std.Json)
+struct RecipeReference { path: str, expression: str }
+
+@derive(std.Json)
+struct RecipeTakeover {
+    path: str, generatedExpression: str,
+    @std.Json(omit_empty)
+    currentValue: Option<std.json.Value> = .None,
+}
+
+@derive(std.Json)
+struct ExplainOption {
+    name: str,
+    @std.Json(omit_empty)
+    value: Option<std.json.Value> = .None,
+    @std.Json(omit_empty)
+    r#default: Option<std.json.Value> = .None,
+    @std.Json(omit_empty)
+    status: Option<str> = .None,
+    references: Vec<RecipeReference> = [],
+    takenOver: Vec<RecipeTakeover> = [],
+}
+
+@derive(std.Json)
+struct RecipeService { generated: str, current: str }
+
+@derive(Copy)
+enum ExplainReason {
+    NoRecipe, InvalidProvenance, Programmatic, Includes, UnknownRecipe, IdentityMismatch, RenderFailed, InvalidServiceMap,
+}
+
+enum ExplainComparison {
+    Matched(str),
+    Blocked { reason: ExplainReason, detail: str },
+}
+
+fn explain_reason(reason: ExplainReason) -> (str, str) {
+    match reason {
+        .NoRecipe => ("no-recipe", "Only a Landofile written by `lando init` from a recipe records provenance to explain."),
+        .InvalidProvenance => ("invalid-provenance", "Correct the recipe identity, version, options, and service map in the Landofile."),
+        .Programmatic => ("programmatic-landofile", "Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly."),
+        .Includes => ("includes-present", "Comparison never follows includes. Inline the included values, or read the included files yourself."),
+        .UnknownRecipe => ("unknown-recipe", "Install the plugin that publishes this recipe, or check the recorded recipe id."),
+        .IdentityMismatch => ("identity-mismatch", "The installed recipe is a different version than the one recorded. Run `lando app:config:migrate` to move the file forward."),
+        .RenderFailed => ("render-failed", "The recipe snapshot could not be rendered with the recorded option values."),
+        .InvalidServiceMap => ("invalid-service-map", "Every `recipe.services` key must name a service the recipe generated, and no two keys may map to the same name."),
+    }
+}
+
+fn comparison_json(comparison: ExplainComparison) -> std.json.Value {
+    let out = std.json.object()
+    match comparison {
+        .Matched(version) => {
+            out.push("status", .Str("matched"))
+            out.push("snapshotVersion", .Str(version.clone()))
+        },
+        .Blocked { reason, detail } => {
+            let (name, remedy) = explain_reason(reason)
+            out.push("status", .Str("blocked"))
+            out.push("reason", .Str(name))
+            out.push("detail", .Str(detail.clone()))
+            out.push("remediation", .Str(remedy))
+        },
+    }
+    out.finish()
+}
+
+struct ExplainReport {
+    file: str, form: str, recipe: Option<RecipeDisplay> = .None, comparison: ExplainComparison,
+    services: Vec<RecipeService> = [], options: Vec<ExplainOption> = [],
+}
+
+fn render_explain_text(report: ExplainReport, omit: Vec<u64>) -> str {
+    let lines: Vec<str> = ["Landofile: ${report.file}"]
+    if report.recipe is .Some(recipe) {
+        let version = if recipe.version is .Some(version) { " $version" } else { "" }
+        lines.push("Recipe: ${recipe.id}$version")
+        if recipe.producer is .Some(producer) {
+            lines.push("Producer: ${producer.sourceKind} ${producer.packageName}")
+            lines.push("Digest: ${producer.contentDigest}")
+        }
+    } else { lines.push("Recipe: none recorded") }
+    match report.comparison {
+        .Matched(version) => lines.push("Comparison: matched against snapshot $version"),
+        .Blocked { reason, detail } => {
+            let (name, remedy) = explain_reason(reason)
+            lines.push("Comparison: blocked ($name)")
+            lines.push("  $detail")
+            lines.push("  $remedy")
+        },
+    }
+    if (omit.any { n => n > 0 }) {
+        lines.push("Report truncated: ${omit[0]} services, ${omit[1]} options, ${omit[2]} references, ${omit[3]} taken-over sites omitted.")
+    }
+    for row in report.services { lines.push("Service: ${row.generated} is now ${row.current}") }
+    if report.options.is_empty() { lines.push("Options: none recorded") }
+    for option in report.options {
+        let text = if option.value is .Some(value) { value.encode() } else { "(not recorded)" }
+        lines.push("")
+        lines.push("${option.name}: $text")
+        if option.r#default is .Some(value) { lines.push("  default: ${value.encode()}") }
+        if option.status is .Some(status) { lines.push("  status: $status") }
+        if option.references.is_empty() { lines.push("  references: none") }
+        for ref in option.references { lines.push("  references: ${ref.path} = ${ref.expression}") }
+        for site in option.takenOver {
+            let current = if site.currentValue is .Some(value) { value.encode() } else { "(absent)" }
+            lines.push("  taken over: ${site.path} was ${site.generatedExpression}, now $current")
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+fn emit_explain(id: str, inv: Invocation, report: ExplainReport) -> support.Response {
+    let out = std.json.object()
+    out.push("landofilePath", .Str(report.file.clone()))
+    out.push("form", .Str(report.form.clone()))
+    if report.recipe is .Some(recipe) {
+        if (try std.json.Value.parse(std.json.encode(recipe))) is .Ok(value) { out.push("recipe", value) }
+    }
+    out.push("comparison", comparison_json(report.comparison))
+    let refs = 0u64
+    let taken = 0u64
+    let options: Vec<ExplainOption> = []
+    for option in report.options {
+        refs += option.references.len() - std.num.min(option.references.len(), 128u64)
+        taken += option.takenOver.len() - std.num.min(option.takenOver.len(), 128u64)
+        if options.len() >= 128 { continue }
+        options.push(ExplainOption {
+            references: option.references.slice(0, std.num.min(option.references.len(), 128u64)),
+            takenOver: option.takenOver.slice(0, std.num.min(option.takenOver.len(), 128u64)),
+            ..option.clone()
+        })
+    }
+    let services = report.services.slice(0, std.num.min(report.services.len(), 128u64))
+    let omit = [report.services.len() - services.len(), report.options.len() - options.len(), refs, taken].to_vec()
+    let bounds = std.json.object()
+    if (omit.any { n => n > 0 }) {
+        bounds.push("_tag", .Str("truncated"))
+        let counts = std.json.object()
+        let names = ["services", "options", "references", "takenOver"]
+        for i in 0..names.len() { counts.push(names[i].clone(), std.json.Value.from_u64(omit[i])) }
+        bounds.push("omitted", counts.finish())
+    } else { bounds.push("_tag", .Str("complete")) }
+    out.push("bounds", bounds.finish())
+    let .Ok(rows) = try std.json.Value.parse(std.json.encode(services)) else { return not_implemented(id, inv) }
+    let .Ok(values) = try std.json.Value.parse(std.json.encode(options)) else { return not_implemented(id, inv) }
+    out.push("services", rows)
+    out.push("options", values)
+    let text = render_explain_text(ExplainReport { services, options, ..report.clone() }, omit)
+    let redact = ui.redactor([])
+    let .Ok(safe) = try redact.value(out.finish()) else { return not_implemented(id, inv) }
+    safe_config_result(id, inv, safe, redact.text(text))
+}
