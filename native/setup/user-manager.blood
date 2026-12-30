@@ -1,0 +1,201 @@
+namespace setup
+
+const LINGER_ID: str = "provider-lando:enable-linger"
+const DELEGATE_ID: str = "provider-lando:delegate-cgroups"
+const PROVIDER_OWNER: str = "@lando/provider-lando"
+const DELEGATE_DIR: str = "/etc/systemd/system/user@.service.d"
+const DELEGATE_FILE: str = "/etc/systemd/system/user@.service.d/delegate.conf"
+const DELEGATE_BYTES: str = "[Service]\nDelegate=cpu cpuset io memory pids\n"
+
+@derive(std.Json)
+struct ManagerDeclaration {
+    id: str, owner: str = "@lando/provider-lando", stage: str = "provider", summary: str, reason: str,
+    consent: str, requirement: str, persistent: bool,
+    @std.Json(omit_empty) optInFlag: Option<str> = .None,
+    @std.Json(omit_empty) manual: Option<str> = .None,
+    details: Map<str, str>, steps: Vec<TrustStep>, undo: TrustUndo,
+}
+
+@derive(std.Json)
+struct ManagerPreview { change: ManagerDeclaration, approval: str, approvedBy: Vec<str> }
+
+enum ManagerChange { Delegate { active: bool }, Linger { user: str, uid: u64 } }
+pub struct ManagerOffer { priv kind: ManagerChange, priv change: ManagerDeclaration }
+pub struct ApprovedManagerOffer { priv offer: ManagerOffer }
+
+fn manager_running(uid: u64) -> bool needs { std.sys.Fs } {
+    path_exists("/run/user/$uid/systemd/private")
+}
+
+fn manager_unit_lacks_delegation(uid: u64) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let systemctl = host_command_path("systemctl") ?? return false
+    let output = run_capture(systemctl,
+        ["show", "user@$uid.service", "--property=LoadState", "--property=DelegateControllers"], 10_000_000_000)
+        ?? return false
+    if !(output.status is .Code { code: 0 }) { return false }
+    let loaded = false
+    let controllers: Option<str> = .None
+    for line in output.stdout.split("\n") {
+        if line.trim() == "LoadState=loaded" { loaded = true }
+        if line.starts_with("DelegateControllers=") { controllers = .Some(line[20..].trim()) }
+    }
+    loaded && controllers is .Some(value) && !has_required_controllers(value)
+}
+
+fn delegation_offer(active: bool, required: bool) -> ManagerOffer {
+    let digest = sha256_hex(std.bytes.of_str(DELEGATE_BYTES))
+    let facts = Map.new<str, str>()
+    facts.insert("path", DELEGATE_FILE.clone())
+    facts.insert("sha256", digest.clone())
+    let reload = TrustStep { id: "reload", summary: "Reload systemd", argv: ["/usr/bin/systemctl", "daemon-reload"] }
+    ManagerOffer { kind: .Delegate { active }, change: ManagerDeclaration {
+        id: DELEGATE_ID.clone(), summary: "Let your systemd user manager delegate cgroup controllers",
+        reason: "Rootless Podman needs cgroups v2 controller delegation for your user session.",
+        consent: "standard", requirement: if required { "required" } else { "recommended" }, persistent: false,
+        details: facts, steps: [
+            TrustStep { id: "create-dir", summary: "Create ${DELEGATE_DIR}",
+                argv: ["/usr/bin/install", "-d", "-m", "0755", DELEGATE_DIR.clone()] },
+            TrustStep { id: "write", summary: "Write ${DELEGATE_FILE}", argv: ["/usr/bin/tee", DELEGATE_FILE.clone()],
+                stdin: .Some(TrustInput { summary: "Delegate=cpu cpuset io memory pids", sha256: .Some(digest) }) },
+            TrustStep { id: "chmod", summary: "Make ${DELEGATE_FILE} readable",
+                argv: ["/usr/bin/chmod", "0644", DELEGATE_FILE.clone()] },
+            reload.clone(),
+        ],
+        manual: .Some("sudo install -d -m 0755 '${DELEGATE_DIR}' && printf '[Service]\\nDelegate=cpu cpuset io memory pids\\n' | sudo tee '${DELEGATE_FILE}' >/dev/null && sudo chmod 0644 '${DELEGATE_FILE}' && sudo systemctl daemon-reload"),
+        undo: TrustUndo { summary: "Remove ${DELEGATE_FILE}", steps: [
+            TrustStep { id: "remove", summary: "Remove ${DELEGATE_FILE}", argv: ["/usr/bin/rm", "-f", "--", DELEGATE_FILE.clone()] },
+            reload,
+        ] },
+    } }
+}
+
+fn lingering_offer(user: str, uid: u64, required: bool) -> ManagerOffer {
+    let details = Map.new<str, str>()
+    details.insert("user", user.clone())
+    details.insert("uid", "$uid")
+    let reason = if required {
+        "No systemd user manager runs for $user and this session has no runtime directory (/run/user/$uid), so Lando's container runtime cannot start. Enabling lingering starts a manager, which creates it; logging in through a session with pam_systemd, such as a desktop or SSH login, also does."
+    } else {
+        "No systemd user manager runs for $user, so Lando's container runtime cannot give containers their own cgroups or apply deploy.resources limits. Enabling lingering starts one without a login session."
+    }
+    ManagerOffer { kind: .Linger { user: user.clone(), uid }, change: ManagerDeclaration {
+        id: LINGER_ID.clone(), summary: "Enable lingering for $user", reason,
+        consent: "separate", requirement: if required { "required" } else { "recommended" }, persistent: true,
+        optInFlag: .Some("enable-linger"), details, steps: [
+            TrustStep { id: "enable", summary: "Enable lingering", argv: ["/usr/bin/loginctl", "enable-linger", user.clone()] },
+            TrustStep { id: "start-manager", summary: "Start the user manager", when: "if-needed",
+                argv: ["/usr/bin/systemctl", "start", "--no-block", "user@$uid.service"] },
+        ],
+        undo: TrustUndo { summary: "Disable lingering for $user", steps: [
+            TrustStep { id: "disable", summary: "Disable lingering", argv: ["/usr/bin/loginctl", "disable-linger", user.clone()] },
+        ] },
+    } }
+}
+
+pub fn plan_user_manager(paths: state.Paths) -> Result<Vec<ManagerOffer>, Failure>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } {
+    if !(paths.host is .Linux) || !path_exists("/run/systemd/system") { return .Ok([]) }
+    let uid = current_uid()?
+    let .Ok(user) = try socket_proxy.effective_account() else { return .Ok([]) }
+    if manager_running(uid) {
+        if delegated_scope_base(uid).is_some() { return .Ok([]) }
+        if path_exists(DELEGATE_FILE) {
+            return .Err(unavailable("The cgroups delegation drop-in exists but your session is not delegated.",
+                "Log out of your current session, log back in, then rerun `lando setup`. Alternatively, run `lando setup --provider=docker`."))
+        }
+        return .Ok([delegation_offer(true, true)])
+    }
+    let required = resolve_runtime_base(paths).is_err()
+    let proposals = Vec.new<ManagerOffer>()
+    if manager_unit_lacks_delegation(uid) {
+        if path_exists(DELEGATE_FILE) {
+            return .Err(unavailable("${DELEGATE_FILE} exists, but systemd does not delegate the cpu, memory, and pids controllers to user@$uid.service.",
+                "Make sure the drop-in delegates cpu cpuset io memory pids, run `sudo systemctl daemon-reload`, then rerun `lando setup`."))
+        }
+        proposals.push(delegation_offer(false, required))
+    }
+    proposals.push(lingering_offer(user, uid, required))
+    .Ok(proposals)
+}
+
+fn manager_decision(offer: ManagerOffer, interaction: RouterInteraction, linger: bool) -> str {
+    let unavailable = if offer.change.requirement == "required" { "blocked" } else { "will-skip" }
+    match offer.kind {
+        .Delegate { .. } => if interaction.yes { "approved" } else if interaction.terminal { "will-ask" } else { unavailable },
+        .Linger { .. } => if linger { "approved" } else if interaction.terminal && !interaction.yes { "will-ask" } else { unavailable },
+    }
+}
+
+pub fn manager_preview(offer: ManagerOffer, interaction: RouterInteraction, linger: bool) -> (str, str) {
+    let decision = manager_decision(offer, interaction, linger)
+    let change = offer.change
+    let flag = change.optInFlag.clone().map({ move flag => "--$flag" }) ?? "--yes"
+    let text = "- ${change.summary} (${change.requirement}, $decision)\n  ${change.reason}"
+    for step in change.steps { text.push("\n  $$ sudo ${std.text.join(step.argv, " ")}") }
+    (std.json.encode(ManagerPreview { change: change.clone(), approval: decision, approvedBy: [flag] }), text)
+}
+
+fn wait_for_manager(uid: u64, cancel: i32) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Poll } {
+    for attempt in 0..60 {
+        if host_change_cancelled(cancel) { return false }
+        if manager_running(uid) { return true }
+        if attempt < 59 { std.sys.Clock.sleep(std.time.millis(250)) }
+    }
+    false
+}
+
+pub fn install_user_manager(paths: state.Paths, approval: ApprovedManagerOffer, session: SudoSession,
+    owns_ticket: view std.cell.Cell<bool>, cancel: i32) -> Result<str, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.sys.Poll, state.StateHost } {
+    let offer = approval.offer
+    let change = offer.change
+    let notify_login = offer.kind is .Delegate { active: true }
+    match offer.kind {
+        .Delegate { .. } => {
+            if (try std.sys.Fs.lstat(DELEGATE_FILE)) is .Ok(_) {
+                return .Err(.TrustChange { stale: true, message: "${DELEGATE_FILE} appeared after planning." })
+            }
+        },
+        .Linger { uid, user } => {
+            if current_uid()? != uid || !((try socket_proxy.effective_account()) is .Ok(name) && name == user) {
+                return .Err(.TrustChange { stale: true, message: "The account changed after planning lingering." })
+            }
+            if manager_running(uid) { return .Ok("already-satisfied") }
+        },
+    }
+    let bucket = state.host_change_receipts_bucket(paths)
+    let previous = receipt_entry(bucket, change.id)?
+    let receipt = HostReceipt { id: change.id.clone(), owner: PROVIDER_OWNER.clone(), summary: change.summary.clone(),
+        phase: "applying", startedAt: iso_utc_now(), attempt: .Some(new_host_attempt()?), facts: change.details.clone(), undo: change.undo.clone() }
+    if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted before changing the user manager.")) }
+    let last = receipt_write(bucket, previous, receipt)?
+    for step in change.steps {
+        if step.when == "if-needed" && offer.kind is .Linger { uid, .. } && wait_for_manager(uid, cancel) { break }
+        if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted while changing the user manager.")) }
+        let args = checked_sudo_args(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while changing the user manager."))
+        if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted while changing the user manager.")) }
+        let ok = if step.stdin.is_some() { sudo_with_certificate(session.program, args, DELEGATE_BYTES) }
+            else { sudo_ok(session.program, args, 30_000_000_000) }
+        if !ok { return .Err(trust_failure("${step.summary} failed.")) }
+        receipt.facts.insert("completedStep", step.id.clone())
+        if step.stdin.is_some() { receipt.facts.insert("stdin.write.sha256", sha256_hex(std.bytes.of_str(DELEGATE_BYTES))) }
+        last = receipt_write(bucket, .Some(last.clone()), receipt)?
+    }
+    if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted while changing the user manager.")) }
+    receipt.facts.remove("completedStep")
+    receipt.phase = "applied"
+    receipt.appliedAt = .Some(iso_utc_now())
+    receipt.attempt = .None
+    let _ = receipt_write(bucket, .Some(last), receipt)?
+    if offer.kind is .Linger { uid, .. } && !wait_for_manager(uid, cancel) {
+        return .Err(trust_failure("Lingering is enabled, but the systemd user manager did not start."))
+    }
+    if notify_login {
+        return .Err(trust_failure("Wrote the cgroups delegation drop-in. Your running systemd user manager applies it only after you log out and back in."))
+    }
+    .Ok("applied")
+}
+
+pub fn manager_outcome(offer: ApprovedManagerOffer, outcome: str) -> str {
+    "{\"id\":${std.json.encode(offer.offer.change.id)},\"outcome\":${std.json.encode(outcome)}}"
+}

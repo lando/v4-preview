@@ -23,6 +23,11 @@ fn plan_changes(plan: SetupPlan) -> Vec<str> {
 
 pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<SetupPlan, Failure>
     needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    plan_setup_with_manager(installation, options, [])
+}
+
+pub fn plan_setup_with_manager(installation: state.Paths, options: SetupOptions, offers: Vec<ManagerOffer>) -> Result<SetupPlan, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     if options.provider != "lando" {
         return .Err(config_failure(
             "Native setup implements only the lando managed provider; requested provider is ${options.provider}.",
@@ -68,7 +73,8 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     }
     let base_pair = match resolve_runtime_base(installation.clone()) {
         .Ok(value) => value,
-        .Err(failure) => return .Err(failure),
+        .Err(failure) => if offers.any({ offer => offer.kind is .Linger { .. } }) { ("", "") }
+            else { return .Err(failure) },
     }
     let base = base_pair.0.clone()
     let private_dir = base_pair.1.clone()
