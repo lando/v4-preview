@@ -45,10 +45,8 @@ export const worktreeGitFailure = (path: string) => (error: GitRepositoryError) 
     cause: error,
   });
 
-export type GitConfigEntry = readonly [key: string, value: string];
-
 export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
-  const run = (args: readonly string[], config: readonly GitConfigEntry[] = [], stdin?: string) => {
+  const run = (args: readonly string[], stdin?: string) => {
     const request = gitRepositoryRequest(
       root,
       [
@@ -82,39 +80,17 @@ export const worktreeGit = (runner: ProcessRunner["Service"], root: string) => {
         env: {
           ...request.env,
           GIT_NO_REPLACE_OBJECTS: "1",
-          // A filter subsection name can contain '=', so a "-c key=value" argument cannot encode every key.
-          GIT_CONFIG_COUNT: String(config.length),
-          ...Object.fromEntries(
-            config.flatMap(([key, value], index) => [
-              [`GIT_CONFIG_KEY_${index}`, key],
-              [`GIT_CONFIG_VALUE_${index}`, value],
-            ]),
-          ),
         },
       })
       .pipe(mapFailures((cause) => gitFailure(root, args[0], cause)));
   };
-  const checked = (args: readonly string[], config?: readonly GitConfigEntry[], stdin?: string) =>
-    run(args, config, stdin).pipe(
+  const checked = (args: readonly string[], stdin?: string) =>
+    run(args, stdin).pipe(
       Effect.flatMap(({ exitCode, stdout }) =>
         exitCode === 0 ? Effect.succeed(stdout) : Effect.fail(gitFailure(root, args[0], { exitCode })),
       ),
     );
-  const inertFilters = Effect.gen(function* () {
-    const keys = yield* checked(["config", "--null", "--name-only", "--list"]);
-    const drivers = new Set<string>();
-    for (const key of keys.split("\0")) {
-      const driver = /^(filter\..+)\.(?:process|smudge|clean|required)$/su.exec(key)?.[1];
-      if (driver !== undefined) drivers.add(driver);
-    }
-    return [...drivers].flatMap((driver): readonly GitConfigEntry[] => [
-      [`${driver}.process`, ""],
-      [`${driver}.smudge`, ""],
-      [`${driver}.clean`, ""],
-      [`${driver}.required`, "false"],
-    ]);
-  });
-  return { run, checked, inertFilters };
+  return { run, checked };
 };
 
 export const samePath = (left: string, right: string) => relative(left, right) === "";
@@ -160,6 +136,69 @@ const parseWorktrees = (stdout: string): readonly GitWorktree[] | undefined => {
   return records;
 };
 
+const parsePlainWorktrees = (stdout: string): readonly GitWorktree[] | undefined => {
+  if (!stdout.endsWith("\n\n")) return undefined;
+  const records: GitWorktree[] = [];
+  for (const block of stdout.slice(0, -2).split("\n\n")) {
+    const lines = block.split("\n");
+    const first = lines.shift();
+    if (first?.startsWith("worktree ") !== true) return undefined;
+    const path = first.slice("worktree ".length);
+    if (
+      !isAbsolute(path) ||
+      path.includes("\uFFFD") ||
+      path.includes("\0") ||
+      records.some((entry) => samePath(entry.path, path))
+    )
+      return undefined;
+    let at = 0;
+    let head: string | undefined;
+    let ref: string | undefined;
+    let bare = false;
+    let locked = false;
+    let prunable = false;
+    let line = lines[at++];
+    if (line === undefined) return undefined;
+    if (line.startsWith("HEAD ")) {
+      head = line.slice("HEAD ".length);
+      if (!isObjectId(head)) return undefined;
+      line = lines[at++];
+    }
+    if (line?.startsWith("branch ") === true) {
+      if (head === undefined) return undefined;
+      ref = line.slice("branch ".length);
+      if (!ref.startsWith("refs/heads/")) return undefined;
+      line = lines[at++];
+    } else if (line === "detached") {
+      if (head === undefined) return undefined;
+      line = lines[at++];
+    } else if (line === "bare") {
+      if (records.length !== 0 || head !== undefined) return undefined;
+      bare = true;
+      line = lines[at++];
+    }
+    if (line === "locked" || line?.startsWith("locked ") === true) {
+      locked = true;
+      line = lines[at++];
+    }
+    if (line === "prunable" || line?.startsWith("prunable ") === true) {
+      prunable = true;
+      line = lines[at++];
+    }
+    if (line !== undefined || (!bare && head === undefined)) return undefined;
+    const branch = ref?.slice("refs/heads/".length);
+    records.push({
+      path: resolve(path),
+      head: head ?? "",
+      main: records.length === 0,
+      ...(branch === undefined ? {} : { branch }),
+      ...(locked ? { locked: true } : {}),
+      ...(prunable ? { prunable: true } : {}),
+    });
+  }
+  return records.length === 0 ? undefined : records;
+};
+
 export const removeNewline = (stdout: string) => stdout.replace(/\n$/u, "");
 
 export const resolveWorktreeRef = Effect.fnUntraced(function* <E>(
@@ -196,8 +235,14 @@ export const worktreeRepositoryWith = Effect.fnUntraced(function* (
     try: () => realpath(removeNewline(common)),
     catch: (cause) => gitFailure(root, "rev-parse", cause),
   });
-  const output = yield* git.checked(["worktree", "list", "--porcelain", "-z"]);
-  const records = parseWorktrees(output);
+  const listed = yield* git.run(["worktree", "list", "--porcelain", "-z"]);
+  let records: readonly GitWorktree[] | undefined;
+  if (listed.exitCode === 0) records = parseWorktrees(listed.stdout);
+  else if (listed.exitCode === 129) {
+    const plain = yield* git.run(["worktree", "list", "--porcelain"]);
+    if (plain.exitCode !== 0) return yield* gitFailure(root, "worktree", { exitCode: plain.exitCode });
+    records = parsePlainWorktrees(plain.stdout);
+  } else return yield* gitFailure(root, "worktree", { exitCode: listed.exitCode });
   if (records === undefined)
     return yield* worktreeProblem(root, {
       reason: "invalid-list",
@@ -217,6 +262,22 @@ export const linkedWorktreeGitDir = Effect.fnUntraced(function* (
   git: ReturnType<typeof worktreeGit>,
 ) {
   const identity = yield* Effect.gen(function* () {
+    if (!path.includes("\n")) {
+      const output = removeNewline(
+        yield* git.checked([
+          "rev-parse",
+          "--show-toplevel",
+          "--absolute-git-dir",
+          "--path-format=absolute",
+          "--git-common-dir",
+        ]),
+      );
+      const lines = output.split("\n");
+      if (lines.length !== 3) return undefined;
+      const [top, gitDir, common] = lines;
+      if (top === undefined || gitDir === undefined || common === undefined) return undefined;
+      return { top, gitDir, common };
+    }
     const top = removeNewline(yield* git.checked(["rev-parse", "--show-toplevel"]));
     const gitDir = removeNewline(yield* git.checked(["rev-parse", "--absolute-git-dir"]));
     const common = removeNewline(

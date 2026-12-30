@@ -1,7 +1,7 @@
 import { test } from "bun:test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { ProcessRunner } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
@@ -93,3 +93,20 @@ export const worktreeFixture = (name: string, body: (fixture: Fixture) => Promis
       await rm(parent, { recursive: true, force: true });
     }
   });
+
+export const hiddenFoldersIn = async (directory: string) =>
+  (await readdir(directory, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith(".lando-"))
+    .map((entry) => join(directory, entry.name))
+    .sort();
+
+export const onlyHiddenFolder = async (directory: string, fixtureParent: string) => {
+  const found = await hiddenFoldersIn(directory);
+  if (found.length !== 1)
+    throw new Error(`Expected one hidden folder in ${directory}, found ${found.length}: ${found.join(", ")}`);
+  const folder = found[0] as string;
+  const base = resolve(fixtureParent);
+  if (!isAbsolute(folder) || (folder !== base && !folder.startsWith(`${base}${sep}`)))
+    throw new Error(`Hidden folder ${folder} is not inside the fixture folder ${base}`);
+  return folder;
+};

@@ -1,8 +1,18 @@
-import { readdir } from "node:fs/promises";
+import { lstat, readdir, utimes } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { Effect } from "effect";
 import { copyRegular, type openWorktreeView } from "./git-view.ts";
-import { type Git, gitBytes, gitFs, gitOutput, nulBytes, nulFields, oid, utf8 } from "./inert-git.ts";
+import {
+  type Git,
+  gitBytes,
+  gitFs,
+  gitOutput,
+  nulBytes,
+  nulFields,
+  oid,
+  optionalStat,
+  utf8,
+} from "./inert-git.ts";
 import { repositoryError } from "./repository-error.ts";
 import { readWorktreePath } from "./worktree-paths.ts";
 import type { PinnedGit } from "./worktree-pin.ts";
@@ -78,17 +88,39 @@ export const rebuildIndex = Effect.fnUntraced(function* (from: Git, to: Git, roo
   return { ...staged, skip };
 });
 
+const setMtimeNoLater = Effect.fnUntraced(function* (path: string, original: bigint) {
+  let target = original;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const seconds = Number(target) / 1e9;
+    yield* gitFs(() => utimes(path, seconds, seconds), "Could not preserve the Git index modification time.");
+    const copied = yield* gitFs(
+      () => lstat(path, { bigint: true }),
+      "Could not inspect the copied Git index.",
+    );
+    if (copied.mtimeNs <= original) return;
+    target -= copied.mtimeNs - original + 1n;
+  }
+});
+
+const copyIndexFile = Effect.fnUntraced(function* (source: string, target: string) {
+  const info = yield* gitFs(() => optionalStat(source), "Could not inspect the Git index.");
+  if (info === undefined || !info.isFile()) return false;
+  if (!(yield* copyRegular(source, target))) return false;
+  if (info.mtimeNs > 0n) yield* setMtimeNoLater(target, info.mtimeNs);
+  return true;
+});
+
 export const copyWorktreeIndex = Effect.fnUntraced(function* (
   repo: PinnedGit,
   view: Effect.Success<ReturnType<typeof openWorktreeView>>,
 ) {
   const original = view.index("original-index");
-  const copied = yield* copyRegular(join(repo.pin.gitDir, "index"), join(view.dir, "original-index"));
+  const copied = yield* copyIndexFile(join(repo.pin.gitDir, "index"), join(view.dir, "original-index"));
   if (copied) {
     const names = yield* gitFs(() => readdir(repo.pin.gitDir), "Could not inspect split-index metadata.");
     for (const name of names)
       if (/^sharedindex\.[0-9a-f]+$/u.test(name))
-        yield* copyRegular(join(repo.pin.gitDir, name), join(view.dir, name));
+        yield* copyIndexFile(join(repo.pin.gitDir, name), join(view.dir, name));
   }
   const staged = yield* rebuildIndex(original, view.git, repo.pin.root);
   return { ...staged, original };

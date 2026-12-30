@@ -29,7 +29,7 @@ for (const layout of [
       const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
       const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
       const input = { root, target, reviewed, force: false };
-      await run(requireRemovableWorktree(input));
+      await run(requireRemovableWorktree(host, input));
       switch (layout) {
         case "populated":
         case "deinitialized":
@@ -60,17 +60,17 @@ for (const layout of [
       expect(await git(path, "status", "--porcelain", "--ignore-submodules=none")).toBe("");
       expect(await git(root, "rev-parse", "HEAD")).toBe(target.head);
       if (layout === "uninitialized") {
-        await run(gitRemoveWorktree(input));
+        await run(gitRemoveWorktree(host, input));
       } else {
         await expect(git(root, "worktree", "remove", "--", path)).rejects.toBeInstanceOf(Error);
-        await expect(run(requireRemovableWorktree(input))).rejects.toMatchObject({
+        await expect(run(requireRemovableWorktree(host, input))).rejects.toMatchObject({
           _tag: "AppWorktreeError",
           path,
           reason: "submodule",
         });
-        await expect(run(gitRemoveWorktree(input))).rejects.toMatchObject({ reason: "submodule" });
+        await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject({ reason: "submodule" });
         expect(await Bun.file(join(path, "tracked.txt")).exists()).toBe(true);
-        await run(gitRemoveWorktree({ ...input, force: true }));
+        await run(gitRemoveWorktree(host, { ...input, force: true }));
       }
       expect(await Bun.file(join(path, "tracked.txt")).exists()).toBe(false);
       expect(await Bun.file(join(root, name, "tracked.txt")).exists()).toBe(true);

@@ -127,6 +127,9 @@ export const openWorktreeView = Effect.fnUntraced(function* (
   const workTree = options.workTree ?? pin.root;
   const dir = join(directory, "view");
   const format = repo.objectFormat;
+  const rawCheckStat = config.get("core.checkstat");
+  if (rawCheckStat !== undefined && !/^(?:default|minimal)$/iu.test(rawCheckStat))
+    return yield* repositoryError("unsupported-layout", "Cannot interpret Git's core.checkstat value.");
   const core = [
     `repositoryformatversion=${format === "sha256" ? "1" : "0"}`,
     "untrackedcache=false",
@@ -137,7 +140,9 @@ export const openWorktreeView = Effect.fnUntraced(function* (
       "symlinks",
       "precomposeunicode",
       "longpaths",
+      "trustctime",
     ])),
+    ...(rawCheckStat === undefined ? [] : [`checkstat=${rawCheckStat.toLowerCase()}`]),
   ];
   yield* Effect.uninterruptible(
     gitFs(async () => {

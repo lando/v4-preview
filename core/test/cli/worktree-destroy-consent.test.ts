@@ -1,10 +1,14 @@
-import { expect, test } from "bun:test";
-import { realpath } from "node:fs/promises";
+import { expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import { exists, readdir, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { destroyAppWorktree, listAppWorktrees } from "@lando/engine/operations/app-worktree";
 import { advanceProvision } from "@lando/engine/testing/state-store";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { type ConfirmSpec, EventService, HostEnvironment, InteractionService } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { withAdvisoryLockUsing } from "@lando/state-store/lock";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Deferred, Effect, Fiber } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { worktreeDestroySpec } from "../../src/cli/command-specs/app-worktree.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
@@ -130,3 +134,142 @@ test.each([
   },
   15_000,
 );
+
+test("worktree destroy recovers a stranded folder before confirmation and under the repository lock", async () => {
+  const outcome = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const source = yield* storageTestApp;
+        const plainLandofile =
+          "name: feature\nservices:\n  web:\n    type: compose\n    image: alpine\n    volumes: [/data]\n";
+        const { linked, worktree } = yield* Effect.promise(async () =>
+          prepareLinkedWorktree(source, await realpath(source.root), plainLandofile),
+        );
+        yield* Effect.promise(() => rm(join(linked, "uncommitted.txt")));
+        const entries = yield* Effect.promise(() => readdir(linked).then((names) => names.sort()));
+        const parent = yield* Effect.promise(() => realpath(dirname(linked)));
+        let hidden: string | undefined;
+        const destroy = (options: { yes: boolean; decline?: boolean }) =>
+          Effect.gen(function* () {
+            const argv = [linked, "--remove-git-worktree", ...(options.yes ? ["--yes"] : [])];
+            let prompted = false;
+            const command = worktreeDestroySpec
+              .run(compiledCommandInputFromArgv(worktreeDestroySpec.id, argv))
+              .pipe(
+                Effect.updateService(CliInvocation, (invocation) => ({
+                  ...invocation,
+                  env: worktree.host.env,
+                })),
+                Effect.provideService(HostEnvironment, { ...process.env, ...worktree.host.env }),
+                Effect.result,
+              );
+            const result = options.decline
+              ? yield* command.pipe(
+                  Effect.provideService(InteractionService, {
+                    ...makeTestInteractionService().service,
+                    isInteractive: Effect.succeed(true),
+                    confirm: () =>
+                      Effect.sync(() => {
+                        prompted = true;
+                        return false;
+                      }),
+                  }),
+                )
+              : yield* command;
+            return { result, prompted };
+          });
+        const originalRename = fs.rename;
+        const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+          const result = await originalRename(from, to);
+          if (hidden === undefined && basename(String(from)) === basename(linked)) {
+            hidden = join(parent, basename(String(to)));
+            throw Object.assign(new Error("simulated kill after move"), { code: "EIO" });
+          }
+          return result;
+        });
+        let first: Effect.Success<ReturnType<typeof destroy>>;
+        try {
+          first = yield* atApp(worktree, destroy({ yes: true }));
+        } finally {
+          renameSpy.mockRestore();
+        }
+        if (hidden === undefined) throw new Error("The removal folder was not found.");
+        const hiddenPath = hidden;
+        const afterKill = {
+          pathExists: yield* Effect.promise(() => exists(linked)),
+          hiddenExists: yield* Effect.promise(() => exists(hiddenPath)),
+        };
+        const declined = yield* atApp(worktree, destroy({ yes: false, decline: true }));
+        const declinedEntries = yield* Effect.promise(() => readdir(linked).then((names) => names.sort()));
+        const listed = yield* Effect.promise(async () => {
+          const result = Bun.spawnSync(["git", "worktree", "list", "--porcelain"], {
+            cwd: worktree.root,
+          });
+          return result.stdout.toString();
+        });
+        yield* Effect.promise(() => rename(linked, hiddenPath));
+        const locked = yield* atApp(
+          worktree,
+          Effect.gen(function* () {
+            const access = yield* PrivateFileAccessService;
+            const lockedSignal = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const lockFiber = yield* Effect.forkChild(
+              withAdvisoryLockUsing(access, {
+                resource: "the Git worktree repository",
+                wait: "operation",
+              })(
+                resolve(worktree.root, ".git", "lando-worktrees"),
+                "app-worktree",
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(lockedSignal, undefined);
+                  yield* Deferred.await(release);
+                }),
+              ).pipe(Effect.result),
+            );
+            yield* Deferred.await(lockedSignal);
+            const destroyFiber = yield* Effect.forkChild(destroy({ yes: true }));
+            yield* Effect.sleep("150 millis");
+            const held = {
+              pathExists: yield* Effect.promise(() => exists(linked)),
+              hiddenExists: yield* Effect.promise(() => exists(hiddenPath)),
+            };
+            yield* Deferred.succeed(release, undefined);
+            const exited = yield* Fiber.await(destroyFiber);
+            yield* Fiber.await(lockFiber);
+            return { held, exited };
+          }),
+        );
+        return {
+          first,
+          afterKill,
+          declined,
+          declinedEntries,
+          entries,
+          listed,
+          locked,
+          linked,
+          linkedExists: yield* Effect.promise(() => exists(linked)),
+          hiddenExists: yield* Effect.promise(() => exists(hiddenPath)),
+        };
+      }),
+    ),
+  );
+  expect(outcome.first.result).toMatchObject({ _tag: "Failure" });
+  expect(outcome.afterKill).toEqual({ pathExists: false, hiddenExists: true });
+  expect(outcome.declined.prompted).toBe(true);
+  expect(outcome.declined.result).toMatchObject({
+    _tag: "Failure",
+    failure: { reason: "declined" },
+  });
+  expect(outcome.declinedEntries).toEqual(outcome.entries);
+  expect(outcome.listed).toContain(`worktree ${outcome.linked}`);
+  expect(outcome.listed).not.toContain("prunable");
+  expect(outcome.locked.held).toEqual({ pathExists: false, hiddenExists: true });
+  expect(outcome.locked.exited).toMatchObject({ _tag: "Success" });
+  expect(outcome.locked.exited).toMatchObject({
+    value: { result: { _tag: "Success" } },
+  });
+  expect(outcome.linkedExists).toBe(false);
+  expect(outcome.hiddenExists).toBe(false);
+}, 30_000);
