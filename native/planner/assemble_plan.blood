@@ -593,21 +593,6 @@ fn refuse_routes_without_http(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue
     .Ok(())
 }
 
-fn refuse_unimplemented_php_db_client(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
-    let php_names = Vec.new<str>()
-    let has_db = false
-    for draft in drafts.clone() {
-        if draft.service_type_id.starts_with("php") { php_names.push(draft.name.clone()) }
-        let family = draft.service_type_id.split(":")[0].clone()
-        if family == "postgres" || family == "mysql" || family == "mariadb" || family == "mongodb" { has_db = true }
-    }
-    if !has_db { return .Ok(()) }
-    for name in php_names {
-        return .Err(unsupported_setting(["services", name.clone(), "dbClient"]))
-    }
-    .Ok(())
-}
-
 fn field_is_used(used: Vec<str>, field: str) -> bool {
     for item in used {
         if item == field { return true }
@@ -730,10 +715,6 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     let local_ca = route_pass.routes.len() > 0
     apply_app_features(ctx, mut drafts)
     match refuse_missing_draft_dependencies(drafts.clone()) {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
-    match refuse_unimplemented_php_db_client(drafts.clone()) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }

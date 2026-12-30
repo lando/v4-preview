@@ -431,7 +431,7 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
     json_object(fields)
 }
 
-fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) -> Vec<BuildStepSpec> {
+pub fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) -> Vec<BuildStepSpec> {
     let steps = Vec.new<BuildStepSpec>()
     let .Some(.Object { keys, values }) = config.build else { return steps }
     let ks = keys.view_of()

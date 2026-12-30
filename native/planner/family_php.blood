@@ -8,20 +8,19 @@ const PHP_SERVICE_EXTENSION: str = "lando-service-php"
 
 fn php_claims() -> Vec<str> {
     [
-        "allowOverride", "composer", "configFiles", "dbClient",
-        "extensions", "framework", "ini", "uploadDirs",
-        "tls", "via", "webroot", "xdebug", "xhprof",
+        "allowOverride".clone(), "composer".clone(), "configFiles".clone(), "dbClient".clone(),
+        "extensions".clone(), "framework".clone(), "ini".clone(), "uploadDirs".clone(),
+        "tls".clone(), "via".clone(), "webroot".clone(), "xdebug".clone(), "xhprof".clone(),
     ]
 }
 
 fn php_identity() -> ImageIdentity {
     let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    homes.insert("www-data", "/var/www")
+    homes.insert("root".clone(), "/root".clone())
+    homes.insert("www-data".clone(), "/var/www".clone())
     ImageIdentity {
-        default_user: "root", homes,
-        prepared_homes: ["www-data"],
-        project_user_name: "www-data", project_user_uid: 33, project_user_gid: 33,
+        default_user: "root".clone(), homes,
+        project_user_name: "www-data".clone(), project_user_uid: 33, project_user_gid: 33,
         project_user_default: true,
     }
 }
@@ -35,13 +34,13 @@ fn php_types() -> Vec<TypeDef> {
     }
     let defs = Vec.new<TypeDef>()
     defs.push(TypeDef {
-        id: "php", family: "php", base: "lando",
+        id: "php".clone(), family: "php".clone(), base: "lando".clone(),
         versions: versions.clone(), artifacts: artifacts.clone(),
         default_port: .Some(80), image_identity: php_identity(),
     })
     for row in php_versions() {
         defs.push(TypeDef {
-            id: "php:${row.version}".clone(), family: "php", base: "lando",
+            id: "php:${row.version}".clone(), family: "php".clone(), base: "lando".clone(),
             versions: versions.clone(), artifacts: artifacts.clone(),
             default_artifact: row.apache_image.clone(), default_port: .Some(80),
             image_identity: php_identity(),
@@ -54,14 +53,14 @@ fn php_canonical_image(reference: str) -> str {
     let slash = reference.find("/") ?? 999999u64
     let first = if slash >= 999999u64 { reference.clone() } else { reference[0..slash].clone() }
     let explicit = slash < 999999u64 && (first.contains(".") || first.contains(":") || first == "localhost")
-    let registry = if explicit { first.clone() } else { "docker.io" }
+    let registry = if explicit { first.clone() } else { "docker.io".clone() }
     let hub = registry == "docker.io" || registry == "index.docker.io" || registry == "registry-1.docker.io"
     let mut_name = if explicit { reference[slash + 1..reference.len()].clone() } else { reference.clone() }
     if hub && !mut_name.contains("/") { mut_name = "library/${mut_name}".clone() }
     let last_slash = mut_name.rfind("/") ?? 999999u64
     let base = if last_slash >= 999999u64 { mut_name.clone() } else { mut_name[last_slash + 1..mut_name.len()].clone() }
     let tagged = base.contains(":")
-    let suffix = if tagged || mut_name.contains("@") { "" } else { ":latest" }
+    let suffix = if tagged || mut_name.contains("@") { "" } else { ":latest".clone() }
     if hub { "docker.io/${mut_name}${suffix}".clone() } else { "${registry}/${mut_name}${suffix}".clone() }
 }
 
@@ -114,61 +113,78 @@ struct PhpPolicy {
 }
 
 fn php_policy(config: ServiceConfig, version: str, via: str) -> PhpPolicy {
-    let stock_apache = php_image_for(version.clone(), "apache")
+    let stock_apache = php_image_for(version.clone(), "apache".clone())
     let stock_via = php_image_for(version.clone(), via.clone())
     let artifact_source = if php_build_has_context(config.clone()) {
-        "context-build"
+        "context-build".clone()
     } else {
         match config.image.clone() {
-            .Some(image) => if php_same_image(image.clone(), stock_apache) || php_same_image(image, stock_via) { "stock" } else { "image" },
-            .None => "stock",
+            .Some(image) => if php_same_image(image.clone(), stock_apache) || php_same_image(image, stock_via) { "stock".clone() } else { "image".clone() },
+            .None => "stock".clone(),
         }
     }
     let authored_process = config.command.is_some() || config.entrypoint.is_some()
     let process_authority = if authored_process {
-        "authored"
+        "authored".clone()
     } else if artifact_source == "stock" {
-        "lando"
+        "lando".clone()
     } else {
-        "image-default"
+        "image-default".clone()
     }
     let reference: Option<str> = if artifact_source == "stock" {
         .Some(php_image_for(version.clone(), via.clone()))
     } else if artifact_source == "image" {
         config.image.clone()
     } else { .None }
-    let mut_base_kind = "unknown"
-    let mut_base_family = ""
-    let mut_base_evidence = ""
-    let mut_base_reason = ""
+    let mut_base_kind = "unknown".clone()
+    let mut_base_family = "".clone()
+    let mut_base_evidence = "".clone()
+    let mut_base_reason = "".clone()
     if artifact_source == "stock" {
-        mut_base_kind = "known"
-        mut_base_family = "debian-bookworm"
-        mut_base_evidence = "stock"
+        mut_base_kind = "known".clone()
+        mut_base_family = "debian-bookworm".clone()
+        mut_base_evidence = "stock".clone()
     } else if artifact_source == "context-build" {
-        mut_base_reason = "replacement-build"
+        mut_base_reason = "replacement-build".clone()
     } else {
         let suite: Option<str> = match reference.clone() { .Some(value) => php_image_suite(value), .None => .None }
         match suite {
             .Some(suite) => {
-                mut_base_kind = "known"
-                mut_base_family = if suite == "bullseye" { "debian-bullseye" } else { "debian-bookworm" }
-                mut_base_evidence = "canonical-reference"
+                mut_base_kind = "known".clone()
+                mut_base_family = if suite == "bullseye" { "debian-bullseye".clone() } else { "debian-bookworm".clone() }
+                mut_base_evidence = "canonical-reference".clone()
             },
-            .None => mut_base_reason = "unproven-image-family",
+            .None => mut_base_reason = "unproven-image-family".clone(),
         }
     }
     let log_mode = if process_authority != "lando" || via == "cli" {
-        "console-only"
+        "console-only".clone()
     } else if via == "apache" {
-        "apache-console"
+        "apache-console".clone()
     } else {
-        "fpm-shared-stderr"
+        "fpm-shared-stderr".clone()
     }
     PhpPolicy {
         artifact_source, process_authority,
         base_kind: mut_base_kind, base_family: mut_base_family, base_evidence: mut_base_evidence,
         base_reason: mut_base_reason, reference, log_mode,
+    }
+}
+
+fn php_image_identity(config: ServiceConfig, policy: PhpPolicy) -> ImageIdentity {
+    if policy.artifact_source == "stock" { return php_identity() }
+    match config.image.clone() {
+        .Some(image) => {
+            if php_canonical_image(image).starts_with("docker.io/library/php:") {
+                let identity = php_identity()
+                identity.project_user_name = ""
+                identity.project_user_default = false
+                identity
+            } else {
+                ImageIdentity {}
+            }
+        },
+        .None => php_identity(),
     }
 }
 
@@ -225,11 +241,11 @@ fn php_tls_enabled(config: ServiceConfig, via: str, policy: PhpPolicy) -> bool {
 fn php_composer_packages_command(packages: Vec<(str, str)>) -> Option<BuildStepSpec> {
     if packages.len() == 0 { return .None }
     let require = Vec.new<str>()
-    require.push("COMPOSER_HOME=/usr/local/composer")
-    require.push("COMPOSER_BIN_DIR=/usr/local/bin")
-    require.push("COMPOSER_ALLOW_SUPERUSER=1")
-    require.push("COMPOSER_NO_INTERACTION=1")
-    require.push("composer global require --no-progress")
+    require.push("COMPOSER_HOME=/usr/local/composer".clone())
+    require.push("COMPOSER_BIN_DIR=/usr/local/bin".clone())
+    require.push("COMPOSER_ALLOW_SUPERUSER=1".clone())
+    require.push("COMPOSER_NO_INTERACTION=1".clone())
+    require.push("composer global require --no-progress".clone())
     for pair in packages.clone() {
         require.push("'${pair.0}:${pair.1}'".clone())
     }
@@ -239,26 +255,26 @@ fn php_composer_packages_command(packages: Vec<(str, str)>) -> Option<BuildStepS
         entries.push(json_array([json_str(pair.0.clone()), json_str(pair.1.clone())]))
     }
     let inputs = Map.new<str, std.json.Value>()
-    inputs.insert("packages", json_array(entries))
+    inputs.insert("packages".clone(), json_array(entries))
     .Some(BuildStepSpec {
         id: php_composer_packages_step_id(),
-        phase: "build",
+        phase: "build".clone(),
         command: .Shell { value: command },
-        user: .Some("root"),
+        user: .Some("root".clone()),
         build_key_inputs: .Some(inputs),
     })
 }
 
 fn php_add_baseline_step(mut draft: ServiceDraft) {
     let inputs = Map.new<str, std.json.Value>()
-    inputs.insert("phpBaseline", json_object([
+    inputs.insert("phpBaseline".clone(), json_object([
         ("path", json_str(php_baseline_ini_path())),
         ("content", json_str(php_baseline_key_content())),
     ]))
     add_build_step(mut draft, BuildStepSpec {
-        id: php_baseline_step_id(), phase: "build",
+        id: php_baseline_step_id(), phase: "build".clone(),
         command: .Shell { value: php_baseline_command() },
-        user: .Some("root"),
+        user: .Some("root".clone()),
         build_key_inputs: .Some(inputs),
     })
 }
@@ -266,26 +282,26 @@ fn php_add_baseline_step(mut draft: ServiceDraft) {
 fn php_add_prerequisites_steps(version: str, composer: PhpComposerChoice, mut draft: ServiceDraft) {
     let .Some(prereq) = php_prerequisites(version.clone()) else { return }
     let inputs = Map.new<str, std.json.Value>()
-    inputs.insert("aptPackages", json_str_array(prereq.apt.clone()))
-    inputs.insert("extensions", json_str_array(prereq.extensions.clone()))
+    inputs.insert("aptPackages".clone(), json_str_array(prereq.apt.clone()))
+    inputs.insert("extensions".clone(), json_str_array(prereq.extensions.clone()))
     add_build_step(mut draft, BuildStepSpec {
-        id: php_prerequisites_step_id(), phase: "build",
+        id: php_prerequisites_step_id(), phase: "build".clone(),
         command: .Shell { value: prereq.command },
-        user: .Some("root"),
+        user: .Some("root".clone()),
         build_key_inputs: .Some(inputs),
     })
     if !composer.enabled { return }
     let .Some(argv) = php_composer_command(version.clone()) else { return }
     let .Some(release) = php_composer_release(composer.release.clone()) else { return }
     let composer_inputs = Map.new<str, std.json.Value>()
-    composer_inputs.insert("composer", json_object([
+    composer_inputs.insert("composer".clone(), json_object([
         ("version", json_str(release.version.clone())),
         ("sha256", json_str(release.sha256.clone())),
     ]))
     add_build_step(mut draft, BuildStepSpec {
-        id: php_composer_step_id(), phase: "build",
+        id: php_composer_step_id(), phase: "build".clone(),
         command: .Argv { value: argv },
-        user: .Some("root"),
+        user: .Some("root".clone()),
         build_key_inputs: .Some(composer_inputs),
         acquisitions: [.File { value: plan.ServiceBuildAcquisitionFile {
             url: release.url.clone(), sha256: release.sha256.clone(),
@@ -303,14 +319,14 @@ fn php_composer_context_name(version: str) -> str {
 fn php_add_extensions_step(version: str, names: Vec<str>, mut draft: ServiceDraft) {
     let .Some(step) = php_extensions_step(version.clone(), names) else { return }
     let inputs = Map.new<str, std.json.Value>()
-    inputs.insert("extensions", json_object([
+    inputs.insert("extensions".clone(), json_object([
         ("phpVersion", json_str(version)),
         ("installed", json_array(step.installed.clone())),
     ]))
     add_build_step(mut draft, BuildStepSpec {
-        id: php_extensions_step_id(), phase: "build",
+        id: php_extensions_step_id(), phase: "build".clone(),
         command: .Shell { value: step.command },
-        user: .Some("root"),
+        user: .Some("root".clone()),
         build_key_inputs: .Some(inputs),
         acquisitions: step.acquisitions,
         depends_on: [php_prerequisites_step_id()],
@@ -319,14 +335,14 @@ fn php_add_extensions_step(version: str, names: Vec<str>, mut draft: ServiceDraf
 
 fn php_add_wp_cli_step(mut draft: ServiceDraft) {
     let inputs = Map.new<str, std.json.Value>()
-    inputs.insert("wpCli", json_object([
+    inputs.insert("wpCli".clone(), json_object([
         ("version", json_str(php_wp_cli_acquisition_version())),
         ("sha256", json_str(php_wp_cli_acquisition_sha256())),
     ]))
     add_build_step(mut draft, BuildStepSpec {
-        id: php_wp_cli_step_id(), phase: "build",
+        id: php_wp_cli_step_id(), phase: "build".clone(),
         command: .Shell { value: php_wp_cli_step_command() },
-        user: .Some("root"),
+        user: .Some("root".clone()),
         build_key_inputs: .Some(inputs),
         acquisitions: [.File { value: plan.ServiceBuildAcquisitionFile {
             url: php_wp_cli_acquisition_url(), sha256: php_wp_cli_acquisition_sha256(),
@@ -341,16 +357,16 @@ fn php_add_xdebug_step(version: str, xdebug: PhpXdebugChoice, mut draft: Service
     if !xdebug.enabled { return }
     let .Some(step) = php_xdebug_step(version.clone()) else { return }
     let inputs = Map.new<str, std.json.Value>()
-    inputs.insert("xdebug", json_object([
+    inputs.insert("xdebug".clone(), json_object([
         ("version", json_str(step.version.clone())),
         ("sha256", json_str(step.sha256.clone())),
         ("phpVersion", json_str(step.php_version.clone())),
         ("mode", json_str(xdebug.mode.clone())),
     ]))
     add_build_step(mut draft, BuildStepSpec {
-        id: "service-lando.php:xdebug", phase: "build",
+        id: "service-lando.php:xdebug".clone(), phase: "build".clone(),
         command: .Shell { value: step.command.replace("{{MODE}}", xdebug.mode.clone()) },
-        user: .Some("root"),
+        user: .Some("root".clone()),
         build_key_inputs: .Some(inputs),
         acquisitions: [.File { value: plan.ServiceBuildAcquisitionFile {
             url: step.url, sha256: step.sha256,
@@ -364,22 +380,22 @@ fn php_add_xdebug_step(version: str, xdebug: PhpXdebugChoice, mut draft: Service
 
 fn php_add_apache_build_steps(config: ServiceConfig, tls_enabled: bool, mut draft: ServiceDraft) {
     add_build_step(mut draft, BuildStepSpec {
-        id: php_apache_default_site_step_id(), phase: "build",
+        id: php_apache_default_site_step_id(), phase: "build".clone(),
         command: .Argv { value: php_apache_default_site_command() },
-        user: .Some("root"),
+        user: .Some("root".clone()),
     })
     if config.port.is_some() {
         add_build_step(mut draft, BuildStepSpec {
-            id: php_apache_listen_step_id(), phase: "build",
+            id: php_apache_listen_step_id(), phase: "build".clone(),
             command: .Argv { value: php_apache_listen_command() },
-            user: .Some("root"),
+            user: .Some("root".clone()),
         })
     }
     if tls_enabled {
         add_build_step(mut draft, BuildStepSpec {
-            id: php_apache_ssl_ports_step_id(), phase: "build",
+            id: php_apache_ssl_ports_step_id(), phase: "build".clone(),
             command: .Argv { value: php_apache_ssl_ports_command() },
-            user: .Some("root"),
+            user: .Some("root".clone()),
         })
     }
 }
@@ -483,9 +499,9 @@ fn php_add_extensions_value(mut draft: ServiceDraft, allow_override: bool, webro
 
 fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let reference = draft.plan_type.clone()
-    let version = if reference.starts_with("php:") { reference["php:".len()..].clone() } else { "" }
+    let version = if reference.starts_with("php:") { reference["php:".len()..].clone() } else { "".clone() }
     let config = draft.config.clone()
-    let via = match config.via.clone() { .Some(value) => value.clone(), .None => "apache" }
+    let via = match config.via.clone() { .Some(value) => value.clone(), .None => "apache".clone() }
     let policy = php_policy(config.clone(), version.clone(), via.clone())
     let webroot = draft.resolved_webroot.clone() ?? PHP_APP_MOUNT_TARGET.clone()
     let allow_override = match config.allow_override { .Some(value) => value, .None => false }
@@ -507,11 +523,11 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if policy.artifact_source == "stock" && composer.enabled {
         add_store(mut draft, StoreSpec {
             name: php_composer_cache_store(), target: php_composer_cache_target(),
-            scope: .Global, kind: .Cache, key: .Some("composer"),
+            scope: .Global, kind: .Cache, key: .Some("composer".clone()),
             origin: .Service,
             initialization: .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} }),
         })
-        add_data_tree(mut draft, DataTreeSpec { target: php_composer_cache_target(), owner: "each-writer" })
+        add_data_tree(mut draft, DataTreeSpec { target: php_composer_cache_target(), owner: "each-writer".clone() })
         if !config.environment.contains("COMPOSER_CACHE_DIR") {
             env_text(mut draft, "COMPOSER_CACHE_DIR", php_composer_cache_target())
         }
@@ -525,7 +541,7 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
             .Err(_) => [],
         }
         php_add_extensions_step(version.clone(), installs, mut draft)
-        if config.framework == .Some("wordpress") {
+        if config.framework == .Some("wordpress".clone()) {
             php_add_wp_cli_step(mut draft)
             if !config.environment.contains("WP_CLI_ALLOW_ROOT") { env_text(mut draft, "WP_CLI_ALLOW_ROOT", "1") }
             if !config.environment.contains("PAGER") { env_text(mut draft, "PAGER", "cat") }
@@ -549,8 +565,7 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
             add_host_alias(mut draft, php_debugger_host_alias(), php_host_gateway_target())
         }
     }
-    let planned = draft.planned_port
-    let port = match planned { .Some(value) => port_number(value), .None => 0u64 }
+    let port_num = match draft.planned_port { .Some(port) => port_number(port), .None => 0u64 }
     let tls_enabled = php_tls_enabled(config.clone(), via.clone(), policy.clone())
     if via == "apache" {
         env_text(mut draft, "APACHE_DOCUMENT_ROOT", webroot.clone())
@@ -561,15 +576,15 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
             for file in php_error_page_files() {
                 php_add_inline_mount(ctx.clone(), config.clone(), mut draft, file.0.clone(), file.1.clone())
             }
-            if config.framework == .Some("wordpress") && !config.environment.contains("WP_CLI_CONFIG_PATH") {
+            if config.framework == .Some("wordpress".clone()) && !config.environment.contains("WP_CLI_CONFIG_PATH") {
                 let target = php_wp_cli_apache_config_target()
                 php_add_inline_mount(ctx.clone(), config.clone(), mut draft, target.clone(), php_wp_cli_apache_config_content())
                 env_text(mut draft, "WP_CLI_CONFIG_PATH", target)
             }
-            let front_controller: Option<str> = if config.framework == .Some("symfony") { .Some("/index.php") } else { .None }
-            draft.command = .Some(.Argv { value: php_apache_command(ctx.clone(), draft.name.clone(), config.clone(), webroot.clone(), allow_override, port, config.upload_dirs.clone(), tls_enabled, front_controller) })
+            let front_controller: Option<str> = if config.framework == .Some("symfony".clone()) { .Some("/index.php".clone()) } else { .None }
+            draft.command = .Some(.Argv { value: php_apache_command(ctx.clone(), draft.name.clone(), config.clone(), webroot.clone(), allow_override, port_num, config.upload_dirs.clone(), tls_enabled, front_controller) })
         } else if via == "fpm" {
-            draft.command = .Some(.Argv { value: php_fpm_command(port, config.clone()) })
+            draft.command = .Some(.Argv { value: php_fpm_command(port_num, config.clone()) })
         } else {
             draft.command = .Some(.Argv { value: php_cli_keep_alive() })
         }
@@ -578,36 +593,35 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     if via != "cli" {
-      if planned is .Some(checked) {
-        draft.healthcheck = .Some(plan.HealthcheckPlan {
-            kind: .Tcp { dial: .Listener {
-                listener: plan.TcpListener { port: checked, names: [], primary: false },
-                fallback_port: .None,
-            } },
-            interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
-        })
-        let daemon = if via == "apache" { "Apache" } else { "php-fpm" }
-        let setting = if via == "apache" { "Listen ${port}".clone() } else { "listen = ${port}".clone() }
-        if policy.process_authority == "authored" {
-            draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-                daemon: daemon.clone(), port: checked, setting: setting.clone(),
-            } })
-        } else if policy.process_authority == "image-default" {
-            draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
-                daemon: daemon.clone(), port: checked, setting,
-            } })
+        if draft.planned_port is .Some(port) {
+            draft.healthcheck = .Some(plan.HealthcheckPlan {
+                kind: .Tcp { dial: .Listener {
+                    listener: plan.TcpListener { port, names: [], primary: false },
+                    fallback_port: .None,
+                } },
+                interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
+            })
+            let daemon = if via == "apache" { "Apache".clone() } else { "php-fpm".clone() }
+            let setting = if via == "apache" { "Listen ${port_num}".clone() } else { "listen = ${port_num}".clone() }
+            if policy.process_authority == "authored" {
+                draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+                    daemon: daemon.clone(), port, setting: setting.clone(),
+                } })
+            } else if policy.process_authority == "image-default" {
+                draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
+                    daemon: daemon.clone(), port, setting,
+                } })
+            }
+            let protocol = if via == "apache" { "http".clone() } else { "tcp".clone() }
+            add_endpoint(mut draft, EndpointSpec { protocol, port, name: draft.name.clone(), primary: true })
         }
-        let protocol = if via == "apache" { "http" } else { "tcp" }
-        add_endpoint(mut draft, EndpointSpec { protocol, port: checked, name: draft.name.clone(), primary: true })
-      }
     }
     if tls_enabled {
-        match require_port(draft.name.clone(), php_tls_listener_port(port).to_i64()) {
-            .Ok(tls_port) => add_endpoint(mut draft, EndpointSpec {
-                protocol: "https", port: tls_port,
+        if draft.generated_certificate_port is .Some(tls_port) {
+            add_endpoint(mut draft, EndpointSpec {
+                protocol: "https".clone(), port: tls_port,
                 name: php_generated_tls_endpoint_name(draft.name.clone()), primary: false,
-            }),
-            .Err(_) => {},
+            })
         }
     }
     php_add_extensions_value(mut draft, allow_override, webroot, version, via, policy.clone())
@@ -618,8 +632,8 @@ fn php_composer_choose_from_config(name: str, config: ServiceConfig) -> std.Resu
     let requested = php_composer_requested_raw(config.composer.clone())
     let is_object = match config.composer.clone() { .Some(.Object { .. }) => true, _ => false }
     let path = Vec.new<str>()
-    path.push("composer")
-    if is_object { path.push("version") }
+    path.push("composer".clone())
+    if is_object { path.push("version".clone()) }
     let mut_choice = php_composer_from_version(name.clone(), requested, path, Vec.new<(str, str)>())?
     let packages = php_composer_packages(name, config.composer.clone())?
     mut_choice.packages = packages
@@ -630,9 +644,9 @@ fn php_add_tooling(config: ServiceConfig, draft: ServiceDraft, version: str, via
     let tasks = Vec.new<ToolingTaskSpec>()
     if policy.artifact_source == "stock" && composer.enabled {
         tasks.push(ToolingTaskSpec {
-            name: "composer", cmd: ["composer"],
+            name: "composer".clone(), cmd: ["composer".clone()],
             description: "Run Composer inside the ${draft.name} service.".clone(),
-            wrapper: true, when_stopped: .Some("park"),
+            wrapper: true, when_stopped: .Some("park".clone()),
             user: .None,
         })
     }
@@ -641,16 +655,16 @@ fn php_add_tooling(config: ServiceConfig, draft: ServiceDraft, version: str, via
         let script = script_template.replace("{{MODE}}", xdebug.mode.clone())
         let service_task = "xdebug:${draft.name}".clone()
         tasks.push(ToolingTaskSpec {
-            name: "xdebug",
-            cmd: ["sh", "-c", script.clone(), "xdebug", draft.name.clone()],
-            description: "Turn Xdebug on or off, or show its current status.",
-            user: .Some("root"),
+            name: "xdebug".clone(),
+            cmd: ["sh".clone(), "-c".clone(), script.clone(), "xdebug".clone(), draft.name.clone()],
+            description: "Turn Xdebug on or off, or show its current status.".clone(),
+            user: .Some("root".clone()),
         })
         tasks.push(ToolingTaskSpec {
             name: service_task.clone(),
-            cmd: ["sh", "-c", script, service_task, draft.name.clone()],
+            cmd: ["sh".clone(), "-c".clone(), script, service_task, draft.name.clone()],
             description: "Turn Xdebug on or off in ${draft.name}, or show its current status.".clone(),
-            user: .Some("root"),
+            user: .Some("root".clone()),
         })
     }
     let _ = config
@@ -661,27 +675,27 @@ fn php_add_tooling(config: ServiceConfig, draft: ServiceDraft, version: str, via
 fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config.clone())
     if !reference.starts_with("php:") {
-        return .Err(php_issue(draft.name.clone(), ["type"],
+        return .Err(php_issue(draft.name.clone(), ["type".clone()],
             "Unsupported service type ${reference} for service ${draft.name}. Supported alternatives: ${php_versions_text()}.".clone(),
-            "Fix each listed value."))
+            "Fix each listed value.".clone()))
     }
     let version = reference["php:".len()..reference.len()].clone()
     if !php_version_supported(version.clone()) {
-        return .Err(php_issue(draft.name.clone(), ["type"],
+        return .Err(php_issue(draft.name.clone(), ["type".clone()],
             "Unsupported service type ${reference} for service ${draft.name}. Supported alternatives: ${php_versions_text()}.".clone(),
-            "Fix each listed value."))
+            "Fix each listed value.".clone()))
     }
-    let framework = match config.framework.clone() { .Some(value) => value.clone(), .None => "none" }
+    let framework = match config.framework.clone() { .Some(value) => value.clone(), .None => "none".clone() }
     if framework != "none" && framework != "wordpress" && framework != "symfony" {
-        return .Err(php_issue(draft.name.clone(), ["framework"],
+        return .Err(php_issue(draft.name.clone(), ["framework".clone()],
             "Unsupported PHP framework \"${framework}\".".clone(),
             "Set framework to one of: wordpress, symfony, none (got ${framework}), or remove framework: (PHP recipes configure webroot, tooling, and extensions directly).".clone()))
     }
     let requested = php_composer_requested_raw(config.composer.clone())
     let is_object = match config.composer.clone() { .Some(.Object { .. }) => true, _ => false }
     let composer_path = Vec.new<str>()
-    composer_path.push("composer")
-    if is_object { composer_path.push("version") }
+    composer_path.push("composer".clone())
+    if is_object { composer_path.push("version".clone()) }
     let mut_composer = php_composer_from_version(draft.name.clone(), requested, composer_path, Vec.new<(str, str)>())?
     let packages = php_composer_packages(draft.name.clone(), config.composer.clone())?
     mut_composer.packages = packages
@@ -689,34 +703,44 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
-    let via = match config.via.clone() { .Some(value) => value.clone(), .None => "apache" }
+    let via = match config.via.clone() { .Some(value) => value.clone(), .None => "apache".clone() }
     if via != "apache" && via != "fpm" && via != "cli" {
-        return .Err(php_issue(draft.name.clone(), ["via"],
+        return .Err(php_issue(draft.name.clone(), ["via".clone()],
             "Unsupported PHP serving mode \"${via}\".".clone(),
-            "Set via: apache, via: fpm, or via: cli."))
+            "Set via: apache, via: fpm, or via: cli.".clone()))
     }
     if config.allow_override.is_some() && (via == "fpm" || via == "cli") {
-        return .Err(php_issue(draft.name.clone(), ["allowOverride"],
-            "allowOverride: is Apache-only.",
+        return .Err(php_issue(draft.name.clone(), ["allowOverride".clone()],
+            "allowOverride: is Apache-only.".clone(),
             "Remove allowOverride: from this ${via} service. Set via: apache, via: fpm, or via: cli.".clone()))
     }
     if via == "cli" && config.routes.len() > 0 {
-        return .Err(php_issue(draft.name.clone(), ["routes"],
-            "HTTP routes: are not valid for via: cli.",
-            "Remove routes: or use via: apache / via: fpm. Set via: apache, via: fpm, or via: cli."))
+        return .Err(php_issue(draft.name.clone(), ["routes".clone()],
+            "HTTP routes: are not valid for via: cli.".clone(),
+            "Remove routes: or use via: apache / via: fpm. Set via: apache, via: fpm, or via: cli.".clone()))
     }
     let xdebug = php_resolve_xdebug(draft.name.clone(), config.xdebug.clone())?
     match config.xhprof.clone() {
         .Some(.Bool { value: false }) | .None => {},
-        _ => return .Err(unsupported_setting(["services", draft.name.clone(), "xhprof"])),
+        _ => return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "xhprof".clone()])),
     }
     match config.db_client.clone() {
         .None => {},
-        .Some(.Str { value: text }) => if text == "auto" { } else {
-            return .Err(unsupported_setting(["services", draft.name.clone(), "dbClient"]))
+        .Some(.Str { value: text }) => {
+            if text != "auto" {
+                let colon = text.find(":") ?? 0u64
+                if colon == 0 {
+                    return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dbClient".clone()]))
+                }
+                let family = text[0..colon].clone()
+                let version = text[colon + 1..text.len()].clone()
+                if php_db_client_command(family, version) is .None {
+                    return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dbClient".clone()]))
+                }
+            }
         },
-        .Some(.Bool { value: false }) => return .Err(unsupported_setting(["services", draft.name.clone(), "dbClient"])),
-        _ => return .Err(unsupported_setting(["services", draft.name.clone(), "dbClient"])),
+        .Some(.Bool { value: false }) => {},
+        _ => return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dbClient".clone()])),
     }
     let webroot = php_resolve_webroot(draft.name.clone(), config.clone())?
     let allow_override = match config.allow_override { .Some(value) => value, .None => false }
@@ -739,9 +763,9 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
             names.sort()
             for key in names {
                 if key == "xdebug.mode" || key == "xdebug.client_host" || key == "xdebug.client_port" {
-                    return .Err(php_issue(draft.name.clone(), ["ini", key.clone()],
+                    return .Err(php_issue(draft.name.clone(), ["ini".clone(), key.clone()],
                         "ini sets ${key}, which Lando manages while xdebug: is enabled." .clone(),
-                        "Choose the mode with xdebug: (for example xdebug: debug,develop) and switch it with lando xdebug on or off; Lando points Xdebug at your IDE itself. To own these settings, set xdebug: false and install Xdebug in your own image."))
+                        "Choose the mode with xdebug: (for example xdebug: debug,develop) and switch it with lando xdebug on or off; Lando points Xdebug at your IDE itself. To own these settings, set xdebug: false and install Xdebug in your own image.".clone()))
                 }
             }
         }
@@ -750,50 +774,42 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     let targets = php_authored_mount_targets(config.mounts.clone())
     if ini.has_value {
         if php_mount_conflict(targets.clone(), php_settings_ini_path()) is .Some(target) {
-            return .Err(php_issue(draft.name.clone(), ["ini"],
+            return .Err(php_issue(draft.name.clone(), ["ini".clone()],
                 "An authored mount at ${target} would replace ${php_settings_ini_path()}, where Lando writes this service's ini: settings.".clone(),
-                "Mount individual files into /usr/local/etc/php/conf.d instead of the directory, or move these settings into your own mounted file and remove ini:."))
+                "Mount individual files into /usr/local/etc/php/conf.d instead of the directory, or move these settings into your own mounted file and remove ini:.".clone()))
         }
     }
     if config_file is .Some(file) && !file.is_empty() {
         if php_mount_conflict(targets, php_config_file_path()) is .Some(target) {
-            return .Err(php_issue(draft.name.clone(), ["configFiles", "php"],
+            return .Err(php_issue(draft.name.clone(), ["configFiles".clone(), "php".clone()],
                 "An authored mount at ${target} would replace ${php_config_file_path()}, where Lando mounts this service's configFiles.php.".clone(),
-                "Mount individual files into /usr/local/etc/php/conf.d instead of the directory, or remove configFiles.php and keep your own mount."))
+                "Mount individual files into /usr/local/etc/php/conf.d instead of the directory, or remove configFiles.php and keep your own mount.".clone()))
         }
     }
     // Apply the validated resolution to the service draft.
     draft.plan_type = "php:${version}".clone()
     draft.service_type_id = "php:${version}".clone()
-    draft.base = "lando"
-    let port: Option<u64> = if via == "apache" {
-        match config.port { .Some(value) => .Some(value), .None => .Some(80) }
-    } else if via == "fpm" {
-        match config.port { .Some(value) => .Some(value), .None => .Some(9000) }
-    } else {
-        .None
+    draft.base = "lando".clone()
+    let planned: Option<plan.Port> = .None
+    if via == "apache" || via == "fpm" {
+        let raw = match config.port { .Some(value) => value, .None => if via == "apache" { 80u64 } else { 9000u64 } }
+        planned = .Some(require_port(draft.name.clone(), raw.to_i64())?)
     }
-    match port {
-        .Some(value) => match require_port(draft.name.clone(), value.to_i64()) {
-            .Ok(checked) => draft.planned_port = .Some(checked),
-            .Err(issue) => return .Err(issue),
-        },
-        .None => {},
-    }
+    draft.planned_port = planned.clone()
     if via == "apache" && policy.process_authority == "lando" {
-        let plain = port ?? 80u64
-        draft.generated_certificate_port = .Some(php_tls_listener_port(plain))
+        let plain = match planned.clone() { .Some(port) => port_number(port), .None => 80u64 }
+        draft.generated_certificate_port = .Some(require_port(draft.name.clone(), php_tls_listener_port(plain).to_i64())?)
     }
     draft.app_mount_target = .Some(php_app_mount_target(config.clone()))
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = .Some(webroot.clone())
     draft.resolved_document_root = .Some(webroot)
-    draft.image_identity = php_identity()
-    for launcher in [LauncherSpec { name: ":php-local", argv: php_local_launcher() },
-                     LauncherSpec { name: ":drupal-local", argv: php_drupal_local_launcher() }] {
+    draft.image_identity = php_image_identity(config.clone(), policy.clone())
+    for launcher in [LauncherSpec { name: ":php-local".clone(), argv: php_local_launcher() },
+                     LauncherSpec { name: ":drupal-local".clone(), argv: php_drupal_local_launcher() }] {
         add_launcher(mut draft, launcher)
     }
-    prepare_authored_process(port ?? 0u64, mut draft)
+    prepare_authored_process(match planned { .Some(port) => port_number(port), .None => 0u64 }, mut draft)
     draft.features.push(feature_spec("service-lando.php", 600, apply_php_feature))
     for task in php_add_tooling(config.clone(), draft.clone(), version.clone(), via.clone(), policy.clone(), mut_composer.clone(), xdebug.clone()) {
         add_tooling_task(mut draft, task)
@@ -810,6 +826,182 @@ fn php_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: Ser
     php_resolve_inner(ctx, config, mut draft)
 }
 
+fn php_tooling_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+    let _ = drafts.len()
+}
+
+fn php_tooling_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+    let seen_xdebug = false
+    let seen_composer = false
+    for i in 0..drafts.len() {
+        let draft = drafts[i].clone()
+        if !draft.plan_type.starts_with("php:") {
+            drafts[i] = draft
+            continue
+        }
+        let kept = Vec.new<ToolingTaskSpec>()
+        for task in draft.tooling_tasks.clone() {
+            if task.name == "xdebug" {
+                if seen_xdebug { continue }
+                seen_xdebug = true
+            } else if task.name == "composer" {
+                if seen_composer { continue }
+                seen_composer = true
+            }
+            kept.push(task.clone())
+        }
+        let mut_draft = draft
+        mut_draft.tooling_tasks = kept
+        drafts[i] = mut_draft
+    }
+}
+
+fn php_add_db_client_install(mut draft: ServiceDraft, family: str, version: str) {
+    let .Some(command) = php_db_client_command(family.clone(), version.clone()) else { return }
+    let .Some(source) = php_db_client_source(family.clone(), version.clone()) else { return }
+    let inputs = Map.new<str, std.json.Value>()
+    inputs.insert("dbClient".clone(), json_object([
+        ("family", json_str(family.clone())),
+        ("version", json_str(version.clone())),
+        ("source", source),
+    ]))
+    add_build_step(mut draft, BuildStepSpec {
+        id: "service-lando.php:db-client:${family}".clone(), phase: "build".clone(),
+        command: .Shell { value: command },
+        user: .Some("root".clone()),
+        build_key_inputs: .Some(inputs),
+        depends_on: [php_prerequisites_step_id()],
+    })
+}
+
+fn php_db_client_recorded_version(draft: ServiceDraft) -> Option<str> {
+    match draft.provenance.clone() {
+        .Some(map) => match map.lookup("@lando/service-lando/database-client-version".clone()) {
+            .Some(.Str { value }) => if value.is_empty() { .None } else { .Some(value.clone()) },
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+fn php_db_client_default_version(family: str) -> str {
+    if family == "mariadb" { "11.4".clone() }
+    else if family == "mysql" { "8.0".clone() }
+    else if family == "postgres" { "18".clone() }
+    else { "7".clone() }
+}
+
+fn php_version_greater(left: str, right: str) -> bool {
+    let li = 0u64
+    let ri = 0u64
+    for _ in 0..8 {
+        if li >= left.len() && ri >= right.len() { return false }
+        let ln = 0u64
+        let rn = 0u64
+        while li < left.len() {
+            let b = left.byte(li)
+            li += 1
+            if b == 46 { break }
+            if b >= 48 && b <= 57 { ln = ln * 10 + (b - 48).to_u64() }
+        }
+        while ri < right.len() {
+            let b = right.byte(ri)
+            ri += 1
+            if b == 46 { break }
+            if b >= 48 && b <= 57 { rn = rn * 10 + (b - 48).to_u64() }
+        }
+        if ln > rn { return true }
+        if ln < rn { return false }
+    }
+    false
+}
+
+fn php_detect_db_installs(drafts: Vec<ServiceDraft>) -> Vec<(str, str)> {
+    let highest = Map.new<str, str>()
+    for draft in drafts {
+        let family = draft.plan_type.clone()
+        if family != "mariadb" && family != "mysql" && family != "postgres" && family != "mongodb" { continue }
+        let version = match php_db_client_recorded_version(draft.clone()) {
+            .Some(value) => value,
+            .None => php_db_client_default_version(family.clone()),
+        }
+        if php_db_client_command(family.clone(), version.clone()) is .None { continue }
+        match highest.lookup(family.clone()) {
+            .Some(current) => if php_version_greater(version.clone(), current.clone()) {
+                highest.insert(family, version)
+            },
+            .None => { highest.insert(family, version) },
+        }
+    }
+    let out = Vec.new<(str, str)>()
+    for family in ["mariadb".clone(), "mongodb".clone(), "mysql".clone(), "postgres".clone()] {
+        match highest.lookup(family.clone()) {
+            .Some(version) => out.push((family.clone(), version.clone())),
+            .None => {},
+        }
+    }
+    out
+}
+
+fn php_db_client_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+    let detected = php_detect_db_installs(drafts.clone())
+    for i in 0..drafts.len() {
+        let mut_draft = drafts[i].clone()
+        if !mut_draft.plan_type.starts_with("php:") {
+            drafts[i] = mut_draft
+            continue
+        }
+        let stock = match mut_draft.provenance.clone() {
+            .Some(map) => match map.lookup(PHP_RUNTIME_POLICY_PROVENANCE.clone()) {
+                .Some(raw) => match php_json_field(raw, "artifactSource") {
+                    .Some(.Str { value }) => value == "stock",
+                    _ => false,
+                },
+                .None => false,
+            },
+            .None => false,
+        }
+        if !stock {
+            drafts[i] = mut_draft
+            continue
+        }
+        match mut_draft.config.db_client.clone() {
+            .Some(.Bool { value: false }) => { drafts[i] = mut_draft; continue },
+            .Some(.Str { value: text }) => {
+                if text != "auto" {
+                    let colon = text.find(":") ?? 0u64
+                    if colon > 0 {
+                        php_add_db_client_install(mut mut_draft, text[0..colon].clone(), text[colon + 1..text.len()].clone())
+                    }
+                    drafts[i] = mut_draft
+                    continue
+                }
+            },
+            _ => {},
+        }
+        for pair in detected.clone() {
+            php_add_db_client_install(mut mut_draft, pair.0.clone(), pair.1.clone())
+        }
+        drafts[i] = mut_draft
+    }
+}
+
+pub fn php_db_client_feature() -> AppFeature {
+    AppFeature {
+        id: "service-lando.php.db-client".clone(),
+        declare_endpoints: php_tooling_declare,
+        apply: php_db_client_apply,
+    }
+}
+
+pub fn php_tooling_feature() -> AppFeature {
+    AppFeature {
+        id: "service-lando.php.tooling".clone(),
+        declare_endpoints: php_tooling_declare,
+        apply: php_tooling_apply,
+    }
+}
+
 pub fn php_family() -> Family {
-    Family { id: "php", types: php_types, claims: php_claims, resolve: php_family_resolve }
+    Family { id: "php".clone(), types: php_types, claims: php_claims, resolve: php_family_resolve }
 }
