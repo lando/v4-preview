@@ -4,7 +4,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     provide { state.StateHost } {
     let args = std.os.args()
     if args.len() < 3 {
-        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <apply|stop|remove|exec|logs|inspect|observe> [options] [-- command...]")
+        std.sys.Stdio.eprintln("usage: provider_dev <plan.json> <socket> <apply|stop|remove|exec|logs|inspect|observe|restart-running> [options] [-- command...]")
         return 2
     }
     let plan_path = args[0].clone()
@@ -102,8 +102,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .None => derive_cache_root(record),
     }
     let helper_root: Option<str> = match helper {
-        .Some(path) => match try provider_runtime.helper_directory(path, runtime_cache.clone()) {
-            .Ok(value) => value,
+        .Some(path) => match try provider_runtime.helper_directory(path, mutation_paths(record, runtime_cache), .X64) {
+            .Ok(value) => .Some(value),
             .Err(error) => {
                 std.sys.Stdio.eprintln("helper preparation failed: ${error}")
                 return 1
@@ -184,14 +184,14 @@ fn quoted_names(names: Vec<str>) -> str {
     provider_runtime.json_array(items)
 }
 
-fn mutation_paths(plan: plan.AppliedAppPlan) -> state.Paths {
+fn mutation_paths(plan: plan.AppliedAppPlan, cache_root: str = "") -> state.Paths {
     let data = match plan.identity {
         .Some(identity) => identity.data_root ?? "/tmp/lando-data",
         .None => "/tmp/lando-data",
     }
     let roots = state.Roots {
         user_conf_root: "${data}/config",
-        user_cache_root: derive_cache_root(plan),
+        user_cache_root: if cache_root.is_empty() { derive_cache_root(plan) } else { cache_root.clone() },
         user_data_root: data.clone(),
         system_plugin_root: "${data}/system",
     }
@@ -231,6 +231,20 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                     .Err(error) => return report_failure("apply", error),
                 }
                 std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"services\":${quoted_names(report.services)},\"created\":${quoted_names(report.created)},\"reused\":${quoted_names(report.reused)},\"started\":${quoted_names(report.started)}}\n")) ?? ()
+                0
+            }) {
+                .Ok(status) => status,
+                .Err(error) => lock_failure(error),
+            }
+        },
+        "restart-running" => {
+            let .Some(service) = services.get_cloned(0) else { return 2 }
+            match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
+                let restarted = match try provider_runtime.restart_running(engine, locked, plan.provider, service, token) {
+                    .Ok(value) => value,
+                    .Err(error) => return report_failure("restart-running", error),
+                }
+                std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true,\"restarted\":${restarted}}\n")) ?? ()
                 0
             }) {
                 .Ok(status) => status,

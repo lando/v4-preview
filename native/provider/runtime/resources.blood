@@ -31,15 +31,15 @@ fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str
         }
         let created = post_json(client, create_path, body, control, "network.create")?
         if created.status != 200 && created.status != 201 && created.status != 409 {
-            fail Failure.Http { operation: "network.create", status: created.status, body: body_text(created) }
+            fail Failure.Http { operation: "network.create", status: created.status }
         }
         let again = get(client, network_path(client, name), control, operation)?
-        if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status, body: body_text(again) } }
+        if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status } }
         accept_owned_network(plan, name, driver, again)?
         return
     }
     if inspect.status != 200 {
-        fail Failure.Http { operation: "network.inspect", status: inspect.status, body: body_text(inspect) }
+        fail Failure.Http { operation: "network.inspect", status: inspect.status }
     }
     accept_owned_network(plan, name, driver, inspect)?
     if shared { return }
@@ -110,7 +110,7 @@ fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Co
                         fail Failure.Refused { message: "External network ${network.name} does not exist.".clone() }
                     }
                     if inspected.status != 200 {
-                        fail Failure.Http { operation: "network.external", status: inspected.status, body: body_text(inspected) }
+                        fail Failure.Http { operation: "network.external", status: inspected.status }
                     }
                 } else {
                     let driver = network.driver ?? "bridge"
@@ -142,7 +142,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
         return
     }
     if inspect.status != 404 {
-        fail Failure.Http { operation: "volume.inspect", status: inspect.status, body: body_text(inspect) }
+        fail Failure.Http { operation: "volume.inspect", status: inspect.status }
     }
     let instance = make_uuid()?
     let labels = volume_creation_labels(plan, store, instance)
@@ -152,7 +152,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
     ])
     let created = post_json(client, "/volumes/create", body, control, "volume.create")?
     if created.status != 201 && created.status != 200 {
-        fail Failure.Http { operation: "volume.create", status: created.status, body: body_text(created) }
+        fail Failure.Http { operation: "volume.create", status: created.status }
     }
     let confirmed = parse_or_fail(created, "volume.create")?
     let actual = decode_string_map(confirmed.get_view("Labels") ?? .Null)
@@ -183,7 +183,7 @@ fn inspect_image(client: Client, reference: str, control: engineapi.Control)
     let response = get(client, image_path(client, reference), control, "image.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
-        fail Failure.Http { operation: "image.inspect", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "image.inspect", status: response.status }
     }
     let text = body_text(response)
     match try std.json.decode<ImageInspect>(text) {
@@ -240,8 +240,8 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     }
     if stream.status != 200 {
         let status = stream.status
-        let text = stream_to_text(move stream)?
-        fail Failure.Http { operation: "image.pull", status, body: text }
+        stream.close()
+        fail Failure.Http { operation: "image.pull", status }
     }
     let text = match try stream_to_text(move stream) {
         .Ok(value) => value,
@@ -253,7 +253,7 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
         if parse_json(line.trim()) is .Some(value) {
             if jstr(value, "error") is .Some(message) {
                 if !message.is_empty() {
-                    fail Failure.Refused { message: "Image pull ${reference} failed: ${message}".clone() }
+                    fail Failure.ImageTransfer { operation: "image.pull" }
                 }
             }
         }
@@ -348,8 +348,8 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
     }
     if stream.status != 200 {
         let status = stream.status
-        let text = stream_to_text(move stream)?
-        fail Failure.Http { operation: "image.build", status, body: text }
+        stream.close()
+        fail Failure.Http { operation: "image.build", status }
     }
     let text = match try stream_to_text(move stream) {
         .Ok(value) => value,
@@ -360,11 +360,11 @@ fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan
         if trimmed.is_empty() { continue }
         if parse_json(trimmed) is .Some(value) {
             if jstr(value, "error") is .Some(message) {
-                if !message.is_empty() { fail Failure.Refused { message: "Image build for ${service.name} failed: ${message}".clone() } }
+                if !message.is_empty() { fail Failure.ImageTransfer { operation: "image.build" } }
             }
             if value.get_view("errorDetail") is .Some(detail) {
                 if jstr(detail, "message") is .Some(message) {
-                    if !message.is_empty() { fail Failure.Refused { message: "Image build for ${service.name} failed: ${message}".clone() } }
+                    if !message.is_empty() { fail Failure.ImageTransfer { operation: "image.build" } }
                 }
             }
         }
