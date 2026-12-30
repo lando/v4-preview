@@ -583,6 +583,44 @@ pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: Pla
     }
 }
 
+fn field_is_used(used: Vec<str>, field: str) -> bool {
+    for item in used {
+        if item == field { return true }
+    }
+    false
+}
+
+fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let .Some(raw) = request.raw_document.clone() else { return .Ok(()) }
+    let .Object { keys, values } = raw else { return .Ok(()) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        if ks[i] != "services" { continue }
+        let .Object { keys: skeys, values: svals } = vs[i] else { continue }
+        let sks = skeys.view_of()
+        let svs = svals.view_of()
+        for j in 0..sks.len() {
+            let name = sks[j].clone()
+            let .Object { keys: fkeys, .. } = svs[j] else { continue }
+            let used = Vec.new<str>()
+            for draft in drafts.clone() {
+                if draft.name == name {
+                    for field in draft.used_fields.clone() { used.push(field.clone()) }
+                }
+            }
+            let fks = fkeys.view_of()
+            for k in 0..fks.len() {
+                let field = fks[k].clone()
+                if field == "type" { continue }
+                if field_is_used(used.clone(), field.clone()) { continue }
+                return .Err(unsupported_setting(["services".clone(), name.clone(), field]))
+            }
+        }
+    }
+    .Ok(())
+}
+
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
     match validate_claims(request.clone()) {
         .Ok(_) => {},
@@ -662,6 +700,15 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = routes_use_https_or_certs(drafts.clone(), route_pass.routes.clone())
     match apply_app_features(ctx.clone(), mut drafts) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    for i in 0..drafts.len() {
+        let draft = drafts[i].clone()
+        mark_core_consumed_fields(mut draft)
+        drafts[i] = draft
+    }
+    match refuse_unused_fields(request.clone(), drafts.clone()) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }

@@ -9,7 +9,7 @@ const PHP_SERVICE_EXTENSION: str = "lando-service-php"
 fn php_claims() -> Vec<str> {
     [
         "allowOverride", "composer", "configFiles", "dbClient",
-        "extensions", "framework", "home", "ini", "uploadDirs",
+        "extensions", "framework", "home", "ini", "sqlite", "uploadDirs",
         "tls", "via", "webroot", "xdebug", "xhprof",
     ]
 }
@@ -531,7 +531,12 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     }
     match policy.reference.clone() {
         .Some(value) => draft.artifact = .Some(ref_artifact(value)),
-        .None => {},
+        .None => if policy.artifact_source == "context-build" {
+            match tool_build_artifact(ctx.clone(), config.clone()) {
+                .Some(artifact) => draft.artifact = .Some(artifact),
+                .None => {},
+            }
+        },
     }
     if policy.artifact_source == "stock" {
         php_add_path_env(config.clone(), mut draft)
@@ -579,7 +584,7 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     php_add_ini_and_config_mounts(ctx.clone(), config.clone(), version.clone(), policy.clone(), xdebug.clone(), mut draft)
     if xdebug.enabled {
         php_add_xdebug_env(config.clone(), mut draft)
-        if ctx.capabilities.host_reachability == "none" {
+        if ctx.capabilities.host_reachability != "none" {
             add_host_alias(mut draft, php_debugger_host_alias(), php_host_gateway_target())
         }
     }
@@ -587,9 +592,11 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let planned = draft.planned_port
     let port = match planned { .Some(value) => port_number(value), .None => 0u64 }
     let tls_enabled = php_tls_enabled(config.clone(), via.clone(), policy.clone())
+    if via == "apache" {
+        env_text(mut draft, "APACHE_DOCUMENT_ROOT", webroot.clone())
+    }
     if policy.process_authority == "lando" {
         if via == "apache" {
-            env_text(mut draft, "APACHE_DOCUMENT_ROOT", webroot.clone())
             php_add_apache_build_steps(config.clone(), tls_enabled, mut draft)
             for file in php_error_page_files() {
                 php_add_inline_mount(ctx.clone(), config.clone(), mut draft, file.0.clone(), file.1.clone())

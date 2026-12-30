@@ -156,6 +156,7 @@ pub struct ServiceDraft {
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
     pub log_sources: Vec<plan.LogSource> = [],
     pub init: bool = true,
+    pub used_fields: Vec<str> = [],
 }
 
 pub fn json_env_value(raw: std.json.Value) -> Option<plan.EnvironmentValue> {
@@ -241,6 +242,23 @@ pub fn object_str(raw: std.json.Value, key: str) -> Option<str> {
     match object_field(raw, key) {
         .Some(.Str { value }) => .Some(value.clone()),
         _ => .None,
+    }
+}
+
+pub fn use_field(mut draft: ServiceDraft, field: str) {
+    for item in draft.used_fields.clone() {
+        if item == field { return }
+    }
+    draft.used_fields.push(field.clone())
+}
+
+pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
+    for field in [
+        "type", "image", "command", "entrypoint", "port", "appMount", "routes",
+        "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
+        "ports", "environment", "storage", "volumes", "home", "tls",
+    ] {
+        use_field(mut draft, field)
     }
 }
 
