@@ -1,0 +1,260 @@
+namespace router
+
+pub const URL_CHECK_USER_AGENT: str = "Lando URL check"
+
+pub struct ScanDefaults { pub enabled: bool = true, pub path: str = "/", pub ok_codes: Vec<u64> = [], pub retries: u64 = 2, pub timeout_ms: u64 = 20000 }
+
+pub fn default_scan_plan() -> ScanDefaults {
+    ScanDefaults {}
+}
+
+pub fn resolve_scan_plan(
+    parsed_path: Option<str>,
+    parsed_ok_codes: Option<Vec<u64>>,
+    parsed_retries: Option<u64>,
+    parsed_timeout_ms: Option<u64>,
+) -> ScanDefaults {
+    ScanDefaults {
+        enabled: true,
+        path: match parsed_path { .Some(v) => v.clone(), .None => "/" },
+        ok_codes: match parsed_ok_codes { .Some(v) => v.clone(), .None => [] },
+        retries: parsed_retries ?? 2,
+        timeout_ms: parsed_timeout_ms ?? 20000,
+    }
+}
+
+pub fn connection_host(address: str) -> str {
+    let trimmed = address.trim()
+    let start = if trimmed.starts_with("[") { 1 } else { 0 }
+    let end = if trimmed.ends_with("]") { trimmed.len() - 1 } else { trimmed.len() }
+    let host = lower_ascii(trimmed[start..end].clone())
+    if host == "0.0.0.0" || host == "127.0.0.1" { return "localhost" }
+    if host == "::" { return "::1" }
+    host
+}
+
+pub fn connection_authority(host: str, port: u64, protocol: str, path_prefix: str) -> str {
+    let raw = host.trim()
+    let start = if raw.starts_with("[") { 1 } else { 0 }
+    let end = if raw.ends_with("]") { raw.len() - 1 } else { raw.len() }
+    let normalized = lower_ascii(raw[start..end].clone())
+    let host_text = if normalized.contains(":") { "[$normalized]" } else { normalized.clone() }
+    let standard = protocol == "http" && port == 80 || protocol == "https" && port == 443
+    let port_text = if standard { "" } else { ":${port}" }
+    "${host_text}${port_text}${path_prefix}"
+}
+
+pub fn connection_url(host: str, port: u64, protocol: str, path_prefix: str) -> str {
+    "${protocol}://${connection_authority(host, port, protocol, path_prefix)}"
+}
+
+pub struct RouteAddress {
+    pub host: str
+    pub protocol: str
+    pub port: u64
+    pub path_prefix: str
+    pub host_match: str
+    pub url: str
+}
+
+pub fn route_host(route: plan.RoutePlan, protocol: str) -> (str, str, str) {
+    let path = match route.path_prefix { .Some(p) => p.clone(), .None => "" }
+    let match_kind = if is_wildcard_hostname(route.hostname) { "pattern" } else { "exact" }
+    (lower_ascii(route.hostname), path, match_kind)
+}
+
+pub fn route_address(route: plan.RoutePlan, protocol: str, port: u64) -> RouteAddress {
+    let info = route_host(route, protocol)
+    let url = if info.2 == "exact" { connection_url(info.0.clone(), port, protocol.clone(), info.1.clone()) } else { "" }
+    RouteAddress { host: info.0, protocol: protocol.clone(), port: port, path_prefix: info.1, host_match: info.2, url: url }
+}
+
+/// The route a public service URL names: first concrete HTTPS/both route, else first concrete HTTP route.
+pub fn primary_concrete_route(routes: Vec<plan.RoutePlan>, service: str) -> Option<plan.RoutePlan> {
+    let http_first: Option<plan.RoutePlan> = Option.None
+    let https_first: Option<plan.RoutePlan> = Option.None
+    for route in routes {
+        if route.service != service || is_wildcard_hostname(route.hostname) { continue }
+        if !(route.scheme is .Http) && https_first is .None { https_first = Option.Some(route.clone()) }
+        if http_first is .None { http_first = Option.Some(route.clone()) }
+    }
+    match https_first { .Some(r) => Option.Some(r), .None => http_first }
+}
+
+pub fn route_url_scheme(route: plan.RoutePlan) -> str {
+    if route.scheme is .Http { "http" } else { "https" }
+}
+
+pub struct RouteFacts {
+    pub url: str
+    pub hostname: str
+    pub origin: str
+    pub public_port: str
+    pub scheme: str
+}
+
+pub fn route_facts(route: plan.RoutePlan, port: u64) -> RouteFacts {
+    let scheme = route_url_scheme(route.clone())
+    let address = route_address(route, scheme.clone(), port)
+    RouteFacts {
+        url: address.url.clone(),
+        hostname: address.host.clone(),
+        origin: connection_url(address.host, port, scheme.clone(), ""),
+        public_port: "${port}",
+        scheme: scheme,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ScanVerdict { Ready, Expected, AppError, ServiceError, LandoError }
+
+pub struct ScanObservation {
+    pub kind: str = "response"
+    pub status: u64 = 0
+    pub router_marker: Option<str> = Option.None
+    pub location: Option<str> = Option.None
+    pub transport_reason: Option<str> = Option.None
+}
+
+pub struct ScanClassification {
+    pub verdict: ScanVerdict
+    pub detail: str = ""
+    pub cause: Option<str> = Option.None
+    pub next: Option<str> = Option.None
+}
+
+fn parse_url_host(url: str) -> str {
+    let scheme_end = url.find("://") ?? return ""
+    let rest = url[scheme_end + 3..]
+    let slash = rest.find("/") ?? rest.len()
+    let host_port = rest[0..slash]
+    let colon = host_port.find(":") ?? host_port.len()
+    host_port[0..colon].clone()
+}
+
+fn parse_url_origin(url: str) -> str {
+    let scheme_end = url.find("://") ?? return url.clone()
+    let rest = url[scheme_end + 3..]
+    let slash = rest.find("/") ?? rest.len()
+    "${url[0..scheme_end]}://${rest[0..slash]}"
+}
+
+fn parse_url_path(url: str) -> str {
+    let scheme_end = url.find("://") ?? return "/"
+    let rest = url[scheme_end + 3..]
+    let slash = rest.find("/") ?? return "/"
+    rest[slash..].clone()
+}
+
+pub fn classify_scan(observation: ScanObservation, ok_codes: Vec<u64>, url: str, idle_port: Option<u64>, published_origins: Vec<str>) -> ScanClassification {
+    if observation.kind == "timeout" {
+        return ScanClassification { verdict: .LandoError, cause: Option.Some("timeout") }
+    }
+    if observation.kind == "transport" {
+        let reason = observation.transport_reason ?? ""
+        let host = parse_url_host(url.clone())
+        if idle_port is .Some(port) && reason == "connection-refused" &&
+            (host == "localhost" || host == "127.0.0.1" || host == "[::1]") {
+            return ScanClassification {
+                verdict: .Expected, detail: "nothing is listening on port ${port} yet",
+                next: Option.Some("Start your server or set `command:` in your Landofile."),
+            }
+        }
+        let cause = if reason == "host-not-found" || reason == "dns-temporary" { "dns" }
+            else if reason == "connection-refused" || reason == "connection-reset" || reason == "network-unreachable" { "connection" }
+            else if reason == "tls-handshake" { "tls" }
+            else if reason == "timeout" { "timeout" }
+            else { "" }
+        return ScanClassification { verdict: .LandoError, cause: if cause.is_empty() { Option.None } else { Option.Some(cause) } }
+    }
+    let status = observation.status
+    if observation.router_marker is .None && ok_codes.contains(status) {
+        return ScanClassification { verdict: .Ready }
+    }
+    let gateway = status == 502 || status == 504
+    if idle_port is .Some(port) && (observation.router_marker == Option.Some("upstream-unreachable") || (gateway && observation.router_marker is .None)) {
+        return ScanClassification {
+            verdict: .Expected, detail: "nothing is listening on port ${port} yet",
+            next: Option.Some("Start your server or set `command:` in your Landofile."),
+        }
+    }
+    if observation.router_marker is .Some(marker) {
+        let cause = if marker == "upstream-unreachable" { "upstream" }
+            else if marker == "no-route" { "no-route" } else { "" }
+        return ScanClassification { verdict: .LandoError, cause: if cause.is_empty() { Option.None } else { Option.Some(cause) } }
+    }
+    if status >= 200 && status < 300 { return ScanClassification { verdict: .Ready } }
+    if status >= 300 && status < 400 && observation.location is .Some(location) {
+        return classify_redirect(status, location, url, published_origins)
+    }
+    if gateway { return ScanClassification { verdict: .ServiceError } }
+    ScanClassification { verdict: .AppError }
+}
+
+fn classify_redirect(status: u64, location: str, url: str, published_origins: Vec<str>) -> ScanClassification {
+    if location.trim().is_empty() { return ScanClassification { verdict: .AppError } }
+    let from_origin = parse_url_origin(url.clone())
+    let from_protocol = if url.starts_with("https://") { "https" } else { "http" }
+    // Resolve only the forms our settings produce: absolute http(s), or a path on the same origin.
+    let target_origin = ""
+    let target_protocol = from_protocol.clone()
+    let target_host = parse_url_host(url.clone())
+    if location.starts_with("http://") || location.starts_with("https://") {
+        target_origin = parse_url_origin(location.clone())
+        target_protocol = if location.starts_with("https://") { "https" } else { "http" }
+        target_host = parse_url_host(location.clone())
+    } else {
+        target_origin = from_origin.clone()
+    }
+    if target_protocol != "http" && target_protocol != "https" {
+        return ScanClassification { verdict: .AppError, detail: "${status} redirects to a non-HTTP URL" }
+    }
+    if target_origin == from_origin {
+        let path = if location.starts_with("http") { parse_url_path(location) } else { location.clone() }
+        return ScanClassification { verdict: .Ready, detail: "${status} → ${path}" }
+    }
+    if target_host != parse_url_host(url.clone()) {
+        return ScanClassification { verdict: .AppError, detail: "${status} redirects to another host: ${location}" }
+    }
+    if from_protocol == "http" && target_protocol == "https" && published_origins.contains(target_origin.clone()) {
+        return ScanClassification { verdict: .Ready, detail: "${status} → ${location}" }
+    }
+    ScanClassification { verdict: .AppError, detail: "${status} redirects to ${location} with a different origin; configure your app's base URL to match ${from_origin}" }
+}
+
+pub struct HttpProbe {
+    pub status: u64 = 0
+    pub headers: Vec<(str, str)> = []
+}
+
+pub service UrlProbe {
+    fn get(url: str, user_agent: str) -> Result<HttpProbe, str>;
+}
+
+pub fn scan_url_verdict(probe: Result<HttpProbe, str>, ok_codes: Vec<u64>, url: str, idle_port: Option<u64>, published_origins: Vec<str>) -> ScanClassification {
+    match probe {
+        .Ok(response) => {
+            let marker = header_value_from(response.headers.clone(), "x-lando-router")
+            let location = header_value_from(response.headers.clone(), "location")
+            classify_scan(ScanObservation {
+                kind: "response", status: response.status,
+                router_marker: if marker.is_empty() { Option.None } else { Option.Some(marker) },
+                location: if location.is_empty() { Option.None } else { Option.Some(location) },
+            }, ok_codes, url, idle_port, published_origins)
+        },
+        .Err(message) => {
+            let reason = if message.contains("refused") { "connection-refused" }
+                else if message.contains("timeout") || message.contains("timed out") { "timeout" }
+                else { "transport" }
+            classify_scan(ScanObservation { kind: "transport", transport_reason: Option.Some(reason) }, ok_codes, url, idle_port, published_origins)
+        },
+    }
+}
+
+fn header_value_from(headers: Vec<(str, str)>, name: str) -> str {
+    let wanted = lower_ascii(name)
+    for pair in headers {
+        if lower_ascii(pair.0) == wanted { return pair.1.clone() }
+    }
+    ""
+}

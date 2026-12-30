@@ -199,10 +199,14 @@ fn unknown(token: str, inv: Invocation) -> support.Response {
 }
 
 fn flag_error(command: str, flag: str, inv: Invocation) -> support.Response {
+    let runs_command = load_spec(command) is .Some(spec) && spec.tail == "command"
     Diagnostic {
         command: command.clone(), tag: "UnknownCliFlagError",
         message: "Nonexistent flag: $flag",
-        remedy: "Remove the unknown flag or run the command with --help to inspect supported flags.",
+        remedy: if runs_command {
+            let name = std.text.strip_prefix(command, "app:") ?? std.text.strip_prefix(command, "apps:") ?? command
+            "Put the command after `--`: `lando $name -- <command>`. Run `lando $name --help` for its flags."
+        } else { "Remove the unknown flag or run the command with --help to inspect supported flags." },
         key: "flag", detail: flag.clone(),
     }.emit(inv)
 }

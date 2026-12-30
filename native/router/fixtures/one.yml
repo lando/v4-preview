@@ -1,0 +1,31 @@
+# lando-route-file: {"version":1,"app":"one"}
+http:
+  routers:
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-one-0-https:
+      rule: "Host(\"demo.lndo.site\")"
+      entryPoints:
+        - websecure
+        - websecure-published
+      priority: 65540
+      service: route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-one-0
+      tls: {}
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-one-0-upgrade:
+      rule: "Host(\"demo.lndo.site\")"
+      entryPoints:
+        - web
+        - web-published
+      priority: 2
+      service: noop@internal
+      middlewares:
+        - route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-one-https-upgrade
+  services:
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-one-0:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: http://web.one.internal:8080
+  middlewares:
+    route-44211b314eaadd502b3a7d3670b9b96be3cbe94454bc0063c5a538a468319780-one-https-upgrade:
+      redirectScheme:
+        scheme: https
+        port: "{{ env `LANDO_PUBLISHED_HTTPS_PORT` }}"

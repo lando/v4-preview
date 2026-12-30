@@ -1,0 +1,151 @@
+namespace ops
+
+const LOCAL_CA_TARGET: str = "/etc/lando/certs/lando-local-ca.pem"
+const CA_COPY_FILE: str = "lando-local-ca.pem"
+
+fn certificate_failure(error: router.CaError) -> Failure {
+    .Certificate { message: error.message.clone(), remediation: error.remediation.clone() }
+}
+
+fn mkcert_root() -> str needs { std.sys.Env } fails { Failure } {
+    let env = state.Env.from_process()
+    match router.mkcert_ca_root("linux", env.get("CAROOT"), env.get("XDG_DATA_HOME"), env.get("HOME"), .None) {
+        .Some(root) => root,
+        .None => fail .Certificate {
+            message: "Lando cannot find the mkcert CA directory, because HOME is not set.",
+            remediation: "Set HOME, then retry.",
+        },
+    }
+}
+
+fn is_local_ca_bind(mount: plan.MountPlan) -> bool {
+    mount is .Bind(bind) && bind.target == LOCAL_CA_TARGET && bind.origin is .Some(.Derived)
+}
+
+/// Whether starting this plan needs the local CA at all.
+fn needs_local_ca(desired: plan.AppPlan) -> bool {
+    for route in desired.routes {
+        if !(route.scheme is .Http) { return true }
+    }
+    for name in desired.services.keys_view() {
+        let service = desired.services.lookup(name) ?? continue
+        if service.certs.is_some() { return true }
+        for mount in service.mounts { if is_local_ca_bind(mount) { return true } }
+    }
+    false
+}
+
+/// Make every certificate file the plan binds current, then return the plan with
+/// each bind stamped by its content, so changed material recreates the service.
+/// Fails before anything is written when setup has not created the local CA.
+fn prepare_certificates(move desired: plan.AppPlan, paths: state.Paths) -> plan.AppPlan
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, router.CertificateCrypto, state.StateHost } fails { Failure } {
+    if !needs_local_ca(desired) { return desired }
+    let caroot = mkcert_root()?
+    let root = match router.current_root(caroot) {
+        .Ok(value) => value.certificate,
+        .Err(error) => fail certificate_failure(error),
+    }
+    let owner = router.route_owner_from_plan(desired).owner_key()
+    let dir = router.service_certificates_owner_dir(paths.certs_dir, owner)
+    let identities = Map.new<str, str>()
+    let trusted = false
+    for name in desired.services.keys_view() {
+        let service = desired.services.lookup(name) ?? continue
+        for mount in service.mounts { if is_local_ca_bind(mount) { trusted = true } }
+        let certs = service.certs ?? continue
+        let (cert_path, key_path) = router.service_certificate_paths(paths.certs_dir, owner, name)
+        let existing: Option<router.CertificateMaterial> = match (read_optional(cert_path)?, read_optional(key_path)?) {
+            (.Some(certificate), .Some(private_key)) => .Some(router.CertificateMaterial { certificate, private_key }),
+            _ => .None,
+        }
+        let pair = match router.prepare_certificate_pair(router.CertificateRequest {
+            spec: router.CertificateSpec { cn: certs.cn.clone(), sans: certs.sans.clone() },
+            caroot: caroot.clone(), root: root.clone(), subject: "service $name", existing,
+        }) {
+            .Ok(value) => value,
+            .Err(error) => fail certificate_failure(error),
+        }
+        if pair.source is .Issued {
+            // Key first: a pair an interrupt leaves mixed no longer verifies, so the next start replaces it.
+            publish(dir, key_path, pair.private_key, 0o600)?
+            publish(dir, cert_path, pair.certificate, 0o644)?
+        }
+        let digest = router.sha256_hex(pair.certificate)
+        identities.insert(cert_path, digest.clone())
+        identities.insert(key_path, digest)
+    }
+    if trusted {
+        let path = router.local_ca_certificate_path(paths.certs_dir, owner)
+        let content = if root.ends_with("\n") { root.clone() } else { "$root\n" }
+        if read_optional(path)? != .Some(content.clone()) { publish(dir, path, content, 0o644)? }
+        identities.insert(path, router.sha256_hex(content))
+    }
+    stamp_identities(desired, identities, dir)?
+}
+
+fn stamp_identities(move desired: plan.AppPlan, identities: Map<str, str>, dir: str) -> plan.AppPlan fails { Failure } {
+    let services = Map.new<str, plan.ServicePlan>()
+    for name in desired.services.keys_view() {
+        let service = desired.services.lookup(name) ?? continue
+        let next = service.clone()
+        for i in 0..next.mounts.len() {
+            let .Bind(bind) = next.mounts[i].clone() else { continue }
+            match identities.lookup(bind.source) {
+                .Some(digest) => bind.source_identity = .Some(digest.clone()),
+                .None => if is_local_ca_bind(next.mounts[i]) || service.certs.is_some() && bind.target.starts_with(router.SERVICE_LEAF_CERTIFICATE_DIR) {
+                    fail .Certificate {
+                        message: "Service $name has a planned certificate path that does not match this installation's certificate directory $dir.",
+                        remediation: "Run the command again so Lando plans the app again.",
+                    }
+                },
+            }
+            next.mounts[i] = .Bind(bind)
+        }
+        services.insert(name.clone(), next)
+    }
+    desired.services = services
+    desired
+}
+
+fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { Failure } {
+    match router.read_optional(path) {
+        .Ok(value) => value,
+        .Err(_) => fail .Certificate {
+            message: "Unable to read the certificate file $path.",
+            remediation: "Make sure $path is readable by the current user, then retry.",
+        },
+    }
+}
+
+fn publish(dir: str, path: str, content: str, mode: u32) needs { std.sys.Fs, state.StateHost } fails { Failure } {
+    let written = match state.ensure_owned_dir(dir, 0o700) {
+        .Ok(owned) => state.publish_file(owned, path[dir.len() + 1..], std.bytes.of_str(content), .Some(mode)).is_ok(),
+        .Err(_) => false,
+    }
+    if !written {
+        fail .Certificate {
+            message: "Unable to write the certificate file $path.",
+            remediation: "Make sure $dir is writable by the current user, then retry.",
+        }
+    }
+}
+
+/// Destroy removes the certificates and file copies start prepared for this app.
+fn remove_prepared_files(record: plan.AppliedAppPlan, paths: state.Paths) needs { std.sys.Fs } fails { Failure } {
+    let owner = record_owner(record).owner_key()
+    let copies = "${paths.roots.user_data_root}/private-mounts/$owner"
+    for dir in [router.service_certificates_owner_dir(paths.certs_dir, owner), "$copies/$PROVIDER_ID"] {
+        match try std.sys.Fs.remove_tree(dir) {
+            .Ok(_) => {},
+            .Err(error) => if !(error.kind is .NotFound) {
+                fail .State {
+                    message: "Lando could not remove the app's prepared files in $dir.", path: dir.clone(),
+                    remediation: "Make sure $dir is writable by the current user, then retry.",
+                }
+            },
+        }
+    }
+    // Fails while another provider still has copies there.
+    std.sys.Fs.remove(copies) ?? ()
+}

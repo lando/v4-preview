@@ -7,8 +7,11 @@ text help, JSON and YAML help for version, typo suggestions, shell completion
 scripts and the internal completion protocol. Selected authored config and bundled metadata commands
 are available below.
 Help includes entries for operations that still have no implementation.
-A known command without a handler exits 2. No provider, app lifecycle, user plugin or
-Bun fallback is invoked. See the [acceptance ledger](PORTS.md).
+`start`, `stop`, `restart`, `destroy`, `info`, `exec` and `list` work on the
+Lando-managed engine that the complete CLI set up. An option they do not carry
+out exits 2 and names itself. The start warns about the parts it leaves out.
+A known command without a handler exits 2. No user plugin or Bun fallback is
+invoked. See the [acceptance ledger](PORTS.md).
 
 ## Build and test
 
