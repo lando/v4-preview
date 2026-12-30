@@ -7,30 +7,6 @@ fn tomcat_claims() -> Vec<str> {
     ["webroot", "tls"]
 }
 
-fn tomcat_types() -> Vec<TypeDef> {
-    let versions = tomcat_versions()
-    let artifacts = Map.new<str, str>()
-    for major in versions.clone() {
-        artifacts.insert(major.clone(), tomcat_image(major))
-    }
-    let defs = Vec.new<TypeDef>()
-    defs.push(TypeDef {
-        id: "tomcat", family: "tomcat", base: "lando",
-        versions: versions.clone(), artifacts: artifacts.clone(),
-        default_artifact: tomcat_image(TOMCAT_DEFAULT_MAJOR.clone()),
-        default_port: .Some(tomcat_default_port()), image_identity: lang_root_identity(),
-    })
-    for major in versions {
-        defs.push(TypeDef {
-            id: "tomcat:${major}", family: "tomcat", base: "lando",
-            versions: tomcat_versions(), artifacts: artifacts.clone(),
-            default_artifact: tomcat_image(major), default_port: .Some(tomcat_default_port()),
-            image_identity: lang_root_identity(),
-        })
-    }
-    defs
-}
-
 fn tomcat_major_of(reference: str) -> Option<str> {
     if reference == "tomcat" { return .Some(TOMCAT_DEFAULT_MAJOR.clone()) }
     if !reference.starts_with("tomcat:") { return .None }
@@ -115,12 +91,12 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     }
     let webroot: Option<str> = .None
     if owns {
-        match lang_resolve_webroot("tomcat", draft.config.webroot.clone(), draft.config.clone()) {
+        match resolve_webroot(draft.name.clone(), "tomcat", draft.config.webroot.clone(), draft.config.clone()) {
             .Ok(value) => webroot = .Some(value),
             .Err(issue) => return .Err(issue),
         }
     } else if draft.config.app_mount != .Some(.Bool { value: false }) {
-        match lang_resolve_webroot("tomcat", draft.config.webroot.clone(), draft.config.clone()) {
+        match resolve_webroot(draft.name.clone(), "tomcat", draft.config.webroot.clone(), draft.config.clone()) {
             .Ok(value) => webroot = .Some(value),
             .Err(issue) => return .Err(issue),
         }
@@ -136,7 +112,6 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     if owns {
         draft.resolved_document_root = webroot
     }
-    draft.image_identity = lang_root_identity()
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.tomcat", 600, apply_tomcat_feature))
     let _ = ctx
@@ -144,5 +119,5 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
 }
 
 pub fn tomcat_family() -> Family {
-    Family { id: "tomcat", types: tomcat_types, claims: tomcat_claims, resolve: tomcat_family_resolve }
+    Family { id: "tomcat", base: "lando", claims: tomcat_claims, resolve: tomcat_family_resolve }
 }

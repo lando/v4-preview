@@ -1,0 +1,363 @@
+namespace planner
+
+// Who a service runs as and which volumes that account must own: the image's
+// declared accounts, the project user, the process user, the home and the
+// first-use ownership of volume roots.
+
+const DATA_ROOT_MODE: i64 = 504    // 0770: the user and its group write a data tree
+const SHARED_ROOT_MODE: i64 = 509  // 0775: another service may serve this app tree
+const HOME_ROOT_MODE: i64 = 493    // 0755: sshd refuses keys under a group-writable home
+const SHADOW_ROOT_MODE: i64 = 493  // 0755
+
+// Homes a type's repository keeps at every tag. The account an image runs as
+// and the homes Lando prepares are specific to one build.
+fn homes_at_any_tag(identity: ImageIdentity) -> ImageIdentity {
+    let runs_as = user_principal(identity.default_user)
+    let as_root = runs_as == "root"
+    let homes: Vec<(str, str)> = []
+    for (user, home) in identity.homes {
+        if identity.prepared_homes.contains(user) || (!as_root && user == runs_as) { continue }
+        homes.push((user.clone(), home.clone()))
+    }
+    ImageIdentity { default_user: if as_root { identity.default_user.clone() } else { "" }, homes }
+}
+
+// The type's declared accounts describe only the image it ships. Another tag of
+// the same repository keeps the tag-independent homes; any other image keeps none.
+pub fn settle_image_identity(mut draft: ServiceDraft, reference: str) {
+    let .Some(found) = match_type(reference) else { return }
+    let builds = has_build_context(draft.config)
+    draft.custom_image = builds || match (draft.config.image, found.pinned_image) {
+        (.Some(image), .Some(pinned)) => canonical_image_reference(image) != canonical_image_reference(pinned),
+        (.Some(_), .None) => true,
+        _ => false,
+    }
+    let .Some(identity) = found.facts.identity else { return }
+    if !draft.custom_image {
+        draft.image_identity = identity.clone()
+        return
+    }
+    let .Some(image) = draft.config.image.clone() else { return }
+    if builds { return }
+    let own: Vec<str> = match found.pinned_image {
+        .Some(pinned) => [pinned.clone()],
+        .None => found.facts.artifacts.map(|entry| entry.1.clone()),
+    }
+    for candidate in own {
+        if canonical_image_repository(candidate) == canonical_image_repository(image) {
+            draft.image_identity = homes_at_any_tag(identity)
+        }
+    }
+}
+
+// A launcher-scoped identity ends when a feature selects another image.
+fn drop_launcher_identity(mut draft: ServiceDraft) {
+    let .Some(stock) = draft.image_identity.launcher_image.clone() else { return }
+    if draft.artifact is .Some(.Ref { value }) {
+        if canonical_image_reference(stock) == canonical_image_reference(value.r#ref) { return }
+    }
+    draft.image_identity = ImageIdentity {}
+    draft.custom_image = true
+}
+
+struct ProjectUser {
+    user: Option<plan.ServiceProjectUser> = .None,
+    explanation: Option<plan.ProjectUserExplanation> = .None,
+}
+
+fn no_project_user(state: plan.ProjectUserExplanationState, explicit: bool, detail: str) -> ProjectUser {
+    ProjectUser { explanation: .Some(plan.ProjectUserExplanation { state, explicit, detail: detail.clone() }) }
+}
+
+fn is_numeric(user: str) -> bool { (std.num.parse_i64(user) ?? -1) >= 0 }
+
+fn numeric_user(user: str) -> Option<plan.ServiceProjectUser> {
+    let parts = user.split(":")
+    if parts.len() != 2 { return .None }
+    let uid = std.num.parse_i64(parts[0]) ?? -1
+    let gid = std.num.parse_i64(parts[1]) ?? -1
+    if uid < 0 || gid < 0 { return .None }
+    .Some(plan.ServiceProjectUser { name: parts[0].clone(), uid, gid })
+}
+
+fn refused_project_user(draft: ServiceDraft, value: str, reason: str, remediation: str) -> Issue {
+    validation_issue(["services", draft.name.clone(), "projectUser"],
+        "services.${draft.name}.projectUser has an unsupported value \"${value}\": ${reason}", remediation)
+}
+
+fn authored_project_user(draft: ServiceDraft, value: str) -> std.Result<plan.ServiceProjectUser, Issue> {
+    if numeric_user(value) is .Some(user) {
+        if user.uid != 0 { return .Ok(user) }
+        return .Err(refused_project_user(draft, value, "uid 0 is root, which keeps its own identity instead of mapping to the host user.",
+            "Set projectUser to a non-root \"<uid>:<gid>\" pair, or to false to opt the service out."))
+    }
+    let .Some(declared) = draft.image_identity.project_user.clone() else {
+        return .Err(refused_project_user(draft, value, "service type ${draft.service_type_id} declares no project user name, so only a numeric uid:gid pair is accepted.",
+            "Set projectUser to a numeric \"<uid>:<gid>\" pair, or remove it."))
+    }
+    if value == declared.name { return .Ok(declared) }
+    .Err(refused_project_user(draft, value, "only the declared name \"${declared.name}\" or a numeric \"<uid>:<gid>\" pair is accepted.",
+        "Set projectUser to \"${declared.name}\" or a numeric \"<uid>:<gid>\" pair."))
+}
+
+// The one in-container account whose files belong to the host user, or why
+// this service has none.
+fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<ProjectUser, Issue> {
+    let explicit = draft.config.project_user is .Some(_)
+    let candidate: Option<plan.ServiceProjectUser> = .None
+    if draft.config.project_user is .Some(.Str { value }) {
+        candidate = .Some(authored_project_user(draft, value)?)
+    }
+    if draft.app_mount is .None {
+        return .Ok(no_project_user(.NotApplicable, explicit,
+            "The service does not mount the app source, so it has no host content to own."))
+    }
+    if draft.config.project_user is .Some(.Bool { value: false }) {
+        return .Ok(no_project_user(.OptedOut, true,
+            "The Landofile explicitly opts this service out of a project user."))
+    }
+    let authored = draft.config.user.clone()
+    if !explicit {
+        if authored is .Some(user) {
+            if user_is_root(user) {
+                return .Ok(no_project_user(.Unresolved, false,
+                    "The service runs as root, and root processes keep their own identity."))
+            }
+            candidate = numeric_user(user)
+        }
+        if candidate is .None {
+            let declared = draft.image_identity.project_user.clone()
+            let name: Option<str> = match declared { .Some(user) => .Some(user.name.clone()), .None => .None }
+            let stock_launcher = draft.launcher_project_user && draft.entrypoint is .None &&
+                draft.config.command is .None && draft.config.entrypoint is .None
+            if draft.image_identity.launcher_image is .None ||
+                (stock_launcher && (authored is .None || authored == name) && (draft.user is .None || draft.user == name)) {
+                candidate = declared
+            }
+        }
+    }
+    let .Some(user) = candidate else {
+        let named = if authored is .Some(user) { " and authored user \"${user}\"" } else { "" }
+        return .Ok(no_project_user(.Unresolved, false,
+            "No non-root project user could be resolved for this service type${named}."))
+    }
+    if ctx.capabilities.project_user_mapping != "userns-keep-id" {
+        return .Err(unsupported_issue("project user mapping ${ctx.capabilities.project_user_mapping}",
+            "Use a provider that maps one container id to the host user."))
+    }
+    .Ok(ProjectUser { user: .Some(user) })
+}
+
+fn process_user(draft: ServiceDraft, project: Option<plan.ServiceProjectUser>) -> plan.ServiceProcessUser {
+    if draft.user is .Some(user) {
+        if !user.is_empty() { return .User { value: plan.ServiceProcessUserUser { user: user.clone() } } }
+    }
+    if project is .Some(user) && runs_authored(draft.authored_command, draft.command) {
+        let numeric = is_numeric(user.name)
+        return .ProjectUser { value: plan.ServiceProcessUserProjectUser {
+            user: if numeric { "${user.uid}:${user.gid}" } else { user.name.clone() },
+        } }
+    }
+    .Image { value: plan.ServiceProcessUserImage {} }
+}
+
+fn user_principal(user: str) -> str {
+    user[0..user.find(":") ?? user.len()].clone()
+}
+
+fn user_is_root(user: str) -> bool {
+    let principal = user_principal(user)
+    principal == "root" || principal == "0"
+}
+
+fn container_target(path: Vec<str>, target: str) -> std.Result<str, Issue> {
+    let clean = lang_normalize_posix(target)
+    if target.starts_with("/") && clean != "/" { return .Ok(clean) }
+    .Err(validation_issue(path, "Container destination ${target} must be an absolute path below /.",
+        "Use an absolute in-container destination without parent traversal."))
+}
+
+// Keeps the command user's home in a volume, unless an existing mount already
+// provides that directory. An unknown home is reported, never guessed.
+fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project: Option<plan.ServiceProjectUser>, mut mounts: Vec<plan.MountPlan>) -> std.Result<plan.ServiceHomePlan, Issue> {
+    if draft.config.home is .Some(.Bool { value: false }) {
+        return .Ok(.Disabled { value: plan.ServiceHomePlanDisabled {} })
+    }
+    let identity = draft.image_identity.clone()
+    let command_user: Option<str> = if project is .Some(user) { .Some(user.name.clone()) }
+        else if draft.user is .Some(user) { .Some(user.clone()) }
+        else if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) }
+    let principal: Option<str> = match command_user { .Some(user) => .Some(user_principal(user)), .None => .None }
+    let authored: Option<str> = match draft.config.home.clone() { .Some(home) => object_str(home, "path"), .None => .None }
+    let known: Option<str> = match principal { .Some(user) => home_of(identity, user), .None => .None }
+    let .Some(path) = if authored is .Some(_) { authored } else { known } else {
+        let reason: plan.ServiceHomePlanUnknownReason = if draft.custom_image { .CustomImage }
+            else if identity.default_user.is_empty() { .NoIdentity } else { .UndeclaredUser }
+        return .Ok(.Unknown { value: plan.ServiceHomePlanUnknown { reason, user: principal } })
+    }
+    let target = container_target(["services", draft.name.clone(), "home", "path"], path)?
+    for mount in mounts {
+        if mount_target(mount) != target { continue }
+        let kind: plan.ServiceHomePlanAuthoredMount = match mount {
+            .Volume { .. } => .Volume,
+            .Tmpfs { .. } => .Tmpfs,
+            .Bind { .. } | .Inline { .. } => .Bind,
+        }
+        return .Ok(.Authored { value: plan.ServiceHomePlanAuthored { target, mount: kind } })
+    }
+    let store = home_store_name(ctx.data_slug, draft.name, principal)
+    mounts.push(.Volume { value: plan.VolumeMountPlan {
+        store: store.clone(), target: target.clone(), read_only: false, origin: .Some(.Derived),
+    } })
+    .Ok(.Persisted { value: plan.ServiceHomePlanPersisted { target, store, user: principal } })
+}
+
+struct OwnedTree {
+    target: str,
+    owner: str,
+    mode: i64 = DATA_ROOT_MODE,
+}
+
+// Trees the process user must own on a fresh volume. Planning refuses when the
+// image does not say whether that user exists.
+fn planned_user_trees(draft: ServiceDraft, trees: Vec<DataTreeSpec>) -> std.Result<Vec<OwnedTree>, Issue> {
+    let owned: Vec<OwnedTree> = []
+    let .Some(user) = draft.user.clone() else { return .Ok(owned) }
+    if user_is_root(user) { return .Ok(owned) }
+    let principal = user_principal(user)
+    let numeric = is_numeric(principal)
+    for tree in trees {
+        if tree.owner == "each-writer" { continue }
+        if !draft.custom_image && (tree.seeded_owners ?? []).contains(principal) { continue }
+        if numeric {
+            owned.push(OwnedTree { target: tree.target.clone(), owner: user.clone() })
+            continue
+        }
+        let kind = draft.service_type_id
+        let reason = if draft.custom_image {
+            "its custom image has no catalog identity, so Lando does not know whether user ${principal} exists inside it."
+        } else if draft.image_identity.default_user.is_empty() {
+            "service type ${kind} declares no image identities, so Lando does not know whether user ${principal} exists inside it."
+        } else if home_of(draft.image_identity, principal) is .None {
+            "service type ${kind} does not declare user ${principal}, so Lando cannot give that user the tree."
+        } else { "" }
+        if !reason.is_empty() {
+            return .Err(Issue {
+                tag: "DataTreeOwnershipCapabilityError", path: ["services", draft.name.clone(), "user"],
+                message: "Service ${draft.name} writes to ${tree.target} at start, but ${reason}",
+                remediation: "Set services.${draft.name}.user to root, to a numeric uid such as \"10001\", or to a user service type ${kind} declares.",
+            })
+        }
+        owned.push(OwnedTree { target: tree.target.clone(), owner: principal.clone() })
+    }
+    .Ok(owned)
+}
+
+fn below(parent: str, child: str) -> bool { child.starts_with("${parent}/") }
+
+// Volumes a project user writes: derived ones, authored ones around or inside
+// the app, and the caches and dependency environments its services share.
+fn project_user_trees(draft: ServiceDraft, project: plan.ServiceProjectUser, mounts: Vec<plan.MountPlan>) -> Vec<OwnedTree> {
+    let owned: Vec<OwnedTree> = []
+    let app: str = match draft.app_mount { .Some(app) => app.target.clone(), .None => "" }
+    let shared_stores: Vec<str> = []
+    for store in draft.stores {
+        if store.origin is .Service && (store.kind is .Cache || store.scope is .App) { shared_stores.push(store.name.clone()) }
+    }
+    for mount in mounts {
+        let .Volume { value } = mount else { continue }
+        if value.read_only { continue }
+        let authored = value.origin is .Some(.Authored) && !app.is_empty()
+        let encloses = authored && below(value.target, app)
+        if !(value.origin is .Some(.Derived)) && !encloses && !(authored && below(app, value.target)) &&
+            !shared_stores.contains(value.store) { continue }
+        owned.push(OwnedTree {
+            target: value.target.clone(), owner: "${project.uid}:${project.gid}",
+            mode: if encloses { SHARED_ROOT_MODE } else { DATA_ROOT_MODE },
+        })
+    }
+    owned
+}
+
+// Directories the engine would otherwise create as root inside a fresh volume.
+fn nested_mount_parents(target: str, mounts: Vec<plan.MountPlan>) -> Option<Vec<str>> {
+    let parents: Vec<str> = []
+    for mount in mounts {
+        let child = mount_target(mount)
+        if !below(target, child) { continue }
+        let parent = child[0..child.rfind("/") ?? 0].clone()
+        if parent != target && !parents.contains(parent) { parents.push(parent) }
+    }
+    if parents.is_empty() { return .None }
+    parents.sort()
+    .Some(parents)
+}
+
+// Stamps each writable volume with its first-use owner. A root every service
+// writes wins, then the first claim on the target, then a mount-exclude shadow
+// opens to whichever account the container runs as.
+fn initialize_volume_roots(draft: ServiceDraft, project: Option<plan.ServiceProjectUser>, home: plan.ServiceHomePlan, mounts: Vec<plan.MountPlan>) -> std.Result<Vec<plan.MountPlan>, Issue> {
+    let volumes: Vec<str> = []
+    for mount in mounts { if mount is .Volume { .. } { volumes.push(mount_target(mount)) } }
+    let trees = draft.data_trees.filter(|tree| volumes.contains(tree.target))
+    let shared: Vec<str> = []
+    for tree in trees { if tree.owner == "each-writer" { shared.push(tree.target.clone()) } }
+    let owned = planned_user_trees(draft, trees)?
+    let home_target = ""
+    if home is .Persisted { value } {
+        home_target = value.target.clone()
+        if value.user is .Some(user) {
+            if !draft.custom_image && draft.image_identity.prepared_homes.contains(user) && !user_is_root(user) {
+                owned.push(OwnedTree { target: home_target.clone(), owner: user.clone() })
+            }
+        }
+    }
+    if project is .Some(user) { for tree in project_user_trees(draft, user, mounts) { owned.push(tree.clone()) } }
+
+    let out: Vec<plan.MountPlan> = []
+    for mount in mounts {
+        let .Volume { value: volume } = mount.clone() else {
+            out.push(mount.clone())
+            continue
+        }
+        if volume.read_only || volume.subpath is .Some(_) {
+            out.push(mount.clone())
+            continue
+        }
+        let claim: Option<OwnedTree> = .None
+        for tree in owned { if claim is .None && tree.target == volume.target { claim = .Some(tree.clone()) } }
+        let mount_parents = nested_mount_parents(volume.target, mounts)
+        let initialization: Option<plan.VolumeRootInitialization> = if shared.contains(volume.target) {
+            .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} })
+        } else if claim is .Some(tree) {
+            let mode = if volume.target == home_target { HOME_ROOT_MODE } else { tree.mode }
+            .Some(.User { value: plan.VolumeRootInitializationUser { user: .Some(tree.owner), mode, mount_parents } })
+        } else if volume.origin is .Some(.Derived) && volume.target != home_target {
+            .Some(.User { value: plan.VolumeRootInitializationUser { mode: SHADOW_ROOT_MODE, mount_parents } })
+        } else { .None }
+        volume.initialization = initialization
+        out.push(.Volume { value: volume })
+    }
+    .Ok(out)
+}
+
+// A cold start of any one consumer must open a shared cache to every writer.
+pub fn share_each_writer_stores(mut services: Map<str, plan.ServicePlan>) {
+    let shared: Vec<str> = []
+    for (_, service) in services {
+        for mount in service.mounts {
+            if mount is .Volume { value } && value.initialization is .Some(.EachWriter { .. }) { shared.push(value.store.clone()) }
+        }
+    }
+    let names = services.keys_view().map(|name| name.clone())
+    for name in names {
+        let .Some(service) = services.lookup(name) else { continue }
+        for i in 0..service.mounts.len() {
+            let .Volume { value } = service.mounts[i].clone() else { continue }
+            if value.read_only || value.subpath is .Some(_) || !shared.contains(value.store) { continue }
+            value.initialization = .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} })
+            service.mounts[i] = .Volume { value }
+        }
+        services.insert(name.clone(), service)
+    }
+}

@@ -185,12 +185,8 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
 }
 
 pub fn minio_family() -> Family {
-    Family { id: "minio", types: minio_types, claims: minio_claims, resolve: minio_family_resolve }
+    Family { id: "minio", base: "lando", claims: minio_claims, resolve: minio_family_resolve }
 }
 
-
-fn minio_types() -> Vec<TypeDef> {
-    [TypeDef { id: "minio", family: "minio", base: "lando" }]
-}
 
 fn minio_claims() -> Vec<str> { [] }

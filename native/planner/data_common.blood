@@ -542,26 +542,6 @@ pub fn register_data_features(mut draft: ServiceDraft, feature_id: str, feature_
     draft.features.push(feature_spec(feature_id, 600, feature_apply))
 }
 
-pub fn data_type_defs(id: str, default_port: u64, identity: ImageIdentity) -> Vec<TypeDef> {
-    let versions = data_type_versions(id.clone()) ?? []
-    let artifacts = Map.new<str, str>()
-    for version in versions.clone() {
-        match data_type_artifact(id.clone(), version.clone()) {
-            .Some(artifact) => artifacts.insert(version.clone(), artifact),
-            .None => {},
-        }
-    }
-    let defs = Vec.new<TypeDef>()
-    defs.push(TypeDef {
-        id: id.clone(), family: id.clone(), base: "lando",
-        versions: versions.clone(), artifacts,
-        default_artifact: data_type_default_artifact(id.clone()) ?? "",
-        default_port: .Some(default_port),
-        image_identity: identity.clone(),
-    })
-    defs
-}
-
 pub fn draft_port_number(draft: ServiceDraft, fallback: u64) -> u64 {
     match draft.planned_port {
         .Some(port) => port_number(port),
@@ -616,13 +596,6 @@ pub fn append_extra_args(mut draft: ServiceDraft) {
         },
         .None => {},
     }
-}
-
-pub fn data_root_identity(homes: Vec<(str, str)>) -> ImageIdentity {
-    let map = Map.new<str, str>()
-    map.insert("root", "/root")
-    for entry in homes { map.insert(entry.0.clone(), entry.1.clone()) }
-    ImageIdentity { default_user: "root", homes: map }
 }
 
 pub fn normalize_database_environment(mut draft: ServiceDraft, family: str, creds: plan.ServiceCreds) {
@@ -1018,56 +991,3 @@ pub fn creds_member_issue(name: str, member: str, message: str, suggestion: str)
     validation_issue(creds_member_path(name, member), message, suggestion)
 }
 
-fn data_image_is_custom(reference: DataType, image: str) -> bool {
-    match reference.pinned_image.clone() {
-        .Some(pin) => canonical_image_reference(image) != canonical_image_reference(pin),
-        .None => true,
-    }
-}
-
-fn data_image_own_repository(reference: DataType, image: str) -> bool {
-    let repo = canonical_image_repository(image)
-    match data_type_default_artifact(reference.type_id.clone()) {
-        .Some(artifact) => if canonical_image_repository(artifact) == repo { return true },
-        .None => {},
-    }
-    let versions = data_type_versions(reference.type_id.clone()) ?? []
-    for version in versions {
-        match data_type_artifact(reference.type_id.clone(), version) {
-            .Some(artifact) => if canonical_image_repository(artifact) == repo { return true },
-            .None => {},
-        }
-    }
-    false
-}
-
-pub fn data_home_identity(reference: DataType, authored_image: Option<str>, identity: ImageIdentity) -> ImageIdentity {
-    let .Some(image) = authored_image else { return identity.clone() }
-    if image.is_empty() { return identity.clone() }
-    if !data_image_is_custom(reference.clone(), image.clone()) { return identity.clone() }
-    if !data_image_own_repository(reference, image) { return ImageIdentity {} }
-    let principal = identity.default_user.clone()
-    let colon = principal.find(":") ?? principal.len()
-    let principal = principal[0..colon].clone()
-    if principal != "root" { return ImageIdentity {} }
-    let homes = Map.new<str, str>()
-    for key in identity.homes.keys_view() {
-        if identity.prepared_homes.contains(key.clone()) { continue }
-        match identity.homes.lookup(key.clone()) {
-            .Some(path) => homes.insert(key.clone(), path),
-            .None => {},
-        }
-    }
-    ImageIdentity { default_user: "root".clone(), homes, prepared_homes: [] }
-}
-
-pub fn data_identity(default_user: str, homes: Vec<(str, str)>) -> ImageIdentity {
-    data_identity_prepared(default_user, homes, [])
-}
-
-pub fn data_identity_prepared(default_user: str, homes: Vec<(str, str)>, prepared: Vec<str>) -> ImageIdentity {
-    let map = Map.new<str, str>()
-    map.insert("root", "/root")
-    for entry in homes { map.insert(entry.0.clone(), entry.1.clone()) }
-    ImageIdentity { default_user: default_user.clone(), homes: map, prepared_homes: prepared.clone() }
-}

@@ -169,7 +169,7 @@ pub fn feature_certs(_ctx: PlannerContext, mut draft: ServiceDraft) {
 }
 
 pub fn feature_security(_ctx: PlannerContext, mut draft: ServiceDraft) {
-    let _ = draft
+    draft.trust_step_index = draft.build_steps.len()
 }
 
 pub fn feature_ssh_agent(_ctx: PlannerContext, mut draft: ServiceDraft) {

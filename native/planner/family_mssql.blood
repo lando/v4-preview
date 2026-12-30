@@ -99,7 +99,6 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     }
     draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_identity_prepared("mssql", [("mssql", "/home/mssql")], ["mssql"])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "SQL Server has no artifact for this reference.", "Choose a supported SQL Server version."))
@@ -126,8 +125,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
-fn mssql_types() -> Vec<TypeDef> { data_type_defs("mssql".clone(), MSSQL_DEFAULT_PORT, data_identity_prepared("mssql".clone(), [("mssql".clone(), "/home/mssql".clone())], ["mssql".clone()])) }
 fn mssql_claims() -> Vec<str> { ["creds".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn mssql_family() -> Family {
-    Family { id: "mssql", types: mssql_types, claims: mssql_claims, resolve: mssql_family_resolve }
+    Family { id: "mssql", base: "lando", claims: mssql_claims, resolve: mssql_family_resolve }
 }

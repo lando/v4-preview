@@ -9,29 +9,6 @@ fn dotnet_claims() -> Vec<str> {
     ["tls"]
 }
 
-fn dotnet_types() -> Vec<TypeDef> {
-    let artifacts = Map.new<str, str>()
-    for version in dotnet_versions() {
-        artifacts.insert(version.clone(), dotnet_artifact(version))
-    }
-    let defs = Vec.new<TypeDef>()
-    defs.push(TypeDef {
-        id: "dotnet", family: "dotnet", base: "lando",
-        versions: dotnet_versions(), artifacts: artifacts.clone(),
-        default_artifact: dotnet_artifact(DOTNET_DEFAULT_VERSION.clone()),
-        default_port: .Some(dotnet_default_port()), image_identity: lang_root_identity(),
-    })
-    for version in dotnet_versions() {
-        defs.push(TypeDef {
-            id: "dotnet:${version}", family: "dotnet", base: "lando",
-            versions: dotnet_versions(), artifacts: artifacts.clone(),
-            default_artifact: dotnet_artifact(version), default_port: .Some(dotnet_default_port()),
-            image_identity: lang_root_identity(),
-        })
-    }
-    defs
-}
-
 fn dotnet_version_of(reference: str) -> Option<str> {
     if reference == "dotnet" { return .Some(DOTNET_DEFAULT_VERSION.clone()) }
     if !reference.starts_with("dotnet:") { return .None }
@@ -95,7 +72,6 @@ fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     draft.generated_certificate_port = .Some(port)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
-    draft.image_identity = lang_root_identity()
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.dotnet", 600, apply_dotnet_feature))
     let _ = ctx
@@ -103,5 +79,5 @@ fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
 }
 
 pub fn dotnet_family() -> Family {
-    Family { id: "dotnet", types: dotnet_types, claims: dotnet_claims, resolve: dotnet_family_resolve }
+    Family { id: "dotnet", base: "lando", claims: dotnet_claims, resolve: dotnet_family_resolve }
 }

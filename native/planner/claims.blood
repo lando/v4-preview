@@ -17,10 +17,7 @@ fn core_service_fields(reference: str) -> Vec<str> {
     for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness"] {
         fields.push(key.clone())
     }
-    let base = match lookup_type(builtin_types(), reference) {
-        .Some(pair) => pair.0.base,
-        .None => "lando",
-    }
+    let base = match family_for(reference) { .Some(family) => family.base, .None => "lando" }
     if base == "lando" {
         fields.push("environment")
         fields.push("storage")
@@ -33,7 +30,9 @@ fn core_service_fields(reference: str) -> Vec<str> {
 
 fn allowed_service_field(reference: str, key: str) -> bool {
     if string_list(core_service_fields(reference), key) { return true }
-    string_list(family_claims(reference), key)
+    let .Some(family) = family_for(reference) else { return false }
+    let claims = family.claims
+    claims().contains(key)
 }
 
 fn check_object_keys(value: std.json.Value, path: [str], allowed: Vec<str>) -> std.Result<(), Issue> {

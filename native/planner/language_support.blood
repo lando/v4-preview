@@ -122,12 +122,6 @@ fn lang_listener_authority(preset: LangPreset, port: plan.Port, keep_alive: bool
     } }
 }
 
-fn lang_root_identity() -> ImageIdentity {
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    ImageIdentity { default_user: "root", homes }
-}
-
 fn lang_canonical_image(reference: str) -> str {
     let slash = reference.find("/") ?? 999999u64
     let first = if slash >= 999999u64 { reference.clone() } else { reference[0..slash].clone() }
@@ -213,35 +207,24 @@ fn lang_trim_slashes(text: str) -> str {
     text[start..end].clone()
 }
 
-fn lang_resolve_webroot(type_label: str, authored: Option<str>, config: ServiceConfig) -> std.Result<str, Issue> {
-    let value = match authored { .Some(text) => text, .None => "." }
-    let app_mount_disabled = config.app_mount is .Some(.Bool { value: false })
-    if app_mount_disabled && !value.starts_with("/") {
-        let path = Vec.new<str>()
-        path.push("services"); path.push(type_label.clone()); path.push("webroot")
-        return .Err(validation_issue(path,
-            "${type_label} webroot \"${value}\" is relative to the app mount, but appMount is false.",
+// The document root a service serves: a path below the app mount, or an
+// absolute container path.
+fn resolve_webroot(name: str, label: str, authored: Option<str>, config: ServiceConfig) -> std.Result<str, Issue> {
+    let value = authored ?? "."
+    let absolute = value.starts_with("/")
+    let path: Vec<str> = ["services", name.clone(), "webroot"]
+    if config.app_mount is .Some(.Bool { value: false }) && !absolute {
+        return .Err(validation_issue(path, "${label} webroot \"${value}\" is relative to the app mount, but appMount is false.",
             "Set webroot to an absolute container path, or remove appMount: false."))
     }
-    let safe = lang_webroot_safe(value.clone())
-    let mount = lang_app_mount_target(config.clone())
-    let resolved = if value.starts_with("/") {
-        lang_normalize_posix(value.clone())
-    } else {
-        let joined = if value == "." { mount.clone() } else { "${mount}/${value}" }
-        lang_normalize_posix(joined)
+    let mount = lang_app_mount_target(config)
+    if !lang_webroot_safe(value) {
+        return .Err(validation_issue(path, "${label} webroot must be a path relative to the app mount (${mount}), such as public, or an absolute container path, using only letters, digits, '.', '_', '-', and '/'.",
+            "Set webroot to a safe relative path or an absolute container path."))
     }
-    let within = value.starts_with("/") || resolved == mount || resolved.starts_with("${mount}/")
-    if !safe || !within {
-        let path = Vec.new<str>()
-        path.push("services"); path.push(type_label.clone()); path.push("webroot")
-        let message = if !safe {
-            "${type_label} webroot must be a path relative to the app mount (${mount}), such as public, or an absolute container path, using only letters, digits, '.', '_', '-', and '/'."
-        } else {
-            "${type_label} webroot ${value} leaves the app mount (${mount})."
-        }
-        let remediation = if safe && within { "Use an absolute container path instead." } else if safe { "Use an absolute container path instead." } else { "Set webroot to a safe relative path or an absolute container path." }
-        return .Err(validation_issue(path, message, remediation))
+    let resolved = lang_normalize_posix(if absolute { value.clone() } else { "${mount}/${value}" })
+    if !absolute && resolved != mount && !below(mount, resolved) {
+        return .Err(validation_issue(path, "${label} webroot ${value} leaves the app mount (${mount}).", "Use an absolute container path instead."))
     }
     .Ok(resolved)
 }

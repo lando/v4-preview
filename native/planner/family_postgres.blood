@@ -361,7 +361,6 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     }
     draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let image = data_artifact(reference_type.clone(), draft.config.image.clone())
     let .Some(ref_value) = image else {
         return .Err(validation_issue(["services", name.clone(), "type"],
@@ -389,8 +388,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     .Ok(())
 }
 
-fn postgres_types() -> Vec<TypeDef> { data_type_defs("postgres".clone(), POSTGRES_DEFAULT_PORT, data_root_identity([])) }
 fn postgres_claims() -> Vec<str> { ["creds".clone(), "conf".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn postgres_family() -> Family {
-    Family { id: "postgres", types: postgres_types, claims: postgres_claims, resolve: postgres_family_resolve }
+    Family { id: "postgres", base: "lando", claims: postgres_claims, resolve: postgres_family_resolve }
 }

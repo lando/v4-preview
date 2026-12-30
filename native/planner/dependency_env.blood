@@ -152,20 +152,6 @@ fn dep_artifact_key(draft: ServiceDraft) -> std.json.Value {
     ])
 }
 
-fn dep_owner(draft: ServiceDraft) -> str {
-    let identity = draft.image_identity.clone()
-    if draft.app_mount is .Some(_) && draft.config.project_user != .Some(.Bool { value: false }) {
-        let root_user = match draft.config.user.clone() {
-            .Some(user) => user == "root" || user == "0",
-            .None => false,
-        }
-        if !root_user && !identity.project_user_name.is_empty() {
-            return "${identity.project_user_uid}:${identity.project_user_gid}"
-        }
-    }
-    match draft.user.clone() { .Some(user) => user, .None => "root" }
-}
-
 fn dep_build_key(group_kind: str, identity: std.json.Value, target: str, source: str, owner: str, artifact_sha: str) -> std.json.Value {
     json_object([
         ("artifact", json_str(artifact_sha)),
@@ -188,6 +174,7 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
         let path_base = Vec.new<str>()
         path_base.push("services")
         path_base.push(draft.name.clone())
+        let project = resolve_project_user(ctx, draft)?.user
         for intent in draft.dependency_environments.clone() {
             let target = intent.target.clone()
             let clean = !target.contains("//") && target.starts_with("/")
@@ -212,7 +199,7 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
                     "Another feature already mounts ${target}.",
                     "Choose a distinct target for the dependency environment."))
             }
-            let owner = dep_owner(draft.clone())
+            let owner = if project is .Some(user) { "${user.uid}:${user.gid}" } else { draft.user ?? "root" }
             let source = if app.source == ctx.app_root { "" } else if app.source.starts_with("${ctx.app_root}/") {
                 app.source["${ctx.app_root}/".len()..app.source.len()].clone()
             } else { ".." }

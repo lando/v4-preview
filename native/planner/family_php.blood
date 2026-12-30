@@ -14,41 +14,6 @@ fn php_claims() -> Vec<str> {
     ]
 }
 
-fn php_identity() -> ImageIdentity {
-    let homes = Map.new<str, str>()
-    homes.insert("root".clone(), "/root".clone())
-    homes.insert("www-data".clone(), "/var/www".clone())
-    ImageIdentity {
-        default_user: "root".clone(), homes,
-        project_user_name: "www-data".clone(), project_user_uid: 33, project_user_gid: 33,
-        project_user_default: true,
-    }
-}
-
-fn php_types() -> Vec<TypeDef> {
-    let versions = Vec.new<str>()
-    let artifacts = Map.new<str, str>()
-    for row in php_versions() {
-        versions.push(row.version.clone())
-        artifacts.insert(row.version.clone(), row.apache_image.clone())
-    }
-    let defs = Vec.new<TypeDef>()
-    defs.push(TypeDef {
-        id: "php".clone(), family: "php".clone(), base: "lando".clone(),
-        versions: versions.clone(), artifacts: artifacts.clone(),
-        default_port: .Some(80), image_identity: php_identity(),
-    })
-    for row in php_versions() {
-        defs.push(TypeDef {
-            id: "php:${row.version}".clone(), family: "php".clone(), base: "lando".clone(),
-            versions: versions.clone(), artifacts: artifacts.clone(),
-            default_artifact: row.apache_image.clone(), default_port: .Some(80),
-            image_identity: php_identity(),
-        })
-    }
-    defs
-}
-
 fn php_canonical_image(reference: str) -> str {
     let slash = reference.find("/") ?? 999999u64
     let first = if slash >= 999999u64 { reference.clone() } else { reference[0..slash].clone() }
@@ -168,23 +133,6 @@ fn php_policy(config: ServiceConfig, version: str, via: str) -> PhpPolicy {
         artifact_source, process_authority,
         base_kind: mut_base_kind, base_family: mut_base_family, base_evidence: mut_base_evidence,
         base_reason: mut_base_reason, reference, log_mode,
-    }
-}
-
-fn php_image_identity(config: ServiceConfig, policy: PhpPolicy) -> ImageIdentity {
-    if policy.artifact_source == "stock" { return php_identity() }
-    match config.image.clone() {
-        .Some(image) => {
-            if php_canonical_image(image).starts_with("docker.io/library/php:") {
-                let identity = php_identity()
-                identity.project_user_name = ""
-                identity.project_user_default = false
-                identity
-            } else {
-                ImageIdentity {}
-            }
-        },
-        .None => php_identity(),
     }
 }
 
@@ -525,7 +473,6 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
             name: php_composer_cache_store(), target: php_composer_cache_target(),
             scope: .Global, kind: .Cache, key: .Some("composer".clone()),
             origin: .Service,
-            initialization: .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} }),
         })
         add_data_tree(mut draft, DataTreeSpec { target: php_composer_cache_target(), owner: "each-writer".clone() })
         if !config.environment.contains("COMPOSER_CACHE_DIR") {
@@ -742,7 +689,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
         .Some(.Bool { value: false }) => {},
         _ => return .Err(unsupported_setting(["services".clone(), draft.name.clone(), "dbClient".clone()])),
     }
-    let webroot = php_resolve_webroot(draft.name.clone(), config.clone())?
+    let webroot = resolve_webroot(draft.name, "PHP", config.webroot, config)?
     match php_validate_upload_dirs(draft.name.clone(), config.upload_dirs.clone()) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
@@ -803,7 +750,6 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = .Some(webroot.clone())
     draft.resolved_document_root = .Some(webroot)
-    draft.image_identity = php_image_identity(config.clone(), policy.clone())
     for launcher in [LauncherSpec { name: ":php-local".clone(), argv: php_local_launcher() },
                      LauncherSpec { name: ":drupal-local".clone(), argv: php_drupal_local_launcher() }] {
         add_launcher(mut draft, launcher)
@@ -1002,5 +948,5 @@ pub fn php_tooling_feature() -> AppFeature {
 }
 
 pub fn php_family() -> Family {
-    Family { id: "php".clone(), types: php_types, claims: php_claims, resolve: php_family_resolve }
+    Family { id: "php".clone(), base: "lando", claims: php_claims, resolve: php_family_resolve }
 }

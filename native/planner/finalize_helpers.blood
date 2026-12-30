@@ -6,11 +6,6 @@ pub struct RouteInfo {
     pub hostnames: Vec<str> = [],
 }
 
-struct ProjectResult {
-    project_user: Option<plan.ServiceProjectUser>,
-    explanation: Option<plan.ProjectUserExplanation>,
-}
-
 fn finalize_env_value_text(value: plan.EnvironmentValue) -> Option<str> {
     match value {
         .String { value } => .Some(value.clone()),
@@ -21,93 +16,6 @@ fn finalize_env_value_text(value: plan.EnvironmentValue) -> Option<str> {
 fn plan_env_get(env: Map<str, plan.EnvironmentValue>, key: str) -> Option<str> {
     match env.lookup(key) {
         .Some(value) => finalize_env_value_text(value),
-        .None => .None,
-    }
-}
-
-fn resolve_project_user(draft: ServiceDraft) -> ProjectResult {
-    let mounted = draft.app_mount is .Some(_)
-    if !mounted {
-        return ProjectResult {
-            project_user: .None,
-            explanation: .Some(plan.ProjectUserExplanation {
-                state: .NotApplicable, explicit: false,
-                detail: "The service does not mount the app source, so it has no host content to own.",
-            }),
-        }
-    }
-    let authored_user = draft.config.user.clone()
-    let identity = draft.image_identity.clone()
-    if draft.config.project_user is .Some(.Bool { value: false }) {
-        return ProjectResult {
-            project_user: .None,
-            explanation: .Some(plan.ProjectUserExplanation {
-                state: .OptedOut, explicit: true,
-                detail: "The Landofile explicitly opts this service out of a project user.",
-            }),
-        }
-    }
-    if authored_user is .Some(user) {
-        if user == "root" || user == "0" {
-            return ProjectResult {
-                project_user: .None,
-                explanation: .Some(plan.ProjectUserExplanation {
-                    state: .Unresolved, explicit: false,
-                    detail: "The service runs as root, and root processes keep their own identity.",
-                }),
-            }
-        }
-        if identity.project_user_default && identity.project_user_name == "nginx" && user != "nginx" {
-            return ProjectResult {
-                project_user: .None,
-                explanation: .Some(plan.ProjectUserExplanation {
-                    state: .Unresolved, explicit: false,
-                    detail: "No non-root project user could be resolved for this service type and authored user \"${user}\".".clone(),
-                }),
-            }
-        }
-    }
-    let replaced_launcher = draft.authored_command is .Some(_) || draft.authored_entrypoint is .Some(_)
-    if identity.project_user_default && replaced_launcher {
-        let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
-        return ProjectResult {
-            project_user: .None,
-            explanation: .Some(plan.ProjectUserExplanation {
-                state: .Unresolved, explicit: false,
-                detail: "No non-root project user could be resolved for this service type${authored}.".clone(),
-            }),
-        }
-    }
-    if draft.custom_image || identity.project_user_name.is_empty() {
-        let authored = if authored_user is .Some(user) { " and authored user \"${user}\"" } else { "" }
-        return ProjectResult {
-            project_user: .None,
-            explanation: .Some(plan.ProjectUserExplanation {
-                state: .Unresolved, explicit: false,
-                detail: "No non-root project user could be resolved for this service type${authored}.".clone(),
-            }),
-        }
-    }
-    ProjectResult {
-        project_user: .Some(plan.ServiceProjectUser {
-            name: identity.project_user_name,
-            uid: identity.project_user_uid,
-            gid: identity.project_user_gid,
-        }),
-        explanation: .None,
-    }
-}
-
-struct HomeResult {
-    home: plan.ServiceHomePlan,
-    mount: Option<plan.MountPlan>,
-}
-
-fn pinned_artifact_tag(draft: ServiceDraft) -> Option<str> {
-    let .Some(pair) = lookup_type(builtin_types(), draft.service_type_id.clone()) else { return .None }
-    if !pair.0.default_artifact.is_empty() { return .Some(pair.0.default_artifact.clone()) }
-    match pair.1 {
-        .Some(version) => pair.0.artifacts.lookup(version),
         .None => .None,
     }
 }
@@ -123,197 +31,6 @@ fn has_build_context(config: ServiceConfig) -> bool {
         },
         _ => false,
     }
-}
-
-fn same_image_reference(left: str, right: str) -> bool {
-    canonical_image_reference(left) == canonical_image_reference(right)
-}
-
-fn has_custom_image(config: ServiceConfig, pinned: Option<str>) -> bool {
-    if has_build_context(config.clone()) { return true }
-    match config.image.clone() {
-        .Some(image) => {
-            if image.is_empty() { return false }
-            match pinned {
-                .Some(tag) => !same_image_reference(image, tag),
-                .None => true,
-            }
-        },
-        .None => false,
-    }
-}
-
-fn type_own_images(draft: ServiceDraft, pinned: Option<str>) -> Vec<str> {
-    match pinned {
-        .Some(tag) => [tag.clone()],
-        .None => {
-            let out = Vec.new<str>()
-            match lookup_type(builtin_types(), draft.service_type_id.clone()) {
-                .Some(pair) => {
-                    if !pair.0.default_artifact.is_empty() { out.push(pair.0.default_artifact.clone()) }
-                    for key in pair.0.artifacts.keys_view() {
-                        let .Some(value) = pair.0.artifacts.lookup(key.clone()) else { continue }
-                        out.push(value.clone())
-                    }
-                    match data_type_default_artifact(pair.0.id.clone()) {
-                        .Some(image) => out.push(image),
-                        .None => {},
-                    }
-                    match data_type_default_artifact(pair.0.family.clone()) {
-                        .Some(image) => out.push(image),
-                        .None => {},
-                    }
-                },
-                .None => {},
-            }
-            match data_type_default_artifact(draft.service_type_id.clone()) {
-                .Some(image) => out.push(image),
-                .None => {},
-            }
-            out
-        },
-    }
-}
-
-fn is_own_repository(image: str, own: Vec<str>) -> bool {
-    let repo = canonical_image_repository(image)
-    for item in own {
-        if canonical_image_repository(item) == repo { return true }
-    }
-    false
-}
-
-fn homes_at_any_tag(identity: ImageIdentity) -> ImageIdentity {
-    let principal = user_principal(identity.default_user.clone())
-    let runs_as_root = principal == "root"
-    let homes = Map.new<str, str>()
-    for key in identity.homes.keys_view() {
-        if identity.prepared_homes.contains(key.clone()) { continue }
-        if !runs_as_root && key == principal { continue }
-        let .Some(path) = identity.homes.lookup(key.clone()) else { continue }
-        homes.insert(key.clone(), path.clone())
-    }
-    ImageIdentity {
-        default_user: if runs_as_root { identity.default_user.clone() } else { "" },
-        homes,
-    }
-}
-
-pub fn apply_custom_image_intent(mut draft: ServiceDraft) {
-    let pinned = pinned_artifact_tag(draft)
-    let custom = has_custom_image(draft.config.clone(), pinned.clone())
-    draft.custom_image = custom
-    if !custom { return }
-    let .Some(image) = draft.config.image.clone() else {
-        draft.image_identity = ImageIdentity {}
-        return
-    }
-    if is_own_repository(image, type_own_images(draft, pinned)) {
-        draft.image_identity = homes_at_any_tag(draft.image_identity.clone())
-    } else {
-        draft.image_identity = ImageIdentity {}
-    }
-}
-
-fn home_command_user(draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>, identity: ImageIdentity) -> Option<str> {
-    let command: Option<str> = match project_user {
-        .Some(user) => .Some(user.name.clone()),
-        .None => draft.user.clone(),
-    }
-    let raw: Option<str> = match command {
-        .Some(user) => .Some(user),
-        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
-    }
-    match raw {
-        .Some(user) => .Some(user_principal(user)),
-        .None => .None,
-    }
-}
-
-fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>) -> HomeResult {
-    if draft.config.home is .Some(.Bool { value: false }) {
-        return HomeResult { home: .Disabled { value: plan.ServiceHomePlanDisabled {} }, mount: .None }
-    }
-    let identity = draft.image_identity.clone()
-    let known_user = home_command_user(draft, project_user.clone(), identity.clone())
-    let command_user: Option<str> = match project_user {
-        .Some(user) => .Some(user.name.clone()),
-        .None => draft.user.clone(),
-    }
-    let effective_user: Option<str> = match command_user {
-        .Some(user) => .Some(user),
-        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
-    }
-    if identity.default_user.is_empty() && identity.homes.len() == 0 {
-        if draft.custom_image || draft.config.image is .Some(_) {
-            return HomeResult {
-                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: known_user } },
-                mount: .None,
-            }
-        }
-        return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user: known_user } },
-            mount: .None,
-        }
-    }
-    let principal: Option<str> = match effective_user {
-        .Some(raw) => .Some(user_principal(raw)),
-        .None => .None,
-    }
-    let resolved: Option<(str, str)> = match principal {
-        .Some(name) => match identity.homes.lookup(name.clone()) {
-            .Some(path) => .Some((name, path)),
-            .None => .None,
-        },
-        .None => .None,
-    }
-    let .Some(pair) = resolved.clone() else {
-        if draft.custom_image {
-            return HomeResult {
-                home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: known_user } },
-                mount: .None,
-            }
-        }
-        return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .UndeclaredUser, user: known_user } },
-            mount: .None,
-        }
-    }
-    let principal = pair.0.clone()
-    let target = pair.1.clone()
-    let store = home_store_name(ctx.data_slug.clone(), draft.name.clone(), .Some(principal.clone()))
-    let initialization: Option<plan.VolumeRootInitialization> = match project_user.clone() {
-        .Some(user) => .Some(.User { value: plan.VolumeRootInitializationUser {
-            user: .Some(user.name.clone()), mode: 493, mount_parents: .None,
-        } }),
-        .None => if identity.prepared_homes.contains(principal.clone()) {
-            .Some(.User { value: plan.VolumeRootInitializationUser {
-                user: .Some(principal.clone()), mode: 493, mount_parents: .None,
-            } })
-        } else { .None },
-    }
-    let mount: plan.MountPlan = .Volume { value: plan.VolumeMountPlan {
-        store: store.clone(), target: target.clone(), read_only: false,
-        initialization, origin: .Some(.Derived),
-    } }
-    HomeResult {
-        home: .Persisted { value: plan.ServiceHomePlanPersisted {
-            target, store, user: .Some(principal),
-        } },
-        mount: .Some(mount),
-    }
-}
-
-fn user_principal(user: str) -> str {
-    let colon = user.find(":") ?? user.len()
-    user[0..colon].clone()
-}
-
-fn trim_slashes(text: str) -> str {
-    let start = 0u64
-    let end = text.len()
-    while end > start && text.byte(end - 1) == 47 { end -= 1 }
-    text[start..end].clone()
 }
 
 fn target_depth(target: str) -> u64 {
@@ -352,10 +69,6 @@ fn has_mount_target(mounts: Vec<plan.MountPlan>, target: str) -> bool {
         if mount_target(mount) == target { return true }
     }
     false
-}
-
-fn shadow_initialization() -> plan.VolumeRootInitialization {
-    .User { value: plan.VolumeRootInitializationUser { user: .None, mode: 493, mount_parents: .None } }
 }
 
 fn bind_mount(source: str, target: str, read_only: bool, create_host_path: Option<bool>, origin: plan.MountOrigin) -> plan.MountPlan {
@@ -482,13 +195,6 @@ pub fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) ->
     steps
 }
 
-fn command_is_empty(command: plan.CommandSpec) -> bool {
-    match command {
-        .Shell { value } => value.is_empty(),
-        .Argv { value } => value.is_empty(),
-    }
-}
-
 fn commands_equal(a: plan.CommandSpec, b: plan.CommandSpec) -> bool {
     match a {
         .Shell { value: left } => match b {
@@ -506,17 +212,6 @@ fn commands_equal(a: plan.CommandSpec, b: plan.CommandSpec) -> bool {
             _ => false,
         },
     }
-}
-
-fn has_command_supervision(draft: ServiceDraft) -> bool {
-    if draft.base != "lando" || !draft.init { return false }
-    if draft.authored_command is .Some(authored) && draft.command is .Some(planned) {
-        if !command_is_empty(authored) && commands_equal(authored, planned) { return true }
-    }
-    if draft.authored_entrypoint is .Some(authored) && draft.entrypoint is .Some(planned) {
-        if !command_is_empty(authored) && commands_equal(authored, planned) { return true }
-    }
-    false
 }
 
 fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
@@ -538,3 +233,14 @@ fn dependency_plan(edge: DependencyConfig) -> plan.DependencyPlan {
     plan.DependencyPlan { service: edge.service.clone(), condition, required: edge.required }
 }
 
+// Lando's own command replaced by one the Landofile writes.
+fn runs_authored(authored: Option<plan.CommandSpec>, planned: Option<plan.CommandSpec>) -> bool {
+    let .Some(command) = authored else { return false }
+    let written = match command { .Shell { value } => !value.is_empty(), .Argv { value } => !value.is_empty() }
+    written && planned is .Some(running) && commands_equal(command, running)
+}
+
+fn has_command_supervision(draft: ServiceDraft) -> bool {
+    draft.base == "lando" && draft.init &&
+        (runs_authored(draft.authored_command, draft.command) || runs_authored(draft.authored_entrypoint, draft.entrypoint))
+}

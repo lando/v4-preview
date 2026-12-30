@@ -4,8 +4,7 @@ fn mysql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     mysql_family_resolve_common(ctx, mut draft, "mysql", "service-lando.mysql", mysql_feature_apply)
 }
 
-fn mysql_types() -> Vec<TypeDef> { data_type_defs("mysql".clone(), 3306, data_root_identity([])) }
 fn mysql_claims() -> Vec<str> { ["creds".clone(), "cnf".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn mysql_family() -> Family {
-    Family { id: "mysql", types: mysql_types, claims: mysql_claims, resolve: mysql_family_resolve }
+    Family { id: "mysql", base: "lando", claims: mysql_claims, resolve: mysql_family_resolve }
 }

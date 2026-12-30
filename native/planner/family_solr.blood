@@ -90,16 +90,9 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         for core in cores { argv.push(core.clone()) }
         draft.command = .Some(.Argv { value: argv })
     }
-    let volume_init: Option<plan.VolumeRootInitialization> = match config.user.clone() {
-        .Some(user) => .Some(.User { value: plan.VolumeRootInitializationUser {
-            user: .Some(user.clone()), mode: 504, mount_parents: .None,
-        } }),
-        .None => .None,
-    }
     add_store(mut draft, StoreSpec {
         name: service_store_name(ctx.data_slug.clone(), draft.name.clone(), "solr-data".clone()),
         target: SOLR_DATA.clone(), scope: .Service, kind: .Data, origin: plan.MountOrigin.Service,
-        initialization: volume_init,
     })
     add_data_tree(mut draft, DataTreeSpec {
         target: SOLR_DATA.clone(), owner: "planned-user",
@@ -155,7 +148,6 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     }
     draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_identity_prepared("solr", [("solr", "/home/solr")], ["solr"])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Solr has no artifact for this reference.", "Choose a supported Solr version."))
@@ -170,8 +162,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
-fn solr_types() -> Vec<TypeDef> { data_type_defs("solr".clone(), SOLR_DEFAULT_PORT, data_identity_prepared("solr".clone(), [("solr".clone(), "/home/solr".clone())], ["solr".clone()])) }
 fn solr_claims() -> Vec<str> { ["cores".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn solr_family() -> Family {
-    Family { id: "solr", types: solr_types, claims: solr_claims, resolve: solr_family_resolve }
+    Family { id: "solr", base: "lando", claims: solr_claims, resolve: solr_family_resolve }
 }

@@ -111,7 +111,6 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     }
     draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Redis has no artifact for this reference.", "Choose a supported Redis version."))
@@ -144,8 +143,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
-fn redis_types() -> Vec<TypeDef> { data_type_defs("redis".clone(), REDIS_DEFAULT_PORT, data_root_identity([])) }
 fn redis_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn redis_family() -> Family {
-    Family { id: "redis", types: redis_types, claims: redis_claims, resolve: redis_family_resolve }
+    Family { id: "redis", base: "lando", claims: redis_claims, resolve: redis_family_resolve }
 }

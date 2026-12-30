@@ -46,7 +46,6 @@ fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut d
     }
     draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_home_identity(reference_type.clone(), draft.config.image.clone(), data_root_identity([]))
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Meilisearch has no artifact for this reference.", "Choose a supported Meilisearch version."))
@@ -61,8 +60,7 @@ fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut d
     .Ok(())
 }
 
-fn meilisearch_types() -> Vec<TypeDef> { data_type_defs("meilisearch".clone(), MEILISEARCH_DEFAULT_PORT, data_root_identity([])) }
 fn meilisearch_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn meilisearch_family() -> Family {
-    Family { id: "meilisearch", types: meilisearch_types, claims: meilisearch_claims, resolve: meilisearch_family_resolve }
+    Family { id: "meilisearch", base: "lando", claims: meilisearch_claims, resolve: meilisearch_family_resolve }
 }

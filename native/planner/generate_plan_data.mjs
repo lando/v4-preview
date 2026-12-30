@@ -93,6 +93,33 @@ function dataTables() {
   return outLines;
 }
 
+// Image facts of every bundled service type: published artifacts, and the accounts inside them.
+function catalogTables() {
+  const outLines = ["", "pub fn catalog_type(id: str) -> Option<CatalogType> {", "    match id {"];
+  for (const [id, type] of serviceTypes) {
+    const { artifacts = {}, identity, versions } = type;
+    const fields = [];
+    if (versions !== undefined) fields.push("versioned: true");
+    const images = Object.entries(artifacts).map(([version, image]) => `(${raw(version)}, ${raw(image)})`);
+    if (images.length > 0) fields.push(`artifacts: [${images.join(", ")}]`);
+    if (identity !== undefined) {
+      const homes = Object.entries(identity.homes).map(([user, home]) => `(${raw(user)}, ${raw(home)})`);
+      const parts = [`default_user: ${raw(identity.defaultUser)}`, `homes: [${homes.join(", ")}]`];
+      if (identity.preparedHomes !== undefined) parts.push(`prepared_homes: ${vecStr(identity.preparedHomes)}`);
+      if (identity.projectUser !== undefined) {
+        const { name, uid, gid } = identity.projectUser;
+        parts.push(`project_user: .Some(plan.ServiceProjectUser { name: ${raw(name)}, uid: ${uid}, gid: ${gid} })`);
+      }
+      const launcher = identity.projectUserDefault?.launcherImage;
+      if (launcher !== undefined) parts.push(`launcher_image: .Some(${raw(launcher)})`);
+      fields.push(`identity: .Some(ImageIdentity { ${parts.join(", ")} })`);
+    }
+    outLines.push(`        ${raw(id)} => .Some(CatalogType { ${fields.join(", ")} }),`);
+  }
+  outLines.push("        _ => .None,", "    }", "}");
+  return outLines;
+}
+
 function dataVersionLiteral(contract, upgradeOverride) {
   const opt = (value, fn) => (value === undefined ? ".None" : `.Some(${fn(value)})`);
   const strings = (values) => vecStr(values);
@@ -201,6 +228,7 @@ const lines = [
   "}",
   "",
   ...dataTables(),
+  ...catalogTables(),
   ...dataVersionFunctions(),
   "",
 ];

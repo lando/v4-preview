@@ -1,29 +1,17 @@
 namespace planner
 
 const NGINX_DEFAULT_IMAGE: str = "nginx:1.30-alpine"
+const NGINX_CONFIG_PATH: str = "/tmp/lando-nginx.conf"
+const NGINX_PID_PATH: str = "/tmp/lando-nginx.pid"
+const NGINX_IMAGE_PID_PATH: str = "/run/nginx.pid"
+const NGINX_DEFAULT_CONF_PATH: str = "/etc/nginx/conf.d/default.conf"
+const NGINX_DEFAULT_CONF_CONTENT: str = "# Lando replaces the image default site with its generated server block.\n"
+const NGINX_ERROR_ALIAS: str = "/usr/share/lando/errors"
 const NGINX_APP_MOUNT_TARGET: str = "/app"
 const NGINX_FPM_PORT: u64 = 9000u64
 
 fn nginx_claims() -> Vec<str> {
     ["backend", "uploadDirs", "webroot"]
-}
-
-fn nginx_identity() -> ImageIdentity {
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    ImageIdentity {
-        default_user: "root", homes,
-        project_user_name: "nginx", project_user_uid: 101, project_user_gid: 101,
-        project_user_default: true,
-    }
-}
-
-fn nginx_types() -> Vec<TypeDef> {
-    [TypeDef {
-        id: "nginx", family: "nginx", base: "lando",
-        default_artifact: NGINX_DEFAULT_IMAGE.clone(), default_port: .Some(80),
-        image_identity: nginx_identity(),
-    }]
 }
 
 fn nginx_issue(name: str, tail: [str], message: str, remedy: str) -> Issue {
@@ -64,28 +52,6 @@ fn nginx_runs_as_root(user: Option<str>) -> bool {
             numeric == 0
         },
     }
-}
-
-fn nginx_resolve_webroot(name: str, config: ServiceConfig) -> std.Result<str, Issue> {
-    let authored = match config.webroot.clone() { .Some(value) => value.clone(), .None => "." }
-    if php_app_mount_disabled(config.clone()) && !authored.starts_with("/") {
-        return .Err(nginx_issue(name, ["webroot"],
-            "nginx webroot \"${authored}\" is relative to the app mount, but appMount is false.".clone(),
-            "Set webroot to an absolute container path, or remove appMount: false."))
-    }
-    let mount = php_app_mount_target(config.clone())
-    if !php_webroot_safe(authored.clone()) {
-        return .Err(nginx_issue(name, ["webroot"],
-            "nginx webroot must be a path relative to the app mount (${mount}), such as public, or an absolute container path, using only letters, digits, '.', '_', '-', and '/'.".clone(),
-            "Set webroot to a safe relative path or an absolute container path."))
-    }
-    let resolved = php_path_resolve(mount.clone(), authored.clone())
-    if !authored.starts_with("/") && resolved != mount && !resolved.starts_with("${mount}/") {
-        return .Err(nginx_issue(name, ["webroot"],
-            "nginx webroot ${authored} leaves the app mount (${mount}).".clone(),
-            "Use an absolute container path instead."))
-    }
-    .Ok(resolved)
 }
 
 fn nginx_render_config(user: Option<str>, http_block: Vec<str>) -> str {
@@ -285,6 +251,7 @@ fn apply_nginx_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         nginx_add_inline(ctx.clone(), config.clone(), mut draft, NGINX_DEFAULT_CONF_PATH.clone(), NGINX_DEFAULT_CONF_CONTENT.clone())
         nginx_add_inline(ctx.clone(), config.clone(), mut draft, "${NGINX_ERROR_ALIAS}/403.html".clone(), error_page("403"))
         nginx_add_inline(ctx.clone(), config.clone(), mut draft, "${NGINX_ERROR_ALIAS}/404.html".clone(), error_page("404"))
+        draft.launcher_project_user = true
         draft.command = .Some(.Argv { value: nginx_command(config.clone(), webroot.clone(), port_u, NGINX_FPM_PORT) })
     } else {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
@@ -312,7 +279,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
         return .Err(unsupported_setting(["services", draft.name.clone(), "uploadDirs"]))
     }
     php_validate_upload_dirs(draft.name.clone(), config.upload_dirs.clone())?
-    let webroot = nginx_resolve_webroot(draft.name.clone(), config.clone())?
+    let webroot = resolve_webroot(draft.name, "nginx", config.webroot, config)?
     draft.plan_type = "nginx"
     draft.service_type_id = "nginx"
     draft.base = "lando"
@@ -325,7 +292,6 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = .Some(webroot.clone())
     draft.resolved_document_root = .Some(webroot)
-    draft.image_identity = nginx_identity()
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.nginx", 600, apply_nginx_feature))
     let _ = ctx
@@ -333,7 +299,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
 }
 
 pub fn nginx_family() -> Family {
-    Family { id: "nginx", types: nginx_types, claims: nginx_claims, resolve: nginx_family_resolve }
+    Family { id: "nginx", base: "lando", claims: nginx_claims, resolve: nginx_family_resolve }
 }
 
 fn nginx_php_fpm_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
@@ -358,6 +324,7 @@ fn nginx_php_fpm_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
         let port = match draft.planned_port { .Some(value) => port_number(value), .None => 80u64 }
         let webroot = draft.resolved_webroot.clone() ?? NGINX_APP_MOUNT_TARGET.clone()
         let mut_draft = draft
+        mut_draft.launcher_project_user = true
         mut_draft.command = .Some(.Argv { value: nginx_command(mut_draft.config.clone(), webroot, port, fpm) })
         drafts[i] = mut_draft
     }

@@ -70,7 +70,6 @@ fn apply_node_package_cache_feature(_ctx: PlannerContext, mut draft: ServiceDraf
         name: cache_store_name(NODE_CACHE_KEY), target: NODE_CACHE_TARGET.clone(),
         scope: .Global, kind: .Cache, key: .Some(NODE_CACHE_KEY.clone()),
         origin: .Service,
-        initialization: .Some(.EachWriter { value: plan.VolumeRootInitializationEachWriter {} }),
     })
     add_data_tree(mut draft, DataTreeSpec { target: NODE_CACHE_TARGET.clone(), owner: "each-writer" })
     add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
@@ -160,10 +159,6 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     draft.app_mount_excludes = ["node_modules"]
-    let homes = Map.new<str, str>()
-    homes.insert("root", "/root")
-    homes.insert("node", "/home/node")
-    draft.image_identity = ImageIdentity { default_user: "root", homes }
     let stock = match draft.config.image.clone() {
         .None => true,
         .Some(value) => value == node_artifact(version),
@@ -194,5 +189,5 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
 fn node_claims() -> Vec<str> { ["packageCache"] }
 
 pub fn node_family() -> Family {
-    Family { id: "node", types: node_types, claims: node_claims, resolve: node_family_resolve }
+    Family { id: "node", base: "lando", claims: node_claims, resolve: node_family_resolve }
 }

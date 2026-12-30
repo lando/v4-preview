@@ -7,23 +7,6 @@ fn ruby_claims() -> Vec<str> {
     ["framework", "webroot"]
 }
 
-fn ruby_types() -> Vec<TypeDef> {
-    let artifacts = Map.new<str, str>()
-    for version in ruby_versions() {
-        artifacts.insert(version.clone(), ruby_artifact(version))
-    }
-    let defs = Vec.new<TypeDef>()
-    for version in ruby_versions() {
-        defs.push(TypeDef {
-            id: "ruby:${version}", family: "ruby", base: "lando",
-            versions: ruby_versions(), artifacts: artifacts.clone(),
-            default_artifact: ruby_artifact(version), default_port: .Some(3000),
-            image_identity: lang_root_identity(),
-        })
-    }
-    defs
-}
-
 fn ruby_validate_framework(raw: Option<str>) -> std.Result<LangPreset, Issue> {
     let value = match raw.clone() { .Some(text) => text, .None => "none" }
     for preset in ruby_presets() {
@@ -113,7 +96,7 @@ fn ruby_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     if draft.config.app_mount != .Some(.Bool { value: false }) {
         let authored = preset.webroot.clone()
         if draft.config.webroot is .Some(value) { authored = .Some(value.clone()) }
-        match lang_resolve_webroot("Ruby", authored, draft.config.clone()) {
+        match resolve_webroot(draft.name.clone(), "Ruby", authored, draft.config.clone()) {
             .Ok(path) => webroot = .Some(path),
             .Err(issue) => return .Err(issue),
         }
@@ -130,7 +113,6 @@ fn ruby_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.app_mount_read_only = .Some(false)
     draft.app_mount_excludes = ruby_mount_excludes()
     draft.resolved_webroot = webroot
-    draft.image_identity = lang_root_identity()
     add_launcher(mut draft, LauncherSpec { name: ":ruby-local", argv: ruby_local_argv() })
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.ruby", 600, apply_ruby_feature))
@@ -139,5 +121,5 @@ fn ruby_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
 }
 
 pub fn ruby_family() -> Family {
-    Family { id: "ruby", types: ruby_types, claims: ruby_claims, resolve: ruby_family_resolve }
+    Family { id: "ruby", base: "lando", claims: ruby_claims, resolve: ruby_family_resolve }
 }

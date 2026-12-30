@@ -41,7 +41,6 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     }
     draft.planned_port = .Some(planned)
     draft.app_mount_target = .None
-    draft.image_identity = data_identity("memcache", [("memcache", "/home/memcache")])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
         return .Err(validation_issue(["services", name.clone(), "type"],
             "Memcached has no artifact for this reference.", "Use the memcached type."))
@@ -56,8 +55,7 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     .Ok(())
 }
 
-fn memcached_types() -> Vec<TypeDef> { data_type_defs("memcached".clone(), MEMCACHED_DEFAULT_PORT, data_identity("memcache".clone(), [("memcache".clone(), "/home/memcache".clone())])) }
 fn memcached_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn memcached_family() -> Family {
-    Family { id: "memcached", types: memcached_types, claims: memcached_claims, resolve: memcached_family_resolve }
+    Family { id: "memcached", base: "lando", claims: memcached_claims, resolve: memcached_family_resolve }
 }

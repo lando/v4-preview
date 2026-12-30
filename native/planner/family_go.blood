@@ -6,23 +6,6 @@ fn go_claims() -> Vec<str> {
     ["framework"]
 }
 
-fn go_types() -> Vec<TypeDef> {
-    let artifacts = Map.new<str, str>()
-    for version in go_versions() {
-        artifacts.insert(version.clone(), go_artifact(version))
-    }
-    let defs = Vec.new<TypeDef>()
-    for version in go_versions() {
-        defs.push(TypeDef {
-            id: "go:${version}", family: "go", base: "lando",
-            versions: go_versions(), artifacts: artifacts.clone(),
-            default_artifact: go_artifact(version), default_port: .Some(go_default_port()),
-            image_identity: lang_root_identity(),
-        })
-    }
-    defs
-}
-
 fn apply_go_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let reference = service_reference(draft.config.clone())
     let version = reference["go:".len()..reference.len()].clone()
@@ -92,7 +75,6 @@ fn go_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: Ser
     draft.planned_port = .Some(port)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
-    draft.image_identity = lang_root_identity()
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.go", 600, apply_go_feature))
     let _ = ctx
@@ -100,5 +82,5 @@ fn go_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: Ser
 }
 
 pub fn go_family() -> Family {
-    Family { id: "go", types: go_types, claims: go_claims, resolve: go_family_resolve }
+    Family { id: "go", base: "lando", claims: go_claims, resolve: go_family_resolve }
 }

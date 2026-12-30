@@ -9,23 +9,6 @@ fn python_claims() -> Vec<str> {
     ["framework"]
 }
 
-fn python_types() -> Vec<TypeDef> {
-    let artifacts = Map.new<str, str>()
-    for version in python_versions() {
-        artifacts.insert(version.clone(), python_artifact(version))
-    }
-    let defs = Vec.new<TypeDef>()
-    for version in python_versions() {
-        defs.push(TypeDef {
-            id: "python:${version}", family: "python", base: "lando",
-            versions: python_versions(), artifacts: artifacts.clone(),
-            default_artifact: python_artifact(version), default_port: .Some(PYTHON_DEFAULT_PORT),
-            image_identity: lang_root_identity(),
-        })
-    }
-    defs
-}
-
 fn python_validate_framework(raw: Option<str>) -> std.Result<LangPreset, Issue> {
     let value = match raw.clone() { .Some(text) => text, .None => "none" }
     for preset in python_presets() {
@@ -183,7 +166,6 @@ fn python_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     draft.app_mount_excludes = python_mount_excludes()
-    draft.image_identity = lang_root_identity()
     let stock = python_artifact(version.clone())
     let owns = !lang_image_outside_toolchain(draft.config.clone(), stock)
     if owns {
@@ -196,5 +178,5 @@ fn python_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
 }
 
 pub fn python_family() -> Family {
-    Family { id: "python", types: python_types, claims: python_claims, resolve: python_family_resolve }
+    Family { id: "python", base: "lando", claims: python_claims, resolve: python_family_resolve }
 }

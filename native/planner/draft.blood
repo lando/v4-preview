@@ -25,7 +25,7 @@ pub struct FeatureSpec {
 
 pub struct Family {
     pub id: str,
-    pub types: fn() -> Vec<TypeDef>,
+    pub base: str,
     pub claims: fn() -> Vec<str>,
     pub resolve: fn(PlannerContext, ServiceConfig, mut ServiceDraft) -> std.Result<(), Issue>,
 }
@@ -49,7 +49,6 @@ pub struct StoreSpec {
     pub kind: StoreKind,
     pub key: Option<str> = .None,
     pub origin: plan.MountOrigin,
-    pub initialization: Option<plan.VolumeRootInitialization> = .None,
 }
 
 pub struct DataTreeSpec {
@@ -173,6 +172,10 @@ pub struct ServiceDraft {
     pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
     pub used_fields: Vec<str> = [],
     pub custom_image: bool = false,
+    // Lando's own launcher keeps the image's service account able to run it.
+    pub launcher_project_user: bool = false,
+    // Where the CA trust step goes: after the service's own steps, before app features add theirs.
+    pub trust_step_index: u64 = 0,
 }
 
 pub fn json_env_value(raw: std.json.Value) -> Option<plan.EnvironmentValue> {

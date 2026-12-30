@@ -4,14 +4,6 @@ fn desktop_claims() -> Vec<str> {
     []
 }
 
-fn desktop_types() -> Vec<TypeDef> {
-    [TypeDef {
-        id: "desktop", family: "desktop", base: "lando",
-        default_artifact: desktop_image(), default_port: .Some(desktop_default_port()),
-        image_identity: lang_root_identity(),
-    }]
-}
-
 fn desktop_files_script(port: u64) -> str {
     let dirs = Vec.new<str>()
     let commands = Vec.new<str>()
@@ -111,7 +103,6 @@ fn desktop_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.planned_port = .Some(port)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
-    draft.image_identity = lang_root_identity()
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.desktop", 600, apply_desktop_feature))
     let _ = ctx
@@ -119,5 +110,5 @@ fn desktop_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 }
 
 pub fn desktop_family() -> Family {
-    Family { id: "desktop", types: desktop_types, claims: desktop_claims, resolve: desktop_family_resolve }
+    Family { id: "desktop", base: "lando", claims: desktop_claims, resolve: desktop_family_resolve }
 }
