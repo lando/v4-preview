@@ -54,6 +54,7 @@ def stage_member(name, source=None):
         files["main.blood"] = code[:start] + code[end:]
         files["catalog.blood"] = Path("templates/root-catalog.blood.in").read_text()
         files["publish.c"] = (source / "publish.c").read_text()
+        files["darwin_preview.h"] = (source / "darwin_preview.h").read_text()
     for p in dest.iterdir():
         if p.is_symlink() or not p.is_file() or p.name not in files:
             raise SystemExit(f"Unexpected {name} staging entry {p}")

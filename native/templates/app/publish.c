@@ -1,19 +1,24 @@
-// Linux publication primitive for small, non-secret, text-only starter plans.
+// Publication and preview for small, non-secret, text-only starter plans.
 // Blood owns template selection and rendering. All borrowed slices expire on return.
 #if defined(__linux__)
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
-#include <stdbool.h>
-#include <stdint.h>
 #include <stdio.h>
-#include <string.h>
-#include <strings.h>
 #include <sys/file.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#elif defined(__APPLE__)
+#include "darwin_preview.h"
+#endif
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 enum { OK, TARGET, PLAN, IO, PUBLISHED_UNSYNCED, EXISTS_YAML, EXISTS_TS };
@@ -106,6 +111,9 @@ static size_t parse(const uint8_t *p, size_t len, struct file *files, bool allow
     return count;
 }
 
+#endif
+
+#if defined(__linux__)
 static bool write_data(int fd, const uint8_t *data, size_t length) {
     size_t offset = 0;
     while (offset < length) {
@@ -363,11 +371,13 @@ uint64_t lando_template_terminal_v1(void) {
 #include <stdint.h>
 
 uint64_t lando_template_terminal_v1(void) { return 0; }
+#if !defined(__APPLE__)
 uint64_t lando_template_cwd_v1(uint8_t *out, size_t capacity) {
     (void)out;
     (void)capacity;
     return 0;
 }
+#endif
 uint64_t lando_template_publish_v2(const uint8_t *destination, size_t size,
                                   const uint8_t *plan, size_t length,
                                   uint64_t mode, uint64_t allow_lando) {
@@ -387,6 +397,23 @@ uint64_t lando_template_publish_owned_v1(const uint8_t *destination, size_t size
 #if defined(__linux__)
     if (dry_run > 1 || !cwd || !cwd_len) return TARGET;
     return publish(destination, size, plan, length, dry_run, 0, cwd, cwd_len);
+#elif defined(__APPLE__)
+    char physical[PATH_MAX];
+    uint8_t current[PATH_MAX];
+    if (dry_run != 1 || !cwd || !cwd_len || cwd_len >= sizeof physical ||
+        !destination || !leaf((const char *)destination, size, false) ||
+        lando_template_cwd_v1(current, sizeof current) != cwd_len ||
+        memcmp(current, cwd, cwd_len)) return TARGET;
+    memcpy(physical, current, cwd_len + 1);
+    const char *base = strrchr(physical, '/') + 1;
+    if (!strcasecmp(base, ".lando") && component((const char *)destination, size, "scripts"))
+        return TARGET;
+    struct file files[MAX_FILES] = {0};
+    if (!plan || !length || length > 65536 || parse(plan, length, files, false) != 7)
+        return PLAN;
+    char target[NAME_MAX + 1] = {0};
+    memcpy(target, destination, size);
+    return darwin_owned_preview(physical, target) ? OK : TARGET;
 #else
     (void)destination; (void)size; (void)plan; (void)length;
     (void)dry_run; (void)cwd; (void)cwd_len;

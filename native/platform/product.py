@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -48,7 +49,7 @@ def normalize_generated(workspace):
     files = [workspace / "cli" / f"{name}.blood" for name in ("catalog", "routes", "stamp")]
     for member in ("config", "configcli", "discovery", "app", "provider", "selection", "identity", "doctorread", "templates"):
         files.extend((workspace / ".local" / member).glob("*.blood"))
-    files.append(workspace / ".local/templates/publish.c")
+    files.extend(workspace / ".local/templates" / name for name in ("publish.c", "darwin_preview.h"))
     for generated in files:
         generated.write_bytes(generated.read_bytes().replace(b"\r\n", b"\n"))
 
@@ -128,6 +129,9 @@ def smoke(binary, cwd, *, target=None):
         raise SystemExit(f"Integrated CLI platform mismatch on {label}. "
                          f"Root help matched: {header_ok}. Version platform matched: {platform_ok}.")
     print(f"Integrated root help and version platform matched {label}")
+    if label.startswith("darwin-"):
+        fixture = HERE.parent / "templates/app/test-darwin-preview.py"
+        runpy.run_path(str(fixture))["qualify"](binary)
 
 
 def run(inspect_binary=None):

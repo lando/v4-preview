@@ -53,12 +53,14 @@ class QualificationTests(unittest.TestCase):
             source = root / "app/package.blood"
             other = staged.with_name("package.lock")
             publish = root / ".local/templates/publish.c"
-            for path in (staged, source, other, publish):
+            preview = publish.with_name("darwin_preview.h")
+            for path in (staged, source, other, publish, preview):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"one\r\ntwo\n")
             product.normalize_generated(root)
             self.assertEqual(staged.read_bytes(), b"one\ntwo\n")
             self.assertEqual(publish.read_bytes(), b"one\ntwo\n")
+            self.assertEqual(preview.read_bytes(), b"one\ntwo\n")
             for path in (source, other):
                 self.assertEqual(path.read_bytes(), b"one\r\ntwo\n")
 
