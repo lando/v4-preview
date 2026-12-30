@@ -11,101 +11,6 @@ struct ProjectResult {
     explanation: Option<plan.ProjectUserExplanation>,
 }
 
-fn certificate_name_valid(value: str) -> bool {
-    if value.is_empty() || value.len() > 253 { return false }
-    let labels = value.split(".")
-    if labels.is_empty() { return false }
-    for label in labels {
-        if label.is_empty() || label.len() > 63 { return false }
-        if label.starts_with("-") || label.ends_with("-") { return false }
-        for i in 0..label.len() {
-            let c = label.byte(i)
-            let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) ||
-                c == 45 || (c == 42 && label.len() == 1 && i == 0)
-            if !ok { return false }
-        }
-    }
-    true
-}
-
-fn certificate_name_for_hostname(hostname: str) -> Option<str> {
-    if certificate_name_valid(hostname.clone()) {
-        if hostname.starts_with("*.") && !hostname[2..hostname.len()].contains(".") { return .None }
-        return .Some(hostname.clone())
-    }
-    let dot = hostname.find(".") ?? hostname.len()
-    if dot == 0 || dot >= hostname.len() { return .None }
-    let wildcard = "*.${hostname[dot + 1..hostname.len()]}".clone()
-    if certificate_name_valid(wildcard.clone()) { .Some(wildcard) } else { .None }
-}
-
-fn certificate_sans(ctx: PlannerContext, draft: ServiceDraft, route: Option<RouteInfo>) -> Vec<str> {
-    let candidate = Vec.new<str>()
-    candidate.push(draft.name.clone())
-    candidate.push("${draft.name}.${ctx.slug}.internal".clone())
-    for hostname in draft.config.hostnames.clone() { candidate.push(hostname.clone()) }
-    match route {
-        .Some(info) => for hostname in info.hostnames.clone() {
-            match certificate_name_for_hostname(hostname.clone()) {
-                .Some(name) => candidate.push(name),
-                .None => {},
-            }
-        },
-        .None => {},
-    }
-    candidate.push("localhost".clone())
-    candidate.push("127.0.0.1".clone())
-    let out = Vec.new<str>()
-    let seen = Set.new<str>()
-    for name in candidate {
-        let key = std.text.ascii_lower_str(name.clone())
-        if seen.contains(key.clone()) { continue }
-        let _ = seen.insert(key)
-        out.push(name.clone())
-    }
-    out
-}
-
-fn certificate_leaf_stem(service_name: str) -> str {
-    let lower = std.text.ascii_lower_str(service_name.clone())
-    let readable = Vec.new<u8>()
-    for i in 0..lower.len() {
-        if readable.len() >= 32 { break }
-        let c = lower.byte(i)
-        let ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45
-        readable.push(if ok { c } else { 45 })
-    }
-    "${std.text.from_utf8(readable) ?? ""}-${sha256_hex(service_name)[0..32].clone()}"
-}
-
-fn tls_cert_value(config: ServiceConfig) -> Option<bool> {
-    let .Some(raw) = config.tls else { return .None }
-    match json_field(raw, "cert") {
-        .Some(.Bool { value }) => .Some(value),
-        _ => .None,
-    }
-}
-
-fn apply_service_certificate(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>) {
-    if draft.base != "lando" { return }
-    if tls_cert_value(draft.config.clone()) != .Some(true) { return }
-    let .Some(info) = route.clone() else { return }
-    let cn = "${draft.name}.${ctx.slug}.internal".clone()
-    draft.certs = .Some(plan.CertificatePlan {
-        cn: cn.clone(), sans: certificate_sans(ctx.clone(), draft.clone(), .Some(info)), ca_id: "mkcert".clone(),
-    })
-    let owner = app_identity_key("owner", ctx.app_root.clone())
-    let dir = "${ctx.data_root}/certs/services/${owner}".clone()
-    let stem = certificate_leaf_stem(draft.name.clone())
-    let cert_target = "/etc/lando/certs/leaf/${draft.name}.crt".clone()
-    let key_target = "/etc/lando/certs/leaf/${draft.name}.key".clone()
-    add_mount(mut draft, bind_mount("${dir}/${stem}.crt", cert_target.clone(), true, .Some(false), .Service))
-    add_mount(mut draft, bind_mount("${dir}/${stem}.key", key_target.clone(), true, .Some(false), .Service))
-    env_text(mut draft, "LANDO_SERVICE_CERT", cert_target)
-    env_text(mut draft, "LANDO_SERVICE_KEY", key_target)
-    draft.extensions.remove("@lando/core/certs".clone())
-    let _ = cn
-}
 fn finalize_env_value_text(value: plan.EnvironmentValue) -> Option<str> {
     match value {
         .String { value } => .Some(value.clone()),
@@ -178,6 +83,105 @@ struct HomeResult {
     mount: Option<plan.MountPlan>,
 }
 
+fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>) -> HomeResult {
+    if draft.config.home is .Some(.Bool { value: false }) {
+        return HomeResult { home: .Disabled { value: plan.ServiceHomePlanDisabled {} }, mount: .None }
+    }
+    let identity = draft.image_identity.clone()
+    let command_user: Option<str> = match project_user.clone() {
+        .Some(user) => .Some(user.name.clone()),
+        .None => draft.user.clone(),
+    }
+    let command_principal: Option<str> = match command_user.clone() {
+        .Some(raw) => .Some(user_principal(raw)),
+        .None => .None,
+    }
+    let custom = draft.custom_image || (identity.default_user.is_empty() && identity.homes.len() == 0 && draft.config.image is .Some(_))
+    if custom {
+        return HomeResult {
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: command_principal } },
+            mount: .None,
+        }
+    }
+    let known_user: Option<str> = match project_user.clone() {
+        .Some(user) => .Some(user.name.clone()),
+        .None => match draft.user.clone() {
+            .Some(raw) => .Some(user_principal(raw)),
+            .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
+        },
+    }
+    let effective_user: Option<str> = match command_user {
+        .Some(user) => .Some(user),
+        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
+    }
+    if identity.default_user.is_empty() && identity.homes.len() == 0 {
+        return HomeResult {
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user: command_principal } },
+            mount: .None,
+        }
+    }
+    let principal: Option<str> = match effective_user {
+        .Some(raw) => .Some(user_principal(raw)),
+        .None => .None,
+    }
+    let resolved: Option<(str, str)> = match principal {
+        .Some(name) => match identity.homes.lookup(name.clone()) {
+            .Some(path) => .Some((name, path)),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    let .Some(pair) = resolved.clone() else {
+        return HomeResult {
+            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .UndeclaredUser, user: known_user } },
+            mount: .None,
+        }
+    }
+    let principal = pair.0.clone()
+    let target = pair.1.clone()
+    let store = home_store_name(ctx.data_slug.clone(), draft.name.clone(), .Some(principal.clone()))
+    let mount: plan.MountPlan = .Volume { value: plan.VolumeMountPlan {
+        store: store.clone(), target: target.clone(), read_only: false,
+        origin: .Some(.Derived),
+    } }
+    HomeResult {
+        home: .Persisted { value: plan.ServiceHomePlanPersisted {
+            target, store, user: .Some(principal),
+        } },
+        mount: .Some(mount),
+    }
+}
+
+fn service_tls_cert_enabled(config: ServiceConfig) -> bool {
+    match config.tls {
+        .Some(raw) => match json_field(raw, "cert") {
+            .Some(.Bool { value }) => value,
+            _ => false,
+        },
+        .None => false,
+    }
+}
+
+fn apply_service_certificate(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>) {
+    if draft.base != "lando" { return }
+    if draft.generated_certificate_port is .Some(_) { return }
+    if !service_tls_cert_enabled(draft.config.clone()) { return }
+    let .Some(info) = route.clone() else { return }
+    let cn = cert_service_internal_alias(ctx.clone(), draft.name.clone())
+    let sans = cert_sans(ctx.clone(), draft.clone(), info.hostnames.clone())
+    draft.certs = .Some(plan.CertificatePlan { cn, sans, ca_id: "mkcert".clone() })
+    let owner = app_identity_key("owner", ctx.app_root.clone())
+    let dir = "${ctx.data_root}/certs/services/${owner}".clone()
+    let stem = cert_leaf_stem(draft.name.clone())
+    let cert_target = "/etc/lando/certs/leaf/${draft.name}.crt".clone()
+    let key_target = "/etc/lando/certs/leaf/${draft.name}.key".clone()
+    add_mount(mut draft, bind_mount("${dir}/${stem}.crt", cert_target.clone(), true, .Some(false), .Service))
+    add_mount(mut draft, bind_mount("${dir}/${stem}.key", key_target.clone(), true, .Some(false), .Service))
+    env_text(mut draft, "LANDO_SERVICE_CERT", cert_target)
+    env_text(mut draft, "LANDO_SERVICE_KEY", key_target)
+    let _ = draft.extensions.remove("@lando/core/certs".clone())
+}
+
 fn is_numeric_principal(value: str) -> bool {
     if value.is_empty() { return false }
     for i in 0..value.len() {
@@ -217,7 +221,6 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
     let claims = InitClaims { shared: shared.clone(), owners: Map.new<str, str>() }
     let identity = draft.image_identity.clone()
     let custom = draft.custom_image
-    // Explicit planned-user trees on the process planned user.
     match draft.user {
         .Some(planned) => {
             let principal = user_principal(planned.clone())
@@ -237,9 +240,11 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
         },
         .None => {},
     }
-    // A catalog prepared home takes its persisted home volume.
     let catalog_prepares = match home.clone() {
-        .Persisted { value } => value.user is .Some(_),
+        .Persisted { value } => match value.user.clone() {
+            .Some(home_user) => !custom && identity.prepared_homes.contains(home_user),
+            .None => false,
+        },
         _ => false,
     }
     let home_target = ""
@@ -262,16 +267,14 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
         },
         _ => {},
     }
-    // The realized project user owns the volume trees it writes to.
     match project_user.clone() {
         .Some(user) => {
             let owner = "${user.uid}:${user.gid}"
             for mount in mounts.clone() {
-                let .Some((target, store, read_only)) = volume_target_for(mount) else { continue }
+                let .Some((target, store, read_only)) = volume_target_for(mount.clone()) else { continue }
                 if read_only { continue }
                 if catalog_prepares && store == home_store.clone() { continue }
                 if shared.contains(target.clone()) { continue }
-                // Only derived mounts and cache stores are owned by the project user here.
                 let cache = false
                 for spec in draft.stores.clone() {
                     if spec.name == store {
@@ -348,74 +351,6 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
     updated
 }
 
-fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>) -> HomeResult {
-    if draft.config.home is .Some(.Bool { value: false }) {
-        return HomeResult { home: .Disabled { value: plan.ServiceHomePlanDisabled {} }, mount: .None }
-    }
-    let identity = draft.image_identity.clone()
-    let command_user: Option<str> = match project_user.clone() {
-        .Some(user) => .Some(user.name.clone()),
-        .None => draft.user.clone(),
-    }
-    let command_principal: Option<str> = match command_user.clone() {
-        .Some(raw) => .Some(user_principal(raw)),
-        .None => .None,
-    }
-    let custom = draft.custom_image || (identity.default_user.is_empty() && identity.homes.len() == 0 && draft.config.image is .Some(_))
-    if custom {
-        return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .CustomImage, user: command_principal } },
-            mount: .None,
-        }
-    }
-    let known_user: Option<str> = match project_user.clone() {
-        .Some(user) => .Some(user.name.clone()),
-        .None => match draft.user.clone() {
-            .Some(raw) => .Some(user_principal(raw)),
-            .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
-        },
-    }
-    let effective_user: Option<str> = match command_user {
-        .Some(user) => .Some(user),
-        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
-    }
-    if identity.default_user.is_empty() && identity.homes.len() == 0 {
-        return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .NoIdentity, user: command_principal } },
-            mount: .None,
-        }
-    }
-    let principal: Option<str> = match effective_user {
-        .Some(raw) => .Some(user_principal(raw)),
-        .None => .None,
-    }
-    let resolved: Option<(str, str)> = match principal {
-        .Some(name) => match identity.homes.lookup(name.clone()) {
-            .Some(path) => .Some((name, path)),
-            .None => .None,
-        },
-        .None => .None,
-    }
-    let .Some(pair) = resolved.clone() else {
-        return HomeResult {
-            home: .Unknown { value: plan.ServiceHomePlanUnknown { reason: .UndeclaredUser, user: known_user } },
-            mount: .None,
-        }
-    }
-    let principal = pair.0.clone()
-    let target = pair.1.clone()
-    let store = home_store_name(ctx.data_slug.clone(), draft.name.clone(), .Some(principal.clone()))
-    let mount: plan.MountPlan = .Volume { value: plan.VolumeMountPlan {
-        store: store.clone(), target: target.clone(), read_only: false, origin: .Some(.Derived),
-    } }
-    HomeResult {
-        home: .Persisted { value: plan.ServiceHomePlanPersisted {
-            target, store, user: .Some(principal),
-        } },
-        mount: .Some(mount),
-    }
-}
-
 fn user_principal(user: str) -> str {
     let colon = user.find(":") ?? user.len()
     user[0..colon].clone()
@@ -490,10 +425,6 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
         } else { json_str(value) },
     }
     fields.push(("command", command))
-    match step.build_key_inputs {
-        .Some(inputs) => fields.push(("buildKeyInputs", json_map(inputs))),
-        .None => {},
-    }
     match step.advisory {
         .Some(advisory) => {
             fields.push(("advisory", json_object([
@@ -503,6 +434,42 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
             ])))
         },
         .None => {},
+    }
+    match step.build_key_inputs {
+        .Some(inputs) => fields.push(("buildKeyInputs", json_map(inputs))),
+        .None => {},
+    }
+    if step.acquisitions.len() > 0 {
+        let items = Vec.new<std.json.Value>()
+        for acquisition in step.acquisitions.clone() {
+            match acquisition {
+                .File { value } => items.push(json_object([
+                    ("kind", json_str("file")),
+                    ("url", json_str(value.url)),
+                    ("sha256", json_str(value.sha256)),
+                    ("contextName", json_str(value.context_name)),
+                    ("path", json_str(value.path)),
+                    ("executable", json_bool(value.executable)),
+                ])),
+                .Npm { value } => items.push(json_object([
+                    ("kind", json_str("npm")),
+                    ("name", json_str(value.name)),
+                    ("version", json_str(value.version)),
+                    ("contextName", json_str(value.context_name)),
+                    ("destination", json_str(value.destination)),
+                ])),
+                .Git { value } => items.push(json_object([
+                    ("kind", json_str("git")),
+                    ("url", json_str(value.url)),
+                    ("contextName", json_str(value.context_name)),
+                    ("destination", json_str(value.destination)),
+                ])),
+            }
+        }
+        fields.push(("acquisitions", json_array(items)))
+    }
+    if step.depends_on.len() > 0 {
+        fields.push(("dependsOn", json_str_array(step.depends_on.clone())))
     }
     match step.user {
         .Some(user) => fields.push(("user", json_str(user))),
@@ -599,8 +566,8 @@ fn has_command_supervision(draft: ServiceDraft) -> bool {
 
 fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
     let scan: Option<plan.EndpointScan> = if spec.protocol == "http" || spec.protocol == "https" {
-        let path = match spec.scan_path.clone() { .Some(value) => value, .None => "/".clone() }
-        .Some(plan.EndpointScan { path: .Some(path), ok_codes: .Some([]) })
+        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/".clone() }
+        .Some(plan.EndpointScan { path: .Some(scan_path), ok_codes: .Some([]) })
     } else { .None }
     let protocol: plan.EndpointPlanInternalProtocol = if spec.protocol == "https" { .Https } else if spec.protocol == "http" { .Http } else if spec.protocol == "udp" { .Udp } else { .Tcp }
     .Internal { value: plan.EndpointPlanInternal {

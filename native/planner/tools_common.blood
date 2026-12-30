@@ -650,3 +650,18 @@ pub fn tool_msmtp_build_step_command(family: str, host: str, port: u64) -> str {
     parts.push("printf '%s\\n' '${sendmail}' > /usr/local/etc/php/conf.d/zz-lando-mailpit.ini".clone())
     std.text.join(parts, " && ")
 }
+
+pub fn tool_json_object_map(raw: std.json.Value) -> Map<str, std.json.Value> {
+    let out = Map.new<str, std.json.Value>()
+    match raw {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                out.insert(ks[i].clone(), vs[i].clone())
+            }
+        },
+        _ => {},
+    }
+    out
+}

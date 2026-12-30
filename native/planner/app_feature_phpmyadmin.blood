@@ -105,7 +105,10 @@ fn phpmyadmin_resolve_hosts(feature: str, draft: ServiceDraft, siblings: Vec<Ser
     } else { .None }
     let authored_creds = draft.config.creds.clone()
     let authored_user: Option<str> = match authored_creds.clone() {
-        .Some(creds) => creds.user.clone(),
+        .Some(creds) => match creds.user.clone() {
+            .Some(.Str { value }) => .Some(value),
+            _ => .None,
+        },
         .None => .None,
     }
     let authored_password: Option<plan.EnvironmentValue> = match authored_creds {

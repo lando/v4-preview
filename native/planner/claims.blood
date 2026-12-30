@@ -14,17 +14,17 @@ fn string_list(items: Vec<str>, key: str) -> bool {
 
 fn core_service_fields(reference: str) -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports"] {
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "sqlite"] {
         fields.push(key.clone())
     }
     let base = match lookup_type(builtin_types(), reference) {
         .Some(pair) => pair.0.base,
-        .None => "lando".clone(),
+        .None => "lando",
     }
     if base == "lando" {
-        fields.push("environment".clone())
-        fields.push("storage".clone())
-        fields.push("volumes".clone())
+        fields.push("environment")
+        fields.push("storage")
+        fields.push("volumes")
     }
     fields
 }
@@ -176,16 +176,16 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
 }
 
 fn check_events(value: std.json.Value) -> std.Result<(), Issue> {
-    let .Object { keys, values } = value else { return .Err(unsupported_setting(["events".clone()])) }
+    let .Object { keys, values } = value else { return .Err(unsupported_setting(["events"])) }
     let ks = keys.view_of()
     let vs = values.view_of()
     for i in 0..ks.len() {
-        let .List { items } = vs[i] else { return .Err(unsupported_setting(["events".clone(), ks[i].clone()])) }
+        let .List { items } = vs[i] else { return .Err(unsupported_setting(["events", ks[i].clone()])) }
         let xs = items.view_of()
         for j in 0..xs.len() {
             match xs[j] {
                 .Str { .. } => {},
-                _ => return .Err(unsupported_setting(["events".clone(), ks[i].clone(), "${j}".clone()])),
+                _ => return .Err(unsupported_setting(["events", ks[i].clone(), "${j}"])),
             }
         }
     }
@@ -253,8 +253,8 @@ fn check_ports(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
                                 if n < 1 || n > 65535 {
                                     return .Err(validation_issue(
                                         append_str_path(entry_path, ks[k]),
-                                        "Expected a value between 1 and 65535".clone(),
-                                        "Fix each listed value.".clone(),
+                                        "Expected a value between 1 and 65535",
+                                        "Fix each listed value.",
                                     ))
                                 }
                             },
@@ -407,7 +407,7 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                                 for item in path { owned.push(item.clone()) }
                                 return .Err(validation_issue(
                                     owned,
-                                    "Expected a value between 1 and 65535".clone(),
+                                    "Expected a value between 1 and 65535",
                                     "Fix each listed value.".clone(),
                                 ))
                             }

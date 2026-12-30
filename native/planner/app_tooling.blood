@@ -85,15 +85,31 @@ fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value
     let fields = Vec.new<(str, std.json.Value)>()
     fields.push(("service", json_str(service)))
     match task.cmd_string {
-        .Some(command) => fields.push(("cmd", json_str(command))),
-        .None => if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd))) },
+        .Some(text) => fields.push(("cmd", json_str(text))),
+        .None => if task.cmd.len() > 0 { fields.push(("cmd", json_str_array(task.cmd.clone()))) },
     }
-    if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds))) }
-    if !task.description.is_empty() { fields.push(("description", json_str(task.description))) }
+    if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds.clone()))) }
+    if !task.description.is_empty() { fields.push(("description", json_str(task.description.clone()))) }
     if task.wrapper { fields.push(("wrapper", json_bool(true))) }
+    match task.user {
+        .Some(user) => fields.push(("user", json_str(user))),
+        .None => {},
+    }
     match task.when_stopped {
         .Some(value) => fields.push(("whenStopped", json_str(value))),
         .None => {},
+    }
+    match task.dir {
+        .Some(value) => fields.push(("dir", json_str(value))),
+        .None => {},
+    }
+    if task.env.len() > 0 {
+        let env = Vec.new<(str, std.json.Value)>()
+        for key in task.env.keys_view() {
+            let .Some(value) = task.env.lookup(key.clone()) else { continue }
+            env.push((key.clone(), env_value_to_json(value)))
+        }
+        fields.push(("env", json_object(env)))
     }
     json_object(fields)
 }
@@ -124,6 +140,20 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
     let task_names = Vec.new<str>()
     for name in contributors.keys_view() { task_names.push(name.clone()) }
     task_names.sort()
+    let primary = primary_service_name(document.clone())
+    let ordered = Vec.new<u64>()
+    for index in 0..drafts.len() { ordered.push(index) }
+    ordered.sort_by { left, right =>
+        let left_draft = drafts[left]
+        let right_draft = drafts[right]
+        let left_primary = !primary.is_empty() && left_draft.name == primary
+        let right_primary = !primary.is_empty() && right_draft.name == primary
+        if left_primary && !right_primary { .Less }
+        else if right_primary && !left_primary { .Greater }
+        else if left_draft.name < right_draft.name { .Less }
+        else if left_draft.name > right_draft.name { .Greater }
+        else { .Equal }
+    }
     let task_values = Vec.new<(str, std.json.Value)>()
     let provenance_fields = Vec.new<(str, std.json.Value)>()
     let collision_fields = Vec.new<(str, std.json.Value)>()
@@ -136,30 +166,43 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
             provenance_fields.push((name.clone(), authored_provenance(name, task, file)))
             continue
         }
-        if services.len() == 1 {
-            let draft = drafts[services[0]]
-            let .Some(task) = find_task(draft, name) else { continue }
-            task_values.push((name.clone(), contributed_task_value(task, draft.name.clone())))
-            provenance_fields.push((name.clone(), json_object([
-                ("origin", origin_known(file, {
-                    let p = Vec.new<PathPart>()
-                    p.push(PathPart { key: "services" })
-                    p.push(PathPart { key: draft.name.clone() })
-                    p.push(PathPart { key: "type" })
-                    p
-                })),
-                ("overrides", json_array([])),
-                ("serviceTypeId", json_str(draft.service_type_id.clone())),
-            ])))
-            continue
+        let node_claims = 0u64
+        for index in services.clone() {
+            if drafts[index].service_type_id.starts_with("node") { node_claims += 1 }
         }
-        // Duplicate Node contributions are unordered and never win; they are reported as collisions.
-        let is_node = drafts[services[0]].service_type_id.starts_with("node")
-        if is_node {
-            let names = Vec.new<str>()
-            for index in services { names.push(drafts[index].name.clone()) }
-            names.sort()
-            collision_fields.push((name.clone(), json_str_array(names)))
+        let winner: Option<u64> = .None
+        for index in ordered.clone() {
+            if winner is .Some(_) { break }
+            if !services.contains(index) { continue }
+            let draft = drafts[index]
+            if draft.service_type_id.starts_with("node") && node_claims > 1 { continue }
+            if find_task(draft.clone(), name.clone()) is .Some(_) { winner = .Some(index) }
+        }
+        match winner {
+            .Some(index) => {
+                let draft = drafts[index]
+                let .Some(task) = find_task(draft.clone(), name.clone()) else { continue }
+                task_values.push((name.clone(), contributed_task_value(task, draft.name.clone())))
+                provenance_fields.push((name.clone(), json_object([
+                    ("origin", origin_known(file.clone(), {
+                        let p = Vec.new<PathPart>()
+                        p.push(PathPart { key: "services" })
+                        p.push(PathPart { key: draft.name.clone() })
+                        if draft.config.r#type is .Some(_) { p.push(PathPart { key: "type" }) }
+                        p
+                    })),
+                    ("overrides", json_array([])),
+                    ("serviceTypeId", json_str(draft.service_type_id.clone())),
+                ])))
+            },
+            .None => {
+                if node_claims > 1 && !authored {
+                    let names = Vec.new<str>()
+                    for index in services { names.push(drafts[index].name.clone()) }
+                    names.sort()
+                    collision_fields.push((name.clone(), json_str_array(names)))
+                }
+            },
         }
     }
     // Authored tasks always win and are added after contributed names.

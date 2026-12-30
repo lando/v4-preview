@@ -250,6 +250,634 @@ pub fn msmtp_pin(family: str) -> std.json.Value {
     std.json.Value.parse(text) catch { _ => .Null }
 }
 
+pub fn php_db_client_step_json(family: str, version: str) -> std.json.Value {
+    let text = match family {
+        "mariadb" => match version {
+            "10.11" => r####"{"id":"service-lando.php:db-client:mariadb","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' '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' | base64 -d > /etc/apt/keyrings/mariadb.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/10.11/debian bookworm main\" > /etc/apt/sources.list.d/mariadb.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends 'mariadb-client=1:10.11.*' && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/mariadb.list /etc/apt/keyrings/mariadb.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mariadb","version":"10.11","source":{"kind":"apt","package":"mariadb-client","packageVersion":"10.11","repository":"https://deb.mariadb.org/10.11/debian bookworm main","signingKeyFingerprint":"177F4010FE56CA3336300305F1656F24C74CD1D8"}}}}"####,
+            "11.4" => r####"{"id":"service-lando.php:db-client:mariadb","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' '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' | base64 -d > /etc/apt/keyrings/mariadb.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/11.4/debian bookworm main\" > /etc/apt/sources.list.d/mariadb.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends 'mariadb-client=1:11.4.*' && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/mariadb.list /etc/apt/keyrings/mariadb.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mariadb","version":"11.4","source":{"kind":"apt","package":"mariadb-client","packageVersion":"11.4","repository":"https://deb.mariadb.org/11.4/debian bookworm main","signingKeyFingerprint":"177F4010FE56CA3336300305F1656F24C74CD1D8"}}}}"####,
+            "11.8" => r####"{"id":"service-lando.php:db-client:mariadb","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' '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' | base64 -d > /etc/apt/keyrings/mariadb.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/11.8/debian bookworm main\" > /etc/apt/sources.list.d/mariadb.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends 'mariadb-client=1:11.8.*' && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/mariadb.list /etc/apt/keyrings/mariadb.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mariadb","version":"11.8","source":{"kind":"apt","package":"mariadb-client","packageVersion":"11.8","repository":"https://deb.mariadb.org/11.8/debian bookworm main","signingKeyFingerprint":"177F4010FE56CA3336300305F1656F24C74CD1D8"}}}}"####,
+            _ => "null",
+        },
+        "mongodb" => match version {
+            "6" => r####"{"id":"service-lando.php:db-client:mongodb","phase":"build","command":"set -eux && arch=$(dpkg --print-architecture) && if [ \"$arch\" = amd64 ]; then url=\"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb\"; sha=\"6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98\"; elif [ \"$arch\" = arm64 ]; then url=\"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb\"; sha=\"b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2\"; else echo \"Unsupported architecture $arch for mongodb client. Supported: amd64, arm64.\"; exit 1; fi && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o /tmp/mongosh.deb \"$url\" && echo \"$sha  /tmp/mongosh.deb\" | sha256sum -c - && dpkg -i /tmp/mongosh.deb && rm -f /tmp/mongosh.deb","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mongodb","version":"6","source":{"kind":"archive","package":"mongodb-mongosh","packageVersion":"2.10.0","artifacts":{"amd64":{"url":"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb","sha256":"6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98"},"arm64":{"url":"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb","sha256":"b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2"}}}}}}"####,
+            "7" => r####"{"id":"service-lando.php:db-client:mongodb","phase":"build","command":"set -eux && arch=$(dpkg --print-architecture) && if [ \"$arch\" = amd64 ]; then url=\"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb\"; sha=\"6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98\"; elif [ \"$arch\" = arm64 ]; then url=\"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb\"; sha=\"b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2\"; else echo \"Unsupported architecture $arch for mongodb client. Supported: amd64, arm64.\"; exit 1; fi && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o /tmp/mongosh.deb \"$url\" && echo \"$sha  /tmp/mongosh.deb\" | sha256sum -c - && dpkg -i /tmp/mongosh.deb && rm -f /tmp/mongosh.deb","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mongodb","version":"7","source":{"kind":"archive","package":"mongodb-mongosh","packageVersion":"2.10.0","artifacts":{"amd64":{"url":"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb","sha256":"6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98"},"arm64":{"url":"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb","sha256":"b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2"}}}}}}"####,
+            "8" => r####"{"id":"service-lando.php:db-client:mongodb","phase":"build","command":"set -eux && arch=$(dpkg --print-architecture) && if [ \"$arch\" = amd64 ]; then url=\"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb\"; sha=\"6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98\"; elif [ \"$arch\" = arm64 ]; then url=\"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb\"; sha=\"b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2\"; else echo \"Unsupported architecture $arch for mongodb client. Supported: amd64, arm64.\"; exit 1; fi && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o /tmp/mongosh.deb \"$url\" && echo \"$sha  /tmp/mongosh.deb\" | sha256sum -c - && dpkg -i /tmp/mongosh.deb && rm -f /tmp/mongosh.deb","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mongodb","version":"8","source":{"kind":"archive","package":"mongodb-mongosh","packageVersion":"2.10.0","artifacts":{"amd64":{"url":"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_amd64.deb","sha256":"6e8f9077126cc628c860d972b00c2df6b5ccb8cc1e0a78fcf87c620981002f98"},"arm64":{"url":"https://github.com/mongodb-js/mongosh/releases/download/v2.10.0/mongodb-mongosh-shared-openssl3_2.10.0_arm64.deb","sha256":"b98b13633e05f80401387c412a72a6c334ec547814c233e16dccd761cc724cf2"}}}}}}"####,
+            _ => "null",
+        },
+        "mysql" => match version {
+            "8.0" => r####"{"id":"service-lando.php:db-client:mysql","phase":"build","command":"arch=$(dpkg --print-architecture) && case \"$arch\" in amd64) set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' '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' | base64 -d > /etc/apt/keyrings/mysql.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian bookworm mysql-8.0\" > /etc/apt/sources.list.d/mysql.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends mysql-community-client && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/mysql.list /etc/apt/keyrings/mysql.gpg ;; arm64) set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools libaio1 libnuma1 libncurses6 libtinfo6 libssl3 libstdc++6 zlib1g libgssapi-krb5-2 && work=$(mktemp -d) && export work && trap 'rm -rf \"$work\"' EXIT && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-common-8.0.46-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-common-8.0.46-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-libs-8.0.46-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-libs-8.0.46-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-client-plugins-8.0.46-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-client-plugins-8.0.46-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-client-8.0.46-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-client-8.0.46-1.el9.aarch64.rpm\" && printf '%s\\n' \"299e8f7832cbfdb9acedac1a4c75b54c45201dde70386c496053bcf1a749318c  $work/mysql-community-common-8.0.46-1.el9.aarch64.rpm\" \"f4570b6195fe7e3198412d58f371cc3729f4c0a0b9450a4ea6131e9423284c80  $work/mysql-community-libs-8.0.46-1.el9.aarch64.rpm\" \"34f3c41d32000f2c1b215247859f626614c8f637f7403f2b671a008d3af5dcb9  $work/mysql-community-client-plugins-8.0.46-1.el9.aarch64.rpm\" \"c184f16ae7aaeba3032ef04a3fbcb059d421b21d10d5f907e212a8f6b29ae580  $work/mysql-community-client-8.0.46-1.el9.aarch64.rpm\" | sha256sum -c - && mkdir \"$work/payload\" && bsdtar -xf \"$work/mysql-community-common-8.0.46-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-libs-8.0.46-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-client-plugins-8.0.46-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-client-8.0.46-1.el9.aarch64.rpm\" -C \"$work/payload\" && cp -a \"$work/payload/usr/bin/\"mysql* /usr/bin/ && mkdir -p /usr/lib64/mysql && cp -a \"$work/payload/usr/lib64/mysql/.\" /usr/lib64/mysql/ && cp -a \"$work/payload/usr/share/.\" /usr/share/ && printf '%s\\n' /usr/lib64/mysql /usr/lib64/mysql/private > /etc/ld.so.conf.d/lando-mysql.conf && ldconfig && rm -rf /var/lib/apt/lists/* ;; *) echo \"Unsupported architecture $arch for Oracle MySQL clients. Supported: amd64, arm64.\" >&2; exit 1 ;; esac","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mysql","version":"8.0","source":{"kind":"apt","package":"mysql-community-client","packageVersion":"8.0","repository":"https://repo.mysql.com/apt/debian bookworm mysql-8.0","signingKeyFingerprint":"BCA43417C3B485DD128EC6D4B7B3B788A8D3785C","architectures":["amd64","arm64"],"verification":{"kind":"apt-release-signature","signingKeyFingerprint":"BCA43417C3B485DD128EC6D4B7B3B788A8D3785C"},"artifacts":{"arm64":{"architecture":"arm64","kind":"rpm-payload","version":"8.0.46","artifacts":[{"package":"mysql-community-common","filename":"mysql-community-common-8.0.46-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-common-8.0.46-1.el9.aarch64.rpm","sha256":"299e8f7832cbfdb9acedac1a4c75b54c45201dde70386c496053bcf1a749318c"},{"package":"mysql-community-libs","filename":"mysql-community-libs-8.0.46-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-libs-8.0.46-1.el9.aarch64.rpm","sha256":"f4570b6195fe7e3198412d58f371cc3729f4c0a0b9450a4ea6131e9423284c80"},{"package":"mysql-community-client-plugins","filename":"mysql-community-client-plugins-8.0.46-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-client-plugins-8.0.46-1.el9.aarch64.rpm","sha256":"34f3c41d32000f2c1b215247859f626614c8f637f7403f2b671a008d3af5dcb9"},{"package":"mysql-community-client","filename":"mysql-community-client-8.0.46-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.0-community/el/9/aarch64/mysql-community-client-8.0.46-1.el9.aarch64.rpm","sha256":"c184f16ae7aaeba3032ef04a3fbcb059d421b21d10d5f907e212a8f6b29ae580"}]}}}}}}"####,
+            "8.4" => r####"{"id":"service-lando.php:db-client:mysql","phase":"build","command":"arch=$(dpkg --print-architecture) && case \"$arch\" in amd64) set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' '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' | base64 -d > /etc/apt/keyrings/mysql.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian bookworm mysql-8.4-lts\" > /etc/apt/sources.list.d/mysql.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends mysql-community-client && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/mysql.list /etc/apt/keyrings/mysql.gpg ;; arm64) set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools libaio1 libnuma1 libncurses6 libtinfo6 libssl3 libstdc++6 zlib1g libgssapi-krb5-2 && work=$(mktemp -d) && export work && trap 'rm -rf \"$work\"' EXIT && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-common-8.4.11-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-common-8.4.11-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-libs-8.4.11-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-libs-8.4.11-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-client-plugins-8.4.11-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-client-plugins-8.4.11-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-client-8.4.11-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-client-8.4.11-1.el9.aarch64.rpm\" && printf '%s\\n' \"5d19b3bf89100fd19adb0f792880b226b4bce334fcc79b95556e47cb5be3709c  $work/mysql-community-common-8.4.11-1.el9.aarch64.rpm\" \"9e5f814fdc380c461f4f9013b8408f0b947ce0cc84c14b3ab3498b74575df192  $work/mysql-community-libs-8.4.11-1.el9.aarch64.rpm\" \"923f1ad5c361d6b348cd31e8e61bea0bc1a61e9a510c1fb1a693f9e769e7d32b  $work/mysql-community-client-plugins-8.4.11-1.el9.aarch64.rpm\" \"cfa858fe0325311ca7c54644ec1d839498fc2ad2205dbe9ecaecfe113bf83744  $work/mysql-community-client-8.4.11-1.el9.aarch64.rpm\" | sha256sum -c - && mkdir \"$work/payload\" && bsdtar -xf \"$work/mysql-community-common-8.4.11-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-libs-8.4.11-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-client-plugins-8.4.11-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-client-8.4.11-1.el9.aarch64.rpm\" -C \"$work/payload\" && cp -a \"$work/payload/usr/bin/\"mysql* /usr/bin/ && mkdir -p /usr/lib64/mysql && cp -a \"$work/payload/usr/lib64/mysql/.\" /usr/lib64/mysql/ && cp -a \"$work/payload/usr/share/.\" /usr/share/ && printf '%s\\n' /usr/lib64/mysql /usr/lib64/mysql/private > /etc/ld.so.conf.d/lando-mysql.conf && ldconfig && rm -rf /var/lib/apt/lists/* ;; *) echo \"Unsupported architecture $arch for Oracle MySQL clients. Supported: amd64, arm64.\" >&2; exit 1 ;; esac","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mysql","version":"8.4","source":{"kind":"apt","package":"mysql-community-client","packageVersion":"8.4","repository":"https://repo.mysql.com/apt/debian bookworm mysql-8.4-lts","signingKeyFingerprint":"BCA43417C3B485DD128EC6D4B7B3B788A8D3785C","architectures":["amd64","arm64"],"verification":{"kind":"apt-release-signature","signingKeyFingerprint":"BCA43417C3B485DD128EC6D4B7B3B788A8D3785C"},"artifacts":{"arm64":{"architecture":"arm64","kind":"rpm-payload","version":"8.4.11","artifacts":[{"package":"mysql-community-common","filename":"mysql-community-common-8.4.11-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-common-8.4.11-1.el9.aarch64.rpm","sha256":"5d19b3bf89100fd19adb0f792880b226b4bce334fcc79b95556e47cb5be3709c"},{"package":"mysql-community-libs","filename":"mysql-community-libs-8.4.11-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-libs-8.4.11-1.el9.aarch64.rpm","sha256":"9e5f814fdc380c461f4f9013b8408f0b947ce0cc84c14b3ab3498b74575df192"},{"package":"mysql-community-client-plugins","filename":"mysql-community-client-plugins-8.4.11-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-client-plugins-8.4.11-1.el9.aarch64.rpm","sha256":"923f1ad5c361d6b348cd31e8e61bea0bc1a61e9a510c1fb1a693f9e769e7d32b"},{"package":"mysql-community-client","filename":"mysql-community-client-8.4.11-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-8.4-community/el/9/aarch64/mysql-community-client-8.4.11-1.el9.aarch64.rpm","sha256":"cfa858fe0325311ca7c54644ec1d839498fc2ad2205dbe9ecaecfe113bf83744"}]}}}}}}"####,
+            "9.7" => r####"{"id":"service-lando.php:db-client:mysql","phase":"build","command":"arch=$(dpkg --print-architecture) && case \"$arch\" in amd64) set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' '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' | base64 -d > /etc/apt/keyrings/mysql.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian bookworm mysql-9.7-lts\" > /etc/apt/sources.list.d/mysql.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends mysql-community-client && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/mysql.list /etc/apt/keyrings/mysql.gpg ;; arm64) set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl libarchive-tools libaio1 libnuma1 libncurses6 libtinfo6 libssl3 libstdc++6 zlib1g libgssapi-krb5-2 && work=$(mktemp -d) && export work && trap 'rm -rf \"$work\"' EXIT && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-common-9.7.2-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-common-9.7.2-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-libs-9.7.2-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-libs-9.7.2-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-client-plugins-9.7.2-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-client-plugins-9.7.2-1.el9.aarch64.rpm\" && curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --speed-limit 1024 --speed-time 30 -o \"$work/mysql-community-client-9.7.2-1.el9.aarch64.rpm\" \"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-client-9.7.2-1.el9.aarch64.rpm\" && printf '%s\\n' \"b8602e81a12d554f6b27ed4ee5cf11f7524634baa3fc4af7c1cc6ff87cb6be22  $work/mysql-community-common-9.7.2-1.el9.aarch64.rpm\" \"b17ffcf8cd05dd89c95badb1b6397ffe86be117aa7231e210da7f11815505f71  $work/mysql-community-libs-9.7.2-1.el9.aarch64.rpm\" \"27396323ff0b788efc623bc4a9df055ea2136938f0273d84a80e25440d0181e2  $work/mysql-community-client-plugins-9.7.2-1.el9.aarch64.rpm\" \"fdc782f9080d6b42715faa8530f48823a90a5b1f90f1ea354a4f67ebef311b0d  $work/mysql-community-client-9.7.2-1.el9.aarch64.rpm\" | sha256sum -c - && mkdir \"$work/payload\" && bsdtar -xf \"$work/mysql-community-common-9.7.2-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-libs-9.7.2-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-client-plugins-9.7.2-1.el9.aarch64.rpm\" -C \"$work/payload\" && bsdtar -xf \"$work/mysql-community-client-9.7.2-1.el9.aarch64.rpm\" -C \"$work/payload\" && cp -a \"$work/payload/usr/bin/\"mysql* /usr/bin/ && mkdir -p /usr/lib64/mysql && cp -a \"$work/payload/usr/lib64/mysql/.\" /usr/lib64/mysql/ && cp -a \"$work/payload/usr/share/.\" /usr/share/ && printf '%s\\n' /usr/lib64/mysql /usr/lib64/mysql/private > /etc/ld.so.conf.d/lando-mysql.conf && ldconfig && rm -rf /var/lib/apt/lists/* ;; *) echo \"Unsupported architecture $arch for Oracle MySQL clients. Supported: amd64, arm64.\" >&2; exit 1 ;; esac","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"mysql","version":"9.7","source":{"kind":"apt","package":"mysql-community-client","packageVersion":"9.7","repository":"https://repo.mysql.com/apt/debian bookworm mysql-9.7-lts","signingKeyFingerprint":"BCA43417C3B485DD128EC6D4B7B3B788A8D3785C","architectures":["amd64","arm64"],"verification":{"kind":"apt-release-signature","signingKeyFingerprint":"BCA43417C3B485DD128EC6D4B7B3B788A8D3785C"},"artifacts":{"arm64":{"architecture":"arm64","kind":"rpm-payload","version":"9.7.2","artifacts":[{"package":"mysql-community-common","filename":"mysql-community-common-9.7.2-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-common-9.7.2-1.el9.aarch64.rpm","sha256":"b8602e81a12d554f6b27ed4ee5cf11f7524634baa3fc4af7c1cc6ff87cb6be22"},{"package":"mysql-community-libs","filename":"mysql-community-libs-9.7.2-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-libs-9.7.2-1.el9.aarch64.rpm","sha256":"b17ffcf8cd05dd89c95badb1b6397ffe86be117aa7231e210da7f11815505f71"},{"package":"mysql-community-client-plugins","filename":"mysql-community-client-plugins-9.7.2-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-client-plugins-9.7.2-1.el9.aarch64.rpm","sha256":"27396323ff0b788efc623bc4a9df055ea2136938f0273d84a80e25440d0181e2"},{"package":"mysql-community-client","filename":"mysql-community-client-9.7.2-1.el9.aarch64.rpm","url":"https://repo.mysql.com/yum/mysql-9.7-community/el/9/aarch64/mysql-community-client-9.7.2-1.el9.aarch64.rpm","sha256":"fdc782f9080d6b42715faa8530f48823a90a5b1f90f1ea354a4f67ebef311b0d"}]}}}}}}"####,
+            _ => "null",
+        },
+        "postgres" => match version {
+            "14" => r####"{"id":"service-lando.php:db-client:postgres","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' 'mQINBE6XR8IBEACVdDKT2HEH1IyHzXkb4nIWAY7echjRxo7MTcj4vbXAyBKOfjjaUrBEJWHN6fjKJXOYWXHLIYg0hOGeW9qcSiaa1/rYIbOzjfGfhE4x0Y+NJHS1db0VG6GUj3qXaeyqIJGS2z7m0Thy4Lgr/LpZlZ78Nf1fliSzBlMo1sV7PpP/7zUO+aA4bKa8Rio3weMXQOZgclzgeSdqtwKnyKTQdXY5MkH1QXyFIk1nTfWwyqpJjHlgtwMic2cxjqG5nnV9rIYlTTjYG6RBglq0SmzF/raBnF4Lwjxq4qRqvRllBXdFu5+2pMfCIZ10HPRdqDCTN60DUix+BTzBUT30NzaLhZbOMT5RvQtvTVgWpeIn20i2NrPWNCUhhj490dKDLpK/v+A5/i8zPvN4c6MkDHi1FZfaoz3863dylUBR3Ip26oM0hHXf4/2UA/oA4pCl2W0hc4aNtozjKHkVjRx5Q8/hVYu+39csFWxo6YSB/KgIEw+0W8DiTII3RQj/OlD68ZDmGLyQPiJvaEtY9fDrcSpI0Esm0i4sjkNbuuh0Cvwwwqo5EF1zfkVjTqz2REYQGMJGc5LUbIpk5sMHo1HWV038TWxlDRwtOdzw08zQA6BeWe9FOokRPeR2AqhyaJJwOZJodKZ76S+LDwFkTLzEKnYPCzkoRwLrEdNt1M7wQBThnC5z6wARAQABtBxQb3N0Z3JlU1FMIERlYmlhbiBSZXBvc2l0b3J5iQJOBBMBCAA4AhsDBQsJCAcDBRUKCQgLBRYCAwEAAh4BAheAFiEEuXsK/KoaR/BE8kSgf8x9RqzMTPgFAlhtCD8ACgkQf8x9RqzMTPgECxAAk8uL+dwveTv6eH21tIHcltt8U3Ofajdo+D/ayO53LiYOxi27kdHD0zvFMUWXLGxQtWyeqqDRvDagfWglHucIcaLxoxNwL8+e+9hVFIEskQAYkVToBCKMXTQDLarz8/J030Pmcv3ihbwB+jhnykMuyyNmht4kq0CNgnlcMCdVz0d3z/09puryIHJrD+A8y3TD4RM74snQuwc9u5bsckvRtRJKbP3GX5JaFZAqUyZNRJRJTn2OQRBhCpxhlZ2afkAPFIq2aVnEt/Ie6tmeRCzsW3lOxEH2K7MQSfSu/kRz7ELfCz3NJHj7rMzC+76Rhsas60t9CjmvMuGONEpctijDWONLCuch3Pdj6XpC+MVxpgBy2VUdkunb48YhXNW0jgFGM/BFRj+dMQOUbY8PjJjsmVV0joDruWATQG/M4C7O8iU0B7o6yVv4m8LDEN9CiR6r7H17m4xZseT3f+0QpMe7iQjz6XxTUFRQxXqzmNnloA1T7VjwPqIIzkj/u0V8nICG/ktLzp1OsCFatWXh7LbU+hwYl6gsFH/mFDqVxJ3+DKQivyf1NatzEwl62foVjGUSpvh3ymtmtUQ4JUkNDsXiRBWczaiGSuzD9Qi0ONdkAX3bewqmN4TfE+XIpCPxxHXwGq9Rv1IFjOdCX0iG436GHyTLC1tTUIKF5xV4Y0+cXIM=' | base64 -d > /etc/apt/keyrings/pgdg.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main\" > /etc/apt/sources.list.d/pgdg.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-14 && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/pgdg.list /etc/apt/keyrings/pgdg.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"postgres","version":"14","source":{"kind":"apt","package":"postgresql-client-14","packageVersion":"14","repository":"https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main","signingKeyFingerprint":"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"}}}}"####,
+            "15" => r####"{"id":"service-lando.php:db-client:postgres","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' 'mQINBE6XR8IBEACVdDKT2HEH1IyHzXkb4nIWAY7echjRxo7MTcj4vbXAyBKOfjjaUrBEJWHN6fjKJXOYWXHLIYg0hOGeW9qcSiaa1/rYIbOzjfGfhE4x0Y+NJHS1db0VG6GUj3qXaeyqIJGS2z7m0Thy4Lgr/LpZlZ78Nf1fliSzBlMo1sV7PpP/7zUO+aA4bKa8Rio3weMXQOZgclzgeSdqtwKnyKTQdXY5MkH1QXyFIk1nTfWwyqpJjHlgtwMic2cxjqG5nnV9rIYlTTjYG6RBglq0SmzF/raBnF4Lwjxq4qRqvRllBXdFu5+2pMfCIZ10HPRdqDCTN60DUix+BTzBUT30NzaLhZbOMT5RvQtvTVgWpeIn20i2NrPWNCUhhj490dKDLpK/v+A5/i8zPvN4c6MkDHi1FZfaoz3863dylUBR3Ip26oM0hHXf4/2UA/oA4pCl2W0hc4aNtozjKHkVjRx5Q8/hVYu+39csFWxo6YSB/KgIEw+0W8DiTII3RQj/OlD68ZDmGLyQPiJvaEtY9fDrcSpI0Esm0i4sjkNbuuh0Cvwwwqo5EF1zfkVjTqz2REYQGMJGc5LUbIpk5sMHo1HWV038TWxlDRwtOdzw08zQA6BeWe9FOokRPeR2AqhyaJJwOZJodKZ76S+LDwFkTLzEKnYPCzkoRwLrEdNt1M7wQBThnC5z6wARAQABtBxQb3N0Z3JlU1FMIERlYmlhbiBSZXBvc2l0b3J5iQJOBBMBCAA4AhsDBQsJCAcDBRUKCQgLBRYCAwEAAh4BAheAFiEEuXsK/KoaR/BE8kSgf8x9RqzMTPgFAlhtCD8ACgkQf8x9RqzMTPgECxAAk8uL+dwveTv6eH21tIHcltt8U3Ofajdo+D/ayO53LiYOxi27kdHD0zvFMUWXLGxQtWyeqqDRvDagfWglHucIcaLxoxNwL8+e+9hVFIEskQAYkVToBCKMXTQDLarz8/J030Pmcv3ihbwB+jhnykMuyyNmht4kq0CNgnlcMCdVz0d3z/09puryIHJrD+A8y3TD4RM74snQuwc9u5bsckvRtRJKbP3GX5JaFZAqUyZNRJRJTn2OQRBhCpxhlZ2afkAPFIq2aVnEt/Ie6tmeRCzsW3lOxEH2K7MQSfSu/kRz7ELfCz3NJHj7rMzC+76Rhsas60t9CjmvMuGONEpctijDWONLCuch3Pdj6XpC+MVxpgBy2VUdkunb48YhXNW0jgFGM/BFRj+dMQOUbY8PjJjsmVV0joDruWATQG/M4C7O8iU0B7o6yVv4m8LDEN9CiR6r7H17m4xZseT3f+0QpMe7iQjz6XxTUFRQxXqzmNnloA1T7VjwPqIIzkj/u0V8nICG/ktLzp1OsCFatWXh7LbU+hwYl6gsFH/mFDqVxJ3+DKQivyf1NatzEwl62foVjGUSpvh3ymtmtUQ4JUkNDsXiRBWczaiGSuzD9Qi0ONdkAX3bewqmN4TfE+XIpCPxxHXwGq9Rv1IFjOdCX0iG436GHyTLC1tTUIKF5xV4Y0+cXIM=' | base64 -d > /etc/apt/keyrings/pgdg.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main\" > /etc/apt/sources.list.d/pgdg.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-15 && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/pgdg.list /etc/apt/keyrings/pgdg.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"postgres","version":"15","source":{"kind":"apt","package":"postgresql-client-15","packageVersion":"15","repository":"https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main","signingKeyFingerprint":"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"}}}}"####,
+            "16" => r####"{"id":"service-lando.php:db-client:postgres","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' 'mQINBE6XR8IBEACVdDKT2HEH1IyHzXkb4nIWAY7echjRxo7MTcj4vbXAyBKOfjjaUrBEJWHN6fjKJXOYWXHLIYg0hOGeW9qcSiaa1/rYIbOzjfGfhE4x0Y+NJHS1db0VG6GUj3qXaeyqIJGS2z7m0Thy4Lgr/LpZlZ78Nf1fliSzBlMo1sV7PpP/7zUO+aA4bKa8Rio3weMXQOZgclzgeSdqtwKnyKTQdXY5MkH1QXyFIk1nTfWwyqpJjHlgtwMic2cxjqG5nnV9rIYlTTjYG6RBglq0SmzF/raBnF4Lwjxq4qRqvRllBXdFu5+2pMfCIZ10HPRdqDCTN60DUix+BTzBUT30NzaLhZbOMT5RvQtvTVgWpeIn20i2NrPWNCUhhj490dKDLpK/v+A5/i8zPvN4c6MkDHi1FZfaoz3863dylUBR3Ip26oM0hHXf4/2UA/oA4pCl2W0hc4aNtozjKHkVjRx5Q8/hVYu+39csFWxo6YSB/KgIEw+0W8DiTII3RQj/OlD68ZDmGLyQPiJvaEtY9fDrcSpI0Esm0i4sjkNbuuh0Cvwwwqo5EF1zfkVjTqz2REYQGMJGc5LUbIpk5sMHo1HWV038TWxlDRwtOdzw08zQA6BeWe9FOokRPeR2AqhyaJJwOZJodKZ76S+LDwFkTLzEKnYPCzkoRwLrEdNt1M7wQBThnC5z6wARAQABtBxQb3N0Z3JlU1FMIERlYmlhbiBSZXBvc2l0b3J5iQJOBBMBCAA4AhsDBQsJCAcDBRUKCQgLBRYCAwEAAh4BAheAFiEEuXsK/KoaR/BE8kSgf8x9RqzMTPgFAlhtCD8ACgkQf8x9RqzMTPgECxAAk8uL+dwveTv6eH21tIHcltt8U3Ofajdo+D/ayO53LiYOxi27kdHD0zvFMUWXLGxQtWyeqqDRvDagfWglHucIcaLxoxNwL8+e+9hVFIEskQAYkVToBCKMXTQDLarz8/J030Pmcv3ihbwB+jhnykMuyyNmht4kq0CNgnlcMCdVz0d3z/09puryIHJrD+A8y3TD4RM74snQuwc9u5bsckvRtRJKbP3GX5JaFZAqUyZNRJRJTn2OQRBhCpxhlZ2afkAPFIq2aVnEt/Ie6tmeRCzsW3lOxEH2K7MQSfSu/kRz7ELfCz3NJHj7rMzC+76Rhsas60t9CjmvMuGONEpctijDWONLCuch3Pdj6XpC+MVxpgBy2VUdkunb48YhXNW0jgFGM/BFRj+dMQOUbY8PjJjsmVV0joDruWATQG/M4C7O8iU0B7o6yVv4m8LDEN9CiR6r7H17m4xZseT3f+0QpMe7iQjz6XxTUFRQxXqzmNnloA1T7VjwPqIIzkj/u0V8nICG/ktLzp1OsCFatWXh7LbU+hwYl6gsFH/mFDqVxJ3+DKQivyf1NatzEwl62foVjGUSpvh3ymtmtUQ4JUkNDsXiRBWczaiGSuzD9Qi0ONdkAX3bewqmN4TfE+XIpCPxxHXwGq9Rv1IFjOdCX0iG436GHyTLC1tTUIKF5xV4Y0+cXIM=' | base64 -d > /etc/apt/keyrings/pgdg.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main\" > /etc/apt/sources.list.d/pgdg.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-16 && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/pgdg.list /etc/apt/keyrings/pgdg.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"postgres","version":"16","source":{"kind":"apt","package":"postgresql-client-16","packageVersion":"16","repository":"https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main","signingKeyFingerprint":"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"}}}}"####,
+            "17" => r####"{"id":"service-lando.php:db-client:postgres","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' 'mQINBE6XR8IBEACVdDKT2HEH1IyHzXkb4nIWAY7echjRxo7MTcj4vbXAyBKOfjjaUrBEJWHN6fjKJXOYWXHLIYg0hOGeW9qcSiaa1/rYIbOzjfGfhE4x0Y+NJHS1db0VG6GUj3qXaeyqIJGS2z7m0Thy4Lgr/LpZlZ78Nf1fliSzBlMo1sV7PpP/7zUO+aA4bKa8Rio3weMXQOZgclzgeSdqtwKnyKTQdXY5MkH1QXyFIk1nTfWwyqpJjHlgtwMic2cxjqG5nnV9rIYlTTjYG6RBglq0SmzF/raBnF4Lwjxq4qRqvRllBXdFu5+2pMfCIZ10HPRdqDCTN60DUix+BTzBUT30NzaLhZbOMT5RvQtvTVgWpeIn20i2NrPWNCUhhj490dKDLpK/v+A5/i8zPvN4c6MkDHi1FZfaoz3863dylUBR3Ip26oM0hHXf4/2UA/oA4pCl2W0hc4aNtozjKHkVjRx5Q8/hVYu+39csFWxo6YSB/KgIEw+0W8DiTII3RQj/OlD68ZDmGLyQPiJvaEtY9fDrcSpI0Esm0i4sjkNbuuh0Cvwwwqo5EF1zfkVjTqz2REYQGMJGc5LUbIpk5sMHo1HWV038TWxlDRwtOdzw08zQA6BeWe9FOokRPeR2AqhyaJJwOZJodKZ76S+LDwFkTLzEKnYPCzkoRwLrEdNt1M7wQBThnC5z6wARAQABtBxQb3N0Z3JlU1FMIERlYmlhbiBSZXBvc2l0b3J5iQJOBBMBCAA4AhsDBQsJCAcDBRUKCQgLBRYCAwEAAh4BAheAFiEEuXsK/KoaR/BE8kSgf8x9RqzMTPgFAlhtCD8ACgkQf8x9RqzMTPgECxAAk8uL+dwveTv6eH21tIHcltt8U3Ofajdo+D/ayO53LiYOxi27kdHD0zvFMUWXLGxQtWyeqqDRvDagfWglHucIcaLxoxNwL8+e+9hVFIEskQAYkVToBCKMXTQDLarz8/J030Pmcv3ihbwB+jhnykMuyyNmht4kq0CNgnlcMCdVz0d3z/09puryIHJrD+A8y3TD4RM74snQuwc9u5bsckvRtRJKbP3GX5JaFZAqUyZNRJRJTn2OQRBhCpxhlZ2afkAPFIq2aVnEt/Ie6tmeRCzsW3lOxEH2K7MQSfSu/kRz7ELfCz3NJHj7rMzC+76Rhsas60t9CjmvMuGONEpctijDWONLCuch3Pdj6XpC+MVxpgBy2VUdkunb48YhXNW0jgFGM/BFRj+dMQOUbY8PjJjsmVV0joDruWATQG/M4C7O8iU0B7o6yVv4m8LDEN9CiR6r7H17m4xZseT3f+0QpMe7iQjz6XxTUFRQxXqzmNnloA1T7VjwPqIIzkj/u0V8nICG/ktLzp1OsCFatWXh7LbU+hwYl6gsFH/mFDqVxJ3+DKQivyf1NatzEwl62foVjGUSpvh3ymtmtUQ4JUkNDsXiRBWczaiGSuzD9Qi0ONdkAX3bewqmN4TfE+XIpCPxxHXwGq9Rv1IFjOdCX0iG436GHyTLC1tTUIKF5xV4Y0+cXIM=' | base64 -d > /etc/apt/keyrings/pgdg.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main\" > /etc/apt/sources.list.d/pgdg.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-17 && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/pgdg.list /etc/apt/keyrings/pgdg.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"postgres","version":"17","source":{"kind":"apt","package":"postgresql-client-17","packageVersion":"17","repository":"https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main","signingKeyFingerprint":"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"}}}}"####,
+            "18" => r####"{"id":"service-lando.php:db-client:postgres","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' 'mQINBE6XR8IBEACVdDKT2HEH1IyHzXkb4nIWAY7echjRxo7MTcj4vbXAyBKOfjjaUrBEJWHN6fjKJXOYWXHLIYg0hOGeW9qcSiaa1/rYIbOzjfGfhE4x0Y+NJHS1db0VG6GUj3qXaeyqIJGS2z7m0Thy4Lgr/LpZlZ78Nf1fliSzBlMo1sV7PpP/7zUO+aA4bKa8Rio3weMXQOZgclzgeSdqtwKnyKTQdXY5MkH1QXyFIk1nTfWwyqpJjHlgtwMic2cxjqG5nnV9rIYlTTjYG6RBglq0SmzF/raBnF4Lwjxq4qRqvRllBXdFu5+2pMfCIZ10HPRdqDCTN60DUix+BTzBUT30NzaLhZbOMT5RvQtvTVgWpeIn20i2NrPWNCUhhj490dKDLpK/v+A5/i8zPvN4c6MkDHi1FZfaoz3863dylUBR3Ip26oM0hHXf4/2UA/oA4pCl2W0hc4aNtozjKHkVjRx5Q8/hVYu+39csFWxo6YSB/KgIEw+0W8DiTII3RQj/OlD68ZDmGLyQPiJvaEtY9fDrcSpI0Esm0i4sjkNbuuh0Cvwwwqo5EF1zfkVjTqz2REYQGMJGc5LUbIpk5sMHo1HWV038TWxlDRwtOdzw08zQA6BeWe9FOokRPeR2AqhyaJJwOZJodKZ76S+LDwFkTLzEKnYPCzkoRwLrEdNt1M7wQBThnC5z6wARAQABtBxQb3N0Z3JlU1FMIERlYmlhbiBSZXBvc2l0b3J5iQJOBBMBCAA4AhsDBQsJCAcDBRUKCQgLBRYCAwEAAh4BAheAFiEEuXsK/KoaR/BE8kSgf8x9RqzMTPgFAlhtCD8ACgkQf8x9RqzMTPgECxAAk8uL+dwveTv6eH21tIHcltt8U3Ofajdo+D/ayO53LiYOxi27kdHD0zvFMUWXLGxQtWyeqqDRvDagfWglHucIcaLxoxNwL8+e+9hVFIEskQAYkVToBCKMXTQDLarz8/J030Pmcv3ihbwB+jhnykMuyyNmht4kq0CNgnlcMCdVz0d3z/09puryIHJrD+A8y3TD4RM74snQuwc9u5bsckvRtRJKbP3GX5JaFZAqUyZNRJRJTn2OQRBhCpxhlZ2afkAPFIq2aVnEt/Ie6tmeRCzsW3lOxEH2K7MQSfSu/kRz7ELfCz3NJHj7rMzC+76Rhsas60t9CjmvMuGONEpctijDWONLCuch3Pdj6XpC+MVxpgBy2VUdkunb48YhXNW0jgFGM/BFRj+dMQOUbY8PjJjsmVV0joDruWATQG/M4C7O8iU0B7o6yVv4m8LDEN9CiR6r7H17m4xZseT3f+0QpMe7iQjz6XxTUFRQxXqzmNnloA1T7VjwPqIIzkj/u0V8nICG/ktLzp1OsCFatWXh7LbU+hwYl6gsFH/mFDqVxJ3+DKQivyf1NatzEwl62foVjGUSpvh3ymtmtUQ4JUkNDsXiRBWczaiGSuzD9Qi0ONdkAX3bewqmN4TfE+XIpCPxxHXwGq9Rv1IFjOdCX0iG436GHyTLC1tTUIKF5xV4Y0+cXIM=' | base64 -d > /etc/apt/keyrings/pgdg.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main\" > /etc/apt/sources.list.d/pgdg.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-18 && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/pgdg.list /etc/apt/keyrings/pgdg.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"postgres","version":"18","source":{"kind":"apt","package":"postgresql-client-18","packageVersion":"18","repository":"https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main","signingKeyFingerprint":"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"}}}}"####,
+            "19" => r####"{"id":"service-lando.php:db-client:postgres","phase":"build","command":"set -eux && export DEBIAN_FRONTEND=noninteractive && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates && mkdir -p /etc/apt/keyrings && printf '%s' 'mQINBE6XR8IBEACVdDKT2HEH1IyHzXkb4nIWAY7echjRxo7MTcj4vbXAyBKOfjjaUrBEJWHN6fjKJXOYWXHLIYg0hOGeW9qcSiaa1/rYIbOzjfGfhE4x0Y+NJHS1db0VG6GUj3qXaeyqIJGS2z7m0Thy4Lgr/LpZlZ78Nf1fliSzBlMo1sV7PpP/7zUO+aA4bKa8Rio3weMXQOZgclzgeSdqtwKnyKTQdXY5MkH1QXyFIk1nTfWwyqpJjHlgtwMic2cxjqG5nnV9rIYlTTjYG6RBglq0SmzF/raBnF4Lwjxq4qRqvRllBXdFu5+2pMfCIZ10HPRdqDCTN60DUix+BTzBUT30NzaLhZbOMT5RvQtvTVgWpeIn20i2NrPWNCUhhj490dKDLpK/v+A5/i8zPvN4c6MkDHi1FZfaoz3863dylUBR3Ip26oM0hHXf4/2UA/oA4pCl2W0hc4aNtozjKHkVjRx5Q8/hVYu+39csFWxo6YSB/KgIEw+0W8DiTII3RQj/OlD68ZDmGLyQPiJvaEtY9fDrcSpI0Esm0i4sjkNbuuh0Cvwwwqo5EF1zfkVjTqz2REYQGMJGc5LUbIpk5sMHo1HWV038TWxlDRwtOdzw08zQA6BeWe9FOokRPeR2AqhyaJJwOZJodKZ76S+LDwFkTLzEKnYPCzkoRwLrEdNt1M7wQBThnC5z6wARAQABtBxQb3N0Z3JlU1FMIERlYmlhbiBSZXBvc2l0b3J5iQJOBBMBCAA4AhsDBQsJCAcDBRUKCQgLBRYCAwEAAh4BAheAFiEEuXsK/KoaR/BE8kSgf8x9RqzMTPgFAlhtCD8ACgkQf8x9RqzMTPgECxAAk8uL+dwveTv6eH21tIHcltt8U3Ofajdo+D/ayO53LiYOxi27kdHD0zvFMUWXLGxQtWyeqqDRvDagfWglHucIcaLxoxNwL8+e+9hVFIEskQAYkVToBCKMXTQDLarz8/J030Pmcv3ihbwB+jhnykMuyyNmht4kq0CNgnlcMCdVz0d3z/09puryIHJrD+A8y3TD4RM74snQuwc9u5bsckvRtRJKbP3GX5JaFZAqUyZNRJRJTn2OQRBhCpxhlZ2afkAPFIq2aVnEt/Ie6tmeRCzsW3lOxEH2K7MQSfSu/kRz7ELfCz3NJHj7rMzC+76Rhsas60t9CjmvMuGONEpctijDWONLCuch3Pdj6XpC+MVxpgBy2VUdkunb48YhXNW0jgFGM/BFRj+dMQOUbY8PjJjsmVV0joDruWATQG/M4C7O8iU0B7o6yVv4m8LDEN9CiR6r7H17m4xZseT3f+0QpMe7iQjz6XxTUFRQxXqzmNnloA1T7VjwPqIIzkj/u0V8nICG/ktLzp1OsCFatWXh7LbU+hwYl6gsFH/mFDqVxJ3+DKQivyf1NatzEwl62foVjGUSpvh3ymtmtUQ4JUkNDsXiRBWczaiGSuzD9Qi0ONdkAX3bewqmN4TfE+XIpCPxxHXwGq9Rv1IFjOdCX0iG436GHyTLC1tTUIKF5xV4Y0+cXIM=' | base64 -d > /etc/apt/keyrings/pgdg.gpg && printf '%s\\n' \"deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main\" > /etc/apt/sources.list.d/pgdg.list && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && apt-get -o Acquire::Retries=3 install -y --no-install-recommends postgresql-client-19 && rm -rf /var/lib/apt/lists/* /etc/apt/sources.list.d/pgdg.list /etc/apt/keyrings/pgdg.gpg","user":"root","dependsOn":["service-lando.php:prerequisites"],"buildKeyInputs":{"dbClient":{"family":"postgres","version":"19","source":{"kind":"apt","package":"postgresql-client-19","packageVersion":"19","repository":"https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main","signingKeyFingerprint":"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"}}}}"####,
+            _ => "null",
+        },
+        _ => "null",
+    }
+    std.json.Value.parse(text) catch { _ => .Null }
+}
+
+pub fn php_xhprof_collector_on() -> str { r####"<?php
+// Lando mounts this file because this service sets xhprof: in the Landofile.
+// It profiles web requests and scripts and sends the results to the app's xhgui service.
+// On: every web request. Off: only web requests that carry XHPROF_TRIGGER.
+// Either way, a script is profiled only when its environment sets XHPROF_TRIGGER.
+namespace Lando;
+
+if (
+    \PHP_SAPI !== 'phpdbg'
+    && (\PHP_SAPI !== 'cli' || (string) \getenv('XHPROF_TRIGGER') !== '')
+    && !\class_exists(XhprofCollector::class, false)
+) {
+    final class XhprofCollector
+    {
+        private const SERVER_FIELDS = [
+            'REQUEST_METHOD', 'SERVER_NAME', 'REQUEST_TIME', 'REQUEST_TIME_FLOAT', 'DOCUMENT_ROOT', 'SCRIPT_NAME',
+        ];
+        /** A script's $_SERVER also holds its whole environment, so the other names could be anything there. */
+        private const SCRIPT_FIELDS = ['REQUEST_TIME', 'REQUEST_TIME_FLOAT', 'SCRIPT_NAME'];
+
+        private static string $xhgui;
+        private static float $started;
+        private static int $process;
+        private static array $server;
+        /** Without and with the query parameter names. XHGui groups runs by the first. */
+        private static array $url;
+        private static ?self $pending = null;
+
+        private function __construct(private bool $last)
+        {
+        }
+
+        public static function start(): void
+        {
+            $script = \PHP_SAPI === 'cli';
+            if (!$script) {
+                self::answerStatusCheck();
+            }
+            if (!($script ? self::runsScriptFile() : self::wantsRequest())) {
+                return;
+            }
+            self::$xhgui = (string) \getenv('LANDO_XHGUI_URL');
+            if (self::$xhgui === '' || !\function_exists('xhprof_enable')) {
+                return;
+            }
+            self::$started = \microtime(true);
+            self::$process = (int) \getmypid();
+            // Read now: apps rewrite $_SERVER. Nothing outside these lists ever leaves the container.
+            self::$server = $script
+                ? ['REQUEST_METHOD' => 'CLI'] + \array_intersect_key($_SERVER, \array_flip(self::SCRIPT_FIELDS))
+                : \array_intersect_key($_SERVER, \array_flip(self::SERVER_FIELDS));
+            self::$url = $script ? self::scriptName() : self::requestUrl();
+            \register_shutdown_function([self::class, 'atShutdown']);
+            \xhprof_enable(\XHPROF_FLAGS_CPU | \XHPROF_FLAGS_MEMORY);
+        }
+
+        private static function wantsRequest(): bool
+        {
+            if (isset($_GET['XHPROF_TRIGGER']) || isset($_POST['XHPROF_TRIGGER']) || isset($_COOKIE['XHPROF_TRIGGER'])) {
+                return true;
+            }
+            // Lando's own check of the app's URLs is not a request anyone wants to read about.
+            return !@\is_file('/usr/local/etc/php/conf.d/zz-lando-xhprof-off')
+                && ($_SERVER['HTTP_USER_AGENT'] ?? '') !== 'Lando URL check';
+        }
+
+        /** Code from standard input or an interactive shell has no file, and so no name to show. */
+        private static function runsScriptFile(): bool
+        {
+            return ($_SERVER['SCRIPT_FILENAME'] ?? '') !== '';
+        }
+
+        /** The script, and its command when the first argument reads like one. Other arguments can hold secrets. */
+        private static function scriptName(): array
+        {
+            $command = (string) ($_SERVER['argv'][1] ?? '');
+            $name = \basename((string) $_SERVER['SCRIPT_FILENAME'])
+                . (\preg_match('/^[a-z]+(?:[:_-][a-z]+)*$/D', $command) === 1 ? " $command" : '');
+            return [$name, $name];
+        }
+
+        private static function requestUrl(): array
+        {
+            [$path, $query] = \explode('?', (string) ($_SERVER['REQUEST_URI'] ?? '/'), 2) + [1 => ''];
+            $path = (string) \preg_replace('~^[a-z][a-z0-9+.-]*://[^/]*~i', '', $path);
+            $path = $path === '' ? '/' : $path;
+            $names = [];
+            foreach ($query === '' ? [] : \explode('&', $query) as $pair) {
+                [$name, $value] = \explode('=', $pair, 2) + [1 => ''];
+                // PHP reads several spellings as one name, such as XHPROF.TRIGGER and XHPROF_TRIGGER[].
+                \parse_str($pair, $parsed);
+                if (!isset($parsed['XHPROF_TRIGGER'])) {
+                    // Without a value this could be a bare token rather than a name.
+                    $names[] = \trim($value, '=') === '' ? '*' : "$name=*";
+                }
+            }
+            return [$path, $path . ($names === [] ? '' : '?' . \implode('&', $names))];
+        }
+
+        /** Tells lando xhprof status that this file runs in web requests. */
+        private static function answerStatusCheck(): void
+        {
+            $probe = (string) ($_SERVER['HTTP_X_LANDO_XHPROF_PROBE'] ?? '');
+            if (\preg_match('/^[0-9a-f]{32}$/D', $probe) === 1 && @\is_file('/usr/local/etc/php/conf.d/zz-lando-xhprof-probe-' . $probe)) {
+                echo "lando-xhprof $probe";
+                exit;
+            }
+        }
+
+        /**
+         * A fatal error skips the destructors of every object that exists by then, so the first
+         * object is created here. Its destructor creates the second while PHP runs destructors,
+         * which puts that one behind all the app's objects.
+         */
+        public static function atShutdown(): void
+        {
+            self::$pending = new self(false);
+        }
+
+        public function __destruct()
+        {
+            if (!$this->last) {
+                self::$pending = new self(true);
+                return;
+            }
+            // A forked child inherits this object. Only the process that started profiling sends the profile.
+            if (\getmypid() !== self::$process) {
+                return;
+            }
+            try {
+                $problem = self::finish();
+            } catch (\Throwable $error) {
+                $problem = $error->getMessage();
+            }
+            if ($problem !== null) {
+                \error_log("Lando did not save this profile to XHGui at " . self::$xhgui . ": $problem");
+            }
+        }
+
+        private static function finish(): ?string
+        {
+            $profile = \xhprof_disable();
+            if (!\is_array($profile) || !isset($profile['main()'])) {
+                return 'the app stopped XHProf itself.';
+            }
+            // Free the session and the visitor before the upload. PHP ends open output buffers after
+            // this, and a callback on one can still write to the session or throw, so then both wait.
+            // PHP gives every buffer without a callback this one name.
+            if (\array_diff(\ob_list_handlers(), ['default output handler']) === []) {
+                if (\function_exists('session_status') && \session_status() === \PHP_SESSION_ACTIVE) {
+                    \session_write_close();
+                }
+                if (\function_exists('fastcgi_finish_request')) {
+                    \fastcgi_finish_request();
+                }
+            }
+            // The app's own error handler must not hear about anything below.
+            \set_error_handler(static fn (): bool => true);
+            try {
+                return self::send($profile);
+            } finally {
+                \restore_error_handler();
+            }
+        }
+
+        private static function send(array $profile): ?string
+        {
+            if (!\function_exists('curl_init')) {
+                return 'the PHP curl extension is not loaded.';
+            }
+            \set_time_limit(0);
+            \ini_set('memory_limit', '-1');
+            $limit = \trim((string) \ini_get('memory_limit'));
+            $bytes = (int) $limit * (['k' => 1 << 10, 'm' => 1 << 20, 'g' => 1 << 30][\strtolower(\substr($limit, -1))] ?? 1);
+            if ($bytes > 0 && \memory_get_usage() + 600 * \count($profile) > $bytes) {
+                return 'it lists ' . \count($profile) . " function calls, too many for PHP's memory_limit of $limit, which this server does not let Lando raise.";
+            }
+            foreach ($profile as $call => $_) {
+                if (\str_contains((string) $call, self::class)) {
+                    unset($profile[$call]);
+                }
+            }
+            $body = \json_encode([
+                'profile' => $profile,
+                'meta' => [
+                    'url' => self::$url[1],
+                    'simple_url' => self::$url[0],
+                    'get' => new \stdClass(),
+                    'env' => new \stdClass(),
+                    'SERVER' => self::$server,
+                    // XHGui joins the two with a dot, so the microseconds need their leading zeros.
+                    'request_ts_micro' => ['sec' => (int) self::$started, 'usec' => \substr(\sprintf('%.6F', self::$started), -6)],
+                ],
+            ], \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_PARTIAL_OUTPUT_ON_ERROR | \JSON_UNESCAPED_SLASHES);
+            unset($profile);
+            if (!\is_string($body)) {
+                return \json_last_error_msg() . '.';
+            }
+            $upload = \curl_init(self::$xhgui . '/run/import');
+            \curl_setopt_array($upload, [
+                \CURLOPT_POST => true,
+                \CURLOPT_POSTFIELDS => $body,
+                \CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Expect:'],
+                \CURLOPT_RETURNTRANSFER => true,
+                \CURLOPT_PROXY => '',
+                \CURLOPT_NOSIGNAL => true,
+                \CURLOPT_CONNECTTIMEOUT_MS => 500,
+                // Usually milliseconds; XHGui needs longer to store a large profile.
+                \CURLOPT_TIMEOUT => 3 + \intdiv(\strlen($body), 1 << 20),
+            ]);
+            $answer = \curl_exec($upload);
+            if ($answer === false) {
+                return \curl_error($upload) . '.';
+            }
+            $status = \curl_getinfo($upload, \CURLINFO_RESPONSE_CODE);
+            return $status === 200 ? null : "it answered HTTP $status.";
+        }
+    }
+
+    try {
+        XhprofCollector::start();
+    } catch (\Throwable $error) {
+        \error_log('Lando could not start XHProf: ' . $error->getMessage());
+        unset($error);
+    }
+}
+"#### }
+
+pub fn php_xhprof_collector_off() -> str { r####"<?php
+// Lando mounts this file because this service sets xhprof: in the Landofile.
+// It profiles web requests and scripts and sends the results to the app's xhgui service.
+// On: every web request. Off: only web requests that carry XHPROF_TRIGGER.
+// Either way, a script is profiled only when its environment sets XHPROF_TRIGGER.
+namespace Lando;
+
+if (
+    \PHP_SAPI !== 'phpdbg'
+    && (\PHP_SAPI !== 'cli' || (string) \getenv('XHPROF_TRIGGER') !== '')
+    && !\class_exists(XhprofCollector::class, false)
+) {
+    final class XhprofCollector
+    {
+        private const SERVER_FIELDS = [
+            'REQUEST_METHOD', 'SERVER_NAME', 'REQUEST_TIME', 'REQUEST_TIME_FLOAT', 'DOCUMENT_ROOT', 'SCRIPT_NAME',
+        ];
+        /** A script's $_SERVER also holds its whole environment, so the other names could be anything there. */
+        private const SCRIPT_FIELDS = ['REQUEST_TIME', 'REQUEST_TIME_FLOAT', 'SCRIPT_NAME'];
+
+        private static string $xhgui;
+        private static float $started;
+        private static int $process;
+        private static array $server;
+        /** Without and with the query parameter names. XHGui groups runs by the first. */
+        private static array $url;
+        private static ?self $pending = null;
+
+        private function __construct(private bool $last)
+        {
+        }
+
+        public static function start(): void
+        {
+            $script = \PHP_SAPI === 'cli';
+            if (!$script) {
+                self::answerStatusCheck();
+            }
+            if (!($script ? self::runsScriptFile() : self::wantsRequest())) {
+                return;
+            }
+            self::$xhgui = (string) \getenv('LANDO_XHGUI_URL');
+            if (self::$xhgui === '' || !\function_exists('xhprof_enable')) {
+                return;
+            }
+            self::$started = \microtime(true);
+            self::$process = (int) \getmypid();
+            // Read now: apps rewrite $_SERVER. Nothing outside these lists ever leaves the container.
+            self::$server = $script
+                ? ['REQUEST_METHOD' => 'CLI'] + \array_intersect_key($_SERVER, \array_flip(self::SCRIPT_FIELDS))
+                : \array_intersect_key($_SERVER, \array_flip(self::SERVER_FIELDS));
+            self::$url = $script ? self::scriptName() : self::requestUrl();
+            \register_shutdown_function([self::class, 'atShutdown']);
+            \xhprof_enable(\XHPROF_FLAGS_CPU | \XHPROF_FLAGS_MEMORY);
+        }
+
+        private static function wantsRequest(): bool
+        {
+            if (isset($_GET['XHPROF_TRIGGER']) || isset($_POST['XHPROF_TRIGGER']) || isset($_COOKIE['XHPROF_TRIGGER'])) {
+                return true;
+            }
+            // Lando's own check of the app's URLs is not a request anyone wants to read about.
+            return @\is_file('/usr/local/etc/php/conf.d/zz-lando-xhprof-on')
+                && ($_SERVER['HTTP_USER_AGENT'] ?? '') !== 'Lando URL check';
+        }
+
+        /** Code from standard input or an interactive shell has no file, and so no name to show. */
+        private static function runsScriptFile(): bool
+        {
+            return ($_SERVER['SCRIPT_FILENAME'] ?? '') !== '';
+        }
+
+        /** The script, and its command when the first argument reads like one. Other arguments can hold secrets. */
+        private static function scriptName(): array
+        {
+            $command = (string) ($_SERVER['argv'][1] ?? '');
+            $name = \basename((string) $_SERVER['SCRIPT_FILENAME'])
+                . (\preg_match('/^[a-z]+(?:[:_-][a-z]+)*$/D', $command) === 1 ? " $command" : '');
+            return [$name, $name];
+        }
+
+        private static function requestUrl(): array
+        {
+            [$path, $query] = \explode('?', (string) ($_SERVER['REQUEST_URI'] ?? '/'), 2) + [1 => ''];
+            $path = (string) \preg_replace('~^[a-z][a-z0-9+.-]*://[^/]*~i', '', $path);
+            $path = $path === '' ? '/' : $path;
+            $names = [];
+            foreach ($query === '' ? [] : \explode('&', $query) as $pair) {
+                [$name, $value] = \explode('=', $pair, 2) + [1 => ''];
+                // PHP reads several spellings as one name, such as XHPROF.TRIGGER and XHPROF_TRIGGER[].
+                \parse_str($pair, $parsed);
+                if (!isset($parsed['XHPROF_TRIGGER'])) {
+                    // Without a value this could be a bare token rather than a name.
+                    $names[] = \trim($value, '=') === '' ? '*' : "$name=*";
+                }
+            }
+            return [$path, $path . ($names === [] ? '' : '?' . \implode('&', $names))];
+        }
+
+        /** Tells lando xhprof status that this file runs in web requests. */
+        private static function answerStatusCheck(): void
+        {
+            $probe = (string) ($_SERVER['HTTP_X_LANDO_XHPROF_PROBE'] ?? '');
+            if (\preg_match('/^[0-9a-f]{32}$/D', $probe) === 1 && @\is_file('/usr/local/etc/php/conf.d/zz-lando-xhprof-probe-' . $probe)) {
+                echo "lando-xhprof $probe";
+                exit;
+            }
+        }
+
+        /**
+         * A fatal error skips the destructors of every object that exists by then, so the first
+         * object is created here. Its destructor creates the second while PHP runs destructors,
+         * which puts that one behind all the app's objects.
+         */
+        public static function atShutdown(): void
+        {
+            self::$pending = new self(false);
+        }
+
+        public function __destruct()
+        {
+            if (!$this->last) {
+                self::$pending = new self(true);
+                return;
+            }
+            // A forked child inherits this object. Only the process that started profiling sends the profile.
+            if (\getmypid() !== self::$process) {
+                return;
+            }
+            try {
+                $problem = self::finish();
+            } catch (\Throwable $error) {
+                $problem = $error->getMessage();
+            }
+            if ($problem !== null) {
+                \error_log("Lando did not save this profile to XHGui at " . self::$xhgui . ": $problem");
+            }
+        }
+
+        private static function finish(): ?string
+        {
+            $profile = \xhprof_disable();
+            if (!\is_array($profile) || !isset($profile['main()'])) {
+                return 'the app stopped XHProf itself.';
+            }
+            // Free the session and the visitor before the upload. PHP ends open output buffers after
+            // this, and a callback on one can still write to the session or throw, so then both wait.
+            // PHP gives every buffer without a callback this one name.
+            if (\array_diff(\ob_list_handlers(), ['default output handler']) === []) {
+                if (\function_exists('session_status') && \session_status() === \PHP_SESSION_ACTIVE) {
+                    \session_write_close();
+                }
+                if (\function_exists('fastcgi_finish_request')) {
+                    \fastcgi_finish_request();
+                }
+            }
+            // The app's own error handler must not hear about anything below.
+            \set_error_handler(static fn (): bool => true);
+            try {
+                return self::send($profile);
+            } finally {
+                \restore_error_handler();
+            }
+        }
+
+        private static function send(array $profile): ?string
+        {
+            if (!\function_exists('curl_init')) {
+                return 'the PHP curl extension is not loaded.';
+            }
+            \set_time_limit(0);
+            \ini_set('memory_limit', '-1');
+            $limit = \trim((string) \ini_get('memory_limit'));
+            $bytes = (int) $limit * (['k' => 1 << 10, 'm' => 1 << 20, 'g' => 1 << 30][\strtolower(\substr($limit, -1))] ?? 1);
+            if ($bytes > 0 && \memory_get_usage() + 600 * \count($profile) > $bytes) {
+                return 'it lists ' . \count($profile) . " function calls, too many for PHP's memory_limit of $limit, which this server does not let Lando raise.";
+            }
+            foreach ($profile as $call => $_) {
+                if (\str_contains((string) $call, self::class)) {
+                    unset($profile[$call]);
+                }
+            }
+            $body = \json_encode([
+                'profile' => $profile,
+                'meta' => [
+                    'url' => self::$url[1],
+                    'simple_url' => self::$url[0],
+                    'get' => new \stdClass(),
+                    'env' => new \stdClass(),
+                    'SERVER' => self::$server,
+                    // XHGui joins the two with a dot, so the microseconds need their leading zeros.
+                    'request_ts_micro' => ['sec' => (int) self::$started, 'usec' => \substr(\sprintf('%.6F', self::$started), -6)],
+                ],
+            ], \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_PARTIAL_OUTPUT_ON_ERROR | \JSON_UNESCAPED_SLASHES);
+            unset($profile);
+            if (!\is_string($body)) {
+                return \json_last_error_msg() . '.';
+            }
+            $upload = \curl_init(self::$xhgui . '/run/import');
+            \curl_setopt_array($upload, [
+                \CURLOPT_POST => true,
+                \CURLOPT_POSTFIELDS => $body,
+                \CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Expect:'],
+                \CURLOPT_RETURNTRANSFER => true,
+                \CURLOPT_PROXY => '',
+                \CURLOPT_NOSIGNAL => true,
+                \CURLOPT_CONNECTTIMEOUT_MS => 500,
+                // Usually milliseconds; XHGui needs longer to store a large profile.
+                \CURLOPT_TIMEOUT => 3 + \intdiv(\strlen($body), 1 << 20),
+            ]);
+            $answer = \curl_exec($upload);
+            if ($answer === false) {
+                return \curl_error($upload) . '.';
+            }
+            $status = \curl_getinfo($upload, \CURLINFO_RESPONSE_CODE);
+            return $status === 200 ? null : "it answered HTTP $status.";
+        }
+    }
+
+    try {
+        XhprofCollector::start();
+    } catch (\Throwable $error) {
+        \error_log('Lando could not start XHProf: ' . $error->getMessage());
+        unset($error);
+    }
+}
+"#### }
+
+pub fn php_xhprof_ini() -> str { r####"; Lando writes this file because this service sets xhprof: in the Landofile.
+auto_prepend_file = "/usr/local/etc/php/conf.d/zz-lando-xhprof.php"
+"#### }
+
+pub fn php_xhprof_tooling_script() -> str { r####"set -eu
+report=$1 service=$2 start=$3 via=$4 port=$5 webroot=$6 check=
+shift 6
+case "${1:-status}" in
+  on) touch /usr/local/etc/php/conf.d/zz-lando-xhprof-on; rm -f /usr/local/etc/php/conf.d/zz-lando-xhprof-off ;;
+  off) touch /usr/local/etc/php/conf.d/zz-lando-xhprof-off; rm -f /usr/local/etc/php/conf.d/zz-lando-xhprof-on ;;
+  status) check=status ;;
+  *) echo "Use lando $0 on, lando $0 off, or lando $0 status."; exit 1 ;;
+esac
+exec php -r "$report" -- "$0" "$service" "$start" "$via" "$port" "$webroot" "$check""#### }
+
+pub fn php_xhprof_status_script() -> str { r####"[, $task, $service, $start, $via, $port, $webroot, $check] = $argv;
+$collector = '/usr/local/etc/php/conf.d/zz-lando-xhprof.php';
+$version = phpversion('xhprof');
+if ($version === false) {
+    echo "XHProf not installed. Run lando rebuild to install it.\n";
+    exit(1);
+}
+$on = $start === 'on' ? !is_file('/usr/local/etc/php/conf.d/zz-lando-xhprof-off') : is_file('/usr/local/etc/php/conf.d/zz-lando-xhprof-on');
+echo "XHProf $version is ", $on ? 'on: every web request is profiled' : 'off: only web requests with XHPROF_TRIGGER are profiled', ".\n";
+echo "Service: $service\n";
+
+$token = bin2hex(random_bytes(16));
+$askApache = static function () use ($token, $port, $webroot): array {
+    $url = "http://127.0.0.1:$port/" . (is_file("$webroot/index.php") ? 'index.php' : '');
+    $request = curl_init($url);
+    curl_setopt_array($request, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_PROXY => '',
+        CURLOPT_TIMEOUT => 3,
+        CURLOPT_HTTPHEADER => ["X-Lando-Xhprof-Probe: $token", 'X-Forwarded-Proto: https'],
+    ]);
+    $body = curl_exec($request);
+    $problem = $body === false ? 'failed: ' . curl_error($request) : 'answered HTTP ' . curl_getinfo($request, CURLINFO_RESPONSE_CODE);
+    return [(string) $body, "A test request to $url $problem."];
+};
+$askFpm = static function () use ($token, $port, $webroot): array {
+    $script = "$webroot/index.php";
+    if (!is_file($script)) {
+        return ['', "There is no $script to send a test request to."];
+    }
+    $socket = @stream_socket_client("tcp://127.0.0.1:$port", $code, $error, 1);
+    if ($socket === false) {
+        return ['', "PHP-FPM does not answer on port $port: $error."];
+    }
+    stream_set_timeout($socket, 3);
+    $record = static fn (int $type, string $body): string => pack('CCnnCC', 1, $type, 1, strlen($body), 0, 0) . $body;
+    $size = static fn (string $text): string => strlen($text) < 128 ? chr(strlen($text)) : pack('N', strlen($text) | 0x80000000);
+    $params = '';
+    foreach ([
+        'GATEWAY_INTERFACE' => 'CGI/1.1', 'SERVER_PROTOCOL' => 'HTTP/1.1', 'REQUEST_METHOD' => 'GET', 'SERVER_NAME' => 'localhost',
+        'DOCUMENT_ROOT' => $webroot, 'SCRIPT_FILENAME' => $script, 'SCRIPT_NAME' => '/index.php', 'REQUEST_URI' => '/index.php',
+        'HTTPS' => 'on', 'HTTP_HOST' => 'localhost', 'HTTP_X_LANDO_XHPROF_PROBE' => $token,
+    ] as $name => $value) {
+        $params .= $size($name) . $size($value) . $name . $value;
+    }
+    fwrite($socket, $record(1, pack('nCx5', 1, 0)) . $record(4, $params) . $record(4, '') . $record(5, ''));
+    $body = '';
+    while (strlen($header = (string) stream_get_contents($socket, 8)) === 8) {
+        ['type' => $type, 'length' => $length, 'padding' => $padding] = unpack('Cversion/Ctype/nid/nlength/Cpadding', $header);
+        $content = $length === 0 ? '' : stream_get_contents($socket, $length);
+        if ($padding > 0) {
+            stream_get_contents($socket, $padding);
+        }
+        if ($type === 6) {
+            $body .= $content;
+        } elseif ($type === 3) {
+            break;
+        }
+    }
+    return [$body, "A test request for $script did not reach it."];
+};
+/** The file a web request loads instead of the collector, and where that is set. */
+$replacement = static function () use ($via, $webroot, $collector): ?array {
+    if ($via === 'fpm') {
+        $settings = @parse_ini_file("$webroot/.user.ini", false, INI_SCANNER_RAW) ?: [];
+        if (isset($settings['auto_prepend_file'])) {
+            return ["$webroot/.user.ini", trim($settings['auto_prepend_file'], '"\'')];
+        }
+    } elseif (preg_match('/^\s*php_value\s+auto_prepend_file\s+(\S+)/mi', (string) @file_get_contents("$webroot/.htaccess"), $match) === 1) {
+        return ["$webroot/.htaccess", trim($match[1], '"\'')];
+    }
+    $current = (string) ini_get('auto_prepend_file');
+    return $current === $collector ? null : ['your PHP configuration', $current];
+};
+
+if ($via === 'cli') {
+    echo "Collector: installed. Lando starts no web server in this service. Profile a script with:\n";
+    echo "  lando exec $service -- env XHPROF_TRIGGER=1 php <script>\n";
+} else {
+    $probe = "/usr/local/etc/php/conf.d/zz-lando-xhprof-probe-$token";
+    touch($probe);
+    try {
+        [$answer, $problem] = $via === 'fpm' ? $askFpm() : $askApache();
+    } finally {
+        unlink($probe);
+    }
+    if (str_contains($answer, "lando-xhprof $token")) {
+        echo "Collector: loaded in web requests\n";
+    } elseif (($found = $replacement()) !== null) {
+        [$where, $file] = $found;
+        $empty = in_array(strtolower($file), ['', 'none'], true);
+        $loads = $empty ? 'turns auto_prepend_file off' : "sets auto_prepend_file to $file";
+        echo "Collector: not running, so no web request is profiled. $where $loads.\n";
+        echo $empty
+            ? "Remove that setting to profile this service.\n"
+            : "Remove that setting, or add this line to $file: require_once '$collector';\n";
+    } else {
+        echo "Collector: not confirmed. $problem\n";
+    }
+}
+
+$xhgui = (string) getenv('LANDO_XHGUI_URL');
+echo "Upload: $xhgui\n";
+if ($check !== '') {
+    $request = curl_init("$xhgui/");
+    curl_setopt_array($request, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_CONNECTTIMEOUT => 1, CURLOPT_TIMEOUT => 2]);
+    $answer = curl_exec($request);
+    $status = curl_getinfo($request, CURLINFO_RESPONSE_CODE);
+    if ($answer !== false && $status === 200) {
+        echo "XHGui: reachable\n";
+    } else {
+        $name = parse_url($xhgui, PHP_URL_HOST);
+        echo 'XHGui: not reachable (', $answer === false ? curl_error($request) : "HTTP $status", ")\n";
+        echo "Start it with lando start -s $name, or see what went wrong with lando logs -s $name.\n";
+    }
+}
+if (!$on) {
+    echo "Profile every web request with lando $task on.\n";
+}
+if ($on !== ($start === 'on')) {
+    echo "XHProf is $start again after Lando recreates this container.\n";
+}"#### }
+
 pub fn error_page(status: str) -> str {
     match status {
         "403" => r####"<!doctype html>
@@ -570,4 +1198,762 @@ pub fn error_page(status: str) -> str {
 "####,
         _ => "",
     }
+}
+
+pub fn core_service_env_keys() -> Vec<str> {
+    let keys: Vec<str> = [r####"LANDO"####, r####"LANDO_APP_KIND"####, r####"LANDO_APP_NAME"####, r####"LANDO_APP_ROOT"####, r####"LANDO_CA_BUNDLE"####, r####"LANDO_CA_CERT"####, r####"LANDO_CA_DIR"####, r####"LANDO_DB_NAME"####, r####"LANDO_DB_PASSWORD"####, r####"LANDO_DB_PORT"####, r####"LANDO_DB_ROOT_PASSWORD"####, r####"LANDO_DB_USER"####, r####"LANDO_HOST_GID"####, r####"LANDO_HOST_HOME"####, r####"LANDO_HOST_IP"####, r####"LANDO_HOST_OS"####, r####"LANDO_HOST_PROXY_DEPTH"####, r####"LANDO_HOST_PROXY_SOCKET"####, r####"LANDO_HOST_PROXY_TRANSPORT"####, r####"LANDO_HOST_PROXY_URL"####, r####"LANDO_HOST_UID"####, r####"LANDO_HOST_USER"####, r####"LANDO_LOCAL_CA_CERT"####, r####"LANDO_MAIL_HOST"####, r####"LANDO_MAIL_PORT"####, r####"LANDO_PROJECT"####, r####"LANDO_PROJECT_MOUNT"####, r####"LANDO_SERVICE_API"####, r####"LANDO_SERVICE_CERT"####, r####"LANDO_SERVICE_FROM"####, r####"LANDO_SERVICE_KEY"####, r####"LANDO_SERVICE_NAME"####, r####"LANDO_SERVICE_TYPE"####, r####"LANDO_WEBROOT"####, r####"LANDO_XHGUI_URL"####]
+    keys
+}
+
+pub fn data_type_known(id: str) -> bool {
+    match id {
+        r####"elasticsearch"#### => true,
+        r####"elasticsearch:8"#### => true,
+        r####"localstack"#### => true,
+        r####"mariadb"#### => true,
+        r####"meilisearch"#### => true,
+        r####"meilisearch:1"#### => true,
+        r####"memcached"#### => true,
+        r####"minio"#### => true,
+        r####"mongodb"#### => true,
+        r####"mssql"#### => true,
+        r####"mssql:2019"#### => true,
+        r####"mssql:2022"#### => true,
+        r####"mysql"#### => true,
+        r####"opensearch"#### => true,
+        r####"opensearch:2"#### => true,
+        r####"postgres"#### => true,
+        r####"rabbitmq"#### => true,
+        r####"rabbitmq:3"#### => true,
+        r####"rabbitmq:4"#### => true,
+        r####"redis"#### => true,
+        r####"solr"#### => true,
+        r####"solr:9"#### => true,
+        r####"valkey"#### => true,
+        _ => false,
+    }
+}
+
+pub fn data_type_versions(id: str) -> Option<Vec<str>> {
+    match id {
+        r####"elasticsearch"#### => {
+            let versions: Vec<str> = [r####"8"####];
+            .Some(versions)
+        },
+        r####"elasticsearch:8"#### => {
+            let versions: Vec<str> = [r####"8"####];
+            .Some(versions)
+        },
+        r####"mariadb"#### => {
+            let versions: Vec<str> = [r####"10.11"####, r####"11.4"####, r####"11.8"####];
+            .Some(versions)
+        },
+        r####"meilisearch"#### => {
+            let versions: Vec<str> = [r####"1"####];
+            .Some(versions)
+        },
+        r####"meilisearch:1"#### => {
+            let versions: Vec<str> = [r####"1"####];
+            .Some(versions)
+        },
+        r####"mongodb"#### => {
+            let versions: Vec<str> = [r####"7"####];
+            .Some(versions)
+        },
+        r####"mssql"#### => {
+            let versions: Vec<str> = [r####"2019"####, r####"2022"####];
+            .Some(versions)
+        },
+        r####"mssql:2019"#### => {
+            let versions: Vec<str> = [r####"2019"####, r####"2022"####];
+            .Some(versions)
+        },
+        r####"mssql:2022"#### => {
+            let versions: Vec<str> = [r####"2019"####, r####"2022"####];
+            .Some(versions)
+        },
+        r####"mysql"#### => {
+            let versions: Vec<str> = [r####"8.0"####, r####"8.4"####, r####"9.7"####];
+            .Some(versions)
+        },
+        r####"opensearch"#### => {
+            let versions: Vec<str> = [r####"2"####];
+            .Some(versions)
+        },
+        r####"opensearch:2"#### => {
+            let versions: Vec<str> = [r####"2"####];
+            .Some(versions)
+        },
+        r####"postgres"#### => {
+            let versions: Vec<str> = [r####"15"####, r####"16"####, r####"17"####, r####"18"####, r####"19"####];
+            .Some(versions)
+        },
+        r####"rabbitmq"#### => {
+            let versions: Vec<str> = [r####"3"####, r####"4"####];
+            .Some(versions)
+        },
+        r####"rabbitmq:3"#### => {
+            let versions: Vec<str> = [r####"3"####, r####"4"####];
+            .Some(versions)
+        },
+        r####"rabbitmq:4"#### => {
+            let versions: Vec<str> = [r####"3"####, r####"4"####];
+            .Some(versions)
+        },
+        r####"redis"#### => {
+            let versions: Vec<str> = [r####"7"####, r####"8"####];
+            .Some(versions)
+        },
+        r####"solr"#### => {
+            let versions: Vec<str> = [r####"9"####];
+            .Some(versions)
+        },
+        r####"solr:9"#### => {
+            let versions: Vec<str> = [r####"9"####];
+            .Some(versions)
+        },
+        _ => .None,
+    }
+}
+
+pub fn data_type_artifact(id: str, version: str) -> Option<str> {
+    match id {
+        r####"elasticsearch"#### => match version {
+            r####"8"#### => .Some(r####"docker.elastic.co/elasticsearch/elasticsearch:8.19.25"####),
+            _ => .None,
+        },
+        r####"elasticsearch:8"#### => match version {
+            r####"8"#### => .Some(r####"docker.elastic.co/elasticsearch/elasticsearch:8.19.25"####),
+            _ => .None,
+        },
+        r####"mariadb"#### => match version {
+            r####"10.11"#### => .Some(r####"mariadb:10.11"####),
+            r####"11.4"#### => .Some(r####"mariadb:11.4"####),
+            r####"11.8"#### => .Some(r####"mariadb:11.8"####),
+            _ => .None,
+        },
+        r####"meilisearch"#### => match version {
+            r####"1"#### => .Some(r####"getmeili/meilisearch:v1.11"####),
+            _ => .None,
+        },
+        r####"meilisearch:1"#### => match version {
+            r####"1"#### => .Some(r####"getmeili/meilisearch:v1.11"####),
+            _ => .None,
+        },
+        r####"mongodb"#### => match version {
+            r####"7"#### => .Some(r####"mongo:7"####),
+            _ => .None,
+        },
+        r####"mssql"#### => match version {
+            r####"2019"#### => .Some(r####"mcr.microsoft.com/mssql/server:2019-latest"####),
+            r####"2022"#### => .Some(r####"mcr.microsoft.com/mssql/server:2022-latest"####),
+            _ => .None,
+        },
+        r####"mssql:2019"#### => match version {
+            r####"2019"#### => .Some(r####"mcr.microsoft.com/mssql/server:2019-latest"####),
+            r####"2022"#### => .Some(r####"mcr.microsoft.com/mssql/server:2022-latest"####),
+            _ => .None,
+        },
+        r####"mssql:2022"#### => match version {
+            r####"2019"#### => .Some(r####"mcr.microsoft.com/mssql/server:2019-latest"####),
+            r####"2022"#### => .Some(r####"mcr.microsoft.com/mssql/server:2022-latest"####),
+            _ => .None,
+        },
+        r####"mysql"#### => match version {
+            r####"8.0"#### => .Some(r####"mysql:8.0"####),
+            r####"8.4"#### => .Some(r####"mysql:8.4"####),
+            r####"9.7"#### => .Some(r####"mysql:9.7"####),
+            _ => .None,
+        },
+        r####"opensearch"#### => match version {
+            r####"2"#### => .Some(r####"opensearchproject/opensearch:2"####),
+            _ => .None,
+        },
+        r####"opensearch:2"#### => match version {
+            r####"2"#### => .Some(r####"opensearchproject/opensearch:2"####),
+            _ => .None,
+        },
+        r####"postgres"#### => match version {
+            r####"15"#### => .Some(r####"postgres:15"####),
+            r####"16"#### => .Some(r####"postgres:16"####),
+            r####"17"#### => .Some(r####"postgres:17"####),
+            r####"18"#### => .Some(r####"postgres:18"####),
+            r####"19"#### => .Some(r####"postgres:19"####),
+            _ => .None,
+        },
+        r####"rabbitmq"#### => match version {
+            r####"3"#### => .Some(r####"rabbitmq:3-management"####),
+            r####"4"#### => .Some(r####"rabbitmq:4-management"####),
+            _ => .None,
+        },
+        r####"rabbitmq:3"#### => match version {
+            r####"3"#### => .Some(r####"rabbitmq:3-management"####),
+            r####"4"#### => .Some(r####"rabbitmq:4-management"####),
+            _ => .None,
+        },
+        r####"rabbitmq:4"#### => match version {
+            r####"3"#### => .Some(r####"rabbitmq:3-management"####),
+            r####"4"#### => .Some(r####"rabbitmq:4-management"####),
+            _ => .None,
+        },
+        r####"redis"#### => match version {
+            r####"7"#### => .Some(r####"redis:7"####),
+            r####"8"#### => .Some(r####"redis:8"####),
+            _ => .None,
+        },
+        r####"solr"#### => match version {
+            r####"9"#### => .Some(r####"solr:9"####),
+            _ => .None,
+        },
+        r####"solr:9"#### => match version {
+            r####"9"#### => .Some(r####"solr:9"####),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+pub fn data_type_default_artifact(id: str) -> Option<str> {
+    match id {
+        r####"elasticsearch"#### => .Some(r####"docker.elastic.co/elasticsearch/elasticsearch:8.19.25"####),
+        r####"elasticsearch:8"#### => .Some(r####"docker.elastic.co/elasticsearch/elasticsearch:8.19.25"####),
+        r####"localstack"#### => .Some(r####"localstack/localstack:4.14.0"####),
+        r####"mariadb"#### => .Some(r####"mariadb:11.4"####),
+        r####"meilisearch"#### => .Some(r####"getmeili/meilisearch:v1.11"####),
+        r####"meilisearch:1"#### => .Some(r####"getmeili/meilisearch:v1.11"####),
+        r####"memcached"#### => .Some(r####"memcached:1.6"####),
+        r####"mongodb"#### => .Some(r####"mongo:7"####),
+        r####"mssql"#### => .Some(r####"mcr.microsoft.com/mssql/server:2022-latest"####),
+        r####"mssql:2019"#### => .Some(r####"mcr.microsoft.com/mssql/server:2022-latest"####),
+        r####"mssql:2022"#### => .Some(r####"mcr.microsoft.com/mssql/server:2022-latest"####),
+        r####"mysql"#### => .Some(r####"mysql:8.0"####),
+        r####"opensearch"#### => .Some(r####"opensearchproject/opensearch:2"####),
+        r####"opensearch:2"#### => .Some(r####"opensearchproject/opensearch:2"####),
+        r####"postgres"#### => .Some(r####"postgres:18"####),
+        r####"rabbitmq"#### => .Some(r####"rabbitmq:4-management"####),
+        r####"rabbitmq:3"#### => .Some(r####"rabbitmq:4-management"####),
+        r####"rabbitmq:4"#### => .Some(r####"rabbitmq:4-management"####),
+        r####"redis"#### => .Some(r####"redis:8"####),
+        r####"solr"#### => .Some(r####"solr:9"####),
+        r####"solr:9"#### => .Some(r####"solr:9"####),
+        r####"valkey"#### => .Some(r####"valkey/valkey:8"####),
+        _ => .None,
+    }
+}
+
+pub fn mariadb_data_version() -> plan.ServiceDataVersion {
+    plan.ServiceDataVersion { target: r####"/var/lib/mysql"####, label: r####"MariaDB"####, series: .Some(plan.ServiceDataVersionSeries { image_version: .Some(plan.ServiceDataImageVersion { env: r####"MARIADB_VERSION"####, pattern: r####"^(?:\d+:)?(\d+\.\d+)"#### }), image: .None, image_id: .None, depth: .V2, records: [.Pattern { value: plan.ServiceDataVersionRecordPattern { path: r####"/var/lib/mysql/mariadb_upgrade_info"####, pattern: r####"^(\d+\.\d+\.\d+)"#### } }, .Pattern { value: plan.ServiceDataVersionRecordPattern { path: r####"/var/lib/mysql/mysql_upgrade_info"####, pattern: r####"^(\d+\.\d+\.\d+)"#### } }], upgrade: .Marker { value: .InPlace } }), refusals: [] }
+}
+
+pub fn mysql_data_version() -> plan.ServiceDataVersion {
+    plan.ServiceDataVersion { target: r####"/var/lib/mysql"####, label: r####"MySQL"####, series: .Some(plan.ServiceDataVersionSeries { image_version: .Some(plan.ServiceDataImageVersion { env: r####"MYSQL_VERSION"####, pattern: r####"^(\d+\.\d+)"#### }), image: .None, image_id: .None, depth: .V2, records: [.Pattern { value: plan.ServiceDataVersionRecordPattern { path: r####"/var/lib/mysql/mysql_upgrade_history"####, pattern: r####""version"\s*:\s*"(\d+\.\d+\.\d+)""#### } }, .InnodbDictionaryHeader { value: plan.ServiceDataVersionRecordInnodbDictionaryHeader { path: r####"/var/lib/mysql/mysql.ibd"#### } }], upgrade: .Marker { value: .InPlace } }), refusals: [plan.ServiceDataVersionRefusal { pattern: r####"Invalid MySQL server downgrade: Cannot downgrade from (?<dataMajor>\d+)(?<dataMinor>\d{2})\d{2} to (?<imageMajor>\d+)(?<imageMinor>\d{2})\d{2}\b"####, exit_codes: .None, direction: .Downgrade, hint: .None }, plan.ServiceDataVersionRefusal { pattern: r####"Invalid MySQL server upgrade: Cannot upgrade from (?<dataMajor>\d+)(?<dataMinor>\d{2})\d{2} to (?<imageMajor>\d+)(?<imageMinor>\d{2})\d{2}\b"####, exit_codes: .None, direction: .Upgrade, hint: .None }] }
+}
+
+pub fn mongodb_data_version() -> plan.ServiceDataVersion {
+    plan.ServiceDataVersion { target: r####"/data/db"####, label: r####"MongoDB"####, series: .None, refusals: [plan.ServiceDataVersionRefusal { pattern: r####"Invalid featureCompatibilityVersion"####, exit_codes: .Some([62]), direction: .Incompatible, hint: .Some(r####"Use MongoDB's supported upgrade sequence: start the old version and use the setFeatureCompatibilityVersion command to set FCV to that version. Upgrade through each required intermediate series (for example, from 7.0 through 8.0 before a later 8.x) and set FCV as required before moving on."####) }] }
+}
+
+pub fn postgres_migration(settings: Vec<str>) -> plan.ServiceDataMigration {
+    let dump_command: Vec<str> = ["bash".clone(), "-c".clone(), r####"set -euo pipefail
+unset LC_ALL PGDATABASE PGUSER PGHOST PGPORT PGSERVICE PGPASSWORD PGCLIENTENCODING
+# A database or role can carry settings that would stop a dump, a load, or the queries here.
+export PGOPTIONS='-c default_transaction_read_only=off -c statement_timeout=0'
+data=$LANDO_DATA_DIR
+major=$(postgres --version | sed 's/^[^0-9]*\([0-9]*\).*/\1/')
+work=$(mktemp -d /tmp/lando-migration.XXXXXX)
+fail() { printf 'lando-data-migration-reason %s\n' "$(printf '%s ' "$@" | tr -s '[:space:]' ' ' | sed 's/ $//')" >&2; exit 1; }
+note() { printf 'lando-data-migration-note %s\n' "$(printf '%s ' "$@" | tr -s '[:space:]' ' ' | sed 's/ $//')" >&2; }
+b64() { base64 | tr -d '\n'; }
+unb64() { printf %s "$1" | base64 -d; }
+# Runs a server or client as the account that owns the data directory.
+as() {
+  if command -v gosu >/dev/null; then gosu "$account" "$@"
+  elif command -v su-exec >/dev/null; then su-exec "$account" "$@"
+  else setpriv --reuid="$(printf %s "$account" | cut -d: -f1)" --regid="$(printf %s "$account" | cut -d: -f2)" --clear-groups "$@"
+  fi
+}
+# A database name can look like connection options, so it is always passed as a quoted one.
+conn() { printf "dbname='%s'" "$(printf %s "$1" | sed "s/[\\\\']/\\\\&/g")"; }
+sql() { PGOPTIONS="$PGOPTIONS -c search_path=pg_catalog" as psql -XAtq -v ON_ERROR_STOP=1 -h "$work" -U "$boot" -d "$(conn "$1")" -c "$2"; }
+last_error() {
+  local line
+  line=$(sed -n 's/^.*\(FATAL\|PANIC\): *//p' "$1" 2>/dev/null | tail -n 1)
+  [ -n "$line" ] || line=$(tail -n 1 "$1" 2>/dev/null)
+  printf %s "${line:-it gave no reason}"
+}
+
+printf 'local all all trust\n' >"$work/hba"
+: >"$work/ident"
+# Jobs that extensions run on a schedule would change the data during the copy.
+private=(-c "data_directory=$data" -c listen_addresses= -c port=5432 -c "unix_socket_directories=$work" -c external_pid_file= -c logging_collector=off
+  -c log_destination=stderr -c lc_messages=C -c archive_mode=off
+  -c cron.launch_active_jobs=off -c timescaledb.max_background_workers=0)
+[ "$major" -lt 10 ] || private+=(-c max_logical_replication_workers=0)
+# Statements hold the app's data, so none of them are logged.
+server=("${private[@]}" -c "hba_file=$work/hba" -c "ident_file=$work/ident" -c ssl=off -c autovacuum=off -c log_statement=none
+  -c log_min_duration_statement=-1 -c log_min_error_statement=panic -c dynamic_shared_memory_type=mmap)
+# The settings the service gives its server as arguments. The ones above win.
+given=("$@")
+# Prints what is wrong with a setting, if this server doesn't take it.
+problem() {
+  local out
+  ! out=$(as postgres -D "$data" -c "$1" -C data_directory 2>&1) || return 0
+  printf '%s\n' "$out" | sed -n 's/^\(postgres\|.*\(LOG\|FATAL\)\): *//p' | head -n 1
+}
+start_server() { as pg_ctl -D "$data" -l "$work/log" -w -t 86400 -o "$(printf '%q ' "$@")" start >/dev/null 2>&1; }
+
+# What a database holds, to compare both sides. An extension's own objects differ by its version.
+objects_sql="
+select md5(coalesce(string_agg(k, chr(10) order by k collate \"C\"), '')) from (
+  select concat_ws(' ', c.relkind, to_json(n.nspname::text), to_json(c.relname::text)) as k
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
+    and not exists (select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
+  union all select 'large objects ' || count(*) from pg_largeobject_metadata) o"
+roles_sql="
+select md5(string_agg(k, chr(10) order by k collate \"C\")) from (
+  select concat_ws(' ', to_json(rolname::text), rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication,
+    rolbypassrls, rolconnlimit, rolpassword, to_json(rolvaliduntil at time zone 'UTC')) as k
+  from pg_authid where rolname !~ '^pg_'
+  union all select distinct concat_ws(' ', 'member', to_json(pg_get_userbyid(roleid)::text), to_json(pg_get_userbyid(member)::text))
+  from pg_auth_members where pg_get_userbyid(member) !~ '^pg_') r"
+# Settings in files of the data directory. The last one of a name wins.
+settings_sql="
+select concat_ws(':', 'setting', case when sourcefile ~ '/postgresql[.]auto[.]conf\$' then 'auto' else 'conf' end,
+  name, replace(encode(textsend(setting), 'base64'), chr(10), ''))
+from (select distinct on (lower(name)) * from pg_file_settings
+  where name is not null and strpos(sourcefile, current_setting('data_directory') || '/') = 1
+  order by lower(name), seqno desc) s
+where lower(name) not in ('data_directory', 'config_file', 'hba_file', 'ident_file', 'external_pid_file')"
+account=$(stat -c %u:%g "$data")
+owner=${account%%:*}
+# The server refuses to run as an account without a name.
+id -un "$owner" >/dev/null 2>&1 || echo "lando:x:$account::/:/bin/sh" >>/etc/passwd
+chown -R "$account" "$work"
+running='' child=''
+stop_server() {
+  [ -n "$running" ] || return 0
+  as pg_ctl -D "$data" -m fast -w -t 86400 stop >/dev/null 2>&1 || as pg_ctl -D "$data" -m immediate -w stop >/dev/null 2>&1
+  running=''
+}
+cleanup() {
+  trap '' TERM INT HUP
+  [ -z "$child" ] || kill "$child" 2>/dev/null || true
+  stop_server || true
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT HUP
+
+# PostgreSQL 10 renamed pg_xlog to pg_wal, and 12 replaced recovery.conf.
+[ ! -L "$data/pg_wal" ] && [ ! -L "$data/pg_xlog" ] || fail separate-wal
+[ ! -e "$data/standby.signal" ] && [ ! -e "$data/recovery.conf" ] || fail standby
+# Only the server itself knows the name of its first superuser. This also finishes crash recovery.
+first_superuser() {
+  as postgres --single -D "$data" "$@" template1 >"$work/boot" 2>"$work/single" \
+    <<<"select 'lando-boot=' || encode(textsend(rolname::text), 'hex') || ';' from pg_authid where oid = 10"
+}
+# Logical replication slots need this WAL level.
+server+=(-c wal_level=logical)
+# The settings and libraries can be meant for the new version, so the old server also starts without them.
+arguments=()
+for line in "${given[@]}"; do [ -n "$(problem "$line")" ] || arguments+=(-c "$line"); done
+running=1
+if ! first_superuser "${arguments[@]}" "${server[@]}" || ! start_server "${arguments[@]}" "${server[@]}"; then
+  first_superuser "${server[@]}" || fail old-server "$(last_error "$work/single")"
+  start_server "${server[@]}" || fail old-server "$(last_error "$work/log")"
+fi
+unhex() { printf '%b' "$(printf %s "$1" | sed 's/../\\x&/g')"; }
+boot=$(sed -n 's/^.*"lando-boot=\([0-9a-f]*\);".*$/\1/p' "$work/boot")
+[ -n "$boot" ] || fail old-server "$(last_error "$work/single")"
+boot=$(unhex "$boot")
+
+names() { sql template1 "select string_agg(distinct quote_ident($1), ', ') from $2"; }
+found=$(names spcname "pg_tablespace where spcname not in ('pg_default', 'pg_global')")
+[ -z "$found" ] || fail tablespaces "$found"
+found=$(names datname "pg_database where not datallowconn and datname <> 'template0' and datconnlimit <> -2")
+[ -z "$found" ] || fail closed-database "$found"
+found=$(names database pg_prepared_xacts)
+[ -z "$found" ] || fail prepared-transactions "$found"
+
+provider="'c'" locale="''" rules="''"
+[ "$major" -lt 15 ] || provider=datlocprovider locale=daticulocale
+[ "$major" -lt 16 ] || rules=daticurules
+[ "$major" -lt 17 ] || locale=datlocale
+locales="(select *, $provider::text as provider, coalesce($locale, '') as locale, coalesce($rules, '') as rules from pg_database)"
+encoded() { printf "replace(encode(textsend((%s)::text), 'base64'), chr(10), '')" "$1"; }
+
+found=$(names slot_name pg_replication_slots)
+[ -z "$found" ] || note slots "$found"
+if [ "$major" -ge 10 ]; then
+  found=$(names subname pg_subscription)
+  [ -z "$found" ] || note subscriptions "$found"
+fi
+
+echo 'lando-postgres-dump:1'
+echo "from:$major"
+echo "boot:$(printf %s "$boot" | b64)"
+[ "$owner" = "$(id -u postgres)" ] || echo "owner:$account"
+echo "checksums:$(sql template1 'show data_checksums')"
+echo "hba:$(b64 <"$data/pg_hba.conf")"
+echo "ident:$(b64 <"$data/pg_ident.conf")"
+sql template1 "
+  select concat_ws(':', 'template', pg_encoding_to_char(encoding), $(encoded datcollate), $(encoded datctype), provider,
+    $(encoded locale), $(encoded rules)) from $locales d where datname = 'template1'"
+echo "roles:$(sql template1 "$roles_sql")"
+sql template1 "$settings_sql"
+
+sql template1 "select encode(textsend(datname::text), 'hex') from pg_database where datallowconn and datconnlimit <> -2 order by oid" >"$work/databases"
+while read -r name <&3; do
+  name=$(unhex "$name")
+  key=$(printf %s "$name" | b64)
+  this="convert_from(decode('$key', 'base64'), getdatabaseencoding())"
+  echo "database:$key:$(sql "$name" "$objects_sql")"
+  sql "$name" "select concat_ws(':', 'extension', $(encoded extname)) from pg_extension"
+  # A database with a locale of its own is tried before the load, which can take long.
+  sql template1 "
+    select concat_ws(':', 'locale', '$key', $(encoded "
+      format('ENCODING %L LC_COLLATE %L LC_CTYPE %L', pg_encoding_to_char(d.encoding), d.datcollate, d.datctype)
+      || case d.provider when 'i' then format(' LOCALE_PROVIDER icu ICU_LOCALE %L', d.locale)
+        when 'b' then format(' LOCALE_PROVIDER builtin BUILTIN_LOCALE %L', d.locale) else '' end"))
+    from $locales d, $locales t where t.datname = 'template1' and d.datname = $this
+      and (d.encoding, d.datcollate::text, d.datctype::text, d.provider, d.locale)
+        <> (t.encoding, t.datcollate::text, t.datctype::text, t.provider, t.locale)"
+  # PostgreSQL 15 stopped letting every role create objects in public, and older dumps say nothing about
+  # that or about the schema's owner.
+  [ "$major" -ge 15 ] || sql "$name" "
+    select 'after:$key:' || $(encoded "format('ALTER SCHEMA public OWNER TO %I', pg_get_userbyid(nspowner))")
+    from pg_namespace where nspname = 'public' and nspowner <> 10"
+  [ "$major" -ge 15 ] || sql "$name" "
+    select 'after:$key:' || $(encoded "'GRANT CREATE ON SCHEMA public TO PUBLIC'")
+    from pg_namespace, aclexplode(nspacl) a where nspname = 'public' and a.grantee = 0 and a.privilege_type = 'CREATE'"
+  # pg_dumpall leaves out what is set on these two databases themselves, and for all roles.
+  case $name in template1 | postgres)
+    sql template1 "
+      with d as (select oid as id, * from pg_database where datname = $this), g as (select d.datname, a.* from d, aclexplode(datacl) a)
+      select 'after:$key:' || $(encoded statement) from (
+        select 0 as step, format('ALTER DATABASE %I OWNER TO %I', datname, pg_get_userbyid(datdba)) as statement from d
+        union all select 1, format('ALTER DATABASE %I CONNECTION LIMIT %s IS_TEMPLATE %s', datname, datconnlimit, datistemplate::text) from d
+        union all select 1, format('COMMENT ON DATABASE %I IS %L', datname, shobj_description(id, 'pg_database')) from d
+        union all select 2, format('%s SET %I TO %s',
+            case when setdatabase = 0 then 'ALTER ROLE ALL' when setrole = 0 then format('ALTER DATABASE %I', datname)
+              else format('ALTER ROLE %I IN DATABASE %I', pg_get_userbyid(setrole), datname) end, split_part(entry, '=', 1),
+            case when lower(split_part(entry, '=', 1)) in ('search_path', 'temp_tablespaces', 'local_preload_libraries', 'session_preload_libraries')
+              then coalesce((select string_agg(quote_literal(case when m[1] like '\"%' then replace(substr(m[1], 2, length(m[1]) - 2), '\"\"', '\"') else m[1] end), ', ' order by n)
+                from regexp_matches(substr(entry, strpos(entry, '=') + 1), '(\"(?:[^\"]|\"\")*\"|[^, \"]+)', 'g') with ordinality r(m, n)), quote_literal(''))
+              else quote_literal(substr(entry, strpos(entry, '=') + 1)) end)
+          from d join pg_db_role_setting s on setdatabase = d.id or (datname = 'template1' and setdatabase = 0 and setrole = 0),
+            unnest(setconfig) entry
+        union all select 3, format('REVOKE ALL ON DATABASE %I FROM PUBLIC', datname) from d where datacl is not null
+        union all select 4, format('GRANT %s ON DATABASE %I TO %s%s', privilege_type, datname,
+            case grantee when 0 then 'PUBLIC' else quote_ident(pg_get_userbyid(grantee)) end,
+            case when is_grantable then ' WITH GRANT OPTION' else '' end) from g) s order by step" ;;
+  esac
+done 3<"$work/databases"
+
+# Files PostgreSQL didn't create, such as a certificate that a setting names.
+cd "$data"
+files=() large=()
+for entry in * .[!.]*; do
+  case $entry in
+    base | global | PG_VERSION | postgresql.conf | postgresql.auto.conf | current_logfiles | log | lost+found | .lando*) ;;
+    pg_commit_ts | pg_dynshmem | pg_logical | pg_multixact | pg_notify | pg_replslot | pg_serial | pg_snapshots) ;;
+    pg_stat | pg_stat_tmp | pg_subtrans | pg_tblspc | pg_twophase | pg_wal | pg_xact | pg_hba.conf | pg_ident.conf) ;;
+    pg_xlog | pg_clog | pg_log) ;;
+    postmaster.pid | postmaster.opts | .s.PGSQL.* | backup_label* | backup_manifest | tablespace_map* | core | core.[0-9]*) ;;
+    *)
+      [ -e "$entry" ] || continue
+      if [ "$(du -sk "./$entry" | cut -f 1)" -le 256 ]; then files+=("./$entry"); else large+=("$entry"); fi ;;
+  esac
+done
+[ ${#large[@]} -eq 0 ] || note files "${large[@]}"
+if [ ${#files[@]} -gt 0 ]; then
+  tar -cf "$work/files" "${files[@]}"
+  echo "files:$(b64 <"$work/files")"
+fi
+cd /
+
+options=(--quote-all-identifiers)
+if pg_dumpall --help | grep -q restrict-key; then
+  key=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  options+=("--restrict-key=$key")
+  echo "restrict:$key"
+fi
+echo begin:
+as pg_dumpall -h "$work" -U "$boot" -l template1 "${options[@]}" 2>"$work/dump" &
+child=$!
+wait "$child" || { child=''; fail dump-failed "$(sed -n 's/^pg_dump\(all\)*: *error: *//p' "$work/dump" | head -n 1)"; }
+child=''
+stop_server || fail old-server "$(last_error "$work/log")"
+echo "SELECT 'lando-postgres-dump-complete';"
+"####, "lando-postgres-migration".clone()]
+    let load_command: Vec<str> = ["bash".clone(), "-c".clone(), r####"set -euo pipefail
+unset LC_ALL PGDATABASE PGUSER PGHOST PGPORT PGSERVICE PGPASSWORD PGCLIENTENCODING
+# A database or role can carry settings that would stop a dump, a load, or the queries here.
+export PGOPTIONS='-c default_transaction_read_only=off -c statement_timeout=0'
+data=$LANDO_DATA_DIR
+major=$(postgres --version | sed 's/^[^0-9]*\([0-9]*\).*/\1/')
+work=$(mktemp -d /tmp/lando-migration.XXXXXX)
+fail() { printf 'lando-data-migration-reason %s\n' "$(printf '%s ' "$@" | tr -s '[:space:]' ' ' | sed 's/ $//')" >&2; exit 1; }
+note() { printf 'lando-data-migration-note %s\n' "$(printf '%s ' "$@" | tr -s '[:space:]' ' ' | sed 's/ $//')" >&2; }
+b64() { base64 | tr -d '\n'; }
+unb64() { printf %s "$1" | base64 -d; }
+# Runs a server or client as the account that owns the data directory.
+as() {
+  if command -v gosu >/dev/null; then gosu "$account" "$@"
+  elif command -v su-exec >/dev/null; then su-exec "$account" "$@"
+  else setpriv --reuid="$(printf %s "$account" | cut -d: -f1)" --regid="$(printf %s "$account" | cut -d: -f2)" --clear-groups "$@"
+  fi
+}
+# A database name can look like connection options, so it is always passed as a quoted one.
+conn() { printf "dbname='%s'" "$(printf %s "$1" | sed "s/[\\\\']/\\\\&/g")"; }
+sql() { PGOPTIONS="$PGOPTIONS -c search_path=pg_catalog" as psql -XAtq -v ON_ERROR_STOP=1 -h "$work" -U "$boot" -d "$(conn "$1")" -c "$2"; }
+last_error() {
+  local line
+  line=$(sed -n 's/^.*\(FATAL\|PANIC\): *//p' "$1" 2>/dev/null | tail -n 1)
+  [ -n "$line" ] || line=$(tail -n 1 "$1" 2>/dev/null)
+  printf %s "${line:-it gave no reason}"
+}
+
+printf 'local all all trust\n' >"$work/hba"
+: >"$work/ident"
+# Jobs that extensions run on a schedule would change the data during the copy.
+private=(-c "data_directory=$data" -c listen_addresses= -c port=5432 -c "unix_socket_directories=$work" -c external_pid_file= -c logging_collector=off
+  -c log_destination=stderr -c lc_messages=C -c archive_mode=off
+  -c cron.launch_active_jobs=off -c timescaledb.max_background_workers=0)
+[ "$major" -lt 10 ] || private+=(-c max_logical_replication_workers=0)
+# Statements hold the app's data, so none of them are logged.
+server=("${private[@]}" -c "hba_file=$work/hba" -c "ident_file=$work/ident" -c ssl=off -c autovacuum=off -c log_statement=none
+  -c log_min_duration_statement=-1 -c log_min_error_statement=panic -c dynamic_shared_memory_type=mmap)
+# The settings the service gives its server as arguments. The ones above win.
+given=("$@")
+# Prints what is wrong with a setting, if this server doesn't take it.
+problem() {
+  local out
+  ! out=$(as postgres -D "$data" -c "$1" -C data_directory 2>&1) || return 0
+  printf '%s\n' "$out" | sed -n 's/^\(postgres\|.*\(LOG\|FATAL\)\): *//p' | head -n 1
+}
+start_server() { as pg_ctl -D "$data" -l "$work/log" -w -t 86400 -o "$(printf '%q ' "$@")" start >/dev/null 2>&1; }
+
+# What a database holds, to compare both sides. An extension's own objects differ by its version.
+objects_sql="
+select md5(coalesce(string_agg(k, chr(10) order by k collate \"C\"), '')) from (
+  select concat_ws(' ', c.relkind, to_json(n.nspname::text), to_json(c.relname::text)) as k
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where c.relkind in ('r', 'p', 'v', 'm', 'S', 'f') and n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
+    and not exists (select from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e')
+  union all select 'large objects ' || count(*) from pg_largeobject_metadata) o"
+roles_sql="
+select md5(string_agg(k, chr(10) order by k collate \"C\")) from (
+  select concat_ws(' ', to_json(rolname::text), rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolreplication,
+    rolbypassrls, rolconnlimit, rolpassword, to_json(rolvaliduntil at time zone 'UTC')) as k
+  from pg_authid where rolname !~ '^pg_'
+  union all select distinct concat_ws(' ', 'member', to_json(pg_get_userbyid(roleid)::text), to_json(pg_get_userbyid(member)::text))
+  from pg_auth_members where pg_get_userbyid(member) !~ '^pg_') r"
+# Settings in files of the data directory. The last one of a name wins.
+settings_sql="
+select concat_ws(':', 'setting', case when sourcefile ~ '/postgresql[.]auto[.]conf\$' then 'auto' else 'conf' end,
+  name, replace(encode(textsend(setting), 'base64'), chr(10), ''))
+from (select distinct on (lower(name)) * from pg_file_settings
+  where name is not null and strpos(sourcefile, current_setting('data_directory') || '/') = 1
+  order by lower(name), seqno desc) s
+where lower(name) not in ('data_directory', 'config_file', 'hba_file', 'ident_file', 'external_pid_file')"
+account=postgres
+exec 1>&2
+
+read -r line || fail stream-incomplete
+[ "$line" = 'lando-postgres-dump:1' ] || fail stream-incomplete
+databases=() extensions=() locales=() after=() settings=() owner='' files='' restrict='' begun=''
+while IFS= read -r line; do
+  value=${line#*:}
+  case ${line%%:*} in
+    from) from=$value ;;
+    boot) boot=$(unb64 "$value") ;;
+    owner) owner=$value ;;
+    checksums) checksums=$value ;;
+    hba) hba=$value ;;
+    ident) ident=$value ;;
+    template) IFS=: read -r encoding collate ctype provider locale rules <<<"$value" ;;
+    roles) roles=$value ;;
+    setting) settings+=("$line") ;;
+    database) databases+=("$value") ;;
+    extension) extensions+=("$value") ;;
+    locale) locales+=("$value") ;;
+    after) after+=("$value") ;;
+    files) files=$value ;;
+    restrict) restrict=$value ;;
+    begin) begun=1; break ;;
+  esac
+done
+[ -n "$begun" ] || fail stream-incomplete
+
+[ "$major" -gt "$from" ] || fail not-newer
+collate=$(unb64 "$collate") ctype=$(unb64 "$ctype") locale=$(unb64 "$locale") rules=$(unb64 "$rules")
+install -d -m 700 -o postgres -g postgres "$data"
+chown -R postgres "$work"
+
+options=(-D "$data" -U "$boot" -A trust -E "$encoding" "--lc-collate=$collate" "--lc-ctype=$ctype" --no-sync)
+[ "$checksums" = off ] || options+=(--data-checksums)
+case $provider in
+  i) options+=(--locale-provider=icu "--icu-locale=$locale") && [ -z "$rules" ] || options+=("--icu-rules=$rules") ;;
+  b) options+=(--locale-provider=builtin "--builtin-locale=$locale") ;;
+  *) ! initdb --help | grep -q locale-provider || options+=(--locale-provider=libc) ;;
+esac
+if ! LC_MESSAGES=C as initdb "${options[@]}" >"$work/initdb" 2>&1; then
+  why=$(sed -n 's/^initdb: error: *//p' "$work/initdb" | head -n 1)
+  [ -n "$why" ] || why=$(last_error "$work/initdb")
+  case $why in *locale* | *collation* | *encoding*) fail locale-missing "$why" ;; *) fail initdb-failed "$why" ;; esac
+fi
+
+arguments=() config_file=''
+for line in "${given[@]}"; do
+  why=$(problem "$line")
+  # A configuration file can include others that only the service has.
+  case $why in '') ;; 'could not '*) continue ;; *) fail new-server "$why" ;; esac
+  arguments+=(-c "$line")
+  case $line in config_file=*) config_file=1 ;; esac
+done
+# Some extensions only load into a server that preloads their library, with settings of their own.
+for entry in "${settings[@]}"; do
+  IFS=: read -r _ file name value <<<"$entry"
+  case $name in shared_preload_libraries | *.*) ;; *) continue ;; esac
+  [ "$file" = conf ] && [ -n "$config_file" ] || arguments=(-c "$name=$(unb64 "$value")" "${arguments[@]}")
+done
+server=("${arguments[@]}" "${server[@]}")
+# A crash only costs this copy, so nothing is flushed until the end.
+start_server "${server[@]}" -c fsync=off -c full_page_writes=off -c synchronous_commit=off -c wal_level=minimal \
+  -c max_wal_senders=0 -c max_wal_size=512MB -c min_wal_size=80MB || fail new-server "$(last_error "$work/log")"
+
+for entry in "${extensions[@]}"; do
+  entry=$(unb64 "$entry")
+  [ -n "$(sql template1 "select 1 from pg_available_extensions where name = '$(printf %s "$entry" | sed "s/'/''/g")'")" ] ||
+    missing="${missing:+$missing, }$entry"
+done
+[ -z "${missing:-}" ] || fail extension-missing "$(printf %s "$missing" | tr -s ', ' '\n' | sort -u | paste -sd ' ' -)"
+for entry in "${locales[@]}"; do
+  sql template1 "CREATE DATABASE lando_locale_probe TEMPLATE template0 $(unb64 "${entry#*:}")" >/dev/null 2>"$work/locale" ||
+    fail locale-missing "$(sed -n 's/^.*ERROR: *//p' "$work/locale" | head -n 1)"
+  # A dump has no statement that creates the database postgres.
+  if [ "$(unb64 "${entry%%:*}")" = postgres ]; then
+    sql template1 'DROP DATABASE postgres'
+    sql template1 'ALTER DATABASE lando_locale_probe RENAME TO postgres'
+  else sql template1 'DROP DATABASE lando_locale_probe'
+  fi
+done
+
+# initdb created the first superuser already. pg_dumpall creates roles before it connects anywhere.
+input() {
+  local create line
+  create="CREATE ROLE \"$(printf %s "$boot" | sed 's/"/""/g')\";"
+  while IFS= read -r line; do
+    [ "$line" != "$create" ] || break
+    printf '%s\n' "$line"
+    case $line in '\connect '*) break ;; esac
+  done
+  cat
+}
+if [ -n "$restrict" ] && ! pg_dumpall --help | grep -q restrict-key; then
+  unrestricted() { sed "/^\\\\\(un\)\{0,1\}restrict $restrict\$/d"; }
+else unrestricted() { cat; }
+fi
+# TimescaleDB takes a dump with its own rules off, and checks and repairs its catalog afterwards.
+if ! input | unrestricted |
+  PGOPTIONS="$PGOPTIONS -c timescaledb.restoring=on" as psql -XAtq -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -h "$work" -U "$boot" -d "dbname=template1" >"$work/out" 2>"$work/load"; then
+  why=$(sed -n 's/^.*\(ERROR\|FATAL\|PANIC\): *\([0-9A-Z]\{5\}: .*\)$/\2/p' "$work/load" | head -n 1)
+  # The message of any other class can quote a value from a row.
+  case $why in 42* | 0A* | 58* | 55* | 53*) ;; '') why=$(last_error "$work/log") ;; *) why="error ${why%%:*}" ;; esac
+  fail load-failed "$why"
+fi
+[ "$(tail -n 1 "$work/out")" = 'lando-postgres-dump-complete' ] || fail stream-incomplete
+
+for entry in "${after[@]}"; do
+  sql "$(unb64 "${entry%%:*}")" "$(unb64 "${entry#*:}")" >/dev/null 2>"$work/after" ||
+    fail load-failed "$(sed -n 's/^.*ERROR: *//p' "$work/after" | head -n 1)"
+done
+[ "$(sql template1 "$roles_sql")" = "$roles" ] || fail verify-failed roles
+postgres_database=''
+for entry in "${databases[@]}"; do
+  name=$(unb64 "${entry%%:*}")
+  [ "$name" != postgres ] || postgres_database=1
+  repair=$(sql "$name" "select format('select %I.timescaledb_post_restore()', nspname) from pg_extension join pg_namespace n on n.oid = extnamespace where extname = 'timescaledb'")
+  [ -z "$repair" ] || sql "$name" "$repair" >/dev/null 2>"$work/after" || fail load-failed "$(sed -n 's/^.*ERROR: *//p' "$work/after" | head -n 1)"
+  [ "$(sql "$name" "$objects_sql")" = "${entry#*:}" ] || fail verify-failed "$name"
+done
+[ -n "$postgres_database" ] || sql template1 'DROP DATABASE postgres'
+# Without statistics, queries stay slow until autovacuum gets to each table.
+as vacuumdb -h "$work" -U "$boot" --maintenance-db=template1 --all --analyze-only --quiet >/dev/null 2>&1 || true
+sql template1 "$settings_sql" >"$work/settings"
+as pg_ctl -D "$data" -m fast -w -t 86400 stop >/dev/null 2>&1 || fail new-server "$(last_error "$work/log")"
+
+unb64 "$hba" >"$data/pg_hba.conf"
+unb64 "$ident" >"$data/pg_ident.conf"
+if [ -n "$files" ]; then
+  unb64 "$files" | tar -xf - -C "$data"
+  chown -R postgres "$data"
+fi
+for entry in "${settings[@]}"; do
+  ! grep -qxF -- "$entry" "$work/settings" || continue
+  IFS=: read -r _ file name value <<<"$entry"
+  value=$(unb64 "$value")
+  if as postgres -D "$data" -c "$name=$value" -C "$name" >/dev/null 2>&1; then
+    [ "$file" = auto ] && file=$data/postgresql.auto.conf || file=$data/postgresql.conf
+    printf "%s = '%s'\n" "$name" "$(printf %s "$value" | sed "s/\\\\/\\\\\\\\/g; s/'/''/g")" >>"$file"
+  else note setting "$name"
+  fi
+done
+: >"$work/log"
+start_server "${private[@]}" || fail new-server "$(last_error "$work/log")"
+as pg_ctl -D "$data" -m fast -w -t 86400 stop >/dev/null 2>&1 || fail new-server "$(last_error "$work/log")"
+
+# After a clean stop, the server needs only the log file with its last checkpoint.
+keep=$(LC_ALL=C pg_controldata "$data" | sed -n "s/^Latest checkpoint's REDO WAL file: *//p")
+[ ! -f "$data/pg_wal/$keep" ] || find "$data/pg_wal" -maxdepth 1 -type f ! -name "$keep" -exec rm -f {} +
+rm -f "$data/postmaster.opts"
+[ -z "$owner" ] || chown -R "$owner" "$data"
+# Nothing was flushed so far, and Lando moves the old data aside right after this.
+sync
+"####, "lando-postgres-migration".clone()]
+    let file: Option<str> = .None
+    for setting in settings.clone() {
+        let prefix = "config_file="
+        if setting.starts_with(prefix.clone()) {
+            file = .Some(setting[prefix.len()..].clone())
+        }
+        dump_command.push(setting.clone())
+        load_command.push(setting.clone())
+    }
+    let mounts: Option<Vec<str>> = match file { .Some(path) => .Some([path]), .None => .None }
+    let reason_values = Map.new<str, plan.ServiceDataMigrationReasonsValue>()
+    reason_values.insert(r####"old-server"####, plan.ServiceDataMigrationReasonsValue { message: r####"the old server did not start: {detail}."####, remediation: r####"Select the old version again, run `lando start`, and fix what `lando logs` reports. Then change the version again."#### })
+    reason_values.insert(r####"separate-wal"####, plan.ServiceDataMigrationReasonsValue { message: r####"its write-ahead log is outside the data directory."####, remediation: r####"Select the old version again and export each database with `lando db:export`. Then import it into a service with an empty volume."#### })
+    reason_values.insert(r####"standby"####, plan.ServiceDataMigrationReasonsValue { message: r####"it is a standby of another server."####, remediation: r####"Select the old version again, promote the standby with `SELECT pg_promote()`, then change the version again."#### })
+    reason_values.insert(r####"tablespaces"####, plan.ServiceDataMigrationReasonsValue { message: r####"it has tablespaces outside the data directory: {detail}."####, remediation: r####"Select the old version again, move their contents to `pg_default`, and drop the tablespaces. Then change the version again."#### })
+    reason_values.insert(r####"closed-database"####, plan.ServiceDataMigrationReasonsValue { message: r####"these databases do not allow connections: {detail}."####, remediation: r####"Select the old version again. Drop each of them, or run `ALTER DATABASE <name> ALLOW_CONNECTIONS true`. Then change the version again."#### })
+    reason_values.insert(r####"prepared-transactions"####, plan.ServiceDataMigrationReasonsValue { message: r####"these databases have unfinished prepared transactions: {detail}."####, remediation: r####"Select the old version again, list the transactions with `SELECT database, gid FROM pg_prepared_xacts`, and finish each with `COMMIT PREPARED` or `ROLLBACK PREPARED`. Then change the version again."#### })
+    reason_values.insert(r####"dump-failed"####, plan.ServiceDataMigrationReasonsValue { message: r####"the old server could not export its data: {detail}."####, remediation: r####"Select the old version again and fix the reported problem. Then change the version again."#### })
+    reason_values.insert(r####"stream-incomplete"####, plan.ServiceDataMigrationReasonsValue { message: r####"the export ended before all of the data was read."####, remediation: r####"Retry. If it happens again, run `lando doctor` to check the container runtime."#### })
+    reason_values.insert(r####"not-newer"####, plan.ServiceDataMigrationReasonsValue { message: r####"the selected image has the same or an older version."####, remediation: r####"Select an image with a newer PostgreSQL version."#### })
+    reason_values.insert(r####"extension-missing"####, plan.ServiceDataMigrationReasonsValue { message: r####"the selected image does not have these extensions: {detail}."####, remediation: r####"Select an image that has them. If you no longer need them, select the old version again and remove each with `DROP EXTENSION`. Then change the version again."#### })
+    reason_values.insert(r####"locale-missing"####, plan.ServiceDataMigrationReasonsValue { message: r####"the selected image does not support a locale of the data: {detail}."####, remediation: r####"Build an image that adds the locale. Or select the old version again and export each database with `lando db:export`. Then import it into a service with an empty volume."#### })
+    reason_values.insert(r####"initdb-failed"####, plan.ServiceDataMigrationReasonsValue { message: r####"the new server could not create a data directory: {detail}."####, remediation: r####"Check that the selected image works with an empty volume, then retry. Select the old version again to keep using the data as it is."#### })
+    reason_values.insert(r####"new-server"####, plan.ServiceDataMigrationReasonsValue { message: r####"the new server did not start with the settings of the old one: {detail}."####, remediation: r####"Remove the setting or library that it names, or select an image that supports it. Select the old version again to keep using the data as it is."#### })
+    reason_values.insert(r####"load-failed"####, plan.ServiceDataMigrationReasonsValue { message: r####"the new server did not accept the data: {detail}."####, remediation: r####"Select the old version again and change or drop what the new version does not support. Then change the version again."#### })
+    reason_values.insert(r####"verify-failed"####, plan.ServiceDataMigrationReasonsValue { message: r####"the new server's data does not match the old server's: {detail}."####, remediation: r####"Select the old version again to keep using the data, and report this at https://github.com/lando/v4-preview/issues."#### })
+    let note_values = Map.new<str, str>()
+    note_values.insert(r####"setting"####, r####"The new version does not support the setting {detail}, so Lando removed it from the data directory."####)
+    note_values.insert(r####"files"####, r####"Lando left these files out because they are too large to move: {detail}."####)
+    note_values.insert(r####"slots"####, r####"Replication slots cannot move to a new version. Create these again if you still need them: {detail}."####)
+    note_values.insert(r####"subscriptions"####, r####"These subscriptions moved but are off: {detail}. To turn one on, run `ALTER SUBSCRIPTION <name> ENABLE`, then `ALTER SUBSCRIPTION <name> REFRESH PUBLICATION WITH (copy_data = false)`."####)
+    plan.ServiceDataMigration {
+        dump: plan.ServiceDataMigrationCommand { command: dump_command, mounts: mounts.clone() },
+        load: plan.ServiceDataMigrationCommand { command: load_command, mounts },
+        image: .Some(r####"docker.io/library/postgres"####),
+        reasons: reason_values,
+        notes: .Some(note_values),
+    }
+}
+
+pub fn postgres_data_version(settings: Vec<str>) -> plan.ServiceDataVersion {
+    let postgres_upgrade = plan.ServiceDataUpgrade.Migration { value: postgres_migration(settings) }
+    let value = plan.ServiceDataVersion { target: r####"/var/lib/postgresql/data"####, label: r####"PostgreSQL"####, series: .Some(plan.ServiceDataVersionSeries { image_version: .Some(plan.ServiceDataImageVersion { env: r####"PG_MAJOR"####, pattern: r####"^(\d+)"#### }), image: .None, image_id: .None, depth: .V1, records: [.Pattern { value: plan.ServiceDataVersionRecordPattern { path: r####"/var/lib/postgresql/data/PG_VERSION"####, pattern: r####"^(\d+)"#### } }], upgrade: postgres_upgrade }), refusals: [plan.ServiceDataVersionRefusal { pattern: r####"initialized by PostgreSQL version (?<data>\d+).*this version (?<image>\d+)"####, exit_codes: .None, direction: .Compare, hint: .None }] }
+    value
 }

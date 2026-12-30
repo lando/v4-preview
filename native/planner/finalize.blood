@@ -1,6 +1,7 @@
 namespace planner
 
 pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
+    apply_generated_certificate(ctx.clone(), mut draft, route.clone())
     apply_service_certificate(ctx.clone(), mut draft, route.clone())
     if ctx.capabilities.host_reachability != "none" {
         env_text(mut draft, "LANDO_HOST_IP", "host.lando.internal")
@@ -142,6 +143,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     if local_ca {
         steps.push(feature_build_step_advisory("app", local_ca_trust_command(), draft.name.clone()))
     }
+    for step in draft.late_build_steps.clone() { steps.push(step.clone()) }
     for step in authored_build_steps(draft.config.clone()) { steps.push(step.clone()) }
     let build_values = Vec.new<std.json.Value>()
     for step in steps.clone() { build_values.push(build_step_value(step)) }
@@ -232,6 +234,28 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
     for edge in draft.depends_on.clone() { depends_on.push(edge.clone()) }
+    match draft.config.sqlite.clone() {
+        .Some(.Object { keys, values }) => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for idx in 0..ks.len() {
+                if ks[idx] == "path" {
+                    if vs[idx] is .Str { value: raw_path } {
+                        let mut_path = Vec.new<str>()
+                        for part in raw_path.split("/") {
+                            if part.is_empty() || part == "." { continue }
+                            mut_path.push(part.clone())
+                        }
+                        let path = std.text.join(mut_path, "/")
+                        if !path.is_empty() {
+                            draft.database = .Some(.Sqlite { value: plan.SqliteTargetConfig { path } })
+                        }
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
     let planned_port = draft.planned_port
     let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
     let metadata = plan.PlanMetadata { resolved_at, source, runtime: .V4 }
@@ -276,5 +300,6 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         extensions: draft.extensions.clone(),
         database: draft.database.clone(),
         certs: draft.certs.clone(),
+        log_sources: if draft.log_sources.len() > 0 { .Some(draft.log_sources.clone()) } else { .None },
     })
 }

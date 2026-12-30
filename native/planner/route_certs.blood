@@ -1,0 +1,161 @@
+namespace planner
+
+// Generated service certificate demands from route intent.
+
+fn cert_user_is_root(user: Option<str>) -> bool {
+    match user {
+        .None => true,
+        .Some(value) => {
+            let colon = value.find(":") ?? value.len()
+            let principal = value[0..colon].clone()
+            if principal == "root" { return true }
+            let numeric = std.num.parse_u64(principal) ?? 999999u64
+            numeric == 0
+        },
+    }
+}
+
+fn cert_suppressed(config: ServiceConfig) -> bool {
+    let .Some(tls) = config.tls.clone() else {
+        return !cert_user_is_root(config.user.clone())
+    }
+    match json_field(tls, "cert") {
+        .Some(.Bool { value: false }) => true,
+        .Some(.Bool { value: true }) => !cert_user_is_root(config.user.clone()),
+        .Some(_) => true,
+        .None => !cert_user_is_root(config.user.clone()),
+    }
+}
+
+pub fn apply_route_certificate_defaults(mut draft: ServiceDraft) {
+    let .Some(_) = draft.generated_certificate_port else { return }
+    let routes = draft.config.routes.clone()
+    let demand = if routes.len() == 0 {
+        true
+    } else {
+        let wanted = false
+        for route in routes {
+            if route.scheme != "http" { wanted = true }
+        }
+        wanted
+    }
+    if !demand { return }
+    if cert_suppressed(draft.config.clone()) { return }
+    // Materialize the effective default certificate demand on the service config.
+    let fields = Vec.new<(str, std.json.Value)>()
+    match draft.config.tls.clone() {
+        .Some(.Object { keys, values }) => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "cert" { continue }
+                fields.push((ks[i].clone(), vs[i].clone()))
+            }
+        },
+        _ => {},
+    }
+    fields.push(("cert".clone(), json_bool(true)))
+    draft.config.tls = .Some(json_object(fields))
+}
+
+fn cert_service_internal_alias(ctx: PlannerContext, service_name: str) -> str {
+    "${service_name}.${ctx.slug}.internal".clone()
+}
+
+fn cert_name_is_valid(value: str) -> bool {
+    if value.is_empty() || value.len() > 253 { return false }
+    let labels = value.split(".")
+    if labels.len() < 1 { return false }
+    for label in labels {
+        if label.is_empty() || label.len() > 63 { return false }
+        if label.starts_with("-") || label.ends_with("-") { return false }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            let ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || (c == 42 && label.len() == 1 && i == 0)
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+fn cert_name_for_hostname(hostname: str) -> Option<str> {
+    if cert_name_is_valid(hostname.clone()) {
+        if hostname.starts_with("*.") && !hostname[2..hostname.len()].clone().contains(".") { return .None }
+        return .Some(hostname.clone())
+    }
+    let dot = hostname.find(".") ?? hostname.len()
+    if dot == 0 || dot >= hostname.len() { return .None }
+    let wildcard = "*.${hostname[dot + 1..hostname.len()]}".clone()
+    if cert_name_is_valid(wildcard.clone()) { .Some(wildcard) } else { .None }
+}
+
+fn cert_sans(ctx: PlannerContext, draft: ServiceDraft, hostnames: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    let seen = Set.new<str>()
+    let candidate = Vec.new<str>()
+    candidate.push(draft.name.clone())
+    candidate.push(cert_service_internal_alias(ctx.clone(), draft.name.clone()))
+    for hostname in hostnames.clone() {
+        match cert_name_for_hostname(hostname.clone()) {
+            .Some(name) => candidate.push(name),
+            .None => {},
+        }
+    }
+    candidate.push("localhost".clone())
+    candidate.push("127.0.0.1".clone())
+    for name in candidate {
+        let key = std.text.ascii_lower_str(name.clone())
+        if seen.contains(key.clone()) { continue }
+        let _ = seen.insert(key)
+        out.push(name.clone())
+    }
+    out
+}
+
+fn cert_readable_service(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    let out = ""
+    for i in 0..lower.len() {
+        if out.len() >= 32 { break }
+        let c = lower.byte(i)
+        let ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 95 || c == 45
+        if ok { out.push(lower[i..i + 1].clone()) } else { out.push("-") }
+    }
+    out
+}
+
+fn cert_leaf_stem(service_name: str) -> str {
+    let readable = cert_readable_service(service_name.clone())
+    "${readable}-${sha256_hex(service_name)[0..32].clone()}".clone()
+}
+
+pub fn apply_generated_certificate(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>) {
+    let .Some(_) = draft.generated_certificate_port else { return }
+    let cert = match draft.config.tls.clone() {
+        .Some(raw) => match json_field(raw, "cert") { .Some(.Bool { value }) => value, _ => false },
+        .None => false,
+    }
+    if !cert { return }
+    let cn = cert_service_internal_alias(ctx.clone(), draft.name.clone())
+    let .Some(info) = route.clone() else { return }
+    let sans = cert_sans(ctx.clone(), draft.clone(), info.hostnames.clone())
+    draft.certs = .Some(plan.CertificatePlan { cn: cn.clone(), sans, ca_id: "mkcert".clone() })
+    let owner = app_identity_key("owner", ctx.app_root.clone())
+    let dir = "${ctx.data_root}/certs/services/${owner}".clone()
+    let stem = cert_leaf_stem(draft.name.clone())
+    let cert_path = "${dir}/${stem}.crt".clone()
+    let key_path = "${dir}/${stem}.key".clone()
+    add_mount(mut draft, .Bind { value: plan.BindMountPlan {
+        source: cert_path.clone(), target: "/etc/lando/certs/leaf/${draft.name}.crt".clone(),
+        read_only: true, create_host_path: .Some(false), realization: .Passthrough,
+        origin: .Some(.Service),
+    } })
+    add_mount(mut draft, .Bind { value: plan.BindMountPlan {
+        source: key_path.clone(), target: "/etc/lando/certs/leaf/${draft.name}.key".clone(),
+        read_only: true, create_host_path: .Some(false), realization: .Passthrough,
+        origin: .Some(.Service),
+    } })
+    env_text(mut draft, "LANDO_SERVICE_CERT", "/etc/lando/certs/leaf/${draft.name}.crt".clone())
+    env_text(mut draft, "LANDO_SERVICE_KEY", "/etc/lando/certs/leaf/${draft.name}.key".clone())
+    let _ = draft.extensions.remove("@lando/core/certs".clone())
+}

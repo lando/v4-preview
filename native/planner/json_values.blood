@@ -42,6 +42,51 @@ pub fn json_u64_array(values: Vec<u64>) -> std.json.Value {
     json_array(items)
 }
 
+pub fn env_value_to_json(value: plan.EnvironmentValue) -> std.json.Value {
+    match value {
+        .String { value } => json_str(value),
+        .SecretRef { value } => json_object([
+            ("_tag", json_str("SecretRef")),
+            ("reference", json_str(value.reference)),
+        ]),
+        .BoundText { value } => {
+            let parts = Vec.new<std.json.Value>()
+            for part in value.parts {
+                match part {
+                    .String { value } => parts.push(json_str(value)),
+                    .BoundTextReference { value } => parts.push(json_object([
+                        ("reference", json_str(value.reference)),
+                        ("encoding", json_str(if value.encoding is .UriComponent { "uri-component" } else { "raw" })),
+                    ])),
+                }
+            }
+            json_object([("_tag", json_str("BoundText")), ("parts", json_array(parts))])
+        },
+        .RouteText { value } => {
+            let parts = Vec.new<std.json.Value>()
+            for part in value.parts {
+                match part {
+                    .String { value } => parts.push(json_str(value)),
+                    .RouteUrlPart { value } => {
+                        let fields = Vec.new<(str, std.json.Value)>()
+                        fields.push(("service", json_str(value.service)))
+                        match value.member {
+                            .Some(member) => fields.push(("member", json_str(match member {
+                                .Hostname => "hostname", .Origin => "origin",
+                                .PublicPort => "publicPort", .Scheme => "scheme",
+                            }))),
+                            .None => {},
+                        }
+                        fields.push(("encoding", json_str(if value.encoding is .UriComponent { "uri-component" } else { "raw" })))
+                        parts.push(json_object(fields))
+                    },
+                }
+            }
+            json_object([("_tag", json_str("RouteText")), ("parts", json_array(parts))])
+        },
+    }
+}
+
 pub fn json_str_array(values: Vec<str>) -> std.json.Value {
     let items = Vec.new<std.json.Value>()
     for value in values { items.push(json_str(value)) }
