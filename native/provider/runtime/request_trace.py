@@ -179,6 +179,14 @@ def normalize(requests: Iterable[Request], dynamic: DynamicBindings, symbols: Sy
                                         entry["HostPort"] = symbols.replace("port", port)
                                     elif port not in ("", None):
                                         invalid.append(f"{request['path']}: invalid dynamic port")
+        if len(resource) == 3 and resource[0] == "containers" and resource[2] == "exec" and isinstance(body, dict):
+            command = body.get("Cmd")
+            if isinstance(command, list) and command[1:3] == ["exec-run", "--nonce"] and len(command) > 3:
+                nonce = command[3]
+                if isinstance(nonce, str) and re.fullmatch("[0-9a-f]{32}", nonce):
+                    command[3] = symbols.replace("nonce", nonce)
+                else:
+                    invalid.append(f"{request['path']}: invalid supervisor nonce")
         if resource == ["build"] and "session" in query:
             for index, value in enumerate(query["session"]):
                 if UUID.fullmatch(value):
