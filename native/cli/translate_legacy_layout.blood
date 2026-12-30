@@ -1,0 +1,321 @@
+namespace lando
+
+// Puts each authored comment, blank line and key position where conversion moved its setting.
+priv struct LayoutCarrier {
+    output: std.json.Value,
+    names: Map<str, str>,
+    // Every text of the output with its place, in document order.
+    texts: Vec<(str, Vec<landofile.PathPart>)>,
+    claimed: Set<str> = Set.new<str>(),
+    layout: ui.YamlLayout,
+}
+
+fn value_at(root: std.json.Value, path: Vec<landofile.PathPart>) -> Option<std.json.Value> {
+    let value = root.clone()
+    for part in path {
+        match part {
+            .Key(key) => { value = landofile.object_get(value, key) ?? return .None },
+            .Index(index) => {
+                let .List(items) = value else { return .None }
+                if index >= items.len() { return .None }
+                value = items[index].clone()
+            },
+        }
+    }
+    .Some(value)
+}
+
+priv fn collect_texts(value: std.json.Value, path: Vec<landofile.PathPart>, mut texts: Vec<(str, Vec<landofile.PathPart>)>) {
+    match value {
+        .Str(text) => texts.push((text.clone(), path.clone())),
+        .List(items) => for i in 0..items.len() {
+            let step = path.clone()
+            step.push(.Index(i))
+            collect_texts(items[i], step, mut texts)
+        },
+        .Object { keys, values } => for i in 0..keys.len() {
+            let step = path.clone()
+            step.push(.Key(keys[i].clone()))
+            collect_texts(values[i], step, mut texts)
+        },
+        _ => (),
+    }
+}
+
+fn legacy_value(doc: config.Document, id: u64) -> std.json.Value { json_value(config.json(doc, id, false)) }
+
+priv fn starts_path(path: Vec<landofile.PathPart>, prefix: Vec<landofile.PathPart>) -> bool {
+    if path.len() < prefix.len() { return false }
+    for i in 0..prefix.len() { if path_step(path[i]) != path_step(prefix[i]) { return false } }
+    true
+}
+
+priv fn LayoutCarrier.claim(mut carrier: LayoutCarrier, path: Vec<landofile.PathPart>) -> bool {
+    carrier.claimed.insert(path_id(path))
+}
+
+priv fn LayoutCarrier.find_text(carrier: LayoutCarrier, scope: Vec<landofile.PathPart>, text: str) -> Option<Vec<landofile.PathPart>> {
+    for (found, path) in carrier.texts {
+        if found == text && starts_path(path, scope) && !carrier.claimed.contains(path_id(path)) { return .Some(path.clone()) }
+    }
+    .None
+}
+
+priv fn legacy_hook(key: str) -> bool {
+    key is "build" | "build_as_root" | "build_internal" | "build_as_root_internal" |
+        "run" | "run_as_root" | "run_internal" | "run_as_root_internal"
+}
+
+// Where conversion puts a setting: the first of these that the output has.
+priv fn LayoutCarrier.places(carrier: LayoutCarrier, authored: Vec<landofile.PathPart>) -> Vec<ConvertedPlace> {
+    let path = authored.clone()
+    let section = path_step(path[0])
+    if path.len() > 1 && section is "services" | "proxy" {
+        if carrier.names.get_cloned(path_step(path[1])) is .Some(name) { path[1] = .Key(name) }
+    }
+    let places: Vec<ConvertedPlace> = [ConvertedPlace { path: path.clone(), depth: 0 }]
+    // A build step is found by its text, because its list can be in two places.
+    if section == "services" && path.len() > 2 && legacy_hook(path_step(path[2])) { return places }
+    for place in converted_places(path) { places.push(place.clone()) }
+    places
+}
+
+priv struct MovedItem { scopes: Vec<landofile.PathPart>, texts: Vec<str>, stays: bool }
+
+// How to find a list item that conversion rewrote.
+priv fn LayoutCarrier.item(carrier: LayoutCarrier, path: Vec<landofile.PathPart>, moved: Vec<landofile.PathPart>, value: std.json.Value) -> Option<MovedItem> {
+    let section = path_step(path[0])
+    let written = value.clone()
+    if value is .Object { keys, values } {
+        if keys.len() != 1 || !(section is "events" | "tooling") { return .None }
+        written = values[0].clone()
+    }
+    let .Str(text) = written else { return .None }
+    if section == "events" { return .Some(MovedItem { scopes: path.slice(0, 2), texts: [text.clone()], stays: true }) }
+    if !(section is "services" | "tooling") { return .None }
+    let scope = moved.slice(0, 2)
+    if moved.len() > 2 && path_step(moved[2]) is "hogfrom" | "mailFrom" | "sendFrom" { scope.push(.Key("mailFrom")) }
+    let texts: Vec<str> = [text.clone(), expression_literal(text)]
+    if carrier.names.get_cloned(text) is .Some(name) { texts.push(name) }
+    .Some(MovedItem { scopes: scope, texts, stays: false })
+}
+
+fn expression_literal(text: str) -> str { text.replace("{{", "{{{{").replace("$${", "$$$${") }
+
+priv struct RouteAddress { hostname: str, port: Option<u64>, path: str }
+
+priv fn route_address(route: std.json.Value) -> Option<RouteAddress> {
+    let text = ""
+    let port: Option<u64> = .None
+    let prefix = ""
+    if route is .Object { .. } {
+        let .Some(.Str(hostname)) = landofile.object_get(route, "hostname") else { return .None }
+        text = hostname.clone()
+        let selected = if landofile.object_has(route, "endpoint") { landofile.object_get(route, "endpoint") } else { landofile.object_get(route, "port") }
+        if selected is .Some(value) { port = layout_port(scalar_text(value)) }
+        let written = if landofile.object_has(route, "pathPrefix") { landofile.object_get(route, "pathPrefix") } else { landofile.object_get(route, "pathname") }
+        if written is .Some(.Str(path)) { prefix = path.clone() }
+    } else {
+        let .Str(written) = route else { return .None }
+        let slash = written.find("/") ?? written.len()
+        prefix = written[slash..].clone()
+        let authority = written[..slash]
+        let colon = authority.find(":") ?? authority.len()
+        text = authority[..colon].clone()
+        if colon < authority.len() { port = layout_port(authority[colon + 1..].clone()) }
+    }
+    while prefix.ends_with("/") { prefix = prefix[..prefix.len() - 1].clone() }
+    if text.is_empty() { return .None }
+    .Some(RouteAddress { hostname: text, port, path: prefix })
+}
+
+priv fn layout_port(text: str) -> Option<u64> {
+    let port: Option<u64> = try std.num.parse_u64(text)
+    port
+}
+
+priv fn scalar_text(value: std.json.Value) -> str {
+    if value is .Str(text) { text.clone() } else { value.encode() }
+}
+
+// Conversion can write the port that a route without one reached, or leave it out.
+priv fn LayoutCarrier.route(mut carrier: LayoutCarrier, moved: Vec<landofile.PathPart>, value: std.json.Value, others: Vec<std.json.Value>) -> Option<Vec<landofile.PathPart>> {
+    let address = route_address(value) ?? return .None
+    let best: Vec<Vec<landofile.PathPart>> = []
+    let list = moved.slice(0, 3)
+    let .Some(.List(items)) = value_at(carrier.output, list) else { return .None }
+    for exact in [true, false] {
+        for i in 0..items.len() {
+            let found = route_address(items[i]) ?? continue
+            if found.hostname != address.hostname || found.path != address.path { continue }
+            let same = (found.port ?? 80) == (address.port ?? 80)
+            if exact != same { continue }
+            if !exact {
+                if found.port.is_some() && (address.port ?? 80) != 80 { continue }
+                let taken = others.any { other =>
+                    if route_address(other) is .Some(known) {
+                        known.hostname == found.hostname && known.path == found.path && (known.port ?? 80) == (found.port ?? 80)
+                    } else { false }
+                }
+                if taken { continue }
+            }
+            let at = list.clone()
+            at.push(.Index(i))
+            best.push(at)
+        }
+    }
+    for path in best { if carrier.claim(path) { return .Some(path.clone()) } }
+    // The same route written twice is one route, with the comments of both.
+    best.get_cloned(0)
+}
+
+priv fn quiet_notes(notes: ui.YamlNotes) -> ui.YamlNotes {
+    ui.YamlNotes {
+        above: notes.above.filter { line => !line.is_empty() }, below: notes.below.filter { line => !line.is_empty() },
+        inline: notes.inline.clone(),
+    }
+}
+
+priv fn LayoutCarrier.has(carrier: LayoutCarrier, path: Vec<landofile.PathPart>) -> bool {
+    value_at(carrier.output, path).is_some()
+}
+
+// The comments of a setting that has no place of its own go to the closest setting around it.
+priv fn LayoutCarrier.orphan(mut carrier: LayoutCarrier, notes: ui.YamlNotes, start: Vec<landofile.PathPart>) {
+    let quiet = quiet_notes(notes)
+    let lead = quiet.above
+    if quiet.inline is .Some(line) { lead.push(line) }
+    let path = start.clone()
+    while !carrier.has(path) { path = path.slice(0, path.len() - 1) }
+    if !lead.is_empty() { carrier.layout.add(path_id(path), ui.YamlNotes { above: lead }, false) }
+    if quiet.below.is_empty() { return }
+    while path.len() > 0 {
+        if value_at(carrier.output, path) is .Some(value) && (value.is_object() || value.is_array()) && value.len() > 0 { break }
+        path = path.slice(0, path.len() - 1)
+    }
+    carrier.layout.add(path_id(path), ui.YamlNotes { below: quiet.below }, false)
+}
+
+struct LegacyLayoutFile {
+    doc: config.Document,
+    source: SourceLayout,
+    // Paths whose settings conversion dropped.
+    dropped: Vec<Vec<landofile.PathPart>>,
+}
+
+struct LegacyLayoutInput {
+    // The authored files that became this one, lowest first.
+    files: Vec<LegacyLayoutFile>,
+    output: std.json.Value,
+    // Lando 3 names of services that Lando 4 calls something else.
+    names: Map<str, str> = Map.new<str, str>(),
+}
+
+fn legacy_output_layout(input: LegacyLayoutInput) -> ui.YamlLayout {
+    let texts: Vec<(str, Vec<landofile.PathPart>)> = []
+    collect_texts(input.output, [], mut texts)
+    let layout = ui.yaml_layout()
+    let carrier = LayoutCarrier { output: input.output.clone(), names: input.names.clone(), texts, layout }
+    for file in input.files { carrier.carry(file) }
+    carrier.layout.clone()
+}
+
+priv fn LayoutCarrier.carry(mut carrier: LayoutCarrier, file: LegacyLayoutFile) {
+    carrier.layout.add("", file.source.root, true)
+    let dropped = Set.new<str>()
+    for path in file.dropped { dropped.insert(path_id(path)) }
+    let gone: Option<Vec<landofile.PathPart>> = .None
+    let item_path: Option<Vec<landofile.PathPart>> = .None
+    let stays = false
+    for entry in file.source.entries {
+        let path = entry.path
+        if gone is .Some(prefix) && starts_path(path, prefix) { continue }
+        let places = carrier.places(path)
+        let chosen = places.find_index { place => carrier.has(place.path) } ??
+            places.find_index { place => place.depth > 0 && carrier.has(place.path.slice(0, place.path.len() - 1)) } ??
+            (if places.len() > 1 { 1u64 } else { 0u64 })
+        let place = places[chosen].clone()
+        let moved = place.path
+        let item = path.find_index { step => step is .Index(_) }
+        let settled = carrier.has(moved)
+        if dropped.contains(path_id(path)) && (item.is_some() || !settled) { gone = .Some(path.clone()); continue }
+        let value = legacy_value(file.doc, entry.value)
+        let routes = moved.len() > 3 && path_step(moved[0]) == "services" && path_step(moved[2]) == "routes"
+        if item == .Some(path.len() - 1) {
+            if routes {
+                let others: Vec<std.json.Value> = []
+                for other in file.source.entries {
+                    if other.path.len() == path.len() && starts_path(other.path, path.slice(0, path.len() - 1)) {
+                        others.push(legacy_value(file.doc, other.value))
+                    }
+                }
+                item_path = carrier.route(moved, value, others)
+                stays = true
+                // The route went, and takes its comments along.
+                if item_path.is_none() { gone = .Some(path.clone()); continue }
+            } else if value_at(carrier.output, moved) is .Some(same) && same.encode() == value.encode() && carrier.claim(moved) {
+                item_path = .Some(moved.clone())
+                stays = true
+            } else {
+                item_path = .None
+                stays = false
+                if carrier.item(path, moved, value) is .Some(rewritten) {
+                    stays = rewritten.stays
+                    for text in rewritten.texts {
+                        if item_path.is_some() { break }
+                        if carrier.find_text(rewritten.scopes, text) is .Some(found) {
+                            let _ = carrier.claim(found)
+                            item_path = .Some(if rewritten.stays { found.slice(0, 3) } else { found })
+                        }
+                    }
+                }
+            }
+        }
+        if item.is_none() && !settled && value is .Str(text) {
+            // The file of a setting can be mounted by a list item now.
+            let found: Option<Vec<landofile.PathPart>> = .None
+            for candidate in places {
+                if found.is_some() || candidate.path.len() < 4 { continue }
+                let list = candidate.path.slice(0, candidate.path.len() - 1)
+                if value_at(carrier.output, list) is .Some(.List(_)) && carrier.find_text(list, text) is .Some(at) {
+                    found = .Some(at.slice(0, list.len() + 1))
+                }
+            }
+            if found is .Some(at) { carrier.layout.add(path_id(at), quiet_notes(entry.notes), false); continue }
+        }
+        let target: Option<Vec<landofile.PathPart>> = if settled { .Some(moved.clone()) } else { .None }
+        if item is .Some(at) {
+            target = .None
+            if item_path is .Some(base) {
+                let full = base.clone()
+                for i in at + 1..path.len() { full.push(path[i].clone()) }
+                target = .Some(full)
+            }
+        }
+        if target is .Some(at) && carrier.has(at) {
+            let keeps = if item.is_none() { place.renamed || place.depth == 0 || path.len() != place.depth } else { stays }
+            carrier.layout.add(path_id(at), if keeps { entry.notes.clone() } else { quiet_notes(entry.notes) }, keeps)
+            continue
+        }
+        if target is .Some(at) { carrier.orphan(entry.notes, at.slice(0, at.len() - 1)); continue }
+        let around = moved.slice(0, moved.len() - 1)
+        if item is .Some(at) { around = moved.slice(0, moved.len() + at - path.len()) }
+        if moved.len() == 3 && path_step(moved[0]) == "services" && legacy_hook(path_step(moved[2])) {
+            let first: Option<std.json.Value> = if value is .List(items) {
+                if items.len() > 0 { .Some(items[0].clone()) } else { .None }
+            } else { .Some(value.clone()) }
+            around = moved.slice(0, 2)
+            around.push(.Key("build"))
+            if first is .Some(.Str(text)) {
+                for spelling in [text.clone(), expression_literal(text)] {
+                    if carrier.find_text(moved.slice(0, 2), spelling) is .Some(at) {
+                        let list = at.len()
+                        while list > 0 && !(at[list - 1] is .Index(_)) { list -= 1 }
+                        if list > 0 { around = at.slice(0, list - 1); break }
+                    }
+                }
+            }
+        }
+        carrier.orphan(entry.notes, around)
+    }
+}

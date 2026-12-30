@@ -1,0 +1,254 @@
+import { expect } from "bun:test";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
+import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
+import { git, lando, repository, succeed, write } from "./git-worktrees-case-support.ts";
+
+type Context = Parameters<GuideCase["run"]>[0];
+
+export const smallWorkspaceClaim = ["--cpus", "0.125", "--memory", "256MiB"] as const;
+
+const unroutedWorkspaceApp =
+  "name: shop\nprovider: test\nrouter:\n  enabled: false\nservices:\n  web:\n    type: nginx\n";
+
+const WorkspaceList = Schema.Struct({
+  workspaces: Schema.Array(
+    Schema.Struct({
+      workspaceId: Schema.String,
+      name: Schema.String,
+      state: Schema.String,
+      reason: Schema.optionalKey(Schema.String),
+      fresh: Schema.Boolean,
+      directory: Schema.optionalKey(Schema.String),
+      observedAt: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+
+const WorkspaceError = Schema.Struct({
+  _tag: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+  remediation: Schema.optionalKey(Schema.String),
+  field: Schema.optionalKey(Schema.String),
+  target: Schema.optionalKey(Schema.String),
+  kind: Schema.optionalKey(Schema.String),
+  items: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+  context: Schema.optionalKey(Schema.Struct({ receipt: Schema.optionalKey(WorkspaceReceipt) })),
+});
+
+const decodeEnvelope = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Union([
+      Schema.Struct({ ok: Schema.Literal(true), result: Schema.Unknown }),
+      Schema.Struct({ ok: Schema.Literal(false), error: WorkspaceError }),
+    ]),
+  ),
+);
+
+export const workspaceSucceed = Effect.fnUntraced(function* (
+  context: Context,
+  cwd: string,
+  args: readonly string[],
+) {
+  const run = yield* lando(context, cwd, args);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+  const envelope = decodeEnvelope(run.stdout);
+  if (!envelope.ok) throw new Error("Expected a successful workspace command.");
+  return envelope.result;
+});
+
+export const workspaceRefuse = Effect.fnUntraced(function* (
+  context: Context,
+  cwd: string,
+  args: readonly string[],
+  exitCode = 1,
+) {
+  const run = yield* lando(context, cwd, args);
+  expect(run.exitCode, run.stdout + run.stderr).toBe(exitCode);
+  const envelope = decodeEnvelope(run.stdout);
+  if (envelope.ok) throw new Error("Expected a workspace error envelope.");
+  return { error: envelope.error, run };
+});
+
+export const workspaceReceipt = Effect.fnUntraced(function* (
+  context: Context,
+  cwd: string,
+  args: readonly string[],
+) {
+  return Schema.decodeUnknownSync(WorkspaceReceipt)(yield* workspaceSucceed(context, cwd, args));
+});
+
+export const workspaceStatus = Effect.fnUntraced(function* (context: Context, cwd: string, selector: string) {
+  return Schema.decodeUnknownSync(WorkspaceStatus)(
+    yield* workspaceSucceed(context, cwd, ["workspace:status", selector]),
+  );
+});
+
+export const workspaceList = Effect.fnUntraced(function* (context: Context, cwd: string) {
+  return Schema.decodeUnknownSync(WorkspaceList)(yield* workspaceSucceed(context, cwd, ["workspace:list"]));
+});
+
+export const workspaceTrustProject: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const name = `workspace-${crypto.randomUUID().slice(0, 8)}`;
+    const shop = yield* repository(context, name, {
+      landofile: `name: ${name}\nservices:\n  web:\n    type: nginx\n`,
+      files: { ".lando.user.ts": "export default {};\n" },
+    });
+    const create = ["workspace:create", "trusted", ...smallWorkspaceClaim];
+    const { error } = yield* workspaceRefuse(context, shop, create);
+    expect(error).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [expect.objectContaining({ kind: "typescript" })],
+    });
+    expect((yield* workspaceList(context, shop)).workspaces).toEqual([]);
+
+    const receipt = yield* workspaceReceipt(context, shop, [...create, "--trust-project"]);
+    expect(receipt.workspace).toMatchObject({ state: "running", trust: "workspace-approved" });
+    const retry = yield* workspaceRefuse(
+      context,
+      shop,
+      ["workspace:create", "--request", receipt.requestId, "--trust-project"],
+      2,
+    );
+    expect(retry.error).toMatchObject({
+      _tag: "CommandInputValidationError",
+      field: "trust-project",
+      kind: "flag",
+    });
+  });
+
+export const workspaceApprovalRequired: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const name = `workspace-${crypto.randomUUID().slice(0, 8)}`;
+    const shop = yield* repository(context, name, {
+      landofile: `name: ${name}
+services:
+  database:
+    type: postgres
+events:
+  post-start:
+    - cmd: echo ready
+      service: ":host"
+`,
+    });
+    yield* succeed(context, shop, ["app:trust"]);
+    const { error, run } = yield* workspaceRefuse(context, shop, [
+      "workspace:create",
+      "blocked",
+      ...smallWorkspaceClaim,
+    ]);
+    expect(error).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [expect.objectContaining({ kind: "event-command" })],
+      context: {
+        receipt: {
+          delivery: "settled",
+          completed: ["checkout"],
+          workspace: { state: "stopped", reason: "approval-required" },
+          next: [],
+        },
+      },
+    });
+    const receipt = error.context?.receipt;
+    if (receipt === undefined) throw new Error("The approval error has no receipt.");
+    expect(receipt.workspace?.claim).toBeUndefined();
+    expect(error.remediation).toContain("lando workspace:start blocked");
+    expect(run.stdout + run.stderr).not.toContain("app:trust");
+    const status = yield* workspaceStatus(context, shop, "blocked");
+    expect(status.workspace).toMatchObject({ state: "stopped", reason: "approval-required" });
+    const folder = status.workspace?.directory;
+    if (folder === undefined) throw new Error("Status did not report the published checkout.");
+    expect(receipt.workspace?.directory).toBe(folder);
+    const replay = yield* context.runCli(
+      ["lando", "--renderer=plain", "workspace:create", "--request", receipt.requestId],
+      { cwd: shop },
+    );
+    expect(replay.exitCode).toBe(1);
+    expect(replay.stderr).toContain(`Folder    ${folder}`);
+    expect(replay.stderr).toContain("Run `lando workspace:start blocked` in a terminal.");
+    expect(replay.stderr).not.toContain("app:trust");
+  });
+
+export const workspaceStartApproval: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });
+    const created = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "spike",
+      ...smallWorkspaceClaim,
+    ]);
+    const folder = created.workspace?.directory;
+    if (folder === undefined) throw new Error("Workspace checkout was not published.");
+    const linked = join(context.testDir, "shop-linked");
+    git(context, shop, "worktree", "add", "--quiet", "-b", "linked", linked);
+    yield* write(join(linked, ".lando.user.ts"), "throw new Error('calling worktree was evaluated');\n");
+    yield* write(join(shop, ".lando.user.ts"), "throw new Error('main checkout was evaluated');\n");
+    yield* write(
+      join(folder, ".lando.user.yml"),
+      `events:
+  pre-stop:
+    - cmd: touch unapproved-stop-hook-ran
+      service: ":host"
+`,
+    );
+    const stopped = yield* workspaceReceipt(context, linked, ["workspace:stop", "spike"]);
+    expect(stopped.workspace?.state).toBe("stopped");
+    expect(stopped.workspace?.claim).toBeUndefined();
+    expect(yield* Effect.promise(() => Bun.file(join(folder, "unapproved-stop-hook-ran")).exists())).toBe(
+      false,
+    );
+    yield* Effect.promise(() => rm(join(folder, ".lando.user.yml")));
+    yield* write(join(folder, ".lando.user.ts"), "export default {};\n");
+
+    const { error } = yield* workspaceRefuse(context, linked, ["workspace:start", "spike"]);
+    expect(error).toMatchObject({
+      _tag: "HostApprovalRequiredError",
+      items: [expect.objectContaining({ kind: "typescript", file: join(folder, ".lando.user.ts") })],
+      context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+    });
+    const starts = ["workspace:start", created.workspaceId, "--trust-project"];
+    const started = yield* workspaceReceipt(context, linked, starts);
+    expect(started.workspace).toMatchObject({
+      state: "running",
+      directory: folder,
+      trust: "workspace-approved",
+    });
+    expect((yield* succeed(context, context.testDir, ["app:trust", "list"])).result()).toEqual({
+      action: "list",
+      roots: [folder],
+    });
+    const conflict = yield* workspaceRefuse(
+      context,
+      linked,
+      ["workspace:start", "--request", started.requestId, "--trust-project"],
+      2,
+    );
+    expect(conflict.error).toMatchObject({ _tag: "CommandInputValidationError", field: "trust-project" });
+  });
+
+export const workspaceStartRedirected: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });
+    const created = yield* workspaceReceipt(context, shop, [
+      "workspace:create",
+      "spike",
+      ...smallWorkspaceClaim,
+    ]);
+    const folder = created.workspace?.directory;
+    if (folder === undefined) throw new Error("Workspace checkout was not published.");
+    yield* workspaceReceipt(context, shop, ["workspace:stop", "spike"]);
+    yield* Effect.promise(async () => {
+      await rename(join(folder, ".git"), join(folder, "original-git"));
+      await mkdir(join(folder, ".git"));
+    });
+    const { error } = yield* workspaceRefuse(context, folder, ["workspace:start", "spike"]);
+    expect(error).toMatchObject({
+      _tag: "GitRepositoryError",
+      reason: "git-redirected",
+      context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+    });
+  });

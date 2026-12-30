@@ -116,7 +116,15 @@ pub struct Layers {
 }
 
 pub fn managed_load_error(root: str, problem: state.ManagedFileError) -> Error {
+    let transaction: Option<Transaction> = .None
     let (message, remediation) = match problem {
+        .Filesystem(reason) => {
+            transaction = .Some(Transaction {
+                reason: "io", detail: if reason == "unknown" { "" } else { "Filesystem error: $reason." },
+            })
+            ("A filesystem operation failed during the managed-file transaction.",
+                "Review the listed files and backups, resolve any conflict, then retry the command.")
+        },
         .Pending(_) => ("A pending managed-file transaction must finish recovery before this read.",
             "An interrupted multi-file update is pending recovery. Run a mutating command such as `lando app:config` or `lando start` to complete recovery, then retry."),
         .Backup { source, backup } => ("Lando cannot remove $source because its backup $backup failed verification.",
@@ -126,7 +134,7 @@ pub fn managed_load_error(root: str, problem: state.ManagedFileError) -> Error {
         .Unsafe(path) | .Io(path) | .Permission(path) | .Journal(path) | .Locked(path) => ("Lando could not use the managed-file transaction at $path.",
             "Leave the journal in place, check its version and permissions, then retry."),
     }
-    Error { tag: "ManagedFileTransactionError", file: std.path.join(root, ".lando.yml"), layer: "canonical", message, remediation }
+    Error { tag: "ManagedFileTransactionError", file: std.path.join(root, ".lando.yml"), layer: "canonical", message, remediation, transaction }
 }
 
 pub fn recover_project(root: str, data_root: str)
@@ -165,12 +173,15 @@ pub fn read_checked_canonical_text(root: str) -> str needs { std.sys.Fs, std.sys
 priv fn read_layers(root: str) -> Layers needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
     managed_layer_read(root, { =>
         let snapshot = InputSnapshot {}
-        capture_layers(root, mut snapshot)?
+        capture_layers(root, [], mut snapshot)?
     })?
 }
 
-priv fn capture_layers(root: str, mut snapshot: InputSnapshot) -> Layers needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    let entries = std.sys.Fs.list(root)?
+priv fn capture_layers(root: str, drafts: Vec<CandidateFile>, mut snapshot: InputSnapshot) -> Layers
+    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    // A first draft can come before its folder.
+    let missing = !drafts.is_empty() && !std.sys.Fs.exists(root)?
+    let entries = if missing { [] } else { std.sys.Fs.list(root)? }
     snapshot.directories.push((root.clone(), landofile_markers(entries)))
     let files: Vec<str> = []
     let layers: Vec<str> = []
@@ -187,6 +198,12 @@ priv fn capture_layers(root: str, mut snapshot: InputSnapshot) -> Layers needs {
                 "Remove either $path or $root/$ts; each layer accepts exactly one form.")
         }
         if ts_found { fail Error.typescript("$root/$ts") }
+        if (drafts.find { file => file.path == path }) is .Some(draft) {
+            files.push(path.clone())
+            layers.push(layer.clone())
+            contents.push(draft.bytes.clone())
+            continue
+        }
         if !yaml_found { continue }
         let physical = std.sys.Fs.resolve(path)?
         if !physical.starts_with("$root/") || !(std.sys.Fs.stat(physical)?.kind is .File) {
@@ -206,9 +223,9 @@ priv fn capture_layers(root: str, mut snapshot: InputSnapshot) -> Layers needs {
 
 priv enum ProjectEnvironment { Host, Empty }
 
-priv fn load_directory_with_env(root: str, env: ProjectEnvironment, mut snapshot: InputSnapshot) -> Document
+priv fn load_directory_with_env(root: str, drafts: Vec<CandidateFile>, env: ProjectEnvironment, mut snapshot: InputSnapshot) -> Document
     needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
-    let layers = capture_layers(root, mut snapshot)?
+    let layers = capture_layers(root, drafts, mut snapshot)?
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
     let loaded = match env {
@@ -228,12 +245,12 @@ priv fn load_with_project_env(input: ProjectInput, env: ProjectEnvironment) -> L
     match input {
         .OnDisk { root } => {
             let snapshot = InputSnapshot {}
-            load_report(root, snapshot, env)
+            load_report(root, [], snapshot, env)
         },
         .FromDirectory { start, excluded } => {
             let snapshot = InputSnapshot {}
             match try search_inputs(start, excluded, mut snapshot) {
-                .Ok(.Found(root)) => load_report(root, snapshot, env),
+                .Ok(.Found(root)) => load_report(root, [], snapshot, env),
                 .Ok(.Stopped { directory, .. }) => LoadReport { outcome: .Blocked {
                     gaps: [.Unreadable { path: directory, kind: .NotFound }],
                 } },
@@ -249,23 +266,22 @@ priv fn load_with_project_env(input: ProjectInput, env: ProjectEnvironment) -> L
                 origin: Origin { source_id: file.clone(), layer: .Canonical, file: file.clone() },
             }] },
         },
-        .Candidate { .. } => LoadReport {
-            outcome: .Blocked { gaps: [.Unsupported {
-                construct: "candidate",
-                site: [],
-                origin: Origin { source_id: "", layer: .Canonical, file: "" },
-            }] },
-        },
+        .Candidate { root, files } => load_report(root, files, InputSnapshot {}, env),
     }
 }
 
-priv fn load_report(root: str, searched: InputSnapshot, env: ProjectEnvironment) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+priv fn read_project(root: str, drafts: Vec<CandidateFile>, searched: InputSnapshot, env: ProjectEnvironment) -> (Document, InputSnapshot)
+    needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+    let inputs = searched.clone()
+    let doc = load_directory_with_env(root, drafts, env, mut inputs)?
+    (doc, inputs)
+}
+
+priv fn load_report(root: str, drafts: Vec<CandidateFile>, searched: InputSnapshot, env: ProjectEnvironment) -> LoadReport needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     try {
-        let (doc, snapshot) = managed_layer_read(root, { =>
-            let inputs = searched.clone()
-            let doc = load_directory_with_env(root, env, mut inputs)?
-            (doc, inputs)
-        })?
+        let (doc, snapshot) = if std.sys.Fs.exists(root)? {
+            managed_layer_read(root, { => read_project(root, drafts, searched, env)? })?
+        } else { read_project(root, drafts, searched, env)? }
         let sources = doc.sources.clone()
         if doc.issues.len() > 0 {
             let issues: Vec<Issue> = []
@@ -281,8 +297,8 @@ priv fn load_report(root: str, searched: InputSnapshot, env: ProjectEnvironment)
             .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
         }
     } catch {
-        Error { tag, message, remediation, path, file, layer, line, column, expression } => {
-            let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression })
+        Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } => {
+            let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression, transaction })
             LoadReport { issues: [issue.clone()], outcome: .Invalid { issues: [issue] } }
         },
         std.sys.IoError { .. } => LoadReport {

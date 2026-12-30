@@ -25,7 +25,7 @@ test.each([
   [
     "over-budget",
     "The workspace claim exceeds the remaining budget.",
-    "Stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create a smaller one with --cpus and --memory.",
+    "Stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create this one with a smaller --cpus and --memory.",
   ],
   [
     "host-pressure",
@@ -111,4 +111,15 @@ test("local activation uncertainty offers a fresh start without remote advice", 
     message: "Lando can't tell whether the interrupted step finished.",
     remediation: "Run `lando workspace:start fix-cart` to finish it.",
   });
+});
+
+test("an uncertain local outcome names a status command that runs as printed", () => {
+  const unknown = {
+    ...receipt,
+    delivery: "unknown" as const,
+    machine: { alias: "local", installationId: "i" },
+  };
+  const { workspace: _workspace, ...unrecorded } = unknown;
+  expect(uncertain(unknown).remediation).toContain("Run `lando workspace:status fix-cart`");
+  expect(uncertain(unrecorded).remediation).toContain("Run `lando workspace:status ws_one`");
 });

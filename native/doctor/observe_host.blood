@@ -306,14 +306,14 @@ fn config_error_details_with_issues(message: str, file: str, remediation: str,
 }
 
 
-struct InlineYamlIssue {
+pub struct InlineYamlIssue {
     message: str,
     line: u64,
     column: u64,
     remediation: str,
 }
 
-fn minimal_yaml_issue(text: str) -> Option<InlineYamlIssue> {
+pub fn minimal_yaml_issue(text: str) -> Option<InlineYamlIssue> {
     let line_no = 0u64
     for line in text.split("\n") {
         line_no += 1

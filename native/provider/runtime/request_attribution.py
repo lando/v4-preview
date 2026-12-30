@@ -12,7 +12,7 @@ from typing import NamedTuple
 from urllib.parse import parse_qs
 
 from request_trace import (
-    ENGINE_ID, UUID, VOLUME_INSTANCE, WRITE_METHODS, Json, Request, Symbols, decoded_body, normalize, route,
+    ENGINE_ID, UUID, VOLUME_INSTANCE, WRITE_METHODS, Json, Request, Symbols, container_id, decoded_body, normalize, route,
 )
 
 
@@ -22,6 +22,7 @@ class Attribution(NamedTuple):
     remaining_reference: int
     remaining_native: int
     remaining_routes: dict[str, int]
+    order_only: bool = False
 
 
 def resource(request: Request) -> list[str]:
@@ -49,6 +50,7 @@ class PhaseAttribution:
 
     def __init__(self) -> None:
         self._names: dict[str, str] = {}
+        self._generations = (Counter[str](), Counter[str]())
         self._networks: dict[str, str] = {}
         self._created = (set[str](), set[str]())
         self._volumes: tuple[dict[str, dict[str, Json]], dict[str, dict[str, Json]]] = ({}, {})
@@ -57,7 +59,7 @@ class PhaseAttribution:
     def _canonical_address(self, request: Request, known: set[str]) -> Request:
         parts = route(request["path"])
         area = resource(request)
-        if (len(area) == 3 and area[0] == "containers" and area[2] == "start"
+        if (len(area) == 3 and area[0] == "containers" and area[2] in ("start", "exec")
                 and request["method"] == "POST" and area[1] in known):
             # Only the target segment changes, so any query or body difference stays visible.
             raw = request["path"].rsplit("/", 2)
@@ -114,7 +116,8 @@ class PhaseAttribution:
                     names = parse_qs(request["query"]).get("name", [])
                     if len(names) == 1 and names[0] and not ENGINE_ID.fullmatch(names[0]):
                         self._created[side].add(names[0])
-                        self._names[names[0]] = sha256(f"/{names[0]}".encode()).hexdigest()
+                        self._generations[side][names[0]] += 1
+                        self._names[names[0]] = container_id(names[0], self._generations[side][names[0]])
                 if method == "POST" and path == ["networks", "create"]:
                     body = decoded_body(request, {})
                     if isinstance(body, dict) and isinstance(name := body.get("Name", body.get("name")), str):
@@ -132,6 +135,11 @@ class PhaseAttribution:
                     volumes.pop(path[1], None)
                 if method in WRITE_METHODS:
                     kept[side].append(request)
+        def unordered(row: Request) -> tuple[str, Json, tuple[str, ...]]:
+            # Symbols restart per request, so the raw path and container keep which resource it names.
+            body = decoded_body(row, {})
+            return row["path"], body.get("Container") if isinstance(body, dict) else None, normalize([row], dynamic, Symbols()).lines
+
         addressed: list[tuple[str, ...]] = []
         known = self._created[0] & self._created[1]
         for side, rows in enumerate(kept):
@@ -164,7 +172,11 @@ class PhaseAttribution:
                             if path[1] not in ("create", "pull", "prune"):
                                 path[1] = "{target}"
                         routes[f"{side}: {request['method']} /{'/'.join(path)}"] += 1
-        return Attribution(same_by_id, removed, ref_remaining, native_remaining, dict(routes))
+        order_only = bool(ref_remaining or native_remaining) and not routes["network address differs"] and (
+            Counter(unordered(self._canonical_address(row, known)) for row in kept[0])
+            == Counter(unordered(self._canonical_address(row, known)) for row in kept[1])
+        )
+        return Attribution(same_by_id, removed, ref_remaining, native_remaining, dict(+routes), order_only)
 
 
 def report(run: Path) -> None:

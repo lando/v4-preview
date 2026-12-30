@@ -7,7 +7,7 @@ pub struct HostUndo {
     priv action: UndoAction = .None,
 }
 
-enum UndoAction { None, Anchor(AnchorStore, str), Delegation(str), Linger(str, u64) }
+enum UndoAction { None, Anchor(AnchorStore, str), Delegation(str), Linger(str, u64), Range(SubordinateRange) }
 enum UndoProof { Owned, Absent, Changed }
 
 fn fact(row: state.Json, key: str) -> Option<str> {
@@ -40,8 +40,22 @@ fn undo_proof(action: UndoAction) -> UndoProof needs { std.sys.Fs, std.sys.Proce
                 !((try socket_proxy.effective_account()) is .Ok(account) && user == account) { return .Changed }
             if path_exists("/var/lib/systemd/linger/$user") { .Owned } else { .Absent }
         },
+        .Range(range) => {
+            let entries = read_subordinate_ids(range.kind)
+            if entries.any({ entry => entry.user == range.user && entry.start == range.start && entry.count == range.count }) { .Owned }
+            else { .Absent }
+        },
         .None => .Changed,
     }
+}
+
+fn recorded_range(row: state.Json, kind: IdKind) -> Option<SubordinateRange> {
+    let user = fact(row, "user") ?? return .None
+    let ends = std.text.split_once(fact(row, "range") ?? "", "-") ?? return .None
+    let start = plain_number(ends.before) ?? return .None
+    let last = plain_number(ends.after) ?? return .None
+    if last < start || user.is_empty() || user.starts_with("-") || fact(row, "file") != .Some(kind.file()) { return .None }
+    .Some(SubordinateRange { kind, user, start, count: last - start + 1 })
 }
 
 pub fn host_undo_plans(paths: state.Paths, selection: Vec<str>, purge: bool)
@@ -57,6 +71,9 @@ pub fn host_undo_plans(paths: state.Paths, selection: Vec<str>, purge: bool)
         let id = receipt_id(row) ?? return .Err(trust_failure("A host-change receipt has no id."))
         let owner = row.get("owner").and_then({ move value => value.as_str_value() }) ?? ""
         let declaration = row.get_path(["undo", "_tag"]) == .Some(state.Json.Str("steps"))
+        let by_hand: Option<str> = if row.get_path(["undo", "_tag"]) == .Some(state.Json.Str("manual")) {
+            row.get_path(["undo", "detail"]).and_then({ move text => text.as_str_value() })
+        } else { .None }
         let (step, label, target, action) = match id {
             value if value == TRUST_ID && owner == TRUST_OWNER => {
                 let anchor = fact(row, "anchor") ?? "system trust store"
@@ -82,10 +99,19 @@ pub fn host_undo_plans(paths: state.Paths, selection: Vec<str>, purge: bool)
                 } else { .None }
                 (LINGER_ID.clone(), "lingering", "/var/lib/systemd/linger/$user", action)
             },
-            _ => (id.clone(), "recorded host change", id.clone(), UndoAction.None),
+            value if (value == SUBUIDS_ID || value == SUBGIDS_ID) && owner == PROVIDER_OWNER => {
+                let kind: IdKind = if value == SUBUIDS_ID { .User } else { .Group }
+                let action: UndoAction = if recorded_range(row, kind) is .Some(range) { .Range(range) } else { .None }
+                (id.clone(), if kind == .User { "subordinate user IDs" } else { "subordinate group IDs" }, kind.file(), action)
+            },
+            _ => (id.clone(), if by_hand.is_some() { row.get("summary").and_then({ move text => text.as_str_value() }) ?? "recorded host change" }
+                else { "recorded host change" }, id.clone(), UndoAction.None),
         }
         let selected = purge && declaration && (selection.contains("all") || selection.contains(id))
-        let (status, detail) = if !purge { ("skipped", "Preserved by --keep-data.") }
+        let (status, detail) = if by_hand is .Some(advice) {
+                if purge { ("manual", "Setup recorded `$id`; Lando does not undo it. $advice") }
+                else { ("skipped", "Preserved by --keep-data; rerun with --purge to review undoing `$id`.") }
+            } else if !purge { ("skipped", "Preserved by --keep-data.") }
             else if !declaration || action is .None { ("manual", "Cannot prove the recorded host change and its undo target.") }
             else {
                 match undo_proof(action) {
@@ -122,10 +148,11 @@ pub fn apply_host_undo(paths: state.Paths, plan: HostUndo, session: SudoSession,
         .Changed => return .Err(.TrustChange { stale: true, message: "The recorded host change no longer matches." }),
         .Owned => false,
     }
-    let steps: Vec<TrustStep> = match plan.action {
+    let steps: Vec<ChangeStep> = match plan.action {
         .Anchor(store, _) => trust_undo(store).steps,
-        .Delegation(_) => delegation_offer(false, false).change.undo.steps,
-        .Linger(user, uid) => lingering_offer(user, uid, false).change.undo.steps,
+        .Delegation(_) => delegation_prerequisite(false, false).change.undo.steps,
+        .Linger(user, uid) => lingering_prerequisite(user, uid, RuntimeBase { usable: true, rejected: [], remedy: "" }).change.undo.steps,
+        .Range(range) => range_prerequisite(range).change.undo.steps,
         .None => return .Err(trust_failure("No verified commands for this host change.")),
     }
     let bucket = state.host_change_receipts_bucket(paths)
@@ -135,12 +162,12 @@ pub fn apply_host_undo(paths: state.Paths, plan: HostUndo, session: SudoSession,
         let step = steps[i]
         if i == 0 && already_removed { continue }
         if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted while undoing the recorded host change.")) }
-        let args = checked_sudo_args(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while undoing the host change."))
+        let command = elevated_command(session, step.argv, owns_ticket) ?? return .Err(trust_failure("Lando lost its sudo credentials while undoing the host change."))
         if host_change_cancelled(cancel) { return .Err(trust_failure("Interrupted while undoing the recorded host change.")) }
         if i == 0 && !(undo_proof(plan.action) is .Owned) {
             return .Err(.TrustChange { stale: true, message: "The host change no longer matches the receipt after authorization." })
         }
-        if !sudo_ok(session.program, args, 30_000_000_000) {
+        if run_elevated(command, .None, 30_000_000_000).code != 0 {
             return .Err(trust_failure("${step.summary} failed."))
         }
     }

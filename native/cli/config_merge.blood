@@ -1,0 +1,107 @@
+namespace lando
+
+priv struct Hunk { ours: bool, start: u64, end: u64, lines: str }
+
+// Each line keeps its own ending, so joined lines are the exact bytes.
+priv fn text_lines(text: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let start = 0u64
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { lines.push(text[start..i + 1].clone()); start = i + 1 }
+    }
+    if start < text.len() { lines.push(text[start..].clone()) }
+    lines
+}
+
+/// What `next` changes in `base`, or nothing when the texts are too large to compare.
+priv fn hunks_of(ours: bool, base: Vec<str>, next: Vec<str>) -> Option<Vec<Hunk>> {
+    let head = 0u64
+    while head < base.len() && head < next.len() && base[head] == next[head] { head += 1 }
+    let old = base.len()
+    let new = next.len()
+    while old > head && new > head && base[old - 1] == next[new - 1] { old -= 1; new -= 1 }
+    let rows = old - head
+    let cols = new - head
+    if (rows + 1) * (cols + 1) > 4_000_000 { return .None }
+    // The longest common run of lines from each pair of positions on.
+    let width = cols + 1
+    let common = Vec.new<u32>()
+    for _ in 0..(rows + 1) * width { common.push(0u32) }
+    for up in 0..rows {
+        let i = rows - 1 - up
+        for left in 0..cols {
+            let j = cols - 1 - left
+            common[i * width + j] = if base[head + i] == next[head + j] { common[(i + 1) * width + j + 1] + 1 }
+                else { std.num.max(common[(i + 1) * width + j], common[i * width + j + 1]) }
+        }
+    }
+    let hunks: Vec<Hunk> = []
+    let i = 0u64
+    let j = 0u64
+    while i < rows || j < cols {
+        if i < rows && j < cols && base[head + i] == next[head + j] { i += 1; j += 1; continue }
+        let start = i
+        let lines = ""
+        while (i < rows || j < cols) && !(i < rows && j < cols && base[head + i] == next[head + j]) {
+            if i < rows && (j == cols || common[(i + 1) * width + j] >= common[i * width + j + 1]) { i += 1 }
+            else { lines.push(next[head + j]); j += 1 }
+        }
+        hunks.push(Hunk { ours, start: head + start, end: head + i, lines })
+    }
+    .Some(hunks)
+}
+
+priv fn apply_side(base: Vec<str>, start: u64, end: u64, group: Vec<Hunk>, ours: bool) -> str {
+    let text = ""
+    let at = start
+    for hunk in group {
+        if hunk.ours != ours { continue }
+        for i in at..hunk.start { text.push(base[i]) }
+        text.push(hunk.lines)
+        at = hunk.end
+    }
+    for i in at..end { text.push(base[i]) }
+    text
+}
+
+/// Both sets of edits to `base` as one text, or nothing when they touch the same lines.
+fn merge_config_text(base: str, ours: str, theirs: str) -> Option<str> {
+    if ours == theirs || theirs == base { return .Some(ours.clone()) }
+    if ours == base { return .Some(theirs.clone()) }
+    let lines = text_lines(base)
+    let mine = hunks_of(true, lines, text_lines(ours)) ?? return .None
+    let other = hunks_of(false, lines, text_lines(theirs)) ?? return .None
+    let text = ""
+    let at = 0u64
+    let a = 0u64
+    let b = 0u64
+    while a < mine.len() || b < other.len() {
+        let group: Vec<Hunk> = []
+        let start = std.num.min(if a < mine.len() { mine[a].start } else { lines.len() }, if b < other.len() { other[b].start } else { lines.len() })
+        let end = start
+        let from = (a, b)
+        while true {
+            if a < mine.len() && mine[a].start <= end { end = std.num.max(end, mine[a].end); group.push(mine[a].clone()); a += 1 }
+            else if b < other.len() && other[b].start <= end { end = std.num.max(end, other[b].end); group.push(other[b].clone()); b += 1 }
+            else { break }
+        }
+        let own = apply_side(lines, start, end, group, true)
+        let their = apply_side(lines, start, end, group, false)
+        if a > from.0 && b > from.1 && own != their { return .None }
+        for i in at..start { text.push(lines[i]) }
+        text.push(if a > from.0 { own } else { their })
+        at = end
+    }
+    for i in at..lines.len() { text.push(lines[i]) }
+    .Some(text)
+}
+
+test "edits to different lines merge and edits that touch do not" {
+    let base = "a\nb\nc\nd\ne\n"
+    assert merge_config_text(base, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\nf\n") == .Some("A\nb\nc\nd\nE\nf\n")
+    assert merge_config_text(base, "a\nc\nd\ne\n", "a\nb\nc\nd\ne\nf") == .Some("a\nc\nd\ne\nf")
+    assert merge_config_text(base, "A\nb\nc\nd\ne\n", "a\nB\nc\nd\ne\n").is_none()
+    assert merge_config_text(base, "a\nx\nb\nc\nd\ne\n", "a\ny\nb\nc\nd\ne\n").is_none()
+    assert merge_config_text(base, "a\nx\nb\nc\nd\ne\n", "a\nx\nb\nc\nd\nE\n") == .Some("a\nx\nb\nc\nd\nE\n")
+    assert merge_config_text("", "x\n", "y\n").is_none() && merge_config_text(base, base, "") == .Some("")
+}

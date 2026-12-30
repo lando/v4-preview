@@ -5,11 +5,13 @@ Package {
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "fetch", caps: [], allow_ffi: true }
+        Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "platform", caps: [.Env, .Process] }
         Dep { name: "selection", caps: [] }
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "ops", caps: [.Fs, .Env, .Net, .Clock, .Random, .Process, .Stdio], allow_ffi: true }
         Dep { name: "plan", caps: [] }
+        Dep { name: "events", caps: [.Clock] }
         Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "landofile", caps: [.Env, .Fs, .Stdio, .Clock, .Process], allow_ffi: true }
         Dep { name: "ui", caps: [.Env, .Stdio] }

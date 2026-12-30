@@ -31,6 +31,20 @@ priv fn present_object(command: str, move value: std.json.Value, inv: Invocation
 }
 
 fn schema_keys(id: str) -> Vec<str> {
+    if id is "app:config" | "app:config:set" | "app:config:unset" | "app:config:edit" | "app:config:validate" { return view_keys() }
+    if id == "app:config:describe" { return ["subcommand", "key", "summary", "description", "default", "keys", "schema"] }
+    if id == "app:config:migrate" {
+        return ["mode", "status", "landofilePath", "target", "recorded", "committed", "noMutation", "blocked", "edges", "next"]
+    }
+    if id == "app:config:translate" {
+        return ["mode", "translators", "inputPath", "files", "matches", "translator", "target", "content", "targets",
+            "diagnostics", "deletions", "written", "backups", "removed"]
+    }
+    if id == "meta:global:config" || id.starts_with("meta:global:config:") {
+        return ["subcommand", "app", "source", "materialized", "distLandofile", "userLandofile", "paths", "landofile", "path",
+            "value", "key", "changed", "dryRun", "filePath", "valid", "issues", "affectedPaths", "merged", "summary",
+            "description", "default", "keys", "schema"]
+    }
     if load_spec(id) is .Some(spec) { return spec.result_keys.clone() }
     []
 }

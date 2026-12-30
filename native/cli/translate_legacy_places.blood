@@ -1,0 +1,131 @@
+namespace lando
+
+// Every Lando 3 setting with another path in Lando 4, closest first. `*` is any one key.
+priv const LEGACY_PLACES: [(str, str); 64] = [
+    ("compose", "includes"),
+    ("config", "recipe.options"),
+    ("env_file", "serviceDefaults.env_file"),
+    ("proxy.*", "services.*.routes"),
+    ("proxy", "router.enabled"),
+    ("tooling.*.options", "tooling.*.flags"),
+    ("tooling.*.positionals", "tooling.*.args"),
+    ("services.*.overrides", "services.*"),
+    ("services.*.services", "services.*"),
+    ("services.*.app-mount", "services.*.appMount"),
+    ("services.*.app_mount", "services.*.appMount"),
+    ("services.*.appmount", "services.*.appMount"),
+    ("services.*.authentication", "services.*.cnf"),
+    ("services.*.authentication", "services.*.build.artifact"),
+    ("services.*.backends", "services.*.backend"),
+    ("services.*.run_as_root_internal", "services.*.build.app"),
+    ("services.*.run_as_root", "services.*.build.app"),
+    ("services.*.run_internal", "services.*.build.app"),
+    ("services.*.run", "services.*.build.app"),
+    ("services.*.build_as_root_internal", "services.*.build.artifact"),
+    ("services.*.build_as_root_internal", "services.*.build.app"),
+    ("services.*.build_as_root", "services.*.build.artifact"),
+    ("services.*.build_as_root", "services.*.build.app"),
+    ("services.*.build_internal", "services.*.build.prepare"),
+    ("services.*.build_internal", "services.*.build.app"),
+    ("services.*.build", "services.*.build.prepare"),
+    ("services.*.build", "services.*.build.app"),
+    ("services.*.certs", "services.*.tls.cert"),
+    ("services.*.composer", "services.*.composer.packages"),
+    ("services.*.composer_version", "services.*.composer.version"),
+    ("services.*.config.database", "services.*.configFiles.server"),
+    ("services.*.config", "services.*.configFiles"),
+    ("services.*.config", "services.*.mounts"),
+    ("services.*.core", "services.*.cores"),
+    ("services.*.db_client", "services.*.dbClient"),
+    ("services.*.environment", "services.*.port"),
+    ("services.*.healthcheck.cmd", "services.*.readiness.command"),
+    ("services.*.healthcheck.delay", "services.*.readiness.intervalSeconds"),
+    ("services.*.healthcheck.retry", "services.*.readiness.retries"),
+    ("services.*.healthcheck", "services.*.readiness"),
+    ("services.*.hogfrom", "services.*.mailFrom"),
+    ("services.*.image", "services.*.build"),
+    ("services.*.maxMessages", "services.*.environment.MP_MAX_MESSAGES"),
+    ("services.*.mem", "services.*.command"),
+    ("services.*.mem", "services.*.environment"),
+    ("services.*.meUser", "services.*.user"),
+    ("services.*.mount", "services.*.mounts"),
+    ("services.*.mount", "services.*.storage"),
+    ("services.*.overrides.environment", "services.*.port"),
+    ("services.*.password", "services.*.creds.password"),
+    ("services.*.path", "services.*.environment.PATH"),
+    ("services.*.persistent-storage", "services.*.storage"),
+    ("services.*.portforward", "services.*.ports"),
+    ("services.*.ports", "services.*.endpoints"),
+    ("services.*.scanner.retry", "services.*.scanner.retries"),
+    ("services.*.scanner.timeout", "services.*.scanner.timeoutMs"),
+    ("services.*.security", "services.*.tls"),
+    ("services.*.sendFrom", "services.*.mailFrom"),
+    ("services.*.ssl", "services.*.tls.cert"),
+    ("services.*.ssl", "services.*.endpoints"),
+    ("services.*.volumes", "services.*.appMount"),
+    ("services.*.volumes", "services.*.mounts"),
+    ("services.*.volumes", "services.*.storage"),
+    ("services.*.xdebug.client_port", "services.*.environment.XDEBUG_CONFIG"),
+]
+
+struct ConvertedPlace {
+    path: Vec<landofile.PathPart>,
+    // How many leading keys name the setting that moved.
+    depth: u64,
+    // It only got another name, so it has the same neighbors.
+    renamed: bool = false,
+}
+
+fn path_step(part: landofile.PathPart) -> str {
+    match part { .Key(key) => key.clone(), .Index(i) => "$i" }
+}
+
+fn path_id(path: Vec<landofile.PathPart>) -> str {
+    let id = ""
+    for part in path {
+        id = match part { .Key(key) => ui.yaml_key_path(id, key), .Index(i) => ui.yaml_item_path(id, i) }
+    }
+    id
+}
+
+fn keys_path(keys: Vec<str>) -> Vec<landofile.PathPart> { [.Key(key.clone()) for key in keys] }
+
+// Only PORT becomes the port. The entries of a list have numbers, and any of them can be it.
+priv fn other_variable(path: Vec<landofile.PathPart>, from: Vec<str>, to: Vec<str>) -> bool {
+    from[from.len() - 1] == "environment" && to[to.len() - 1] == "port" && path.len() > from.len() &&
+        path[from.len()] is .Key(name) && name != "PORT"
+}
+
+// The other places a Lando 3 setting can have in the converted file.
+fn converted_places(path: Vec<landofile.PathPart>) -> Vec<ConvertedPlace> {
+    let places: Vec<ConvertedPlace> = []
+    for (before, after) in LEGACY_PLACES {
+        let from = before.split(".")
+        let to = after.split(".")
+        if other_variable(path, from, to) { continue }
+        if path.len() < from.len() && !(path.len() + 1 == from.len() && from[from.len() - 1] == "*") { continue }
+        let fits = true
+        for i in 0..std.num.min(path.len(), from.len()) {
+            if from[i] != "*" && path_step(path[i]) != from[i] { fits = false }
+        }
+        if !fits { continue }
+        let place: Vec<landofile.PathPart> = []
+        let named = true
+        for key in to {
+            if key == "*" {
+                if path.len() < 2 { named = false; break }
+                place.push(path[1].clone())
+            } else { place.push(.Key(key.clone())) }
+        }
+        let depth = std.num.min(path.len(), from.len())
+        if named { for i in from.len()..std.num.max(path.len(), from.len()) { place.push(path[i].clone()) } }
+        let renamed = path_step(path[0]) == "services" && depth > 2 && place.len() >= path.len()
+        if renamed {
+            for i in 0..depth - 1 { if path_step(path[i]) != path_step(place[i]) { renamed = false } }
+        }
+        // Its comment goes above the whole new setting, not above the part inside it.
+        if renamed && path.len() == depth { place = place.slice(0, depth) }
+        places.push(ConvertedPlace { path: place, depth, renamed })
+    }
+    places
+}

@@ -25,6 +25,10 @@ impl Wire for Port {
 @derive(Copy, Eq, Show)
 pub enum PublicRouteFact { Url, Hostname, Origin, PublicPort, Scheme }
 
+pub fn PublicRouteFact.member(fact: PublicRouteFact) -> str {
+    match fact { .Url => "url", .Hostname => "hostname", .Origin => "origin", .PublicPort => "publicPort", .Scheme => "scheme" }
+}
+
 pub fn RouteUrlPart.fact(part: RouteUrlPart) -> PublicRouteFact {
     match part.member {
         .None => .Url,

@@ -108,10 +108,50 @@ fn stop_line(result: ops.StopResult) -> str {
 
 fn destroy_line(result: ops.DestroyResult) -> str {
     if result.outcome == "unchanged" { return "unchanged: ${result.app} - no services" }
-    let rows = shutdown_rows(result.services_destroyed, result.shutdown_observations ?? [], [])
+    let rows = shutdown_rows(result.services_destroyed, result.shutdown_observations ?? [], result.containers ?? [])
     let names = if rows.is_empty() { "no services" } else { std.text.join(rows, ", ") }
     let volumes = if result.data_volumes_removed { "data volumes removed" } else { "volumes preserved" }
     "destroyed: ${result.app} - $names ($volumes)"
+}
+
+fn destroy_text(result: ops.DestroyResult) -> str {
+    let lines: Vec<str> = [destroy_line(result)]
+    if result.built_images is .Some(images) { for line in built_image_lines(images, "--purge-caches") { lines.push(line.clone()) } }
+    std.text.join(lines, "\n")
+}
+
+fn built_image_lines(images: ops.BuiltImageRemoval, purge_flag: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if images.released != 0 {
+        out.push("Kept ${image_count(images.released)} for reuse for up to 7 days; $purge_flag removes ${if images.released == 1 { "it" } else { "them" }}.")
+    }
+    if images.removed != 0 { out.push("Removed ${image_count(images.removed)}.") }
+    for image in images.in_use {
+        let users = if image.containers.is_empty() { "in use" } else { "used by container ${std.text.join(image.containers, ", ")}" }
+        out.push("Kept image ${image.r#ref}: $users.")
+    }
+    out
+}
+
+fn image_count(count: u64) -> str { "$count built image${if count == 1 { "" } else { "s" }}" }
+
+fn global_destroy_text(result: ops.GlobalDestroyResult) -> str {
+    let rows = shutdown_rows(result.services_destroyed, result.shutdown_observations ?? [], [])
+    let names = if rows.is_empty() { "no services" } else { std.text.join(rows, ", ") }
+    let gone = Vec.new<str>()
+    if result.data_volumes_removed { gone.push("data") }
+    if result.cache_volumes_removed { gone.push("cache") }
+    let volumes = if gone.is_empty() { "volumes preserved" } else { "${std.text.join(gone, " and ")} volumes removed" }
+    let lines = ["${result.outcome}: ${result.app} - $names ($volumes)"].to_vec()
+    for line in built_image_lines(result.built_images, "--purge") { lines.push(line.clone()) }
+    std.text.join(lines, "\n")
+}
+
+fn and_words(words: Vec<str>) -> str {
+    match words.len() {
+        0 => "", 1 => words[0].clone(), 2 => "${words[0]} and ${words[1]}",
+        count => "${std.text.join(words[0..count - 1].to_vec(), ", ")}, and ${words[count - 1]}",
+    }
 }
 
 fn list_table(result: ops.ListResult, filtered: bool) -> str {
@@ -152,7 +192,7 @@ fn json_text(value: Option<std.json.Value>, key: str) -> str {
 fn info_text(result: ops.InfoResult) -> str {
     let extra = Vec.new<str>()
     if result.data_name is .Some(name) { extra.push("data-name\t${ui.escape_diagnostic(name)}") }
-    for line in files_lines(result.file_sync) { extra.push(line.clone()) }
+    if result.file_sync is .Some(files) { for line in files_lines(files) { extra.push(line.clone()) } }
     let lines = Vec.new<str>()
     if result.services.is_empty() {
         lines.push(result.app.clone())
@@ -166,15 +206,38 @@ fn info_text(result: ops.InfoResult) -> str {
     std.text.join(lines, "\n")
 }
 
+/// Where a service is reached from the host and from other containers.
+fn address_cells(connections: Vec<ops.Connection>, routes: Vec<ops.Route>) -> str {
+    let host = host_addresses(connections, routes)
+    if host.is_empty() { host = if routes.is_empty() { "not published" } else { "-" } }
+    let network = app_addresses(connections)
+    "$host\t${if network.is_empty() { "-" } else { network }}"
+}
+
+fn pattern_lines(service: str, routes: Vec<ops.Route>) -> Vec<str> {
+    [ "$service\troute-pattern\t${ui.escape_diagnostic(route_text(route))}" for route in routes if route.host_match == "pattern"]
+}
+
+fn global_status_text(status: ops.GlobalStatus) -> str {
+    let lines = ["app\t${status.app}", "policy\t${status.policy_state}\truntime\t${status.runtime_state}"].to_vec()
+    if !status.materialized { lines.push("Global configuration is not materialized.") }
+    for text in status.diagnostics { lines.push(ui.escape_diagnostic(text)) }
+    for work in status.pending { lines.push("${work.phase}: ${ui.escape_diagnostic(work.message)}") }
+    lines.push(if status.services.is_empty() { "(no services)" } else { "service\tdesired\tstate\tpending\tHost\tApp Network" })
+    for row in status.services {
+        let phases = std.text.join([work.phase.clone() for work in row.pending], ",")
+        lines.push("${row.service}\t${row.desired}\t${row.status}\t${if phases.is_empty() { "-" } else { phases }}\t${address_cells(row.connections, row.routes)}")
+        for line in pattern_lines(row.service, row.routes) { lines.push(line.clone()) }
+    }
+    std.text.join(lines, "\n")
+}
+
 fn service_lines(service: ops.ServiceInfo) -> Vec<str> {
     let lines = Vec.new<str>()
-    let host = host_addresses(service.connections, service.routes)
-    if host.is_empty() { host = if service.routes.is_empty() { "not published" } else { "-" } }
-    let network = app_addresses(service.connections)
     let exit = if ops.exited_by_failure(service) { " (exit code ${service.exit_code ?? 0})" } else { "" }
-    lines.push("${service.service}\t${service.status}$exit\t$host\t${if network.is_empty() { "-" } else { network }}")
+    lines.push("${service.service}\t${service.status}$exit\t${address_cells(service.connections, service.routes)}")
+    for line in pattern_lines(service.service, service.routes) { lines.push(line.clone()) }
     let rows = Vec.new<(str, str)>()
-    for route in service.routes { if route.host_match == "pattern" { rows.push(("route-pattern", route_text(route))) } }
     if service.url is .Some(url) { rows.push(("url", url.clone())) }
     if service.removed_from_landofile.is_some() { rows.push(("Landofile", "Removed; next whole-app lando start removes any remaining container")) }
     if service.artifact is .Some(artifact) {
@@ -381,5 +444,8 @@ fn files_lines(files: ops.ProjectFiles) -> Vec<str> {
         for line in policy_lines(planned, if files.pending_change { "next start" } else { "planned" }) { lines.push(line.clone()) }
     }
     if files.pending_change { lines.push("project-files\tnote\tRun `lando start` to apply the planned change safely.") }
+    if files.applied.is_some() && files.planned.is_none() {
+        lines.push("project-files\tnote\tDesired policy unavailable. Run `lando app:cache:refresh` to inspect desired configuration.")
+    }
     lines
 }

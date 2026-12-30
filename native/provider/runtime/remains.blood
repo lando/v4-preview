@@ -15,8 +15,9 @@ pub struct AppRemains {
 }
 
 /// Notes of another engine at this folder are refused: this one cannot tell
-/// whether those resources still exist.
-pub fn remains_at(engine: CheckedEngine, paths: state.Paths, provider: str, root: str, token: CancelToken) -> Vec<AppRemains>
+/// whether those resources still exist. With `scratch`, only what carries that
+/// scratch app's marks counts; without it, only what carries none.
+pub fn remains_at(engine: CheckedEngine, paths: state.Paths, provider: str, root: str, scratch: Option<str>, token: CancelToken) -> Vec<AppRemains>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
     let out = Vec.new<AppRemains>()
     let volumes = Vec.new<(str, plan.DataStorePlan)>()
@@ -41,7 +42,7 @@ pub fn remains_at(engine: CheckedEngine, paths: state.Paths, provider: str, root
     for kind in [ResourceKind.Container, .Network, .Volume] {
         for row in scoped_rows(engine, kind, token)? {
             let labels = read_labels(row)
-            if labels.data_root != .Some(paths.roots.user_data_root.clone()) || labels.scratch.is_some() || labels.role.is_some() ||
+            if labels.data_root != .Some(paths.roots.user_data_root.clone()) || !scratch_marks_match(scratch, labels) || labels.role.is_some() ||
                 (labels.provider.is_some() && labels.provider != .Some(provider.clone())) { continue }
             let app = labels.app.clone() ?? continue
             match kind {
@@ -95,4 +96,27 @@ fn add_volume(mut volumes: Vec<(str, plan.DataStorePlan)>, app: str, name: str, 
         name: name.clone(), scope: if scope == .Some("service") { .Service } else { .App },
         kind: .Some(if class == .Some("cache") { .Cache } else { .Data }),
     }))
+}
+
+fn scratch_marks_match(scratch: Option<str>, labels: Labels) -> bool {
+    match scratch {
+        .Some(id) => labels.scratch == .Some("TRUE") && labels.scratch_id == .Some(id.clone()) && labels.app == .Some(id.clone()),
+        .None => labels.scratch.is_none() && labels.scratch_id.is_none(),
+    }
+}
+
+/// The scratch apps of this Lando that still have a container, network or volume.
+pub fn scratch_ids(engine: CheckedEngine, paths: state.Paths, token: CancelToken) -> Vec<str>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let out = Vec.new<str>()
+    for kind in [ResourceKind.Container, .Network, .Volume] {
+        for row in scoped_rows(engine, kind, token)? {
+            let labels = read_labels(row)
+            if labels.data_root != .Some(paths.roots.user_data_root.clone()) { continue }
+            let id = labels.scratch_id.clone() ?? continue
+            if !out.contains(id) { out.push(id) }
+        }
+    }
+    out.sort()
+    out
 }

@@ -10,6 +10,7 @@ import {
 } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { checkoutEvidence, performCheckout } from "../../src/workspaces/local/checkout.ts";
+import { performStop, stopEvidence } from "../../src/workspaces/local/stop.ts";
 import { withLocalFixture } from "./local-adapters-fixture.ts";
 
 const absent = async (path: string) => {
@@ -67,6 +68,18 @@ test("checks out the project plan into a clean, private, ignored workspace repos
     expect(foreign).toMatchObject({
       reason: "name-in-use",
       message: expect.stringContaining(fixture.workspaceRoot),
+    });
+  }));
+
+test("an interrupted stop of a workspace without a checkout can be finished", () =>
+  withLocalFixture({}, async (fixture) => {
+    const command = { ...fixture.checkoutCommand(), entry: { step: "stop", token: "stop-token" } } as const;
+
+    expect(await Effect.runPromise(fixture.provide(stopEvidence(fixture.host, command)))).toEqual({
+      outcome: "not-applied",
+    });
+    expect(await Effect.runPromise(fixture.provide(performStop(fixture.host, command)))).toEqual({
+      step: "stop",
     });
   }));
 

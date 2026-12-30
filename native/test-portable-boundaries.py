@@ -84,7 +84,7 @@ def pinned_inputs(source):
 def refuse(content, commands):
     # Require the entire fixed refusal, not just its tag, to catch any input disclosure.
     message = "This operation is unavailable in the native preview."
-    remedy = "Use the complete Lando CLI."
+    remedy = "This build cannot do this. Change or remove the options you passed, or use another command."
     expected = {
         "apiVersion": "v4", "command": "cli:native", "ok": False,
         "error": {"_tag": "NativeUnsupportedError", "message": message, "remediation": remedy},

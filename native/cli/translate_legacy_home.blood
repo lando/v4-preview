@@ -1,0 +1,48 @@
+namespace lando
+
+priv fn image_user_home(identity: planner.ImageIdentity, user: str) -> bool { identity.homes.any { pair => pair.0 == user } }
+
+// Why Lando 4 doesn't keep a service's home directory across rebuilds. Nothing when it does.
+priv fn lost_home(name: str, service: std.json.Value) -> Option<str> {
+    let home = legacy_field(service, "home")
+    if home.encode() == "false" || landofile.object_has(home, "path") { return .None }
+    let type = legacy_field_text(service, "type") ?? name.clone()
+    let found = planner.match_type(type)
+    let identity: Option<planner.ImageIdentity> = if found is .Some(row) { row.facts.identity } else { .None }
+    let builds = !(legacy_field(legacy_field(service, "build"), "context") is .Null)
+    let custom = builds
+    if legacy_field(service, "image") is .Str(image) {
+        let pinned: Option<str> = if found is .Some(row) { row.pinned_image } else { .None }
+        custom = builds || !(if pinned is .Some(own) { planner.same_image(own, image) } else { false })
+        if custom && !builds && found is .Some(row) && identity is .Some(known) {
+            let own: Vec<str> = if pinned is .Some(tag) { [tag] } else { row.facts.artifacts.map { entry => entry.1.clone() } }
+            let ours = own.any { tag => planner.canonical_image_repository(tag) == planner.canonical_image_repository(image) }
+            identity = if ours { .Some(planner.homes_at_any_tag(known)) } else { .None }
+        }
+    }
+    if builds { identity = .None }
+    let user = legacy_field_text(service, "user") ?? (if identity is .Some(known) { known.default_user.clone() } else { "" })
+    let principal = user.split(":")[0].clone()
+    if identity is .Some(known) && !principal.is_empty() && image_user_home(known, principal) { return .None }
+    if custom { return .Some("it uses a custom image") }
+    if identity.is_none() { return .Some("Lando doesn't know the home directory for service type $type") }
+    .Some("Lando doesn't know where $principal's home is for service type $type")
+}
+
+// Notes for each service that relied on its home and loses it.
+fn LegacyApp.home_notes(app: LegacyApp, output: std.json.Value) -> Vec<TranslateDiagnostic> {
+    let notes: Vec<TranslateDiagnostic> = []
+    let services = legacy_map(legacy_field(output, "services"))
+    for name in app.homes {
+        let service = legacy_field(services, name)
+        if !is_legacy_map(service) { continue }
+        let reason = lost_home(name, service) ?? continue
+        let legacy = app.legacy_name(name)
+        let note = app.source.note("needs-review", if app.wrote(["services", legacy.clone()]) { ["services", legacy] } else { ["recipe"] },
+            "Lando 4 won't automatically keep files in the $name service's home directory across rebuilds: $reason.",
+            "Back up any files you need from the Lando 3 home before switching. Set services.$name.home.path in the converted Landofile to the user's absolute home path.")
+        note.span = .None
+        notes.push(note)
+    }
+    notes
+}

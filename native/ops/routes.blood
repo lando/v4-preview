@@ -2,6 +2,78 @@ namespace ops
 
 fn global_app_root(paths: state.Paths) -> str { "${paths.roots.user_data_root}/global" }
 
+/// Start the global services this app needs, such as the router for its URLs, and
+/// return what the user should know about them. They stay up when the app then fails.
+fn AppSession.start_required_globals(session: AppSession, command: str) -> Vec<Warning>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost, acquire.Sources, events.Sink }
+    fails { Failure } {
+    let needed: Vec<str> = match session.desired.r#requires { .Some(value) => value.global_services.clone(), .None => [] }
+    if needed.is_empty() { return [] }
+    if session.desired.provider != "lando" {
+        // Only the managed runtime can start them. Without the router the app runs and its URLs do not.
+        let up = session.running_global_services()?
+        for name in needed {
+            if name != TRAEFIK && !up.contains(name) { fail .NotPorted { command: command.clone(), feature: "Starting the global service $name" } }
+        }
+        return []
+    }
+    let ctx = globalapp.runtime_ensure_context(session.paths, state.Env.from_process(), session.version)
+    ctx.cancel = session.cancel
+    match try globalapp.ensure_global_services(ctx, needed) {
+        .Ok(done) => global_warnings(done),
+        .Err(error) => fail auto_start_failure(session.desired.name, needed, error),
+    }
+}
+
+/// Start the global SSH agent for an app that uses it. The app also runs without
+/// one, so a problem is only noted.
+fn AppSession.start_ssh_agent(mut session: AppSession, engine: provider_runtime.CheckedEngine) -> Vec<Warning>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost, acquire.Sources, events.Sink }
+    fails { Failure } {
+    if session.desired.provider != "lando" || !needs_managed_ssh(session.desired) || session.ready_agent(engine)?.is_some() { return [] }
+    let ctx = globalapp.runtime_ensure_context(session.paths, state.Env.from_process(), session.version)
+    ctx.cancel = session.cancel
+    match try globalapp.ensure_global_services(ctx, ["ssh-agent"]) {
+        .Ok(done) => {
+            let ends = std.perf.now_ns() + 30_000_000_000
+            while session.ready_agent(engine)?.is_none() {
+                if std.perf.now_ns() > ends {
+                    session.agent_problem = .Some(("The SSH agent sidecar started, but its agent did not answer within 30 seconds.",
+                        "Run `lando global:logs --service ssh-agent` to see why, fix the cause, then run `lando restart`."))
+                    break
+                }
+                std.sys.Clock.sleep(std.time.millis(100))
+            }
+            global_warnings(done)
+        },
+        .Err(error) => {
+            if error.tag == "CommandCancelledError" { fail .Cancelled }
+            let stop = if error.message.ends_with(".") { "" } else { "." }
+            session.agent_problem = .Some(("${error.message}$stop",
+                "Fix the cause, then run `lando restart`. `lando global:logs --service ssh-agent` shows the sidecar's output."))
+            []
+        },
+    }
+}
+
+fn auto_start_failure(app: str, services: Vec<str>, error: globalapp.GlobalError) -> Failure {
+    if error.tag is "CommandCancelledError" | "AppPlacementError" | "ServiceNotReadyError" | "NativeUnsupportedError" { return global_failure(error) }
+    .Global { error: globalapp.GlobalError {
+        tag: "GlobalAutoStartError",
+        message: "Failed to auto-start global services (${std.text.join(services, ", ")}) required by $app.",
+        remediation: if error.remediation.is_empty() {
+            "Lando tried to install and start the required global services automatically. Fix the underlying error, then retry `lando start`."
+        } else { error.remediation.clone() },
+        cause_json: globalapp.error_json(error),
+        details: [
+            state.Field { key: "app", value: .Str(app.clone()) },
+            state.Field { key: "services", value: .List([state.Json.Str(name.clone()) for name in services]) },
+        ],
+    } }
+}
+
 /// Global services of this installation that run now.
 fn AppSession.running_global_services(session: AppSession) -> Vec<str>
     needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector }
@@ -29,18 +101,15 @@ fn global_services_up(paths: state.Paths, version: str, cancel: provider_runtime
     names
 }
 
-/// Read what the router serves without changing it.
-fn view_router(paths: state.Paths, owner: router.RouteOwner, traefik_runs: bool) -> RouterView
-    needs { std.sys.Fs, router.RouteProof } fails { Failure } {
+/// Ask the router what it serves of the app, without changing anything.
+fn view_router(paths: state.Paths, record: plan.AppliedAppPlan, traefik_runs: bool) -> RouterView needs { router.RouteProof } {
     let route_paths = router.route_paths(global_app_root(paths))
     let ports: Option<router.AdvertisedPorts> = match router.RouteProof.advertised(route_paths) {
         .Ok(value) => .Some(value),
         .Err(_) => .None,
     }
-    let snapshot = router.read_route_snapshot(route_paths, router.RouteOwner.owner(owner), "lndo.site") catch {
-        error => fail route_failure(router.RouteOwner.id(owner), error),
-    }
-    .Files { ports, serving: traefik_runs && snapshot.route_config.is_some() }
+    let asked = traefik_runs && !record.routes.is_empty()
+    .Observed { ports, served: if asked { router.RouteProof.serving(route_paths, record_owner(record), record.routes) } else { Option.None } }
 }
 
 /// Publish the app's routes and wait until Traefik serves them.

@@ -1,0 +1,60 @@
+namespace config
+
+pub enum SettingProblem { NotYaml, NotMapping, NotText }
+
+/// Reads one text setting at the top of another tool's YAML file. Plain
+/// numbers, booleans and nulls are not text, by the YAML 1.2 core schema.
+pub fn yaml_text_setting(content: str, name: str) -> Option<str> fails { SettingProblem } {
+    let tree = try { yaml.parse_all_with(content, yaml.Options { validate_aliases: true })? } catch { yaml.Error { .. } => fail .NotYaml }
+    if tree.doc_count() > 1 { fail .NotMapping }
+    let .Some(written) = tree.root_id() else { return .None }
+    let root = tree.resolve(written) ?? fail .NotYaml
+    if tree.kind(root) == .Scalar && tree.scalar_style(root) == .Plain && ((tree.as_str(root) ?? "").is_empty() || tree.is_null(root)) { return .None }
+    if tree.kind(root) != .Map { fail .NotMapping }
+    let found = mapping_value(tree, root, name) ?? return .None
+    let value = tree.resolve(found) ?? fail .NotYaml
+    if !is_text(tree, value) { fail .NotText }
+    tree.as_str(value)
+}
+
+priv fn is_text(tree: yaml.Doc, id: yaml.NodeId) -> bool {
+    if tree.kind(id) != .Scalar { return false }
+    if tree.scalar_style(id) != .Plain { return true }
+    let text = tree.as_str(id) ?? ""
+    if tree.tag(id) is .Some(raw) {
+        // A core tag lets a plain scalar keep its type; `!!str` and other tags make it text.
+        if !(std.text.from_utf8_lossy(raw).replace("tag:yaml.org,2002:", "!!") is "!!int" | "!!float" | "!!bool" | "!!null") { return true }
+        let plain = yaml.parse(text) ?? return true
+        return if plain.root_id() is .Some(root) { is_text(plain, root) } else { false }
+    }
+    let unsigned = if text.starts_with("-") || text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    !(text.is_empty() || tree.is_null(id) || tree.as_bool(id).is_some() || tree.as_f64(id).is_some() || radix_number(unsigned))
+}
+
+// The last entry with this name, or the first one that a `<<` merges in.
+priv fn mapping_value(tree: yaml.Doc, map: yaml.NodeId, name: str) -> Option<yaml.NodeId> {
+    let direct: Option<yaml.NodeId> = .None
+    let merged: Option<yaml.NodeId> = .None
+    let at = tree.first_child(map)
+    while at is .Some(key) {
+        let .Some(value) = tree.next_child(map, key) else { break }
+        let text = tree.as_str(key) ?? ""
+        if text == name { direct = .Some(value) }
+        if text == "<<" && merged.is_none() { merged = merged_value(tree, value, name) }
+        at = tree.next_child(map, value)
+    }
+    if direct.is_some() { direct } else { merged }
+}
+
+priv fn merged_value(tree: yaml.Doc, written: yaml.NodeId, name: str) -> Option<yaml.NodeId> {
+    let source = tree.resolve(written) ?? return .None
+    if tree.kind(source) == .Map { return mapping_value(tree, source, name) }
+    if tree.kind(source) != .Seq { return .None }
+    let at = tree.first_child(source)
+    while at is .Some(item) {
+        let map = tree.resolve(item) ?? item
+        if tree.kind(map) == .Map && mapping_value(tree, map, name) is .Some(found) { return .Some(found) }
+        at = tree.next_child(source, item)
+    }
+    .None
+}

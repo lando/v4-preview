@@ -1,0 +1,650 @@
+namespace lando
+
+priv fn is_route_text(text: str) -> bool {
+    if text.contains("{{") || text.contains("$${") || text.contains("?") || text.contains("#") { return false }
+    for i in 0..text.len() { if std.text.is_ascii_space(text.byte(i)) { return false } }
+    true
+}
+
+// A host name, or a pattern with one word of it left open.
+priv fn is_route_host(host: str) -> bool {
+    if host.is_empty() || host.len() > 253 { return false }
+    for label in host.split(".") {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+        for i in 0..label.len() { if !std.text.is_ascii_alnum(label.byte(i)) && !(label.byte(i) is '-' | '*') { return false } }
+    }
+    true
+}
+
+// A Lando 3 route: `host[:port][/path]`, or the same in a map.
+priv fn read_legacy_route(value: std.json.Value) -> Option<std.json.Value> {
+    if legacy_tag(value).is_some() { return .None }
+    let text = legacy_word(value) ?? legacy_field_text(value, "hostname") ?? return .None
+    if !is_route_text(text) || text.contains("://") { return .None }
+    let slash = text.find("/") ?? text.len()
+    let authority = text[..slash].clone()
+    let colon = authority.find(":") ?? authority.len()
+    let hostname = authority[..colon].clone()
+    if !is_route_host(hostname) { return .None }
+    let port = landofile.object_get(value, "port")
+    if port.is_none() && colon < authority.len() { port = .Some(.Str(authority[colon + 1..].clone())) }
+    let endpoint: Option<u64> = .None
+    if port is .Some(written) { endpoint = .Some(legacy_port(written) ?? return .None) }
+    let pathname = text[slash..].clone()
+    if landofile.object_get(value, "pathname") is .Some(written) { pathname = legacy_word(written) ?? return .None }
+    if !is_route_text(pathname) { return .None }
+    let from = 0u64
+    let to = pathname.len()
+    while from < to && pathname.byte(from) == '/' { from += 1 }
+    while to > from && pathname.byte(to - 1) == '/' { to -= 1 }
+    let route = landofile.object_put(single_key("hostname", .Str(hostname)), "scheme", .Str("both"))
+    if endpoint is .Some(number) { route = landofile.object_put(route, "endpoint", landofile.json_u64(number)) }
+    if from < to {
+        let prefix = "/${pathname[from..to]}"
+        route = landofile.object_put(route, "pathPrefix", .Str(prefix.clone()))
+        route = landofile.object_put(route, "filters", value_list([landofile.object_put(single_key("kind", .Str("stripPrefix")), "prefix", .Str(prefix.clone()))]))
+    }
+    .Some(route)
+}
+
+// The container ports that routes name. A route that names none is `.None`.
+fn routed_ports(legacy: std.json.Value, converted: std.json.Value) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = []
+    for entry in legacy_items(legacy) {
+        if read_legacy_route(entry) is .Some(route) {
+            let port = route_port(route)
+            if !out.contains(port) { out.push(port) }
+        }
+    }
+    for route in legacy_items(converted) { let port = route_port(route); if !out.contains(port) { out.push(port) } }
+    out
+}
+
+fn route_port(route: std.json.Value) -> Option<u64> { legacy_port(legacy_field(route, "endpoint")) }
+
+priv struct RouteWare { key: str, value: std.json.Value, path: Vec<str> }
+priv struct RouteGroup { identity: str, route: std.json.Value, wares: Vec<RouteWare> = [] }
+
+priv fn LegacyApp.route_filter(mut app: LegacyApp, ware: RouteWare) -> Option<std.json.Value> {
+    let entry = legacy_map(ware.value)
+    let name = legacy_field_text(entry, "name")
+    let key = legacy_field_text(entry, "key")
+    let lower = std.text.ascii_lower_str(key ?? "")
+    let kind = ""
+    let header = ""
+    for (start, found) in [("headers.customrequestheaders.", "requestHeader"), ("headers.customresponseheaders.", "responseHeader")] {
+        if lower.starts_with(start) { kind = found.clone(); header = (key ?? "")[start.len()..].clone() }
+    }
+    for i in 0..header.len() { if !std.text.is_ascii_alnum(header.byte(i)) && header.byte(i) != '-' { header = ""; break } }
+    let raw = legacy_field(entry, "value")
+    let named = name ?? ""
+    if named.is_empty() || named.contains("{{") || named.contains("$${") || header.is_empty() || !(is_text(raw) || raw.is_bool() || raw is .Number(_)) {
+        app.note("dropped", ware.path, "Route middleware \"${name ?? "unnamed"}\" (${key ?? "missing key"}) has no Lando 4 route filter.",
+            "Configure the middleware's behavior manually in a Lando 4 route filter or in the application.")
+        return .None
+    }
+    let out = landofile.object_put(single_key("kind", .Str(kind)), "name", .Str(named.clone()))
+    out = landofile.object_put(out, "header", .Str(header))
+    .Some(landofile.object_put(out, "value", .Str(expression_literal(legacy_string(raw)))))
+}
+
+priv fn LegacyApp.group_routes(mut app: LegacyApp, group: RouteGroup) -> Vec<std.json.Value> {
+    let plain = legacy_items(legacy_field(group.route, "filters"))
+    let secured: Vec<std.json.Value> = []
+    let names: Vec<str> = []
+    for ware in group.wares {
+        let filter = app.route_filter(ware) ?? continue
+        let written = legacy_string(legacy_field(filter, "name"))
+        let name = written.clone()
+        // Lando 4 merges filters by name. Lando 3 let one name set several headers.
+        while names.contains(name) { name = "$name-${legacy_string(legacy_field(filter, "kind"))}-${legacy_string(legacy_field(filter, "header"))}" }
+        names.push(name.clone())
+        filter = landofile.object_put(filter, "name", .Str(name))
+        if written.ends_with("-secured") { secured.push(filter) } else { plain.push(filter) }
+    }
+    if !secured.is_empty() {
+        let http = landofile.object_put(landofile.object_put(group.route, "scheme", .Str("http")), "filters", value_list(plain))
+        for filter in secured { plain.push(filter.clone()) }
+        return [http, landofile.object_put(landofile.object_put(group.route, "scheme", .Str("https")), "filters", value_list(plain))]
+    }
+    if plain.is_empty() { return [group.route.clone()] }
+    [landofile.object_put(group.route, "filters", value_list(plain))]
+}
+
+fn LegacyApp.lower_proxy(mut app: LegacyApp) {
+    let value = landofile.object_get(app.doc, "proxy") ?? return
+    let toggle = if value is .Str(text) { std.text.ascii_lower_str(text) } else { value.encode() }
+    if toggle is "false" | "off" && !value.is_object() {
+        app.note("rewritten", ["proxy"], "Lando 4 keeps services and host ports but skips the shared router.",
+            "Review router.enabled: false in the generated Landofile.")
+        app.put("router", single_key("enabled", .Bool(false)))
+        return
+    }
+    if toggle is "true" | "on" {
+        app.note("dropped", ["proxy"], "Lando 4 enables the router by default.",
+            "No router setting is needed; configure routes under services.<name>.routes.")
+        return
+    }
+    if !is_legacy_map(value) {
+        app.note("unsupported", ["proxy"], "proxy must map services to route lists, or be an ON/OFF router switch.",
+            "Inline the proxy mapping or choose ON or OFF before converting.")
+        return
+    }
+    for service in landofile.object_keys(value) {
+        let entries = legacy_field(value, service)
+        if !entries.is_array() {
+            app.note("unsupported", ["proxy", service.clone()], "A service's proxy routes must be a list.",
+                "Rewrite this service's proxy value as a list of routes.")
+            continue
+        }
+        let groups: Vec<RouteGroup> = []
+        let items = legacy_items(entries)
+        let refused = app.unroutable_port(app.new_name(service))
+        for i in 0..items.len() {
+            let path: Vec<str> = ["proxy", service.clone(), "$i"]
+            let route = read_legacy_route(items[i])
+            if route.is_none() {
+                app.note("unsupported", path, "This route cannot become a literal hostname, optional port and path prefix.",
+                    "Use hostname[:port][/path] or an inline route object, a port from 1 through 65535, and no {{ or $${ expressions.")
+                continue
+            }
+            let route = route ?? continue
+            if refused is .Some(listener) && route_port(route) == .Some(listener.port) {
+                let host = legacy_string(legacy_field(route, "hostname"))
+                app.note("dropped", path,
+                    if listener.http { "Lando 4 can't route $host:${listener.port} to $service, because it can't read the ports $service publishes." }
+                    else { "The route $host:${listener.port} never worked: Lando 3 routes carried HTTP, and $service does not speak HTTP on port ${listener.port}." },
+                    "To reach $service from your computer, publish its port under services.$service.ports; lando info shows the address.")
+                continue
+            }
+            app.note("rewritten", path, "The route now explicitly serves HTTP and HTTPS and strips any matched path prefix.",
+                "Review the route endpoint, path prefix and filters before starting the app.")
+            let identity = route.encode()
+            let at = groups.find_index { group => group.identity == identity }
+            if at.is_none() { groups.push(RouteGroup { identity, route }) }
+            let index = at ?? groups.len() - 1
+            let written = landofile.object_get(items[i], "middlewares") ?? continue
+            let place = step_path(path, "middlewares")
+            if !written.is_array() {
+                app.note("dropped", place, "Route middleware \"unnamed\" must be supplied as a list.",
+                    "Configure the middleware manually as Lando 4 route filters.")
+                continue
+            }
+            let wares = legacy_items(written)
+            for n in 0..wares.len() {
+                let key = "\n$i.$n"
+                if legacy_field(wares[n], "name") is .Str(name) && legacy_field(wares[n], "key") is .Str(setting) { key = "$name\n${std.text.ascii_lower_str(setting)}" }
+                let ware = RouteWare { key: key.clone(), value: wares[n].clone(), path: step_path(place, "$n") }
+                if (groups[index].wares.find_index { held => held.key == key }) is .Some(held) { groups[index].wares[held] = ware } else { groups[index].wares.push(ware) }
+            }
+        }
+        let routes: Vec<std.json.Value> = []
+        for group in groups { for route in app.group_routes(group) { routes.push(route.clone()) } }
+        if !routes.is_empty() { app.routes = landofile.object_put(app.routes, service, value_list(routes)) }
+    }
+}
+
+@derive(Copy)
+struct TcpListener { port: u64, http: bool }
+
+fn moved_from_port80(id: str) -> bool { id is "tomcat" | "mailpit" }
+
+// The ports where Lando 4 knows that a service serves pages.
+fn served_http_ports(service: std.json.Value) -> Vec<u64> {
+    let ports: Vec<u64> = []
+    let endpoints = legacy_field(service, "endpoints")
+    for endpoint in legacy_items(endpoints) {
+        if endpoint is .Str(text) {
+            let rest = text.strip_prefix("http:") ?? text.strip_prefix("https:") ?? continue
+            if legacy_port(.Str(rest.clone())) is .Some(port) { ports.push(port) }
+        } else if legacy_string(legacy_field(endpoint, "protocol")) is "http" | "https" && legacy_port(legacy_field(endpoint, "port")) is .Some(port) { ports.push(port) }
+    }
+    if endpoints.is_array() || (legacy_field_text(service, "via") ?? "") is "cli" | "fpm" { return ports }
+    let id = type_of(service)
+    if id is "compose" | "lando" { return ports }
+    let facts = legacy_type_facts(id) ?? return ports
+    if facts.http is .Some(http) {
+        let own = legacy_field(service, "port")
+        ports.push(if own is .Number(_) && facts.port == facts.http { legacy_port(own) ?? http } else { http })
+    }
+    ports
+}
+
+// The port that Lando 4 declares as plain TCP, and whether the server answers HTTP there.
+fn tcp_listener(service: std.json.Value) -> Option<TcpListener> {
+    let id = type_of(service)
+    let facts = legacy_type_facts(id) ?? return .None
+    let own = legacy_port(legacy_field(service, "port"))
+    if id == "php" && legacy_field_text(service, "via") == .Some("fpm") { return .Some(TcpListener { port: own ?? 9000, http: false }) }
+    let port = own ?? facts.port ?? return .None
+    if facts.http == facts.port || facts.http == .Some(port) || served_http_ports(service).contains(port) { return .None }
+    .Some(TcpListener { port, http: id == "elasticsearch" })
+}
+
+priv struct PublishedPort { target: u64, host: Option<u64>, address: Option<str>, protocol: str }
+
+priv fn read_published_port(value: std.json.Value) -> Option<PublishedPort> {
+    if value.is_object() {
+        let target = legacy_port(legacy_field(value, "target")) ?? return .None
+        let published = legacy_field(value, "published")
+        let host = legacy_port(published)
+        if host.is_none() && !(published is .Null) { return .None }
+        return .Some(PublishedPort {
+            target, host, address: legacy_field_text(value, "host_ip"), protocol: legacy_field_text(value, "protocol") ?? "tcp",
+        })
+    }
+    let parts = legacy_string(value).split("/")
+    let protocol = if parts.len() > 1 { parts[1].clone() } else { "tcp" }
+    let text = parts[0].clone()
+    let at: Option<u64> = try text.rfind(":")
+    if at.is_none() { return .Some(PublishedPort { target: legacy_port(.Str(text)) ?? return .None, host: .None, address: .None, protocol }) }
+    let end = at ?? 0
+    let target = legacy_port(.Str(text[end + 1..].clone())) ?? return .None
+    let head = text[..end].clone()
+    let address: Option<str> = .None
+    if text_rfind(head, ":") is .Some(split) { address = .Some(head[..split].clone()); head = head[split + 1..].clone() }
+    let host = legacy_port(.Str(head.clone()))
+    if host.is_none() && !head.is_empty() { return .None }
+    .Some(PublishedPort { target, host, address, protocol })
+}
+
+// Endpoints that say a port is HTTP and keep every publication. They replace what Lando reads from `ports`.
+priv fn http_endpoints(port: u64, ports: std.json.Value) -> Option<Vec<std.json.Value>> {
+    let http = std.json.Value.Str("http:$port")
+    if ports is .Null { return .Some([http]) }
+    let out: Vec<std.json.Value> = []
+    let listed = false
+    for entry in legacy_items(ports) {
+        let found = read_published_port(entry) ?? return .None
+        let protocol = found.protocol.clone()
+        if found.target == port && protocol == "tcp" { protocol = "http"; listed = true }
+        let publication = landofile.json_object()
+        if found.address is .Some(address) { publication = landofile.object_put(publication, "bindAddress", .Str(address)) }
+        if found.host is .Some(host) { publication = landofile.object_put(publication, "hostPort", landofile.json_u64(host)) }
+        let endpoint = landofile.object_put(single_key("kind", .Str("published")), "protocol", .Str(protocol))
+        out.push(landofile.object_put(landofile.object_put(endpoint, "port", landofile.json_u64(found.target)), "publication", publication))
+    }
+    if !listed { let all: Vec<std.json.Value> = [http]; for endpoint in out { all.push(endpoint.clone()) }; return .Some(all) }
+    .Some(out)
+}
+
+// The port on which a service can't take a route.
+fn LegacyApp.unroutable_port(app: LegacyApp, name: str) -> Option<TcpListener> {
+    let service = app.overlaid(name)
+    if !landofile.object_has(service, "type") && (app.companions.any { pair => pair.1 == name }) { service = landofile.object_put(service, "type", .Str("nginx")) }
+    let listener = tcp_listener(service) ?? return .None
+    if listener.http && http_endpoints(listener.port, legacy_field(service, "ports")).is_some() { return .None }
+    .Some(listener)
+}
+
+// The recipe's service with every setting the app writes in its place.
+fn LegacyApp.overlaid(app: LegacyApp, name: str) -> std.json.Value {
+    let out = app.below(name)
+    let patch = app.patch(name)
+    for key in landofile.object_keys(patch) { out = landofile.object_put(out, key, legacy_field(patch, key)) }
+    out
+}
+
+fn LegacyApp.declare_http_listeners(mut app: LegacyApp) {
+    for name in landofile.object_keys(app.routes) {
+        let service = app.overlaid(name)
+        let listener = tcp_listener(service) ?? continue
+        let routes = legacy_items(legacy_field(app.routes, name))
+        if !listener.http || !(routes.any { route => route_port(route) == .Some(listener.port) }) { continue }
+        let endpoints = http_endpoints(listener.port, legacy_field(service, "ports")) ?? continue
+        app.set(name, landofile.object_put(landofile.object_remove(app.patch(name), "ports"), "endpoints", value_list(endpoints)))
+        app.note_route("generated", name, "Declared port ${listener.port} of $name as HTTP, so its route works. Lando 4 treats it as plain TCP otherwise.",
+            "Keep the port under services.$name.endpoints while a route uses it.")
+    }
+}
+
+// The port that a route without one has to name, because beside a route to another port Lando 4 can't tell.
+fn shared_http_port(routes: Vec<std.json.Value>, id: str) -> Option<u64> {
+    let facts = legacy_type_facts(id) ?? return .None
+    if facts.http == facts.port { return .None }
+    if (routes.any { route => route_port(route).is_some() && route_port(route) != facts.http }) { facts.http } else { .None }
+}
+
+fn LegacyApp.bind_routes(mut app: LegacyApp) {
+    for name in landofile.object_keys(app.routes) {
+        let written = legacy_field(app.routes, name)
+        let routes = legacy_items(overridden(written) ?? written)
+        if routes.is_empty() || (!landofile.object_has(app.services, name) && !has_items(app.below(name))) { continue }
+        let service = app.effective(name)
+        let id = type_of(service)
+        if moved_from_port80(id) {
+            for i in 0..routes.len() { if route_port(routes[i]) == .Some(80) { routes[i] = landofile.object_remove(routes[i], "endpoint") } }
+        }
+        let served = !served_http_ports(service).is_empty()
+        let port: Option<u64> = if served { shared_http_port(routes, id) } else { .Some(80) }
+        let changed = false
+        if port is .Some(number) {
+            for i in 0..routes.len() {
+                if landofile.object_has(routes[i], "endpoint") { continue }
+                routes[i] = landofile.object_put(routes[i], "endpoint", landofile.json_u64(number))
+                changed = true
+            }
+        }
+        let list = value_list(routes)
+        app.routes = landofile.object_put(app.routes, name, if overridden(written).is_some() { override_value(list) } else { list })
+        if changed && !served {
+            app.note_route("generated", name,
+                "Set portless route endpoints to port 80 on $name; Lando 3 defaulted portless routes to container port 80.",
+                "Review services.$name.routes endpoint values if the service listens on a different port.")
+        }
+    }
+}
+
+// A note about the routes of a service, whichever name `proxy` has them under.
+fn LegacyApp.note_route(mut app: LegacyApp, kind: str, name: str, message: str, remediation: str) {
+    app.note(kind, app.route_place(["proxy", name.clone()]), message, remediation)
+}
+
+fn LegacyApp.route_place(app: LegacyApp, path: Vec<str>) -> Vec<str> {
+    if path[0] != "proxy" || path.len() < 2 { return path.clone() }
+    let name = path[1].clone()
+    let backend = legacy_field_text(app.overlaid(name), "backend") ?? name.clone()
+    for known in [name, backend] {
+        let names: Vec<str> = [known.clone()]
+        for (from, to) in app.renames { if to == known { names.push(from.clone()) } }
+        for item in names { if app.wrote(["proxy", item.clone()]) { return ["proxy", item.clone()] } }
+    }
+    path.clone()
+}
+
+const RECIPE_HOSTNAME: str = "{{ app.name }}.{{ router.defaultDomain }}"
+
+fn addresses_of(routes: Vec<std.json.Value>) -> str {
+    let out: Vec<str> = []
+    for route in routes {
+        let port = legacy_field(route, "endpoint")
+        let text = "${legacy_string(legacy_field(route, "hostname"))}${if port is .Null { "" } else { ":${legacy_string(port)}" }}${legacy_field_text(route, "pathPrefix") ?? ""}"
+        if !out.contains(text) { out.push(text) }
+    }
+    joined_list(out)
+}
+
+fn shared_address(name: str, gone: Vec<std.json.Value>) -> (str, str) {
+    ("Two routes under services.$name.routes share an address, and Lando 4 sends an address to one port. Removed ${addresses_of(gone)}.",
+        "If the app needs that port too, give it another hostname under services.$name.routes.")
+}
+
+priv fn is_web_route(route: std.json.Value) -> bool { route_port(route) is .None | .Some(80) | .Some(443) }
+
+fn same_address(left: std.json.Value, right: std.json.Value) -> bool {
+    legacy_field(left, "hostname").encode() == legacy_field(right, "hostname").encode() &&
+        legacy_field(left, "pathPrefix").encode() == legacy_field(right, "pathPrefix").encode()
+}
+
+// The nginx that answers for a service that only runs PHP-FPM.
+priv fn LegacyApp.frontend_of(app: LegacyApp, name: str) -> Option<str> {
+    if legacy_field_text(app.overlaid(name), "via") != .Some("fpm") { return .None }
+    for other in app.names() {
+        let service = app.overlaid(other)
+        if type_of(service) == "nginx" && legacy_field_text(service, "backend") == .Some(name.clone()) { return .Some(other.clone()) }
+    }
+    .None
+}
+
+fn LegacyApp.move_routes(mut app: LegacyApp) {
+    let routed = app.routes.clone()
+    for name in landofile.object_keys(routed) {
+        let to = app.frontend_of(name) ?? continue
+        let routes = legacy_items(legacy_field(routed, name))
+        let last: Vec<std.json.Value> = []
+        let replaced: Vec<std.json.Value> = []
+        for i in 0..routes.len() {
+            let gone = false
+            for j in i + 1..routes.len() { if is_web_route(routes[j]) != is_web_route(routes[i]) && same_address(routes[i], routes[j]) { gone = true } }
+            if gone { replaced.push(routes[i].clone()) } else { last.push(routes[i].clone()) }
+        }
+        if !replaced.is_empty() {
+            let (message, remediation) = shared_address(name, replaced)
+            app.note_route("needs-review", name, message, remediation)
+        }
+        let web = last.filter { route => is_web_route(route) }
+        if web.is_empty() { continue }
+        let others = last.filter { route => !is_web_route(route) }
+        app.routes = if others.is_empty() { landofile.object_remove(app.routes, name) } else { landofile.object_put(app.routes, name, value_list(others)) }
+        let own = legacy_items(legacy_field(app.routes, to))
+        for route in web { if !(own.any { held => same_value(held, route) }) { own.push(route.clone()) } }
+        app.routes = landofile.object_put(app.routes, to, value_list(own))
+        app.note_route("rewritten", name, "$to answers HTTP for $name in Lando 4, so these routes go there.", "Add new routes to $to, not $name.")
+    }
+}
+
+priv fn is_url_fact(text: str) -> bool {
+    let end = word_end(text, 0)
+    text[..end] is "url" | "hostname" | "origin" | "publicPort" | "scheme"
+}
+
+// Reads the URL of `to` where an expression reads the one of `from`.
+priv fn follow_expression(text: str, from: str, to: str, other: bool) -> str {
+    let out = ""
+    let at = 0u64
+    let target = "services[\"$to\"]."
+    while at < text.len() {
+        let rest = text[at..]
+        let before = if at == 0 { ' ' } else { text.byte(at - 1) }
+        let quoted = "services[\"$from\"]."
+        let plain = "services.$from."
+        if rest.starts_with(quoted) { out.push(target); at += quoted.len(); continue }
+        if rest.starts_with(plain) && !is_word_byte(before) && is_url_fact(rest[plain.len()..]) { out.push(target); at += plain.len(); continue }
+        if !other && rest.starts_with("service.") && !is_word_byte(before) && before != '.' && is_url_fact(rest[8..]) { out.push(target); at += 8; continue }
+        let next = std.text.decode_char(text, at)
+        out.push_scalar(next.c)
+        at += next.len
+    }
+    out
+}
+
+fn follow_text(text: str, from: str, to: str, other: bool) -> str {
+    let out = ""
+    let at = 0u64
+    while text_find(text[at..].clone(), "{{") is .Some(start) {
+        out.push(text[at..at + start])
+        at += start
+        if text[at..].starts_with("{{{{") { out.push("{{{{"); at += 4; continue }
+        let end = text[at..].find("}}") ?? break
+        out.push(follow_expression(text[at..at + end + 2].clone(), from, to, other))
+        at += end + 2
+    }
+    out.push(text[at..])
+    out
+}
+
+priv fn follow_value(value: std.json.Value, from: str, to: str, other: bool) -> std.json.Value {
+    match value {
+        .Str(text) => .Str(follow_text(text, from, to, other)),
+        .List(_) => value_list([follow_value(item, from, to, other) for item in legacy_items(value)]),
+        .Object { .. } => {
+            let out = landofile.json_object()
+            for key in landofile.object_keys(value) { out = landofile.object_put(out, key, follow_value(legacy_field(value, key), from, to, other)) }
+            out
+        },
+        _ => value.clone(),
+    }
+}
+
+// The entries that read the URL of one service, reading another's.
+fn follow_url(entries: std.json.Value, from: str, to: str, other: bool) -> std.json.Value {
+    let out = landofile.json_object()
+    if !is_legacy_map(entries) { return out }
+    for key in landofile.object_keys(entries) {
+        let value = legacy_field(entries, key)
+        let moved = follow_value(value, from, to, other)
+        if !same_value(moved, value) { out = landofile.object_put(out, key, moved) }
+    }
+    out
+}
+
+// Sets what a move changes on the recipe's tasks, under what the app set.
+priv fn LegacyApp.move_tasks(mut app: LegacyApp, from: str, to: str) {
+    let recipe = app.recipe ?? return
+    for name in landofile.object_keys(recipe.tasks) {
+        let moved = follow_url(legacy_field(recipe.tasks, name), from, to, false)
+        if !has_items(moved) { continue }
+        let own = legacy_field(app.tasks, name)
+        if own.is_bool() { continue }
+        let out = moved.clone()
+        for key in landofile.object_keys(own) {
+            let value = legacy_field(own, key)
+            if key == "env" && legacy_field(moved, "env").is_object() { value = merge_wire(legacy_field(moved, "env"), value) }
+            out = landofile.object_put(out, key, value)
+        }
+        app.tasks = landofile.object_put(app.tasks, name, out)
+    }
+}
+
+// The recipe serves the PHP service with Apache, and the app puts a new nginx in front of it.
+fn LegacyApp.add_frontend(mut app: LegacyApp, name: str, companion: str, generated: std.json.Value) {
+    let below = app.below(name)
+    let own = app.patch(name)
+    let out = landofile.json_object()
+    for key in ["routes", "uploadDirs", "allowOverride", "port"] { if landofile.object_has(below, key) { out = landofile.object_put(out, key, reset_value()) } }
+    for key in landofile.object_keys(own) { if key != "environment" { out = landofile.object_put(out, key, legacy_field(own, key)) } }
+    let environment = merge_wire(follow_url(legacy_field(below, "environment"), name, companion, false), legacy_map(legacy_field(own, "environment")))
+    if has_items(environment) { out = landofile.object_put(out, "environment", environment) }
+    app.set(name, out)
+    let front = landofile.json_object()
+    for key in ["webroot", "routes", "uploadDirs"] {
+        let value = landofile.object_get(below, key) ?? continue
+        if key == "webroot" && value.encode() == "\"/app\"" { continue }
+        front = landofile.object_put(front, key, value)
+    }
+    app.set(companion, merge_service(merge_service(front, app.patch(companion)), generated))
+    app.move_tasks(name, companion)
+}
+
+// Two services of Lando 3 could share the app's default address. In Lando 4 the one the author named has it.
+fn LegacyApp.move_default_route(mut app: LegacyApp) {
+    let holders: Vec<str> = []
+    for name in landofile.object_keys(app.routes) {
+        if (legacy_items(legacy_field(app.routes, name)).any { route => legacy_field(route, "hostname").encode() == "\"${app.slug}.lndo.site\"" && !landofile.object_has(route, "pathPrefix") }) {
+            holders.push(name.clone())
+        }
+    }
+    if holders.len() != 1 { return }
+    let to = holders[0].clone()
+    let candidates = landofile.object_keys(app.services)
+    for name in app.names() { if !candidates.contains(name) { candidates.push(name.clone()) } }
+    for from in candidates {
+        let held = app.overlaid(from)
+        let routes = legacy_items(legacy_field(held, "routes"))
+        if from == to || routes.len() != 1 || legacy_field(routes[0], "hostname").encode() != "\"$RECIPE_HOSTNAME\"" { continue }
+        let own = app.patch(from)
+        let written = landofile.object_has(own, "routes")
+        let out = if written { landofile.json_object() } else { single_key("routes", reset_value()) }
+        for key in landofile.object_keys(own) { if !(key is "routes" | "environment") { out = landofile.object_put(out, key, legacy_field(own, key)) } }
+        let environment = merge_wire(follow_url(legacy_field(held, "environment"), from, to, false), legacy_map(legacy_field(own, "environment")))
+        if has_items(environment) { out = landofile.object_put(out, "environment", environment) }
+        app.set(from, out)
+        app.move_tasks(from, to)
+        for name in app.names() {
+            if name == from { continue }
+            let moved = follow_url(merge_wire(legacy_map(legacy_field(app.below(name), "environment")), legacy_map(legacy_field(app.patch(name), "environment"))), from, to, true)
+            if has_items(moved) {
+                let patch = app.patch(name)
+                app.set(name, landofile.object_put(patch, "environment", merge_wire(legacy_map(legacy_field(patch, "environment")), moved)))
+            }
+        }
+        if written {
+            for name in landofile.object_keys(app.tasks) {
+                let task = legacy_field(app.tasks, name)
+                if task.is_object() { app.tasks = landofile.object_put(app.tasks, name, merge_wire(task, follow_url(task, from, to, false))) }
+            }
+        }
+        app.note_route("needs-review", to,
+            "$to now answers the app's default address. The recipe gave it to $from too, and Lando 4 sends an address to one service.",
+            "To send it to $from instead, give $to another hostname under services.$to.routes.")
+        return
+    }
+}
+
+// Lando 4 refuses routes on PHP with `via: cli`. Lando 3 sent them to whatever the app's own command served.
+fn LegacyApp.settle_cli_routes(mut app: LegacyApp) {
+    let names = landofile.object_keys(app.routes)
+    for name in landofile.object_keys(app.services) { if !names.contains(name) { names.push(name.clone()) } }
+    for name in names {
+        let own = legacy_field(app.routes, name)
+        let all = legacy_items(overridden(own) ?? own)
+        let service = app.effective(name)
+        if type_of(service) != "php" || legacy_field_text(service, "via") != .Some("cli") || all.is_empty() { continue }
+        let path: Vec<str> = ["recipe"]
+        let legacy = app.legacy_name(name)
+        let paths: Vec<Vec<str>> = [["services", legacy.clone(), "via"], ["services", legacy.clone()], ["proxy", legacy.clone()]]
+    for at in paths { if app.wrote(at) { path = at.clone(); break } }
+        if !has_program(service) && !landofile.object_has(service, "command") && !landofile.object_has(service, "entrypoint") {
+            app.routes = landofile.object_remove(app.routes, name)
+            app.note("needs-review", path,
+                "Removed ${addresses_of(all)} from the routes of $name. With via: cli it runs no web server, so nothing answered there in Lando 3 either.",
+                "To serve pages from $name, set services.$name.via to apache and add the addresses to services.$name.routes. With a server of your own, also set services.$name.port to its port.")
+            continue
+        }
+        let given = (legacy_items(legacy_field(app.below(name), "routes")).any { route => legacy_field(route, "hostname").encode() == "\"$RECIPE_HOSTNAME\"" })
+        let elsewhere = false
+        for other in app.names() {
+            if other != name && !app.removed.contains(other) &&
+                (legacy_items(legacy_field(app.effective(other), "routes")).any { route => legacy_field(route, "hostname").encode() == "\"$RECIPE_HOSTNAME\"" }) { elsewhere = true }
+        }
+        let lost = name == "appserver" && app.recipe.is_some() && !given && !elsewhere
+        let address = "\"${app.slug}.lndo.site\""
+        let keeps = (lost || given) && !(all.any { route => legacy_field(route, "hostname").encode() == address && !landofile.object_has(route, "pathPrefix") })
+        let ports: Vec<u64> = []
+        for route in all { let port = route_port(route) ?? 80; if !ports.contains(port) { ports.push(port) } }
+        let patch = app.patch(name)
+        let routes = landofile.object_get(patch, "routes")
+        let out = landofile.object_put(landofile.object_remove(patch, "routes"), "via", .Str("apache"))
+        if !landofile.object_has(service, "port") && ports.len() == 1 { out = landofile.object_put(out, "port", landofile.json_u64(ports[0])) }
+        if keeps { if lost { out = landofile.object_put(out, "routes", value_list([single_key("hostname", .Str(RECIPE_HOSTNAME))])) } }
+        else if routes is .Some(held) { out = landofile.object_put(out, "routes", held) }
+        app.set(name, out)
+        app.note("needs-review", path,
+            "Lando 4 gives a service with via: cli no routes, so $name has via: apache. Your own command or image still runs instead of Apache.",
+            "Check that services.$name.port is the port it listens on.")
+    }
+}
+
+// Puts the routes on their services.
+fn LegacyApp.place_routes(mut app: LegacyApp) {
+    let names = landofile.object_keys(app.routes)
+    for name in landofile.object_keys(app.services) { if !names.contains(name) { names.push(name.clone()) } }
+    let authored = app.authored()
+    for name in names {
+        let own = landofile.object_get(app.routes, name)
+        let patch = app.patch(name)
+        let shared = landofile.object_get(patch, "routes")
+        if own.is_none() && !(if shared is .Some(held) { is_directive(held) } else { false }) { continue }
+        if app.missing.contains(name) || app.removed.contains(name) { continue }
+        if !landofile.object_has(app.services, name) && !has_items(app.below(name)) {
+            let legacy = app.legacy_name(name)
+            let written = legacy_field(authored, legacy)
+            if !landofile.object_has(authored, legacy) || written.encode() is "null" | "false" {
+                app.note_later("dropped", ["proxy", legacy.clone()],
+                    "proxy.$legacy names a service this app does not define, so its routes lead nowhere: ${addresses_of(legacy_items(own ?? .Null))}.",
+                    "If the app needs these routes, add them to the routes of the service that serves them.")
+            }
+            continue
+        }
+        let out = landofile.object_remove(patch, "routes")
+        let plain = (if shared is .Some(held) { held.is_array() } else { true }) && (if own is .Some(held) { held.is_array() } else { true })
+        let routes: Vec<std.json.Value> = []
+        let parts = [(shared, legacy_field(app.below(name), "routes")), (own, std.json.Value.Null)]
+        for (written, below) in parts {
+            let value = written ?? .Null
+            if is_reset(value) { continue }
+            if overridden(value) is .Some(held) { for route in legacy_items(held) { routes.push(route.clone()) }; continue }
+            if !plain { for route in legacy_items(below) { routes.push(route.clone()) } }
+            for route in legacy_items(value) { routes.push(route.clone()) }
+        }
+        app.set(name, landofile.object_put(out, "routes", if plain { value_list(routes) } else if routes.is_empty() { reset_value() } else { override_value(value_list(routes)) }))
+    }
+}
+
+test "a legacy route has a host, a port and a path" {
+    let route = read_legacy_route(.Str("a.lndo.site:8080/api/")) ?? fail std.NotFound {}
+    assert route_port(route) == .Some(8080)
+    assert legacy_string(legacy_field(route, "pathPrefix")) == "/api"
+    assert read_legacy_route(.Str("a b")).is_none()
+    assert follow_text("{{ service.url }} {{ services.web.creds.user }} {{{{ service.url", "web", "nginx", false) == "{{ services[\"nginx\"].url }} {{ services.web.creds.user }} {{{{ service.url"
+}

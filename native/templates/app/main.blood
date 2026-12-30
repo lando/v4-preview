@@ -71,7 +71,7 @@ pub fn run(argv: Vec<str>) -> u8 needs { Publication, std.sys.Stdio } {
     }
     if template_meta(id).is_empty() {
         return reject(fmt, "UnsupportedTemplate", "This template is unavailable for native new-project creation.",
-            "Use the reference CLI for other templates, including local and remote sources.")
+            "Choose a template this build contains. Local and remote template sources are not supported.")
     }
     let node = ""
     let redis = ""

@@ -1,0 +1,50 @@
+namespace provider_runtime
+
+pub const ROUTE_URL_EVIDENCE: str = "@lando/engine/realized-route-urls"
+
+/// Per consumer: environment text for create, target URLs for the applied record.
+pub struct RouteBindings {
+    pub environment: Map<str, str>,
+    pub evidence: std.json.Value,
+}
+
+fn lower_route_urls(mut topology: plan.AppPlanBase, mut current: plan.AppPlan, bindings: Map<str, RouteBindings>) {
+    for (name, binding) in bindings.entries() {
+        let service = topology.services.lookup(name) ?? continue
+        let recorded = service.clone()
+        for (key, text) in binding.environment.entries() {
+            if service.environment.lookup(key) is .Some(.RouteText(_)) {
+                service.environment.insert(key.clone(), .String(text.clone()))
+            }
+        }
+        recorded.extensions.insert(ROUTE_URL_EVIDENCE.clone(), binding.evidence.clone())
+        current.services.insert(name.clone(), recorded)
+        topology.services.insert(name.clone(), service)
+    }
+}
+
+/// `service` with each public URL as the plan writes it. An app build step is keyed by that, as in
+/// the reference, so a router that moves to another port does not run the step again.
+fn with_route_expressions(service: plan.ServicePlan, recorded: Option<plan.ServicePlan>) -> plan.ServicePlan {
+    let source = recorded ?? return service.clone()
+    let out = service.clone()
+    for (key, value) in source.environment.entries() {
+        if value is .RouteText(_) { out.environment.insert(key.clone(), value.clone()) }
+    }
+    out
+}
+
+/// Keep the realized artifact, but never persist the physical URL in place of its expression.
+fn record_route_urls(prepared: PreparedApply, mut realized: Map<str, plan.ServicePlan>) {
+    for name in prepared.record.services.keys_view() {
+        if !prepared.selection.is_empty() && !prepared.selection.contains(name) { continue }
+        let source = prepared.record.services.get_view(name) ?? continue
+        let evidence = source.extensions.get_view(ROUTE_URL_EVIDENCE) ?? continue
+        let service = realized.lookup(name) ?? continue
+        for (key, value) in source.environment.entries() {
+            if value is .RouteText(_) { service.environment.insert(key.clone(), value.clone()) }
+        }
+        service.extensions.insert(ROUTE_URL_EVIDENCE.clone(), evidence.to_owned())
+        realized.insert(name.clone(), service)
+    }
+}

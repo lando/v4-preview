@@ -47,7 +47,7 @@ pub fn format_path(path: Vec<PathPart>) -> str {
     out
 }
 
-priv fn parse_path(text: str) -> Vec<PathPart> {
+pub fn parse_path(text: str) -> Vec<PathPart> {
     if config.segments(text) is .Some(parts) {
         return parts.map { part => match part {
             .Bare(key) | .Key(key) => PathPart.Key(key.clone()),
@@ -156,6 +156,7 @@ pub enum ProjectInput {
     OnDisk { root: str },
     FromDirectory { start: str, excluded: Vec<str> },
     Replacement { root: str, file: str, bytes: str, snapshot: Snapshot },
+    /// The project as it would load if each of these layers held this text.
     Candidate { root: str, files: Vec<CandidateFile> },
 }
 
@@ -197,6 +198,7 @@ pub struct Issue {
     pub tag: str = "",
     pub message: str = "",
     pub reason: str = "",
+    pub rule: str = "",
     pub kind: Option<ValidationKind> = .None,
     pub suggestion: str = "",
     pub path: Vec<PathPart> = [],

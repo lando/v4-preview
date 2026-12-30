@@ -1,12 +1,15 @@
 import {
+  type CreateWorkspaceOptions,
   type ProjectLocation,
   type WorkspaceListResult,
   WorkspaceListResultSchema,
+  type WorkspacePowerOptions,
   openLocalWorkspaceReads,
+  openLocalWorkspaces,
   whereAmI,
 } from "@lando/engine/workspaces/local";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { WorkspaceStatus } from "@lando/sdk/schema";
+import { WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
 import { RuntimeCwd } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
@@ -16,18 +19,24 @@ import {
   renderPlainWorkspaceListResult,
   renderPlainWorkspaceStatusResult,
 } from "../commands/apps-workspace";
+import {
+  type WorkspaceMutationView,
+  buildWorkspaceMutationDocument,
+  formatWorkspaceMutationError,
+  renderPlainWorkspaceMutationResult,
+} from "../commands/apps-workspace-create";
 import { uiDocumentResult } from "../renderer-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
-const noteFor = (location: ProjectLocation): string | undefined => {
+const noteFor = (location: ProjectLocation, action = "Showing workspaces for"): string | undefined => {
   switch (location.kind) {
     case "project":
       return undefined;
     case "linked-worktree":
-      return `This folder is a linked Git worktree of ${location.projectRoot}. Showing workspaces for ${location.projectRoot}.`;
+      return `This folder is a linked Git worktree of ${location.projectRoot}. ${action} ${location.projectRoot}.`;
     case "workspace":
-      return `This folder is a workspace of ${location.projectRoot}. Showing workspaces for ${location.projectRoot}.`;
+      return `This folder is a workspace of ${location.projectRoot}. ${action} ${location.projectRoot}.`;
   }
 };
 
@@ -102,3 +111,156 @@ export const workspaceStatusSpec: LandoCommandSpec<WorkspaceStatus> = {
   render: (result) =>
     uiDocumentResult(buildWorkspaceStatusDocument(result), () => renderPlainWorkspaceStatusResult(result)),
 };
+
+const createId = "apps:workspace:create";
+const MiB = 1024 ** 2;
+
+const parseWorkspaceCpus = (raw: string): number | undefined => {
+  if (!/^\d+(?:\.\d{1,3})?$/u.test(raw)) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 && value <= Number.MAX_SAFE_INTEGER ? value : undefined;
+};
+
+const parseWorkspaceMemory = (raw: string): number | undefined => {
+  const match = /^(\d+)(MiB|GiB)$/u.exec(raw);
+  if (match === null) return undefined;
+  const bytes = Number(match[1]) * MiB * (match[2] === "GiB" ? 1024 : 1);
+  return Number.isSafeInteger(bytes) && bytes >= 256 * MiB ? bytes : undefined;
+};
+
+const flagConflict = (field: "ref" | "cpus" | "memory") =>
+  new CommandInputValidationError({
+    target: createId,
+    field,
+    kind: "flag",
+    reason: "conflict",
+    message: `--${field} cannot be combined with --request.`,
+    remediation: `Remove --${field}. A retry with --request uses the stored request unchanged.`,
+  });
+
+export const workspaceCreateOptionsFromInput = Effect.fnUntraced(function* (
+  input: unknown,
+): Effect.fn.Return<CreateWorkspaceOptions, CommandInputValidationError> {
+  const args = specArgsOf(input);
+  const flags = specFlagsOf(input);
+  const name = stringFlag(args, "name");
+  const ref = stringFlag(flags, "ref");
+  const requestId = stringFlag(flags, "request");
+  const rawCpus = stringFlag(flags, "cpus");
+  const rawMemory = stringFlag(flags, "memory");
+  if (requestId !== undefined) {
+    if (ref !== undefined) return yield* flagConflict("ref");
+    if (rawCpus !== undefined) return yield* flagConflict("cpus");
+    if (rawMemory !== undefined) return yield* flagConflict("memory");
+    return {
+      requestId,
+      ...(name === undefined ? {} : { name }),
+    };
+  }
+  if (name === undefined) {
+    return yield* new CommandInputValidationError({
+      target: createId,
+      field: "name",
+      kind: "arg",
+      reason: "required",
+      message: "A workspace name is required.",
+      remediation: "Run `lando workspace:create <name>`, or pass `--request` to retry a stored request.",
+    });
+  }
+  const cpus = rawCpus === undefined ? undefined : parseWorkspaceCpus(rawCpus);
+  if (rawCpus !== undefined && cpus === undefined)
+    return yield* new CommandInputValidationError({
+      target: createId,
+      field: "cpus",
+      kind: "flag",
+      reason: "invalid",
+      message: `--cpus must be a positive decimal with at most three places, not ${JSON.stringify(rawCpus)}.`,
+      remediation: "Pass --cpus with a value such as 1 or 0.5.",
+    });
+  const memoryBytes = rawMemory === undefined ? undefined : parseWorkspaceMemory(rawMemory);
+  if (rawMemory !== undefined && memoryBytes === undefined)
+    return yield* new CommandInputValidationError({
+      target: createId,
+      field: "memory",
+      kind: "flag",
+      reason: "invalid",
+      message: `--memory must be a positive whole number of MiB or GiB, at least 256MiB, not ${JSON.stringify(rawMemory)}.`,
+      remediation: "Pass --memory with a value such as 512MiB or 4GiB.",
+    });
+  return {
+    name,
+    ...(ref === undefined ? {} : { ref }),
+    ...(cpus === undefined ? {} : { cpus }),
+    ...(memoryBytes === undefined ? {} : { memoryBytes }),
+  };
+});
+
+const powerOptionsFromInput = Effect.fnUntraced(function* (
+  method: "start" | "stop",
+  input: unknown,
+): Effect.fn.Return<WorkspacePowerOptions, CommandInputValidationError> {
+  const workspace = stringFlag(specArgsOf(input), "workspace");
+  const requestId = stringFlag(specFlagsOf(input), "request");
+  if (requestId !== undefined) return { requestId, ...(workspace === undefined ? {} : { workspace }) };
+  if (workspace !== undefined && workspace.trim() !== "") return { workspace };
+  return yield* new CommandInputValidationError({
+    target: `apps:workspace:${method}`,
+    field: "workspace",
+    kind: "arg",
+    reason: "required",
+    message: "A workspace name or ID is required.",
+    remediation:
+      "Run `lando workspace:list` to find its name or ID, then pass it as the workspace argument. To retry, supply the request ID with --request.",
+  });
+});
+
+const mutationFromHere = Effect.fnUntraced(function* (
+  method: "create" | "start" | "stop",
+  input: unknown,
+  onView?: (view: WorkspaceMutationView, note: string | undefined) => void,
+) {
+  const operation =
+    method === "create"
+      ? workspaceCreateOptionsFromInput(input).pipe(
+          Effect.map((options) => (workspaces: LocalWorkspaces) => workspaces.create(options)),
+        )
+      : powerOptionsFromInput(method, input).pipe(
+          Effect.map((options) => (workspaces: LocalWorkspaces) => workspaces[method](options)),
+        );
+  const run = yield* operation;
+  const cwd = yield* RuntimeCwd;
+  const location = yield* whereAmI(cwd);
+  const workspaces = yield* openLocalWorkspaces(location);
+  const result = yield* run(workspaces);
+  const view = { ...result, projectRoot: location.projectRoot };
+  onView?.(view, noteFor(location, method === "create" ? "Retrying in" : "Using the project at"));
+  return view.receipt;
+});
+
+type LocalWorkspaces = Effect.Success<ReturnType<typeof openLocalWorkspaces>>;
+
+const renderMutation = (view: WorkspaceMutationView, note?: string) =>
+  uiDocumentResult(buildWorkspaceMutationDocument(view, note), () =>
+    renderPlainWorkspaceMutationResult(view, note),
+  );
+
+const mutationSpec = (method: "create" | "start" | "stop"): LandoCommandSpec<WorkspaceReceipt> => ({
+  ...builtInMeta(`apps:workspace:${method}`),
+  resultSchema: WorkspaceReceipt,
+  run: (input) => mutationFromHere(method, input),
+  prepareExecution: ({ input }) => {
+    let render = (receipt: WorkspaceReceipt) => renderMutation({ receipt });
+    return Result.succeed({
+      operation: mutationFromHere(method, input, (view, note) => {
+        render = () => renderMutation(view, note);
+      }),
+      render: (result) => render(result),
+    });
+  },
+  render: (receipt) => renderMutation({ receipt }),
+  formatError: formatWorkspaceMutationError,
+});
+
+export const workspaceCreateSpec = mutationSpec("create");
+export const workspaceStartSpec = mutationSpec("start");
+export const workspaceStopSpec = mutationSpec("stop");

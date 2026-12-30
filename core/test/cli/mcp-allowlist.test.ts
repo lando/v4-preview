@@ -93,20 +93,16 @@ describe("MCP allowlist forbidden-id guard", () => {
     }
   });
 
-  test.each(["apps:workspace:list", "apps:workspace:status"])(
-    "%s is never allowed and stays out of MCP even when explicitly allowed",
-    (id) => {
-      expect(isMcpNeverAllowed(id)).toBe(true);
-      expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
-      expect(MCP_DEFAULT_ALLOWLIST).not.toContain(id);
-      const catalog = buildCatalog({
-        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
-        commandEntries: [],
-        effective: computeEffectiveAllowlist({ defaults: [], allow: [id] }),
-      });
-      expect(catalog.tools.map((tool) => tool.commandId)).not.toContain(id);
-    },
-  );
+  test.each([
+    "apps:workspace:create",
+    "apps:workspace:list",
+    "apps:workspace:start",
+    "apps:workspace:status",
+    "apps:workspace:stop",
+  ])("%s is never allowed and stays out of MCP even when explicitly allowed", (id) => {
+    const { ids } = computeEffectiveAllowlist({ defaults: [], allow: [id, "app:info"] });
+    expect([...ids]).toEqual(["app:info"]);
+  });
 
   test("does not flag read-only / lateral ids", () => {
     for (const id of ["app:info", "app:logs", "apps:list", "meta:version"]) {

@@ -13,6 +13,7 @@ struct TranslateDeletion { sourceId: str, reason: str }
 struct TranslatePublication {
     target: TranslateTarget,
     document: std.json.Value,
+    layout: ui.YamlLayout,
 }
 
 struct TranslatePlan {
@@ -51,54 +52,23 @@ priv fn legacy_name(value: config.Node) -> Option<str> {
     .Some(slug)
 }
 
-priv struct LiteralLayer {
-    value: std.json.Value,
-    notes: Vec<TranslateDiagnostic>,
-    version_note: Option<TranslateDiagnostic>,
-}
-
-priv fn lower_literal_layer(doc: config.Document, parsed: config.ParsedSource, file: str) -> Option<LiteralLayer> {
+priv fn convert_legacy_layer(doc: config.Document, parsed: config.ParsedSource, file: str, text: str) -> Option<LegacyConversion> {
     let root = parsed.root
-    if doc.nodes[root].kind != .Object || !doc.nodes[root].directive.is_empty() { return .None }
-    let value = landofile.json_object()
-    let notes: Vec<TranslateDiagnostic> = []
-    let changes: Vec<LegacyVersionChange> = []
-    for key in doc.nodes[root].keys {
-        let .Some(index) = doc.get(root, key) else { return .None }
-        let node = doc.nodes[index]
-        if !node.directive.is_empty() { return .None }
-        match key {
-            "name" => {
-                let .Some(name) = legacy_name(node) else { return .None }
-                value = landofile.object_put(value, "name", .Str(name))
-            },
-            "services" => {
-                if node.kind != .Object || node.keys.is_empty() { return .None }
-                let services = landofile.json_object()
-                for i in 0..node.keys.len() {
-                    let input = CatalogServiceInput { file: file.clone(), name: node.keys[i].clone(), index: node.children[i] }
-                    let lowered = lower_literal_raw(doc, parsed, input) ??
-                        lower_literal_catalog(doc, parsed, input) ?? return .None
-                    services = landofile.object_put(services, node.keys[i], lowered.output)
-                    for note in lowered.notes { notes.push(note.clone()) }
-                    if lowered.change is .Some(change) { changes.push(change) }
-                }
-                value = landofile.object_put(value, "services", services)
-            },
-            "tooling" => {
-                if file != ".lando.yml" { return .None }
-                let lowered = lower_literal_tooling(doc, parsed, file) ?? return .None
-                value = landofile.object_put(value, "tooling", lowered.value)
-                for note in lowered.notes { notes.push(note.clone()) }
-            },
-            "plugins" | "pluginDirs" => {},
-            _ => return .None,
-        }
-    }
-    .Some(LiteralLayer { value, notes, version_note: legacy_version_note(file, changes) })
+    if doc.nodes[root].kind != .Object || !doc.nodes[root].directive.is_empty() || doc.get(root, "recipe").is_some() { return .None }
+    let name: Option<str> = .None
+    if doc.get(root, "name") is .Some(at) { name = .Some(legacy_name(doc.nodes[at]) ?? return .None) }
+    let api4 = LegacyApi4Input { doc: doc.clone(), parsed: parsed.clone(), file: file.clone() }
+    let found = convert_legacy_app(read_legacy_source(doc, parsed, file, text), name ?? "app", .None, api4) ?? return .None
+    if name is .Some(slug) { found.value = landofile.object_put(found.value, "name", .Str(slug)) }
+    .Some(found)
 }
 
-fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> LegacyPreview needs { std.sys.Fs } {
+// Whether a file holds more than the app's name, so what other files say changes what it converts to.
+priv fn has_sections(doc: config.Document, parsed: config.ParsedSource) -> bool {
+    doc.nodes[parsed.root].keys.any { key => !(key is "name" | "plugins" | "pluginDirs") }
+}
+
+fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> LegacyPreview needs { std.sys.Fs, std.sys.Env } {
     let detection = landofile.detect_translation(sources)
     let docs: Vec<(str, config.Document, config.ParsedSource)> = []
     let previous_recipe: Option<(config.Document, u64)> = .None
@@ -123,48 +93,49 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
     if docs.is_empty() || (sources.any { source =>
         landofile.is_translation_layer(source.name, false) && !detection.legacy.contains(source.name)
     }) { return .Unported("mixed or missing Landofile layers") }
+    if (docs.filter { item => has_sections(item.1, item.2) }).len() > 1 { return .Unported("settings in more than one Landofile") }
     let targets: Vec<TranslatePublication> = []
     let diagnostics: Vec<TranslateDiagnostic> = []
     let deletions: Vec<TranslateDeletion> = []
+    let homes: Vec<TranslateDiagnostic> = []
+    let includes: Vec<(str, std.json.Value)> = []
+    let checks: Vec<(str, config.Document, u64)> = []
+    let files: Vec<LegacyLayoutFile> = []
     for (file, doc, parsed) in docs {
         let layer = legacy_source_layer(file)
-        let id = parsed.root
         if (parsed.tokens.any { token => token.role == .Alias || token.anchor.is_some() }) {
             return .Unported(file.clone())
         }
-        let .Some(fragment) = lower_literal_layer(doc, parsed, file) else { return .Unported(file.clone()) }
-        if (fragment.notes.any { note => note.compatibility.is_some() }) {
+        let source = sources.find { source => source.name == file } ?? return .Unported(file.clone())
+        let .Some(converted) = convert_legacy_layer(doc, parsed, file, source.text) else { return .Unported(file.clone()) }
+        if (converted.notes.any { note => note.compatibility.is_some() }) {
             let manifest = try std.sys.Fs.lstat(std.path.join(root, "composer.json"))
             if docs.len() != 1 || !(manifest is .Err(error) && error.kind is .NotFound) { return .Unported(file.clone()) }
         }
-        let node = doc.nodes[id]
-        let dispositions: Vec<config.SourceRange> = []
-        let plugin_notes: Vec<TranslateDiagnostic> = []
-        for index in 0..node.keys.len() {
-            let key = node.keys[index]
-            if !(key is "plugins" | "pluginDirs") { continue }
-            let .Some(range) = parsed.entry(node.children[index]) else { return .Unported(file.clone()) }
-            plugin_notes.push(dropped_plugin_setting(file, key, range))
-            dispositions.push(range)
-        }
-        if !all_comments_dropped(parsed.comments, dispositions) { return .Unported(file.clone()) }
-        if fragment.version_note is .Some(note) { plugin_notes.push(note) }
-        for note in fragment.notes { plugin_notes.push(note.clone()) }
-        plugin_notes.sort_by({ a, b => order_legacy_diagnostics(a, b) })
-        for note in plugin_notes { diagnostics.push(note.clone()) }
-        let fragment = fragment.value
+        for note in converted.notes { diagnostics.push(note.clone()) }
+        for note in converted.homes { homes.push(note.clone()) }
+        includes.push((file.clone(), converted.value.clone()))
+        let fragment = converted.value.clone()
+        let names = Map.new<str, str>()
+        for (from, to) in converted.names { names.insert(from.clone(), to.clone()) }
+        if layer != "recipe" { files = [] }
+        files.push(LegacyLayoutFile {
+            doc: doc.clone(), source: legacy_source_layout(doc, parsed, source.text) ?? return .Unported(file.clone()),
+            dropped: [note.keyPath.clone() for note in converted.notes if note.kind == "dropped" && !note.keyPath.is_empty()],
+        })
+        let layout = legacy_output_layout(LegacyLayoutInput { files: files.clone(), output: fragment.clone(), names })
         if layer == "recipe" {
             if landofile.object_has(fragment, "services") { return .Unported(file.clone()) }
             let named = fragment.len() != 0
             let dist = targets.find_index { output => output.target.layer == "dist" }
             if named {
-                let .Ok(yaml) = try ui.yaml_compact_document(fragment) else { return .Unported(file.clone()) }
+                let .Ok(yaml) = try ui.yaml_compact_document(fragment, layout) else { return .Unported(file.clone()) }
                 let output = TranslatePublication {
                     target: TranslateTarget {
                         layer: "dist", path: std.path.join(root, ".lando.dist.yml"),
                         content: "$TRANSLATE_HEADER\n$yaml\n",
                     },
-                    document: fragment.clone(),
+                    document: fragment.clone(), layout: layout.clone(),
                 }
                 if dist is .Some(index) { targets[index] = output } else { targets.push(output) }
             }
@@ -178,20 +149,30 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
             return .Unported(file.clone())
         }
         if fragment.len() > 0 {
-            let .Ok(yaml) = try ui.yaml_compact_document(fragment) else { return .Unported(file.clone()) }
+            let .Ok(yaml) = try ui.yaml_compact_document(fragment, layout) else { return .Unported(file.clone()) }
             let check = config.document()
             let .Ok(index) = try config.parse(mut check, file, layer, yaml) else { return .Unported(file.clone()) }
             if (try config.decode(mut check, index)).is_err() { return .Unported(file.clone()) }
+            checks.push((file.clone(), check, index))
             targets.push(TranslatePublication {
                 target: TranslateTarget { layer: layer.clone(), path: std.path.join(root, file), content: "$TRANSLATE_HEADER\n$yaml\n" },
-                document: fragment.clone(),
+                document: fragment.clone(), layout: layout.clone(),
             })
         } else {
             targets.push(TranslatePublication {
                 target: TranslateTarget { layer: layer.clone(), path: std.path.join(root, file), content: "$TRANSLATE_HEADER\n" },
-                document: fragment.clone(),
+                document: fragment.clone(), layout: layout.clone(),
             })
         }
     }
+    if (diagnostics.any { note => note.kind == "unsupported" }) { targets = [] } else {
+        if legacy_lint_note(root, checks) is .Some(note) { diagnostics.push(note) }
+        for note in homes { diagnostics.push(note.clone()) }
+    }
+    for (file, value) in includes { for note in legacy_include_notes(root, file, value) { diagnostics.push(note.clone()) } }
+    let order = [source.name.clone() for source in sources]
+    diagnostics.sort_by({ a, b =>
+        if a.sourceId == b.sourceId { order_legacy_diagnostics(a, b) } else { (order.find_index { name => name == a.sourceId } ?? 0).cmp(order.find_index { name => name == b.sourceId } ?? 0) }
+    })
     .Ready(TranslatePlan { targets, diagnostics, deletions })
 }

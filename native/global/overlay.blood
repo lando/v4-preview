@@ -1,0 +1,35 @@
+namespace globalapp
+
+/// The user's own global Landofile as a command would save it.
+pub fn check_overlay(input: PlanRequestInput, overlay: str) -> std.Result<landofile.LoadReport, GlobalError>
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let policy = match read_policy("${input.conf_root}/${policy_name()}") { .Ok(value) => value, .Err(error) => return .Err(error) }
+    let resolved = resolve_global_services(policy, planner.Capabilities {}, input.data_root, input.home)
+    let dist = "${input.root}/.lando.dist.yml"
+    let draft = landofile.CandidateFile { path: "${input.root}/.lando.yml", bytes: overlay.clone() }
+    let report = landofile.load(.Candidate { root: input.root.clone(), files: [draft.clone()] })
+    if !(report.outcome is .Ready(_)) {
+        // An older Lando may have generated a file this version refuses.
+        let current: Option<str> = try std.sys.Fs.read_text(dist)
+        let generated = render_global_dist(resolved.composable.clone())
+        if current is .Some(text) && text != generated && check_managed_dist(dist, text) is .Ok(_) {
+            report = landofile.load(.Candidate { root: input.root.clone(),
+                files: [draft, landofile.CandidateFile { path: dist, bytes: generated }] })
+        }
+    }
+    if report.outcome is .Ready(scoped) {
+        let issues = unavailable_dependencies(scoped.document, resolved)
+        if !issues.is_empty() { report.outcome = .Invalid { issues } }
+    }
+    .Ok(report)
+}
+
+fn unavailable_dependencies(document: std.json.Value, resolved: ResolvedGlobal) -> Vec<landofile.Issue> {
+    let services = services_from_document(document_with_identity(document, resolved.direct_excluded.clone()))
+    let unavailable = Map.new<str, bool>()
+    for id in resolved.direct_excluded { unavailable.insert(id.clone(), resolved.disabled.lookup(id.clone()) ?? false) }
+    resolve_service_graph(services, unavailable, true).errors.map { problem => landofile.Issue {
+        tag: "LandofileWriteValidationError", message: "${problem.message} ${problem.remediation}",
+        path: [.Key("services"), .Key(problem.id.clone()), .Key("depends_on")],
+    } }
+}

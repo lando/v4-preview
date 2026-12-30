@@ -1,0 +1,151 @@
+namespace router
+
+/// Who a host-proxy record says is running, in any format Lando has written.
+/// It is a claim: only an answer from the worker itself proves that the PID is
+/// still that worker.
+struct ProxyClaim {
+    priv app: str
+    /// `.None`: the format did not record a folder.
+    priv root: Option<str>
+    priv transport: str
+    priv endpoint: ProxyEndpoint
+    priv version: std.json.Value
+    priv pid: u64
+    priv control: str
+    /// Only the current format has a session.
+    priv session: Option<ProxyLogin> = .None
+}
+
+struct ProxyLogin { priv id: str, priv token: str }
+
+enum ProxyEndpoint { Socket(str), Loopback(u16), Unreachable }
+
+@derive(Copy)
+enum ProxyControl { Session, Token }
+
+@derive(Copy)
+enum ProxyAction { Identify, Shutdown }
+
+priv fn absent_or_string(obj: std.json.Value, key: str) -> bool { !obj.get_view(key).is_some() || json_string(obj, key).is_some() }
+
+// Every Lando that served a TCP worker bound it to this address, and a control
+// token must not leave the computer.
+priv fn loopback_port(url: str) -> Option<u16> {
+    let text = std.text.strip_prefix(url, "http://127.0.0.1:") ?? return .None
+    let port = std.num.parse_u64(std.text.strip_suffix(text, "/") ?? text) ?? return .None
+    if port == 0 || port > 65535 { .None } else { .Some(port.to_u16()) }
+}
+
+fn ProxyClaim.decode(obj: std.json.Value) -> Option<ProxyClaim> {
+    let app = json_string(obj, "appId") ?? return .None
+    let control = json_string(obj, "controlToken") ?? return .None
+    let transport = json_string(obj, "transport") ?? return .None
+    if !(transport is "unix-socket" | "tcp-host-gateway") || !absent_or_string(obj, "socketPath") ||
+        !absent_or_string(obj, "url") || !absent_or_string(obj, "appRoot") { return .None }
+    let pid = (obj.get_view("pid") ?? return .None).as_u64() ?? return .None
+    let version = obj.get("protocolVersion") ?? return .None
+    if pid == 0 || pid > 2147483647 || !version.is_number() { return .None }
+    let endpoint = if json_string(obj, "url") is .Some(url) {
+        if loopback_port(url) is .Some(port) { ProxyEndpoint.Loopback(port) } else { ProxyEndpoint.Unreachable }
+    } else if json_string(obj, "socketPath") is .Some(path) && path.starts_with("/") { ProxyEndpoint.Socket(path) } else { ProxyEndpoint.Unreachable }
+    let session: Option<ProxyLogin> = .None
+    if version.as_u64() == .Some(4) &&
+        ["shimPath", "startedAt", "appRoot", "providerId", "configDigest"].to_vec().all({ key => json_string(obj, key).is_some() }) &&
+        absent_or_string(obj, "containerUrl") {
+        if json_string(obj, "sessionId") is .Some(id) && json_string(obj, "token") is .Some(token) {
+            session = .Some(ProxyLogin { id, token })
+        }
+    }
+    .Some(ProxyClaim { app, root: json_string(obj, "appRoot"), transport, endpoint, version, pid, control, session })
+}
+
+fn ProxyClaim.names(claim: ProxyClaim, app: state.AppRef) -> bool {
+    claim.app == app.id && (claim.root.is_none() || claim.root == .Some(app.root.clone()))
+}
+
+fn ProxyClaim.request(claim: ProxyClaim, action: ProxyAction, auth: ProxyControl) -> str
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
+    match claim.endpoint {
+        .Unreachable => fail .Identity,
+        .Loopback(port) => claim.request_at(.Loopback { port }, action, auth)?,
+        .Socket(path) => {
+            if std.os.linux() && path.len() >= 108 {
+                let dir = std.os.DirFd.open_dir_nofollow(std.path.parent(path) ?? "/") ?? fail .UnsafeState
+                defer std.os.DirFd.close_quiet(move dir)
+                return claim.request_at(.Unix { path: "/proc/self/fd/${dir.raw_fd()}/${std.path.file_name(path) ?? ""}" }, action, auth)?
+            }
+            claim.request_at(.Unix { path: path.clone() }, action, auth)?
+        },
+    }
+}
+
+priv fn ProxyClaim.request_at(claim: ProxyClaim, endpoint: engineapi.Endpoint, action: ProxyAction, auth: ProxyControl) -> str
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { WorkerError } {
+    let headers: Vec<engineapi.Header> = [.{ name: "x-lando-host-proxy-control", value: claim.control.clone() }]
+    if auth is .Session && claim.session is .Some(login) {
+        headers.push(.{ name: "authorization", value: "Bearer ${login.token}" })
+        headers.push(.{ name: "x-lando-host-proxy-session", value: login.id.clone() })
+        headers.push(.{ name: "x-lando-host-proxy-app", value: claim.app.clone() })
+    }
+    for header in headers { if header.value.contains("\r") || header.value.contains("\n") { fail .Identity } }
+    let shutdown = action is .Shutdown
+    let request = engineapi.Request {
+        method: if shutdown { .Post } else { .Get },
+        path: if shutdown { "/_lando/host-proxy/shutdown" } else { "/_lando/host-proxy/identify" },
+        headers,
+        control: .{ deadline_ms: 2000 },
+    }
+    let reply = engineapi.request(endpoint, request) ?? fail .Identity
+    if shutdown {
+        if reply.status != 202 { fail .Shutdown }
+        return ""
+    }
+    if reply.status != 200 { fail .Identity }
+    std.text.from_utf8(reply.body) ?? fail .Identity
+}
+
+fn ProxyClaim.identify(claim: ProxyClaim, auth: ProxyControl) -> std.json.Value
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
+    let actual = std.json.Value.parse(claim.request(.Identify, auth)?) ?? fail .Identity
+    if json_string(actual, "sessionId").is_none() || !absent_or_string(actual, "appRoot") ||
+        !absent_or_string(actual, "providerId") || !absent_or_string(actual, "configDigest") { fail .Identity }
+    if actual.get_view("bridge").is_some() && !(json_string(actual, "bridge") is .Some("none" | "alive" | "dead")) {
+        fail .Identity
+    }
+    actual
+}
+
+/// Whether the worker that answers is the one the record names.
+fn ProxyClaim.owns(claim: ProxyClaim, auth: ProxyControl) -> bool
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let actual = claim.identify(auth) ?? return false
+    let transport = if claim.endpoint is .Loopback(_) { "tcp-host-gateway" } else { claim.transport.clone() }
+    json_string(actual, "appId") == .Some(claim.app.clone()) && json_string(actual, "transport") == .Some(transport) &&
+        (actual.get_view("pid") ?? return false).as_u64() == .Some(claim.pid) &&
+        actual.get_view("protocolVersion") == .Some(claim.version.clone())
+}
+
+priv fn read_claim(fields: str) -> Option<ProxyClaim> { ProxyClaim.decode(std.json.Value.parse("{$fields}") ?? return .None) }
+
+test "a host-proxy record keeps its meaning in every format" {
+    let old = r#""appId":"wk","transport":"unix-socket","socketPath":"/r/sock","protocolVersion":3,"pid":40,"controlToken":"c""#
+    let app = state.AppRef { id: "wk", root: "/app" }
+    let legacy = read_claim(old) ?? return assert false
+    assert legacy.session.is_none() && legacy.root.is_none() && legacy.names(app)
+    assert legacy.endpoint is .Socket("/r/sock")
+    let elsewhere = read_claim("$old,\"appRoot\":\"/other\"") ?? return assert false
+    assert !elsewhere.names(app)
+    assert read_claim("$old,\"appRoot\":7").is_none()
+    assert read_claim(old.replace("\"pid\":40", "\"pid\":0")).is_none()
+    assert read_claim(old.replace("unix-socket", "carrier-pigeon")).is_none()
+    let tcp = read_claim("$old,\"url\":\"http://127.0.0.1:4100\"") ?? return assert false
+    assert tcp.endpoint is .Loopback(4100)
+    let remote = read_claim("$old,\"url\":\"http://example.com:4100\"") ?? return assert false
+    assert remote.endpoint is .Unreachable
+    let current = old.replace("Version\":3", "Version\":4")
+    let half = read_claim(current) ?? return assert false
+    assert half.session.is_none()
+    let full = read_claim("$current,\"shimPath\":\"/s\",\"startedAt\":\"t\",\"appRoot\":\"/app\",\"providerId\":\"lando\",\"configDigest\":\"d\",\"sessionId\":\"s\",\"token\":\"t\"") ??
+        return assert false
+    assert full.session.is_some() && full.names(app)
+}

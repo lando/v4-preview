@@ -63,7 +63,7 @@ fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion, warnings:
     text
 }
 
-fn doctor(id: str, inv: Invocation) -> support.Response needs {
+fn doctor(id: str, inv: Invocation) -> support.Response needs {acquire.Sources, 
     fetch.Native, std.sys.Tty, std.sys.Random, helper_payload.HelperPayload, router.CertificateCrypto,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio,
@@ -109,7 +109,7 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
     }
     let narrated = inv.format is ("text" | "ndjson") && !inv.has_jq && !inv.json_list && inv.fields.is_empty()
     PluginBudget.pause_for_lifecycle()
-    let inspection = provide { AppImageProgress, InstalledChecks } { doctor.inspect(version(), options.clone()) }
+    let inspection = provide { LineEvents, InstalledChecks } { doctor.inspect(version(), options.clone()) }
     PluginBudget.resume()
     let full = inspection.report.clone()
     let progress = if narrated { (try doctor.render_progress(full)).ok() ?? "" } else { "" }
@@ -119,7 +119,7 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
     }
     let warnings = Vec.new<ui.CommandWarning>()
     for repair in inspection.repairs {
-        let done = provide { AppImageProgress } { doctor.run_repair(inspection, repair, full, options) }
+        let done = provide { LineEvents } { doctor.run_repair(inspection, repair, full, options) }
         full = done.report.clone()
         for warning in done.warnings {
             // The router's warnings reach only the machine formats, as in the reference.

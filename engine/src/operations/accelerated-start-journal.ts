@@ -33,7 +33,7 @@ const journalRoot = (root: string) =>
     mapFailures((cause) => journalError("The app root cannot be verified.", cause)),
   );
 
-export const openJournal = (app: AppRef) =>
+export const openJournal = (app: Pick<AppRef, "kind" | "root">) =>
   journalRoot(String(app.root)).pipe(
     Effect.flatMap((canonicalRoot) =>
       StateStore.pipe(Effect.flatMap((store) => store.open(pendingStartAtRoot(app.kind, canonicalRoot)))),
@@ -41,7 +41,7 @@ export const openJournal = (app: AppRef) =>
     mapFailures((cause) => journalError("The accelerated-start journal cannot be opened.", cause)),
   );
 
-export const readJournal = Effect.fnUntraced(function* (app: AppRef) {
+export const readJournal = Effect.fnUntraced(function* <A extends Pick<AppRef, "kind" | "root">>(app: A) {
   const bucket = yield* openJournal(app);
   const pending = yield* bucket.get.pipe(
     mapFailures((cause) =>

@@ -1,8 +1,35 @@
 namespace lando
 
+/// An include that is not there, with the entry that asks for it.
+priv fn missing_include_failure(id: str, inv: Invocation, err: landofile.Error) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env } {
+    let end = err.message.find(" at ") ?? return .None
+    if err.tag != "LandofileIncludeError" || !err.path.starts_with("includes[") || !err.message.starts_with("Include ") { return .None }
+    let source = err.message["Include ".len()..end].clone()
+    if is_machine(inv) {
+        let safe = ui.redactor([])
+        let extra: Vec<(str, std.json.Value)> = [("source", .Str(safe.text(source))), ("kind", .Str("fetch-failed")),
+            ("path", landofile.path_json(landofile.parse_path(err.path))), ("file", .Str(err.file.clone())), ("layer", .Str(err.layer.clone()))]
+        return .Some(machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: ui.TaggedError {
+            tag: err.tag.clone(), message: safe.text(err.message), remediation: err.remediation.clone(), extra } }) }, 1, inv))
+    }
+    .Some(cli_failure(id, inv, cli_report(id, ui.Failure { code: err.tag.clone(), body: err.message.clone(), remediation: err.remediation.clone(),
+        extra: [ui.Detail { key: "source", value: source }, ui.Detail { key: "kind", value: "fetch-failed" },
+            ui.Detail { key: "path", value: err.path.clone() }, ui.Detail { key: "file", value: err.file.clone() },
+            ui.Detail { key: "layer", value: err.layer.clone() }] }), 1))
+}
+
 fn landofile_failure(id: str, inv: Invocation, err: landofile.Error) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    if missing_include_failure(id, inv, err) is .Some(response) { return response }
     let fields: Vec<ui.Detail> = []
-    if !err.file.is_empty() { fields.push(ui.Detail { key: "filePath", value: err.file.clone() }) }
+    if err.transaction is .Some(stop) {
+        let reason = ui.Detail { key: "reason", value: stop.reason.clone() }
+        let text = inv.format == "text"
+        if !text { fields.push(reason.clone()) }
+        fields.push(ui.Detail { key: "phase", value: "inspect" })
+        fields.push(ui.Detail { key: "path", value: stop.path.clone() })
+        if !stop.detail.is_empty() { fields.push(ui.Detail { key: "detail", value: stop.detail.clone() }) }
+        if text { fields.push(reason) }
+    } else if !err.file.is_empty() { fields.push(ui.Detail { key: "filePath", value: err.file.clone() }) }
     if !err.path.is_empty() { fields.push(ui.Detail { key: "path", value: err.path.clone() }) }
     cli_failure(id, inv, cli_report(id, ui.Failure { code: err.tag.clone(),
         body: err.message.clone(), remediation: err.remediation.clone(), extra: fields }),
@@ -133,8 +160,8 @@ fn global_config(id: str, inv: Invocation) -> support.Response
     paths.push("userLandofile", .Str(overlay.clone()))
     let path_value = paths.finish()
     let doc = try { read_global(path_value, verb == "validate")? } catch {
-        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
-            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
+        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } =>
+            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction }),
         std.sys.IoError { .. } => return not_implemented(id, inv),
     }
     if doc.issues.get_view(0) is .Some(issue) { return landofile_failure(id, inv, issue) }

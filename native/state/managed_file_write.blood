@@ -32,7 +32,7 @@ fn verify_managed_dir(path: str)
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Unsafe(path.clone())
     defer std.sys.Fs.close_quiet(move fd)
     if !(info.kind is .Dir) || (info.mode & 0o077) != 0 ||
-        StateHost.consent_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 ||
+        fd_owner(fd, path) != 0 ||
         (std.sys.Fs.stat_fd(fd) ?? fail .Unsafe(path.clone())) != info {
         fail .Unsafe(path.clone())
     }

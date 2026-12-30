@@ -2,8 +2,13 @@ namespace doctor
 
 fn global_warning(warning: globalapp.GlobalWarning) -> ui.CommandWarning {
     let remediation: Option<str> = if warning.remediation.is_empty() { .None } else { .Some(warning.remediation.clone()) }
-    ui.CommandWarning { code: warning.code.clone(), message: warning.message.clone(), remediation }
+    let context = Map.new<str, str>()
+    for (key, value) in warning.context { context.insert(key.clone(), value.clone()) }
+    ui.CommandWarning { code: warning.code.clone(), message: warning.message.clone(), remediation,
+        context: if context.is_empty() { .None } else { .Some(context) } }
 }
+
+const HELPER_UNAVAILABLE: str = "LANDO_ROUTER_HELPER_UNAVAILABLE"
 
 /// Why the port helper does not serve ports 80 and 443.
 struct HelperTrouble { message: str, reason: str, remediation: str, installed: bool = false }
@@ -16,8 +21,8 @@ fn helper_unavailable(trouble: HelperTrouble, ports: Option<RouterSelection>) ->
     }
     context.insert("reason", trouble.reason.clone())
     ui.CommandWarning {
-        code: "LANDO_ROUTER_HELPER_UNAVAILABLE", message: trouble.message.clone(), context: .Some(context),
-        remediation: if trouble.remediation.is_empty() { .None } else { .Some(trouble.remediation.clone()) },
+        code: HELPER_UNAVAILABLE.clone(), message: trouble.message.clone(), context: .Some(context),
+        remediation: .Some(trouble.remediation.clone()),
     }
 }
 
@@ -42,46 +47,14 @@ fn helper_trouble() -> Option<HelperTrouble> needs { fetch.Native, std.sys.Net, 
     })
 }
 
-const HELPER_REMOVAL: str = "sudo systemctl disable --now lando-proxy-http.socket lando-proxy-https.socket lando-proxy-http.service lando-proxy-https.service\nsudo rm -f /etc/systemd/system/lando-proxy-http.socket /etc/systemd/system/lando-proxy-http.service /etc/systemd/system/lando-proxy-https.socket /etc/systemd/system/lando-proxy-https.service /etc/polkit-1/rules.d/10-lando-proxy.rules\nsudo systemctl daemon-reload"
-
-/// A helper that belongs to someone else and keeps the router off ports 80 and 443.
-fn foreign_helper(facts: SocketProxyFacts, config: state.Json, ports: RouterSelection) -> Option<HelperTrouble> {
-    let bind = config_str(config, ["router", "bindAddress"].to_vec()) ?? "127.0.0.1"
-    if ports.mode != "fallback" || normalize_bind_address(bind) != "127.0.0.1" { return .None }
-    let blocked = false
-    for (key, wanted, kept) in [("httpPort", 80u64, ports.http.clone()), ("httpsPort", 443u64, ports.https.clone())] {
-        let preferred = (config.get_path(["router", key.clone()]) ?? state.Json.Null).as_u64() ?? wanted
-        let held = kept.reason == .Some("permission-denied") || kept.reason == .Some("occupied") && facts.sockets_active
-        if preferred == wanted && kept.port != wanted && held { blocked = true }
-    }
-    if !blocked { return .None }
-    let found = classify_socket_proxy(facts)
-    let root = found.owner_root ?? ""
-    let (message, remediation) = match found.kind {
-        "unmarked" => return .Some(HelperTrouble { reason: "unmarked", remediation: "",
-            message: "Lando cannot use the port helper on this host because its systemd unit files were not created by Lando. Lando leaves them alone and uses fallback ports." }),
-        "foreign" => match found.reason {
-            "other-root" => ("Router socket proxy on ports 80 and 443 belongs to the Lando installation with data root $root. This installation uses fallback ports.",
-                "Run this command from that installation (LANDO_USER_DATA_ROOT=$root)."),
-            "missing-root" => ("Lando cannot use the port helper left by a Lando install that no longer exists ($root).",
-                "Run `lando setup` to replace it, or remove it yourself:\n$HELPER_REMOVAL"),
-            "unattributed" => ("Lando cannot use the port helper from an older Lando build that did not record which install owns it.",
-                "If no other Lando install on this host uses it, run `lando setup` interactively to replace it, or remove it yourself:\n$HELPER_REMOVAL"),
-            _ => ("The socket proxy files on this host disagree about which Lando install owns them, or could not be read. Lando will not change them.",
-                "Check them, then remove them yourself if no install uses them:\n$HELPER_REMOVAL"),
-        },
-        _ => return .None,
-    }
-    .Some(HelperTrouble { message, reason: found.reason.clone(), remediation })
-}
-
 /// Start Traefik through the global app, after offering the helper that serves
 /// ports 80 and 443 when this host needs it. Returns why it could not.
 fn set_up_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
     -> Option<str> needs {
-    fetch.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
-    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    acquire.Sources, fetch.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let ctx = globalapp.runtime_ensure_context(paths, env, version)
+    ctx.offered_helper = true
     let trouble: Option<HelperTrouble> = .None
     match setup.plan_router(paths, config.get("router") ?? .Null) {
         .Ok(.Some(offer)) => match setup.offer_router(offer, options.terminal) {
@@ -104,12 +77,14 @@ fn set_up_router(paths: state.Paths, config: state.Json, env: state.Env, options
     if trouble is .Some(found) {
         if found.installed && started.is_ok() && (try globalapp.note_port_helper(ctx)) is .Err(error) { return .Some(error.message.clone()) }
         warnings.push(helper_unavailable(found, router_selection(paths)))
-    } else if started.is_ok() && router_selection(paths) is .Some(ports) {
-        let facts = observe_socket_proxy(paths, state.current_host(), config, env)
-        if foreign_helper(facts, config, ports) is .Some(found) { warnings.push(helper_unavailable(found, .Some(ports))) }
     }
     match started {
-        .Ok(done) => { for warning in done.warnings { warnings.push(global_warning(warning)) }; .None },
+        .Ok(done) => {
+            for warning in done.warnings {
+                if trouble.is_none() || warning.code != HELPER_UNAVAILABLE { warnings.push(global_warning(warning)) }
+            }
+            .None
+        },
         .Err(error) => .Some(match error.tag {
             "AppPlacementError" | "ProxySetupError" | "RouterPortsExhausted" | "RouterPortPinMismatch" | "RouterWatcherError" => error.message.clone(),
             _ => "Traefik ingress setup failed.",
@@ -131,8 +106,8 @@ fn observe_router(paths: state.Paths, config: state.Json, version: str, ends: u6
 
 fn repair_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
     -> Finding needs {
-    fetch.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
-    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    acquire.Sources, fetch.Native, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
+    engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let budget = doctor_budget(env).section_ms
     let before = seen_router(observe_router(paths, config, version, ends_in(budget))) ?? RouterFacts {}
     let error = set_up_router(paths, config, env, options, version, mut warnings)
@@ -147,9 +122,9 @@ fn seen_router(observation: Observation<RouterFacts>) -> Option<RouterFacts> {
 const SSH_WAIT_ATTEMPTS: u64 = 60
 
 /// Start the SSH sidecar and wait until it answers.
-fn repair_ssh(paths: state.Paths, env: state.Env, version: str) -> SshFacts needs {
+fn repair_ssh(paths: state.Paths, env: state.Env, version: str) -> SshFacts needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
-    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let ready = provide_private_ssh_folder(join_path(paths.roots.user_data_root, "ssh"))
     let failure = if ready is .Some(error) { error } else {
         match try globalapp.ensure_global_services(globalapp.runtime_ensure_context(paths, env, version), ["ssh-agent"]) {

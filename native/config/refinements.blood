@@ -93,43 +93,16 @@ priv fn version_parts(s: str) -> bool {
     !s.is_empty()
 }
 
-priv fn version(s: str, suffix: bool, range: bool) -> bool {
+priv fn version(s: str, suffix: bool) -> bool {
     let sections = s.split("+")
     if sections.len() > 2 || (sections.len() == 2 && (!suffix || !version_parts(sections[1]))) { return false }
     let core = sections[0]
     let dash = core.find("-") ?? core.len()
     if dash < core.len() && (!suffix || !version_parts(core[dash+1..core.len()])) { return false }
     let fields = core[0..dash].clone().split(".")
-    if fields.len() > 3 || (!range && fields.len() != 3) { return false }
+    if fields.len() != 3 { return false }
     for field in fields {
-        if range && (field == "*" || field == "x" || field == "X") { continue }
         if !decimal_digits(field) || (field.len() > 1 && field.starts_with("0")) { return false }
-        if range && !integer_text(field) { return false }
-    }
-    true
-}
-
-// A grammar guard for common npm comparators. Runtime version resolution is separate.
-priv fn version_range(s: str) -> bool {
-    if s.trim_view().is_empty() { return false }
-    for clause in s.split("||") {
-        let pending = false
-        let seen = false
-        for token in clause.replace("\t"," ").replace("\n"," ").split(" ") {
-            if token.is_empty() { continue }
-            if token == "-" && seen && !pending { pending = true; continue }
-            let start: u64 = 0
-            for op in [">=","<=","~>",">","<","~","^","="] {
-                if token.starts_with(op) { start = op.len(); break }
-            }
-            if pending && start > 0 { return false }
-            if start == token.len() { pending = true; continue }
-            if token.byte(start) == 'v' { start += 1 }
-            if !version(token[start..token.len()],true,true) { return false }
-            pending = false
-            seen = true
-        }
-        if pending { return false }
     }
     true
 }
@@ -273,9 +246,9 @@ priv fn scalar_refinement(rule: str, text: str) -> str {
         "relativeFile" if !relative_file(text) => "Expected a relative file path without parent segments.",
         "bindAddress" if !bind_address(text) => "Expected a whole IPv4 or IPv6 address without brackets or a zone id.",
         "httpUrl" | "docsUrl" if !web_url(text) => "Supply an absolute HTTP or HTTPS URL.",
-        "range" if !version_range(text) => "lando must be a valid npm semver range.",
-        "semver" if !version(text,true,false) => "Recipe version must be a semver string (e.g. 1.0.0).",
-        "semverCore" if !version(text,false,false) => "Version must be a semver string in major.minor.patch form.",
+        "range" if !landofile_range(text) => "lando must be a valid npm semver range.",
+        "semver" if !version(text,true) => "Recipe version must be a semver string (e.g. 1.0.0).",
+        "semverCore" if !version(text,false) => "Version must be a semver string in major.minor.patch form.",
         "integerText" if !integer_text(text) => "Expected a safe integer.",
         "deviceCount" if text.lower() != "all" && !integer_text(text) => "Expected a device count of all or an integer.",
         "timedPull" if !timed_pull(text) => "Expected every_<interval> such as every_12h.",

@@ -82,6 +82,15 @@ fn volume_coordination_key(socket: str, name: str) -> str {
     json_string_array([endpoint_key, name.clone()])
 }
 
+/// What the files of a stopped, settled volume say about the server that wrote them.
+fn read_settled_version(check: RetainedCheck, target: RetainedStore, volume: OwnedVolume, provider: str) -> RetainedDataEvidence
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } fails { Failure } {
+    let contract = target.contract ?? return .Unknown("it has no version contract")
+    if contract.series.is_none() || !target.nested_targets.is_empty() { return .Unknown("its version record could not be read") }
+    let files = version_relative_paths(contract) ?? return .Unknown("its version record could not be read")
+    decode_offline_records(offline_version_records(check.client, volume, files, provider, check.cancel)?, files.len(), target.contract)
+}
+
 priv fn unproved_mount(service: str) -> Failure {
     .Refused { message: "The database volume mount for $service could not be verified as a whole volume." }
 }
@@ -152,6 +161,11 @@ test "only an explicit empty volume frame can authorize reuse as empty" {
 
 fn awake_on_volume(check: RetainedCheck, volume: OwnedVolume) -> bool
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    !volume_consumers(check, volume)?.is_empty()
+}
+
+fn volume_consumers(check: RetainedCheck, volume: OwnedVolume) -> Vec<str>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let filters = "{\"volume\":[${q(owned_volume_name(volume))}]}"
     let path = engineapi.path_with_query("/containers/json", [("all", "false"), ("filters", filters)])
     let response = get(check.client, path, control_of(check.cancel), "volume.version.consumers")?
@@ -159,17 +173,21 @@ fn awake_on_volume(check: RetainedCheck, volume: OwnedVolume) -> bool
     let .List { items } = parse_or_fail(response, "volume.version.consumers")? else {
         fail Failure.InvalidJson { operation: "volume.version.consumers" }
     }
-    !items.view_of().is_empty()
+    let ids: Vec<str> = []
+    for item in items.view_of() {
+        let id = jstr(item, "Id") ?? fail Failure.InvalidJson { operation: "volume.version.consumers" }
+        if id.is_empty() { fail Failure.InvalidJson { operation: "volume.version.consumers" } }
+        ids.push(id.clone())
+    }
+    ids
 }
 
-priv fn probe_retained_volume(check: RetainedCheck, topology: plan.AppPlanBase, target: RetainedStore)
-    -> RetainedDataEvidence needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let publication = volume_publication_path(check.paths, target.lock_key)
-    // Native admission does not settle a reference transaction. Refuse even a corrupt record.
-    match try std.sys.Fs.lstat(publication) {
-        .Ok(_) => return .Unknown("an interrupted restore, import, or upgrade has not been settled"),
-        .Err(error) => if !(error.kind is .NotFound) { return .Unknown("its volume publication state could not be read") },
-    }
+priv fn probe_retained_volume(check: RetainedCheck, engine: EngineIdentity, activation: RetainedActivation,
+    target: RetainedStore)
+    -> RetainedDataEvidence needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs,
+        std.sys.Random, std.sys.Process, state.StateHost, events.Sink } fails { Failure } {
+    let topology = activation.desired
+    finish_database_publication(check, engine, activation, target, false, .Stop)?
     if target.applied_mount { return .Empty }
     let volume = locate_retained_volume(check, topology, target.store)? ?? return .Empty
     if awake_on_volume(check, volume)? { return .InUse }
@@ -183,13 +201,17 @@ priv fn probe_retained_volume(check: RetainedCheck, topology: plan.AppPlanBase, 
         }
         paths
     } else { [] }
-    let raw = offline_version_records(check.client, volume, files, check.cancel)?
+    let raw = offline_version_records(check.client, volume, files, topology.provider, check.cancel)?
+    let evidence = if raw.starts_with("interrupted\0") {
+        finish_database_publication(check, engine, activation, target, true, .Stop)?
+        offline_version_records(check.client, volume, files, topology.provider, check.cancel)?
+    } else { raw.clone() }
     let current = locate_retained_volume(check, topology, target.store)?
     if !(current is .Some(value) && owned_volume_generation(value) == owned_volume_generation(volume)) ||
         awake_on_volume(check, volume)? {
         return .Unknown("the database volume changed during version verification")
     }
-    decode_offline_records(raw, files.len(), target.contract)
+    decode_offline_records(evidence, files.len(), target.contract)
 }
 
 fn with_retained_locks(check: RetainedCheck, index: u64, use: () -> Result<(), Failure>)
@@ -255,7 +277,8 @@ pub fn bind_retained_images(prepared: PreparedApply, reads: Vec<RetainedDataRead
 // The continuation prepares and applies while the reference physical-volume locks are held.
 pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, activation: RetainedActivation,
     token: CancelToken, use: (Vec<RetainedDataRead>) -> ())
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process,
+        std.sys.Random, state.StateHost, events.Sink }
     fails { Failure } {
     let topology = activation.desired
     let client = engine_client(engine, token)?
@@ -270,9 +293,10 @@ pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, acti
     with_retained_locks(check, 0, { => try {
         let reads: Vec<RetainedDataRead> = []
         for target in check.stores {
-            let evidence = probe_retained_volume(check, topology, target)?
+            let evidence = probe_retained_volume(check, engine.identity(), activation, target)?
             reads.push(RetainedDataRead { service: target.service.clone(), evidence })
         }
+        if !check.stores.is_empty() { tidy_helpers(check.client, check.paths, token) }
         use(reads)
     } })?
 }

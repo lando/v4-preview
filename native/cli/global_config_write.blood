@@ -1,0 +1,273 @@
+namespace lando
+
+priv struct GlobalWrite {
+    id: str,
+    inv: Invocation,
+    verb: str,
+    paths: state.Paths,
+    root: str,
+    file: str,
+    dry: bool,
+}
+
+/// The file as one attempt read it.
+priv struct Overlay { bytes: Option<Vec<u8>>, text: str }
+
+priv enum Attempt { Done(support.Response), Changed }
+
+priv fn GlobalWrite.fail_config(w: GlobalWrite, message: str, remediation: str) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    cli_failure(w.id, w.inv, cli_report(w.id, ui.Failure { code: "ConfigError", body: message.clone(), remediation: remediation.clone(),
+        extra: [ui.Detail { key: "path", value: w.file.clone() }] }), 1)
+}
+
+priv fn GlobalWrite.not_supported(w: GlobalWrite, message: str, remediation: str) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    let extra: Vec<ui.Detail> = if is_machine(w.inv) { [ui.Detail { key: "commandId", value: "global:config" }] } else { [] }
+    cli_failure(w.id, w.inv, cli_report(w.id, ui.Failure { code: "NotImplementedError", body: message.clone(),
+        remediation: remediation.clone(), extra }), 1)
+}
+
+priv fn GlobalWrite.refused(w: GlobalWrite, refusal: WriteRefusal) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    write_refused(w.id, w.inv, w.file, refusal)
+}
+
+priv fn GlobalWrite.stopped(w: GlobalWrite, stop: VerbStop) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    match stop {
+        .Refused(refusal) => w.refused(refusal),
+        .Reported(response) => response.clone(),
+        .Unwritable => unsupported(w.inv),
+    }
+}
+
+/// Read the user's global Landofile, or say why it cannot be changed.
+priv fn GlobalWrite.read(w: GlobalWrite) -> Overlay needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { support.Response } {
+    let script = std.path.join(w.root, ".lando.ts")
+    if (try std.sys.Fs.stat(script)) is .Ok(info) && info.kind is .File {
+        fail w.not_supported("`lando global:config ${w.verb}` does not support the TypeScript Landofile at $script.",
+            "Edit the TypeScript source directly, or inspect it with `lando global:config`.")
+    }
+    if std.sys.Fs.exists(w.root) ?? false {
+        try { let _ = state.begin_managed_read(state.managed_location(w.root, w.paths.roots.user_data_root)?)? } catch {
+            problem => fail landofile_failure(w.id, w.inv, landofile.managed_load_error(w.root, problem)),
+        }
+    }
+    let unread = "Failed to read ${w.file}"
+    let remedy = "Fix permissions on ${w.file} or recreate it with `lando config set`."
+    match try std.sys.Fs.lstat(w.file) {
+        .Err(error) => if error.kind is .NotFound { return Overlay { bytes: .None, text: "" } } else { fail w.fail_config(unread, remedy) },
+        .Ok(info) => if info.kind is .Symlink {
+            fail w.not_supported("`lando global:config ${w.verb}` does not write through the symbolic link at ${w.file}.",
+                "Edit the file the link points to directly, or replace the link at ${w.file} with a regular file.")
+        },
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(w.file, 16_777_216) ?? fail w.fail_config(unread, remedy)
+    let text = landofile.utf8_lossy(bytes.view_of())
+    Overlay { bytes: .Some(bytes.view_of().to_vec()), text: if text.starts_with("\u{FEFF}") { text[3..].clone() } else { text } }
+}
+
+/// What is wrong with the global app if its user file held `text`.
+priv fn GlobalWrite.check(w: GlobalWrite, text: str) -> Vec<landofile.Issue> needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { VerbStop } {
+    let ctx = globalapp.runtime_ensure_context(w.paths, state.Env.from_process(), version())
+    let report = match globalapp.check_overlay(globalapp.plan_input(ctx), text) {
+        .Ok(value) => value,
+        .Err(error) => fail .Reported(global_error_response(w.id, w.inv, error)),
+    }
+    let issues: Vec<landofile.Issue> = match report.outcome {
+        .Ready(_) => return [],
+        .Invalid { issues } => if report.validation_issues.is_empty() { issues.clone() } else { report.validation_issues.clone() },
+        .Blocked { .. } => fail .Reported(w.fail_config("Failed to read ${w.root}", "Fix permissions on ${w.root}, then retry.")),
+    }
+    [w.write_issue(text, issue)? for issue in issues]
+}
+
+priv fn GlobalWrite.write_issue(w: GlobalWrite, text: str, issue: landofile.Issue) -> landofile.Issue needs { std.sys.Fs, std.sys.Env } fails { VerbStop } {
+    let ours = issue.file == w.file
+    if issue.tag == "LandofileParseError" && ours {
+        let message = if doctor.minimal_yaml_issue(text) is .Some(found) { "${found.message}." } else { issue.message.clone() }
+        return landofile.Issue { message, file: issue.file.clone(), layer: issue.layer }
+    }
+    if !(issue.tag is "" | "LandofileValidationError" | "LandofileWriteValidationError") {
+        fail .Reported(app_load_failure(w.id, w.inv, w.root, as_load_error(issue)))
+    }
+    let row = issue.clone()
+    // The draft is not on disk, so its lines mean nothing to the reader yet.
+    if ours { row.line = 0; row.column = 0 }
+    row
+}
+
+priv fn GlobalWrite.publish(w: GlobalWrite, read: Overlay, body: str) -> Option<Attempt> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let dir = match state.ensure_owned_dir(w.root, 0o755) {
+        .Ok(dir) => dir,
+        .Err(error) => {
+            let shared = error.reason is "world-writable" | "shared-group-writable" | "group-unproven"
+            return .Some(.Done(w.fail_config("Failed to write ${w.file}",
+                if shared { "Remove write access for other users from ${w.root}, then retry the config write." }
+                else { "Make ${w.file} writable, then retry the config write." })))
+        },
+    }
+    match state.replace_file(dir, ".lando.yml", read.bytes, std.bytes.of_str(body)) {
+        .Done => .None,
+        .Stale => .Some(.Changed),
+        .Unverified => .Some(.Done(cli_failure(w.id, w.inv, cli_report(w.id, ui.Failure {
+            code: "ConfigPublicationUncertainError", body: "The edit was published but settlement could not be verified.",
+            remediation: "Inspect ${w.file} before retrying." }), 1))),
+        .Failed => .Some(.Done(w.fail_config("Failed to write ${w.file}", "Make ${w.file} writable, then retry the config write."))),
+    }
+}
+
+priv fn GlobalWrite.conflict(w: GlobalWrite, message: str, remediation: str, recovery: str, issues: Vec<std.json.Value>) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let extra: Vec<ui.Detail> = [ui.Detail { key: "file", value: w.file.clone() }]
+    if !recovery.is_empty() { extra.push(ui.Detail { key: "recoveryFile", value: recovery.clone() }) }
+    cli_failure(w.id, w.inv, cli_report(w.id, ui.Failure { code: "ConfigWriteConflictError", body: message.clone(), remediation: remediation.clone(),
+        structured: ui.StructuredDetails { issues: if issues.is_empty() { .None } else { .Some(issues.clone()) } }, extra }), 1)
+}
+
+// --- set and unset ----------------------------------------------------------------
+
+priv fn GlobalWrite.key_attempt(w: GlobalWrite, key: str, raw: str, kind: str) -> Attempt needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let read = match try w.read() { .Ok(read) => read, .Err(response) => return .Done(response) }
+    if landofile.detect_engine(read.text) is .Some(_) {
+        return .Done(w.not_supported("`lando global:config ${w.verb}` does not support the templated Landofile at ${w.file}.",
+            "Use `lando global:config edit` to preserve the template directive and authored source."))
+    }
+    let doc = config.document()
+    let tree = try { json_value(config.json(doc, config.parse(mut doc, w.file, "canonical", read.text)?, false)) } catch {
+        config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
+            return .Done(parse_failure(w.id, w.inv, read.text, config.Diagnostic { tag, file, layer: "", line, column, path, message, remediation })),
+    }
+    let request = KeyRequest { file: w.file.clone(), text: read.text.clone(), verb: w.verb.clone(), key: key.clone(), raw: raw.clone(), kind: kind.clone() }
+    let ready = match try prepare_key_write(request, tree, { text => try w.check(text) }) { .Ok(ready) => ready, .Err(stop) => return .Done(w.stopped(stop)) }
+    let candidate = ready.candidate
+    let changed = candidate.body != read.text
+    if changed && !w.dry && w.publish(read, candidate.body) is .Some(stop) { return stop }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("subcommand", w.verb)
+    let affected: Vec<str> = if changed { candidate.paths.clone() } else { [] }
+    out.field("affectedPaths", affected)
+    out.field_str("key", key)
+    if candidate.value is .Some(value) { out.field("value", value) }
+    out.field("changed", changed)
+    out.field("dryRun", w.dry)
+    out.field_str("filePath", w.file)
+    out.end_object()
+    let warnings: Vec<ui.CommandWarning> = if ready.remaining.is_empty() { [] } else { [preexisting_issues_warning(w.file, ready.remaining)] }
+    .Done(warned_config_result(w.id, w.inv, json_value(out.finish()), key_write_text(w.file, candidate, changed, w.dry), warnings))
+}
+
+// --- edit -------------------------------------------------------------------------
+
+/// Keep what the user typed, for a save that could not happen.
+priv fn GlobalWrite.keep_buffer(w: GlobalWrite, buffer: str) -> Result<str, str> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, state.StateHost } {
+    let folder = std.path.join(w.paths.roots.user_data_root, "config-recovery")
+    let dir = match state.ensure_owned_dir(folder, 0o700) { .Ok(dir) => dir, .Err(error) => return .Err(error.message.clone()) }
+    let nonce = std.sys.Random.bytes(4) ?? return .Err("no random name")
+    let name = "${globalapp.format_now_iso().replace(":", "-")}-${std.enc.hex_str(nonce)}-lando.yml"
+    match state.publish_file(dir, name, std.bytes.of_str(buffer), .Some(0o600)) {
+        .Ok(_) => .Ok(std.path.join(folder, name)),
+        .Err(error) => .Err(error.message.clone()),
+    }
+}
+
+priv fn GlobalWrite.edit_refused(w: GlobalWrite, buffer: str, message: str, issues: Vec<std.json.Value>) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, state.StateHost } {
+    match w.keep_buffer(buffer) {
+        .Ok(file) => w.conflict(message, "Your edits are saved at $file. Run `lando global:config edit` again and apply them to the current file.", file, issues),
+        .Err(reason) => w.conflict(message, "Your edits could not be kept in a recovery file ($reason). Run `lando global:config edit` again and apply your changes to the current file.", "", issues),
+    }
+}
+
+priv fn GlobalWrite.edit_attempt(w: GlobalWrite, opened: Overlay, buffer: str) -> Attempt
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, state.StateHost } {
+    let read = match try w.read() { .Ok(read) => read, .Err(response) => return .Done(response) }
+    let body = buffer.clone()
+    let merged = false
+    if read.bytes != opened.bytes {
+        let .Some(text) = merge_config_text(opened.text, buffer, read.text) else {
+            return .Done(w.edit_refused(buffer, "Your edits overlap changes made to the global Landofile while the editor was open, so nothing was saved.", []))
+        }
+        // A buffer that adds nothing to the current file was not merged into it.
+        merged = text != read.text
+        body = text
+    }
+    let issues = match try w.check(body) { .Ok(found) => found.map { issue => issue.validation_json() }, .Err(stop) => return .Done(w.stopped(stop)) }
+    if !issues.is_empty() {
+        let refusal = invalid_write(w.file, issues, "")
+        if !merged { return .Done(w.refused(refusal)) }
+        return .Done(w.edit_refused(buffer,
+            "Your edits and changes made to the global Landofile while the editor was open combine into an invalid file, so nothing was saved: ${refusal.message}", issues))
+    }
+    let changed = body != read.text
+    if changed && !w.dry && w.publish(read, body) is .Some(stop) { return stop }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("subcommand", "edit")
+    out.field("valid", true)
+    out.field("merged", merged)
+    out.field("changed", changed)
+    out.field("dryRun", w.dry)
+    out.field_str("filePath", w.file)
+    out.end_object()
+    let saved = if !changed { "${w.file}: no edits made to global-app Landofile (no change)." }
+        else if w.dry { "${w.file}: would save edited global-app Landofile (dry run)." } else { "${w.file}: saved edited global-app Landofile." }
+    let note = if !merged { "" } else { "${if w.dry { "Would merge" } else { "Merged" }} your edits with changes made to ${w.file} while the editor was open.\n" }
+    .Done(warned_config_result(w.id, w.inv, json_value(out.finish()), "$note$saved", []))
+}
+
+/// Run `attempt` as the only command changing the global app, again while another program changes the file.
+priv fn GlobalWrite.settle(w: GlobalWrite, attempt: () -> Attempt) -> Option<support.Response>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    if w.dry { return match attempt() { .Done(response) => .Some(response), .Changed => .None } }
+    let done: Option<support.Response> = .None
+    let locked = try globalapp.with_global_mutation(w.paths, { _ =>
+        for _ in 0..3 {
+            if attempt() is .Done(response) { done = .Some(response); break }
+        }
+    })
+    if locked is .Err(error) { return .Some(global_error_response(w.id, w.inv, error)) }
+    done
+}
+
+fn global_config_write(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Random, std.os.Libc, state.StateHost } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    let command = if inv.owner.is_empty() { id.clone() } else { canonical(inv.owner) }
+    if refused_output(command, spec, inv) is .Some(refusal) { return refusal }
+    let input = command_input(spec, inv)
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(command, inv, error),
+    }
+    let verb = id["meta:global:config:".len()..].clone()
+    let root = paths.global_app_root.clone()
+    let w = GlobalWrite { id: command, inv: inv.clone(), verb, paths, root, file: std.path.join(root, ".lando.yml"), dry: is_set(input, "dry-run") }
+    if w.verb == "edit" {
+        let opened = match try w.read() { .Ok(read) => read, .Err(response) => return response }
+        let text = if opened.text.trim().is_empty() { "name: global\n" } else { opened.text.clone() }
+        let editor = editor_command(input)
+        if editor_words(editor).is_none() {
+            return w.refused(WriteRefusal { message: "No editor is configured.", issues: [plain_issue([], r#"Neither $VISUAL nor $EDITOR is set."#)],
+                remediation: r#"Set `$VISUAL` or `$EDITOR`, or pass `--editor <bin>`."# })
+        }
+        let buffer = match run_editor("lando-global-config", text, w.root, editor) {
+            .Ok(edited) => edited,
+            .Err(reason) => return w.refused(WriteRefusal { message: "The editor session failed: $reason", issues: [plain_issue([], reason)],
+                remediation: "Resolve the editor error and retry `lando global:config edit`. The file was left unchanged." }),
+        }
+        return w.settle({ => w.edit_attempt(opened, buffer) }) ??
+            w.edit_refused(buffer, "The global Landofile kept changing while your edits were saved, so nothing was saved.", [])
+    }
+    let set = w.verb == "set"
+    if input.positionals.len() < (if set { 2 } else { 1 }) {
+        let issue = if set { "Missing key path or value." } else { "Missing key path." }
+        return w.refused(WriteRefusal { issues: [plain_issue([], issue)],
+            message: "`lando global:config ${w.verb}` requires a <key.path>${if set { " and a <value>" } else { "" }}.",
+            remediation: "Usage: `lando global:config ${if set { "set <key.path> <value> [--type ...]" } else { "unset <key.path>" }}`." })
+    }
+    let key = input.positionals[0].clone()
+    let raw = if set { input.positionals[1].clone() } else { "" }
+    let kind = input.values("type").get_cloned(0) ?? ""
+    w.settle({ => w.key_attempt(key, raw, kind) }) ??
+        w.conflict("The global Landofile kept changing during `lando global:config ${w.verb}`.",
+            "Retry `lando global:config ${w.verb}` once nothing else is writing ${w.file}.", "", [])
+}

@@ -11,10 +11,17 @@ priv enum VersionSelection {
 
 struct LegacyVersionChange {
     service: str,
+    legacy: str,
     family: str,
     from: str,
     to: str,
-    span: TranslateSpan,
+    // The recipe option or service setting that has the new version, when it isn't the service's type.
+    setting: str = "",
+    // Where the note goes then.
+    path: Vec<str> = [],
+    // The recipe doesn't offer the version, so its option doesn't take it.
+    not_offered: bool = false,
+    php_upgrade: str = "",
 }
 
 priv struct LegacyTypeSelection {
@@ -24,33 +31,16 @@ priv struct LegacyTypeSelection {
 }
 
 priv struct LegacyTypeAt {
-    file: str,
     service: str,
+    // The name the Lando 3 file has.
+    legacy: str,
     authored: str,
-    span: TranslateSpan,
+    // An image of the app's own decides the version.
+    own_image: bool = false,
 }
 
-priv fn legacy_default_version(family: str) -> Option<str> {
-    match family {
-        "apache" => .Some("2.4"),
-        "dotnet" => .Some("2.1"),
-        "elasticsearch" => .Some("6"),
-        "go" => .Some("1.26"),
-        "mariadb" => .Some("10.3"),
-        "memcached" => .Some("1"),
-        "mongodb" => .Some("4.2"),
-        "mssql" => .Some("2017-latest"),
-        "mysql" => .Some("5.7"),
-        "nginx" => .Some("1.29"),
-        "node" => .Some("14"),
-        "php" => .Some("7.4"),
-        "postgres" => .Some("10"),
-        "python" => .Some("3.7"),
-        "redis" => .Some("7.4"),
-        "ruby" => .Some("2.7"),
-        "solr" => .Some("7"),
-        _ => .None,
-    }
+fn legacy_default_version(family: str) -> Option<str> {
+    if legacy_type_facts(family) is .Some(facts) { facts.legacy } else { .None }
 }
 
 priv fn version_digits(version: str, at: u64) -> u64 {
@@ -109,6 +99,7 @@ priv fn legacy_version_selection(family: str, authored: Option<str>, versions: V
         if found is .Some(version) { return .Changed(version) }
         if !numeric.is_empty() { return .Changed(numeric[numeric.len() - 1].clone()) }
     }
+    if family == "php" && versions.contains(LEGACY_PHP_DEFAULT) { return .Changed(LEGACY_PHP_DEFAULT) }
     if versions.contains("lts") { return .Changed("lts") }
     if !numeric.is_empty() { return .Changed(numeric[numeric.len() - 1].clone()) }
     .Changed(versions[0].clone())
@@ -123,17 +114,35 @@ priv fn legacy_v4_versions(family: str) -> Vec<str> {
 
 priv fn version_diagnostic(at: LegacyTypeAt, kind: str, message: str, remediation: str) -> TranslateDiagnostic {
     TranslateDiagnostic {
-        kind: kind.clone(), sourceId: at.file.clone(), keyPath: ["services", at.service.clone(), "type"],
-        span: at.span, message: message.clone(), remediation: remediation.clone(),
+        kind: kind.clone(), sourceId: "", keyPath: [.Key("services"), .Key(at.legacy.clone()), .Key("type")],
+        message: message.clone(), remediation: remediation.clone(),
     }
+}
+
+// The PHP version Lando 4 suggests.
+const LEGACY_PHP_DEFAULT: str = "8.5"
+
+// Beside an image of the app's own the version only matters to the types that need one.
+priv fn own_image_type(family: str, authored: Option<str>, versions: Vec<str>) -> str {
+    if family is "php" | "node" | "go" | "python" | "ruby" {
+        if authored.is_none() && family == "php" { return "php:$LEGACY_PHP_DEFAULT" }
+        return match legacy_version_selection(family, .Some(authored.clone() ?? ""), versions) {
+            .Kept(to) | .Pinned(to) | .Narrowed(to) | .Changed(to) => "$family:$to",
+            .Unversioned | .Removed => family.clone(),
+        }
+    }
+    if authored is .Some(version) && versions.contains(version) { "$family:$version" } else { family.clone() }
 }
 
 fn select_legacy_type(at: LegacyTypeAt) -> LegacyTypeSelection {
     let separator = at.authored.find(":") ?? at.authored.len()
-    let spelling = at.authored[..separator]
-    let family = if spelling == "mongo" { "mongodb" } else { spelling.clone() }
+    let family = legacy_type_id(at.authored)
+    // MailHog's versions say nothing about Mailpit.
+    if family == "mailpit" && at.authored.starts_with("mailhog") { return LegacyTypeSelection { type: family } }
     let authored: Option<str> = if separator == at.authored.len() { .None } else { .Some(at.authored[separator + 1..].clone()) }
-    let version = legacy_version_selection(family, authored, legacy_v4_versions(family))
+    let versions = legacy_v4_versions(family)
+    if at.own_image { return LegacyTypeSelection { type: own_image_type(family, authored, versions) } }
+    let version = legacy_version_selection(family, authored, versions)
     let from = authored ?? legacy_default_version(family) ?? ""
     match version {
         .Unversioned => LegacyTypeSelection { type: family },
@@ -152,7 +161,7 @@ fn select_legacy_type(at: LegacyTypeAt) -> LegacyTypeSelection {
         },
         .Changed(to) => LegacyTypeSelection {
             type: "$family:$to",
-            change: .Some(LegacyVersionChange { service: at.service.clone(), family, from, to, span: at.span }),
+            change: .Some(LegacyVersionChange { service: at.service.clone(), legacy: at.legacy.clone(), family, from, to }),
         },
         .Removed => LegacyTypeSelection {
             type: family.clone(),
@@ -183,30 +192,35 @@ priv fn legacy_version_name(family: str) -> str {
     }
 }
 
-fn legacy_version_note(file: str, changes: Vec<LegacyVersionChange>) -> Option<TranslateDiagnostic> {
-    let first = changes.get_cloned(0) ?? return .None
+// One note for every version the app runs in Lando 4 that it did not run in Lando 3.
+fn LegacyApp.version_note(app: LegacyApp) -> Option<TranslateDiagnostic> {
+    let first = app.changes.get_cloned(0) ?? return .None
     let moves: Vec<str> = []
     let settings: Vec<str> = []
-    let upgrades: Vec<str> = []
+    let steps: Vec<str> = []
     let touches_database = false
-    for change in changes {
+    let missing = ""
+    for change in app.changes {
         let from = if change.from.is_empty() { "(unspecified)" } else { change.from.clone() }
-        let description = "${legacy_version_name(change.family)} $from to ${change.to}"
+        let to = if change.family == "node" && change.to == "lts" { "26 (lts)" } else { change.to.clone() }
+        let description = "${legacy_version_name(change.family)} $from to $to"
         if !moves.contains(description) { moves.push(description) }
-        settings.push("services.${change.service}.type")
+        let setting = if change.setting.is_empty() { "services.${change.service}.type" } else { change.setting.clone() }
+        if !settings.contains(setting) { settings.push(setting) }
+        if change.not_offered && missing.is_empty() { missing = change.family.clone() }
         if change.family is "mariadb" | "mongodb" | "mssql" | "mysql" | "postgres" { touches_database = true }
-        let from = change.from
-        if change.family == "php" && change.to.starts_with("8.") &&
-            !from.is_empty() && (from.byte(0) is '5' | '7') &&
-            (from.len() == 1 || !std.text.is_ascii_digit(from.byte(1))) {
-            let note = "Check that the app supports PHP ${change.to}. "
-            if !upgrades.contains(note) { upgrades.push(note) }
+        if change.family != "php" || !change.to.starts_with("8.") { continue }
+        let step = ""
+        if change.to == "8.1" && !change.php_upgrade.is_empty() { step = change.php_upgrade.clone() }
+        else if !change.from.is_empty() && change.from.byte(0) is '5' | '7' && (change.from.len() == 1 || !std.text.is_ascii_digit(change.from.byte(1))) {
+            step = "Check that the app supports PHP ${change.to}."
         }
+        if !step.is_empty() && !steps.contains(step) { steps.push(step) }
     }
-    let backup = if touches_database { "Export the database with Lando 3 before you start this app in Lando 4. " } else { "" }
-    .Some(TranslateDiagnostic {
-        kind: "needs-review", sourceId: file.clone(), keyPath: ["services", first.service.clone(), "type"], span: first.span,
-        message: "Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${joined_version_list(moves, "and")}.",
-        remediation: "${std.text.join(upgrades, "")}${backup}To use a different version, change ${joined_version_list(settings, "or")}.",
-    })
+    if touches_database { steps.push("Export the database with Lando 3 before you start this app in Lando 4.") }
+    if !missing.is_empty() { steps.push("The recipe's database option doesn't offer ${legacy_version_name(missing)}, so services.database.type sets it.") }
+    steps.push("To use a different version, change ${joined_version_list(settings, "or")}.")
+    let path: Vec<str> = if first.path.is_empty() { ["services", first.legacy.clone(), "type"] } else { first.path.clone() }
+    .Some(app.source.note("needs-review", path,
+        "Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${joined_version_list(moves, "and")}.", std.text.join(steps, " ")))
 }
