@@ -71,6 +71,74 @@ fn refine_parse_failure(move error: landofile.Error) -> landofile.Error needs { 
     error
 }
 
+fn validation_check(issue: landofile.Issue) -> Finding {
+    let safe = ui.redactor([])
+    let file = safe.text(issue.file)
+    let path = landofile.format_path(issue.path)
+    let location = if path.is_empty() { "(root)" } else { safe.text(path) }
+    let message = safe.text(issue.message)
+    let suggestion = safe.text(issue.suggestion)
+    let layer = landofile.layer_name(issue.layer)
+    let parts = landofile.json_list()
+    for part in issue.path {
+        parts = landofile.list_push(parts, match part {
+            .Key(key) => std.json.Value.Str(safe.text(key)),
+            .Index(index) => std.json.Value.from_u64(index),
+        })
+    }
+    let authored_path = landofile.json_list()
+    for part in issue.authored_path {
+        authored_path = landofile.list_push(authored_path, match part {
+            .Key(key) => std.json.Value.Str(safe.text(key)),
+            .Index(index) => std.json.Value.from_u64(index),
+        })
+    }
+    let source = std.json.object()
+    source.push("file", .Str(file.clone()))
+    source.push("layer", .Str(layer.clone()))
+    source.push("path", authored_path)
+    let details = std.json.object()
+    details.push("rule", .Str("landofile.validation"))
+    if !issue.reason.is_empty() { details.push("reason", .Str(safe.text(issue.reason))) }
+    details.push("severity", .Str("error"))
+    details.push("path", parts)
+    details.push("message", .Str(message.clone()))
+    if !suggestion.is_empty() { details.push("suggestion", .Str(suggestion.clone())) }
+    if issue.line > 0 { details.push("line", std.json.Value.from_u64(issue.line)) }
+    if issue.column > 0 { details.push("column", std.json.Value.from_u64(issue.column)) }
+    details.push("scopes", landofile.list_push(landofile.list_push(landofile.json_list(), .Str("fragment")), .Str("effective")))
+    details.push("source", source.finish())
+    let context: Vec<(str, ContextValue)> = [kv("file", file), kv("location", location), kv("message", message)]
+    if !issue.reason.is_empty() { context.push(kv("reason", safe.text(issue.reason))) }
+    if issue.line > 0 { context.push(kv("line", "${issue.line}")) }
+    if issue.column > 0 { context.push(kv("column", "${issue.column}")) }
+    context.push(kv("source", layer))
+    let solutions: Vec<Solution> = if suggestion.is_empty() { [] } else { [manual(suggestion)] }
+    let check = fail_check("landofile.validation", context, solutions)
+    at("app-config", with_details(with_subject(check, "$file#$location"), details.finish()))
+}
+
+fn validate_authored(root: str, layers: Vec<landofile.AuthoredLayer>) -> SectionResult needs { std.sys.Fs } {
+    for layer in layers {
+        if layer.document.get_view("includes").is_some() || layer.document.get_view("variants").is_some() ||
+            layer.document.encode().contains("{{") {
+            return app_config_unchecked("Effective Landofile validation needs project inputs beyond this inspection.")
+        }
+    }
+    let report = landofile.inspect_without_environment(root)
+    if report.validation_issues.is_empty() {
+        return app_config_unchecked("Effective Landofile validation and planning are not yet wired into native doctor.")
+    }
+    let findings = Vec.new<Finding>()
+    for issue in report.validation_issues { findings.push(validation_check(issue)) }
+    SectionResult { findings, skipped: [
+        Skip { section: "app-config", check: .Some("resolve"),
+            reason: "Resolve checks and final planning did not run because no effective Landofile was available." },
+        Skip { section: "app-config", check: .Some("planning"),
+            reason: "Final planning did not run because earlier checks reported errors." },
+    ] }
+}
+
 fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs } {
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return app_config_unchecked("Could not resolve the working directory.") }
     let .Ok(result) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
@@ -79,8 +147,8 @@ fn observe_app_config(paths: state.Paths) -> SectionResult needs { std.sys.Fs } 
     match result {
         .Stopped { directory, reason } => discovery_failure(ui.redactor([]).text(cwd), ui.redactor([]).text(directory), reason),
         .Found(root) => try {
-            let _ = landofile.authored_namespace(root, false)?
-            app_config_unchecked("Effective Landofile validation and planning are not yet wired into native doctor.")
+            let layers = landofile.authored_namespace(root, false)?
+            validate_authored(root, layers)
         } catch {
             landofile.Error { tag, message, remediation, file, layer, line, column, .. } =>
                 if tag == "LandofileParseError" && line > 0 && column > 0 {

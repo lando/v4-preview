@@ -619,7 +619,11 @@ pub fn filesystem_watch_check(facts: FilesystemWatchFacts) -> Finding {
     let descriptions: Vec<Solution> = if facts.platform == "win32" {
         [manual("Check the Windows temporary filesystem and permissions, then rerun doctor.")]
     } else if facts.allocation_stage == "setup" {
-        [manual("Check the temporary-directory setup errno and local file-descriptor availability, then rerun doctor.")]
+        [manual(match facts.errno {
+            "ENOSPC" => "Free space or inodes on the CLI host's temporary filesystem, then rerun doctor.",
+            "EACCES" | "EPERM" => "Restore access to the CLI host's temporary directory, then rerun doctor.",
+            _ => "Check the temporary-directory setup errno and local file-descriptor availability, then rerun doctor.",
+        })]
     } else if facts.allocation_stage == "watch" {
         [manual("First reduce unnecessary file watchers, or check permissions and kernel inotify limits, then rerun doctor.")]
     } else {
