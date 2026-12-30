@@ -285,7 +285,52 @@ pub fn encode_env_component(value: plan.EnvironmentValue) -> Option<plan.Environ
     }
 }
 
+fn route_url_value(service: str) -> plan.EnvironmentValue {
+    .RouteText { value: plan.RouteText {
+        _tag: .RouteText,
+        parts: [.RouteUrlPart { value: plan.RouteUrlPart {
+            service: service.clone(), member: .None, encoding: .Raw,
+        } }],
+    } }
+}
+
+fn concat_route_values(values: Vec<plan.EnvironmentValue>) -> Option<plan.EnvironmentValue> {
+    let parts = Vec.new<plan.RouteTextPart>()
+    for value in values {
+        match value {
+            .String { value } => if !value.is_empty() { parts.push(.String { value: value.clone() }) },
+            .RouteText { value } => for part in value.parts { parts.push(part.clone()) },
+            _ => return .None,
+        }
+    }
+    let merged = Vec.new<plan.RouteTextPart>()
+    for part in parts {
+        match part {
+            .String { value } => {
+                if value.is_empty() { continue }
+                let last = merged.len()
+                if last > 0 {
+                    if merged[last - 1] is .String { value: previous } {
+                        merged[last - 1] = .String { value: "${previous}${value}" }
+                        continue
+                    }
+                }
+                merged.push(.String { value: value.clone() })
+            },
+            .RouteUrlPart { value } => merged.push(.RouteUrlPart { value: value.clone() }),
+        }
+    }
+    if merged.len() == 0 { return .Some(.String { value: "".clone() }) }
+    if merged.len() == 1 {
+        if merged[0] is .String { value } { return .Some(.String { value: value.clone() }) }
+    }
+    .Some(.RouteText { value: plan.RouteText { _tag: .RouteText, parts: merged } })
+}
+
 pub fn concat_env_values(values: Vec<plan.EnvironmentValue>) -> Option<plan.EnvironmentValue> {
+    for value in values.clone() {
+        if value is .RouteText { .. } { return concat_route_values(values) }
+    }
     let parts = Vec.new<plan.BoundTextPart>()
     for value in values {
         match value {
@@ -443,6 +488,9 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
             .None => .Err(validation_issue(path, "Service ${draft.name} has no planned port.", "Set port: on the service.")),
         }
     }
+    if trimmed == "service.url" {
+        return .Ok(route_url_value(draft.name.clone()))
+    }
     if trimmed.starts_with("services.") {
         let rest = trimmed["services.".len()..].clone()
         let dot = rest.find(".") ?? 0u64
@@ -450,17 +498,23 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
             return .Err(Issue {
                 tag: "Unsupported", path: path.clone(),
                 message: "Unsupported service expression ${trimmed}.".clone(),
-                remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+                remediation: "Use services.<name>.connectionUrl, .port, .url, or .creds.<member>.".clone(),
             })
         }
         let service = rest[0..dot].clone()
         let member = rest[dot + 1..].clone()
+        if member == "url" {
+            if facts.lookup(service.clone()) is .None {
+                return .Err(validation_issue(path, "Service ${service} is not defined in this app.", "Name a service the app defines."))
+            }
+            return .Ok(route_url_value(service))
+        }
         return fact_member_value(member, facts, service, path)
     }
     .Err(Issue {
         tag: "Unsupported", path: path.clone(),
         message: "Unsupported expression ${trimmed}.".clone(),
-        remediation: "Use services.<name>.connectionUrl, .port, or .creds.<member>.".clone(),
+        remediation: "Use services.<name>.connectionUrl, .port, .url, or .creds.<member>.".clone(),
     })
 }
 
