@@ -1,0 +1,77 @@
+namespace acquire
+
+priv fn sha(bytes: [u8]) -> str needs { fetch.Native } fails { Failure } {
+    let h = fetch.sha256_start() ?? fail .Cache
+    defer fetch.sha256_close(move h)
+    fetch.sha256_update(mut h, bytes) ?? fail .Cache
+    fetch.sha256_finish(mut h) ?? fail .Cache
+}
+
+priv fn entry(mut digest: fetch.Sha256, relative: str, kind: str, executable: bool, size: u64)
+    needs { fetch.Native } fails { Failure } {
+    let prefix = "[${std.json.encode(relative)},\"$kind\",$executable,$size]\0"
+    fetch.sha256_update(mut digest, prefix) ?? fail .Cache
+}
+
+priv fn hash_file(mut tree: fetch.Sha256, path: str, relative: str, verify: Option<str>)
+    needs { fetch.Native, std.sys.Fs } fails { Failure } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Cache
+    defer std.sys.Fs.close_quiet(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) ?? fail .Cache
+    if stat.kind != .File { fail .Cache }
+    entry(mut tree, relative, "file", (stat.mode & 0o111) != 0, stat.len)?
+    let h = fetch.sha256_start() ?? fail .Cache
+    defer fetch.sha256_close(move h)
+    let buf = std.bytes.Bytes.new()
+    let remaining = stat.len
+    while remaining > 0 {
+        buf.clear()
+        let n = std.sys.Fs.read_some_max(fd, mut buf, 65536) ?? fail .Cache
+        if n == 0 || n > remaining { fail .Cache }
+        fetch.sha256_update(mut tree, buf.view_of()) ?? fail .Cache
+        if verify is .Some(_) { fetch.sha256_update(mut h, buf.view_of()) ?? fail .Cache }
+        remaining -= n
+    }
+    let after = std.sys.Fs.stat_fd(fd) ?? fail .Cache
+    if after.len != stat.len || after.changed.ns != stat.changed.ns || after.modified.ns != stat.modified.ns {
+        fail .Cache
+    }
+    let hash = fetch.sha256_finish(mut h) ?? fail .Cache
+    if verify is .Some(expected) && hash != expected { fail .ChecksumMismatch }
+}
+
+priv fn walk(mut digest: fetch.Sha256, root: str, dir: str, prefix: str, file: Option<str>, depth: u64)
+    needs { fetch.Native, std.sys.Fs } fails { Failure } {
+    if depth > 256 { fail .Cache }
+    let entries = std.sys.Fs.list(dir) ?? fail .Cache
+    if file is .Some(_) && (entries.len() != 1 || entries[0].name != "file" || entries[0].kind != .File) {
+        fail .Cache
+    }
+    // Source tree digests use JavaScript's UTF-16 code unit ordering.
+    entries.sort_by_key { e => std.utf16.utf8_to_utf16(e.name) }
+    for e in entries {
+        let rel = "$prefix${e.name}"
+        let path = std.path.join(dir, e.name)
+        match e.kind {
+            .File => hash_file(mut digest, path, rel, file)?,
+            .Dir => {
+                entry(mut digest, rel, "dir", false, 0)?
+                walk(mut digest, root, path, "$rel/", .None, depth + 1)?
+            },
+            .Symlink => {
+                check_link(root, path)?
+                let target = std.sys.Fs.read_link(path) ?? fail .Cache
+                entry(mut digest, rel, "link", false, target.len())?
+                fetch.sha256_update(mut digest, target) ?? fail .Cache
+            },
+            .Other => fail .Cache,
+        }
+    }
+}
+
+priv fn tree_digest(dir: str, file: Option<str>) -> str needs { fetch.Native, std.sys.Fs } fails { Failure } {
+    let digest = fetch.sha256_start() ?? fail .Cache
+    defer fetch.sha256_close(move digest)
+    walk(mut digest, dir, dir, "", file, 0)?
+    fetch.sha256_finish(mut digest) ?? fail .Cache
+}
