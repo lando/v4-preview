@@ -78,7 +78,7 @@
     "fix": "biome check --write .",
     "clean": "bun run --filter='*' clean && rm -rf dist .tsbuildinfo && git clean -fqx -- '*.bun-check.tsbuildinfo'",
     "codegen": "bun run scripts/codegen.ts",
-    "codegen:check": "bun run codegen && bun run check:codegen-drift && bun native/plan/check-generated.ts",
+    "codegen:check": "bun run codegen && bun run check:codegen-drift && bun native/plan/check-generated.ts && bun native/plan/differential-fixtures.ts --check",
     "gate:pr": "bun run scripts/heavy-command.ts gate-pr -- bun run gate:pr:steps",
     "gate:pr:steps": "bun run typecheck:tsc && bun run lint && bun run check:unused-exports && bun run codegen:check && bun run check:test-ownership && bun run check:boundaries && bun run check:guide-drift",
     "codegen:guide-scenarios": "bun run scripts/build-guide-scenarios.ts",
