@@ -47,6 +47,8 @@ struct AppRequest {
     document: Option<std.json.Value> = .None,
     host: planner.HostFacts,
     appRoot: str,
+    // Where the app is now, when `appRoot` is the path it was captured at.
+    loadRoot: str = "",
     dataRoot: str,
     dataName: str = "",
     repoGroupKey: Option<str> = .None,
@@ -73,7 +75,8 @@ fn load_app(root: str) -> landofile.LoadScoped needs { std.sys.Fs, std.sys.Env }
 }
 
 fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env } fails { planner.Issue } {
-    let loaded = load_app(request.appRoot)?
+    let loaded = load_app(if request.loadRoot.is_empty() { request.appRoot } else { request.loadRoot })?
+    loaded.root = request.appRoot.clone()
     if request.document is .Some(document) { loaded.document = document.clone() }
     if !request.source.is_empty() { loaded.entry_file = request.source.clone() }
     let config = planner.PlanConfig {

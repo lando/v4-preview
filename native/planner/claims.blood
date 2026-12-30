@@ -1,10 +1,5 @@
 namespace planner
 
-fn has_colon(value: str) -> bool {
-    let at = value.find(":") ?? value.len()
-    at < value.len()
-}
-
 fn string_list(items: Vec<str>, key: str) -> bool {
     for item in items {
         if item == key { return true }
@@ -14,16 +9,16 @@ fn string_list(items: Vec<str>, key: str) -> bool {
 
 fn core_service_fields(reference: str) -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite"] {
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles"] {
         fields.push(key.clone())
     }
+    for knob in compose_knobs() { fields.push(knob.clone()) }
     let base = match family_for(reference) { .Some(family) => family.base, .None => "lando" }
     if base == "lando" {
         fields.push("environment")
         fields.push("storage")
         fields.push("volumes")
         fields.push("dotenv")
-        fields.push("home")
         fields.push("tls")
         fields.push("endpoints")
     }
@@ -250,44 +245,10 @@ fn check_storage(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
 
 fn check_ports(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     let .List { items } = value else { return .Err(unsupported_setting(path)) }
-    let xs = items.view_of()
-    for i in 0..xs.len() {
-        let entry_path = append_index_path(path, i)
-        match xs[i] {
-            .Str { value } => {
-                if !has_colon(value) { return .Err(unsupported_setting(entry_path)) }
-            },
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                for k in 0..ks.len() {
-                    if ks[k] != "target" && ks[k] != "published" && ks[k] != "protocol" {
-                        return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
-                    }
-                    if ks[k] == "target" || ks[k] == "published" {
-                        match vs[k] {
-                            .Number { value } => {
-                                let n = std.num.parse_i64(value.text.clone()) ?? 0i64
-                                if n < 1 || n > 65535 {
-                                    return .Err(validation_issue(
-                                        append_str_path(entry_path, ks[k]),
-                                        "Expected a value between 1 and 65535",
-                                        "Fix each listed value.",
-                                    ))
-                                }
-                            },
-                            _ => return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))),
-                        }
-                    } else {
-                        match vs[k] {
-                            .Str { value } => if value != "tcp" && value != "udp" { return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))) },
-                            _ => return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))),
-                        }
-                    }
-                }
-            },
-            _ => return .Err(unsupported_setting(entry_path)),
-        }
+    let entries = items.view_of()
+    for i in 0..entries.len() {
+        if !(entries[i] is .Object { .. }) { return .Err(unsupported_setting(append_index_path(path, i))) }
+        check_object_keys(entries[i], append_index_path(path, i), ["target", "published", "protocol", "hostIp"])?
     }
     .Ok(())
 }

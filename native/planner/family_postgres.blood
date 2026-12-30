@@ -52,9 +52,12 @@ fn postgres_setting_issue(name: str, key: str, message: str, suggestion: str) ->
     validation_issue(path, message, suggestion)
 }
 
+fn postgres_known_launcher(config: ServiceConfig) -> bool {
+    has_known_launcher(config, "postgres", ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+}
+
 fn postgres_conf_issue(name: str, config: ServiceConfig, conf: Map<str, std.json.Value>) -> Option<Issue> {
-    let known = has_known_launcher(config.clone(), "postgres",
-        ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+    let known = postgres_known_launcher(config)
     let builds = match config.build.clone() {
         .Some(build) => object_field(build, "context") is .Some(_),
         .None => false,
@@ -141,10 +144,9 @@ fn postgres_setting_of(token: str, next: Option<str>) -> Option<(str, str)> {
     }
     let .Some(raw) = assignment else { return .None }
     let eq = raw.find("=") ?? raw.len()
-    if eq == raw.len() { return .None }
     let name = std.text.ascii_lower_str(raw[0..eq].clone().trim())
     let name = name.replace("-", "_")
-    .Some((name, raw[eq + 1..].clone()))
+    .Some((name, if eq == raw.len() { "" } else { raw[eq + 1..].clone() }))
 }
 
 fn postgres_server_settings_from_args(args: Vec<str>) -> Vec<str> {
@@ -152,6 +154,7 @@ fn postgres_server_settings_from_args(args: Vec<str>) -> Vec<str> {
     for i in 0..args.len() {
         let token = args[i].clone()
         let next: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+        if !(if token == "-c" { next ?? "" } else { token }).contains("=") { continue }
         let .Some(pair) = postgres_setting_of(token, next) else { continue }
         if !pair.0.is_empty() { out.push("${pair.0}=${pair.1}".clone()) }
     }
@@ -288,10 +291,9 @@ fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     env_text(mut draft, "PGPORT", "${port}")
     add_service_volume(mut draft, ctx.data_slug.clone(), "postgresql-data", POSTGRES_DATA.clone())
     draft.healthcheck = .Some(postgres_healthcheck(port, creds.user.clone(), creds.database.clone()))
-    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", POSTGRES_CONFIG_TARGET.clone())
+    let server_config = add_config_file_mount(mut draft, "server", POSTGRES_CONFIG_TARGET.clone())
     let config = draft.config.clone()
-    let known_launcher = has_known_launcher(config.clone(), "postgres",
-        ["docker.io/pgvector/pgvector", "docker.io/postgis/postgis"])
+    let known_launcher = postgres_known_launcher(config)
     let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
     let conf_args = match config.conf.clone() { .Some(conf) => postgres_conf_args(conf), .None => [] }
     let has_extra = config.extra_args.len() > 0
@@ -329,8 +331,6 @@ fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     })
     draft.connection_clients.push(("psql", draft.name.clone()))
     let _ = ctx
-    append_extra_args(mut draft)
-
 }
 
 fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -339,7 +339,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true, config_file: "server", extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -388,7 +388,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     .Ok(())
 }
 
-fn postgres_claims() -> Vec<str> { ["creds", "conf", "configFiles", "extraArgs", "healthcheck", "readiness", "home"] }
+fn postgres_claims() -> Vec<str> { ["creds", "conf", "healthcheck", "readiness", "home"] }
 pub fn postgres_family() -> Family {
     Family { id: "postgres", base: "lando", claims: postgres_claims, resolve: postgres_family_resolve }
 }

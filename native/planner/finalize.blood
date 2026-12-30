@@ -107,19 +107,17 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
         }
         data_tree_values.push(json_object(fields))
     }
-    if draft.config.healthcheck is .Some(probe) {
-        let start_interval = object_field(probe, "start_interval")
-        if start_interval is .None { start_interval = object_field(probe, "startIntervalSeconds") }
-        if start_interval is .Some(interval) { extension_set(mut draft, "compose", json_object([("healthcheck", json_object([("start_interval", interval)]))])) }
-    }
     let feature_ids = Vec.new<str>()
     for feature in draft.features.clone() { feature_ids.push(feature.id.clone()) }
-    let features_value = json_object([
+    let features_value: Vec<(str, std.json.Value)> = [
         ("featureIds", json_str_array(feature_ids)),
         ("dataTrees", json_array(data_tree_values)),
         ("buildSteps", json_array(build_values)),
-    ])
-    extension_set(mut draft, "@lando/core/service-features", features_value)
+    ]
+    // An image never contains php.ini, so that file identifies its mount instead.
+    let build_sources = draft.config_sources.filter { source => source.key != "php" }
+    if !build_sources.is_empty() { features_value.push(("configSources", json_array(build_sources.map { source => config_source_value(source) }))) }
+    extension_set(mut draft, "@lando/core/service-features", json_object(features_value))
     if draft.authored_env_keys.len() > 0 {
         extension_set(mut draft, "@lando/core/environment-settings",
             json_object([("keys", json_str_array(draft.authored_env_keys.clone()))]))
@@ -129,68 +127,12 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Ve
             json_object([("keys", json_str_array(filled_route_keys))]))
     }
     if has_command_supervision(draft) {
+        check_supervised_stop(draft)?
         extension_set(mut draft, "@lando/core/command-supervision", json_str("service-run"))
     }
     let route_refs = Vec.new<plan.RouteRef>()
     for i in 0..routes.len() { if routes[i].service == draft.name { route_refs.push(plan.RouteRef { index: i }) } }
-    let endpoints = Vec.new<plan.EndpointPlan>()
-    for spec in draft.endpoints.clone() { endpoints.push(endpoint_plan(spec)) }
-    for port_raw in draft.config.ports.clone() {
-        let host_port = 0u64
-        let container_port = 0u64
-        match port_raw {
-            .Str { value: spec } => {
-                let parts = spec.split(":")
-                if parts.len() < 2 { continue }
-                host_port = std.num.parse_u64(parts[0].clone()) ?? 0u64
-                container_port = std.num.parse_u64(parts[1].clone()) ?? 0u64
-            },
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                for idx in 0..ks.len() {
-                    if ks[idx] == "target" {
-                        match vs[idx] { .Number { value } => container_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
-                    } else if ks[idx] == "published" {
-                        match vs[idx] { .Number { value } => host_port = std.num.parse_u64(value.text.clone()) ?? 0u64, _ => {} }
-                    }
-                }
-            },
-            _ => continue,
-        }
-        let container = match require_named_port(
-            ["services", draft.name.clone(), "ports"], container_port.to_i64()) {
-            .Ok(value) => value,
-            .Err(issue) => return .Err(issue),
-        }
-        let published = match require_named_port(
-            ["services", draft.name.clone(), "ports"], host_port.to_i64()) {
-            .Ok(value) => value,
-            .Err(issue) => return .Err(issue),
-        }
-        let matched = false
-        for published_for in draft.endpoints.clone() {
-            if published_for.port != container { continue }
-            matched = true
-            let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" { .Udp } else { .Tcp }
-            let scan: Option<plan.EndpointScan> = if published_for.protocol == "http" || published_for.protocol == "https" {
-                .Some(plan.EndpointScan { path: .Some("/"), ok_codes: .Some([]) })
-            } else { .None }
-            endpoints.push(.Published { value: plan.EndpointPlanPublished {
-                protocol, port: container,
-                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(published) },
-                name: .Some(published_for.name.clone()),
-                primary: if published_for.primary { .Some(.Yes) } else { .None },
-                scan,
-            } })
-        }
-        if !matched {
-            endpoints.push(.Published { value: plan.EndpointPlanPublished {
-                protocol: .Tcp, port: container,
-                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(published) },
-            } })
-        }
-    }
+    let endpoints = planned_endpoints(draft)?
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
     for edge in draft.depends_on { depends_on.push(edge.clone()) }

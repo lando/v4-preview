@@ -178,6 +178,7 @@ pub struct ServiceDraft {
     pub clone_of: Option<CloneOf> = .None,
     // Lando's own launcher keeps the image's service account able to run it.
     pub launcher_project_user: bool = false,
+    pub config_sources: Vec<ConfigSource> = [],
     // Where the CA trust step goes: after the service's own steps, before app features add theirs.
     pub trust_step_index: u64 = 0,
 }
@@ -280,10 +281,11 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
-        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite",
+        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles",
     ] {
         use_field(mut draft, field)
     }
+    for knob in compose_knobs() { use_field(mut draft, knob) }
 }
 
 pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {

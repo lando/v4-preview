@@ -1,0 +1,58 @@
+namespace planner
+
+// The listeners a service declares and the host ports its Landofile publishes.
+
+fn is_http(protocol: str) -> bool { protocol == "http" || protocol == "https" }
+
+fn endpoint_scan(spec: EndpointSpec) -> Option<plan.EndpointScan> {
+    if !is_http(spec.protocol) { return .None }
+    .Some(plan.EndpointScan { path: .Some((spec.scan_path ?? "/").clone()), ok_codes: .Some([]) })
+}
+
+fn internal_endpoint(spec: EndpointSpec) -> plan.EndpointPlan {
+    .Internal { value: plan.EndpointPlanInternal {
+        protocol: match spec.protocol { "https" => .Https, "http" => .Http, "udp" => .Udp, _ => .Tcp },
+        port: spec.port, name: .Some(spec.name.clone()), primary: if spec.primary { .Some(.Yes) } else { .None }, scan: endpoint_scan(spec),
+    } }
+}
+
+fn port_field(entry: std.json.Value, path: Vec<str>, field: str) -> std.Result<Option<plan.Port>, Issue> {
+    let .Some(raw) = object_field(entry, field) else { return .Ok(.None) }
+    let number = if raw is .Number { value } { std.num.parse_i64(value.text) ?? 0i64 } else { 0i64 }
+    .Ok(.Some(require_named_port(path, number)?))
+}
+
+// A published port takes the name and protocol of the one listener declared there.
+fn published_endpoint(draft: ServiceDraft, entry: std.json.Value, path: Vec<str>) -> std.Result<plan.EndpointPlanPublished, Issue> {
+    let .Some(port) = port_field(entry, path, "target")? else { return .Err(unsupported_setting(path)) }
+    let transport = object_str(entry, "protocol") ?? "tcp"
+    let address = object_str(entry, "hostIp")
+    // The reference rewrites IPv6 addresses to one spelling.
+    if address is .Some(ip) && ip.contains(":") { return .Err(unsupported_setting(path)) }
+    let declared = draft.endpoints.filter { spec => port_number(spec.port) == port_number(port) && (spec.protocol == "udp") == (transport == "udp") }
+    let names: Vec<str> = []
+    let protocols: Vec<str> = []
+    let scan: Option<plan.EndpointScan> = .None
+    for spec in declared {
+        if !names.contains(spec.name) { names.push(spec.name.clone()) }
+        if !protocols.contains(spec.protocol) { protocols.push(spec.protocol.clone()) }
+        if scan is .None { scan = endpoint_scan(spec) }
+    }
+    let protocol = if protocols.len() == 1 && is_http(protocols[0]) { protocols[0].clone() } else { transport }
+    .Ok(plan.EndpointPlanPublished {
+        protocol: match protocol { "https" => .Https, "http" => .Http, "udp" => .Udp, _ => .Tcp },
+        port, publication: plan.EndpointPlanPublishedPublication { bind_address: address, host_port: port_field(entry, path, "published")? },
+        name: if names.len() == 1 { .Some(names[0].clone()) } else { .None },
+        primary: if declared.any({ spec => spec.primary }) { .Some(.Yes) } else { .None }, scan,
+    })
+}
+
+fn planned_endpoints(draft: ServiceDraft) -> std.Result<Vec<plan.EndpointPlan>, Issue> {
+    let out = draft.endpoints.map { spec => internal_endpoint(spec) }
+    let ports = draft.config.ports
+    for i in 0..ports.len() {
+        if ports[0..i].any({ earlier => earlier.encode() == ports[i].encode() }) { continue }
+        out.push(.Published { value: published_endpoint(draft, ports[i], ["services", draft.name.clone(), "ports", "${i}"])? })
+    }
+    .Ok(out)
+}

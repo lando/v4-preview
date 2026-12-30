@@ -424,7 +424,7 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
     let trimmed = expr.trim()
     match split_ternary(trimmed.clone()) {
         .Some(parts) => {
-            let cond = eval_starts_with(parts.0.clone(), draft.clone(), facts.clone(), recipe.clone(), path.clone())?
+            let cond = eval_condition(parts.0.clone(), draft.clone(), facts.clone(), recipe.clone(), path.clone())?
             return if cond {
                 eval_service_expression(parts.1, draft, facts, recipe, path)
             } else {
@@ -450,8 +450,9 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
     if trimmed.starts_with("split(") {
         return eval_split(trimmed, draft, facts, recipe, path)
     }
-    if trimmed.starts_with("\"") && trimmed.ends_with("\"") && trimmed.len() >= 2 {
-        return .Ok(.String { value: trimmed[1..trimmed.len() - 1].clone() })
+    if trimmed.len() >= 2 && trimmed.starts_with("\"") && trimmed.ends_with("\"") {
+        let literal = trimmed[1..trimmed.len() - 1].clone()
+        if !literal.contains("\"") && !literal.contains("\\") { return .Ok(.String { value: literal }) }
     }
     if trimmed.starts_with("recipe.") {
         let key = trimmed["recipe.".len()..].clone()
@@ -496,26 +497,29 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
     })
 }
 
-fn eval_starts_with(expr: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, path: Vec<str>) -> std.Result<bool, Issue> {
+// Ports and typed recipe options are held as text here, but the reference never
+// equates a number or boolean with a string.
+fn is_text_operand(expr: str, value: str) -> bool {
+    let name = expr.trim()
+    if name.ends_with(".port") { return false }
+    if !name.starts_with("recipe.") { return true }
+    let number = try { let _ = std.num.parse_f64(value)?; true } catch { std.Malformed { .. } => false }
+    !number && value != "true" && value != "false"
+}
+
+fn eval_condition(expr: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, path: Vec<str>) -> std.Result<bool, Issue> {
     let trimmed = expr.trim()
-    if !trimmed.starts_with("startsWith(") || !trimmed.ends_with(")") {
-        return .Err(Issue {
-            tag: "Unsupported", path: path.clone(),
-            message: "Unsupported expression ${trimmed}.".clone(),
-            remediation: "Use startsWith(recipe.database, \"...\") in a condition.",
-        })
+    let prefix = if trimmed.starts_with("eq(") { "eq(" } else { "startsWith(" }
+    let refused = Issue {
+        tag: "Unsupported", path: path.clone(), message: "Unsupported expression ${trimmed}.",
+        remediation: "Use startsWith(value, \"...\") or eq(value, \"...\") in a condition.",
     }
-    let inner = trimmed["startsWith(".len()..trimmed.len() - 1].clone()
-    let .Some(pair) = split_top_comma(inner) else {
-        return .Err(Issue {
-            tag: "Unsupported", path: path.clone(),
-            message: "Unsupported expression ${trimmed}.".clone(),
-            remediation: "Call startsWith with a value and a prefix.",
-        })
-    }
-    let left = expr_as_text(eval_service_expression(pair.0, draft.clone(), facts.clone(), recipe.clone(), path.clone())?, path.clone(), trimmed.clone())?
-    let right = expr_as_text(eval_service_expression(pair.1, draft, facts, recipe, path.clone())?, path, trimmed)?
-    .Ok(left.starts_with(right))
+    if !trimmed.starts_with(prefix) || !trimmed.ends_with(")") { return .Err(refused) }
+    let .Some(pair) = split_top_comma(trimmed[prefix.len()..trimmed.len() - 1]) else { return .Err(refused) }
+    let left = expr_as_text(eval_service_expression(pair.0, draft, facts, recipe, path)?, path, trimmed)?
+    let right = expr_as_text(eval_service_expression(pair.1, draft, facts, recipe, path)?, path, trimmed)?
+    if !is_text_operand(pair.0, left) || !is_text_operand(pair.1, right) { return .Err(refused) }
+    .Ok(if prefix == "eq(" { left == right } else { left.starts_with(right) })
 }
 
 fn eval_split(trimmed: str, draft: ServiceDraft, facts: Map<str, ServiceFacts>, recipe: Map<str, str>, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
@@ -842,7 +846,9 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     document = evaluate_command_text(document, loaded.pending, drafts, facts, recipe)?
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
+        resolve_config_sources(ctx, mut draft)?
         apply_features(ctx, mut draft)
+        append_extra_args(mut draft)?
         for step in authored_build_steps(draft.config, draft.user) { add_build_step(mut draft, step) }
         drafts[i] = draft
     }
@@ -850,7 +856,11 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
     let routes = compute_routes(ctx, drafts)?
     let local_ca = planned_local_ca(routes, drafts)
     apply_app_features(ctx, mut drafts)?
-    for draft in mut drafts { drop_launcher_identity(mut draft) }
+    let raw_services = raw_field(loaded.document, "services") ?? json_object([])
+    for draft in mut drafts {
+        drop_launcher_identity(mut draft)
+        compose_extension(raw_field(raw_services, draft.name) ?? json_object([]), mut draft)
+    }
     add_cloned_services(ctx, document, mut drafts)?
     let dep_groups = prepare_dependency_environments(ctx, mut drafts)?
     let tooling = compose_tooling(document, drafts)

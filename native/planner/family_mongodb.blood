@@ -33,7 +33,7 @@ fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     add_service_volume(mut draft, ctx.data_slug.clone(), "mongodb-data", MONGODB_DATA.clone())
     let config = draft.config.clone()
     let custom = !has_known_launcher(config.clone(), "mongo", [])
-    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", MONGODB_CONFIG_TARGET.clone())
+    let server_config = add_config_file_mount(mut draft, "server", MONGODB_CONFIG_TARGET.clone())
     let has_extra = config.extra_args.len() > 0
     let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
     let owns_launcher = !process_owned && (server_config || config.port is .Some(_) || (!custom && has_extra))
@@ -66,8 +66,6 @@ fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     })
     draft.connection_clients.push(("mongosh", draft.name.clone()))
     let _ = ctx
-    append_extra_args(mut draft)
-
 }
 
 fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -76,7 +74,7 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { config_file: "server", extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -115,7 +113,7 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     .Ok(())
 }
 
-fn mongodb_claims() -> Vec<str> { ["creds", "configFiles", "extraArgs", "healthcheck", "readiness", "home"] }
+fn mongodb_claims() -> Vec<str> { ["creds", "healthcheck", "readiness", "home"] }
 pub fn mongodb_family() -> Family {
     Family { id: "mongodb", base: "lando", claims: mongodb_claims, resolve: mongodb_family_resolve }
 }

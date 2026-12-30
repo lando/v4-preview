@@ -85,8 +85,6 @@ fn apply_redis_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     })
     let _ = mut_command
     let _ = ctx
-    append_extra_args(mut draft)
-
 }
 
 fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -98,7 +96,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     match redis_unused_creds(name.clone(), draft.config.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { persist: true, extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { persist: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let overrides = if draft.config.command is .Some(_) { "command" } else if draft.config.entrypoint is .Some(_) { "entrypoint" } else { "" }
@@ -152,7 +150,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
-fn redis_claims() -> Vec<str> { ["creds", "persist", "extraArgs", "healthcheck", "readiness", "home"] }
+fn redis_claims() -> Vec<str> { ["creds", "persist", "healthcheck", "readiness", "home"] }
 pub fn redis_family() -> Family {
     Family { id: "redis", base: "lando", claims: redis_claims, resolve: redis_family_resolve }
 }

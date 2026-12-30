@@ -1,0 +1,92 @@
+namespace planner
+
+// `extraArgs` is appended to the command Lando wrote for a service. A service
+// that starts another way has no command to extend, and an option that command
+// already sets may not be given twice.
+
+const PORT_REMEDY: str = "Set port: instead of overriding the listen port in extraArgs."
+const DATA_DIRECTORY_REMEDY: str = "Keep the default data directory, or use command: to run a custom launcher."
+
+enum OptionForm { Long, Prefix, Short, Setting }
+
+struct ReservedOption { form: OptionForm, name: str, remedy: str }
+
+fn reserved(form: OptionForm, name: str, remedy: str) -> ReservedOption { ReservedOption { form: form.clone(), name: name.clone(), remedy: remedy.clone() } }
+
+fn redis_reserved(config: ServiceConfig) -> Vec<ReservedOption> {
+    let options = [reserved(.Long, "port", PORT_REMEDY), reserved(.Long, "appendonly", "Set persist: instead of overriding appendonly in extraArgs.")]
+    if config.persist is .Some(false) { options.push(reserved(.Long, "save", "Set persist: instead of overriding save in extraArgs.")) }
+    if config.creds is .Some(creds) && creds.password is .Some(_) {
+        options.push(reserved(.Long, "requirepass", "Set creds.password instead of requiring a password in extraArgs."))
+        options.push(reserved(.Long, "aclfile", "Lando manages Redis auth through creds.password; remove auth flags from extraArgs."))
+    }
+    options
+}
+
+// The options a family's own launcher fixes, or nothing when it has no launcher
+// that takes more arguments.
+fn launcher_reservations(family: str, config: ServiceConfig) -> Option<Vec<ReservedOption>> {
+    match family {
+        "redis" => .Some(redis_reserved(config)),
+        "valkey" => .Some([reserved(.Long, "port", PORT_REMEDY),
+            reserved(.Long, "appendonly", "Valkey always enables appendonly; remove --appendonly from extraArgs.")]),
+        "memcached" => .Some([reserved(.Short, "p", PORT_REMEDY), reserved(.Long, "port", PORT_REMEDY)]),
+        "minio" => .Some([reserved(.Long, "address", "Set port: instead of --address in extraArgs."),
+            reserved(.Long, "console-address", "Set consolePort: instead of --console-address in extraArgs.")]),
+        "mysql" | "mariadb" if has_known_launcher(config, family, []) => .Some([
+            reserved(.Long, "port", PORT_REMEDY), reserved(.Short, "P", PORT_REMEDY), reserved(.Long, "datadir", DATA_DIRECTORY_REMEDY),
+            reserved(.Prefix, "defaults-", "Set configFiles.server instead of --defaults-* in extraArgs.")]),
+        "postgres" if postgres_known_launcher(config) => .Some([
+            reserved(.Short, "p", PORT_REMEDY), reserved(.Short, "D", DATA_DIRECTORY_REMEDY), reserved(.Setting, "port", PORT_REMEDY),
+            reserved(.Setting, "data_directory", DATA_DIRECTORY_REMEDY),
+            reserved(.Setting, "config_file", "Set configFiles.server instead of setting config_file in extraArgs.")]),
+        "mongodb" if has_known_launcher(config, "mongo", []) => .Some([
+            reserved(.Long, "port", PORT_REMEDY), reserved(.Long, "config", "Set configFiles.server instead of --config in extraArgs."),
+            reserved(.Short, "f", "Set configFiles.server instead of -f in extraArgs."),
+            reserved(.Prefix, "bind_ip", "Lando manages MongoDB bind settings; remove bind_ip flags from extraArgs.")]),
+        _ => .None,
+    }
+}
+
+fn gives_option(token: str, next: Option<str>, option: ReservedOption) -> bool {
+    let name = token.split("=")[0].clone()
+    let long = if name.starts_with("--") { name[2..].clone() } else { "" }
+    match option.form {
+        .Long => long == option.name,
+        .Prefix => long.starts_with(option.name),
+        .Short => !token.starts_with("--") && token.starts_with("-${option.name}"),
+        .Setting => if postgres_setting_of(token, next) is .Some(setting) { setting.0 == option.name } else { false },
+    }
+}
+
+fn append_extra_args(mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let config = draft.config.clone()
+    if config.extra_args.is_empty() { return .Ok(()) }
+    let path: Vec<str> = ["services", draft.name.clone(), "extraArgs"]
+    let args: Vec<str> = []
+    for item in config.extra_args {
+        let .Str { value } = item else { return .Err(unsupported_setting(path)) }
+        args.push(value.clone())
+    }
+    if config.command is .Some(_) || config.entrypoint is .Some(_) {
+        return .Err(validation_issue(path, "extraArgs cannot be combined with an authored command: or entrypoint:.",
+            "Put the flags in command: instead, or remove the process override to use extraArgs."))
+    }
+    let family = if family_for(service_reference(config)) is .Some(found) { found.id.clone() } else { "" }
+    let .Some(options) = launcher_reservations(family, config) else {
+        return .Err(validation_issue(path, "Service type ${draft.plan_type} has no launcher that accepts extraArgs in this configuration.",
+            "Use command: to specify the entire launcher, or remove extraArgs."))
+    }
+    for i in 0..args.len() {
+        let next: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+        for option in options {
+            if !gives_option(args[i], next, option) { continue }
+            return .Err(validation_issue(append_index_path(path, i), "This extraArgs option is reserved by the service launcher.", option.remedy))
+        }
+    }
+    let .Some(.Argv { value: argv }) = draft.command else { return .Err(unsupported_setting(path)) }
+    let command = argv.clone()
+    for arg in args { command.push(arg.clone()) }
+    draft.command = .Some(.Argv { value: command })
+    .Ok(())
+}

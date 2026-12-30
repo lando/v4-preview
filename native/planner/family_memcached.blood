@@ -18,8 +18,6 @@ fn apply_memcached_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     draft.healthcheck = .Some(tcp_healthcheck(port, 30.0, 10.0, 5.0, 5, .None))
-    append_extra_args(mut draft)
-
 }
 
 fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -28,7 +26,7 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -55,7 +53,7 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     .Ok(())
 }
 
-fn memcached_claims() -> Vec<str> { ["extraArgs", "healthcheck", "readiness", "home"] }
+fn memcached_claims() -> Vec<str> { ["healthcheck", "readiness", "home"] }
 pub fn memcached_family() -> Family {
     Family { id: "memcached", base: "lando", claims: memcached_claims, resolve: memcached_family_resolve }
 }

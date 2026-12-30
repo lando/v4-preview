@@ -68,8 +68,6 @@ fn apply_mssql_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     })
     draft.connection_clients.push(("sqlcmd", draft.name.clone()))
     let _ = ctx
-    append_extra_args(mut draft)
-
 }
 
 fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -78,7 +76,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -125,7 +123,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
-fn mssql_claims() -> Vec<str> { ["creds", "extraArgs", "healthcheck", "readiness", "home"] }
+fn mssql_claims() -> Vec<str> { ["creds", "healthcheck", "readiness", "home"] }
 pub fn mssql_family() -> Family {
     Family { id: "mssql", base: "lando", claims: mssql_claims, resolve: mssql_family_resolve }
 }

@@ -277,7 +277,7 @@ fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
     let process_owned = config.command is .Some(_) || config.entrypoint is .Some(_)
     let config_target = if family == "mysql" { MYSQL_CONFIG_TARGET.clone() }
         else { "/etc/mysql/conf.d/99-lando.cnf" }
-    let server_config = add_config_file_mount(ctx.clone(), mut draft, "server", config_target)
+    let server_config = add_config_file_mount(mut draft, "server", config_target)
     let has_cnf = match config.cnf.clone() { .Some(cnf) => cnf.len() > 0, .None => false }
     if has_cnf {
         let .Some(cnf) = config.cnf.clone() else { return }
@@ -340,8 +340,6 @@ fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
     })
     draft.connection_clients.push((mysql_client_task_name(family.clone()), draft.name.clone()))
     let _ = ctx
-    append_extra_args(mut draft)
-
 }
 
 fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, family: str, feature_id: str, feature_apply: fn(PlannerContext, mut ServiceDraft) -> ()) -> std.Result<(), Issue> {
@@ -350,7 +348,7 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cnf: true, config_file: "server", extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cnf: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }

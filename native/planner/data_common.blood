@@ -521,23 +521,6 @@ pub fn add_service_volume(mut draft: ServiceDraft, slug: str, role: str, target:
     })
 }
 
-pub fn add_config_file_mount(ctx: PlannerContext, mut draft: ServiceDraft, key: str, target: str) -> bool {
-    let .Some(files) = draft.config.config_files.clone() else { return false }
-    let file: Option<str> = if key == "server" { files.server } else if key == "dir" { files.dir } else { files.php }
-    let .Some(source) = file else { return false }
-    if source.is_empty() { return false }
-    let mount = bind_mount(resolve_bind_source(ctx.clone(), source.clone()), target.clone(), true, .None, plan.MountOrigin.Service)
-    add_mount(mut draft, mount)
-    true
-}
-
-pub fn resolve_bind_source(ctx: PlannerContext, source: str) -> str {
-    if source.starts_with("/") { return source.clone() }
-    if source == "~" { return ctx.host.home.clone() }
-    if source.starts_with("~/") { return "${ctx.host.home}${source[1..]}".clone() }
-    "${ctx.app_root}/${source.trim_start()}".clone()
-}
-
 pub fn register_data_features(mut draft: ServiceDraft, feature_id: str, feature_apply: fn(PlannerContext, mut ServiceDraft) -> ()) {
     draft.features.push(feature_spec(feature_id, 600, feature_apply))
 }
@@ -563,38 +546,6 @@ pub fn port_value(value: u64) -> plan.Port {
                 },
             },
         },
-    }
-}
-
-pub fn extra_arg_texts(config: ServiceConfig) -> Vec<str> {
-    let args = Vec.new<str>()
-    for item in config.extra_args.clone() {
-        match item {
-            .Str { value } => args.push(value.clone()),
-            _ => {},
-        }
-    }
-    args
-}
-
-pub fn append_extra_args(mut draft: ServiceDraft) {
-    let args = extra_arg_texts(draft.config.clone())
-    if args.len() == 0 { return }
-    match draft.command.clone() {
-        .Some(.Argv { value: argv }) => {
-            let out = argv.clone()
-            for arg in args { out.push(arg.clone()) }
-            draft.command = .Some(.Argv { value: out })
-        },
-        .Some(.Shell { value: shell }) => {
-            let extra = ""
-            for arg in args {
-                extra.push(" ")
-                extra.push(arg.clone())
-            }
-            draft.command = .Some(.Shell { value: "${shell}${extra}".clone() })
-        },
-        .None => {},
     }
 }
 
@@ -743,20 +694,15 @@ pub fn data_refuse(name: str, field: str) -> Issue {
 pub struct AllowedFields {
     pub cnf: bool = false,
     pub conf: bool = false,
-    // The one configFiles entry this type mounts.
-    pub config_file: str = "",
     pub cores: bool = false,
     pub persist: bool = false,
     pub bucket: bool = false,
     pub console_port: bool = false,
-    pub extra_args: bool = false,
 }
 
 pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFields) -> Option<Issue> {
-    if !allowed.extra_args && config.extra_args.len() > 0 { return .Some(data_refuse(name, "extraArgs")) }
     if config.endpoints is .Some(_) { return .Some(data_refuse(name, "endpoints")) }
     if config.dotenv is .Some(_) { return .Some(data_refuse(name, "dotenv")) }
-    if config.shm_size is .Some(_) { return .Some(data_refuse(name, "shm_size")) }
     if config.tls is .Some(_) { return .Some(data_refuse(name, "tls")) }
     if config.hostnames.len() > 0 { return .Some(data_refuse(name, "hostnames")) }
     if config.globals.len() > 0 { return .Some(data_refuse(name, "globals")) }
@@ -771,11 +717,6 @@ pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFi
     if config.package_cache is .Some(_) { return .Some(data_refuse(name, "packageCache")) }
     if !allowed.cnf && config.cnf is .Some(cnf) { if cnf.len() > 0 { return .Some(data_refuse(name, "cnf")) } }
     if !allowed.conf && config.conf is .Some(conf) { if conf.len() > 0 { return .Some(data_refuse(name, "conf")) } }
-    if config.config_files is .Some(files) {
-        for (slot, authored) in [("server", files.server.is_some()), ("dir", files.dir.is_some()), ("php", files.php.is_some())] {
-            if authored && slot != allowed.config_file { return .Some(data_refuse(name, "configFiles.${slot}")) }
-        }
-    }
     if !allowed.cores && config.cores.len() > 0 { return .Some(data_refuse(name, "cores")) }
     if !allowed.persist && config.persist is .Some(_) { return .Some(data_refuse(name, "persist")) }
     if !allowed.bucket && config.bucket is .Some(_) { return .Some(data_refuse(name, "bucket")) }
@@ -804,10 +745,7 @@ pub fn catalog_database_source(
     if authored.build is .Some(_) { return .None }
     if authored.extra_args.len() > 0 { return .None }
     if authored.storage.len() > 0 { return .None }
-    match authored.config_files.clone() {
-        .Some(files) => if files.server is .Some(_) || files.dir is .Some(_) || files.php is .Some(_) { return .None },
-        .None => {},
-    }
+    if authored.config_files is .Some(_) { return .None }
     for key in authored.environment.keys_view() {
         if catalog_env_key(key.clone()) { return .None }
     }

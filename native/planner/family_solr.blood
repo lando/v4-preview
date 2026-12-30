@@ -99,7 +99,7 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         seeded_owners: .Some(["solr", "8983"]),
     })
     if has_config_dir {
-        add_config_file_mount(ctx.clone(), mut draft, "dir", SOLR_CONFIG_TARGET.clone())
+        let _ = add_config_file_mount(mut draft, "dir", SOLR_CONFIG_TARGET)
     }
     draft.healthcheck = .Some(command_healthcheck([
         "bash", "-c", "curl -sf http://localhost:${port}/solr/admin/info/system".clone(),
@@ -108,8 +108,6 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     let _ = ctx
-    append_extra_args(mut draft)
-
 }
 
 fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -118,7 +116,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { config_file: "dir", cores: true, extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cores: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -156,7 +154,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
-fn solr_claims() -> Vec<str> { ["cores", "configFiles", "extraArgs", "healthcheck", "readiness", "home"] }
+fn solr_claims() -> Vec<str> { ["cores", "healthcheck", "readiness", "home"] }
 pub fn solr_family() -> Family {
     Family { id: "solr", base: "lando", claims: solr_claims, resolve: solr_family_resolve }
 }

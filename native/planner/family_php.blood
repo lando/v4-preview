@@ -8,7 +8,7 @@ const PHP_SERVICE_EXTENSION: str = "lando-service-php"
 
 fn php_claims() -> Vec<str> {
     [
-        "allowOverride", "composer", "configFiles", "dbClient",
+        "allowOverride", "composer", "dbClient",
         "extensions", "framework", "ini", "uploadDirs",
         "tls", "via", "webroot", "xdebug", "xhprof",
     ]
@@ -329,29 +329,12 @@ fn php_add_apache_build_steps(config: ServiceConfig, tls_enabled: bool, mut draf
     }
 }
 
-fn php_resolve_bind_source(file: str, app_root: str, home: str) -> str {
-    if file.starts_with("/") { return file.clone() }
-    if file == "~" { return home.clone() }
-    if file.starts_with("~/") { return "${home}/${file[2..file.len()].clone()}".clone() }
-    if file.len() >= 3 && file.byte(1) == 58 && (file.byte(2) == 47 || file.byte(2) == 92) { return file.clone() }
-    "${app_root}/${file}".clone()
-}
-
 fn php_add_ini_and_config_mounts(ctx: PlannerContext, config: ServiceConfig, version: str, policy: PhpPolicy, xdebug: PhpXdebugChoice, mut draft: ServiceDraft) {
     let ini = php_ini_render("", config.ini.clone(), policy.artifact_source.clone(), policy.base_reason.clone())
     if ini.has_value {
         let _ = add_inline_file(mut draft, php_settings_ini_path(), ini.text)
     }
-    let .Ok(Some(file)) = php_config_file("", config.config_files.clone(), policy.artifact_source.clone()) else { return }
-    if file.is_empty() { return }
-    let source = php_resolve_bind_source(file.clone(), ctx.app_root.clone(), ctx.host.home.clone())
-    let relative = !file.starts_with("/") && !file.starts_with("~")
-    let mut_mount = plan.BindMountPlan {
-        source, target: php_config_file_path(), read_only: true,
-        realization: .Passthrough, origin: .Some(.Service),
-    }
-    if relative { mut_mount.relative_to = .Some(.App) }
-    add_mount(mut draft, .Bind { value: mut_mount })
+    let _ = add_config_file_mount(mut draft, "php", php_config_file_path())
 }
 
 fn php_add_xdebug_env(config: ServiceConfig, mut draft: ServiceDraft) {

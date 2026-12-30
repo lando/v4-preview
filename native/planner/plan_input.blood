@@ -105,7 +105,6 @@ pub struct ServiceConfig {
     pub home: Option<std.json.Value> = .None,
     pub healthcheck: Option<std.json.Value> = .None,
     pub readiness: Option<std.json.Value> = .None,
-    pub shm_size: Option<std.json.Value> = .None,
     pub user: Option<str> = .None,
     pub cnf: Option<Map<str, std.json.Value>> = .None,
     pub conf: Option<Map<str, std.json.Value>> = .None,

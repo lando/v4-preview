@@ -208,18 +208,6 @@ fn commands_equal(a: plan.CommandSpec, b: plan.CommandSpec) -> bool {
     }
 }
 
-fn endpoint_plan(spec: EndpointSpec) -> plan.EndpointPlan {
-    let scan: Option<plan.EndpointScan> = if spec.protocol == "http" || spec.protocol == "https" {
-        let scan_path: str = match spec.scan_path.clone() { .Some(path) => path, .None => "/" }
-        .Some(plan.EndpointScan { path: .Some(scan_path), ok_codes: .Some([]) })
-    } else { .None }
-    let protocol: plan.EndpointPlanInternalProtocol = if spec.protocol == "https" { .Https } else if spec.protocol == "http" { .Http } else if spec.protocol == "udp" { .Udp } else { .Tcp }
-    .Internal { value: plan.EndpointPlanInternal {
-        protocol, port: spec.port, name: .Some(spec.name.clone()), primary: if spec.primary { .Some(.Yes) } else { .None },
-        scan,
-    } }
-}
-
 fn dependency_plan(edge: DependencyConfig) -> plan.DependencyPlan {
     let condition: plan.ServiceDependencyCondition = if edge.condition == "service_healthy" { .ServiceHealthy }
         else if edge.condition == "service_completed_successfully" { .ServiceCompletedSuccessfully }

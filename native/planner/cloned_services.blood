@@ -24,20 +24,23 @@ fn image_lacks_shell(draft: ServiceDraft) -> bool {
 }
 
 fn is_server_setting(field: str) -> bool {
-    match field { "ports" | "expose" | "healthcheck" | "stop_signal" | "stop_grace_period" => true, _ => false }
+    match field { "ports" | "expose" | "healthcheck" | "stop_signal" => true, _ => false }
 }
 
-// The parent's server gets no signal, probe or port settings in a clone.
-fn clone_compose(extensions: Map<str, std.json.Value>) -> std.json.Value {
+// The parent's server gets no probe or port settings in a clone. A worker stops
+// as its parent does; a companion replaces the server and its signal.
+fn clone_compose(extensions: Map<str, std.json.Value>, companion: bool) -> std.json.Value {
+    let signal = json_str("SIGTERM")
     let fields: Vec<(str, std.json.Value)> = []
     if extensions.lookup("compose") is .Some(.Object { keys, values }) {
         let names = keys.view_of()
         let entries = values.view_of()
         for i in 0..names.len() {
+            if names[i] == "stop_signal" && !companion { signal = entries[i].clone() }
             if !is_server_setting(names[i]) { fields.push((names[i].clone(), entries[i].clone())) }
         }
     }
-    fields.push(("stop_signal", json_str("SIGTERM")))
+    fields.push(("stop_signal", signal))
     json_object(fields)
 }
 
@@ -101,7 +104,7 @@ fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest)
     draft.readiness_source = .None
     // The image's own probe asks the parent's server.
     draft.healthcheck = .Some(plan.HealthcheckPlan { kind: .None {}, interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5 })
-    extension_set(mut draft, "compose", clone_compose(parent.extensions))
+    extension_set(mut draft, "compose", clone_compose(parent.extensions, request.companion))
     let provenance = (parent.provenance ?? Map.new<str, std.json.Value>()).clone()
     if request.companion {
         draft.data_trees = []
