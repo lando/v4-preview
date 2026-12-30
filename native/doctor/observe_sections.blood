@@ -120,8 +120,7 @@ pub fn observe_certs(paths: state.Paths, host: state.Host, env: state.Env, fix: 
         }
     }
     let trusted = system_trusts_root(root_pem, host)
-    let windows: Option<setup.TrustStore> =
-        if host is .Wsl { setup.inspect_windows_trust(root_file, root_pem) } else { .None }
+    let windows = setup.inspect_windows_trust(root_file, root_pem)
     CertsFacts {
         fix,
         status: "selected",
