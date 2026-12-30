@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import shutil
 from request_capture import AppliedInput, PinnedFile, Recorder, Sandbox, Step
-from request_compare import compare_phases
+from request_compare import ReadCounts, compare_phases
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[1]
 HELPER = "core/container-helper/dist/linux-x64/lando-container-helper"
@@ -167,29 +167,50 @@ def main():
     parser.add_argument("--lifecycle", action="store_true")
     parser.add_argument("--dialect", choices=["docker", "podman"], action="append")
     parser.add_argument("--case", action="append")
-    parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--jobs", type=int, choices=range(1, 4), default=3)
     parser.add_argument("--pinned-file-cache", type=Path, help="Read-only source cache file/ directory to seed pinned inputs")
     parser.add_argument("corpus", type=Path, nargs="+")
     args = parser.parse_args()
     output = args.output.resolve()
-    output.mkdir(mode=0o700)
-    (output / "home").mkdir()
     oracle = args.oracle.resolve()
+    probe = args.probe.resolve()
+    cli = args.native_cli.resolve()
+    dialects = args.dialect or ["docker", "podman"]
+    run = {
+        "oracle": str(oracle),
+        "probe": sha256(probe.read_bytes()).hexdigest(),
+        "cli": sha256(cli.read_bytes()).hexdigest(),
+        "dialects": dialects,
+        "lifecycle": args.lifecycle,
+        "corpora": [str(corpus.resolve()) for corpus in args.corpus],
+        "pinnedCache": str(args.pinned_file_cache.resolve()) if args.pinned_file_cache else None,
+    }
+    output.mkdir(mode=0o700, exist_ok=True)
+    manifest = output / "run.json"
+    if manifest.exists():
+        if json.loads(manifest.read_text()) != run:
+            parser.error("output belongs to a different run; use a new output directory")
+    elif any(output.iterdir()):
+        parser.error("output directory is not empty and has no run manifest")
+    else:
+        manifest.write_text(json.dumps(run, indent=2))
+    (output / "home").mkdir(exist_ok=True)
     version = json.loads((oracle / "engine/package.json").read_text())["version"]
     ref = output / "ref"
     adapter = ref / "native/provider/runtime"
-    adapter.mkdir(parents=True)
+    adapter.mkdir(parents=True, exist_ok=True)
     shutil.copy2(HERE / "request-reference.ts", adapter)
     planner = ref / "native/acceptance/oracle"
-    planner.mkdir(parents=True)
+    planner.mkdir(parents=True, exist_ok=True)
     for name in ("plan.ts", "plan_app.ts"):
         shutil.copy2(NATIVE / "acceptance/oracle" / name, planner)
     for name in ("core", "engine", "node_modules", "plugins", "sdk"):
-        (ref / name).symlink_to(oracle / name, target_is_directory=True)
-    dialects = args.dialect or ("docker", "podman")
+        link = ref / name
+        if not link.is_symlink():
+            link.symlink_to(oracle / name, target_is_directory=True)
     steps = [("apply", "apply")]
     if args.lifecycle:
-        steps += [("restart", "restart"), ("stop", "stop"), ("resume", "apply"),
+        steps += [("warm-start", "apply"), ("restart", "restart"), ("stop", "stop"), ("resume", "apply"),
                   ("keep-data", "keep-data"), ("recreate", "apply"), ("destroy", "destroy")]
     cases = []
     for corpus in args.corpus:
@@ -199,23 +220,41 @@ def main():
             stored = corpus / "o" / f"{app.name}.json"
             workspace = output / f"{corpus.name}-{i}"
             cases.append((app, stored if stored.exists() else None, workspace))
+    if len({workspace for _, _, workspace in cases}) != len(cases):
+        parser.error("corpora must have distinct directory names")
 
     def record(case):
         app, stored, workspace = case
-        result = run_case(app, stored, workspace, ref, args.probe.resolve(), oracle / HELPER,
-                          version, dialects, steps, args.native_cli.resolve(), args.pinned_file_cache)
+        completed = workspace / "result.json"
+        if completed.exists():
+            previous = json.loads(completed.read_text())
+            if previous["fixture"] != app.name:
+                raise SystemExit(f"{workspace}: corpus order changed; use a new output directory")
+            return previous["counts"]
+        if workspace.exists():
+            # A partial fixture cannot resume an in-memory engine's state.
+            shutil.rmtree(workspace)
+        result = run_case(app, stored, workspace, ref, probe, oracle / HELPER,
+                          version, dialects, steps, cli, args.pinned_file_cache)
         counts = Counter()
+        phases: dict[str, str] = {}
+        read_counts: dict[str, dict[str, ReadCounts]] = {}
         if "planner" not in result:
             for dialect in dialects:
-                compared = compare_phases(workspace, dialect, [name for name, _ in steps])
-                result.update(compared)
-                counts.update(f"{phase}: {outcome}" for phase, outcome in compared.items())
+                compared, reads = compare_phases(workspace, dialect, [name for name, _ in steps])
+                phases.update(compared)
+                read_counts.update(reads)
+            counts.update(f"{phase}: {outcome}" for phase, outcome in phases.items())
         else:
             category = "planner-process-error" if "plannerProcess" in result["planner"] else "planner-refusal"
             counts[category] += 1
             for dialect, native in result["nativeAdmission"].items():
                 counts[f"{dialect} after planner refusal: {native['outcome']}"] += 1
-        (workspace / "result.json").write_text(json.dumps({"fixture": app.name, **result}, indent=2))
+        pending = completed.with_suffix(".tmp")
+        pending.write_text(json.dumps({
+            "fixture": app.name, "counts": counts, "reads": read_counts, **result, **phases,
+        }, indent=2))
+        pending.replace(completed)
         return counts
 
     counts = Counter()
