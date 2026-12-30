@@ -17,6 +17,16 @@ pub struct DatabaseAtRest {
     pub running: bool,
     /// Its data is half replaced. It is settled once the database has stopped.
     pub unsettled: bool,
+    /// It started moments ago, as after a killed command that had just restarted it, and may still be recovering.
+    pub starting: bool,
+}
+
+const STARTING_NS: i64 = 60_000_000_000
+
+priv fn started_recently(state: ContainerState) -> bool needs { std.sys.Clock } {
+    let at = std.time.parse_rfc3339(state.StartedAt ?? return false) ?? return false
+    let age = std.sys.Clock.wall().ns - at.ns
+    state.Running && age >= 0 && age < STARTING_NS
 }
 
 pub fn DatabaseVolume.store(database: DatabaseVolume) -> plan.DataStorePlan {
@@ -62,8 +72,8 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
     let control = control_of(token)
     with_retained_locks(check, 0, { => try {
         let marker = volume_publication_path(check.paths, target.lock_key)
-        reclaim_database_stages(client, topology)
         let first = finish_database_publication(check, engine.identity(), activation, target, false, if may_defer { .Defer } else { .Refuse })?
+        tidy_helpers(client, check.paths, token)
         let volume = locate_retained_volume(check, topology, target.store)? ??
             fail Failure.Refused { message: "The database volume does not exist." }
         let container = inspect_container(client, container_name(topology, service), control)? ??
@@ -77,7 +87,7 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
         let old = container.State ?? fail Failure.Refused { message: "The database container state could not be read." }
         let id = owned_container_id(owned)
         let unsettled = first == .Deferred
-        let observed = before_stop(owned, DatabaseAtRest { running: old.Running, unsettled })?
+        let observed = before_stop(owned, DatabaseAtRest { running: old.Running, unsettled, starting: started_recently(old) })?
         let replaced = false
         let may_restart = true
         if unsettled {
@@ -91,7 +101,7 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
                     fail error
                 },
             }
-            if replaced { may_restart = opens(observed, read_settled_version(check, target, volume) ?? .Unknown("its version record could not be read")) }
+            if replaced { may_restart = opens(observed, read_settled_version(check, target, volume, topology.provider) ?? .Unknown("its version record could not be read")) }
         }
         let stopped: Result<(), Failure> = if old.Running && !unsettled { try stop_container(client, id, control) } else { .Ok(()) }
         let database = DatabaseVolume { check: check.clone(), topology: topology.clone(), target: target.clone(),
@@ -171,7 +181,7 @@ pub fn stream_database_archive(database: DatabaseVolume, emit: ([u8]) -> bool)
     let body = json_object([
         ("Image", q(image)), ("Cmd", json_string_array(cmd)), ("Entrypoint", "[]"),
         ("User", q("0")), ("AttachStdout", "true"), ("AttachStderr", "true"), ("HostConfig", host),
-        ("Labels", database_helper_labels(database.store().name, database.topology.provider)?),
+        ("Labels", database_helper_labels(database.store().name, database.topology.provider, client.runtime.data_root)?),
     ])
     let uuid = std.Uuid.v4() ?? fail Failure.Refused { message: "Could not allocate a storage helper identity." }
     let id = create_container(client, "lando-volume-archive-${uuid.text()}", ContainerRequest { body, gateway_priority: false }, control)?

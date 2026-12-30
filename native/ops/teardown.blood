@@ -283,6 +283,7 @@ fn Site.stop_running(site: Site, engine: provider_runtime.CheckedEngine, lock: s
     if whole { stop_app_workers(record, site.paths, .Stop)? }
     let kept: Option<Vec<str>> = .None
     let warnings = Vec.new<Warning>()
+    let abandoned = provider_runtime.reclaim_abandoned_helpers(engine, site.paths, site.cancel)
     let runs = observe_app(engine, record.id, record_root(record), site.cancel)?
     if whole { let _ = withdraw_routes(record, site.paths)? } else {
         let up = services_up(record, runs)
@@ -290,6 +291,7 @@ fn Site.stop_running(site: Site, engine: provider_runtime.CheckedEngine, lock: s
         for warning in site.keep_routes(record, up)? { warnings.push(warning.clone()) }
         kept = .Some(up)
     }
+    if !abandoned.is_empty() { warnings.push(abandoned_warning(abandoned)) }
     if down.receipts.is_empty() {
         let result = nothing_stopped(record.name)
         result.services_kept_running = kept

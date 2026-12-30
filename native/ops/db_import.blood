@@ -128,6 +128,7 @@ priv fn import_locked(session: AppSession, locked: state.AppMutation, asked: DbI
                 if !asked.confirmed { confirmed_import(service, confirm)? }
                 return .Ok(version)
             }
+            if state.starting { let _ = wait_for_database_query(engine, live, session.cancel, ready, DB_IMPORT)? }
             let count = database_query(engine, live, session.cancel, occupancy, DB_IMPORT)?
             if count != "0" && !asked.confirmed { confirmed_import(service, confirm)? }
             let version = database_query(engine, live, session.cancel, version_client, DB_IMPORT)?

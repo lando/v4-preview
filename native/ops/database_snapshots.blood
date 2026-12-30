@@ -241,7 +241,8 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
                 let observed = try {
                     if !state.running { fail .ServiceNotRunning { service: target.service.clone(), state: .None, exit_code: .None } }
                     let spec = database_client(record, target.service, .Version, command)?
-                    database_query(engine, owned, session.cancel, spec, command)?
+                    if state.starting { wait_for_database_query(engine, owned, session.cancel, spec, command)? }
+                    else { database_query(engine, owned, session.cancel, spec, command)? }
                 }
                 match observed {
                     .Ok(value) => if value.is_empty() {

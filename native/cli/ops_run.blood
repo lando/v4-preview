@@ -141,7 +141,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             completed(id, std.json.encode(result), info_text(result), [], inv)
         },
         "app:exec" => executed(id, request, input, inv),
-        "db:export" => exported_database(request, input, inv),
+        "db:export" => provide { AppImageProgress } { exported_database(request, input, inv) },
         "db:import" => provide { AppImageProgress } { imported_database(request, input, inv) },
         "db:snapshot" => provide { AppImageProgress } { snapshot_database(request, input, inv) },
         "db:snapshots" => listed_database_snapshots(request, input, inv),

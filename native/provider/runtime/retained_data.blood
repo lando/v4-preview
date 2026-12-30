@@ -83,12 +83,12 @@ fn volume_coordination_key(socket: str, name: str) -> str {
 }
 
 /// What the files of a stopped, settled volume say about the server that wrote them.
-fn read_settled_version(check: RetainedCheck, target: RetainedStore, volume: OwnedVolume) -> RetainedDataEvidence
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+fn read_settled_version(check: RetainedCheck, target: RetainedStore, volume: OwnedVolume, provider: str) -> RetainedDataEvidence
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } fails { Failure } {
     let contract = target.contract ?? return .Unknown("it has no version contract")
     if contract.series.is_none() || !target.nested_targets.is_empty() { return .Unknown("its version record could not be read") }
     let files = version_relative_paths(contract) ?? return .Unknown("its version record could not be read")
-    decode_offline_records(offline_version_records(check.client, volume, files, check.cancel)?, files.len(), target.contract)
+    decode_offline_records(offline_version_records(check.client, volume, files, provider, check.cancel)?, files.len(), target.contract)
 }
 
 priv fn unproved_mount(service: str) -> Failure {
@@ -201,10 +201,10 @@ priv fn probe_retained_volume(check: RetainedCheck, engine: EngineIdentity, acti
         }
         paths
     } else { [] }
-    let raw = offline_version_records(check.client, volume, files, check.cancel)?
+    let raw = offline_version_records(check.client, volume, files, topology.provider, check.cancel)?
     let evidence = if raw.starts_with("interrupted\0") {
         finish_database_publication(check, engine, activation, target, true, .Stop)?
-        offline_version_records(check.client, volume, files, check.cancel)?
+        offline_version_records(check.client, volume, files, topology.provider, check.cancel)?
     } else { raw.clone() }
     let current = locate_retained_volume(check, topology, target.store)?
     if !(current is .Some(value) && owned_volume_generation(value) == owned_volume_generation(volume)) ||
@@ -289,7 +289,6 @@ pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, acti
         if !keys.contains(item.lock_key) { keys.push(item.lock_key.clone()) }
     }
     keys.sort()
-    if !stores.is_empty() { reclaim_database_stages(client, topology) }
     let check = RetainedCheck { client, paths: locked.installation(), cancel: token, stores, keys }
     with_retained_locks(check, 0, { => try {
         let reads: Vec<RetainedDataRead> = []
@@ -297,6 +296,7 @@ pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, acti
             let evidence = probe_retained_volume(check, engine.identity(), activation, target)?
             reads.push(RetainedDataRead { service: target.service.clone(), evidence })
         }
+        if !check.stores.is_empty() { tidy_helpers(check.client, check.paths, token) }
         use(reads)
     } })?
 }

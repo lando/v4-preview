@@ -72,41 +72,6 @@ fn UnfinishedPublication.tell(site: UnfinishedPublication, outcome: PublicationO
     }
 }
 
-/// Removes the staging copies that killed imports of this app left behind. The caller holds the app's lock,
-/// so no import of this app is running. What cannot be proven or removed now stays for the next command.
-fn reclaim_database_stages(client: Client, topology: plan.AppPlanBase)
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
-    let _ = try reclaim_stages(client, topology, engineapi.Control { deadline_ms: 10000 })
-}
-
-priv fn reclaim_stages(client: Client, topology: plan.AppPlanBase, control: engineapi.Control)
-    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } fails { Failure } {
-    let path = engineapi.path_with_query("/volumes", [("filters", "{\"label\":[\"dev.lando.database-stage\"]}")])
-    let found = get(client, path, control, "db.stage.list")?
-    if found.status != 200 { return }
-    let volumes = parse_or_fail(found, "db.stage.list")?.get("Volumes") ?? return
-    let .List { items } = volumes else { return }
-    for item in items.view_of() {
-        let name = jstr(item, "Name") ?? continue
-        let labels = item.get_view("Labels") ?? continue
-        let id = jstr(labels, "dev.lando.database-stage") ?? continue
-        if name != "lando-db-stage-$id" || jstr(labels, VOLUME_OWNER_LABEL) != .Some(app_root(topology)) { continue }
-        let users = engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", "{\"volume\":[${q(name)}]}")])
-        let listed = get(client, users, control, "db.stage.users")?
-        if listed.status != 200 { continue }
-        let .List { items: rows } = parse_or_fail(listed, "db.stage.users")? else { continue }
-        let free = true
-        for row in rows.view_of() {
-            let holder = jstr(row, "Id") ?? ""
-            let container: Option<ContainerInspect> = if holder.is_empty() { .None } else { inspect_container(client, holder, control)? }
-            if container is .Some(value) && abandoned_database_helper(value, topology.provider) {
-                remove_container_by_id(client, holder, control)?
-            } else { free = false }
-        }
-        if free { let _ = delete(client, volume_path(client, name), control, "db.stage.remove")? }
-    }
-}
-
 test "database commands and activation name the interrupted work as the reference does" {
     assert publication_action(.Some("import"), false) == "restore"
     assert publication_action(.Some("upgrade"), false) == "upgrade"
