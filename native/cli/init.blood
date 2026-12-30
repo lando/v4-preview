@@ -140,7 +140,7 @@ fn run_bundled_init(inv: Invocation) -> Option<u8>
 }
 
 priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<InitManifest>, destination: str, recipe: str, paths: state.Paths, settings: state.Json) -> u8
-    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, HostSignals } {
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost, HostSignals } {
     let store = acquire.Store { user_cache_root: paths.roots.user_cache_root.clone(), user_data_root: paths.roots.user_data_root.clone() }
     if (try acquire.prepare_source_leases(store)).is_err() { return init_unavailable(inv, recipe, "cannot open the source cache.") }
     let selected = if !recipe.is_empty() { recipe.clone() } else if init_is_interactive(inv, input) {
@@ -153,7 +153,7 @@ priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<
 }
 
 priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifest, destination: str, data_root: str, settings: state.Json) -> u8
-    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, HostSignals } {
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost, HostSignals } {
     let cwd = try { std.sys.Fs.resolve(".")? } catch { std.sys.IoError { .. } => return init_unavailable(inv, row.id, "cannot resolve the working directory.") }
     let directory = std.path.normalize(if destination.starts_with("/") { destination.clone() } else { std.path.join(cwd, destination) })
     let supplied = landofile.json_object()
@@ -215,18 +215,6 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
     let .Some(rendered) = rendered else {
         return init_unavailable(inv, row.id, "the bundled scaffold could not be rendered.")
     }
-    let bytes = Vec.new<u8>()
-    for file in rendered.files {
-        if file.path == ".lando.yml" { continue }
-        bytes.push_str(file.path)
-        bytes.push(0)
-        bytes.push_str(file.content)
-        bytes.push(0)
-    }
-    bytes.push_str(".lando.yml")
-    bytes.push(0)
-    bytes.push_str(rendered.landofile)
-    bytes.push(0)
     let uuid = [0u8; 36]
     if templates.Publication.receipt_id(mut uuid) != 0 { return init_unavailable(inv, row.id, "receipt creation failed.") }
     let root = try { canonical_init_root(directory)? } catch {
@@ -237,20 +225,16 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
             return init_answer_failure(inv, .Manifest)
         },
     }
-    let parts = root.split("/")
-    let base = parts[parts.len() - 1]
-    let safe_base = ""
-    for c in base.chars() {
-        if c < 128 && (std.text.is_ascii_alnum(c.to_u8()) || "-_.".contains(std.text.from_scalar(c))) {
-            safe_base.push_scalar(c)
-        } else { safe_base.push("-") }
+    if (try std.sys.Fs.exists(root)) == .Ok(true) {
+        try { landofile.recover_project(root, data_root)? } catch {
+            error => return init_failure(inv, InitDiagnostic { tag: error.tag.clone(),
+                message: error.message.clone(), remediation: error.remediation.clone() }),
+        }
     }
-    let key = "$safe_base-${std.enc.hex_str(std.crypto.sha256(root))}"
-    let journal = std.path.join(data_root, "managed-files/$key")
     let reviewed = false
     let timer = std.time.Timer.start()
     let code = if review {
-        let preview = templates.Publication.init_batch(root, journal, bytes, 3)
+        let preview = inspect_init_scaffold(root, rendered)
         if preview == 0 || preview == 16 {
             let reduced = preview == 16
             let info = InitReview { name: name.clone(), directory: directory.clone(), recipe: row.id.clone(),
@@ -274,9 +258,9 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
             }
             reviewed = true
             timer = std.time.Timer.start()
-            templates.Publication.init_batch(root, journal, bytes, if reduced { 2 } else { 1 })
+            commit_init_scaffold(root, data_root, rendered, .Some(preview))
         } else { preview }
-    } else { templates.Publication.init_batch(root, journal, bytes, 0) }
+    } else { commit_init_scaffold(root, data_root, rendered, .None) }
     if code == 1 || code == 2 {
         if code == 2 { return init_answer_failure(inv, .Manifest) }
         return init_failure(inv, InitDiagnostic { tag: "TemplateTargetError",

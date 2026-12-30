@@ -1,6 +1,9 @@
 Package {
     name: "landofile_cli"
     entry: "landofile_cli.main"
-    caps: [.Fs, .Stdio, .Env]
-    deps: [Dep { name: "landofile", caps: [.Fs, .Env], allow_ffi: true }]
+    caps: [.Fs, .Stdio, .Env, .Clock, .Process]
+    deps: [
+        Dep { name: "landofile", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+    ]
 }

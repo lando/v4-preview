@@ -78,3 +78,18 @@ lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native checks the bytes and private mode of a pending removal's backup again
+before unlinking the source. TypeScript recovery calls
+[`publishBatchEntry`](../managed-file/src/batch-recovery.ts#L194), whose
+[remove branch](../managed-file/src/batch-entry.ts#L269) checks the source
+but not the backup. The v3 journal and lock are shared; the check differs.
+
+To reproduce on a disposable Lando 3 app with a `.lando.recipe.yml` layer:
+
+1. Run `lando app:config:translate --from lando3 --write` under a debugger and
+   kill it just before `unlink(".lando.recipe.yml")`.
+2. Overwrite `.lando.recipe.yml.bak.<digest>` and change its mode to `0644`.
+3. Run `lando app:config`. TypeScript succeeds and removes the source despite
+   the damaged backup. Native must leave the source and journal in place and
+   name both paths in the error.
