@@ -1,0 +1,79 @@
+namespace ops
+
+fn needs_managed_ssh(app: plan.AppPlan) -> bool {
+    app.id != "global" && (app.services.values_view().any { service => overlays.eligible(service, .Ssh) })
+}
+
+fn agent_unavailable() -> Warning {
+    Warning {
+        code: "LANDO_SSH_AGENT_UNAVAILABLE",
+        message: "The managed SSH agent is not running or did not answer. Starting without SSH agent forwarding.",
+        remediation: "Check the global ssh-agent service with `lando global:status`, then restart the app.",
+        context: [("phase", "start"), ("error", "SshAgentUnavailableError"), ("reason", "sidecar-not-running")],
+    }
+}
+
+fn worker_failure(error: router.WorkerError) -> Failure {
+    match error {
+        .Overlay(.Collision { feature, service, target }) => .Plan {
+            message: "Service $service mounts $target, reserved for $feature.",
+            remediation: "Move the mount to another target, then retry.",
+        },
+        .Overlay(.ApprovalRequired(_)) => .Plan {
+            message: "Host agent forwarding has not been approved.",
+            remediation: "Remove host agent forwarding from the Landofile, then retry.",
+        },
+        .Overlay(_) | .Launch | .Delivery | .UnsafeState | .Lock | .Identity | .Shutdown => .Provider {
+            message: "Lando could not manage the app's host integrations ($error).",
+            remediation: "Check the app's worker state and permissions with `lando doctor`, then retry.",
+            operation: "workers",
+        },
+    }
+}
+
+// A socket alone does not prove which engine owns the managed agent volume.
+fn AppSession.ready_agent(session: AppSession, engine: provider_runtime.CheckedEngine) -> Option<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, state.StateHost }
+    fails { Failure } {
+    let global = match try provider_runtime.read_applied_plan(session.paths, session.desired.provider, "global") {
+        .Ok(.Some(record)) => record,
+        .Ok(.None) => return .None,
+        .Err(error) => fail provider_failure(error, "inspect"),
+    }
+    let data = session.paths.roots.user_data_root
+    let store = router.managed_ssh_volume(session.desired, data, global) ?? return .None
+    let run = match try provider_runtime.inspect_service(engine, global, "ssh-agent", session.cancel) {
+        .Ok(.Some(found)) => found,
+        .Ok(.None) => return .None,
+        .Err(error) => fail provider_failure(error, "inspect"),
+    }
+    if !run.running || !router.managed_ssh_ready(data) { return .None }
+    for actual in run.mounts {
+        if actual.kind == "volume" && actual.target == overlays.SSH_DIR && actual.source == .Some(store.clone()) {
+            return .Some(global)
+        }
+    }
+    .None
+}
+
+fn AppSession.overlay_config(session: AppSession, engine: provider_runtime.CheckedEngine, helper: router.ContainerHelperArtifact)
+    -> router.OverlayConfig
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, state.StateHost }
+    fails { Failure } {
+    let config = router.OverlayConfig {
+        data_root: session.paths.roots.user_data_root.clone(), home: state.resolve_host_home(state.Env.from_process()),
+        agents: .Unsupported, proxy: .Published { helper_digest: helper.digest.clone(), transport: .Local },
+    }
+    if needs_managed_ssh(session.desired) {
+        config.ready_global = session.ready_agent(engine)?
+        if config.ready_global.is_some() { config.agents = .BindDirectory }
+    }
+    config
+}
+
+fn AppSession.stop_workers(session: AppSession, cleanup: router.WorkerCleanup)
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost }
+    fails { Failure } {
+    let app = state.AppRef { id: session.desired.id.clone(), root: session.desired.root.clone() }
+    if (try router.stop_workers(app, session.paths.roots.user_data_root, cleanup)) is .Err(error) { fail worker_failure(error) }
+}

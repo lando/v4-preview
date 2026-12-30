@@ -82,16 +82,16 @@ fn apply_with_retained_data(session: AppSession, change: Change, prepared: provi
     -> provider_runtime.ApplyOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll,
         std.sys.Process, std.sys.Random, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     if change.previous.is_some() {
-        return provider_runtime.apply(change.engine, change.lock, prepared, session.cancel) catch {
+        return provider_runtime.apply(change.lock, prepared, session.cancel) catch {
             error => fail provider_failure(error, "apply"),
         }
     }
     let outcome: Result<provider_runtime.ApplyOutcome, Failure> = .Err(.Cancelled)
-    provider_runtime.with_retained_data(change.engine, change.lock, prepared, session.cancel, { checked, reads =>
+    provider_runtime.with_retained_data(change.lock, prepared, session.cancel, { checked, reads =>
         outcome = try {
             admit_retained_versions(change.record.topology(), reads)?
             session.recheck_approval()?
-            provider_runtime.apply(change.engine, change.lock, checked, session.cancel) catch {
+            provider_runtime.apply(change.lock, checked, session.cancel) catch {
                 error => fail provider_failure(error, "apply"),
             }
         }

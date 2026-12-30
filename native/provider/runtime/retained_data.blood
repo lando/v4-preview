@@ -152,44 +152,32 @@ priv fn with_retained_locks(check: RetainedCheck, index: u64, use: () -> Result<
     with_retained_locks(check, index + 1, use)?
 }
 
-priv fn pin_version_image(check: RetainedCheck, target: RetainedStore, service: plan.ServicePlan)
-    -> Option<(str, plan.ServicePlan)> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+priv fn pin_version_image(target: RetainedStore, image: RealizedImage) -> Option<(str, RealizedImage)> {
     let series = target.contract.series ?? return .None
     let version = series.image_version ?? return .None
-    let .Some(.Ref { value: artifact }) = service.artifact else { return .None }
-    if features_of(service)?.buildSteps.any({ step => step.phase != "app" }) { return .None }
-    let control = control_of(check.cancel)
-    let local = local_image(check.client, service, artifact, control)?
-    let digest = local.artifact.digest.clone() ?? return .None
-    let response = get(check.client, image_path(check.client, local.reference), control, "volume.version.image")?
-    if response.status != 200 { return .None }
-    let body = parse_or_fail(response, "volume.version.image")?
-    let image = match try std.json.decode<ImageInspect>(body_text(response)) {
-        .Ok(value) => value,
-        .Err(_) => return .None,
-    }
-    if repo_digest(image, local.reference) != .Some(digest) { return .None }
-    let config = body.get_view("Config") ?? return .None
-    let .List { items } = config.get_view("Env") ?? return .None else { return .None }
+    let id = image.id.clone() ?? return .None
+    if id.is_empty() { return .None }
+    let config = image.config ?? return .None
+    let items = config.Env ?? return .None
     let prefix = "${version.env}="
     let found: Option<str> = .None
-    for item in items.view_of() {
-        if item is .Str { value } && value.starts_with(prefix) {
+    for value in items {
+        if value.starts_with(prefix) {
             if found.is_some() { return .None }
             found = .Some(value[prefix.len()..].clone())
         }
     }
-    let pinned = service.clone()
-    pinned.artifact = .Some(.Ref { value: local.artifact.clone() })
+    let pinned = image.clone()
+    pinned.reference = id
     .Some((found ?? return .None, pinned))
 }
 
 // The continuation consumes the prepared plan while the reference physical-volume locks are held.
-pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply,
+pub fn with_retained_data(locked: state.AppMutation, prepared: PreparedApply,
     token: CancelToken, use: (PreparedApply, Vec<RetainedDataRead>) -> ())
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
-    let client = engine_client(engine, token)?
+    let client = engine_client(prepared.engine, token)?
     require_locked_app(locked, prepared.plan)?
     let stores = retained_stores(prepared.plan, client.runtime.socket)?
     let keys: Vec<str> = []
@@ -204,9 +192,9 @@ pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, prep
         for target in check.stores {
             let evidence = probe_retained_volume(check, current.plan, target)?
             if evidence is .Records { contents, .. } {
-                let service = current.plan.services.get_cloned(target.service) ?? fail Failure.MissingService { service: target.service.clone() }
-                if pin_version_image(check, target, service)? is .Some(image) {
-                    current.plan.services.insert(target.service.clone(), image.1)
+                let realized = current.images.get_cloned(target.service) ?? fail Failure.MissingService { service: target.service.clone() }
+                if pin_version_image(target, realized) is .Some(image) {
+                    current.images.insert(target.service.clone(), image.1)
                     reads.push(RetainedDataRead {
                         service: target.service.clone(), evidence: .Records { contents: contents.clone(), planned: .Some(image.0) },
                     })

@@ -62,6 +62,12 @@ class FakeEngine:
         self.exec_stdin = {}
         self.disconnect_ids = []
         self.created_labels = None
+        self.container_id = "cid"
+        self.container_count = 0
+        self.seeded = False
+        self.cut: tuple[str, bool] | None = None
+        self.cut_entered = threading.Event()
+        self.cut_release = threading.Event()
         self.running = False
         self.docker_image = False
         self.attached = {}
@@ -221,11 +227,20 @@ class FakeEngine:
             self.send(c, status, json.dumps({"error": DAEMON_PAYLOAD}))
             return
         if "/containers/create" in route and method == "POST":
+            if self.scenario == "interrupted":
+                if self.created_labels is not None:
+                    self.send(c, 409)
+                    return
+                self.container_count += 1
+                self.container_id = f"cid-{self.container_count}"
             self.created_labels = json.loads(body)["Labels"]
-            self.send(c, 201, '{"Id":"cid"}')
+            if not self.interrupt_reply(c, "create"):
+                self.send(c, 201, json.dumps({"Id": self.container_id}))
             return
         if route.endswith("/archive") and method == "PUT":
-            self.send(c, 200, b"")
+            self.seeded = True
+            if not self.interrupt_reply(c, "archive"):
+                self.send(c, 200, b"")
             return
         if route.endswith("/start") and "/containers/" in route and "/exec/" not in route:
             if self.scenario == "resume":
@@ -236,7 +251,8 @@ class FakeEngine:
                 time.sleep(30)
                 return
             self.running = True
-            self.send(c, 204, b"")
+            if not self.interrupt_reply(c, "start"):
+                self.send(c, 204, b"")
             return
         if route == "/v6.0.0/containers/cid/restart" and method == "POST":
             self.send(c, 204, b"")
@@ -251,6 +267,11 @@ class FakeEngine:
             elif self.scenario == "remove":
                 self.send(c, 200, json.dumps([{"Id": "globalcid", "Labels": {"dev.lando.app": "global"}},
                                               {"Id": "othercid", "Labels": {"dev.lando.app": "other"}}]))
+            elif self.scenario == "interrupted":
+                rows = [] if self.created_labels is None else [{
+                    "Id": self.container_id, "Names": ["/lando-app--web"], "Labels": self.created_labels,
+                }]
+                self.send(c, 200, json.dumps(rows))
             else:
                 labels = self.labels_json()
                 labels["dev.lando.service"] = "web"
@@ -260,21 +281,23 @@ class FakeEngine:
                 }]))
             return
         if route.startswith("/v6.0.0/containers/") and method == "DELETE":
-            if self.scenario == "docker":
+            if self.scenario in ("docker", "interrupted"):
                 self.created_labels = None
+                self.seeded = self.running = False
             self.send(c, 204, b"")
             return
         if route.startswith("/v6.0.0/containers/") and route.endswith("/json") and method == "GET":
             name = route[len("/v6.0.0/containers/"):-5]
             import urllib.parse
             name = urllib.parse.unquote(name)
-            if self.scenario in ("resume", "helper", "docker"):
-                if self.created_labels is None or name not in ("cid", "lando-app--web"):
+            if self.scenario in ("resume", "helper", "docker", "interrupted"):
+                if self.created_labels is None or name not in (self.container_id, "lando-app--web"):
                     self.send(c, 404)
                     return
                 self.send(c, 200, json.dumps({
-                    "Id": "cid", "Name": "/lando-app--web",
-                    "State": {"Status": "running" if self.running else "created", "Running": self.running},
+                    "Id": self.container_id, "Name": "/lando-app--web",
+                    "State": {"Status": "running" if self.running else "created", "Running": self.running,
+                              "StartedAt": "2026-10-01T00:00:00Z" if self.running else "0001-01-01T00:00:00Z"},
                     "Config": {"Labels": self.created_labels},
                     "NetworkSettings": {"Networks": self.attached},
                 }))
@@ -380,6 +403,19 @@ class FakeEngine:
         # non-upgrade app step
         c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multipart-stream\r\nConnection: close\r\n\r\n")
         self.exec_stdin["appstep"] = 0
+
+    def interrupt_reply(self, c: socket.socket, stage: str) -> bool:
+        """Interrupt once, after the daemon changed state but before its reply."""
+        cut = self.cut
+        if cut is None or cut[0] != stage:
+            return False
+        self.cut = None
+        self.cut_entered.set()
+        if cut[1]:
+            self.cut_release.wait(15)
+        else:
+            self.send(c, 500)
+        return True
 
     def close(self):
         self.stop = True
@@ -557,13 +593,13 @@ def main():
         engine = FakeEngine(plan, "build-cancel")
         plan_file = Path(engine.dir.name) / "build-cancel.plan"
         plan_file.write_text(json.dumps(plan))
-        with subprocess.Popen([str(probe), str(plan_file), engine.path, "apply"],
+        with subprocess.Popen([str(probe), str(plan_file), engine.path, "prepare"],
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
             try:
                 entered = engine.start_entered.wait(5)
                 child.terminate()
                 _, stderr = child.communicate(timeout=5)
-                check("cancelling an image build does not mutate containers",
+                check("cancelling image preparation does not mutate containers",
                       entered and child.returncode == 130 and
                       not any("/containers/" in path and method != "GET"
                               for method, path, _ in engine.requests),
@@ -581,13 +617,21 @@ def main():
                 plan["services"]["web"]["artifact"]["digest"] = digest
             engine = FakeEngine(plan, "docker")
             try:
+                desired = Path(root) / "plan.json"
+                desired.write_text(json.dumps(plan))
+                preparing = subprocess.run([str(probe), str(desired), engine.path, "prepare", "--docker"],
+                                           capture_output=True, text=True, timeout=30)
+                source = "tag" if digest is None else "digest"
+                check(f"prepare pulls Docker image by {source} before creating app resources",
+                      preparing.returncode == 0 and engine.docker_image and
+                      engine.created_labels is None and not engine.networks,
+                      preparing.stderr.strip())
                 first = run_apply(probe, plan, engine, docker=True)
                 warm = run_apply(probe, plan, engine, docker=True)
                 pulls = [path for method, path, _ in engine.requests
                          if method == "POST" and path.startswith("/v1.44/images/create?")]
                 creates = [path for method, path, _ in engine.requests
                            if method == "POST" and path.startswith("/v1.44/containers/create?")]
-                source = "tag" if digest is None else "digest"
                 check(f"Docker pulls by {source}, then reuses the same container",
                       first.returncode == warm.returncode == 0 and
                       json.loads(first.stdout)["created"] == ["web"] and
@@ -704,10 +748,10 @@ def main():
             engine.release_start.set()
             retry = subprocess.run([*args, "apply"], capture_output=True, text=True, timeout=30)
             outcome = json.loads(retry.stdout) if retry.returncode == 0 else {}
-            check("SIGKILL after create resumes with the same container",
-                  at_start and outcome.get("reused") == ["web"] and outcome.get("started") == ["web"]
-                  and sum("/containers/create" in path for _, path, _ in engine.requests) == 1
-                  and not any(method == "DELETE" for method, _, _ in engine.requests),
+            check("SIGKILL before first start replaces the unstarted container",
+                  at_start and outcome.get("created") == ["web"] and outcome.get("started") == ["web"]
+                  and sum("/containers/create" in path for _, path, _ in engine.requests) == 2
+                  and any(method == "DELETE" for method, _, _ in engine.requests),
                   f"rc={retry.returncode} outcome={outcome} err={retry.stderr.strip()[:120]}")
             cases = ((False, True, []), (True, False, []), (True, True, ["/v6.0.0/containers/cid/restart"]))
             for running, owned, expected in cases:
@@ -722,6 +766,39 @@ def main():
                       and mutations == expected, f"rc={res.returncode} mutations={mutations}")
         finally:
             engine.close()
+
+    for stage in ("create", "archive", "start"):
+        for kill in (False, True):
+            with tempfile.TemporaryDirectory(dir="/tmp") as root:
+                plan = load_plan(root)
+                engine = FakeEngine(plan, "interrupted")
+                try:
+                    plan_path = Path(root) / "plan.json"
+                    plan_path.write_text(json.dumps(plan))
+                    args = [str(probe), str(plan_path), engine.path]
+                    engine.cut = (stage, kill)
+                    with subprocess.Popen([*args, "apply"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                        reached = engine.cut_entered.wait(10)
+                        if kill:
+                            proc.kill()
+                        proc.communicate(timeout=10)
+                    engine.cut_release.set()
+                    rolled_back = engine.created_labels is None
+                    retry = subprocess.run([*args, "apply"], capture_output=True, text=True, timeout=30)
+                    ready = engine.running and engine.seeded
+                    # Start can only be requested after upload was acknowledged.
+                    expected_id = "cid-1" if kill and stage == "start" else "cid-2"
+                    final_id = engine.container_id
+                    destroy = subprocess.run([*args, "remove"], capture_output=True, text=True, timeout=30)
+                    check(f"{'SIGKILL' if kill else 'failure'} after {stage} recovers and destroys",
+                          reached and proc.returncode == (-9 if kill else 1)
+                          and (kill or stage == "create" or rolled_back)
+                          and retry.returncode == destroy.returncode == 0 and ready
+                          and final_id == expected_id and engine.created_labels is None,
+                          f"rolled_back={rolled_back} ready={ready} id={final_id} retry={retry.stderr} destroy={destroy.stderr}")
+                finally:
+                    engine.cut_release.set()
+                    engine.close()
 
     with tempfile.TemporaryDirectory(dir="/tmp") as root:
         plan = load_plan(root)

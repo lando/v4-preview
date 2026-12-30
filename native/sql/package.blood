@@ -1,6 +1,6 @@
 Package {
     name: "sql"
-    caps: [.Fs, .Env]
+    caps: [.Fs, .Env, .Clock, .Process]
     test_caps: [.Fs]
-    deps: [Dep { name: "plan", caps: [] }, Dep { name: "planner", caps: [.Fs, .Env] }]
+    deps: [Dep { name: "plan", caps: [] }, Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process] }]
 }

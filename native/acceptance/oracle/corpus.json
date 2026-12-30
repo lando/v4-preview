@@ -352,6 +352,14 @@
   },
   "answer": "{\"name\": \"docs-app\", \"services\": {\"search\": {\"type\": \"compose\", \"image\": \"docker.io/library/debian:13-slim\", \"tls\": {\"ca\": {\"inherit\": true}}, \"outboundProxy\": {\"inherit\": true}}}}"
  },
+ "case/ca-file-expressions": {
+  "files": {
+   ".lando.yml": "name: docs-app\nservices:\n  appserver:\n    tls:\n      ca:\n        certs:\n          - \"{{ load('./certs/corporate-root.pem') }}\"\n          - \"{{ import('./certs/team-root.pem') }}\"\n",
+   "certs/corporate-root.pem": "local CA fixture\n",
+   "certs/team-root.pem": "imported CA fixture\n"
+  },
+  "answer": "{\"name\": \"docs-app\", \"services\": {\"appserver\": {\"tls\": {\"ca\": {\"certs\": [\"local CA fixture\\n\", {\"_tag\": \"ImportRef\", \"path\": \"./certs/team-root.pem\", \"basename\": \"team-root.pem\", \"checksum\": \"11f96855901eb08d125a855d15098407e8c51281bb423688427e2bfacf35c9bb\", \"layer\": \"canonical\", \"value\": \"imported CA fixture\\n\"}]}}}}}"
+ },
  "docs/config-corporate-network-trust-5": {
   "files": {
    ".lando.yml": "name: docs-app\nservices:\n  appserver:\n    tls:\n      ca:\n        certs:\n          - \"{{ load('./certs/corporate-root.pem') }}\"\n          - \"{{ import('./certs/team-root.pem') }}\"\n"

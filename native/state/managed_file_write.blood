@@ -1,0 +1,231 @@
+namespace state
+
+pub enum ManagedWrite {
+    Create { bytes: Vec<u8>, mode: u64, secret: bool = false },
+    Replace { bytes: Vec<u8>, before: Option<ManagedFile>, mode: u64 },
+    Remove(ManagedFile),
+}
+
+pub struct ManagedTarget { pub path: str, pub write: ManagedWrite }
+
+pub struct ManagedBatch {
+    pub targets: Vec<ManagedTarget>,
+    pub conditions: Vec<ManagedCondition> = [],
+}
+
+pub struct ManagedReceipt { pub backups: Vec<str> = [] }
+
+fn ensure_managed_dir(path: str)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    if !check_managed_dir(path)? {
+        match try std.sys.Fs.create_dir_mode(path, 0o700) {
+            .Ok(_) => {},
+            .Err(err) => if !(err.kind is .Exists) { fail .Io(path.clone()) },
+        }
+    }
+    verify_managed_dir(path)?
+}
+
+fn verify_managed_dir(path: str)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    let .Some(info) = managed_stat(path)? else { fail .Unsafe(path.clone()) }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Unsafe(path.clone())
+    defer std.sys.Fs.close_quiet(move fd)
+    if !(info.kind is .Dir) || (info.mode & 0o077) != 0 ||
+        StateHost.consent_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 ||
+        (std.sys.Fs.stat_fd(fd) ?? fail .Unsafe(path.clone())) != info {
+        fail .Unsafe(path.clone())
+    }
+}
+
+fn prior_from_file(file: ManagedFile) -> PriorFile {
+    PriorFile { version: FileVersion { digest: file.digest.clone(), mode: file.mode } }
+}
+
+fn managed_entry(target: ManagedTarget, i: u64) -> Option<ManagedEntry> {
+    let name = "$i.stage"
+    let change = match target.write {
+        .Create { bytes, mode, secret } => ManagedChange.Create(StagedFile {
+            name, mode, data: if secret { .Secret } else { .Hashed(managed_digest(bytes)) },
+        }),
+        .Replace { bytes, before, mode } => {
+            let hash = managed_digest(bytes)
+            let prior: Option<PriorFile> = match before {
+                .Some(file) => {
+                    if hash == file.digest && mode_matches(mode, file.mode) { return .None }
+                    .Some(prior_from_file(file))
+                },
+                .None => .None,
+            }
+            ManagedChange.Write(prior, StagedFile { name, data: .Hashed(hash), mode })
+        },
+        .Remove(before) => ManagedChange.Remove(prior_from_file(before)),
+    }
+    .Some(ManagedEntry { path: target.path.clone(), change })
+}
+
+fn publish_managed_backup(location: ManagedLocation, journal: ManagedJournal, index: u64, prior: ManagedFile) -> str
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
+    let entry = journal.entries[index]
+    let primary = "${entry.path}.bak.${prior.digest}"
+    if verified_managed_backup(location, primary, prior.digest)? { return primary }
+    let path = if managed_stat(managed_path(location.root, primary)?)?.is_none() { primary.clone() }
+        else { "$primary.${managed_token(primary)[0..8]}" }
+    let target = managed_path(location.root, path)?
+    let temp = "$index.backup"
+    managed_write(journal.staging_dir, temp, prior.bytes, 0o600, false)?
+    let staged = std.path.join(journal.staging_dir, temp)
+    match try std.sys.Fs.link_os(std.path.OsPath.from_str(staged), std.path.OsPath.from_str(target)) {
+        .Ok(_) => managed_sync(std.path.parent(target) ?? fail .Io(target.clone()))?,
+        .Err(error) => {
+            if error.kind is .Exists { fail .Changed(target.clone()) }
+            if !(error.kind is .Other { code } && code == std.os.EXDEV) { fail managed_io(target, error) }
+            managed_write(location.root, path, prior.bytes, 0o600, true)?
+        },
+    }
+    std.sys.Fs.remove(staged) ?? fail .Io(staged.clone())
+    if !verified_managed_backup(location, path, prior.digest)? {
+        fail .Backup { source: std.path.join(location.root, entry.path), backup: std.path.join(location.root, path) }
+    }
+    path
+}
+
+fn verified_managed_backup(location: ManagedLocation, path: str, digest: str) -> bool needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    match try managed_read(location.root, path, true) {
+        .Ok(.Some(file)) => file.digest == digest,
+        .Ok(.None) | .Err(.Unsafe(_)) => false,
+        .Err(error) => fail error,
+    }
+}
+
+fn stage_managed_target(location: ManagedLocation, journal: ManagedJournal, i: u64, target: ManagedTarget) -> ManagedEntry
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
+    let entry = journal.entries[i].clone()
+    let change = entry.change.clone()
+    match (change, target.write) {
+        (.Create(stage), .Create { bytes, .. }) => {
+            managed_write(journal.staging_dir, stage.name, bytes, 0o600, false)?
+        },
+        (.Write(before, stage), .Replace { bytes, before: captured, .. }) => {
+            if before is .Some(past) && captured is .Some(file) {
+                let backup = publish_managed_backup(location, journal, i, file)?
+                entry.change = .Write(.Some(PriorFile { version: past.version.clone(), backup: .Some(backup) }), stage.clone())
+            }
+            managed_write(journal.staging_dir, stage.name, bytes, 0o600, false)?
+        },
+        (.Remove(past), .Remove(file)) => {
+            let backup = publish_managed_backup(location, journal, i, file)?
+            entry.change = .Remove(PriorFile { version: past.version.clone(), backup: .Some(backup) })
+        },
+        _ => fail .Journal(entry.path.clone()),
+    }
+    entry
+}
+
+fn verify_managed_targets(location: ManagedLocation, entries: Vec<ManagedEntry>)
+    needs { std.sys.Fs, StateHost } fails { ManagedFileError } {
+    for entry in entries {
+        let prior: Option<PriorFile> = match entry.change {
+            .Create(_) => .None,
+            .Write(before, _) => before.clone(),
+            .Remove(before) => .Some(before.clone()),
+        }
+        if !match_prior(read_managed_file(location.root, entry.path)?, prior) {
+            fail .Changed(std.path.join(location.root, entry.path))
+        }
+    }
+}
+
+pub fn run_managed_batch(location: ManagedLocation, batch: ManagedBatch) -> ManagedReceipt
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } fails { ManagedFileError } {
+    let managed_root = std.path.join(location.boundary, "managed-files")
+    std.sys.Fs.make_dir_all(location.boundary) ?? fail .Io(location.boundary.clone())
+    ensure_managed_dir(managed_root)?
+    ensure_managed_dir(location.dir)?
+    let lock = lock_managed(location)?
+    defer lock.release()
+    recover_managed_locked(location)?
+
+    let id = managed_token(location.root)
+    let staging = std.path.join(location.dir, "staging")
+    let workspace = std.path.join(staging, id)
+    let entries: Vec<ManagedEntry> = []
+    let targets: Vec<ManagedTarget> = []
+    let dirs: Vec<str> = []
+    let seen = Set.new<str>()
+    for target in batch.targets {
+        let _ = managed_path(location.root, target.path)?
+        if seen.contains(target.path.clone()) { fail .Unsafe(target.path.clone()) }
+        seen.insert(target.path.clone())
+        let .Some(entry) = managed_entry(target, entries.len()) else { continue }
+        if target.write is .Create { mode, secret, .. } {
+            if mode > 0o7777 || secret && (mode & 0o7077) != 0 { fail .Unsafe(target.path.clone()) }
+            let parent = ""
+            let pieces = target.path.split("/")
+            for i in 0..pieces.len() - 1 {
+                parent = if parent.is_empty() { pieces[i].clone() } else { "$parent/${pieces[i]}" }
+                if !dirs.contains(parent) { dirs.push(parent.clone()) }
+            }
+        }
+        entries.push(entry.clone())
+        targets.push(target.clone())
+    }
+    for path in dirs {
+        if seen.contains(path.clone()) { fail .Unsafe(path.clone()) }
+    }
+    verify_managed_conditions(location.root, batch.conditions, Set.new<str>())?
+    verify_managed_targets(location, entries)?
+    if entries.is_empty() { return ManagedReceipt {} }
+    let journal = ManagedJournal { id, phase: .Staging, staging_dir: workspace.clone(), conditions: batch.conditions.clone(),
+        directories: dirs, entries }
+    write_managed_journal(location, journal)?
+    ensure_managed_dir(staging)?
+    ensure_managed_dir(workspace)?
+    let ready: Vec<ManagedEntry> = []
+    for i in 0..targets.len() { ready.push(stage_managed_target(location, journal, i, targets[i])?) }
+    managed_sync(workspace)?
+    managed_sync(staging)?
+    try {
+        verify_managed_conditions(location.root, journal.conditions, Set.new<str>())?
+        verify_managed_targets(location, ready)?
+    } catch {
+        error => { forget_managed(location, journal)?; fail error },
+    }
+    journal.entries = ready
+    journal.phase = .Committing
+    write_managed_journal(location, journal)?
+    let made: Vec<str> = []
+    try { roll_managed_forward(location, journal, mut made)? } catch {
+        error => {
+            if error is .Permission(_) {
+                let pristine = journal.entries.all { entry => (try classify_managed(location, journal, entry)) is .Ok(.Apply) }
+                if pristine {
+                    forget_managed(location, journal)?
+                    let n = made.len()
+                    for i in 0..n {
+                        let dir = made[n - i - 1]
+                        try { std.sys.Fs.remove(dir)? } catch {
+                            problem => if !(problem.kind is .NotFound || problem.kind is .NotEmpty) {
+                                fail managed_io(dir, problem)
+                            },
+                        }
+                    }
+                }
+            }
+            fail error
+        },
+    }
+    let backups: Vec<str> = []
+    for entry in journal.entries {
+        let old: Option<PriorFile> = match entry.change {
+            .Create(_) => .None,
+            .Write(before, _) => before.clone(),
+            .Remove(before) => .Some(before.clone()),
+        }
+        if old is .Some(before) && before.backup is .Some(relative) {
+            backups.push(std.path.join(location.root, relative))
+        }
+    }
+    clear_managed(location, journal)?
+    ManagedReceipt { backups }
+}

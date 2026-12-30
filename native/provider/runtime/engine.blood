@@ -10,10 +10,21 @@ pub struct CheckedEngine {
     priv client: Client
     priv identity: EngineIdentity
     priv generation: str
+    priv server_version: Option<str>
 }
 
 pub fn CheckedEngine.identity(engine: CheckedEngine) -> EngineIdentity {
     engine.identity.clone()
+}
+
+pub fn CheckedEngine.server_version(engine: CheckedEngine) -> Option<str> {
+    engine.server_version.clone()
+}
+
+struct EngineObservation {
+    identity: EngineIdentity
+    generation: str
+    server_version: Option<str> = .None
 }
 
 fn clone_client(client: Client) -> Client {
@@ -34,7 +45,7 @@ fn nested_str(value: std.json.Value, outer: str, inner: str) -> Option<str> {
 }
 
 fn read_engine_identity(client: Client, control: engineapi.Control)
-    -> (EngineIdentity, str) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> EngineObservation needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
     let response = get(client, path, control, "engine.info")?
     if response.status != 200 {
@@ -53,7 +64,8 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
             parts.push("podman")
             parts.push(hostname)
             parts.push(graph.clone())
-            (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, graph)
+            EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint },
+                generation: graph, server_version: nested_str(value, "version", "Version") }
         },
         .Docker => {
             if value.get_view("BuildahVersion") is .Some(_) {
@@ -66,7 +78,7 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
                 parts.push("podman")
                 parts.push(name)
                 parts.push(root.clone())
-                (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, root)
+                EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, generation: root }
             } else {
                 let id = jstr(value, "ID") ?? ""
                 if id.is_empty() {
@@ -75,7 +87,7 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
                 let parts = Vec.new<str>()
                 parts.push("docker")
                 parts.push(id.clone())
-                (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, id)
+                EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, generation: id }
             }
         },
     }
@@ -94,27 +106,23 @@ fn placement_refused(recorded: EngineIdentity, current: EngineIdentity) -> Failu
 pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
     -> CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = Client { runtime }
-    let generation = ""
-    let identity = match managed_paths(client.runtime) {
+    let observed = match managed_paths(client.runtime) {
         .Some(paths) => {
             let proof = verify_managed(paths, control_of(token))?
             let observed = managed_identity(proof)?
             client.managed = .Some(proof)
-            observed
+            EngineObservation { identity: observed, generation: "" }
         },
-        .None => {
-            let observed = read_engine_identity(client, control_of(token))?
-            generation = observed.1
-            observed.0
-        },
+        .None => read_engine_identity(client, control_of(token))?,
     }
     match expected {
-        .Some(want) => if !placement_matches(want, identity) {
-            fail placement_refused(want, identity)
+        .Some(want) => if !placement_matches(want, observed.identity) {
+            fail placement_refused(want, observed.identity)
         },
         .None => {},
     }
-    CheckedEngine { client, identity, generation }
+    CheckedEngine { client, identity: observed.identity, generation: observed.generation,
+        server_version: observed.server_version }
 }
 
 fn engine_client(engine: CheckedEngine, token: CancelToken)
@@ -124,8 +132,8 @@ fn engine_client(engine: CheckedEngine, token: CancelToken)
         return clone_client(engine.client)
     }
     let observed = read_engine_identity(engine.client, control_of(token))?
-    if observed.0.fingerprint != engine.identity.fingerprint || observed.1 != engine.generation {
-        fail placement_refused(engine.identity, observed.0)
+    if observed.identity.fingerprint != engine.identity.fingerprint || observed.generation != engine.generation {
+        fail placement_refused(engine.identity, observed.identity)
     }
     clone_client(engine.client)
 }
@@ -157,7 +165,7 @@ pub fn managed_inventory(paths: state.Paths, token: CancelToken) -> StorageInven
     let engine = open_engine(move runtime, .None, token)?
     // The local proof names the process, not where it keeps its data. Ask it.
     let observed = read_engine_identity(engine_client(engine, token)?, control_of(token))?
-    if observed.1 != paths.runtime_storage_dir {
+    if observed.generation != paths.runtime_storage_dir {
         fail Failure.Refused { message: "Podman storage does not match this installation." }
     }
     StorageInventory {

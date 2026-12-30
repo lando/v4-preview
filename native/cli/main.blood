@@ -35,7 +35,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
     WorktreeGit, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
     fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
@@ -125,7 +125,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let host = ui.host()
     let inv = parse(args, host)
-    if provide { templates.Publication, state.StateHost } { run_bundled_init(inv) } is .Some(status) { return status }
+    if provide { templates.Publication, state.StateHost, HostSignals } { run_bundled_init(inv) } is .Some(status) {
+        let caught = provide { HostSignals } { HostSignals.take() }
+        if caught == 0 { return status }
+        let response = interrupted(signal_name(caught), inv)
+        if response.silent {
+            let _ = init_failure(inv, InitDiagnostic { tag: "CommandInterruptedError",
+                message: "Command interrupted.", remediation: "Run the command again when ready.",
+                fields: [("signal", signal_name(caught))] })
+            return response.status
+        }
+        return ui.committer().commit([ui.line(.Stdout, response.text)], response.status)
+    }
     let bundled_create = templates.owned_bundled_create(args)
     if bundled_create is .Some(request) {
         if provide { EnvironmentNames } { bundled_create_environment() } {
