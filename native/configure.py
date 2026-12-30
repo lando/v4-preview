@@ -180,6 +180,7 @@ with open("cli/catalog.blood", "w") as out:
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
     "app:config", "app:config:validate", "app:config:lint", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
+    "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
 }
 
 
