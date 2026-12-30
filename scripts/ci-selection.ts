@@ -100,7 +100,7 @@ const affectsProviders = (path: string): boolean =>
       selection.jobs.some(({ job }) => job === "provider-integration-linux-x64-runner") &&
       selectionMatches(selection, path),
   ) ||
-  /^scripts\/(?:ci-prepull-images|ci-selection|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
+  /^scripts\/(?:check-php-extensions-build|ci-prepull-images|ci-selection|php-build-check|php-extension-pins|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
     path,
   );
 

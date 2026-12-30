@@ -27,7 +27,7 @@ const USAGE = `Usage: bun run scripts/check-php-extensions-build.ts <php>:<exten
        bun run scripts/check-php-extensions-build.ts --changed-since <revision>
 Each argument is one image build. "all" builds every extension that PHP version supports on top of
 Lando's own PHP layer, and compares the extensions that layer already loads with the catalog.
-"--changed-since" builds the pins changed since a revision. If how extensions build changed, it
+"--changed-since" builds the pins changed since this branch left a revision. If how extensions build changed, it
 builds "all" on the oldest, default, and newest PHP versions too.`;
 
 /** Files that decide how every extension builds, or how this check judges the result. */
@@ -36,8 +36,10 @@ const BUILD_SOURCES: ReadonlySet<string> = new Set([
   "plugins/service-lando/src/services/php-extension-catalog.ts",
   "plugins/service-lando/src/services/php-extensions.ts",
   "plugins/service-lando/src/services/php-pecl-build.ts",
+  "plugins/service-lando/src/services/php-prerequisites.ts",
   "scripts/check-php-extensions-build.ts",
   "scripts/php-build-check.ts",
+  "scripts/php-extension-pins.ts",
 ]);
 
 /** The builds that cover a change, as arguments to this script. */
@@ -131,15 +133,19 @@ if (import.meta.main) {
   const [option, revision] = args;
   if (args.length === 0 || (option === "--changed-since" && (revision === undefined || args.length > 2)))
     throw new TypeError(USAGE);
+  const changedSince = (since: string): ReadonlyArray<string> => {
+    const base = git("merge-base", since, "HEAD").trim();
+    return changedBuildTargets({
+      paths: git("diff", "--name-only", base, "--").trimEnd().split("\n"),
+      before: Schema.decodeUnknownSync(PhpExtensionPins)(
+        JSON.parse(git("show", `${base}:${PHP_EXTENSION_PINS_PATH}`)),
+      ),
+      after: pins,
+    });
+  };
   const targets =
     option === "--changed-since" && revision !== undefined
-      ? changedBuildTargets({
-          paths: git("diff", "--name-only", revision, "--").trimEnd().split("\n"),
-          before: Schema.decodeUnknownSync(PhpExtensionPins)(
-            JSON.parse(git("show", `${revision}:${PHP_EXTENSION_PINS_PATH}`)),
-          ),
-          after: pins,
-        })
+      ? changedSince(revision)
       : args.flatMap((argument) =>
           argument === "all" ? SUPPORTED_PHP_VERSIONS.map((php) => `${php}:all`) : [argument],
         );
