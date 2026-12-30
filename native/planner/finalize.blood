@@ -1,6 +1,7 @@
 namespace planner
 
 pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
+    apply_custom_image_intent(mut draft)
     apply_generated_certificate(ctx.clone(), mut draft, route.clone())
     if ctx.capabilities.host_reachability != "none" {
         env_text(mut draft, "LANDO_HOST_IP", "host.lando.internal")
@@ -138,6 +139,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     let environment = draft.environment.clone()
     let steps = Vec.new<BuildStepSpec>()
     for step in draft.build_steps.clone() { steps.push(step.clone()) }
+
     let build_values = Vec.new<std.json.Value>()
     for step in steps.clone() { build_values.push(build_step_value(step)) }
     let data_tree_values = Vec.new<std.json.Value>()
@@ -209,8 +211,10 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
+        let matched = false
         for published_for in draft.endpoints.clone() {
             if published_for.port != container { continue }
+            matched = true
             let protocol: plan.EndpointPlanPublishedProtocol = if published_for.protocol == "https" { .Https } else if published_for.protocol == "http" { .Http } else if published_for.protocol == "udp" { .Udp } else { .Tcp }
             let scan: Option<plan.EndpointScan> = if published_for.protocol == "http" || published_for.protocol == "https" {
                 .Some(plan.EndpointScan { path: .Some("/"), ok_codes: .Some([]) })
@@ -221,6 +225,12 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
                 name: .Some(published_for.name.clone()),
                 primary: if published_for.primary { .Some(.Yes) } else { .None },
                 scan,
+            } })
+        }
+        if !matched {
+            endpoints.push(.Published { value: plan.EndpointPlanPublished {
+                protocol: .Tcp, port: container,
+                publication: plan.EndpointPlanPublishedPublication { host_port: .Some(published) },
             } })
         }
     }

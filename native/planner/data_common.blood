@@ -496,11 +496,6 @@ pub fn set_lando_db_env(mut draft: ServiceDraft, creds: plan.ServiceCreds, port:
     }
 }
 
-pub fn must_port(raw: u64) -> plan.Port fails { plan.PortError } {
-    let value = if raw >= 1 && raw <= 65535 { raw.to_i64() } else { 80i64 }
-    plan.Port.checked(value) catch { _ => plan.Port.checked(80)? }
-}
-
 pub fn command_healthcheck(command: Vec<str>, start: f64, interval: f64, timeout: f64, retries: i64) -> plan.HealthcheckPlan {
     plan.HealthcheckPlan {
         kind: .Command { command: .Argv { value: command.clone() } },
@@ -510,11 +505,12 @@ pub fn command_healthcheck(command: Vec<str>, start: f64, interval: f64, timeout
 }
 
 pub fn tcp_healthcheck(port: plan.Port, start: f64, interval: f64, timeout: f64, retries: i64, command: Option<Vec<str>>) -> plan.HealthcheckPlan {
+    let argv: Option<plan.CommandSpec> = match command { .Some(value) => .Some(.Argv { value: value.clone() }), .None => .None }
     plan.HealthcheckPlan {
         kind: .Tcp { dial: .Listener {
             listener: plan.TcpListener { port, names: [], primary: false },
             fallback_port: .None,
-        }, command: match command { .Some(argv) => .Some(.Argv { value: argv.clone() }), .None => .None } },
+        }, command: argv },
         interval_seconds: interval, timeout_seconds: timeout, retries,
         start_period_seconds: .Some(start),
     }
@@ -546,42 +542,6 @@ pub fn resolve_bind_source(ctx: PlannerContext, source: str) -> str {
 
 pub fn register_data_features(mut draft: ServiceDraft, feature_id: str, feature_apply: fn(PlannerContext, mut ServiceDraft) -> ()) {
     draft.features.push(feature_spec(feature_id, 600, feature_apply))
-}
-
-pub fn data_family_types(id: str, default_port: u64) -> Vec<TypeDef> {
-    let versions = match data_type_versions(id.clone()) { .Some(value) => value, .None => [] }
-    let artifacts = Map.new<str, str>()
-    for version in versions.clone() {
-        match data_type_artifact(id.clone(), version.clone()) {
-            .Some(artifact) => artifacts.insert(version.clone(), artifact),
-            .None => {},
-        }
-    }
-    let default_artifact = match data_type_default_artifact(id.clone()) {
-        .Some(value) => value,
-        .None => "",
-    }
-    [TypeDef {
-        id: id.clone(), family: id.clone(), base: "lando".clone(),
-        versions, artifacts, default_artifact, default_port: .Some(default_port),
-    }]
-}
-
-pub fn data_family_claims(keys: Vec<str>) -> Vec<str> {
-    let out = Vec.new<str>()
-    for key in keys { out.push(key.clone()) }
-    out
-}
-
-pub fn take_service_port(mut draft: ServiceDraft, fallback: u64) -> std.Result<plan.Port, Issue> {
-    let raw = draft.config.port ?? fallback
-    let port = require_port(draft.name.clone(), raw.to_i64())?
-    draft.planned_port = .Some(port)
-    .Ok(port)
-}
-
-pub fn planned_u64(draft: ServiceDraft, fallback: u64) -> u64 {
-    match draft.planned_port { .Some(port) => port_number(port), .None => fallback }
 }
 
 pub fn data_root_identity(homes: Vec<(str, str)>) -> ImageIdentity {
@@ -757,7 +717,7 @@ pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFi
     if config.scanner is .Some(_) { return .Some(data_refuse(name, "scanner")) }
     if config.upload_dirs.len() > 0 { return .Some(data_refuse(name, "uploadDirs")) }
     if config.webroot is .Some(_) { return .Some(data_refuse(name, "webroot")) }
-    if config.allow_override is .Some(_) { return .Some(data_refuse(name, "allowOverride")) }
+    if config.allow_override is .Some(true) { return .Some(data_refuse(name, "allowOverride")) }
     if config.composer is .Some(_) { return .Some(data_refuse(name, "composer")) }
     if config.via is .Some(_) { return .Some(data_refuse(name, "via")) }
     if config.backend is .Some(_) { return .Some(data_refuse(name, "backend")) }

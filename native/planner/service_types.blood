@@ -17,11 +17,11 @@ pub struct ImageProjectUser {
 pub struct ImageIdentity {
     pub default_user: str = "",
     pub homes: Map<str, str> = Map.new<str, str>(),
+    pub prepared_homes: Vec<str> = [],
     pub project_user_name: str = "",
     pub project_user_uid: i64 = 0,
     pub project_user_gid: i64 = 0,
     pub project_user_default: bool = false,
-    pub prepared_homes: Vec<str> = [],
 }
 
 pub struct TypeDef {

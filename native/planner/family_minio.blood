@@ -49,10 +49,9 @@ fn trim_bucket_edges(text: str) -> str {
 
 fn minio_default_bucket(data_name: str) -> str {
     let name = ""
-    for i in 0..data_name.len() {
-        let b = data_name.byte(i)
-        let safe = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 46 || b == 45
-        if safe { name.push(data_name[i..i + 1].clone()) } else { name.push("-") }
+    for c in data_name.chars() {
+        let safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-'
+        std.text.push_char(mut name, if safe { c } else { std.text.Char('-') })
     }
     while name.contains("..") { name = name.replace("..", ".") }
     if name.len() > 63 { name = name[0..63].clone() }
@@ -69,7 +68,7 @@ fn minio_default_command(api_port: u64, console_port: u64) -> str {
 }
 
 fn apply_minio_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = planned_u64(draft, MINIO_DEFAULT_API_PORT)
+    let port = match draft.planned_port { .Some(value) => port_number(value), .None => MINIO_DEFAULT_API_PORT }
     let console = draft.config.console_port ?? MINIO_DEFAULT_CONSOLE_PORT
     let environment = draft.config.environment.clone()
     let user_value = match environment.lookup("MINIO_ROOT_USER".clone()) {
@@ -103,7 +102,7 @@ fn apply_minio_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         if config.command is .Some(_) {
             draft.command = draft.authored_command.clone()
             draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-                daemon: "MinIO".clone(), port: must_port(port) catch { _ => return },
+                daemon: "MinIO".clone(), port: take_port(draft),
                 setting: "--address :${port} --console-address :${console}".clone(),
             } })
         } else {
@@ -160,15 +159,18 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     draft.plan_type = "minio".clone()
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    draft.planned_port = .Some(require_port(draft.name.clone(), port.to_i64())?)
+    match require_port(draft.name.clone(), port.to_i64()) {
+        .Ok(checked) => draft.planned_port = .Some(checked),
+        .Err(issue) => return .Err(issue),
+    }
     draft.app_mount_target = .None
     draft.artifact = .Some(ref_artifact(image))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: require_port(name.clone(), port.to_i64())?, name: name.clone(), primary: true,
+        protocol: "http".clone(), port: take_port(draft), name: name.clone(), primary: true,
         scan_path: .Some("/minio/health/live".clone()),
     })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: require_port(name.clone(), console.to_i64())?, name: "console".clone(), primary: false,
+        protocol: "http".clone(), port: match require_port(draft.name.clone(), console.to_i64()) { .Ok(checked) => checked, .Err(issue) => return .Err(issue) }, name: "console".clone(), primary: false,
     })
     add_tooling_task(mut draft, ToolingTaskSpec {
         name: "mc".clone(),
@@ -182,10 +184,13 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
-fn minio_types() -> Vec<TypeDef> { data_family_types("minio".clone(), 9000u64) }
-
-fn minio_claims() -> Vec<str> { data_family_claims(["creds".clone(), "bucket".clone(), "consolePort".clone()]) }
-
 pub fn minio_family() -> Family {
     Family { id: "minio".clone(), types: minio_types, claims: minio_claims, resolve: minio_family_resolve }
 }
+
+
+fn minio_types() -> Vec<TypeDef> {
+    [TypeDef { id: "minio", family: "minio", base: "lando" }]
+}
+
+fn minio_claims() -> Vec<str> { [] }

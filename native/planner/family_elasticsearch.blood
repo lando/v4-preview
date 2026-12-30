@@ -22,7 +22,7 @@ fn search_transport_port(name: str, environment: Map<str, std.json.Value>, fallb
 }
 
 fn apply_elasticsearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = planned_u64(draft, ELASTICSEARCH_DEFAULT_PORT)
+    let port = match draft.planned_port { .Some(value) => port_number(value), .None => ELASTICSEARCH_DEFAULT_PORT }
     let transport = match search_transport_port(draft.name.clone(), draft.config.environment.clone(), ELASTICSEARCH_DEFAULT_TRANSPORT) {
         .Ok(value) => value, .Err(_) => ELASTICSEARCH_DEFAULT_TRANSPORT,
     }
@@ -67,7 +67,10 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
     draft.plan_type = "elasticsearch".clone()
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    draft.planned_port = .Some(require_port(draft.name.clone(), port.to_i64())?)
+    match require_port(draft.name.clone(), port.to_i64()) {
+        .Ok(checked) => draft.planned_port = .Some(checked),
+        .Err(issue) => return .Err(issue),
+    }
     draft.app_mount_target = .None
     draft.image_identity = data_identity_prepared("elasticsearch".clone(), [("elasticsearch".clone(), "/usr/share/elasticsearch".clone())], ["elasticsearch".clone()])
     let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
@@ -76,7 +79,7 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: require_port(name.clone(), port.to_i64())?, name: name.clone(), primary: true,
+        protocol: "tcp".clone(), port: take_port(draft), name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)
     register_data_features(mut draft, ELASTICSEARCH_FEATURE_ID.clone(), apply_elasticsearch_feature)
@@ -84,10 +87,13 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
     .Ok(())
 }
 
-fn elasticsearch_types() -> Vec<TypeDef> { data_family_types("elasticsearch".clone(), 9200u64) }
-
-fn elasticsearch_claims() -> Vec<str> { data_family_claims([]) }
-
 pub fn elasticsearch_family() -> Family {
     Family { id: "elasticsearch".clone(), types: elasticsearch_types, claims: elasticsearch_claims, resolve: elasticsearch_family_resolve }
 }
+
+
+fn elasticsearch_types() -> Vec<TypeDef> {
+    [TypeDef { id: "elasticsearch", family: "elasticsearch", base: "lando" }]
+}
+
+fn elasticsearch_claims() -> Vec<str> { [] }

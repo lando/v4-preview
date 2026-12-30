@@ -70,7 +70,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         let hostnames = Vec.new<str>()
         if draft.config.routes.len() > 0 {
             for route in draft.config.routes {
-                let hostname = evaluate_route_template(route.hostname.clone(), ctx.clone())
+                let hostname = evaluate_route_template(route.hostname.clone(), ctx)
                 let scheme = scheme_from_text(route.scheme.clone())
                 let target: Option<EndpointSpec> = if route.scheme == "http" {
                     endpoint.clone()
@@ -90,7 +90,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                 let index = routes.len()
                 routes.push(plan.RoutePlan {
                     priority: .Some(priority), hostname: hostname.clone(), scheme,
-                    service: draft.name.clone(), path_prefix: prefix, backend: backend.clone(),
+                    service: draft.name.clone(), path_prefix: prefix, backend,
                 })
                 hostnames.push(hostname.clone())
                 match selected {
@@ -131,7 +131,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     let priority = route_priority(hostname.clone(), "")
                     routes.push(plan.RoutePlan {
                         priority: .Some(priority), hostname: hostname.clone(), scheme: .Https,
-                        service: draft.name.clone(), endpoint: endpoint_field, backend: backend.clone(),
+                        service: draft.name.clone(), endpoint: endpoint_field, backend,
                     })
                     hostnames.push(hostname.clone())
                     let indexes = Vec.new<u64>()
@@ -939,6 +939,70 @@ pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: Pla
     }
 }
 
+fn field_is_used(used: Vec<str>, field: str) -> bool {
+    for item in used {
+        if item == field { return true }
+    }
+    false
+}
+
+fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let .Some(raw) = request.raw_document.clone() else { return .Ok(()) }
+    let .Object { keys, values } = raw else { return .Ok(()) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        if ks[i] != "services" { continue }
+        let .Object { keys: skeys, values: svals } = vs[i] else { continue }
+        let sks = skeys.view_of()
+        let svs = svals.view_of()
+        for j in 0..sks.len() {
+            let name = sks[j].clone()
+            let .Object { keys: fkeys, .. } = svs[j] else { continue }
+            let used = Vec.new<str>()
+            for draft in drafts.clone() {
+                if draft.name == name {
+                    for field in draft.used_fields.clone() { used.push(field.clone()) }
+                }
+            }
+            let fks = fkeys.view_of()
+            for k in 0..fks.len() {
+                let field = fks[k].clone()
+                if field == "type" { continue }
+                if field_is_used(used.clone(), field.clone()) { continue }
+                return .Err(unsupported_setting(["services".clone(), name.clone(), field]))
+            }
+        }
+    }
+    .Ok(())
+}
+
+fn env_key_is_secret(key: str) -> bool {
+    let upper = std.text.ascii_upper_str(key)
+    upper.contains("SECRET") || upper.contains("PASSWORD") || upper.contains("TOKEN") || upper.ends_with("_KEY")
+}
+
+fn committed_literal_digests(document: Document) -> Option<Vec<str>> {
+    let digests = Vec.new<str>()
+    for name in service_names(document.clone()) {
+        let .Some(config) = document.services.lookup(name.clone()) else { continue }
+        for key in config.environment.keys_view() {
+            if !env_key_is_secret(key.clone()) { continue }
+            let .Some(raw) = config.environment.lookup(key.clone()) else { continue }
+            match raw {
+                .Str { value } => {
+                    let digest = sha256_hex(value)
+                    let seen = false
+                    for item in digests.clone() { if item == digest { seen = true } }
+                    if !seen { digests.push(digest) }
+                },
+                _ => {},
+            }
+        }
+    }
+    if digests.len() == 0 { .None } else { .Some(digests) }
+}
+
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
     match validate_claims(request.clone()) {
         .Ok(_) => {},
@@ -997,6 +1061,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         apply_features(ctx, mut draft)
         drafts[i] = draft
     }
+    declare_app_endpoints(ctx, mut drafts)
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = route_pass.routes.len() > 0
     for i in 0..drafts.len() {
@@ -1004,12 +1069,21 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         if local_ca {
             add_build_step(mut draft, feature_build_step_advisory("app", local_ca_trust_command(), draft.name.clone()))
         }
-        for step in authored_build_steps(draft.config.clone()) {
+        for step in authored_build_steps(draft.config.clone(), draft.user.clone()) {
             add_build_step(mut draft, step)
         }
         drafts[i] = draft
     }
     apply_app_features(ctx, mut drafts)
+    for i in 0..drafts.len() {
+        let draft = drafts[i].clone()
+        mark_core_consumed_fields(mut draft)
+        drafts[i] = draft
+    }
+    match refuse_unused_fields(request.clone(), drafts.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
     let services = Map.new<str, plan.ServicePlan>()
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
@@ -1051,6 +1125,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         file_sync_policy: .Some(file_sync_policy),
         metadata, extensions, router: .Some(router), r#requires: plan_requires,
         events: compile_events(document),
+        committed_literal_digests: committed_literal_digests(document.clone()),
     }
     let admitted = plan.admit(app_plan) catch {
         plan.AdmissionError { .. } => return .Err(validation_issue(

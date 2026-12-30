@@ -134,7 +134,7 @@ pub struct ServiceDraft {
     pub resolved_webroot: Option<str> = .None,
     pub resolved_document_root: Option<str> = .None,
     pub planned_port: Option<plan.Port> = .None,
-    pub generated_certificate_port: Option<plan.Port> = .None,
+    pub generated_certificate_port: Option<u64> = .None,
     pub certs: Option<plan.CertificatePlan> = .None,
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
@@ -154,6 +154,8 @@ pub struct ServiceDraft {
     pub log_sources: Vec<plan.LogSource> = [],
     pub init: bool = true,
     pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
+    pub used_fields: Vec<str> = [],
+    pub custom_image: bool = false,
 }
 
 pub fn json_env_value(raw: std.json.Value) -> Option<plan.EnvironmentValue> {
@@ -239,6 +241,24 @@ pub fn object_str(raw: std.json.Value, key: str) -> Option<str> {
     match object_field(raw, key) {
         .Some(.Str { value }) => .Some(value.clone()),
         _ => .None,
+    }
+}
+
+pub fn use_field(mut draft: ServiceDraft, field: str) {
+    for item in draft.used_fields.clone() {
+        if item == field { return }
+    }
+    draft.used_fields.push(field.clone())
+}
+
+pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
+    for field in [
+        "type", "image", "command", "entrypoint", "port", "appMount", "routes",
+        "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
+        "ports", "environment", "storage", "volumes", "home", "tls",
+        "dotenv", "endpoints",
+    ] {
+        use_field(mut draft, field)
     }
 }
 

@@ -280,7 +280,7 @@ fn postgres_drop_series_if_foreign_data(contract: plan.ServiceDataVersion, confi
 }
 
 fn apply_postgres_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
-    let port = planned_u64(draft, POSTGRES_DEFAULT_PORT)
+    let port = match draft.planned_port { .Some(value) => port_number(value), .None => POSTGRES_DEFAULT_PORT }
     let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
     let creds = connection.creds
     set_lando_db_env(mut draft, creds.clone(), port)
@@ -354,7 +354,10 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     draft.plan_type = "postgres".clone()
     draft.service_type_id = reference_type.type_id.clone()
     draft.base = "lando"
-    draft.planned_port = .Some(require_port(draft.name.clone(), port.to_i64())?)
+    match require_port(draft.name.clone(), port.to_i64()) {
+        .Ok(checked) => draft.planned_port = .Some(checked),
+        .Err(issue) => return .Err(issue),
+    }
     draft.app_mount_target = .None
     draft.image_identity = data_root_identity([])
     let image = data_artifact(reference_type.clone(), draft.config.image.clone())
@@ -370,10 +373,10 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     }
     normalize_database_environment(mut draft, "postgres".clone(), creds.clone())
     draft.database = .Some(.Connection { value: plan.DatabaseConnection {
-        family: .Postgres, creds, port: require_port(name.clone(), port.to_i64())?,
+        family: .Postgres, creds, port: take_port(draft),
     } })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: require_port(name.clone(), port.to_i64())?, name: name.clone(), primary: true,
+        protocol: "tcp".clone(), port: take_port(draft), name: name.clone(), primary: true,
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "postgres".clone(),
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
@@ -384,10 +387,13 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     .Ok(())
 }
 
-fn postgres_types() -> Vec<TypeDef> { data_family_types("postgres".clone(), 5432u64) }
-
-fn postgres_claims() -> Vec<str> { data_family_claims(["creds".clone(), "conf".clone(), "configFiles".clone()]) }
-
 pub fn postgres_family() -> Family {
     Family { id: "postgres".clone(), types: postgres_types, claims: postgres_claims, resolve: postgres_family_resolve }
 }
+
+
+fn postgres_types() -> Vec<TypeDef> {
+    [TypeDef { id: "postgres", family: "postgres", base: "lando" }]
+}
+
+fn postgres_claims() -> Vec<str> { [] }

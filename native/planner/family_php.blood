@@ -20,6 +20,7 @@ fn php_identity() -> ImageIdentity {
     homes.insert("www-data".clone(), "/var/www".clone())
     ImageIdentity {
         default_user: "root".clone(), homes,
+        prepared_homes: ["www-data".clone()],
         project_user_name: "www-data".clone(), project_user_uid: 33, project_user_gid: 33,
         project_user_default: true,
     }
@@ -561,9 +562,12 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     php_add_ini_and_config_mounts(ctx.clone(), config.clone(), version.clone(), policy.clone(), xdebug.clone(), mut draft)
     if xdebug.enabled {
         php_add_xdebug_env(config.clone(), mut draft)
-        add_host_alias(mut draft, php_debugger_host_alias(), php_host_gateway_target())
+        if ctx.capabilities.host_reachability != "none" {
+            add_host_alias(mut draft, php_debugger_host_alias(), php_host_gateway_target())
+        }
     }
-    let port_num = match draft.planned_port { .Some(port) => port_number(port), .None => 0u64 }
+    let planned = draft.planned_port
+    let port = match planned { .Some(value) => port_number(value), .None => 0u64 }
     let tls_enabled = php_tls_enabled(config.clone(), via.clone(), policy.clone())
     if via == "apache" {
         env_text(mut draft, "APACHE_DOCUMENT_ROOT", webroot.clone())
@@ -580,9 +584,9 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
                 env_text(mut draft, "WP_CLI_CONFIG_PATH", target)
             }
             let front_controller: Option<str> = if config.framework == .Some("symfony".clone()) { .Some("/index.php".clone()) } else { .None }
-            draft.command = .Some(.Argv { value: php_apache_command(ctx.clone(), draft.name.clone(), config.clone(), webroot.clone(), allow_override, port_num, config.upload_dirs.clone(), tls_enabled, front_controller) })
+            draft.command = .Some(.Argv { value: php_apache_command(ctx.clone(), draft.name.clone(), config.clone(), webroot.clone(), allow_override, port, config.upload_dirs.clone(), tls_enabled, front_controller) })
         } else if via == "fpm" {
-            draft.command = .Some(.Argv { value: php_fpm_command(port_num, config.clone()) })
+            draft.command = .Some(.Argv { value: php_fpm_command(port, config.clone()) })
         } else {
             draft.command = .Some(.Argv { value: php_cli_keep_alive() })
         }
@@ -591,35 +595,36 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if draft.authored_entrypoint is .Some(entrypoint) { draft.entrypoint = .Some(entrypoint.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     if via != "cli" {
-        if draft.planned_port is .Some(port) {
-            draft.healthcheck = .Some(plan.HealthcheckPlan {
-                kind: .Tcp { dial: .Listener {
-                    listener: plan.TcpListener { port, names: [], primary: false },
-                    fallback_port: .None,
-                } },
-                interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
-            })
-            let daemon = if via == "apache" { "Apache".clone() } else { "php-fpm".clone() }
-            let setting = if via == "apache" { "Listen ${port_num}".clone() } else { "listen = ${port_num}".clone() }
-            if policy.process_authority == "authored" {
-                draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-                    daemon: daemon.clone(), port, setting: setting.clone(),
-                } })
-            } else if policy.process_authority == "image-default" {
-                draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
-                    daemon: daemon.clone(), port, setting,
-                } })
-            }
-            let protocol = if via == "apache" { "http".clone() } else { "tcp".clone() }
-            add_endpoint(mut draft, EndpointSpec { protocol, port, name: draft.name.clone(), primary: true })
+      if planned is .Some(checked) {
+        draft.healthcheck = .Some(plan.HealthcheckPlan {
+            kind: .Tcp { dial: .Listener {
+                listener: plan.TcpListener { port: checked, names: [], primary: false },
+                fallback_port: .None,
+            } },
+            interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
+        })
+        let daemon = if via == "apache" { "Apache".clone() } else { "php-fpm".clone() }
+        let setting = if via == "apache" { "Listen ${port}".clone() } else { "listen = ${port}".clone() }
+        if policy.process_authority == "authored" {
+            draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+                daemon: daemon.clone(), port: checked, setting: setting.clone(),
+            } })
+        } else if policy.process_authority == "image-default" {
+            draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
+                daemon: daemon.clone(), port: checked, setting,
+            } })
         }
+        let protocol = if via == "apache" { "http".clone() } else { "tcp".clone() }
+        add_endpoint(mut draft, EndpointSpec { protocol, port: checked, name: draft.name.clone(), primary: true })
+      }
     }
     if tls_enabled {
-        if draft.generated_certificate_port is .Some(tls_port) {
-            add_endpoint(mut draft, EndpointSpec {
+        match require_port(draft.name.clone(), php_tls_listener_port(port).to_i64()) {
+            .Ok(tls_port) => add_endpoint(mut draft, EndpointSpec {
                 protocol: "https".clone(), port: tls_port,
                 name: php_generated_tls_endpoint_name(draft.name.clone()), primary: false,
-            })
+            }),
+            .Err(_) => {},
         }
     }
     php_add_extensions_value(mut draft, allow_override, webroot, version, via, policy.clone())
@@ -796,7 +801,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     draft.planned_port = planned.clone()
     if via == "apache" && policy.process_authority == "lando" {
         let plain = match planned.clone() { .Some(port) => port_number(port), .None => 80u64 }
-        draft.generated_certificate_port = .Some(require_port(draft.name.clone(), php_tls_listener_port(plain).to_i64())?)
+        draft.generated_certificate_port = .Some(php_tls_listener_port(plain))
     }
     draft.app_mount_target = .Some(php_app_mount_target(config.clone()))
     draft.app_mount_read_only = .Some(false)
