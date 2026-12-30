@@ -384,21 +384,39 @@ pub fn command_from_value(value: Option<std.json.Value>, port: u64) -> Option<pl
     }
 }
 
-fn lower_launcher(command: plan.CommandSpec, launchers: Vec<LauncherSpec>) -> plan.CommandSpec {
-    if command is .Argv { value: argv } {
-        if argv.len() > 0 {
-            let first = argv[0].clone()
-            for launcher in launchers {
-                if launcher.name == first {
-                    let out = Vec.new<str>()
-                    for part in launcher.argv { out.push(part.clone()) }
-                    for i in 1..argv.len() { out.push(argv[i].clone()) }
-                    return .Argv { value: out }
-                }
-            }
+// `:node-local` and the like: a colon, then lowercase words joined by hyphens.
+fn is_launcher_marker(text: str) -> bool {
+    if !text.starts_with(":") { return false }
+    for word in text[1..].clone().split("-") {
+        if word.is_empty() { return false }
+        for i in 0..word.len() { if !std.text.is_ascii_lower(word.byte(i)) && !std.text.is_ascii_digit(word.byte(i)) { return false } }
+    }
+    std.text.is_ascii_lower(text.byte(1))
+}
+
+// A command that starts with a launcher marker runs through the argv its
+// service declares for that marker.
+fn lower_launcher(draft: ServiceDraft, command: plan.CommandSpec) -> std.Result<plan.CommandSpec, Issue> {
+    let .Argv { value: argv } = command else { return .Ok(command.clone()) }
+    if argv.is_empty() || !is_launcher_marker(argv[0]) { return .Ok(command.clone()) }
+    let marker = argv[0].clone()
+    let problem = "is not declared"
+    if argv.len() < 2 || argv[1].is_empty() { problem = "requires a command" }
+    else if is_launcher_marker(argv[1]) { problem = "cannot be followed by another launcher marker" }
+    else {
+        for launcher in draft.launchers {
+            if launcher.name != marker { continue }
+            let lowered = launcher.argv.clone()
+            for part in argv[1..] { lowered.push(part.clone()) }
+            return .Ok(.Argv { value: lowered })
         }
     }
-    command.clone()
+    let declared = draft.launchers.map { launcher => launcher.name.clone() }
+    declared.sort()
+    let known = if declared.is_empty() { "none" } else { std.text.join(declared, ", ") }
+    .Err(validation_issue(["services", draft.name.clone(), "command"],
+        "Launcher ${marker} ${problem} for service ${draft.name} (${draft.service_type_id}). Declared launchers: ${known}.",
+        "Use a launcher declared by the target service followed by a command, or use a literal executable (./:name for a colon-prefixed filename)."))
 }
 
 pub fn port_number(port: plan.Port) -> u64 {
@@ -435,9 +453,10 @@ pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, I
     })
 }
 
-pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) {
-    let command = command_from_value(draft.config.command.clone(), port)
-    let entrypoint = command_from_value(draft.config.entrypoint.clone(), port)
-    if command is .Some(cmd) { draft.authored_command = .Some(lower_launcher(cmd, draft.launchers.clone())) }
-    if entrypoint is .Some(cmd) { draft.authored_entrypoint = .Some(lower_launcher(cmd, draft.launchers.clone())) }
+pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    if command_from_value(draft.config.command, port) is .Some(command) {
+        draft.authored_command = .Some(lower_launcher(draft, command)?)
+    }
+    draft.authored_entrypoint = command_from_value(draft.config.entrypoint, port)
+    .Ok(())
 }

@@ -339,7 +339,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     match validate_data_environment(name.clone(), draft.config.environment.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
     }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true, config_files: true, extra_args: true }) {
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { conf: true, config_file: "server", extra_args: true }) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
@@ -383,7 +383,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
         extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
     }
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, POSTGRES_FEATURE_ID.clone(), apply_postgres_feature)
     .Ok(())
 }

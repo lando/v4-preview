@@ -137,7 +137,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     add_endpoint(mut draft, EndpointSpec {
         protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
     })
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, REDIS_FEATURE_ID.clone(), apply_redis_feature)
     let _ = ctx
     .Ok(())

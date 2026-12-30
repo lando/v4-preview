@@ -171,7 +171,7 @@ fn python_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     if owns {
         add_launcher(mut draft, LauncherSpec { name: ":python-local", argv: python_local_argv() })
     }
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.python", 600, apply_python_feature))
     let _ = ctx
     .Ok(())

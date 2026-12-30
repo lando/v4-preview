@@ -103,7 +103,7 @@ fn desktop_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.planned_port = .Some(port)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.desktop", 600, apply_desktop_feature))
     let _ = ctx
     .Ok(())

@@ -114,7 +114,7 @@ fn ruby_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     draft.app_mount_excludes = ruby_mount_excludes()
     draft.resolved_webroot = webroot
     add_launcher(mut draft, LauncherSpec { name: ":ruby-local", argv: ruby_local_argv() })
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.ruby", 600, apply_ruby_feature))
     let _ = ctx
     .Ok(())

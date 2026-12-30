@@ -51,7 +51,7 @@ fn static_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft:
     draft.resolved_document_root = .Some(doc_root)
     draft.app_mount_target = .Some(lang_app_mount_target(config))
     draft.app_mount_read_only = .Some(true)
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.static", 600, apply_static_feature))
     .Ok(())
 }

@@ -739,7 +739,8 @@ pub fn data_refuse(name: str, field: str) -> Issue {
 pub struct AllowedFields {
     pub cnf: bool = false,
     pub conf: bool = false,
-    pub config_files: bool = false,
+    // The one configFiles entry this type mounts.
+    pub config_file: str = "",
     pub cores: bool = false,
     pub persist: bool = false,
     pub bucket: bool = false,
@@ -767,12 +768,9 @@ pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFi
     if config.disableEndpoints { return .Some(data_refuse(name, "disableEndpoints")) }
     if !allowed.cnf && config.cnf is .Some(cnf) { if cnf.len() > 0 { return .Some(data_refuse(name, "cnf")) } }
     if !allowed.conf && config.conf is .Some(conf) { if conf.len() > 0 { return .Some(data_refuse(name, "conf")) } }
-    if !allowed.config_files && config.config_files is .Some(_) {
-        let files = config.config_files.clone()
-        if files is .Some(value) {
-            if value.server is .Some(_) || value.dir is .Some(_) || value.php is .Some(_) {
-                return .Some(data_refuse(name, "configFiles"))
-            }
+    if config.config_files is .Some(files) {
+        for (slot, authored) in [("server", files.server.is_some()), ("dir", files.dir.is_some()), ("php", files.php.is_some())] {
+            if authored && slot != allowed.config_file { return .Some(data_refuse(name, "configFiles.${slot}")) }
         }
     }
     if !allowed.cores && config.cores.len() > 0 { return .Some(data_refuse(name, "cores")) }

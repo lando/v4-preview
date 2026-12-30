@@ -957,41 +957,6 @@ fn planned_local_ca(routes: Vec<plan.RoutePlan>, drafts: Vec<ServiceDraft>) -> b
     false
 }
 
-fn refuse_missing_draft_dependencies(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
-    for draft in drafts.clone() {
-        for edge in draft.config.depends_on.clone() {
-            let found = false
-            for other in drafts {
-                if other.name == edge.service { found = true }
-            }
-            if found { continue }
-            if !edge.required { continue }
-            return .Err(validation_issue(
-                ["services", draft.name.clone(), "depends_on"],
-                "Service ${draft.name} depends on missing service ${edge.service} with condition ${edge.condition}. Add service ${edge.service} to services or set required: false on this dependency.",
-                "Add service ${edge.service} to services or set required: false on this dependency.",
-            ))
-        }
-    }
-    .Ok(())
-}
-
-fn refuse_missing_dependencies(document: Document) -> std.Result<(), Issue> {
-    for name in service_names(document.clone()) {
-        let .Some(config) = document.services.lookup(name.clone()) else { continue }
-        for edge in config.depends_on.clone() {
-            if document.services.contains(edge.service.clone()) { continue }
-            if !edge.required { continue }
-            return .Err(validation_issue(
-                ["services", name.clone(), "depends_on"],
-                "Service ${name} depends on missing service ${edge.service} with condition ${edge.condition}. Add service ${edge.service} to services or set required: false on this dependency.",
-                "Add service ${edge.service} to services or set required: false on this dependency.",
-            ))
-        }
-    }
-    .Ok(())
-}
-
 fn refuse_routes_without_http(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     for draft in drafts {
         if draft.config.routes.len() == 0 { continue }
@@ -1045,10 +1010,6 @@ fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.
 
 pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
     match validate_claims(request.clone()) {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
-    match refuse_missing_dependencies(request.document.clone()) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
@@ -1118,10 +1079,6 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = planned_local_ca(route_pass.routes.clone(), drafts.clone())
     apply_app_features(ctx, mut drafts)?
-    match refuse_missing_draft_dependencies(drafts.clone()) {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
         mark_core_consumed_fields(mut draft)
@@ -1149,6 +1106,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         let value = pair.1.clone()
         services.insert(key, value)
     }
+    validate_dependency_plans(services)?
     let all_drafts = drafts.clone()
     for draft in finish.drafts.clone() { all_drafts.push(draft.clone()) }
     let stores = build_stores(all_drafts.clone(), services.clone())

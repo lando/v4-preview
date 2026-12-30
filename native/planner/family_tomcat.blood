@@ -90,17 +90,9 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
         }
     }
     let webroot: Option<str> = .None
-    if owns {
-        match resolve_webroot(draft.name.clone(), "tomcat", draft.config.webroot.clone(), draft.config.clone()) {
-            .Ok(value) => webroot = .Some(value),
-            .Err(issue) => return .Err(issue),
-        }
-    } else if draft.config.app_mount != .Some(.Bool { value: false }) {
-        match resolve_webroot(draft.name.clone(), "tomcat", draft.config.webroot.clone(), draft.config.clone()) {
-            .Ok(value) => webroot = .Some(value),
-            .Err(issue) => return .Err(issue),
-        }
-    }
+    if owns || draft.config.app_mount != .Some(.Bool { value: false }) {
+        webroot = .Some(resolve_webroot(draft.name, "tomcat", draft.config.webroot, draft.config)?)
+    } else if draft.config.webroot is .Some(_) { return .Err(unsupported_setting(["services", draft.name.clone(), "webroot"])) }
     draft.plan_type = "tomcat"
     draft.service_type_id = reference.clone()
     draft.base = "lando"
@@ -112,7 +104,7 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     if owns {
         draft.resolved_document_root = webroot
     }
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.tomcat", 600, apply_tomcat_feature))
     let _ = ctx
     .Ok(())

@@ -1,5 +1,31 @@
 namespace planner
 
+// A daemon that logs to a file reaches `lando logs` through a link to the console,
+// made while the image builds.
+fn redirect_log_files(mut draft: ServiceDraft) {
+    let files: Vec<plan.LogSourceFile> = []
+    for source in draft.log_sources {
+        if source is .File { value } && value.strategy is .Redirect { files.push(value.clone()) }
+    }
+    files.sort_by { a, b => if a.id < b.id { .Less } else if a.id > b.id { .Greater } else { .Equal } }
+    let created: Vec<str> = []
+    for file in files {
+        let parent = file.path[0..file.path.rfind("/") ?? 0].clone()
+        if !created.contains(parent) {
+            created.push(parent.clone())
+            add_build_step(mut draft, BuildStepSpec {
+                id: "lando-log-redirect-mkdir:${file.id}", phase: "build", user: .Some("root"),
+                command: argv_command(["mkdir", "-p", parent.clone()]),
+            })
+        }
+        let console = if file.stream is .Stdout { "/dev/stdout" } else { "/dev/stderr" }
+        add_build_step(mut draft, BuildStepSpec {
+            id: "lando-log-redirect:${file.id}", phase: "build", user: .Some("root"),
+            command: argv_command(["ln", "-sf", console, file.path.clone()]),
+        })
+    }
+}
+
 pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
     apply_generated_certificate(ctx.clone(), mut draft, route.clone())
     match apply_authored_probes(mut draft) {
@@ -48,6 +74,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         env_text(mut draft, "GIT_CONFIG_VALUE_${index}", app.target.clone())
     }
     let environment = draft.environment.clone()
+    if draft.base == "lando" { redirect_log_files(mut draft) }
     let steps: Vec<BuildStepSpec> = []
     for i in 0..draft.build_steps.len() + 1 {
         if local_ca && draft.base == "lando" && i == draft.trust_step_index {

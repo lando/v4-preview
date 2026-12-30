@@ -83,7 +83,7 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
     add_endpoint(mut draft, EndpointSpec {
         protocol: "http".clone(), port: planned, name: name.clone(), primary: true,
     })
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, OPENSEARCH_FEATURE_ID.clone(), apply_opensearch_feature)
     let _ = ctx
     .Ok(())

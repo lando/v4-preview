@@ -75,7 +75,7 @@ fn go_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: Ser
     draft.planned_port = .Some(port)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.go", 600, apply_go_feature))
     let _ = ctx
     .Ok(())

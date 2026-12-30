@@ -119,7 +119,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
         extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
     }
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, MSSQL_FEATURE_ID.clone(), apply_mssql_feature)
     let _ = ctx
     .Ok(())

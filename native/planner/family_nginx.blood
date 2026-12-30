@@ -275,9 +275,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
             "nginx configuration lines cannot contain a line break.",
             "Set backend to a single service name."))
     }
-    if backend.is_empty() && config.upload_dirs.len() > 0 {
-        return .Err(unsupported_setting(["services", draft.name.clone(), "uploadDirs"]))
-    }
+    if !config.upload_dirs.is_empty() && (backend.is_empty() || !nginx_generated_launcher(config)) { return .Err(unguarded_uploads(draft.name)) }
     php_validate_upload_dirs(draft.name.clone(), config.upload_dirs.clone())?
     let webroot = resolve_webroot(draft.name, "nginx", config.webroot, config)?
     draft.plan_type = "nginx"
@@ -292,7 +290,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = .Some(webroot.clone())
     draft.resolved_document_root = .Some(webroot)
-    prepare_authored_process(port_number(port), mut draft)
+    prepare_authored_process(port_number(port), mut draft)?
     draft.features.push(feature_spec("service-lando.nginx", 600, apply_nginx_feature))
     let _ = ctx
     .Ok(())

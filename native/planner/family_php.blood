@@ -619,6 +619,11 @@ fn php_add_tooling(config: ServiceConfig, draft: ServiceDraft, version: str, via
     tasks
 }
 
+pub fn unguarded_uploads(name: str) -> Issue {
+    php_issue(name, ["uploadDirs"], "Service ${name} lists uploadDirs, but Lando can't keep PHP out of them on this service.",
+        "Set uploadDirs on the service that serves PHP: an nginx service with a PHP-FPM backend, or a php service using via: apache, with Lando's generated server configuration. Otherwise remove it or set uploadDirs: [], and block PHP in those directories in your own server configuration.")
+}
+
 fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(config.clone())
     if !reference.starts_with("php:") {
@@ -679,6 +684,14 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     }
     let policy = php_policy(config.clone(), version.clone(), via.clone())
     let extensions = php_extensions_validate(draft.name.clone(), version.clone(), policy.artifact_source.clone(), config.extensions.clone())?
+    // Both settings live in the Apache configuration Lando generates.
+    if via != "apache" || policy.process_authority != "lando" {
+        if !config.upload_dirs.is_empty() { return .Err(unguarded_uploads(draft.name)) }
+        if config.allow_override is .Some(_) {
+            return .Err(php_issue(draft.name, ["allowOverride"], "Service ${draft.name} sets allowOverride, but Lando cannot configure Apache overrides on this service.",
+                "Use allowOverride only on apache or php (via: apache) services using Lando's generated Apache configuration. Otherwise remove allowOverride and configure AllowOverride in your own server configuration."))
+        }
+    }
     let ini = php_ini_render(draft.name.clone(), config.ini.clone(), policy.artifact_source.clone(), policy.base_reason.clone())
     match ini.issue {
         .Some(issue) => return .Err(issue),
@@ -737,7 +750,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
                      LauncherSpec { name: ":drupal-local".clone(), argv: php_drupal_local_launcher() }] {
         add_launcher(mut draft, launcher)
     }
-    prepare_authored_process(match planned { .Some(port) => port_number(port), .None => 0u64 }, mut draft)
+    prepare_authored_process(match planned { .Some(port) => port_number(port), .None => 0u64 }, mut draft)?
     draft.features.push(feature_spec("service-lando.php", 600, apply_php_feature))
     for task in php_add_tooling(config.clone(), draft.clone(), version.clone(), via.clone(), policy.clone(), mut_composer.clone(), xdebug.clone()) {
         add_tooling_task(mut draft, task)

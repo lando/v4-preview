@@ -172,7 +172,7 @@ fn rabbitmq_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     add_endpoint(mut draft, EndpointSpec {
         protocol: "http", port: match require_port(draft.name.clone(), RABBITMQ_MANAGEMENT_PORT.to_i64()) { .Ok(checked) => checked, .Err(issue) => return .Err(issue) }, name: "management", primary: false,
     })
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, RABBITMQ_FEATURE_ID.clone(), apply_rabbitmq_feature)
     let _ = ctx
     .Ok(())

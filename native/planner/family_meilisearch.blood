@@ -54,7 +54,7 @@ fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut d
     add_endpoint(mut draft, EndpointSpec {
         protocol: "http".clone(), port: planned, name: name.clone(), primary: true,
     })
-    prepare_authored_process(port, mut draft)
+    prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, MEILISEARCH_FEATURE_ID.clone(), apply_meilisearch_feature)
     let _ = ctx
     .Ok(())

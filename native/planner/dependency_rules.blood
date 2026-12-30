@@ -1,0 +1,67 @@
+namespace planner
+
+// The dependency graph Lando can start: every required service exists, every
+// healthy condition has a probe to satisfy it, and no service waits for itself.
+
+fn condition_name(condition: plan.ServiceDependencyCondition) -> str {
+    match condition {
+        .ServiceStarted => "service_started",
+        .ServiceHealthy => "service_healthy",
+        .ServiceCompletedSuccessfully => "service_completed_successfully",
+    }
+}
+
+fn has_readiness_probe(service: plan.ServicePlan) -> bool {
+    let probe = if service.readiness is .Some(_) { service.readiness.clone() } else { service.healthcheck.clone() }
+    probe is .Some(found) && !(found.kind is .None { .. })
+}
+
+fn dependency_issue(service: str, message: str, remediation: str) -> Issue {
+    validation_issue(["services", service.clone(), "depends_on"], "${message} ${remediation}", remediation)
+}
+
+fn validate_dependency_plans(services: Map<str, plan.ServicePlan>) -> std.Result<(), Issue> {
+    for name in services.keys_view() {
+        let .Some(service) = services.lookup(name) else { continue }
+        for edge in service.depends_on {
+            let condition = condition_name(edge.condition)
+            let target = services.lookup(edge.service)
+            if target is .None && edge.required {
+                return .Err(dependency_issue(name, "Service ${name} depends on missing service ${edge.service} with condition ${condition}.",
+                    "Add service ${edge.service} to services or set required: false on this dependency."))
+            }
+            if target is .Some(found) && edge.condition is .ServiceHealthy && !has_readiness_probe(found) {
+                return .Err(dependency_issue(name, "Service ${name} depends on service ${edge.service} with condition service_healthy, but service ${edge.service} has no enabled readiness probe.",
+                    "Configure an enabled readiness probe for service ${edge.service}, remove readiness: false to inherit its healthcheck, or use condition service_started."))
+            }
+        }
+    }
+    let settled = Set.new<str>()
+    for name in services.keys_view() {
+        let trail: Vec<str> = []
+        if dependency_cycle(services, name, mut trail, mut settled) is .Some(cycle) {
+            return .Err(dependency_issue(cycle[cycle.len() - 2], "Dependency cycle detected: ${std.text.join(cycle, " -> ")}.",
+                "Remove or redirect one dependency edge; required: false does not break a dependency cycle."))
+        }
+    }
+    .Ok(())
+}
+
+fn dependency_cycle(services: Map<str, plan.ServicePlan>, name: str, mut trail: Vec<str>, mut settled: Set<str>) -> Option<Vec<str>> {
+    if settled.contains(name) { return .None }
+    for i in 0..trail.len() {
+        if trail[i] != name { continue }
+        let cycle: Vec<str> = []
+        for step in trail[i..] { cycle.push(step.clone()) }
+        cycle.push(name.clone())
+        return .Some(cycle)
+    }
+    let .Some(service) = services.lookup(name) else { return .None }
+    trail.push(name.clone())
+    for edge in service.depends_on {
+        if dependency_cycle(services, edge.service, mut trail, mut settled) is .Some(cycle) { return .Some(cycle.clone()) }
+    }
+    let _ = trail.pop() ?? ""
+    let _ = settled.insert(name.clone())
+    .None
+}
