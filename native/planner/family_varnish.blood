@@ -7,7 +7,7 @@ const VARNISH_GENERATED_VCL: str = "/tmp/lando-backend.vcl"
 const VARNISH_FEATURE_ID: str = "service-lando.varnish"
 
 fn varnish_stock_image(reference: str) -> str {
-    if reference == "varnish:6" { "varnish:6".clone() } else { "varnish:7".clone() }
+    if reference == "varnish:6" { "varnish:6" } else { "varnish:7" }
 }
 
 fn varnish_owns_launcher(config: ServiceConfig) -> bool {
@@ -120,7 +120,7 @@ fn apply_varnish_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.artifact = .Some(ref_artifact(image))
     let backend = config.backend.clone() ?? ""
     env_text(mut draft, "VARNISH_BACKEND_HOST", backend.clone())
-    env_set(mut draft, "VARNISH_BACKEND_PORT", tool_env_value(config.clone(), "VARNISH_BACKEND_PORT".clone(), "80".clone()))
+    env_set(mut draft, "VARNISH_BACKEND_PORT", tool_env_value(config.clone(), "VARNISH_BACKEND_PORT", "80"))
     draft.healthcheck = .Some(tool_tcp_healthcheck(planned, 5.0, .None))
     if backend.len() > 0 {
         add_dependency(mut draft, plan.DependencyPlan {
@@ -132,10 +132,10 @@ fn apply_varnish_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     match config.user.clone() {
         .Some(user) => draft.user = .Some(user),
-        .None => draft.user = .Some("root".clone()),
+        .None => draft.user = .Some("root"),
     }
     if varnish_owns_launcher(config.clone()) {
-        draft.entrypoint = .Some(.Argv { value: ["/bin/sh".clone(), "-c".clone()] })
+        draft.entrypoint = .Some(.Argv { value: ["/bin/sh", "-c"] })
         if varnish_supplies_vcl(config.clone()) {
             draft.command = .Some(.Argv { value: [varnishd_command(VARNISH_VCL_TARGET.clone(), port)] })
         } else {
@@ -144,7 +144,7 @@ fn apply_varnish_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         }
     } else {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Varnish".clone(), port: planned, setting: "-a :${port}".clone(),
+            daemon: "Varnish", port: planned, setting: "-a :${port}".clone(),
         } })
     }
     let _ = ctx
@@ -152,36 +152,36 @@ fn apply_varnish_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn varnish_claims() -> Vec<str> {
     let claims = tools_common_claims()
-    claims.push("backend".clone())
+    claims.push("backend")
     claims
 }
 
 fn varnish_identity(stock: str) -> ImageIdentity {
     let homes = Map.new<str, str>()
-    homes.insert("root".clone(), "/root".clone())
+    homes.insert("root", "/root")
     if stock == "varnish:6" {
-        ImageIdentity { default_user: "root".clone(), homes }
+        ImageIdentity { default_user: "root", homes }
     } else {
-        ImageIdentity { default_user: "varnish".clone(), homes }
+        ImageIdentity { default_user: "varnish", homes }
     }
 }
 
 fn varnish_types() -> Vec<TypeDef> {
     let defs = Vec.new<TypeDef>()
     defs.push(TypeDef {
-        id: "varnish".clone(), family: "varnish".clone(), base: "lando".clone(),
-        versions: ["6".clone(), "7".clone()], default_artifact: "varnish:7".clone(),
-        default_port: .Some(VARNISH_PORT), image_identity: varnish_identity("varnish:7".clone()),
+        id: "varnish", family: "varnish", base: "lando",
+        versions: ["6", "7"], default_artifact: "varnish:7",
+        default_port: .Some(VARNISH_PORT), image_identity: varnish_identity("varnish:7"),
     })
     defs.push(TypeDef {
-        id: "varnish:6".clone(), family: "varnish".clone(), base: "lando".clone(),
-        default_artifact: "varnish:6".clone(), default_port: .Some(VARNISH_PORT),
-        image_identity: varnish_identity("varnish:6".clone()),
+        id: "varnish:6", family: "varnish", base: "lando",
+        default_artifact: "varnish:6", default_port: .Some(VARNISH_PORT),
+        image_identity: varnish_identity("varnish:6"),
     })
     defs.push(TypeDef {
-        id: "varnish:7".clone(), family: "varnish".clone(), base: "lando".clone(),
-        default_artifact: "varnish:7".clone(), default_port: .Some(VARNISH_PORT),
-        image_identity: varnish_identity("varnish:7".clone()),
+        id: "varnish:7", family: "varnish", base: "lando",
+        default_artifact: "varnish:7", default_port: .Some(VARNISH_PORT),
+        image_identity: varnish_identity("varnish:7"),
     })
     defs
 }
@@ -189,23 +189,30 @@ fn varnish_types() -> Vec<TypeDef> {
 fn varnish_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     if reference != "varnish" && reference != "varnish:6" && reference != "varnish:7" {
+        if reference.starts_with("varnish:") {
+            let version = reference["varnish:".len()..].clone()
+            return .Err(validation_issue(
+                ["services", draft.name.clone(), "type"],
+                "Service ${draft.name} requests unsupported version ${version} of service type varnish. Supported versions: 6, 7.".clone(),
+                "Fix each listed value."))
+        }
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported Varnish service type ${reference}.".clone(),
-            remediation: "Use type: varnish, varnish:6 or varnish:7.".clone(),
+            remediation: "Use type: varnish, varnish:6 or varnish:7.",
         })
     }
-    match tool_reject_extra_args(draft.name.clone(), "varnish".clone(), draft.config.clone(),
+    match tool_reject_extra_args(draft.name.clone(), "varnish", draft.config.clone(),
         "Varnish does not accept extraArgs. Put flags in command: or configure VCL through config.vcl / backend:.") {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
     let backend = match draft.config.backend.clone() {
         .Some(value) => value.trim(),
-        .None => "".clone(),
+        .None => "",
     }
     if backend.is_empty() {
-        return .Err(tool_field_issue(draft.name.clone(), "backend".clone(),
+        return .Err(tool_field_issue(draft.name.clone(), "backend",
             "A backend naming an app service to cache is required.",
             "Add backend: pointing at an existing service in this Landofile."))
     }
@@ -215,14 +222,14 @@ fn varnish_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
         .Err(issue) => return .Err(issue),
     }
     if varnish_owns_launcher(draft.config.clone()) && port_number(planned) == VARNISH_MANAGEMENT_PORT {
-        return .Err(tool_field_issue(draft.name.clone(), "port".clone(),
+        return .Err(tool_field_issue(draft.name.clone(), "port",
             "Varnish listens on port ${VARNISH_MANAGEMENT_PORT}, which Varnish reserves for its management interface.",
             "Set port: to another TCP port number."))
     }
     let stock = varnish_stock_image(reference.clone())
-    draft.plan_type = "varnish".clone()
+    draft.plan_type = "varnish"
     draft.service_type_id = reference.clone()
-    draft.base = "lando".clone()
+    draft.base = "lando"
     draft.planned_port = .Some(planned)
     draft.config.backend = .Some(backend)
     draft.image_identity = varnish_identity(stock.clone())
@@ -230,7 +237,7 @@ fn varnish_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     tool_enable_default_tls_cert(mut draft)
     tool_disable_app_mount(mut draft)
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: planned, name: draft.name.clone(), primary: true,
+        protocol: "http", port: planned, name: draft.name.clone(), primary: true,
     })
     prepare_authored_process(port_number(planned), mut draft)
     draft.features.push(feature_spec(VARNISH_FEATURE_ID.clone(), 600, apply_varnish_feature))
@@ -239,5 +246,5 @@ fn varnish_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 }
 
 pub fn varnish_family() -> Family {
-    Family { id: "varnish".clone(), types: varnish_types, claims: varnish_claims, resolve: varnish_family_resolve }
+    Family { id: "varnish", types: varnish_types, claims: varnish_claims, resolve: varnish_family_resolve }
 }

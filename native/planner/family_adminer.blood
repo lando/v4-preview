@@ -8,10 +8,10 @@ const ADMINER_FEATURE_ID: str = "service-lando.adminer"
 
 fn adminer_identity() -> ImageIdentity {
     let homes = Map.new<str, str>()
-    homes.insert("adminer".clone(), "/home/adminer".clone())
+    homes.insert("adminer", "/home/adminer")
     ImageIdentity {
-        default_user: "adminer".clone(), homes,
-        project_user_name: "adminer".clone(), project_user_uid: 100, project_user_gid: 101,
+        default_user: "adminer", homes,
+        project_user_name: "adminer", project_user_uid: 100, project_user_gid: 101,
     }
 }
 
@@ -25,14 +25,14 @@ fn apply_adminer_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.working_directory = .Some(config.working_dir.clone() ?? ADMINER_DOCROOT.clone())
     if config.command is .None {
         draft.command = .Some(.Argv { value: [
-            "php".clone(), "-S".clone(), "[::]:${port}".clone(),
-            "-t".clone(), ADMINER_DOCROOT.clone(),
-            "-d".clone(), "auto_prepend_file=${ADMINER_PLUGIN_PATH}".clone(),
+            "php", "-S", "[::]:${port}".clone(),
+            "-t", ADMINER_DOCROOT.clone(),
+            "-d", "auto_prepend_file=${ADMINER_PLUGIN_PATH}".clone(),
         ] })
     }
     if config.command is .Some(_) || config.entrypoint is .Some(_) {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Adminer".clone(), port: planned, setting: "php -S [::]:${port}".clone(),
+            daemon: "Adminer", port: planned, setting: "php -S [::]:${port}".clone(),
         } })
     }
     if draft.authored_command is .Some(command) { draft.command = .Some(command.clone()) }
@@ -46,12 +46,12 @@ fn adminer_claims() -> Vec<str> { tools_common_claims() }
 fn adminer_types() -> Vec<TypeDef> {
     let defs = Vec.new<TypeDef>()
     defs.push(TypeDef {
-        id: "adminer".clone(), family: "adminer".clone(), base: "lando".clone(),
-        versions: ["6".clone()], default_artifact: ADMINER_IMAGE.clone(),
+        id: "adminer", family: "adminer", base: "lando",
+        versions: ["6"], default_artifact: ADMINER_IMAGE.clone(),
         default_port: .Some(ADMINER_PORT), image_identity: adminer_identity(),
     })
     defs.push(TypeDef {
-        id: "adminer:6".clone(), family: "adminer".clone(), base: "lando".clone(),
+        id: "adminer:6", family: "adminer", base: "lando",
         default_artifact: ADMINER_IMAGE.clone(),
         default_port: .Some(ADMINER_PORT), image_identity: adminer_identity(),
     })
@@ -61,13 +61,20 @@ fn adminer_types() -> Vec<TypeDef> {
 fn adminer_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     if reference != "adminer" && reference != "adminer:6" {
+        if reference.starts_with("adminer:") {
+            let version = reference["adminer:".len()..].clone()
+            return .Err(validation_issue(
+                ["services", draft.name.clone(), "type"],
+                "Service ${draft.name} requests unsupported version ${version} of service type adminer. Supported versions: 6.".clone(),
+                "Fix each listed value."))
+        }
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported Adminer service type ${reference}.".clone(),
-            remediation: "Use type: adminer or adminer:6.".clone(),
+            remediation: "Use type: adminer or adminer:6.",
         })
     }
-    match tool_reject_extra_args(draft.name.clone(), "adminer".clone(), draft.config.clone(),
+    match tool_reject_extra_args(draft.name.clone(), "adminer", draft.config.clone(),
         "Adminer does not accept extraArgs. Put flags in command: or remove extraArgs.") {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
@@ -77,16 +84,16 @@ fn adminer_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
         .Ok(value) => value,
         .Err(issue) => return .Err(issue),
     }
-    draft.plan_type = "adminer".clone()
+    draft.plan_type = "adminer"
     draft.service_type_id = reference.clone()
-    draft.base = "lando".clone()
+    draft.base = "lando"
     draft.planned_port = .Some(planned)
     draft.image_identity = adminer_identity()
     draft.custom_image = tool_custom_image(draft.config.clone(), ADMINER_IMAGE.clone())
     tool_disable_app_mount(mut draft)
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: planned, name: draft.name.clone(), primary: true,
-        scan_path: .Some("/?manifest=1".clone()),
+        protocol: "http", port: planned, name: draft.name.clone(), primary: true,
+        scan_path: .Some("/?manifest=1"),
     })
     prepare_authored_process(port_number(planned), mut draft)
     draft.features.push(feature_spec(ADMINER_FEATURE_ID.clone(), 600, apply_adminer_feature))
@@ -95,5 +102,5 @@ fn adminer_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 }
 
 pub fn adminer_family() -> Family {
-    Family { id: "adminer".clone(), types: adminer_types, claims: adminer_claims, resolve: adminer_family_resolve }
+    Family { id: "adminer", types: adminer_types, claims: adminer_claims, resolve: adminer_family_resolve }
 }

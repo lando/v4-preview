@@ -5,26 +5,26 @@ const PHPMYADMIN_UPLOAD_LIMIT: str = "512M"
 const PHPMYADMIN_FEATURE_ID: str = "service-lando.phpmyadmin"
 
 fn phpmyadmin_stock_image(reference: str) -> str {
-    if reference == "phpmyadmin:5" { "phpmyadmin:5".clone() } else { "phpmyadmin:latest".clone() }
+    if reference == "phpmyadmin:5" { "phpmyadmin:5" } else { "phpmyadmin:latest" }
 }
 
 fn phpmyadmin_assert_port(name: str, config: ServiceConfig, planned: plan.Port) -> std.Result<(), Issue> {
-    match config.environment.lookup("APACHE_PORT".clone()) {
+    match config.environment.lookup("APACHE_PORT") {
         .None => .Ok(()),
         .Some(.Str { value }) => match tool_parse_port_text(value.clone()) {
             .Some(port) => {
                 if port != port_number(planned) {
-                    return .Err(tool_env_issue(name, "APACHE_PORT".clone(),
+                    return .Err(tool_env_issue(name, "APACHE_PORT",
                         "APACHE_PORT is ${value}, but the service listens on ${port_number(planned)}.",
                         "Set port: ${value} instead; Lando sets APACHE_PORT from port:."))
                 }
                 .Ok(())
             },
-            .None => .Err(tool_env_issue(name, "APACHE_PORT".clone(),
+            .None => .Err(tool_env_issue(name, "APACHE_PORT",
                 "APACHE_PORT is \"${value}\", which is not a TCP port number.",
                 "Remove it and set port: instead; Lando sets APACHE_PORT from port:.")),
         },
-        .Some(_) => .Err(tool_env_issue(name, "APACHE_PORT".clone(),
+        .Some(_) => .Err(tool_env_issue(name, "APACHE_PORT",
             "APACHE_PORT requires a literal TCP port number.",
             "Remove it and set port: instead; Lando sets APACHE_PORT from port:.")),
     }
@@ -32,17 +32,17 @@ fn phpmyadmin_assert_port(name: str, config: ServiceConfig, planned: plan.Port) 
 
 fn phpmyadmin_assert_creds(name: str, config: ServiceConfig) -> std.Result<(), Issue> {
     let .Some(creds) = config.creds.clone() else { return .Ok(()) }
-    let remediation = "Remove this member and keep only creds.user and creds.password.".clone()
+    let remediation = "Remove this member and keep only creds.user and creds.password."
     if creds.database is .Some(_) {
         return .Err(validation_issue(
-            ["services".clone(), name.clone(), "creds".clone(), "database".clone()],
-            "phpMyAdmin does not select a database; it signs in with creds.user and creds.password.".clone(),
+            ["services", name.clone(), "creds", "database"],
+            "phpMyAdmin does not select a database; it signs in with creds.user and creds.password.",
             remediation.clone()))
     }
     if creds.root_password is .Some(_) {
         return .Err(validation_issue(
-            ["services".clone(), name.clone(), "creds".clone(), "rootPassword".clone()],
-            "phpMyAdmin has no separate root account; it signs in with creds.user and creds.password.".clone(),
+            ["services", name.clone(), "creds", "rootPassword"],
+            "phpMyAdmin has no separate root account; it signs in with creds.user and creds.password.",
             remediation))
     }
     .Ok(())
@@ -50,8 +50,8 @@ fn phpmyadmin_assert_creds(name: str, config: ServiceConfig) -> std.Result<(), I
 
 fn phpmyadmin_identity() -> ImageIdentity {
     let homes = Map.new<str, str>()
-    homes.insert("root".clone(), "/root".clone())
-    ImageIdentity { default_user: "root".clone(), homes }
+    homes.insert("root", "/root")
+    ImageIdentity { default_user: "root", homes }
 }
 
 fn apply_phpmyadmin_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
@@ -61,7 +61,7 @@ fn apply_phpmyadmin_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     let image = config.image.clone() ?? stock
     draft.artifact = .Some(ref_artifact(image))
     env_text(mut draft, "APACHE_PORT", "${port_number(planned)}")
-    if !tool_env_present(config.clone(), "UPLOAD_LIMIT".clone()) {
+    if !tool_env_present(config.clone(), "UPLOAD_LIMIT") {
         env_text(mut draft, "UPLOAD_LIMIT", PHPMYADMIN_UPLOAD_LIMIT)
     }
     draft.healthcheck = .Some(tool_tcp_healthcheck(planned, 20.0, .None))
@@ -73,26 +73,26 @@ fn apply_phpmyadmin_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn phpmyadmin_claims() -> Vec<str> {
     let claims = tools_common_claims()
-    claims.push("hosts".clone())
-    claims.push("creds".clone())
+    claims.push("hosts")
+    claims.push("creds")
     claims
 }
 
 fn phpmyadmin_types() -> Vec<TypeDef> {
     let versions = Vec.new<str>()
-    versions.push("5".clone()); versions.push("latest".clone())
+    versions.push("5"); versions.push("latest")
     let artifacts = Map.new<str, str>()
-    artifacts.insert("5".clone(), "phpmyadmin:5".clone())
-    artifacts.insert("latest".clone(), "phpmyadmin:latest".clone())
+    artifacts.insert("5", "phpmyadmin:5")
+    artifacts.insert("latest", "phpmyadmin:latest")
     let defs = Vec.new<TypeDef>()
     defs.push(TypeDef {
-        id: "phpmyadmin".clone(), family: "phpmyadmin".clone(), base: "lando".clone(),
-        versions: versions.clone(), artifacts: artifacts.clone(), default_artifact: "phpmyadmin:latest".clone(),
+        id: "phpmyadmin", family: "phpmyadmin", base: "lando",
+        versions: versions.clone(), artifacts: artifacts.clone(), default_artifact: "phpmyadmin:latest",
         default_port: .Some(PHPMYADMIN_PORT), image_identity: phpmyadmin_identity(),
     })
     for pair in [("phpmyadmin:5", "phpmyadmin:5"), ("phpmyadmin:latest", "phpmyadmin:latest")] {
         defs.push(TypeDef {
-            id: pair.0.clone(), family: "phpmyadmin".clone(), base: "lando".clone(),
+            id: pair.0.clone(), family: "phpmyadmin", base: "lando",
             versions: versions.clone(), artifacts: artifacts.clone(), default_artifact: pair.1.clone(),
             default_port: .Some(PHPMYADMIN_PORT), image_identity: phpmyadmin_identity(),
         })
@@ -109,30 +109,37 @@ fn phpmyadmin_validate_hosts_shape(name: str, config: ServiceConfig) -> std.Resu
                 match item {
                     .Str { .. } => {},
                     _ => return .Err(validation_issue(
-                        ["services".clone(), name.clone(), "hosts".clone()],
-                        "Expected a string or a list of hostnames.".clone(),
-                        "Set hosts to a single hostname or a list of hostnames.".clone())),
+                        ["services", name.clone(), "hosts"],
+                        "Expected a string or a list of hostnames.",
+                        "Set hosts to a single hostname or a list of hostnames.")),
                 }
             }
             .Ok(())
         },
         .Some(_) => .Err(validation_issue(
-            ["services".clone(), name.clone(), "hosts".clone()],
-            "Expected a string or a list of hostnames.".clone(),
-            "Set hosts to a single hostname or a list of hostnames.".clone())),
+            ["services", name.clone(), "hosts"],
+            "Expected a string or a list of hostnames.",
+            "Set hosts to a single hostname or a list of hostnames.")),
     }
 }
 
 fn phpmyadmin_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     if reference != "phpmyadmin" && reference != "phpmyadmin:5" && reference != "phpmyadmin:latest" {
+        if reference.starts_with("phpmyadmin:") {
+            let version = reference["phpmyadmin:".len()..].clone()
+            return .Err(validation_issue(
+                ["services", draft.name.clone(), "type"],
+                "Service ${draft.name} requests unsupported version ${version} of service type phpmyadmin. Supported versions: 5, latest.".clone(),
+                "Fix each listed value."))
+        }
         return .Err(Issue {
-            tag: "Unsupported".clone(), path: ["services".clone(), draft.name.clone(), "type".clone()],
+            tag: "Unsupported", path: ["services", draft.name.clone(), "type"],
             message: "Unsupported phpMyAdmin service type ${reference}.".clone(),
-            remediation: "Use type: phpmyadmin, phpmyadmin:5 or phpmyadmin:latest.".clone(),
+            remediation: "Use type: phpmyadmin, phpmyadmin:5 or phpmyadmin:latest.",
         })
     }
-    match tool_reject_extra_args(draft.name.clone(), "phpmyadmin".clone(), draft.config.clone(),
+    match tool_reject_extra_args(draft.name.clone(), "phpmyadmin", draft.config.clone(),
         "This service starts from the image default and is configured through phpMyAdmin environment. Put flags in command:, or remove extraArgs.") {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
@@ -154,16 +161,16 @@ fn phpmyadmin_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
-    draft.plan_type = "phpmyadmin".clone()
+    draft.plan_type = "phpmyadmin"
     draft.service_type_id = reference.clone()
-    draft.base = "lando".clone()
+    draft.base = "lando"
     draft.planned_port = .Some(planned)
     draft.image_identity = phpmyadmin_identity()
     draft.custom_image = tool_custom_image(draft.config.clone(), phpmyadmin_stock_image(reference))
     tool_enable_default_tls_cert(mut draft)
     tool_disable_app_mount(mut draft)
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: planned, name: draft.name.clone(), primary: true,
+        protocol: "http", port: planned, name: draft.name.clone(), primary: true,
     })
     prepare_authored_process(port_number(planned), mut draft)
     draft.features.push(feature_spec(PHPMYADMIN_FEATURE_ID.clone(), 600, apply_phpmyadmin_feature))
@@ -172,5 +179,5 @@ fn phpmyadmin_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
 }
 
 pub fn phpmyadmin_family() -> Family {
-    Family { id: "phpmyadmin".clone(), types: phpmyadmin_types, claims: phpmyadmin_claims, resolve: phpmyadmin_family_resolve }
+    Family { id: "phpmyadmin", types: phpmyadmin_types, claims: phpmyadmin_claims, resolve: phpmyadmin_family_resolve }
 }
