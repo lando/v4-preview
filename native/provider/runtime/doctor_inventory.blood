@@ -68,7 +68,7 @@ pub fn recent_oom_events(engine: CheckedEngine, cancel: CancelToken) -> Vec<OomE
     let path = engineapi.path_with_query("/libpod/events",
         [("since", "$since"), ("until", "$until"), ("stream", "false"), ("filters", filters)])
     let response = get(client, path, control, "container.events")?
-    if response.status != 200 { fail Failure.Http { operation: "container.events", status: response.status } }
+    if response.status != 200 { fail Failure.Http { operation: "container.events", status: response.status, body: std.Redacted.new(body_text(response)) } }
     let text = body_text(response).trim()
     let payloads = Vec.new<std.json.Value>()
     if text.starts_with("[") {
@@ -126,7 +126,7 @@ pub fn snapshot_images(engine: CheckedEngine, cancel: CancelToken) -> Vec<Snapsh
     let filters = json_object([("reference", json_string_array(["localhost/lando-volume-snapshot:*"]))])
     let path = engineapi.path_with_query("/images/json", [("filters", filters)])
     let response = get(client, path, control_of(cancel), "snapshot.list")?
-    if response.status != 200 { fail Failure.Http { operation: "snapshot.list", status: response.status } }
+    if response.status != 200 { fail Failure.Http { operation: "snapshot.list", status: response.status, body: std.Redacted.new(body_text(response)) } }
     std.json.decode<Vec<SnapshotImage>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
 }
 

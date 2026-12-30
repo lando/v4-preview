@@ -11,11 +11,19 @@ pub fn info(request: Request, services: Vec<str>) -> InfoResult
     fails { Failure } {
     let session = open_session(request, "app:info", false)?
     let record = session.record()
-    let engine = session.engine(.None)?
+    let readiness: provider_runtime.Readiness = match session.desired.primary_service {
+        .Some(name) => .Service { app: record.topology(), name: name.clone() },
+        .None => .Engine,
+    }
+    let engine = match reach_engine(session.engine_selection(readiness), session.cancel)? {
+        .Engine(value) => value,
+        .Down(observed) => fail unreachable_container(observed, first_container(record, services)),
+    }
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
-    let traefik = !record.routes.is_empty() && running_global_services(engine, session.paths, session.cancel)?.contains(TRAEFIK)
+    let traefik = !record.routes.is_empty() && session.running_global_services()?.contains(TRAEFIK)
     let view = view_router(session.paths, record_owner(record), traefik)?
-    let subject = Subject { record: record.clone(), desired: session.desired.clone(), document: plan_json(plan.encode_applied(record)), view }
+    let taken = name_owner(session.paths, session.desired)?.is_some()
+    let subject = Subject { record: record.clone(), desired: session.desired.clone(), document: plan_json(plan.encode_applied(record)), view, taken }
 
     let names = Vec.new<str>()
     for name in session.desired.services.keys_view() { if !record.services.contains(name) { names.push(name.clone()) } }
@@ -24,7 +32,7 @@ pub fn info(request: Request, services: Vec<str>) -> InfoResult
     for name in runs.keys_view() { if !known.contains(name) { names.push(name.clone()) } }
     for wanted in services {
         if !names.contains(wanted) {
-            fail .ServiceNotFound { app: record.name.clone(), service: wanted.clone(), available: known }
+            fail .ServiceNotFound { app: record.name.clone(), service: wanted.clone(), available: known, requested: services.clone() }
         }
     }
     let rows = Vec.new<ServiceInfo>()
@@ -56,6 +64,14 @@ pub fn info(request: Request, services: Vec<str>) -> InfoResult
     }
 }
 
+/// The container info asks about first.
+fn first_container(record: plan.AppliedAppPlan, wanted: Vec<str>) -> str {
+    for name in record.services.keys_view() {
+        if wanted.is_empty() || wanted.contains(name) { return provider_runtime.container_name(record.topology(), name) }
+    }
+    ""
+}
+
 fn proxy_info(record: plan.AppliedAppPlan, shown: Vec<str>) -> Option<HostProxy> {
     let eligible = record.services.values_view().any { s => shown.contains(s.name) && overlays.eligible(s, .Proxy) }
     if !eligible { return .None }
@@ -72,6 +88,8 @@ fn proxy_info(record: plan.AppliedAppPlan, shown: Vec<str>) -> Option<HostProxy>
 struct Subject {
     record: plan.AppliedAppPlan,
     desired: plan.AppPlan,
+    /// An app in another folder has this name, so nothing about this one can be observed.
+    taken: bool,
     /// The record in its stored JSON form, the source of the plan's own objects.
     document: std.json.Value,
     view: RouterView,
@@ -118,13 +136,15 @@ fn Subject.described(subject: Subject, service: plan.ServicePlan, document: std.
 
 fn Subject.row(subject: Subject, service: plan.ServicePlan, run: Option<provider_runtime.ServiceObservation>) -> ServiceInfo {
     let row = subject.described(service, service_json(subject.document, service.name))
-    let state = service_state(run, completes(subject.record.services, service.name))
+    let state = if subject.taken { "unknown" } else { service_state(run, completes(subject.record.services, service.name)) }
     row.status = state.clone()
     if !subject.desired.services.contains(service.name) { row.removed_from_landofile = .Some(true) }
     row.connections = project_connections(subject.record, service, state, run)
     row.routes = project_routes(subject.record, service, state, subject.view)
     row.url = primary_url(subject.record, service.name, row.routes)
-    row.mounts = .Some(service_mounts(service, run))
+    let mounts = service_mounts(service, run)
+    if subject.taken { for i in 0..mounts.len() { mounts[i].observation = "unknown" } }
+    row.mounts = .Some(mounts)
     if service.healthcheck is .Some(check) && check.kind is .None {
         row.health = .Some(Health { check: probe_check(subject.service_document(service.name), service, "healthcheck"), state: "not-monitored" })
     }
@@ -150,7 +170,7 @@ fn Subject.planned_row(subject: Subject, service: plan.ServicePlan) -> ServiceIn
 /// A container of this app that no plan describes.
 fn leftover_row(record: plan.AppliedAppPlan, run: provider_runtime.ServiceObservation) -> ServiceInfo {
     with_run_facts(ServiceInfo {
-        app: record.id.clone(), service: run.service.clone(), r#type: "unknown", provider: PROVIDER_ID.clone(), primary: false,
+        app: record.id.clone(), service: run.service.clone(), r#type: "unknown", provider: record.provider.clone(), primary: false,
         status: service_state(.Some(run.clone()), false), removed_from_landofile: .Some(true),
         artifact: .Some(ArtifactName { kind: "ref", r#ref: .Some(run.image.clone()) }),
     }, run)
@@ -400,11 +420,12 @@ fn service_mounts(service: plan.ServicePlan, run: Option<provider_runtime.Servic
             lifetime: if kind == "tmpfs" { "container" } else { "retained" }, provenance: origin_name(origin),
         })
     }
+    let integrations: Vec<str> = match run { .Some(found) => found.integration_targets(), .None => [] }
     let helper: Option<str> = .None
     for mount in observed { if mount.target == HELPER_TARGET { helper = mount.source.clone() } }
     for i in 0..observed.len() {
         let mount = observed[i]
-        if used.contains(i) || internal.contains(mount.target) { continue }
+        if used.contains(i) || integrations.contains(mount.target) || internal.contains(mount.target) { continue }
         if helper is .Some(root) && mount.source is .Some(source) && (source == root || source.starts_with("$root/")) { continue }
         rows.push(ServiceMount {
             r#type: mount.kind.clone(), target: mount.target.clone(), source: mount.source.clone(), read_only: mount.read_only,

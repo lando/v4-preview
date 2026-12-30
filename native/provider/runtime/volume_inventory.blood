@@ -12,7 +12,7 @@ pub fn inspect_unused_volumes(engine: CheckedEngine, desired: plan.AppPlanBase, 
     let filter = json_object([("label", json_string_array(["${APP_LABEL}=${data_id(desired)}"]))])
     let path = engineapi.path_with_query("/volumes", [("filters", filter)])
     let response = get(client, path, control_of(token), "volume.list")?
-    if response.status != 200 { fail Failure.Http { operation: "volume.list", status: response.status } }
+    if response.status != 200 { fail Failure.Http { operation: "volume.list", status: response.status, body: std.Redacted.new(body_text(response)) } }
     let doc = parse_or_fail(response, "volume.list")?
     let volumes = doc.get_view("Volumes") ?? fail Failure.InvalidJson { operation: "volume.list" }
     let warnings = doc.get_view("Warnings") ?? .Null

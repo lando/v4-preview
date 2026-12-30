@@ -145,7 +145,8 @@ def collect(recipes):
         cases[f"recipe/{app.name}"] = {"files": app_files(app)}
     for app in sorted((HERE / "cases").iterdir()):
         cases[f"case/{app.name}"] = {"files": app_files(app)}
-    cases["case/env-set"]["env"] = {"MY_VAR": "set"}
+    for name in ["env-set", "bound-secrets"]:
+        cases[f"case/{name}"]["env"] = {"MY_VAR": "set"}
     seen = set()
     pages = sorted({p for pattern in SOURCES for p in REPO.glob(pattern) if "node_modules" not in p.parts})
     for page in pages:

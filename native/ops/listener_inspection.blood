@@ -64,12 +64,14 @@ fn observe_listener(engine: provider_runtime.CheckedEngine, record: plan.Applied
 }
 
 pub fn inspect_app_listeners(paths: state.Paths, cwd: str, version: str) -> ListenerInspection
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
     let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) else { return .Unverified }
     let .Some(record) = record else { return .NoAppliedPlan }
     if record.provider != PROVIDER_ID { return .Unverified }
     if setup.prove_managed_idle(paths) { return .Idle(record.provider.clone()) }
-    let .Ok(engine) = try open_engine(paths, version, .None, .None, .{ deadline_ms: 1500 }) else { return .Unverified }
+    let .Ok(engine) = try connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan: record.clone() },
+    }, .{ deadline_ms: 1500 }) else { return .Unverified }
     let .Ok(runs) = try observe_app(engine, record.id, record_root(record), .{ deadline_ms: 1500 }) else { return .Unverified }
     let services = Vec.new<ServiceListener>()
     for service in record.services.values_view() { services.push(observe_listener(engine, record, service, runs)) }

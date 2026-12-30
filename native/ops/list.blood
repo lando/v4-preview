@@ -1,52 +1,119 @@
 namespace ops
 
+const SCRATCH: str = "@lando/core/scratch"
+
+/// Which apps to list. An empty value means no limit.
+pub struct ListFilter {
+    /// A folder and everything below it, or part of a folder's path.
+    pub path: str = "",
+    /// Any of `active`, `stopped` and `unknown`.
+    pub statuses: Vec<str> = [],
+    pub scratch: bool = false,
+}
+
 /// Every app Lando started on this host, with whether any of it runs.
-pub fn list(request: Request) -> ListResult
+pub fn list(request: Request, filter: ListFilter) -> Completed<ListResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
     require_supported_host("apps:list", false)?
     let paths = installation()?
     let records = all_records(paths)?
     let apps = Vec.new<ListedApp>()
-    if records.is_empty() && !(std.sys.Fs.exists(paths.provider_socket_path) ?? false) { return ListResult { apps } }
-    let engine = open_engine(paths, request.version, .None, .None, request.cancel)?
+    let warnings = Vec.new<Warning>()
     // The first global start can leave running services before it has a plan.
     if !(records.any { record => record.id == "global" }) {
-        let root = global_app_root(paths)
-        let target = provider_runtime.ObserveTarget {
-            app: "global", app_root: .Some(root.clone()), data_root: .Some(paths.roots.user_data_root.clone()),
-        }
-        let runs = provider_runtime.observe(engine, target, request.cancel) catch { error => fail provider_failure(error, "list") }
-        let services = Vec.new<str>()
-        let active = false
-        for run in runs {
-            if run.service.is_empty() { continue }
-            if !services.contains(run.service) { services.push(run.service.clone()) }
-            if run.running { active = true }
-        }
-        if !services.is_empty() {
-            services.sort_by { a, b => std.text.cmp(a, b) }
-            apps.push(ListedApp {
-                app_id: "global", app_name: "global", app_root: root, provider_id: PROVIDER_ID.clone(),
-                services, status: if active { "active" } else { "stopped" },
-            })
-        }
+        let provider = host_provider()
+        if list_unrecorded_global(paths, request, provider)? is .Some(global) &&
+            path_matches(filter.path, global.app_root, request.cwd) &&
+            (filter.statuses.is_empty() || filter.statuses.contains(global.status)) { apps.push(global) }
     }
     for record in records {
         let root = record_root(record)
-        let runs = observe_app(engine, record.id, root, request.cancel)?
-        let active = false
-        for name in runs.keys_view() {
-            if runs.lookup(name) is .Some(run) && run.status == "running" { active = true }
+        let scratch = record.extensions.lookup(SCRATCH).is_some()
+        if scratch && !filter.scratch || !path_matches(filter.path, root, request.cwd) { continue }
+        let status = match try reach_engine(provider_runtime.EngineSelection {
+            paths: paths.clone(), core_version: request.version.clone(), placement: .Recorded { plan: record.clone() },
+        }, request.cancel) {
+            .Ok(.Engine(engine)) => if any_running(observe_app(engine, record.id, root, request.cancel)?) { "active" } else { "stopped" },
+            .Ok(.Down(.Idle)) => "stopped",
+            .Ok(.Down(observed)) => {
+                warn_unobserved(mut warnings, record.provider, runtime_failure(observed))
+                "unknown"
+            },
+            .Err(error) if error is .ConnectUnavailable { .. } || error is .ProviderUnavailable { .. } => {
+                warn_unobserved(mut warnings, record.provider, error)
+                "unknown"
+            },
+            .Err(error) => fail error,
         }
+        if !filter.statuses.is_empty() && !filter.statuses.contains(status) { continue }
         let services = Vec.new<str>()
         for name in record.services.keys_view() { services.push(name.clone()) }
         services.sort_by { a, b => std.text.cmp(a, b) }
         apps.push(ListedApp {
             app_id: record.id.clone(), app_name: record.name.clone(), provider_id: record.provider.clone(), app_root: root,
-            services, status: if active { "active" } else { "stopped" },
+            services, status, scratch: if scratch { Option.Some(true) } else { Option.None },
         })
     }
     apps.sort_by { a, b => std.text.cmp(a.app_id, b.app_id) }
-    ListResult { apps }
+    Completed { value: ListResult { apps }, warnings }
+}
+
+fn warn_unobserved(mut warnings: Vec<Warning>, provider: str, failure: Failure) {
+    let context: Vec<(str, str)> = [("providerId", provider.clone())]
+    if warnings.any({ warning => warning.context == context }) { return }
+    warnings.push(Warning {
+        code: "LANDO_PROVIDER_NOT_OBSERVED", message: "Provider $provider: ${failure.message()}",
+        remediation: "Run `lando doctor` to check the provider, then rerun `lando list`.", context,
+    })
+}
+fn any_running(runs: Map<str, provider_runtime.ServiceObservation>) -> bool {
+    for name in runs.keys_view() {
+        if runs.lookup(name) is .Some(run) && run.status == "running" { return true }
+    }
+    false
+}
+
+/// An existing path matches itself and all below it. Any other text matches a
+/// part of the recorded path, so an app whose folder is gone can still be found.
+fn path_matches(wanted: str, root: str, cwd: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if wanted.is_empty() { return true }
+    let is_path = wanted == "." || wanted == ".." || wanted.starts_with("~") || wanted.contains("/")
+    if !is_path { return root.contains(wanted) }
+    let home = std.sys.Env.var("HOME") ?? ""
+    let spelled = if wanted == "~" { home } else if wanted.starts_with("~/") { std.path.join(home, wanted[2..].clone()) }
+        else { wanted.clone() }
+    let folder = std.sys.Fs.resolve(if std.path.is_abs(spelled) { spelled } else { std.path.join(cwd, spelled) }) ?? return root.contains(wanted)
+    let place = std.sys.Fs.resolve(root) ?? std.path.normalize(root)
+    folder == "/" || place == folder || place.starts_with("$folder/")
+}
+
+fn list_unrecorded_global(paths: state.Paths, request: Request, provider: str) -> Option<ListedApp>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    if provider == "lando" && !(std.sys.Fs.exists(paths.provider_socket_path) ?? false) { return .None }
+    let engine = match try connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: request.version.clone(), placement: .Desired { provider: provider.clone() },
+    }, request.cancel) {
+        .Ok(value) => value,
+        .Err(.ProviderNotInstalled { .. } | .ConnectUnavailable { .. } | .ManagedNotInstalled { .. }) => return .None,
+        .Err(error) => fail error,
+    }
+    let root = global_app_root(paths)
+    let target = provider_runtime.ObserveTarget {
+        app: "global", app_root: .Some(root.clone()), data_root: .Some(paths.roots.user_data_root.clone()),
+    }
+    let runs = provider_runtime.observe(engine, target, request.cancel) catch { error => fail provider_failure(error, "list") }
+    let services = Vec.new<str>()
+    let active = false
+    for run in runs {
+        if run.service.is_empty() { continue }
+        if !services.contains(run.service) { services.push(run.service.clone()) }
+        if run.running { active = true }
+    }
+    if services.is_empty() { return .None }
+    services.sort_by { a, b => std.text.cmp(a, b) }
+    .Some(ListedApp {
+        app_id: "global", app_name: "global", app_root: root, provider_id: provider.clone(),
+        services, status: if active { "active" } else { "stopped" },
+    })
 }

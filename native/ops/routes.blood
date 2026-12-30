@@ -3,9 +3,19 @@ namespace ops
 fn global_app_root(paths: state.Paths) -> str { "${paths.roots.user_data_root}/global" }
 
 /// Global services of this installation that run now.
-fn running_global_services(engine: provider_runtime.CheckedEngine, paths: state.Paths, cancel: provider_runtime.CancelToken) -> Vec<str>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    let runs = observe_app(engine, "global", global_app_root(paths), cancel)?
+fn AppSession.running_global_services(session: AppSession) -> Vec<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector }
+    fails { Failure } {
+    let root = global_app_root(session.paths)
+    let record = match try provider_runtime.resolve_applied_plan(session.paths, root, .None, .Exact) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "global-placement"),
+    }
+    let engine = connect_engine(provider_runtime.EngineSelection {
+        paths: session.paths.clone(), core_version: session.version.clone(),
+        placement: if record is .Some(value) { .Recorded { plan: value } } else { .Desired { provider: host_provider() } },
+    }, session.cancel)?
+    let runs = observe_app(engine, "global", root, session.cancel)?
     let names = Vec.new<str>()
     for name in runs.keys_view() {
         if runs.lookup(name) is .Some(run) && run.running { names.push(name.clone()) }

@@ -1,16 +1,21 @@
 """Process-level provider runtime tests against a scripted engine socket."""
+from base64 import b64decode
 import copy
 import hashlib
+from io import BytesIO
 import json
 import os
 import socket
 import subprocess
 import sys
 import tempfile
+from tarfile import open as open_tar
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
+from request_engine import Engine
 from test_managed import run_managed_checks
 
 HERE = Path(__file__).resolve().parent
@@ -224,7 +229,11 @@ class FakeEngine:
                 self.release_start.wait(10)
                 return
             status = 502 if self.scenario.endswith("-http") else 200
-            self.send(c, status, json.dumps({"error": DAEMON_PAYLOAD}))
+            message = f"registry: too many requests; token={DAEMON_PAYLOAD}"
+            failure = {"message": message} if self.scenario == "pull-http" else {
+                "error": message if self.scenario == "pull-frame" else DAEMON_PAYLOAD,
+            }
+            self.send(c, status, json.dumps(failure))
             return
         if "/containers/create" in route and method == "POST":
             if self.scenario == "interrupted":
@@ -355,6 +364,15 @@ class FakeEngine:
     def handle_exec_start(self, c, headers, body_json, trailing):
         cmd = self.exec_bodies[-1].get("Cmd", []) if self.exec_bodies else []
         name = cmd[0] if cmd else ""
+        if name == "coalesced":
+            chunks = [(1, b"first"), (2, b"notice"), (1, b"last")]
+            body = b"".join(bytes([channel, 0, 0, 0]) + len(data).to_bytes(4, "big") + data
+                            for channel, data in chunks)
+            self.send(c, 200, body)
+            return
+        if name == "truncated-frame":
+            self.send(c, 200, b"\x01\0\0\0\0\0\0\x08partial")
+            return
         if "upgrade" in headers.get("connection", "").lower():
             c.sendall(b"HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
             if name == "true":
@@ -445,6 +463,78 @@ def run_exec(probe, plan, engine, argv, stdin_text=None, stdin_file=None):
     return subprocess.run(args, capture_output=True, text=True, timeout=30)
 
 
+def wire_selection(probe, check):
+    for dialect in ("docker", "podman"):
+        with tempfile.TemporaryDirectory(dir="/tmp") as root:
+            plan = load_plan(root)
+            docker = dialect == "docker"
+            plan["provider"] = plan["services"]["web"]["provider"] = "docker" if docker else "lando"
+            plan["networking"] = {
+                "perAppBridge": {"name": "lando-app", "driver": "bridge"},
+                "sharedNetworkMembership": {"name": "lando_bridge_wire", "aliases": {"web": ["web.app.internal"]}},
+            }
+            plan["stores"] = [{"name": "lando-app-data", "scope": "app", "kind": "data"}]
+            plan["services"]["web"]["mounts"] = [
+                {"type": "volume", "store": "lando-app-data", "target": "/data", "readOnly": False},
+            ]
+            path = Path(root) / "plan.json"
+            path.write_text(json.dumps(plan))
+            socket = Path(root) / "e.sock"
+            with Engine(str(socket)) as engine:
+                worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+                worker.start()
+                try:
+                    cmd = [str(probe), str(path), str(socket), "apply", *(["--docker"] if docker else [])]
+                    cold = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                    warm = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                finally:
+                    engine.shutdown()
+                    worker.join()
+            if cold.returncode or warm.returncode or engine.unhandled:
+                check(f"{dialect} wire apply and reuse", False,
+                      f"{cold.stderr.strip()} {warm.stderr.strip()} {engine.unhandled}")
+                continue
+            writes = [(row["method"], row["path"].split("/", 2)[2], parse_qs(row["query"]),
+                       b64decode(row["bodyBase64"])) for row in engine.requests if row["method"] != "GET"]
+            pull_path = "images/create" if docker else "libpod/images/pull"
+            pull_query = {"fromImage": ["test/image"], "tag": ["1"]} if docker else {
+                "reference": ["test/image:1"], "pullProgress": ["true"],
+            }
+            creates = [row for row in writes if row[1] == "containers/create"]
+            check(f"{dialect} wire apply and reuse",
+                  [row[:3] for row in writes if row[1] == pull_path] == [("POST", pull_path, pull_query)] and
+                  len(creates) == 1 and creates[0][2] == {"name": ["lando-app--web"]} and
+                  json.loads(creates[0][3])["Image"] == "test/image:1" and
+                  json.loads(cold.stdout)["created"] == ["web"] and json.loads(warm.stdout)["reused"] == ["web"],
+                  str([(method, path, query) for method, path, query, _ in writes]))
+            starts = [i for i, row in enumerate(writes) if row[1].endswith("/start")]
+            archives = [i for i, row in enumerate(writes) if row[1].endswith("/archive")]
+            attachments = [i for i, row in enumerate(writes) if row[1].endswith("/connect")]
+            snapshot = b""
+            if len(archives) == 1:
+                method, _, query, payload = writes[archives[0]]
+                if method == "PUT" and query == {"path": ["/etc"]}:
+                    with open_tar(fileobj=BytesIO(payload)) as tar:
+                        entry = tar.extractfile("lando-service-environment")
+                        if entry is not None:
+                            snapshot = entry.read()
+            if docker:
+                aliased = bool(attachments) and json.loads(writes[attachments[0]][3]).get("EndpointConfig") == {
+                    "Aliases": ["web.app.internal"],
+                }
+            else:
+                aliased = len(creates) == 1 and json.loads(creates[0][3]).get(
+                    "NetworkingConfig", {},
+                ).get("EndpointsConfig", {}).get("lando_bridge_wire") == {"Aliases": ["web.app.internal"]}
+            check(f"{dialect} wire publishes attachments before first start",
+                  len(starts) == len(archives) == 1 and archives[0] < starts[0] and
+                  aliased and (attachments[0] < starts[0] if docker else not attachments) and
+                  b"LANDO=ON" in snapshot.splitlines() and
+                  sum(row[1] == "volumes/create" for row in writes) == 1 and
+                  sum(row[1].endswith("networks/create") for row in writes) == 2,
+                  str([(method, path) for method, path, _, _ in writes]))
+
+
 def main():
     blood = NATIVE / ".local/blood/blood"
     if not blood.exists():
@@ -491,6 +581,15 @@ def main():
         check("exec command exiting without reading stdin",
               res.returncode == 0 and out.get("exitCode") == 0 and out.get("stdout") == "" and out.get("stderr") == "",
               f"rc={res.returncode} out={res.stdout.strip()[:180]} err={res.stderr.strip()[:120]}")
+        res = run_exec(probe, plan, engine, ["coalesced"])
+        out = json.loads(res.stdout) if res.stdout.strip().startswith("{") else {}
+        check("exec retains every frame in one network read",
+              res.returncode == 0 and out.get("stdout") == "firstlast" and out.get("stderr") == "notice",
+              f"rc={res.returncode} out={res.stdout.strip()[:180]}")
+        res = run_exec(probe, plan, engine, ["truncated-frame"])
+        check("exec cannot report success at EOF inside a frame",
+              res.returncode == 1 and "exec.read" in res.stderr,
+              f"rc={res.returncode} err={res.stderr.strip()[:120]}")
     finally:
         engine.close()
 
@@ -509,6 +608,10 @@ def main():
                           res.returncode == 1 and f"image.{operation}" in res.stderr and
                           DAEMON_PAYLOAD not in res.stdout + res.stderr,
                           f"rc={res.returncode}")
+                    if operation == "pull":
+                        check(f"image pull {result} identifies the rate limit and requested image",
+                              "rate limit" in res.stderr and "test/image:1" in res.stderr,
+                              f"rc={res.returncode} err={res.stderr.strip()[:180]}")
                 finally:
                     engine.close()
 
@@ -765,19 +868,19 @@ def main():
                             proc.kill()
                         proc.communicate(timeout=10)
                     engine.cut_release.set()
-                    rolled_back = engine.created_labels is None
+                    kept = engine.created_labels is not None
                     retry = subprocess.run([*args, "apply"], capture_output=True, text=True, timeout=30)
                     ready = engine.running and engine.seeded
                     # Start can only be requested after upload was acknowledged.
-                    expected_id = "cid-1" if kill and stage == "start" else "cid-2"
+                    expected_id = "cid-1" if stage == "start" else "cid-2"
                     final_id = engine.container_id
                     destroy = subprocess.run([*args, "remove"], capture_output=True, text=True, timeout=30)
                     check(f"{'SIGKILL' if kill else 'failure'} after {stage} recovers and destroys",
                           reached and proc.returncode == (-9 if kill else 1)
-                          and (kill or stage == "create" or rolled_back)
+                          and kept
                           and retry.returncode == destroy.returncode == 0 and ready
                           and final_id == expected_id and engine.created_labels is None,
-                          f"rolled_back={rolled_back} ready={ready} id={final_id} retry={retry.stderr} destroy={destroy.stderr}")
+                          f"kept={kept} ready={ready} id={final_id} retry={retry.stderr} destroy={destroy.stderr}")
                 finally:
                     engine.cut_release.set()
                     engine.close()
@@ -878,6 +981,8 @@ def main():
 
     if sys.platform == "linux":
         run_managed_checks(probe, load_plan, check)
+    if sys.argv[1:] == ["--with-request-selection"]:
+        wire_selection(probe, check)
     build.cleanup()
     print(f"provider runtime process tests: {passed} passed, {failed} failed")
     return 1 if failed else 0

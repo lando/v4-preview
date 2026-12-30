@@ -11,10 +11,24 @@ pub struct Frame {
 pub struct Multiplexer {
     pending: std.bytes.Bytes,
     mode: u8,
+    progressive: bool,
+    remaining: u64,
+    stream: u64,
 }
 
 pub fn Multiplexer.new() -> Multiplexer {
-    Multiplexer { pending: std.bytes.Bytes.new(), mode: 0 }
+    Multiplexer { pending: std.bytes.Bytes.new(), mode: 0, progressive: false, remaining: 0, stream: 0 }
+}
+
+// A dump must not retain an entire declared frame before it can emit data.
+pub fn Multiplexer.progressive() -> Multiplexer {
+    let mux = Multiplexer.new()
+    mux.progressive = true
+    mux
+}
+
+pub fn Multiplexer.complete(mux: Multiplexer) -> bool {
+    mux.pending.len() == 0 && mux.remaining == 0
 }
 
 pub fn Multiplexer.feed(mut m: Multiplexer, chunk: [u8], mut out: Vec<Frame>) {
@@ -32,17 +46,23 @@ pub fn Multiplexer.feed(mut m: Multiplexer, chunk: [u8], mut out: Vec<Frame>) {
     m.pending.push_bytes(chunk)
     loop {
         let length = m.pending.len()
-        if length < 8 { break }
-        let bytes = m.pending.view_of()
-        let stream = bytes[0].to_u64()
-        let size = bytes[4].to_u64() * 16777216 + bytes[5].to_u64() * 65536 +
-            bytes[6].to_u64() * 256 + bytes[7].to_u64()
-        if length < 8 + size { break }
-        let data = Vec.with_capacity<u8>(size)
-        data.push_bytes(bytes[8..8 + size])
-        m.pending.consume(8 + size)
-        if stream == 1 || stream == 2 {
-            out.push(Frame { stream, data })
+        if m.remaining == 0 {
+            if length < 8 { break }
+            let bytes = m.pending.view_of()
+            m.stream = bytes[0].to_u64()
+            m.remaining = bytes[4].to_u64() * 16777216 + bytes[5].to_u64() * 65536 +
+                bytes[6].to_u64() * 256 + bytes[7].to_u64()
+            m.pending.consume(8)
+            continue
         }
+        if length == 0 || (!m.progressive && length < m.remaining) { break }
+        let take = if length < m.remaining { length } else { m.remaining }
+        if m.stream == 1 || m.stream == 2 {
+            let data = Vec.with_capacity<u8>(take)
+            data.push_bytes(m.pending.view_of()[0..take])
+            out.push(Frame { stream: m.stream, data })
+        }
+        m.pending.consume(take)
+        m.remaining -= take
     }
 }

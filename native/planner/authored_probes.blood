@@ -142,18 +142,6 @@ fn probe_authored_fields(raw: std.json.Value) -> Option<ProbeFields> {
     .Some(fields)
 }
 
-fn probe_render_command(command: Option<plan.CommandSpec>, port: u64) -> Option<plan.CommandSpec> {
-    match command {
-        .Some(.Shell { value }) => .Some(.Shell { value: apply_service_template(value, port) }),
-        .Some(.Argv { value }) => {
-            let out = Vec.new<str>()
-            for item in value { out.push(apply_service_template(item, port)) }
-            .Some(.Argv { value: out })
-        },
-        .None => .None,
-    }
-}
-
 fn probe_merge(
     service_name: str,
     role: str,
@@ -181,11 +169,11 @@ fn probe_merge(
     let inherited = if base.kind == kind_name { probe_fields_of(existing) } else {
         probe_fields_of(no_probe)
     }
-    let authored_command = command_from_value(fields.raw_command.clone(), port)
+    let authored_command = command_from_value(fields.raw_command)
     let no_command: Option<plan.CommandSpec> = .None
-    let command = match authored_command {
-        .Some(value) => probe_render_command(.Some(value), port),
-        .None => if fields.execution_target is .Some(.Host) || kind_name == "tcp" { no_command } else { probe_render_command(inherited.command, port) },
+    let command: Option<plan.CommandSpec> = match authored_command {
+        .Some(value) => .Some(value),
+        .None => if fields.execution_target is .Some(.Host) || kind_name == "tcp" { no_command } else { inherited.command },
     }
     let url: Option<str> = match fields.url { .Some(value) => .Some(value), .None => inherited.url }
     let port_value: Option<plan.Port> = match fields.port { .Some(value) => .Some(value), .None => inherited.port }
@@ -205,6 +193,7 @@ fn probe_merge(
         let .Some(cmd) = command else {
             return .Err(validation_issue(probe_path_append(path, "command"), "Command probe requires a command.", "Set command or choose another probe kind."))
         }
+        if role == "readiness" && execution_target is .Some(.Host) && fields.raw_command is .Some(.Str { value: text }) { check_host_command(text, probe_path_append(path, "command"))? }
         .Command { command: cmd, target, url, port: port_value }
     } else if kind_name == "http" {
         let .Some(raw_url) = url.clone() else {

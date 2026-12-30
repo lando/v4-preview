@@ -17,6 +17,11 @@ pub fn CheckedEngine.identity(engine: CheckedEngine) -> EngineIdentity {
     engine.identity.clone()
 }
 
+pub fn CheckedEngine.with_helper(move engine: CheckedEngine, root: str) -> CheckedEngine {
+    engine.client.runtime.helper_root = .Some(root.clone())
+    engine
+}
+
 pub fn CheckedEngine.server_version(engine: CheckedEngine) -> Option<str> {
     engine.server_version.clone()
 }
@@ -49,7 +54,7 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
     let response = get(client, path, control, "engine.info")?
     if response.status != 200 {
-        fail Failure.Http { operation: "engine.info", status: response.status }
+        fail Failure.Http { operation: "engine.info", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     let value = parse_or_fail(response, "engine.info")?
     let endpoint = client.runtime.socket.clone()

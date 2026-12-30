@@ -1,0 +1,128 @@
+namespace planner
+
+const HTTPD_IMAGE: str = "httpd:2.4-alpine"
+
+fn apache_issue(name: str, tail: [str], message: str, remedy: str) -> Issue {
+    let path: Vec<str> = ["services", name.clone()]
+    for part in tail { path.push(part.clone()) }
+    validation_issue(path, message, remedy)
+}
+
+// Only Lando's own launcher, in the image the type ships, reads the settings
+// Lando writes.
+fn apache_owns_launcher(config: ServiceConfig) -> bool {
+    config.command.is_none() && config.entrypoint.is_none() && !has_build_context(config) && same_image(config.image ?? HTTPD_IMAGE, HTTPD_IMAGE)
+}
+
+fn apache_serves_tls(config: ServiceConfig) -> bool {
+    apache_owns_launcher(config) && starts_as_root(config.user) && tls_cert_requested(config)
+}
+
+// An authored APACHE_DOCUMENT_ROOT wins over `webroot`.
+fn apache_document_root(name: str, config: ServiceConfig, webroot: str) -> std.Result<str, Issue> {
+    let .Some(authored) = config.environment.lookup("APACHE_DOCUMENT_ROOT") else { return .Ok(webroot.clone()) }
+    let text = raw_string(authored) ?? ""
+    if text.is_empty() || text.contains("{{") { return .Err(unsupported_setting(["services", name.clone(), "environment", "APACHE_DOCUMENT_ROOT"])) }
+    if text.contains("\n") || text.contains("\r") {
+        return .Err(apache_issue(name, ["environment", "APACHE_DOCUMENT_ROOT"], "Apache webroot must not contain line breaks.", "Use a single-line container path."))
+    }
+    .Ok(text)
+}
+
+fn httpd_command(ctx: PlannerContext, draft: ServiceDraft, document_root: str, port: u64) -> Vec<str> {
+    let path = apache_directive_path(document_root)
+    let owned = apache_owns_launcher(draft.config)
+    let site: Vec<str> = [
+        "DocumentRoot \"${path}\"", "<Directory \"${path}\">", "Options -Indexes +FollowSymLinks",
+        if owned && (draft.config.allow_override ?? false) { "AllowOverride All" } else { "AllowOverride None" },
+        "Require all granted", "</Directory>",
+    ]
+    for line in apache_hidden_path_directives() { site.push(line.clone()) }
+    let directives: Vec<str> = ["ServerName localhost"]
+    if owned && draft.config.port is .Some(_) { directives.push("Listen ${port}") }
+    let secure = apache_serves_tls(draft.config)
+    let tls_port = apache_tls_port(port)
+    if secure { directives.push("Listen ${tls_port}") }
+    directives.push("PidFile \"/tmp/lando-httpd.pid\"")
+    if secure {
+        directives.push("<VirtualHost *:${port}>")
+        for line in ["ServerName localhost:80", "SSLEngine off", "UseCanonicalName Off", "UseCanonicalPhysicalPort Off"] { directives.push(line.clone()) }
+    }
+    for line in site { directives.push(line.clone()) }
+    if secure {
+        directives.push("</VirtualHost>")
+        directives.push("<VirtualHost *:${tls_port}>")
+        let server_name = apache_tls_server_name(ctx, draft.name)
+        for line in apache_tls_directives() { directives.push(line.replace("{{SERVER_NAME}}", server_name)) }
+        for line in site { directives.push(line.clone()) }
+        directives.push("</VirtualHost>")
+    }
+    let argv: Vec<str> = ["httpd-foreground"]
+    for directive in directives { argv.push("-c"); argv.push(directive.clone()) }
+    argv
+}
+
+fn apply_apache_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(port) = draft.planned_port else { return }
+    let config = draft.config.clone()
+    let number = port_number(port)
+    let webroot = draft.resolved_webroot ?? ""
+    let owned = apache_owns_launcher(config)
+    draft.artifact = .Some(ref_artifact(config.image ?? HTTPD_IMAGE))
+    env_text(mut draft, "APACHE_DOCUMENT_ROOT", webroot)
+    draft.user = config.user.clone()
+    draft.healthcheck = .Some(lang_tcp_probe(port, 10.0))
+    if config.command is .None && config.entrypoint is .None {
+        let document_root = match apache_document_root(draft.name, config, webroot) { .Ok(path) => path, .Err(_) => return }
+        draft.command = .Some(.Argv { value: httpd_command(ctx, draft, document_root, number) })
+        let steps: Vec<(bool, (str, Vec<str>))> = [
+            (owned && config.port is .Some(_), httpd_listen_step()), (owned && (config.allow_override ?? false), httpd_rewrite_step()),
+            (apache_serves_tls(config), httpd_ssl_step()),
+        ]
+        for (wanted, (id, command)) in steps {
+            if wanted { add_build_step(mut draft, BuildStepSpec { id: id.clone(), phase: "build", command: .Argv { value: command.clone() }, user: .Some("root") }) }
+        }
+        if !owned { draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage { daemon: "Apache", port, setting: "Listen ${number}" } }) }
+    } else {
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher { daemon: "Apache", port, setting: "Listen ${number}" } })
+        draft.command = draft.authored_command.clone()
+        draft.entrypoint = draft.authored_entrypoint.clone()
+    }
+    for id in ["access", "error"] {
+        draft.log_sources.push(.File { value: plan.LogSourceFile {
+            id: id.clone(), label: .Some("Apache ${id} log"), path: "/usr/local/apache2/logs/${id}_log", stream: if id == "access" { .Stdout } else { .Stderr }, strategy: .Redirect,
+            required: .Some(false), timestamps: .Some(false),
+        } })
+    }
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
+    if apache_serves_tls(config) && draft.generated_certificate_port is .Some(tls_port) {
+        add_endpoint(mut draft, EndpointSpec { protocol: "https", port: tls_port, name: apache_tls_endpoint_name(draft.name), primary: false })
+    }
+}
+
+fn apache_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(config)
+    if reference != "apache" { return .Err(unsupported_issue("service type ${reference}", "Use type: apache.")) }
+    let owned = apache_owns_launcher(config)
+    if !owned && config.allow_override is .Some(_) { return .Err(unused_allow_override(draft.name)) }
+    let port = require_port(draft.name, (config.port ?? 80u64).to_i64())?
+    let webroot = resolve_webroot(draft.name, "Apache", config.webroot, config)?
+    apache_document_root(draft.name, config, webroot)?
+    draft.plan_type = "apache"
+    draft.service_type_id = "apache"
+    draft.planned_port = .Some(port)
+    if owned { draft.generated_certificate_port = .Some(require_port(draft.name, apache_tls_port(port_number(port)).to_i64())?) }
+    draft.app_mount_target = .Some(lang_app_mount_target(config))
+    draft.app_mount_read_only = .Some(false)
+    draft.resolved_webroot = .Some(webroot.clone())
+    draft.resolved_document_root = .Some(webroot)
+    prepare_authored_process(port_number(port), mut draft)?
+    draft.features.push(feature_spec("service-lando.apache", 600, apply_apache_feature))
+    .Ok(())
+}
+
+fn apache_claims() -> Vec<str> { ["allowOverride", "tls", "webroot"] }
+
+pub fn apache_family() -> Family {
+    Family { id: "apache", base: "lando", claims: apache_claims, resolve: apache_family_resolve }
+}

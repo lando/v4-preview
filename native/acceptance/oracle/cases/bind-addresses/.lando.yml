@@ -1,0 +1,5 @@
+name: bind-addresses
+services:
+  web:
+    type: node:22
+    ports: ["[2001:DB8:0:0::1]:8080:3000", { target: 3000, published: 8081, host_ip: "::FFFF:192.0.2.1" }, { target: 3000, published: 8082, host_ip: 192.0.2.7 }]

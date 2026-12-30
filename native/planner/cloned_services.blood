@@ -24,7 +24,7 @@ fn image_lacks_shell(draft: ServiceDraft) -> bool {
 }
 
 fn is_server_setting(field: str) -> bool {
-    match field { "ports" | "expose" | "healthcheck" | "stop_signal" => true, _ => false }
+    match field { "healthcheck" | "stop_signal" => true, _ => false }
 }
 
 // The parent's server gets no probe or port settings in a clone. A worker stops
@@ -79,14 +79,17 @@ fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest)
     draft.build_steps = clone_build_steps(parent, request)
     draft.trust_step_index = draft.build_steps.len() + 1
     draft.config.endpoints = .None
-    draft.config.routes = .Some([])
+    draft.routes = .Some([])
+    draft.listeners = []
     draft.config.ports = []
+    draft.config.expose = []
     draft.config.healthcheck = .None
     draft.config.readiness = .None
     draft.config.scanner = .None
     draft.config.dotenv = .None
     draft.config.sqlite = .None
     draft.config.schedule = []
+    for (network, _) in parent.config.networks.entries() { draft.config.networks.insert(network.clone(), NetworkAttachment {}) }
     draft.config.mail_from = .None
     draft.endpoints = []
     draft.log_sources = []
@@ -113,7 +116,7 @@ fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest)
         provenance.insert("clonedBy", json_object([("feature", json_str("schedule.compile")), ("from", json_str(parent.name))]))
     } else {
         if parent.certs is .Some(_) { drop_certificate(mut draft) }
-        let _ = draft.extensions.remove("@lando/core/certs")
+        for own in ["@lando/core/certs", "@lando/core/catalog-database"] { let _ = draft.extensions.remove(own) }
         if draft.environment.contains("LANDO_SERVICE_NAME") {
             env_text(mut draft, "LANDO_SERVICE_NAME", request.name)
             env_text(mut draft, "LANDO_SERVICE_FROM", parent.name)
@@ -130,11 +133,38 @@ fn clone_draft(ctx: PlannerContext, parent: ServiceDraft, request: CloneRequest)
     .Ok(draft)
 }
 
-fn worker_draft(ctx: PlannerContext, name: str, config: ServiceConfig, drafts: Vec<ServiceDraft>) -> std.Result<ServiceDraft, Issue> {
+// A worker's own restart and stop settings replace its parent's.
+fn own_stop_fields(raw: std.json.Value, mut worker: ServiceDraft) {
+    let compose = worker.extensions.lookup("compose") ?? json_object([])
+    let written: Vec<str> = []
+    for field in ["restart", "stop_signal", "stop_grace_period"] {
+        let .Some(value) = object_field(raw, field) else { continue }
+        compose = json_replace_field(compose, field, value)
+        if field != "restart" { written.push(field.clone()) }
+    }
+    extension_set(mut worker, "compose", compose)
+    if written.is_empty() { return }
+    let provenance = (worker.provenance ?? Map.new<str, std.json.Value>()).clone()
+    provenance.insert("derivedStopFields", json_str_array(written))
+    worker.provenance = .Some(provenance)
+}
+
+// The service whose Landofile entry set how this one stops.
+fn stop_field_owner(draft: ServiceDraft, field: str) -> str {
+    let written = (draft.provenance ?? Map.new<str, std.json.Value>()).lookup("derivedStopFields") ?? json_null()
+    let own = if written is .List { items } { items.view_of().any { item => item is .Str { value } && value == field } } else { false }
+    if own { draft.name.clone() } else { store_owner(draft) }
+}
+
+fn worker_draft(ctx: PlannerContext, name: str, config: ServiceConfig, raw: std.json.Value, drafts: Vec<ServiceDraft>) -> std.Result<ServiceDraft, Issue> {
     let path: Vec<str> = ["services", name.clone(), "command"]
     for parent in drafts {
         if parent.name != (config.from ?? "") { continue }
-        let command = command_from_value(config.command, draft_port_number(parent, 0))
+        if !build_scripts(parent.config, "prepare").is_empty() {
+            return .Err(validation_issue(["services", name.clone(), "from"], "The parent uses build.prepare, which cannot prepare this derived service independently.",
+                "Move image setup to the parent's build.artifact or give this service its own build."))
+        }
+        let command = command_from_value(config.command)
         let argv: Vec<str> = match command {
             .Some(.Shell { value }) => ["sh", "-c", value.clone()],
             .Some(.Argv { value }) => value.clone(),
@@ -143,18 +173,19 @@ fn worker_draft(ctx: PlannerContext, name: str, config: ServiceConfig, drafts: V
         if argv.is_empty() || (if command is .Some(.Shell { value }) { value } else { argv[0].clone() }).trim().is_empty() {
             return .Err(validation_issue(path, "A derived service needs a nonblank command.", "Set command to a shell string or an argv list starting with an executable."))
         }
-        if argv.any({ word => word.contains("{{") }) { return .Err(unsupported_setting(path)) }
         if command is .Some(.Shell { .. }) && image_lacks_shell(parent) {
             return .Err(validation_issue(path, "The parent image has no shell to run this derived service command.",
                 "Use an argv command or choose a parent image that includes sh."))
         }
-        return clone_draft(ctx, parent, CloneRequest { name: name.clone(), entrypoint: argv })
+        let worker = clone_draft(ctx, parent, CloneRequest { name: name.clone(), entrypoint: argv })?
+        own_stop_fields(raw, mut worker)
+        return .Ok(worker)
     }
     .Err(validation_issue(["services", name.clone(), "from"], "The derived service has no ordinary parent.", "Set from to an ordinary service in this app."))
 }
 
 // Companions first, then workers, each in the order of the service it copies.
-pub fn add_cloned_services(ctx: PlannerContext, document: Document, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+pub fn add_cloned_services(ctx: PlannerContext, document: Document, raw_services: std.json.Value, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     let clones: Vec<ServiceDraft> = []
     for draft in drafts {
         for request in schedule_companions(ctx, draft)? {
@@ -168,7 +199,7 @@ pub fn add_cloned_services(ctx: PlannerContext, document: Document, mut drafts: 
     }
     for name in document.services.keys_view() {
         let .Some(config) = document.services.lookup(name) else { continue }
-        if config.from is .Some(_) { clones.push(worker_draft(ctx, name, config, drafts)?) }
+        if config.from is .Some(_) { clones.push(worker_draft(ctx, name, config, raw_field(raw_services, name) ?? json_null(), drafts)?) }
     }
     for clone in clones { drafts.push(clone.clone()) }
     .Ok(())

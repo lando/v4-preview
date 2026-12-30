@@ -1,7 +1,7 @@
 namespace lando
 
 fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
-    EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    EnvironmentNames, HostSignals, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
     engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     if id == "meta:version" { return .Some(print_version(inv, host)) }
     if id == "meta:completion" { return .Some(completion_script(inv)) }
@@ -18,6 +18,7 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "app:config" { return .Some(app_config_read(id, inv)) }
     if id == "app:config:explain" { return .Some(app_config_explain(id, inv)) }
     if id == "app:config:migrate" { return .Some(app_config_migrate(id, inv)) }
+    if id == "app:config:translate" { return .Some(app_config_translate(id, inv)) }
     if id == "app:config:validate" { return .Some(app_config_validate(id, inv)) }
     if id == "app:config:lint" { return .Some(lint(inv)) }
     if id == "app:trust" { return .Some(app_trust(inv)) }

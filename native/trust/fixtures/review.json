@@ -197,17 +197,34 @@
         "stderr": "",
         "error": {
           "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `tooling.hosty.vars` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
           "appRoot": "$ROOT/apps/project",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "tooling-command",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
                 "tooling",
                 "hosty",
-                "vars"
+                "cmd"
+              ],
+              "detail": [
+                "Native Lando cannot show what this would do yet, so it cannot ask you to approve it."
+              ]
+            },
+            {
+              "kind": "tooling-var",
+              "file": "$ROOT/apps/project/.lando.yml",
+              "path": [
+                "tooling",
+                "hosty",
+                "vars",
+                "answer",
+                "sh"
+              ],
+              "detail": [
+                "Native Lando cannot show what this would do yet, so it cannot ask you to approve it."
               ]
             }
           ]
@@ -216,7 +233,7 @@
       "text": {
         "status": 1,
         "stdout": "",
-        "stderr": "Native Lando does not support `tooling.hosty.vars` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "stderr": "Native Lando can't approve the listed host access.\n  Native Lando cannot show what this would do yet, so it cannot ask you to approve it.\n    from .lando.yml, tooling.hosty.cmd\n  Native Lando cannot show what this would do yet, so it cannot ask you to approve it.\n    from .lando.yml, tooling.hosty.vars.answer.sh\nUse the reference Lando CLI to review these settings.\n"
       }
     }
   },
@@ -1130,31 +1147,42 @@
     },
     "native": {
       "json": {
-        "status": 1,
+        "status": 0,
         "stderr": "",
-        "error": {
-          "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `services.web.build.context` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+        "result": {
           "appRoot": "$ROOT/apps/project",
+          "action": "approved",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "build-context",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
                 "services",
                 "web",
                 "build",
                 "context"
+              ],
+              "detail": [
+                "Build the image of service web from $ROOT/outside",
+                "  The image can get every file in that folder."
+              ],
+              "outside": [
+                {
+                  "path": "$ROOT/outside",
+                  "leadsTo": {
+                    "kind": "path",
+                    "target": "$ROOT/outside"
+                  }
+                }
               ]
             }
           ]
         }
       },
       "text": {
-        "status": 1,
-        "stdout": "",
-        "stderr": "Native Lando does not support `services.web.build.context` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "status": 0,
+        "stdout": "Approved for $ROOT/apps/project:\n\n  Build the image of service web from $ROOT/outside\n    The image can get every file in that folder.\n    from .lando.yml, services.web.build.context\n",
+        "stderr": ""
       }
     }
   },
@@ -1262,18 +1290,21 @@
         "stderr": "",
         "error": {
           "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `services.web.environment.TOKEN` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
           "appRoot": "$ROOT/apps/project",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "secret-reference",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
                 "services",
                 "web",
                 "environment",
                 "TOKEN"
+              ],
+              "detail": [
+                "Native Lando cannot show what this would do yet, so it cannot ask you to approve it."
               ]
             }
           ]
@@ -1282,7 +1313,7 @@
       "text": {
         "status": 1,
         "stdout": "",
-        "stderr": "Native Lando does not support `services.web.environment.TOKEN` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "stderr": "Native Lando can't approve the listed host access.\n  Native Lando cannot show what this would do yet, so it cannot ask you to approve it.\n    from .lando.yml, services.web.environment.TOKEN\nUse the reference Lando CLI to review these settings.\n"
       }
     }
   },
@@ -1448,15 +1479,18 @@
         "stderr": "",
         "error": {
           "_tag": "HostApprovalRequiredError",
-          "message": "Native Lando does not support `sshAgent` yet, so it approved nothing.",
-          "remediation": "Use the reference Lando CLI to review this setting.",
+          "message": "Native Lando can't approve the listed host access.",
+          "remediation": "Use the reference Lando CLI to review these settings.",
           "appRoot": "$ROOT/apps/project",
           "items": [
             {
-              "kind": "plan-exposure",
+              "kind": "agent-forwarding",
               "file": "$ROOT/apps/project/.lando.yml",
               "path": [
                 "sshAgent"
+              ],
+              "detail": [
+                "Could not verify the host agent socket and forwarding settings."
               ]
             }
           ]
@@ -1465,7 +1499,7 @@
       "text": {
         "status": 1,
         "stdout": "",
-        "stderr": "Native Lando does not support `sshAgent` yet, so it approved nothing.\nUse the reference Lando CLI to review this setting.\n"
+        "stderr": "Native Lando can't approve the listed host access.\n  Could not verify the host agent socket and forwarding settings.\n    from .lando.yml, sshAgent\nUse the reference Lando CLI to review these settings.\n"
       }
     }
   },
