@@ -1,0 +1,431 @@
+namespace provider_runtime
+
+
+pub const APP_LABEL: str = "dev.lando.app"
+pub const APP_ROOT_LABEL: str = "dev.lando.app-root"
+pub const SERVICE_LABEL: str = "dev.lando.service"
+pub const ROLE_LABEL: str = "dev.lando.role"
+pub const PROVIDER_LABEL: str = "dev.lando.provider"
+pub const DATA_ROOT_LABEL: str = "dev.lando.data-root"
+pub const OWNER_LABEL: str = "dev.lando.owner"
+pub const STORE_LABEL: str = "dev.lando.store"
+pub const SCOPE_LABEL: str = "dev.lando.scope"
+pub const KIND_LABEL: str = "dev.lando.storage-kind"
+pub const VOLUME_OWNER_LABEL: str = "dev.lando.volume-owner"
+pub const VOLUME_SELECTOR_LABEL: str = "dev.lando.volume-selector"
+pub const VOLUME_INSTANCE_LABEL: str = "dev.lando.volume-instance"
+pub const CREATE_CONFIG_LABEL: str = "dev.lando.create-config"
+pub const PARKED_LABEL: str = "dev.lando.parked"
+pub const HELPER_SOURCE_LABEL: str = "dev.lando.helper-source"
+pub const REDACTED_ENV_LABEL: str = "dev.lando.redacted-env"
+pub const SECRET_FILES_LABEL: str = "dev.lando.secret-files"
+pub const NETWORK_ROLE_LABEL: str = "dev.lando.network-role"
+pub const SHARED_NETWORK_ROLE: str = "shared-cross-app"
+pub const SCRATCH_LABEL: str = "dev.lando.scratch"
+pub const SCRATCH_ID_LABEL: str = "dev.lando.scratch-id"
+pub const BUILD_STORE_LABEL: str = "dev.lando.build-store"
+
+pub const CONTAINER_HELPER_TARGET: str = "/run/lando/helper"
+pub const CONTAINER_HELPER_SERVICE_RUN: str = "/run/lando/helper/engines/lando-service-run"
+pub const CONTAINER_HELPER_PROBE: str = "/run/lando/helper/engines/lando-container-helper"
+pub const CONTAINER_HELPER_PROFILE_TARGET: str = "/etc/profile.d/zz-lando-service-path.sh"
+pub const GLOBAL_CACHE_OWNER: str = "/.lando/global-cache"
+
+pub fn sha256_hex(text: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(text))
+}
+
+pub fn q(value: str) -> str {
+    std.json.encode(value)
+}
+
+pub fn kv(key: str, raw: str) -> str {
+    "${q(key)}:$raw"
+}
+
+fn put(mut labels: Map<str, str>, key: str, value: str) {
+    labels.insert(key.clone(), value.clone())
+}
+
+fn is_canonical(value: str) -> bool {
+    if value.is_empty() || value.len() > 63 { return false }
+    let previous_dash = false
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let alnum = c >= 97 && c <= 122 || c >= 48 && c <= 57
+        if alnum {
+            previous_dash = false
+            continue
+        }
+        if c != 45 || i == 0 || previous_dash { return false }
+        previous_dash = true
+    }
+    !previous_dash
+}
+
+fn segment(value: str, max: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let dash = false
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let lower = if c >= 65 && c <= 90 { c + 32 } else { c }
+        let keep = lower >= 97 && lower <= 122 || lower >= 48 && lower <= 57
+        if keep {
+            if out.len() < max { out.push_byte(lower) }
+            dash = false
+        } else if !dash && out.len() > 0 && out.len() < max {
+            out.push_byte(45)
+            dash = true
+        }
+    }
+    while !out.is_empty() && out.byte(out.len() - 1) == 45 {
+        out.truncate(out.len() - 1)
+    }
+    out.to_str() ?? ""
+}
+
+pub fn data_id(plan: plan.AppPlanBase) -> str {
+    match plan.identity {
+        .None => plan.id.clone(),
+        .Some(identity) => match identity.data_name {
+            .None => plan.id.clone(),
+            .Some(name) => segment(name, 57),
+        },
+    }
+}
+
+pub fn app_root(plan: plan.AppPlanBase) -> str {
+    match plan.identity {
+        .None => plan.root.clone(),
+        .Some(identity) => identity.app_root.clone(),
+    }
+}
+
+pub fn owner_key(plan: plan.AppPlanBase) -> str {
+    match plan.identity {
+        .None => sha256_hex("owner\0${plan.root}"),
+        .Some(identity) => identity.owner_key.clone(),
+    }
+}
+
+pub fn data_root(plan: plan.AppPlanBase) -> Option<str> {
+    match plan.identity {
+        .None => .None,
+        .Some(identity) => identity.data_root,
+    }
+}
+
+pub fn native_slug(plan: plan.AppPlanBase) -> str {
+    if plan.slug == "global" {
+        if data_root(plan) is .Some(root) {
+            return "global-${sha256_hex("data-root\0$root")[0..16]}"
+        }
+    }
+    plan.slug.clone()
+}
+
+pub fn container_name(plan: plan.AppPlanBase, service: str) -> str {
+    let slug = native_slug(plan)
+    let canonical = "lando-${slug}--${service}"
+    if is_canonical(slug) && is_canonical(service) && canonical.len() <= 63 { return canonical }
+    let budget = 63u64 - 5 - 4 - 8
+    let slug_part = segment(slug, budget - 8)
+    let slug_part = if slug_part.is_empty() { "x" } else { slug_part }
+    let service_part = segment(service, budget - slug_part.len())
+    let service_part = if service_part.is_empty() { "x" } else { service_part }
+    let hash = sha256_hex("${slug}\0${service}")[0..8]
+    "lando-${slug_part}--${service_part}--$hash"
+}
+
+pub fn app_network_name(plan: plan.AppPlanBase) -> Option<str> {
+    match plan.networking {
+        .None => .Some("lando-${native_slug(plan)}"),
+        .Some(net) => match net.per_app_bridge {
+            .None => .None,
+            .Some(bridge) => .Some(bridge.name.clone()),
+        },
+    }
+}
+
+pub fn shared_network(plan: plan.AppPlanBase) -> Option<str> {
+    match plan.networking {
+        .None => .Some("lando_bridge_${sha256_hex("data-root\0${data_root(plan) ?? ""}")[0..16]}"),
+        .Some(net) => match net.shared_network_membership {
+            .None => .None,
+            .Some(shared) => .Some(shared.name.clone()),
+        },
+    }
+}
+
+pub struct Attachment {
+    pub name: str,
+    pub aliases: Vec<str>,
+}
+
+pub fn service_attachments(plan: plan.AppPlanBase, service_name: str) -> Vec<Attachment> {
+    let out = Vec.new<Attachment>()
+    let bridge = app_network_name(plan)
+    let shared = shared_network(plan)
+    if bridge is .Some(raw) {
+        let name = raw.clone()
+        let aliases = Vec.new<str>()
+        aliases.push(service_name.clone())
+        if shared is .None { aliases.push("${service_name}.${plan.slug}.internal") }
+        match plan.networking {
+            .Some(net) => match net.per_app_bridge {
+                .Some(bridge_plan) => match bridge_plan.aliases {
+                    .None => {},
+                    .Some(map) => match map.lookup(service_name) {
+                        .Some(extra) => for item in extra { if !aliases.contains(item) { aliases.push(item.clone()) } },
+                        .None => {},
+                    },
+                },
+                .None => {},
+            },
+            .None => {},
+        }
+        out.push(Attachment { name, aliases })
+    }
+    if shared is .Some(raw) {
+        let name = raw.clone()
+        let aliases = Vec.new<str>()
+        match plan.networking {
+            .Some(net) => match net.shared_network_membership {
+                .Some(membership) => match membership.aliases.lookup(service_name) {
+                    .Some(list) => for item in list { if !aliases.contains(item) { aliases.push(item.clone()) } },
+                    .None => {},
+                },
+                .None => {},
+            },
+            .None => {},
+        }
+        if aliases.is_empty() {
+            if app_network_name(plan) is .Some(_) {
+                aliases.push(service_name.clone())
+                if shared is .None { aliases.push("${service_name}.${plan.slug}.internal") }
+            }
+        }
+        out.push(Attachment { name, aliases })
+    }
+    match plan.networking {
+        .Some(net) => match net.authored_networks {
+            .None => {},
+            .Some(networks) => for network in networks {
+                match network.members.lookup(service_name) {
+                    .Some(member) => out.push(Attachment { name: network.name.clone(), aliases: member.aliases.clone() }),
+                    .None => {},
+                }
+            },
+        },
+        .None => {},
+    }
+    out
+}
+
+pub fn store_class(store: plan.DataStorePlan) -> str {
+    match store.kind {
+        .Some(.Cache) => "cache",
+        .Some(.Data) => "data",
+        .None => "data",
+    }
+}
+
+pub fn store_scope(store: plan.DataStorePlan) -> str {
+    match store.scope {
+        .Service => "service",
+        .App => "app",
+        .Global => "global",
+    }
+}
+
+pub fn is_global_cache(store: plan.DataStorePlan) -> bool {
+    store.scope is .Global && store.kind is .Some(.Cache)
+}
+
+pub fn volume_selector(plan: plan.AppPlanBase, store: plan.DataStorePlan) -> str {
+    if is_global_cache(store) {
+        return "${plan.provider}:@global-cache:${sha256_hex("owner\0${GLOBAL_CACHE_OWNER}")}:cache:global"
+    }
+    "${plan.provider}:${data_id(plan)}:${owner_key(plan)}:${store_class(store)}"
+}
+
+pub fn volume_owner(plan: plan.AppPlanBase, store: plan.DataStorePlan) -> str {
+    if is_global_cache(store) { GLOBAL_CACHE_OWNER } else { app_root(plan) }
+}
+
+pub fn volume_creation_labels(plan: plan.AppPlanBase, store: plan.DataStorePlan, instance: str) -> Map<str, str> {
+    let labels = Map.new<str, str>()
+    if is_global_cache(store) {
+        put(mut labels, APP_LABEL, data_id(plan))
+        put(mut labels, STORE_LABEL, store.name.clone())
+        put(mut labels, SCOPE_LABEL, "global")
+        put(mut labels, VOLUME_INSTANCE_LABEL, instance)
+        put(mut labels, VOLUME_OWNER_LABEL, GLOBAL_CACHE_OWNER)
+        put(mut labels, VOLUME_SELECTOR_LABEL, volume_selector(plan, store))
+        put(mut labels, KIND_LABEL, "cache")
+        put(mut labels, PROVIDER_LABEL, plan.provider.clone())
+        return labels
+    }
+    put(mut labels, APP_LABEL, data_id(plan))
+    put(mut labels, STORE_LABEL, store.name.clone())
+    put(mut labels, SCOPE_LABEL, store_scope(store))
+    put(mut labels, VOLUME_INSTANCE_LABEL, instance)
+    put(mut labels, VOLUME_OWNER_LABEL, app_root(plan))
+    if data_root(plan) is .Some(root) { put(mut labels, DATA_ROOT_LABEL, root) }
+    put(mut labels, VOLUME_SELECTOR_LABEL, volume_selector(plan, store))
+    if store.kind is .Some(.Cache) { put(mut labels, KIND_LABEL, "cache") }
+    put(mut labels, PROVIDER_LABEL, plan.provider.clone())
+    labels
+}
+
+
+pub fn volume_owned(plan: plan.AppPlanBase, store: plan.DataStorePlan, labels: Map<str, str>) -> bool {
+    if data_root(plan) is .Some(root) {
+        if labels.lookup(DATA_ROOT_LABEL) != .Some(root) { return false }
+    } else if labels.lookup(DATA_ROOT_LABEL) is .Some(_) {
+        return false
+    }
+    if labels.lookup(VOLUME_OWNER_LABEL) != .Some(volume_owner(plan, store)) { return false }
+    if labels.lookup(VOLUME_SELECTOR_LABEL) != .Some(volume_selector(plan, store)) { return false }
+    if labels.lookup(STORE_LABEL) != .Some(store.name.clone()) { return false }
+    true
+}
+
+pub fn private_network_labels(plan: plan.AppPlanBase) -> Map<str, str> {
+    let labels = Map.new<str, str>()
+    put(mut labels, APP_LABEL, plan.id.clone())
+    put(mut labels, APP_ROOT_LABEL, app_root(plan))
+    if data_root(plan) is .Some(root) { put(mut labels, DATA_ROOT_LABEL, root) }
+    put(mut labels, OWNER_LABEL, owner_key(plan))
+    put(mut labels, PROVIDER_LABEL, plan.provider.clone())
+    if plan.extensions.lookup("@lando/core/scratch") is .Some(scratch) {
+        if scratch.is_object() {
+            if scratch.get_view("id") is .Some(id) {
+                if id.as_str() is .Some(scratch_id) && scratch_id == plan.id {
+                    put(mut labels, SCRATCH_LABEL, "TRUE")
+                    put(mut labels, SCRATCH_ID_LABEL, scratch_id)
+                }
+            }
+        }
+    }
+    labels
+}
+
+pub fn shared_network_labels(plan: plan.AppPlanBase) -> Map<str, str> {
+    let labels = Map.new<str, str>()
+    if data_root(plan) is .Some(root) { put(mut labels, DATA_ROOT_LABEL, root) }
+    put(mut labels, NETWORK_ROLE_LABEL, SHARED_NETWORK_ROLE)
+    labels
+}
+
+pub fn network_owned(plan: plan.AppPlanBase, name: str, labels: Map<str, str>) -> bool {
+    if shared_network(plan) is .Some(shared) && name == shared {
+        if labels.lookup(NETWORK_ROLE_LABEL) != .Some(SHARED_NETWORK_ROLE) { return false }
+        match data_root(plan) {
+            .Some(root) => labels.lookup(DATA_ROOT_LABEL) == .Some(root),
+            .None => labels.lookup(DATA_ROOT_LABEL) is .None,
+        }
+    } else {
+        labels_match_except_root(labels, private_network_labels(plan))
+    }
+}
+
+fn labels_match_except_root(actual: Map<str, str>, expected: Map<str, str>) -> bool {
+    let keys = expected.keys_view()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        if key == DATA_ROOT_LABEL { continue }
+        match expected.lookup(key) {
+            .Some(value) => if actual.lookup(key) != .Some(value) { return false },
+            .None => {},
+        }
+    }
+    true
+}
+
+pub fn desired_provider(plan: plan.AppPlanBase) -> str {
+    if plan.provider == "docker" { "docker" } else { "lando" }
+}
+
+pub fn env_of_service(service: plan.ServicePlan) -> Vec<(str, str)> {
+    let out = Vec.new<(str, str)>()
+    let keys = service.environment.keys_view()
+    for i in 0..keys.len() {
+        let key = keys[i]
+        match service.environment.lookup(key.clone()) {
+            .Some(.String { value }) => out.push((key.clone(), value)),
+            .Some(_) => {},
+            .None => {},
+        }
+    }
+    out
+}
+
+pub fn env_resolved_count(service: plan.ServicePlan) -> u64 {
+    let resolved = 0u64
+    let keys = service.environment.keys_view()
+    for i in 0..keys.len() {
+        match service.environment.lookup(keys[i].clone()) {
+            .Some(.String { .. }) => resolved += 1,
+            _ => {},
+        }
+    }
+    resolved
+}
+
+pub fn command_argv(command: plan.CommandSpec) -> Vec<str> {
+    match command {
+        .Shell { value } => {
+            let argv = Vec.new<str>()
+            argv.push("sh")
+            argv.push("-c")
+            argv.push(value.clone())
+            argv
+        },
+        .Argv { value } => {
+            let argv = Vec.new<str>()
+            for i in 0..value.len() { argv.push(value[i].clone()) }
+            argv
+        },
+    }
+}
+
+pub fn command_argv_opt(command: Option<plan.CommandSpec>) -> Option<Vec<str>> {
+    match command {
+        .None => .None,
+        .Some(value) => .Some(command_argv(value)),
+    }
+}
+
+pub fn stop_signal_number(name: str) -> Option<u32> {
+    let upper = std.text.ascii_upper_str(name)
+    match upper {
+        "SIGTERM" => .Some(15),
+        "SIGINT" => .Some(2),
+        "SIGQUIT" => .Some(3),
+        "SIGKILL" => .Some(9),
+        "SIGHUP" => .Some(1),
+        "SIGUSR1" => .Some(10),
+        "SIGUSR2" => .Some(12),
+        _ => .None,
+    }
+}
+
+pub fn http_port_for(service: plan.ServicePlan) -> Option<u64> {
+    for endpoint in service.endpoints {
+        match endpoint {
+            .Internal { value } => {
+                if value.protocol is .Http || value.protocol is .Https {
+                    return .Some(value.port.to_u64())
+                }
+            },
+            _ => {},
+        }
+    }
+    .None
+}
+
+pub fn tcp_port_for(service: plan.ServicePlan, port: i64) -> Option<u64> {
+    if port > 0 { return .Some(port.to_u64()) }
+    .None
+}
