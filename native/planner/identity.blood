@@ -124,9 +124,9 @@ fn canonical_or_hashed(name: str) -> str {
     "${if part.is_empty() { "x" } else { part }}--${sha256_hex(name)[0..8]}"
 }
 
-pub fn shared_network_name(dataRoot: str) -> str {
-    "lando_bridge_${sha256_hex("data-root\u{0}${dataRoot}")[0..16]}"
-}
+fn data_root_token(dataRoot: str) -> str { sha256_hex("data-root\u{0}${dataRoot}")[0..16].clone() }
+
+pub fn shared_network_name(dataRoot: str) -> str { "lando_bridge_${data_root_token(dataRoot)}" }
 
 pub fn default_route_hostname(service: str, appSlug: str, domain: str) -> str {
     let lower = std.text.ascii_lower_str(service)

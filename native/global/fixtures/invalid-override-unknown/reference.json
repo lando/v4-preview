@@ -1,0 +1,32 @@
+{
+  "ok": false,
+  "error": {
+    "_tag": "LandofileValidationError",
+    "message": "Landofile contains unsupported Compose-subset keys (1 issue).",
+    "file": "/tmp/opencode/global-fixtures/invalid-override-unknown/data/global/.lando.yml",
+    "issues": [
+      {
+        "path": [
+          "services",
+          "mailpit",
+          "nonsuch"
+        ],
+        "kind": "unexpected",
+        "message": "Expected no excess property",
+        "suggestion": "Remove the unknown key \"nonsuch\"; it is not part of the canonical Landofile schema.",
+        "source": {
+          "file": "/tmp/opencode/global-fixtures/invalid-override-unknown/data/global/.lando.yml",
+          "layer": "canonical",
+          "path": [
+            "services",
+            "mailpit",
+            "nonsuch"
+          ]
+        },
+        "line": 4,
+        "column": 5
+      }
+    ],
+    "remediation": "Remove unknown keys or correct their spelling. Compose compatibility is limited to the supported subset; move provider-native keys under providers.<provider-id> or use config translation."
+  }
+}

@@ -5,7 +5,8 @@ Package {
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "provider", caps: [] }
         Dep { name: "plan", caps: [] }
-        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "helper-payload", caps: [], allow_ffi: true }
         Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process] }
     ]
 }

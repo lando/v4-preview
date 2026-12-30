@@ -84,8 +84,11 @@ def catalog_probes() -> list[tuple[str, list[str]]]:
     return rows
 
 
+TEMP_ROOT = re.compile(r"/tmp/opencode/tmp[A-Za-z0-9_]+")
+
+
 def stamp(text: str) -> str:
-    return VERSION.sub("VERSION", text)
+    return VERSION.sub("VERSION", TEMP_ROOT.sub("<tmp>", text))
 
 
 def fixture_report(text: str, root: Path) -> str:
@@ -155,22 +158,22 @@ def check(binary: str) -> int:
     for command_id in sorted(commands):
         keys = [name for name in answers if name.startswith(command_id + "/")]
         equal = all(found[name]["code"] == answers[name]["code"]
-                    and found[name]["out"] == answers[name]["out"]
-                    and found[name]["err"] == answers[name]["err"] for name in keys)
+                    and stamp(found[name]["out"]) == stamp(answers[name]["out"])
+                    and stamp(found[name]["err"]) == stamp(answers[name]["err"]) for name in keys)
         if equal:
             implemented.add(command_id)
             continue
         if all(refused(command_id, found[name]) or (
             found[name]["code"] == answers[name]["code"]
-            and found[name]["out"] == answers[name]["out"]
-            and found[name]["err"] == answers[name]["err"]
+            and stamp(found[name]["out"]) == stamp(answers[name]["out"])
+            and stamp(found[name]["err"]) == stamp(answers[name]["err"])
         ) for name in keys) and any(refused(command_id, found[name]) for name in keys):
             refused_names.add(command_id)
             continue
         wrong.append(command_id)
         for name in keys:
             got, want = found[name], answers[name]
-            if got["code"] == want["code"] and got["out"] == want["out"] and got["err"] == want["err"]:
+            if got["code"] == want["code"] and stamp(got["out"]) == stamp(want["out"]) and stamp(got["err"]) == stamp(want["err"]):
                 continue
             print(f"WRONG {name} {got['argv']}\n  native {got['code']} {got['out'][:160]!r} {got['err'][:160]!r}\n  answer {want['code']} {want['out'][:160]!r} {want['err'][:160]!r}")
     listed = {name.split("/", 1)[0] for name in KNOWN}

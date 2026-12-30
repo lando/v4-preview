@@ -1,0 +1,25 @@
+{
+  "observe": {
+    "ok": true,
+    "providerId": "lando"
+  },
+  "create": {
+    "ok": false,
+    "error": {
+      "_tag": "GlobalAppError",
+      "message": "Unable to resolve global app placement.",
+      "operation": "placement",
+      "remediation": "Restore \"@@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json\" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun `lando global:destroy --yes`, which then cleans up by ownership labels.",
+      "cause": {
+        "_tag": "ProviderUnavailableError",
+        "providerId": "lando",
+        "operation": "applied-state.read",
+        "message": "The applied provider state file \"@@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json\" is unreadable; refusing to mutate runtime resources.",
+        "details": {
+          "path": "@@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json"
+        },
+        "remediation": "Restore \"@@BASE@@/data/plugin-state/@lando/provider-lando/applied-plans/global.json\" from backup; or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun `lando global:destroy --yes`, which then cleans up by ownership labels."
+      }
+    }
+  }
+}

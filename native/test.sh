@@ -71,4 +71,5 @@ else
     printf "%s\n" "Skipped native template publication fixtures on non-Linux host (Linux publisher required)."
 fi
 python3 test-routing.py
+python3 test-global.py
 python3 -B test-cache.py "$@"

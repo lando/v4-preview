@@ -490,6 +490,12 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
     let resolved = identity_scoped(loaded)?
     let document = typed_document(loaded.entry_file, resolved)?
     validate_claims(resolved, document, installed)?
+    // Names other services might already have are not checked yet, so only Lando's own services may add some.
+    for name in service_names(document) {
+        if !config.global && document.services.lookup(name) is .Some(service) && !service.hostnames.is_empty() {
+            return .Err(unsupported_setting(["services", name.clone(), "hostnames"]))
+        }
+    }
     let order = settling_order(document, resolved, loaded.pending)?
     let ctx = planner_context(document, loaded, move host, move config, router_enabled(resolved))
     check_configs(ctx, document)?

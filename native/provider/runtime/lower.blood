@@ -461,6 +461,22 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
         .Some(.Str { value }) => host_parts.push(("RestartPolicy", "{\"Name\":${q(value)}}".clone())),
         _ => {},
     }
+    match compose.cap_add {
+        .Some(values) => if !values.is_empty() {
+            let items = Vec.new<str>()
+            for value in values { items.push(q(value)) }
+            host_parts.push(("CapAdd", json_array(items)))
+        },
+        .None => {},
+    }
+    match compose.cap_drop {
+        .Some(values) => if !values.is_empty() {
+            let items = Vec.new<str>()
+            for value in values { items.push(q(value)) }
+            host_parts.push(("CapDrop", json_array(items)))
+        },
+        .None => {},
+    }
     match compose.shm_size {
         .Some(value) => if parse_u64_value(value) is .Some(bytes) {
             host_parts.push(("ShmSize", "${bytes}".clone()))
