@@ -1,0 +1,179 @@
+namespace planner
+
+pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> plan.ServicePlan {
+    if ctx.capabilities.host_reachability != "none" {
+        env_text(mut draft, "LANDO_HOST_IP", "host.lando.internal")
+        add_host_alias(mut draft, "host.lando.internal", "host-gateway")
+    }
+    let project = resolve_project_user(draft)
+    let home = resolve_home(ctx.clone(), draft, project.project_user)
+    let mounts = Vec.new<plan.MountPlan>()
+    for mount_raw in draft.config.mounts.clone() {
+        match mount_raw {
+            .Object { keys, values } => {
+                let ks = keys.view_of()
+                let vs = values.view_of()
+                let kind = ""
+                let target = ""
+                let read_only = false
+                for idx in 0..ks.len() {
+                    if ks[idx] == "type" {
+                        if vs[idx] is .Str { value: text } { kind = text.clone() }
+                    } else if ks[idx] == "target" {
+                        if vs[idx] is .Str { value: text } { target = text.clone() }
+                    } else if ks[idx] == "readOnly" {
+                        if vs[idx] is .Bool { value: flag } { read_only = flag }
+                    }
+                }
+                if kind == "tmpfs" {
+                    mounts.push(.Tmpfs { value: plan.TmpfsMountPlan {
+                        target, read_only, origin: .Some(.Authored),
+                    } })
+                }
+            },
+            _ => {},
+        }
+    }
+    if draft.app_mount is .Some(app) {
+        mounts.push(.Bind { value: plan.BindMountPlan {
+            source: app.source.clone(), target: app.target.clone(), read_only: app.read_only,
+            realization: .Passthrough, role: .Some(.App),
+            excludes: .Some(app.excludes.clone()), includes: .Some(app.includes.clone()),
+            origin: .Some(.Service), relative_to: .Some(.App),
+        } })
+    }
+    for mount in draft.mounts.clone() { mounts.push(mount.clone()) }
+    for store in draft.stores.clone() {
+        mounts.push(.Volume { value: plan.VolumeMountPlan {
+            store: store.name.clone(), target: store.target.clone(), read_only: false,
+            initialization: store.initialization.clone(), origin: .Some(store.origin),
+        } })
+    }
+    if draft.app_mount is .Some(app) {
+        for exclude in app.excludes {
+            let target = "/${trim_slashes(app.target)}/${trim_slashes(exclude)}".replace("//", "/")
+            if !has_mount_target(mounts.clone(), target.clone()) {
+                let store = shadow_store_name(ctx.data_slug, draft.name, target)
+                mounts.push(.Volume { value: plan.VolumeMountPlan {
+                    store, target, read_only: false,
+                    initialization: .Some(shadow_initialization()), origin: .Some(.Derived),
+                } })
+            }
+        }
+    }
+    if home.mount is .Some(mount) { mounts.push(mount) }
+    let owner = app_identity_key("owner", ctx.app_root.clone())
+    if local_ca {
+        mounts.push(bind_mount(
+            "${ctx.data_root}/certs/services/${owner}/lando-local-ca.pem",
+            "/etc/lando/certs/lando-local-ca.pem", true, .Some(false), .Derived))
+        if plan_env_get(draft.environment.clone(), "LANDO_LOCAL_CA_CERT") is .None {
+            env_text(mut draft, "LANDO_LOCAL_CA_CERT", "/etc/lando/certs/lando-local-ca.pem")
+        }
+        if draft.base == "lando" && plan_env_get(draft.environment.clone(), "NODE_EXTRA_CA_CERTS") is .None {
+            env_text(mut draft, "NODE_EXTRA_CA_CERTS", "/etc/lando/certs/lando-local-ca.pem")
+        }
+    }
+    let filled_route_keys = Vec.new<str>()
+    if route is .Some(info) && draft.route_hostname_env_keys.len() > 0 {
+        for key in draft.route_hostname_env_keys.clone() {
+            if plan_env_get(draft.environment.clone(), key.clone()) is .None {
+                env_text(mut draft, key, info.hostname)
+                filled_route_keys.push(key.clone())
+            }
+        }
+    }
+    if draft.app_mount is .Some(app) {
+        let count_text = plan_env_get(draft.environment.clone(), "GIT_CONFIG_COUNT") ?? "0"
+        let index = std.num.parse_u64(count_text) ?? 0u64
+        env_text(mut draft, "GIT_CONFIG_COUNT", "${index + 1}")
+        env_text(mut draft, "GIT_CONFIG_KEY_${index}", "safe.directory")
+        env_text(mut draft, "GIT_CONFIG_VALUE_${index}", app.target.clone())
+    }
+    let environment = draft.environment.clone()
+    let steps = Vec.new<BuildStepSpec>()
+    for step in draft.build_steps.clone() { steps.push(step.clone()) }
+    if local_ca {
+        steps.push(feature_build_step_advisory("app", local_ca_trust_command(), draft.name.clone()))
+    }
+    for step in authored_build_steps(draft.config.clone()) { steps.push(step.clone()) }
+    let build_values = Vec.new<std.json.Value>()
+    for step in steps.clone() { build_values.push(build_step_value(step)) }
+    let data_tree_values = Vec.new<std.json.Value>()
+    for tree in draft.data_trees.clone() {
+        data_tree_values.push(json_object([
+            ("target", json_str(tree.target)),
+            ("owner", json_str(tree.owner)),
+        ]))
+    }
+    let feature_ids = Vec.new<str>()
+    for feature in draft.features.clone() { feature_ids.push(feature.id.clone()) }
+    let features_value = json_object([
+        ("featureIds", json_str_array(feature_ids)),
+        ("dataTrees", json_array(data_tree_values)),
+        ("buildSteps", json_array(build_values)),
+    ])
+    extension_set(mut draft, "@lando/core/service-features", features_value)
+    if draft.authored_env_keys.len() > 0 {
+        extension_set(mut draft, "@lando/core/environment-settings",
+            json_object([("keys", json_str_array(draft.authored_env_keys.clone()))]))
+    }
+    if filled_route_keys.len() > 0 {
+        extension_set(mut draft, "@lando/core/route-hostname-env",
+            json_object([("keys", json_str_array(filled_route_keys))]))
+    }
+    if has_command_supervision(draft) {
+        extension_set(mut draft, "@lando/core/command-supervision", json_str("service-run"))
+    }
+    let route_refs = Vec.new<plan.RouteRef>()
+    if route is .Some(info) { route_refs.push(plan.RouteRef { index: info.index.to_f64() }) }
+    let endpoints = Vec.new<plan.EndpointPlan>()
+    for spec in draft.endpoints.clone() { endpoints.push(endpoint_plan(spec)) }
+    let depends_on = Vec.new<plan.DependencyPlan>()
+    for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
+    let planned_port: Option<i64> = match draft.planned_port {
+        .Some(port) => .Some(port.to_i64()),
+        .None => .None,
+    }
+    let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
+    let metadata = plan.PlanMetadata { resolved_at, source, runtime: .V4 }
+    let scanner_enabled = match draft.config.scanner { .Some(.Bool { value: false }) => false, _ => true }
+    let scanner = plan.ScanPlan { enabled: scanner_enabled, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }
+    let init: Option<bool> = if draft.init { .Some(true) } else { .None }
+    plan.ServicePlan {
+        name: draft.name.clone(),
+        r#type: draft.plan_type.clone(),
+        service_type_id: .Some(draft.service_type_id.clone()),
+        provider: "lando",
+        artifact: draft.artifact.clone(),
+        command: draft.command.clone(),
+        entrypoint: draft.entrypoint.clone(),
+        init,
+        environment,
+        user: draft.user.clone(),
+        process_user: match draft.user.clone() {
+            .Some(user) => .User { value: plan.ServiceProcessUserUser { user } },
+            .None => .Image { value: plan.ServiceProcessUserImage {} },
+        },
+        project_user: project.project_user.clone(),
+        project_user_explanation: project.explanation.clone(),
+        home: .Some(home.home.clone()),
+        working_directory: draft.working_directory.clone(),
+        document_root: draft.document_root.clone(),
+        mounts: order_mounts(mounts),
+        endpoints,
+        planned_port,
+        routes: route_refs,
+        depends_on,
+        healthcheck: draft.healthcheck.clone(),
+        listener_authority: draft.listener_authority.clone(),
+        data_version: draft.data_version.clone(),
+        key_value_endpoint: draft.key_value_endpoint.clone(),
+        scanner: .Some(scanner),
+        host_aliases: draft.host_aliases.clone(),
+        metadata,
+        provenance: draft.provenance.clone(),
+        extensions: draft.extensions.clone(),
+        database: draft.database.clone(),
+    }
+}

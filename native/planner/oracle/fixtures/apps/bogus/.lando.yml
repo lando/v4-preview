@@ -1,0 +1,9 @@
+name: bogus
+services:
+  web:
+    type: node:22
+    port: 3000
+    mounts:
+      - { type: tmpfs, target: /scratch }
+    projectUser: false
+    scanner: false

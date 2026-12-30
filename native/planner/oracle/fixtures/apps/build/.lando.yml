@@ -1,0 +1,10 @@
+name: build
+services:
+  web:
+    type: node:22
+    port: 3000
+    build:
+      app:
+        - npm ci
+      artifact:
+        - apt-get update

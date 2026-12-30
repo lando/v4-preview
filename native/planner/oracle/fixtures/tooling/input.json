@@ -1,0 +1,41 @@
+{
+ "document": {
+  "name": "tooling",
+  "services": {
+   "web": {
+    "type": "node:22",
+    "port": 3000
+   }
+  },
+  "tooling": {
+   "hi": {
+    "service": "web",
+    "description": "Say hi",
+    "cmd": "echo hi"
+   },
+   "both": {
+    "user": "root",
+    "service": "web",
+    "cmds": [
+     "echo a",
+     "echo b"
+    ],
+    "dir": "/tmp"
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/tooling",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "tooling",
+ "resolvedAt": "2026-12-30T09:25:27.303Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/tooling/.lando.yml",
+ "files": {}
+}

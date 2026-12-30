@@ -161,11 +161,8 @@ def descriptions(rows, reference):
 
 
 def build_oracle(work):
-    for source in (ROOT / "app").glob("*.blood"):
-        shutil.copyfile(source, work / source.name)
-    binary = work / "inspect"
-    subprocess.run([ROOT / ".local/blood/blood", "--frozen", "build", "app.main", "--release", "-o", binary],
-                   cwd=work, check=True)
+    binary = work / "planner-inspect"
+    subprocess.run([str(ROOT / "planner/build-tool.sh"), str(binary)], cwd=ROOT, check=True)
     return binary
 
 

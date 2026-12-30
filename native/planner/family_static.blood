@@ -1,0 +1,180 @@
+namespace planner
+
+const STATIC_DEFAULT_IMAGE: str = "nginx:1.30-alpine"
+const NGINX_CONFIG_PATH: str = "/tmp/lando-nginx.conf"
+const NGINX_PID_PATH: str = "/tmp/lando-nginx.pid"
+const NGINX_IMAGE_PID_PATH: str = "/run/nginx.pid"
+const NGINX_DEFAULT_CONF_PATH: str = "/etc/nginx/conf.d/default.conf"
+const NGINX_DEFAULT_CONF_CONTENT: str = "# Lando replaces the image default site with its generated server block.\n"
+const NGINX_ERROR_ALIAS: str = "/usr/share/lando/errors"
+
+fn static_app_mount_target(config: ServiceConfig) -> str {
+    match config.app_mount {
+        .Some(.Object { keys, values }) => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "target" {
+                    if vs[i] is .Str { value: text } { return text.clone() }
+                }
+            }
+            "/app"
+        },
+        _ => "/app",
+    }
+}
+
+fn canonical_container_path(path: str) -> str {
+    if !path.starts_with("/") { return path.clone() }
+    let parts = Vec.new<str>()
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { continue }
+        parts.push(part.clone())
+    }
+    if parts.is_empty() { return "/" }
+    let out = ""
+    for part in parts { out.push("/"); out.push(part) }
+    out
+}
+
+fn static_doc_root(config: ServiceConfig) -> str {
+    let target = static_app_mount_target(config.clone())
+    match config.webroot {
+        .Some(webroot) => {
+            if webroot.is_empty() || webroot == "." { return canonical_container_path(target) }
+            if webroot.starts_with("/") { return canonical_container_path(webroot) }
+            let joined = "${trim_slashes(target)}/${trim_slashes(webroot)}"
+            canonical_container_path(joined)
+        },
+        .None => canonical_container_path(target),
+    }
+}
+
+fn render_nginx_config(doc_root: str, port: u64) -> str {
+    let lines = Vec.new<str>()
+    lines.push("user nginx;")
+    lines.push("worker_processes auto;")
+    lines.push("error_log /dev/stderr notice;")
+    lines.push("pid /tmp/lando-nginx.pid;")
+    lines.push("events {")
+    lines.push("  worker_connections 1024;")
+    lines.push("}")
+    lines.push("http {")
+    lines.push("  include /etc/nginx/mime.types;")
+    lines.push("  default_type application/octet-stream;")
+    lines.push("  log_format main '$$remote_addr - $$remote_user [$$time_local] \"$$request\" '")
+    lines.push("                  '$$status $$body_bytes_sent \"$$http_referer\" '")
+    lines.push("                  '\"$$http_user_agent\" \"$$http_x_forwarded_for\"';")
+    lines.push("  access_log /dev/stdout main;")
+    lines.push("  client_body_temp_path /tmp/lando-nginx-client-body;")
+    lines.push("  proxy_temp_path /tmp/lando-nginx-proxy;")
+    lines.push("  fastcgi_temp_path /tmp/lando-nginx-fastcgi;")
+    lines.push("  uwsgi_temp_path /tmp/lando-nginx-uwsgi;")
+    lines.push("  scgi_temp_path /tmp/lando-nginx-scgi;")
+    lines.push("  sendfile on;")
+    lines.push("  keepalive_timeout 65;")
+    lines.push("  absolute_redirect off;")
+    lines.push("server {")
+    lines.push("  listen ${port};".clone())
+    lines.push("  server_name _;")
+    lines.push("  root \"${doc_root}\";".clone())
+    lines.push("  index index.html index.htm;")
+    lines.push("  error_page 403 /_lando/errors/403.html;")
+    lines.push("  error_page 404 /_lando/errors/404.html;")
+    lines.push("  location ^~ /_lando/errors/ {")
+    lines.push("    internal;")
+    lines.push("    alias ${NGINX_ERROR_ALIAS}/;".clone())
+    lines.push("  }")
+    lines.push("  location ~ /\\.(?!well-known(?:/|$$)) {")
+    lines.push("    return 403;")
+    lines.push("  }")
+    lines.push("  location / { try_files $$uri $$uri/ =404; }")
+    lines.push("}")
+    lines.push("  include /etc/nginx/conf.d/*.conf;")
+    lines.push("}")
+    std.text.join(lines, "\n")
+}
+
+fn nginx_launcher_argv(doc_root: str, port: u64) -> Vec<str> {
+    let script = Vec.new<str>()
+    script.push("set -eu")
+    script.push("cat > ${NGINX_CONFIG_PATH} <<'LANDO_NGINX_CONF'".clone())
+    script.push(render_nginx_config(doc_root, port))
+    script.push("LANDO_NGINX_CONF")
+    script.push("if [ -w /run ]; then ln -sf ${NGINX_PID_PATH} ${NGINX_IMAGE_PID_PATH}; fi".clone())
+    script.push("exec nginx -c ${NGINX_CONFIG_PATH} -g 'daemon off;'".clone())
+    let argv = Vec.new<str>()
+    argv.push("sh"); argv.push("-c"); argv.push(std.text.join(script, "\n"))
+    argv
+}
+
+fn static_error_page_mount(status: str) -> plan.MountPlan {
+    .Inline { value: plan.InlineMountPlan {
+        target: "${NGINX_ERROR_ALIAS}/${status}.html".clone(),
+        content: error_page(status), mode: 292, origin: .Some(.Service),
+    } }
+}
+
+fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = draft.planned_port ?? 80u64
+    let doc_root = draft.resolved_webroot ?? "/app"
+    let image = match draft.config.image.clone() { .Some(value) => value, .None => STATIC_DEFAULT_IMAGE.clone() }
+    draft.artifact = .Some(ref_artifact(image))
+    let command: plan.CommandSpec = match draft.authored_command.clone() {
+        .Some(value) => value,
+        .None => .Argv { value: nginx_launcher_argv(doc_root.clone(), port) },
+    }
+    draft.command = .Some(command)
+    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+        target: NGINX_DEFAULT_CONF_PATH.clone(), content: NGINX_DEFAULT_CONF_CONTENT.clone(),
+        mode: 292, origin: .Some(.Service),
+    } })
+    add_mount(mut draft, static_error_page_mount("403"))
+    add_mount(mut draft, static_error_page_mount("404"))
+    draft.healthcheck = .Some(plan.HealthcheckPlan {
+        kind: .Tcp,
+        target: .Some(plan.HealthcheckPlanTarget { port: port.to_i64(), transport: .Tcp, names: [], primary: false }),
+        interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(10.0),
+    })
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port: port.to_i64(), name: draft.name.clone(), primary: true })
+    extension_set(mut draft, "lando-service-static", json_object([
+        ("server", json_str("nginx")),
+        ("webroot", json_str(doc_root)),
+    ]))
+    let _ = ctx
+}
+
+fn static_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    if reference != "static" && reference != "static:nginx" {
+        return .Err(unsupported_issue("service type", "Only type: static and static:nginx are supported."))
+    }
+    draft.plan_type = "static:nginx"
+    draft.service_type_id = "static"
+    draft.base = "lando"
+    let port = draft.config.port ?? 80u64
+    draft.planned_port = .Some(port)
+    let doc_root = static_doc_root(draft.config.clone())
+    draft.resolved_webroot = .Some(doc_root.clone())
+    draft.resolved_document_root = .Some(doc_root.clone())
+    draft.app_mount_target = .Some(static_app_mount_target(draft.config.clone()))
+    draft.app_mount_read_only = .Some(true)
+    let homes = Map.new<str, str>()
+    homes.insert("root", "/root")
+    draft.image_identity = ImageIdentity {
+        default_user: "root", homes,
+        project_user_name: "nginx", project_user_uid: 101, project_user_gid: 101,
+        project_user_default: true,
+    }
+    prepare_authored_process(port, mut draft)
+    draft.features.push(feature_spec("service-lando.static", 600, apply_static_feature))
+    let _ = ctx
+    .Ok(())
+}
+
+fn static_claims() -> Vec<str> { ["webroot"] }
+
+pub fn static_family() -> Family {
+    Family { id: "static", types: static_types, claims: static_claims, resolve: static_family_resolve }
+}
