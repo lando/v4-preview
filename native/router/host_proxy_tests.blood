@@ -208,9 +208,14 @@ test "helper materialization delivers by digest with shims and profile files" {
         let dir = create_temp_dir("router-helper-")?
         defer remove_temp_dir(dir)
         let cache = "${dir.path}/cache"
-        let helper = resolve_container_helper("../core/container-helper/dist", cache, "x64")?
+        let dist = "${dir.path}/dist"
+        let payload = "#!/bin/sh\nexit 42\n"
+        std.sys.Fs.make_dir_all("$dist/linux-x64")?
+        std.sys.write_text("$dist/linux-x64/lando-container-helper", payload)?
+        let helper = provide { std.sys.Env.Empty } { resolve_container_helper(dist, cache, "x64")? }
         assert helper.path.starts_with(cache) && helper.path.ends_with("/lando-container-helper")
-        assert helper.digest.len() == 64
+        assert helper.digest == std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(payload).view_of()))
+        assert std.sys.Fs.read_text(helper.path)? == payload
         let delivery = container_helper_delivery(helper.clone())
         assert delivery.target == "/run/lando/helper"
         assert delivery.source == "${cache}/linux-x64"
@@ -222,7 +227,7 @@ test "helper materialization delivers by digest with shims and profile files" {
         let hook = container_helper_profile_hook_path(helper.clone())
         assert std.sys.Fs.read_text(hook)? == container_helper_profile_hook()
         // A second resolve reuses the same digest path without a new digest directory.
-        let again = resolve_container_helper("../core/container-helper/dist", cache, "x64")?
+        let again = provide { std.sys.Env.Empty } { resolve_container_helper(dist, cache, "x64")? }
         assert again.digest == helper.digest && again.path == helper.path
     }
 }
