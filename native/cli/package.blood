@@ -16,6 +16,7 @@ Package {
         Dep { name: "landofile", caps: [.Env, .Fs, .Stdio, .Clock, .Process], allow_ffi: true }
         Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "plan", caps: [] }
+        Dep { name: "events", caps: [.Clock] }
         Dep { name: "sdk", caps: [] }
         Dep { name: "selection", caps: [] }
         Dep { name: "doctorread", caps: [] }

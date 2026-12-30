@@ -64,10 +64,10 @@ fn UnfinishedPublication.because(site: UnfinishedPublication, refusal: Publicati
     .Publication(UnfinishedPublication { refusal: refusal.clone(), ..site.clone() })
 }
 
-fn UnfinishedPublication.tell(site: UnfinishedPublication, outcome: PublicationOutcome) needs { ImageProgress } {
+fn UnfinishedPublication.tell(site: UnfinishedPublication, outcome: PublicationOutcome) needs { events.Sink } {
     match outcome {
-        .Finished => ImageProgress.note("Finished an interrupted ${site.action} of ${site.service}."),
-        .Discarded => ImageProgress.note("Discarded an interrupted ${site.action} of ${site.service}; its previous data is unchanged."),
+        .Finished => events.info("Finished an interrupted ${site.action} of ${site.service}."),
+        .Discarded => events.info("Discarded an interrupted ${site.action} of ${site.service}; its previous data is unchanged."),
         .Unchanged | .Deferred => {},
     }
 }

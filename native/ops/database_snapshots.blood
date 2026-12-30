@@ -215,7 +215,7 @@ priv fn snapshot_entries(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs 
 }
 
 pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResult
-    needs { provider_runtime.ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
+    needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Env,
         std.sys.Process, std.sys.Clock, state.StateHost, fetch.Native } fails { Failure } {
     let command = "db:snapshot"
     let session = open_session(request, command, false)?

@@ -21,7 +21,7 @@ fn scratch_command(id: str, inv: Invocation) -> support.Response
         match id {
             "apps:scratch:start" => {
                 let hidden = std.sync.Shared.new_mutex(Vec.new<str>())
-                let answered = provide { AppImageProgress, HiddenSecrets(hidden) } {
+                let answered = provide { LineEvents, HiddenSecrets(hidden) } {
                     match try start_scratch(id, input, inv) {
                         .Ok(response) => response,
                         .Err(error) => ops_failure(id, error, "", inv),
@@ -116,7 +116,7 @@ fn scratch_source(input: CommandInput) -> ops.ScratchSource fails { ops.Failure 
 }
 
 fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Response
-    needs { ops.ActivationHooks, ops.SecretOutput, provider_runtime.ImageProgress, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
+    needs { ops.ActivationHooks, ops.SecretOutput, events.Sink, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
         std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload,
         router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { ops.Failure } {

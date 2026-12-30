@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "engineapi", caps: [.Net] },
         Dep { name: "plan", caps: [] },
+        Dep { name: "events", caps: [.Clock] },
         Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
         Dep { name: "landofile", caps: [.Fs, .Env, .Stdio, .Clock, .Process], allow_ffi: true },
         Dep { name: "config", caps: [] },

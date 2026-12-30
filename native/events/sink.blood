@@ -1,0 +1,26 @@
+namespace events
+
+/// Where a command's events go. `emit` has no failure and does not wait for
+/// whoever reads the output: an event that cannot be delivered is dropped and
+/// counted by the consumer, and the work that emitted it goes on unchanged.
+/// Events reach the reader in the order `emit` was called.
+pub service Sink {
+    fn emit(event: Event) -> ()
+}
+
+/// For a program that shows no progress.
+pub layer Sink.Silent: Sink {
+    fn emit(event: Event) -> () {}
+}
+
+/// Keeps the wire form of each event, for tests of what a command emits.
+pub layer Sink.Memory(seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Sink {
+    fn emit(event: Event) -> () {
+        let line = event.payload(0)
+        seen.with_mutex { lines => lines.push(line.clone()) }
+    }
+}
+
+pub fn info(body: str) needs { Sink } { Sink.emit(.Info { body: body.clone() }) }
+
+pub fn warn(warning: Warning) needs { Sink } { Sink.emit(.Warn { warning: warning.clone() }) }

@@ -65,7 +65,7 @@ fn global_start(inv: Invocation) -> support.Response
     let spec = load_spec(id) ?? return not_implemented(id, inv)
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
-    match provide { AppImageProgress } { try ops.global_start(ctx, parse_command(spec, inv.rest).values("service")) } {
+    match provide { LineEvents } { try ops.global_start(ctx, parse_command(spec, inv.rest).values("service")) } {
         .Ok(done) => completed(id, std.json.encode(done.value), start_line("ready", done.value), done.warnings, inv),
         .Err(error) => ops_failure(id, error, "", inv),
     }
@@ -78,7 +78,7 @@ fn global_restart(inv: Invocation) -> support.Response
     let spec = load_spec(id) ?? return not_implemented(id, inv)
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
-    match provide { AppImageProgress } { try ops.global_restart(ctx) } {
+    match provide { LineEvents } { try ops.global_restart(ctx) } {
         .Ok(done) => completed(id, std.json.encode(done.value), start_line("restarted", done.value), done.warnings, inv),
         .Err(error) => ops_failure(id, error, "", inv),
     }
@@ -92,7 +92,7 @@ fn global_rebuild(inv: Invocation) -> support.Response
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
     let ctx = match global_runtime_context() { .Ok(value) => value, .Err(error) => return installation_root_failure(id, inv, error) }
-    let done = provide { AppImageProgress } { try {
+    let done = provide { LineEvents } { try {
         let names = if is_set(input, "yes") { [] } else { ops.global_rebuild_targets(ctx)? }
         if !names.is_empty() { confirm_lifecycle(id, [("Delete and recreate the $name container.") for name in names], rebuild_question(names), input, inv)? }
         ops.global_rebuild(ctx)?
