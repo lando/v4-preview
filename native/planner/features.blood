@@ -1,0 +1,111 @@
+namespace planner
+
+// Shared service features. Family features live with their service family.
+
+pub fn feature_noop(_ctx: PlannerContext, mut _draft: ServiceDraft) {
+}
+
+fn env_value_text(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Str { value } => .Some(value.clone()),
+        .Bool { value } => .Some(if value { "true" } else { "false" }),
+        .Number { value } => .Some(value.text.clone()),
+        _ => .None,
+    }
+}
+
+pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let keys = Vec.new<str>()
+    for key in draft.config.environment.keys_view() { keys.push(key.clone()) }
+    keys.sort()
+    draft.authored_env_keys = keys.clone()
+    for key in keys {
+        let .Some(raw) = draft.config.environment.lookup(key.clone()) else { continue }
+        let value = env_value_text(raw) ?? ""
+        env_set(mut draft, key, .String { value })
+    }
+    let data_name = if ctx.data_slug.is_empty() { ctx.app_name.clone() } else { ctx.data_slug.clone() }
+    env_text(mut draft, "LANDO", "ON")
+    env_text(mut draft, "LANDO_APP_NAME", ctx.app_name.clone())
+    env_text(mut draft, "LANDO_APP_KIND", "user")
+    env_text(mut draft, "LANDO_PROJECT", data_name)
+    env_text(mut draft, "LANDO_SERVICE_API", "4")
+    env_text(mut draft, "LANDO_SERVICE_NAME", draft.name.clone())
+    env_text(mut draft, "LANDO_SERVICE_TYPE", draft.plan_type.clone())
+    if !app_mount_disabled(draft.config) {
+        if draft.resolved_webroot is .Some(webroot) {
+            if !webroot.is_empty() { env_text(mut draft, "LANDO_WEBROOT", webroot.clone()) }
+        }
+    }
+    env_text(mut draft, "LANDO_MAIL_HOST", "mailpit.global.internal")
+    env_text(mut draft, "LANDO_MAIL_PORT", "1025")
+    env_text(mut draft, "LANDO_HOST_OS", ctx.host.os.clone())
+    env_text(mut draft, "LANDO_HOST_USER", ctx.host.user.clone())
+    env_text(mut draft, "LANDO_HOST_UID", ctx.host.uid.clone())
+    env_text(mut draft, "LANDO_HOST_GID", ctx.host.gid.clone())
+    env_text(mut draft, "LANDO_HOST_HOME", ctx.host.home.clone())
+}
+
+fn app_mount_disabled(config: ServiceConfig) -> bool {
+    if config.app_mount is .Some(.Bool { value: false }) { return true }
+    false
+}
+
+pub fn feature_app_mount(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(target) = draft.app_mount_target.clone() else { return }
+    let read_only = draft.app_mount_read_only ?? false
+    let excludes = draft.app_mount_excludes.clone()
+    let includes = draft.app_mount_includes.clone()
+    draft.app_mount = .Some(AppMountSpec {
+        source: ctx.app_root.clone(), target: target.clone(), read_only, excludes, includes,
+    })
+    if draft.base == "lando" {
+        env_text(mut draft, "LANDO_APP_ROOT", target.clone())
+        env_text(mut draft, "LANDO_PROJECT_MOUNT", target.clone())
+        let working = match draft.config.working_dir.clone() {
+            .Some(dir) => dir.clone(),
+            .None => target.clone(),
+        }
+        draft.working_directory = .Some(working)
+    }
+    if draft.resolved_document_root is .Some(root) {
+        draft.document_root = .Some(root.clone())
+    }
+}
+
+pub fn feature_certs(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    extension_set(mut draft, "@lando/core/certs", json_str("none"))
+}
+
+pub fn feature_security(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    let _ = draft
+}
+
+pub fn feature_ssh_agent(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    extension_set(mut draft, "@lando/core/ssh-agent",
+        json_object([("mode", json_str("sidecar"))]))
+}
+
+pub fn feature_host_proxy(_ctx: PlannerContext, mut draft: ServiceDraft) {
+    let _ = draft
+}
+
+pub fn feature_build_step_advisory(phase: str, command: plan.CommandSpec, service: str) -> BuildStepSpec {
+    BuildStepSpec {
+        id: "lando.security:local-ca-trust", phase: phase.clone(),
+        command: command.clone(),
+        user: .Some("root"),
+        advisory: .Some(AdvisorySpec {
+            code: "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+            message: "Service ${service} could not add the local Lando CA to its system trust store.",
+            remediation: "Clients in ${service} that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $$LANDO_LOCAL_CA_CERT (curl --cacert \"$$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start.",
+        }),
+    }
+}
+
+pub fn local_ca_trust_command() -> plan.CommandSpec {
+    .Argv { value: [
+        "sh", "-c",
+        "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi",
+    ] }
+}

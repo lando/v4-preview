@@ -1,0 +1,24 @@
+namespace planner
+
+// Registration point for service type families. Family modules own their features
+// and callers; the planner core only consumes the Family interface.
+
+pub fn builtin_families() -> Vec<Family> {
+    [lando_family(), node_family(), static_family(), compose_family()]
+}
+
+pub fn resolve_family(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(config.clone())
+    let family_id = reference.split(":")[0].clone()
+    for family in builtin_families() {
+        if family.id == family_id {
+            let resolve = family.resolve
+            match resolve(ctx.clone(), config.clone(), mut draft) {
+                .Ok(_) => return .Ok(()),
+                .Err(issue) => return .Err(issue.clone()),
+            }
+        }
+    }
+    .Err(unsupported_issue("service type",
+        "Install the plugin that provides ${reference}."))
+}

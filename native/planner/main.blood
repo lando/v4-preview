@@ -47,10 +47,17 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
     try {
         let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
         checkDocument(input)?
-        let plan = try std.json.decode<PlanEnvelope>(input)
-        if plan is .Ok(request) {
-            std.sys.Stdio.write_out(planJson(input)?)?
-            return 0u8
+        if load_plan_request(input) is .Some(request) {
+            match resolve_plan(request) {
+                .Ok(app_plan) => {
+                    std.sys.Stdio.write_out(plan.encode(app_plan))?
+                    return 0u8
+                },
+                .Err(issue) => {
+                    std.sys.Stdio.eprintln(std.json.encode(issue.tag))
+                    return if issue.tag == "Unsupported" { 2u8 } else { 1u8 }
+                },
+            }
         }
         let catalog = try std.json.decode<CatalogRequest>(input)
         if catalog is .Ok(request) {
