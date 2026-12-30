@@ -10,7 +10,6 @@ import {
   WorkspaceUncertainError,
 } from "@lando/sdk/errors";
 import { Cause, Effect, Exit } from "effect";
-import { guidance, remediationForReceipt } from "../../src/workspaces/guidance.ts";
 import type { WorkspaceIntent } from "../../src/workspaces/intent.ts";
 import { ReplayedOwnerFailure, failWithOwnerReceipt } from "../../src/workspaces/owner-failure.ts";
 import { recoveryActions } from "../../src/workspaces/receipts.ts";
@@ -175,11 +174,16 @@ test.each(["lost", "offline"] as const)(
           reason: reply === "lost" ? "response-lost" : "unreachable",
           context: { receipt: { delivery: "unfinished", next: [{ kind: "inspect" }, { kind: "resume" }] } },
         });
-        expect(failed.remediation).toBe(
-          reply === "lost"
-            ? first.remediation
-            : guidance({ tag: "machine", reason: "unreachable" }, checkpoint)[1],
+        expect(failed.remediation).toContain("workspace:status");
+        expect(failed.remediation).toContain("same target");
+        expect(failed.remediation).toContain("original removal request");
+        expect(failed.remediation).not.toContain("--request");
+        expect(failed.remediation.indexOf("workspace:status")).toBeLessThan(
+          failed.remediation.indexOf("resume"),
         );
+        if (reply === "lost")
+          expect(failed.remediation).toContain("Do not run this request on another machine");
+        else expect(failed.remediation).toContain("machine binding");
       }).pipe(Effect.scoped),
     )(),
 );
@@ -230,17 +234,15 @@ test.each(["changed", "recreated", "busy", "in-progress"] as const)(
         if (error instanceof WorkspaceRemoveRefusedError) expect(error.message).toBe(refusal.message);
         expect(receipt).toMatchObject({ delivery: "unfinished", next: [{ kind: "inspect" }] });
         expect(outcome.workspaceReceipt).toEqual(receipt);
-        expect(error.remediation).toBe(
-          reason === "changed" || reason === "recreated"
-            ? remediationForReceipt(
-                receipt,
-                "",
-                reason === "recreated"
-                  ? "Run `lando destroy` in the workspace folder on the host before trying to remove the workspace."
-                  : undefined,
-              )
-            : guidance({ tag: "admission", reason }, receipt)[1],
+        expect(error.remediation).toContain("workspace:status");
+        expect(error.remediation).not.toContain("--request");
+        expect(error.remediation).not.toMatch(
+          /(?:\bif\b[^.]*\bresume\b|\buse\b[^.]*\bresume\b|\bresume\s+(?:the|this|it|your|with)\b)/iu,
         );
+        if (reason === "recreated") expect(error.remediation).toContain("lando destroy");
+        else expect(error.remediation).not.toContain("lando destroy");
+        if (reason === "busy") expect(error.remediation).toContain("active use");
+        if (reason === "in-progress") expect(error.remediation).toContain("Wait for it to finish");
         expect(outcome.additionalErrors).toMatchObject([
           { role: "cleanup", error: { _tag: "StateStoreError" } },
         ]);
