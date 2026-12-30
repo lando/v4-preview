@@ -153,6 +153,13 @@ class FakeEngine:
                                    "Labels": data.get("labels", {})}
             self.send(c, 201, json.dumps({"Id": self.networks[name]["Id"]}))
             return
+        if route == "/v6.0.0/libpod/info" and method == "GET":
+            self.send(c, 200, json.dumps({
+                "host": {"hostname": "test-host"},
+                "store": {"graphRoot": "/var/lib/containers/storage"},
+                "version": {"APIVersion": "6.0.0"},
+            }))
+            return
         if route.startswith("/v6.0.0/libpod/images/") and route.endswith("/json"):
             self.send(c, 200, json.dumps({"Id": "img-1", "Config": {"Entrypoint": None, "User": ""}}))
             return
@@ -384,8 +391,9 @@ def main():
     engine = FakeEngine(plan, "apply")
     try:
         res = run_apply(probe, plan, engine)
+        mutating = [p for _, p, _ in engine.requests if "/info" not in p]
         check("unsupported app build step refused before mutation",
-              res.returncode != 0 and "bad-app:1" in res.stderr and not engine.requests,
+              res.returncode != 0 and "bad-app:1" in res.stderr and not mutating,
               f"rc={res.returncode} err={res.stderr.strip()[:160]} requests={len(engine.requests)}")
     finally:
         engine.close()
@@ -400,8 +408,9 @@ def main():
     engine = FakeEngine(plan, "apply")
     try:
         res = run_apply(probe, plan, engine)
+        mutating = [p for _, p, _ in engine.requests if "/info" not in p]
         check("strict bind missing source refused before mutation",
-              res.returncode != 0 and missing in res.stderr and not engine.requests and not os.path.exists(missing),
+              res.returncode != 0 and missing in res.stderr and not mutating and not os.path.exists(missing),
               f"rc={res.returncode} err={res.stderr.strip()[:180]} requests={len(engine.requests)}")
     finally:
         engine.close()

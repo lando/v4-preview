@@ -23,6 +23,11 @@ pub struct Runtime {
 pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
     helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime
 
+pub struct EngineIdentity { pub fingerprint: str, pub endpoint: str }
+pub struct CheckedEngine { /* resolved endpoint, dialect, version, fingerprint, generation */ }
+pub fn open_engine(runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
+    -> CheckedEngine fails { Failure }
+
 pub struct Client { pub runtime: Runtime }
 
 // Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
@@ -65,20 +70,20 @@ pub struct ApplyOutcome {
 }
 pub struct VerifiedAppliedTarget { /* applied topology under the lock */ }
 
-pub fn prepare(client: Client, locked: state.AppMutation, desired: plan.ExecutablePlan,
+pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan,
     token: CancelToken) -> PreparedApply fails { Failure }
-pub fn apply(client: Client, locked: state.AppMutation, prepared: PreparedApply,
+pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply,
     token: CancelToken) -> ApplyOutcome fails { Failure }
-pub fn verify_applied(client: Client, locked: state.AppMutation, record: plan.AppliedAppPlan,
+pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan,
     token: CancelToken) -> VerifiedAppliedTarget fails { Failure }
-pub fn stop(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget,
+pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
     token: CancelToken) -> StopReport fails { Failure }
-pub fn remove(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget,
+pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget,
     token: CancelToken, volumes: bool) -> RemoveReport fails { Failure }
 
 pub struct ReconcileFailure { pub network: str, pub reason: str }
 pub struct ReconcileReport { pub failed: Vec<ReconcileFailure> }
-pub fn reconcile_app_networks(client: Client, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
+pub fn reconcile_app_networks(engine: CheckedEngine, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
     apps: Vec<plan.AppPlanBase>, aliases: Vec<str>,
     token: CancelToken) -> ReconcileReport fails { Failure }
 
@@ -101,7 +106,7 @@ pub struct ServiceObservation {
     pub started_at: Option<str> = .None
     pub finished_at: Option<str> = .None
 }
-pub fn observe(client: Client, target: ObserveTarget, token: CancelToken)
+pub fn observe(engine: CheckedEngine, target: ObserveTarget, token: CancelToken)
     -> Vec<ServiceObservation> fails { Failure }
 
 pub struct ExecOptions {
@@ -114,7 +119,7 @@ pub struct ExecOptions {
     pub cols: u64 = 0
 }
 pub struct ExecResult { pub exit_code: i64, pub stdout: str, pub stderr: str }
-pub fn exec_command(client: Client, record: plan.AppliedAppPlan, service: str,
+pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken) -> ExecResult fails { Failure }
 
 pub struct LogOptions {
@@ -131,7 +136,7 @@ pub struct LogLine {
     pub line: str
 }
 pub linear struct LogStream { ... }
-pub fn open_log_stream(client: Client, record: plan.AppliedAppPlan,
+pub fn open_log_stream(engine: CheckedEngine, record: plan.AppliedAppPlan,
     options: LogOptions, token: CancelToken) -> LogStream fails { Failure }
 pub fn LogStream.next(mut stream: LogStream) -> Option<LogLine> fails { Failure }
 pub fn LogStream.close(move stream: LogStream)

@@ -1074,18 +1074,19 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control
     }
 }
 
-pub fn prepare(client: Client, locked: state.AppMutation, desired: plan.ExecutablePlan, token: CancelToken)
-    -> PreparedApply needs { std.sys.Fs } fails { Failure } {
+pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, token: CancelToken)
+    -> PreparedApply needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = engine_client(engine, token)?
     let plan = desired.desired().topology()
     require_locked_app(locked, plan)?
     preflight(client, plan)?
-    let _ = token
     PreparedApply { plan }
 }
 
-pub fn apply(client: Client, locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
+pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
     -> ApplyOutcome needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock }
     fails { Failure } {
+    let client = engine_client(engine, token)?
     let plan = prepared_plan(prepared)
     require_locked_app(locked, plan)?
     let report = apply_base(client, plan, control_of(token))?
@@ -1150,17 +1151,17 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
     StopReport { stopped }
 }
 
-pub fn verify_applied(client: Client, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)
-    -> VerifiedAppliedTarget fails { Failure } {
+pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)
+    -> VerifiedAppliedTarget needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let _client = engine_client(engine, token)?
     let plan = record.topology()
     require_locked_app(locked, plan)?
-    let _ = client
-    let _ = token
     VerifiedAppliedTarget { plan }
 }
 
-pub fn stop(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken)
+pub fn stop(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken)
     -> StopReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
     let plan = verified_plan(target)
     require_locked_app(locked, plan)?
     stop_base(client, plan, control_of(token))?

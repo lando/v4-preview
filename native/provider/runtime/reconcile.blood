@@ -282,9 +282,10 @@ fn reconcile_base(client: Client, plan: plan.AppPlanBase, service_name: str,
     report
 }
 
-pub fn reconcile_app_networks(client: Client, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
+pub fn reconcile_app_networks(engine: CheckedEngine, locked: state.AppMutation, plan: plan.AppPlanBase, service: str,
     apps: Vec<plan.AppPlanBase>, aliases: Vec<str>, token: CancelToken)
     -> ReconcileReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
     require_locked_app(locked, plan)?
     reconcile_base(client, plan, service, apps, aliases, control_of(token))?
 }

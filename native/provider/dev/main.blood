@@ -115,7 +115,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .None => "",
     }
     let runtime = provider_runtime.Runtime.new(.Podman, socket, data_root, runtime_cache, helper_root, acquisition)
-    let client = provider_runtime.Client { runtime }
 
     // A signalfd becomes readable when SIGINT/SIGTERM arrives, cancelling any
     // parked engine request through engineapi's cancel descriptor.
@@ -135,6 +134,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .None => {},
     }
     let token = provider_runtime.CancelToken { cancel_fd, deadline_ms: 0 }
+    let engine = match try provider_runtime.open_engine(runtime, Option.None, token) {
+        .Ok(value) => value,
+        .Err(error) => {
+            std.sys.Signals.close(watcher) ?? ()
+            return report_failure("engine", error)
+        },
+    }
 
     let effective_stdin = match stdin_file {
         .Some(path) => match try std.sys.Fs.read(path) {
@@ -143,7 +149,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         },
         .None => std.bytes.of_str(stdin_text.clone()),
     }
-    let status = dispatch(action, client, executable, record, token, mut_services, command, follow, timestamps,
+    let status = dispatch(action, engine, executable, record, token, mut_services, command, follow, timestamps,
         tail_option, remove_volumes, user_option, cwd_option, effective_stdin)
     std.sys.Signals.close(watcher) ?? ()
     status
@@ -202,18 +208,18 @@ fn lock_failure(error: state.LockError) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-fn dispatch(action: str, client: provider_runtime.Client, executable: plan.ExecutablePlan,
+fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: plan.ExecutablePlan,
     plan: plan.AppliedAppPlan, token: provider_runtime.CancelToken, services: Vec<str>, command: Vec<str>, follow: bool,
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
     cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process } {
     match action {
         "apply" => {
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
-                let prepared = match try provider_runtime.prepare(client, locked, executable, token) {
+                let prepared = match try provider_runtime.prepare(engine, locked, executable, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("apply", error),
                 }
-                let report = match try provider_runtime.apply(client, locked, prepared, token) {
+                let report = match try provider_runtime.apply(engine, locked, prepared, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("apply", error),
                 }
@@ -226,11 +232,11 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
         },
         "stop" => {
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
-                let target = match try provider_runtime.verify_applied(client, locked, plan, token) {
+                let target = match try provider_runtime.verify_applied(engine, locked, plan, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("stop", error),
                 }
-                let report = match try provider_runtime.stop(client, locked, target, token) {
+                let report = match try provider_runtime.stop(engine, locked, target, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("stop", error),
                 }
@@ -243,11 +249,11 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
         },
         "remove" => {
             match state.with_app_mutation(mutation_paths(plan), mutation_app(plan), { locked =>
-                let target = match try provider_runtime.verify_applied(client, locked, plan, token) {
+                let target = match try provider_runtime.verify_applied(engine, locked, plan, token) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("remove", error),
                 }
-                let report = match try provider_runtime.remove(client, locked, target, token, remove_volumes) {
+                let report = match try provider_runtime.remove(engine, locked, target, token, remove_volumes) {
                     .Ok(value) => value,
                     .Err(error) => return report_failure("remove", error),
                 }
@@ -272,7 +278,7 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
                 return 2
             }
             let options = provider_runtime.ExecOptions { stdin: stdin.clone(), user: user.clone(), cwd: cwd.clone() }
-            let result = match try provider_runtime.exec_command(client, plan, service, command, options, token) {
+            let result = match try provider_runtime.exec_command(engine, plan, service, command, options, token) {
                 .Ok(value) => value,
                 .Err(error) => return report_failure("exec", error),
             }
@@ -282,7 +288,7 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
         },
         "logs" => {
             let options = provider_runtime.LogOptions { services: services.clone(), follow, timestamps, tail, since: .None }
-            let stream = match try provider_runtime.open_log_stream(client, plan, options, token) {
+            let stream = match try provider_runtime.open_log_stream(engine, plan, options, token) {
                 .Ok(value) => value,
                 .Err(error) => return report_failure("logs", error),
             }
@@ -318,7 +324,7 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
             }
             let rows = Vec.new<str>()
             for service in selected {
-                match try provider_runtime.inspect_service(client, plan, service.clone(), token) {
+                match try provider_runtime.inspect_service(engine, plan, service.clone(), token) {
                     .Ok(.Some(observation)) => {
                         let health = match observation.health {
                             .Some(value) => provider_runtime.q(value),
@@ -346,7 +352,7 @@ fn dispatch(action: str, client: provider_runtime.Client, executable: plan.Execu
             let target = provider_runtime.ObserveTarget {
                 app: plan.id.clone(), app_root, data_root, service, container_id: .None,
             }
-            let found = match try provider_runtime.observe(client, target, token) {
+            let found = match try provider_runtime.observe(engine, target, token) {
                 .Ok(value) => value,
                 .Err(error) => return report_failure("observe", error),
             }

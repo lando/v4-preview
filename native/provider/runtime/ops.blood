@@ -533,15 +533,17 @@ fn dummy_follower(client: Client, control: engineapi.Control)
     }
 }
 
-pub fn exec_command(client: Client, record: plan.AppliedAppPlan, service: str,
+pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken)
     -> ExecResult needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
+    let client = engine_client(engine, token)?
     exec_base(client, record.topology(), service, argv, options, control_of(token))?
 }
 
-pub fn open_log_stream(client: Client, record: plan.AppliedAppPlan,
+pub fn open_log_stream(engine: CheckedEngine, record: plan.AppliedAppPlan,
     options: LogOptions, token: CancelToken)
     -> LogStream needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
     let control = control_of(token)
     let selected = selected_log_services(record, options)
     let ready = Vec.new<LogLine>()
@@ -619,19 +621,22 @@ pub fn LogStream.close(move stream: LogStream) needs { std.sys.Net, std.sys.Poll
     follower.close()
 }
 
-pub fn remove(client: Client, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken, volumes: bool)
+pub fn remove(engine: CheckedEngine, locked: state.AppMutation, target: VerifiedAppliedTarget, token: CancelToken, volumes: bool)
     -> RemoveReport needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
     let plan = verified_plan(target)
     require_locked_app(locked, plan)?
     remove_base(client, plan, control_of(token), volumes)?
 }
 
-pub fn observe(client: Client, target: ObserveTarget, token: CancelToken)
+pub fn observe(engine: CheckedEngine, target: ObserveTarget, token: CancelToken)
     -> Vec<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
     observe_base(client, target, control_of(token))?
 }
 
-pub fn inspect_service(client: Client, record: plan.AppliedAppPlan, service_name: str, token: CancelToken)
+pub fn inspect_service(engine: CheckedEngine, record: plan.AppliedAppPlan, service_name: str, token: CancelToken)
     -> Option<ServiceObservation> needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, token)?
     inspect_base(client, record.topology(), service_name, control_of(token))?
 }
