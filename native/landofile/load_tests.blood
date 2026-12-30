@@ -228,9 +228,16 @@ test "a whole-file template names the missing value and its line" {
     }
 }
 
-test "invalid utf-8 becomes replacement characters" {
-    let bytes: Vec<u8> = [110, 97, 109, 101, 58, 32, 255, 254, 10]
-    let text = utf8_lossy(bytes)
-    assert text.contains("name:")
-    assert text.contains("\u{fffd}")
+test "each broken utf-8 sequence becomes one replacement character per valid prefix" {
+    let cases: Vec<(Vec<u8>, str)> = [
+        ([110, 58, 32, 255, 254], "n: \u{fffd}\u{fffd}"),
+        ([226, 130, 65], "\u{fffd}A"),
+        ([101, 226, 130], "e\u{fffd}"),
+        ([240, 159, 152], "\u{fffd}"),
+        ([224, 128, 128], "\u{fffd}\u{fffd}\u{fffd}"),
+        ([237, 160, 128], "\u{fffd}\u{fffd}\u{fffd}"),
+        ([244, 144, 128, 128], "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+        ([240, 159, 152, 128, 195, 169], "\u{1f600}\u{e9}"),
+    ]
+    for case in cases { assert utf8_lossy(case.0.clone()) == case.1 }
 }
