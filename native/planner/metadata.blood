@@ -1,0 +1,16 @@
+namespace planner
+
+// Discovery only. Status describes the stock recipe with no supplied inputs.
+@derive(std.Json)
+pub struct RecipeMetadata {
+    pub id: str,
+    pub description: str,
+    pub status: str,
+    pub requirements: Vec<Requirement>,
+}
+
+pub fn recipeCatalog() -> Vec<RecipeMetadata> fails { Issue } {
+    let rows = Vec.new<RecipeMetadata>()
+    for id in recipeIds() { rows.push(recipeMetadata(id)?) }
+    rows
+}
