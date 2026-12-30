@@ -1,0 +1,601 @@
+namespace state
+
+pub struct RejectedSetting {
+    pub variable: str,
+    pub path: Vec<str>,
+    pub message: str,
+    pub suggestion: str,
+    pub conflict: bool,
+    pub related: Vec<(str, Vec<str>)>,
+}
+
+pub struct Overlay {
+    pub tree: Json,
+    pub variables: Vec<(str, str)>,
+    pub rejected: Vec<RejectedSetting>,
+}
+
+pub fn Overlay.variable(overlay: Overlay, path: Vec<str>) -> Option<str> {
+    let key = path_key(path)
+    for entry in overlay.variables {
+        if entry.0 == key { return .Some(entry.1.clone()) }
+    }
+    .None
+}
+
+/// A rejected setting blocks a path when either is a prefix of the other.
+pub fn rejected_affects(setting: RejectedSetting, path: Vec<str>) -> bool {
+    path_prefix_of(setting.path.clone(), path.clone()) || path_prefix_of(path, setting.path.clone())
+}
+
+priv struct Setting { variable: str, path: Vec<str>, value: Json }
+
+priv struct Group { key: str, path: Vec<str>, settings: Vec<Setting> }
+
+priv struct Block { path: Vec<str>, settings: Vec<Setting>, parent_count: u64 }
+
+priv struct Applied { key: str, settings: Vec<Setting> }
+
+pub fn root_variable(key: str) -> Option<str> {
+    match key {
+        "userConfRoot" => .Some("LANDO_USER_CONF_ROOT"),
+        "userCacheRoot" => .Some("LANDO_USER_CACHE_ROOT"),
+        "userDataRoot" => .Some("LANDO_USER_DATA_ROOT"),
+        "systemPluginRoot" => .Some("LANDO_SYSTEM_PLUGIN_ROOT"),
+        _ => .None,
+    }
+}
+
+priv fn root_path(variable: str) -> Option<Vec<str>> {
+    match variable {
+        "LANDO_USER_CONF_ROOT" | "LANDO_CONFIG__USER_CONF_ROOT" => .Some(["userConfRoot"]),
+        "LANDO_USER_CACHE_ROOT" | "LANDO_CONFIG__USER_CACHE_ROOT" => .Some(["userCacheRoot"]),
+        "LANDO_USER_DATA_ROOT" | "LANDO_CONFIG__USER_DATA_ROOT" => .Some(["userDataRoot"]),
+        "LANDO_SYSTEM_PLUGIN_ROOT" | "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT" => .Some(["systemPluginRoot"]),
+        _ => .None,
+    }
+}
+
+priv fn friendly_path(variable: str) -> Option<Vec<str>> {
+    match variable {
+        "LANDO_NOTIFY_ENABLED" => .Some(["notify", "enabled"]),
+        "LANDO_NOTIFY_THRESHOLD_MS" => .Some(["notify", "thresholdMs"]),
+        "LANDO_NOTIFY_COMMANDS" => .Some(["notify", "commands"]),
+        "LANDO_ROUTER_DEFAULT_DOMAIN" => .Some(["router", "defaultDomain"]),
+        "LANDO_ROUTER_HTTP_PORT" => .Some(["router", "httpPort"]),
+        "LANDO_ROUTER_HTTPS_PORT" => .Some(["router", "httpsPort"]),
+        "LANDO_ROUTER_BIND_ADDRESS" => .Some(["router", "bindAddress"]),
+        "LANDO_ROUTER_HTTP_FALLBACKS" => .Some(["router", "httpFallbacks"]),
+        "LANDO_ROUTER_HTTPS_FALLBACKS" => .Some(["router", "httpsFallbacks"]),
+        "LANDO_SERVICE_DEFAULTS_ENVIRONMENT" => .Some(["serviceDefaults", "environment"]),
+        "LANDO_SERVICE_DEFAULTS_LABELS" => .Some(["serviceDefaults", "labels"]),
+        "LANDO_SERVICE_DEFAULTS_TLS_CA_INHERIT" => .Some(["serviceDefaults", "tls", "ca", "inherit"]),
+        "LANDO_SERVICE_DEFAULTS_OUTBOUND_PROXY_INHERIT" =>
+            .Some(["serviceDefaults", "outboundProxy", "inherit"]),
+        _ => .None,
+    }
+}
+
+priv fn segment_to_key(segment: str) -> str {
+    let out = ""
+    let i = 0u64
+    while i < segment.len() {
+        let b = segment.byte(i)
+        if b == 95u8 {
+            while i < segment.len() && segment.byte(i) == 95u8 { i += 1 }
+            if i < segment.len() {
+                let c = segment.byte(i)
+                if c >= 97u8 && c <= 122u8 { out.push_char(std.text.Char((c - 32u8).to_u32())) }
+                else { out.push_char(std.text.Char(c.to_u32())) }
+                i += 1
+            }
+            continue
+        }
+        if b >= 65u8 && b <= 90u8 { out.push_char(std.text.Char((b + 32u8).to_u32())) }
+        else { out.push_char(std.text.Char(b.to_u32())) }
+        i += 1
+    }
+    out
+}
+
+priv fn key_to_segment(key: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(key) {
+        if b >= 65u8 && b <= 90u8 {
+            out.push("_")
+            out.push_char(std.text.Char(b.to_u32()))
+        } else {
+            out.push_char(std.text.Char((b - 32u8).to_u32()))
+        }
+    }
+    out
+}
+
+priv fn ascii_lower(text: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(text) {
+        if b >= 65u8 && b <= 90u8 { out.push_char(std.text.Char((b + 32u8).to_u32())) }
+        else { out.push_char(std.text.Char(b.to_u32())) }
+    }
+    out
+}
+
+priv fn parse_overlay_value(raw: str, path: Vec<str>) -> Json {
+    if raw.is_empty() && path.len() == 1 && path[0] == "defaultProvider" { return Json.Null }
+    if path.len() == 2 && path[0] == "telemetry" && path[1] == "enabled" {
+        return Json.Bool(raw == "1" || ascii_lower(raw) == "true")
+    }
+    match parse_json(raw) {
+        .Some(value) => value,
+        .None => Json.Str(raw.clone()),
+    }
+}
+
+priv struct WholeKey { path: Vec<str>, shape: str }
+
+priv fn whole_keys() -> Vec<WholeKey> {
+    [
+        WholeKey { path: ["serviceDefaults", "environment"], shape: "object" },
+        WholeKey { path: ["serviceDefaults", "labels"], shape: "object" },
+        WholeKey { path: ["commandAliases", "custom"], shape: "object" },
+        WholeKey { path: ["commandAliases", "excludes"], shape: "array" },
+        WholeKey { path: ["registryMirrors"], shape: "object" },
+    ]
+}
+
+priv fn generic_variable(path: Vec<str>) -> str {
+    let out = "LANDO_CONFIG__"
+    for i in 0..path.len() {
+        if i != 0 { out.push("__") }
+        out.push(key_to_segment(path[i]))
+    }
+    out
+}
+
+priv fn whole_variable(whole: Vec<str>) -> str {
+    for variable in [
+        ("LANDO_SERVICE_DEFAULTS_ENVIRONMENT", ["serviceDefaults", "environment"]),
+        ("LANDO_SERVICE_DEFAULTS_LABELS", ["serviceDefaults", "labels"]),
+    ] {
+        if same_path(variable.1.to_vec(), whole) { return variable.0.clone() }
+    }
+    generic_variable(whole)
+}
+
+priv fn rejected_setting(variable: str, path: Vec<str>) -> Option<RejectedSetting> {
+    if path.len() >= 2 && path[0] == "serviceDefaults" && path[1] == "envFile" {
+        return .Some(RejectedSetting {
+            variable: variable.clone(),
+            path: ["serviceDefaults", "env_file"],
+            message: "${variable} sets serviceDefaults.env_file, which only an app's Landofile sets.",
+            suggestion: "Unset $variable and set serviceDefaults.env_file in the app's Landofile instead.",
+            conflict: false,
+            related: Vec.new<(str, Vec<str>)>(),
+        })
+    }
+    for whole in whole_keys() {
+        if path.len() > whole.path.len() && path_prefix_of(whole.path, path) {
+            let dotted = std.text.join(whole.path, ".")
+            return .Some(RejectedSetting {
+                variable: variable.clone(),
+                path: path.clone(),
+                message: "${variable} sets one entry of $dotted, which the environment sets only as a whole.",
+                suggestion: "Unset $variable and set ${whole_variable(whole.path.clone())} to the whole JSON ${whole.shape} instead.",
+                conflict: false,
+                related: Vec.new<(str, Vec<str>)>(),
+            })
+        }
+    }
+    .None
+}
+
+priv fn is_root_empty(path: Vec<str>, value: Json) -> bool {
+    if path.len() != 1 || root_variable(path[0].clone()).is_none() { return false }
+    match value {
+        Json.Str(text) => text.is_empty(),
+        _ => false,
+    }
+}
+
+priv fn without_port_helper(value: Json) -> Json {
+    let source = value.clone()
+    if source is Json.Obj(fields) {
+        let kept = Vec.new<Field>()
+        for field in fields {
+            if field.key != "portHelper" { kept.push(field.clone()) }
+        }
+        return Json.Obj(kept)
+    }
+    value.clone()
+}
+
+priv fn add_setting(mut groups: Vec<Group>, setting: Setting) {
+    let key = path_key(setting.path.clone())
+    for i in 0..groups.len() {
+        if groups[i].key == key { groups[i].settings.push(setting.clone()); return }
+    }
+    groups.push(Group { key, path: setting.path.clone(), settings: [setting.clone()].to_vec() })
+}
+
+pub fn env_overlay(env: Env) -> Overlay {
+    let groups = Vec.new<Group>()
+    let rejected = Vec.new<RejectedSetting>()
+    for pair in env.vars() {
+        let variable = pair.0.clone()
+        let value = pair.1.clone()
+        if root_path(variable.clone()) is .Some(path) {
+            let parsed = Json.Str(value.clone())
+            if !is_root_empty(path.clone(), parsed.clone()) {
+                add_setting(mut groups, Setting { variable: variable.clone(), path, value: parsed })
+            }
+            continue
+        }
+        if friendly_path(variable.clone()) is .Some(path) {
+            let parsed = parse_overlay_value(value, path.clone())
+            match rejected_setting(variable.clone(), path.clone()) {
+                .Some(issue) => rejected.push(issue),
+                .None => add_setting(mut groups, Setting { variable: variable.clone(), path, value: parsed }),
+            }
+            continue
+        }
+        if !variable.starts_with("LANDO_CONFIG__") { continue }
+        let rest = variable[14..variable.len()].clone()
+        let path = Vec.new<str>()
+        for segment in rest.split("__") {
+            if segment.is_empty() { continue }
+            path.push(segment_to_key(segment.clone()))
+        }
+        if path.is_empty() { continue }
+        if path[0] == "hostEvents" { continue }
+        if path[0] == "router" && path.len() > 1 && path[1] == "portHelper" { continue }
+        let parsed = parse_overlay_value(value, path.clone())
+        if path.len() == 1 && path[0] == "router" { parsed = without_port_helper(parsed.clone()) }
+        match rejected_setting(variable.clone(), path.clone()) {
+            .Some(issue) => rejected.push(issue),
+            .None => add_setting(mut groups, Setting { variable: variable.clone(), path, value: parsed }),
+        }
+    }
+    groups.sort_by { left, right =>
+        let l = left.path.len()
+        let r = right.path.len()
+        if l < r { .Less } else if l > r { .Greater }
+        else if left.key < right.key { .Less } else if left.key == right.key { .Equal } else { .Greater }
+    }
+    let tree = Json.Obj(Vec.new<Field>())
+    let variables = Vec.new<(str, str)>()
+    let blocked = Vec.new<Block>()
+    let applied = Vec.new<Applied>()
+    for source_group in groups {
+        let group = source_group.clone()
+        for i in 0..group.settings.len() {
+            let a = group.settings[i].clone()
+            for j in i + 1..group.settings.len() {
+                let b = group.settings[j].clone()
+                if a.variable > b.variable {
+                    group.settings[i] = b.clone()
+                    group.settings[j] = a.clone()
+                }
+            }
+        }
+        let prior = false
+        for bi in 0..blocked.len() {
+            if path_prefix_of(blocked[bi].path.clone(), group.path.clone()) {
+                let extra = group.settings.clone()
+                for setting in extra { blocked[bi].settings.push(setting.clone()) }
+                prior = true
+                break
+            }
+        }
+        if prior { continue }
+        if tree.blocking_ancestor(group.path.clone()) is .Some(ancestor) {
+            let related = Vec.new<Setting>()
+            let depth = ancestor.len()
+            while depth > 0 {
+                let prefix = ancestor.slice(0, depth)
+                let key = path_key(prefix)
+                for entry in applied {
+                    if entry.key == key {
+                        for setting in entry.settings { related.push(setting.clone()) }
+                        break
+                    }
+                }
+                if !related.is_empty() { break }
+                depth -= 1
+            }
+            let settings = related.clone()
+            for setting in group.settings { settings.push(setting.clone()) }
+            blocked.push(Block { path: ancestor, settings, parent_count: related.len() })
+            continue
+        }
+        let mut_conflict = false
+        if group.settings.len() > 1 {
+            let first = group.settings[0].clone()
+            for i in 1..group.settings.len() {
+                if !json_eq(group.settings[i].value, first.value) { mut_conflict = true }
+            }
+        }
+        if mut_conflict {
+            blocked.push(Block { path: group.path.clone(), settings: group.settings.clone(), parent_count: 0 })
+            continue
+        }
+        let first = group.settings[0].clone()
+        // Clear variables recorded for descendants of this path.
+        let kept_variables = Vec.new<(str, str)>()
+        for entry in variables {
+            if !path_prefix_of(group.path.clone(), path_from_key(entry.0.clone())) {
+                kept_variables.push(entry.clone())
+            }
+        }
+        variables = kept_variables
+        let key = group.key.clone()
+        tree = tree.put_path(group.path.clone(), first.value.clone())
+        variables.push((key.clone(), first.variable.clone()))
+        applied.push(Applied { key, settings: group.settings.clone() })
+    }
+    for block in blocked {
+        let settings = block.settings
+        let first = settings[0].clone()
+        let names = ""
+        for i in 0..settings.len() {
+            if i != 0 { names.push(", ") }
+            names.push(settings[i].variable)
+        }
+        let related = Vec.new<(str, Vec<str>)>()
+        for i in 1..settings.len() { related.push((settings[i].variable.clone(), settings[i].path.clone())) }
+        let message = if block.parent_count > 0 {
+            "Conflicting environment settings."
+        } else { "Conflicting environment settings." }
+        let suggestion = if block.parent_count > 0 {
+            let parents = ""
+            for i in 0..block.parent_count {
+                if i != 0 { parents.push(", ") }
+                parents.push(settings[i].variable)
+            }
+            let others = ""
+            for i in block.parent_count..settings.len() {
+                if i != block.parent_count { others.push(", ") }
+                others.push(settings[i].variable)
+            }
+            "Make $parents a JSON object or unset $others."
+        } else { "Set only one of $names, or give them the same value." }
+        rejected.push(RejectedSetting {
+            variable: first.variable.clone(), path: block.path.clone(),
+            message, suggestion, conflict: true, related,
+        })
+        tree = tree.remove_path(block.path.clone())
+        // Clear variables covered by the blocked path.
+        let kept_variables = Vec.new<(str, str)>()
+        for entry in variables {
+            if !path_prefix_of(block.path, path_from_key(entry.0.clone())) {
+                kept_variables.push(entry.clone())
+            }
+        }
+        variables = kept_variables
+    }
+    Overlay { tree, variables, rejected }
+}
+
+priv fn path_from_key(key: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for segment in key.split("\u{1f}") { out.push(segment.clone()) }
+    out
+}
+
+pub fn supplied_root_variables(overlay_value: Overlay) -> Vec<str> {
+    let out = Vec.new<str>()
+    for key in ["userConfRoot", "userCacheRoot", "userDataRoot", "systemPluginRoot"] {
+        let path = [key.clone()].to_vec()
+        let variable = root_variable(key.clone()) ?? ""
+        let present = overlay_value.tree.get(key) is .Some(_)
+        let blocked = false
+        for issue in overlay_value.rejected {
+            if rejected_affects(issue, path) { blocked = true }
+        }
+        if present || blocked { out.push(variable) }
+    }
+    out
+}
+
+test "more specific generic settings override JSON parents independent of enumeration order" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__ROUTER", "{\"httpPort\":8080,\"httpsPort\":443}"))
+    entries.push(("LANDO_CONFIG__ROUTER__HTTPS_PORT", "8443"))
+    let reversed = Vec.new<(str, str)>()
+    reversed.push(entries[1].clone())
+    reversed.push(entries[0].clone())
+    let overlays = Vec.new<Overlay>()
+    overlays.push(filled_overlay(entries.clone()))
+    overlays.push(filled_overlay(reversed.clone()))
+    for overlay_value in overlays {
+        assert overlay_value.tree.get_path(["router", "httpsPort"]) == .Some(Json.Num("8443"))
+        assert overlay_value.tree.get_path(["router", "httpPort"]) == .Some(Json.Num("8080"))
+        assert overlay_value.rejected.is_empty()
+        assert overlay_value.variable(["router"]).is_some()
+        assert overlay_value.variable(["router", "httpsPort"]).is_some()
+    }
+}
+
+priv fn filled_overlay(entries: Vec<(str, str)>) -> Overlay {
+    env_overlay(Env.from(entries.clone()))
+}
+
+test "equivalent JSON spellings use ordinal provenance regardless of member order" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__router", "{\"httpsPort\":8443,\"httpPort\":8080}"))
+    entries.push(("LANDO_CONFIG__ROUTER", "{\"httpPort\":8080,\"httpsPort\":8443}"))
+    let overlay_value = filled_overlay(entries)
+    assert overlay_value.tree.get_path(["router", "httpPort"]) == .Some(Json.Num("8080"))
+    assert overlay_value.variable(["router"]) == .Some("LANDO_CONFIG__ROUTER")
+    assert overlay_value.rejected.is_empty()
+}
+
+test "conflicting parent spellings withhold descendants and identify all declarations" {
+    let env = Vec.new<(str, str)>()
+    env.push(("LANDO_CONFIG__ROUTER", "{\"httpPort\":8080}"))
+    env.push(("LANDO_CONFIG__router", "{\"httpPort\":8081}"))
+    env.push(("LANDO_CONFIG____ROUTER", "{\"httpPort\":8082}"))
+    env.push(("LANDO_CONFIG__ROUTER__HTTPS_PORT", "8443"))
+    env.push(("LANDO_ROUTER_HTTP_PORT", "9090"))
+    let overlay_value = filled_overlay(env.clone())
+    assert overlay_value.tree == Json.Obj(Vec.new<Field>())
+    assert overlay_value.variables.is_empty()
+    assert overlay_value.rejected.len() == 1
+    let issue = overlay_value.rejected[0].clone()
+    assert issue.conflict
+    assert issue.variable == "LANDO_CONFIG__ROUTER"
+    assert issue.related.len() == 4
+    assert issue.related[0].0 == "LANDO_CONFIG____ROUTER"
+    assert issue.related[1].0 == "LANDO_CONFIG__router"
+    assert issue.related[2].0 == "LANDO_ROUTER_HTTP_PORT"
+    assert issue.related[3].0 == "LANDO_CONFIG__ROUTER__HTTPS_PORT"
+    let reversed_entries = Vec.new<(str, str)>()
+    reversed_entries.push(env[4].clone())
+    reversed_entries.push(env[3].clone())
+    reversed_entries.push(env[2].clone())
+    reversed_entries.push(env[1].clone())
+    reversed_entries.push(env[0].clone())
+    let reversed = filled_overlay(reversed_entries)
+    assert reversed.tree == overlay_value.tree
+    assert reversed.rejected[0].related == issue.related
+}
+
+test "refuses child below JSON intermediate" {
+    for value in ["null", "false", "7", "[\"value\"]"] {
+        let entries = Vec.new<(str, str)>()
+        entries.push(("LANDO_CONFIG__TRACING__OTLP__ENDPOINT", "http://collector.test"))
+        entries.push(("LANDO_CONFIG__TRACING", "{\"otlp\":$value,\"sampling\":{\"enabled\":false}}"))
+        let overlay_value = filled_overlay(entries)
+        assert overlay_value.tree.get_path(["tracing", "sampling", "enabled"]) == .Some(Json.Bool(false))
+        assert overlay_value.tree.get_path(["tracing", "otlp"]).is_none()
+        assert overlay_value.rejected.len() == 1
+        let issue = overlay_value.rejected[0].clone()
+        assert issue.conflict
+        assert issue.variable == "LANDO_CONFIG__TRACING"
+        assert issue.path == ["tracing", "otlp"]
+        assert issue.related[0].0 == "LANDO_CONFIG__TRACING__OTLP__ENDPOINT"
+        assert issue.related[0].1 == ["tracing", "otlp", "endpoint"]
+    }
+}
+
+test "different router aliases conflict" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__ROUTER__HTTP_PORT", "8080"))
+    entries.push(("LANDO_ROUTER_HTTP_PORT", "8081"))
+    let overlay_value = filled_overlay(entries)
+    assert overlay_value.tree == Json.Obj(Vec.new<Field>())
+    let issue = overlay_value.rejected[0].clone()
+    assert issue.variable == "LANDO_CONFIG__ROUTER__HTTP_PORT"
+    assert issue.related[0].0 == "LANDO_ROUTER_HTTP_PORT"
+}
+
+test "compares admitted values" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_ROUTER_HTTP_PORT", "8080"))
+    entries.push(("LANDO_CONFIG__ROUTER__HTTP_PORT", "8080"))
+    let same = filled_overlay(entries)
+    assert same.tree.get_path(["router", "httpPort"]) == .Some(Json.Num("8080"))
+    assert same.rejected.is_empty()
+    let telemetry_entries = Vec.new<(str, str)>()
+    telemetry_entries.push(("LANDO_CONFIG__TELEMETRY__ENABLED", "1"))
+    telemetry_entries.push(("LANDO_CONFIG__telemetry__enabled", "true"))
+    let telemetry = filled_overlay(telemetry_entries)
+    assert telemetry.tree.get_path(["telemetry", "enabled"]) == .Some(Json.Bool(true))
+    let roots_entries = Vec.new<(str, str)>()
+    roots_entries.push(("LANDO_USER_DATA_ROOT", ""))
+    roots_entries.push(("LANDO_CONFIG__USER_DATA_ROOT", "/data"))
+    let roots = filled_overlay(roots_entries)
+    assert roots.tree.get("userDataRoot") == .Some(Json.Str("/data"))
+    let provider_entries = Vec.new<(str, str)>()
+    provider_entries.push(("LANDO_CONFIG__DEFAULT_PROVIDER", ""))
+    provider_entries.push(("LANDO_CONFIG__default_provider", "null"))
+    let provider = filled_overlay(provider_entries)
+    assert provider.tree.get("defaultProvider") == .Some(Json.Null)
+    let router_entries = Vec.new<(str, str)>()
+    router_entries.push(("LANDO_CONFIG__ROUTER", "{\"httpPort\":8080,\"portHelper\":false}"))
+    router_entries.push(("LANDO_CONFIG__router", "{\"httpPort\":8080}"))
+    let router = filled_overlay(router_entries)
+    assert router.tree.get_path(["router", "httpPort"]) == .Some(Json.Num("8080"))
+    assert router.rejected.is_empty()
+}
+
+test "different whole-map aliases are refused" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__SERVICE_DEFAULTS__LABELS", "{\"one\":\"a\"}"))
+    entries.push(("LANDO_SERVICE_DEFAULTS_LABELS", "{\"two\":\"b\"}"))
+    let overlay_value = filled_overlay(entries)
+    assert overlay_value.tree == Json.Obj(Vec.new<Field>())
+    let issue = overlay_value.rejected[0].clone()
+    assert issue.path == ["serviceDefaults", "labels"]
+    assert issue.variable == "LANDO_CONFIG__SERVICE_DEFAULTS__LABELS"
+    assert issue.related[0].0 == "LANDO_SERVICE_DEFAULTS_LABELS"
+}
+
+test "one structural conflict aggregates sibling and deeper assignments under a scalar" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__ROUTER", "false"))
+    entries.push(("LANDO_ROUTER_HTTP_PORT", "8080"))
+    entries.push(("LANDO_CONFIG__ROUTER__HTTPS_PORT", "8443"))
+    entries.push(("LANDO_CONFIG__ROUTER__HTTPS_PORT__EXTRA", "true"))
+    let overlay_value = filled_overlay(entries)
+    assert overlay_value.tree == Json.Obj(Vec.new<Field>())
+    let issue = overlay_value.rejected[0].clone()
+    assert issue.path == ["router"]
+    assert issue.variable == "LANDO_CONFIG__ROUTER"
+    assert issue.related.len() == 3
+    assert issue.related[0].0 == "LANDO_ROUTER_HTTP_PORT"
+    assert issue.related[1].0 == "LANDO_CONFIG__ROUTER__HTTPS_PORT"
+    assert issue.related[2].0 == "LANDO_CONFIG__ROUTER__HTTPS_PORT__EXTRA"
+}
+
+test "environment overlays cannot supply installation port-helper policy" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_ROUTER_PORT_HELPER", "false"))
+    entries.push(("LANDO_CONFIG__ROUTER__PORT_HELPER", "false"))
+    entries.push(("LANDO_CONFIG__ROUTER", "{\"portHelper\":false,\"httpPort\":8080}"))
+    let tree = filled_overlay(entries)
+    assert tree.tree == Json.Obj([Field { key: "router", value: Json.Obj([Field { key: "httpPort", value: Json.Num("8080") }]) }])
+}
+
+test "host events stay out of the environment overlay" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__HOST_EVENTS", "{\"pre-start\":[\"echo host\"]}"))
+    entries.push(("LANDO_CONFIG__DEFAULT_PROVIDER", "podman"))
+    let whole = filled_overlay(entries)
+    assert whole.tree.get("hostEvents").is_none()
+    assert whole.tree.get("defaultProvider") == .Some(Json.Str("podman"))
+    let nested_entries = Vec.new<(str, str)>()
+    nested_entries.push(("LANDO_CONFIG__HOST_EVENTS__PRE_START", "[\"echo host\"]"))
+    let nested = filled_overlay(nested_entries)
+    assert nested.tree.get("hostEvents").is_none()
+}
+
+test "whole-value and Landofile-only keys reject entrywise assignments" {
+    let entries = Vec.new<(str, str)>()
+    entries.push(("LANDO_CONFIG__COMMAND_ALIASES__CUSTOM__HI", "\"x\""))
+    entries.push(("LANDO_CONFIG__ROUTER__HTTP_PORT", "8080"))
+    let aliases = filled_overlay(entries)
+    assert aliases.tree.get("commandAliases").is_none()
+    assert aliases.rejected.len() == 1
+    assert aliases.rejected[0].suggestion.contains("LANDO_CONFIG__COMMAND_ALIASES__CUSTOM")
+    assert aliases.rejected[0].suggestion.contains("JSON object")
+    let env_entries = Vec.new<(str, str)>()
+    env_entries.push(("LANDO_CONFIG__SERVICE_DEFAULTS__ENV_FILE", "\"x\""))
+    env_entries.push(("LANDO_CONFIG__ROUTER__HTTP_PORT", "8080"))
+    let env_file = filled_overlay(env_entries)
+    assert env_file.rejected[0].path == ["serviceDefaults", "env_file"]
+    assert env_file.rejected[0].suggestion.contains("Landofile")
+}
+
+test "roots accept empty unset and conflict across aliases" {
+    let empty_entries = Vec.new<(str, str)>()
+    empty_entries.push(("LANDO_USER_DATA_ROOT", ""))
+    let empty = filled_overlay(empty_entries)
+    assert empty.tree.get("userDataRoot").is_none()
+    assert supplied_root_variables(empty).is_empty()
+    let conflict_entries = Vec.new<(str, str)>()
+    conflict_entries.push(("LANDO_USER_DATA_ROOT", "/a"))
+    conflict_entries.push(("LANDO_CONFIG__USER_DATA_ROOT", "/b"))
+    let conflict = filled_overlay(conflict_entries)
+    assert conflict.tree.get("userDataRoot").is_none()
+    assert supplied_root_variables(conflict).contains("LANDO_USER_DATA_ROOT")
+}
