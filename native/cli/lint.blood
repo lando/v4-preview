@@ -36,6 +36,12 @@ priv fn lint_tooling(doc: config.Document, tools: u64, names: Vec<str>) -> bool 
 
 priv fn lint_service(doc: config.Document, service: u64, app: str) -> bool {
     let kind = lint_field(doc, service, "type")
+    if kind == "compose" {
+        for key in doc.nodes[service].keys {
+            if !(key is "type" | "image" | "ports") { return false }
+        }
+        return lint_image_reference(lint_field(doc, service, "image"))
+    }
     if kind == "postgres" || kind == "adminer" { return doc.nodes[service].keys.len() == 1 }
     if kind != "node:22" { return false }
     for key in doc.nodes[service].keys {
@@ -77,7 +83,9 @@ fn lint_app_name(app: str) -> bool {
 
 priv fn lint_static(doc: config.Document, root: u64, app: str) -> bool {
     if !lint_app_name(app) { return false }
-    for node in doc.nodes { if !node.directive.is_empty() { return false } }
+    for node in doc.nodes {
+        if !node.directive.is_empty() || node.text.contains("{{") || node.text.contains("$") { return false }
+    }
     for key in doc.nodes[root].keys {
         if key != "name" && key != "services" && key != "primary" && key != "tooling" { return false }
     }
@@ -233,7 +241,8 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
     support.Response { text: ui.json_envelope(envelope), status }
 }
 
-fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Fs, std.sys.Env, state.StateHost } {
+fn lint(inv: Invocation) -> support.Response
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     if inv.trust_project || !inv.rest.is_empty() || inv.help || inv.version || inv.has_jq || !(inv.format is "json" | "text") ||
         inv.json_list || !inv.fields.is_empty() { return unsupported(inv) }
     let .Some(paths) = lint_paths() else { return unsupported(inv) }
@@ -277,7 +286,11 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
         return lint_image(inv, mut doc, item, app, path)
     }
     let report = config.Diagnostics {}
-    let decoded = config.inspect(mut doc, item, mut report)
-    if decoded.is_none() || report.truncated || report.inconclusive || !report.issues.is_empty() { return unsupported(inv) }
+    let .Some(decoded) = config.inspect(mut doc, item, mut report) else { return unsupported(inv) }
+    if report.truncated || report.inconclusive || !report.issues.is_empty() { return unsupported(inv) }
+    let project = landofile.LoadScoped {
+        root: root.clone(), entry_file: path.clone(), document: landofile.from_config(doc, decoded),
+    }
+    if !ops.inspect_static_project(paths, project) { return unsupported(inv) }
     lint_result(inv, app, path, .Clean)
 }

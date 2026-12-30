@@ -48,7 +48,7 @@ const interruptedCreate = Effect.gen(function* () {
     expect(child.signalCode).toBe("SIGKILL");
   });
   expect(yield* h.target.status(selection)).toMatchObject({
-    workspace: { state: "creating", generation: 1 },
+    workspace: { state: "partial", generation: 1 },
     pending: { requestId, delivery: "unfinished", completed: ["checkout"] },
   });
 

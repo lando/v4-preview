@@ -265,7 +265,7 @@ priv fn git_locator(s: str) -> bool {
 
 priv fn scalar_refinement(rule: str, text: str) -> str {
     match rule {
-        "image" if !image_reference(text) => "Expected a valid container image reference such as nginx:1.27.",
+        "image" if !image_reference(text) => "Expected a valid container image reference such as \"nginx:1.27\" or \"ghcr.io/org/app:latest\" (lowercase repository name, optional :tag or @digest).",
         "gitLocator" if !git_locator(text) => "Use an absolute path or supported Git locator without a password, query or fragment.",
         "imagePath" if !image_path(text) => "Expected an absolute image directory with safe path segments.",
         "mountEntry" if text.starts_with("!") => "Use includes to keep a path. Negated entries are unsupported.",

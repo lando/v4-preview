@@ -24,6 +24,12 @@ fn imported_database(request: ops.Request, input: CommandInput, inv: Invocation)
                 next_steps: ["lando db:restore ${result.recoverySnapshotId} --service ${result.service} --yes"],
             }), [], inv)
         },
-        .Err(error) => ops_failure(id, error, "", inv),
+        .Err(error) => {
+            let reply = ops_failure(id, error, "", inv)
+            if inv.format == "text" && error is .DatabaseImportExit { stderr_tail, .. } && !stderr_tail.is_empty() {
+                reply.notice = ui.escape_diagnostic(stderr_tail.trim_end())
+            }
+            reply
+        },
     }
 }

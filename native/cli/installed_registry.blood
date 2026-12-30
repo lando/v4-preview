@@ -66,6 +66,7 @@ fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants:
     let host = resolver_host()?
     let host_provider = ops.host_provider()
     let config = planner.PlanConfig {
+        agents: ops.project_agents(source).ok() ?? fail .Document,
         engine: ops.engine_facts(document.provider ?? host_provider), host_provider,
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
         files: provide { ProjectSources(roots.project.clone(), "") } { planner.observe_files(roots.project, host.home, document) },

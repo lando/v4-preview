@@ -124,7 +124,7 @@ test.each([
     });
     attempted = false;
     expect(yield* host.target.status({ ...intent, origin: host.origin })).toMatchObject({
-      workspace: { state: "creating", claim: { cpus: 2 } },
+      workspace: { state: "partial", claim: { cpus: 2 } },
       pending: { delivery: "unfinished", completed },
     });
   }).pipe(Effect.scoped, Effect.runPromise),
@@ -178,7 +178,7 @@ test.each(["observation", "settlement"] as const)(
       });
       fault = undefined;
       expect(yield* host.target.status({ ...intent, origin: host.origin })).toMatchObject({
-        workspace: { state: "stopping" },
+        workspace: { state: "partial" },
         pending: { delivery: "unfinished", completed: [] },
       });
     }).pipe(Effect.scoped, Effect.runPromise),

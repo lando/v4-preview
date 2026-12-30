@@ -18,11 +18,15 @@ priv fn identities(frame: [u8]) -> bool {
 }
 
 priv fn probe_socket(path: str, kind: Probe) -> Answer
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
-    let deadline = std.perf.now_ns() + 2_000_000_000
-    let fd = std.sys.Unix.connect(path)?
+    needs { std.os.Libc, std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let fd = std.os.unix_connect_nonblocking(path) ?? return .Failed
     defer std.sys.Net.close_quiet(move fd)
-    std.sys.Net.set_nonblocking(fd, true)?
+    probe_agent(fd, kind)?
+}
+
+priv fn probe_agent(fd: std.os.Fd, kind: Probe) -> Answer
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let deadline = std.perf.now_ns() + 2_000_000_000
     let poll = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poll)?
     std.sys.Poll.register_fd(mut poll, fd.borrow(), .{ raw: 1 }, std.sys.Interest.of(.Readable))?
@@ -63,22 +67,22 @@ priv fn probe_socket(path: str, kind: Probe) -> Answer
     .Failed
 }
 
-priv fn ssh_answers(path: str) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+priv fn ssh_answers(path: str) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     (probe_socket(path, .Ssh) ?? .Failed) is .Ready
 }
 
-pub fn managed_ssh_ready(data_root: str) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
+pub fn managed_ssh_ready(data_root: str) -> bool needs { std.os.Libc, std.sys.Net, std.sys.Poll } {
     ssh_answers(std.path.join(data_root, "ssh/ssh-agent.sock"))
 }
 
-priv fn restricted_gpg(path: str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc }
+priv fn restricted_gpg(path: str) needs { std.sys.Net, std.sys.Poll, std.os.Libc }
     fails { overlays.Error } {
-    let missing = overlays.Error.Unavailable { feature: .Gpg, reason: "socket-missing" }
+    let missing = overlays.Error.Unavailable { feature: .Gpg, reason: "socket-missing", socket: .Some(path.clone()) }
     let stat = std.os.lstat_bytes(path) ?? fail missing
     if !is_socket(stat) { fail missing }
     match probe_socket(path, .Gpg) ?? .Failed {
         .Ready => {},
-        .Unrestricted => fail .Unavailable { feature: .Gpg, reason: "unrestricted-socket" },
+        .Unrestricted => fail .Unavailable { feature: .Gpg, reason: "unrestricted-socket", socket: .Some(path.clone()) },
         .Failed => fail missing,
     }
 }

@@ -1,0 +1,177 @@
+namespace ops
+
+pub enum TunnelTarget {
+    Route { id: str, hostname: Option<str> = .None },
+    Service { service: str, port: u64 },
+    Loopback { url: str },
+}
+
+pub struct TunnelStart {
+    pub app: plan.AppPlan
+    pub target: TunnelTarget
+    pub detached: bool
+}
+
+@derive(std.Json)
+pub struct TunnelSession {
+    pub id: str
+    pub app: str
+    pub provider: str
+    pub target: std.json.Value
+    @std.Json(rename: "publicUrl", omit_empty)
+    pub public_url: Option<str> = .None
+    pub status: str
+    pub detached: bool
+    @std.Json(rename: "startedAt")
+    pub started_at: str
+    @std.Json(rename: "updatedAt", omit_empty)
+    pub updated_at: Option<str> = .None
+    @std.Json(omit_empty)
+    pub metadata: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+pub struct TunnelStopped {
+    @std.Json(rename: "sessionId")
+    pub session: str
+    pub provider: str
+}
+
+pub service TunnelProvider {
+    fn id() -> Option<str>;
+    fn start(request: TunnelStart) -> Result<TunnelSession, Failure>;
+    fn list(app: str) -> Result<Vec<TunnelSession>, Failure>;
+    fn stop(session: str, force: bool) -> Result<(), Failure>;
+}
+
+fn unavailable_tunnel(provider: Option<str>) -> Failure {
+    let suffix = match provider { .Some(name) => " for $name", .None => "" }
+    .Web(WebError {
+        problem: .NoTunnel { provider: provider.clone() }, message: "No TunnelService is installed$suffix.",
+        remediation: "Install a TunnelService plugin, then rerun the command.",
+    })
+}
+
+// Like the reference distribution, the CLI ships no built-in public connector.
+pub layer NoTunnelProvider: TunnelProvider {
+    fn id() -> Option<str> { .None }
+    fn start(_request: TunnelStart) -> Result<TunnelSession, Failure> { .Err(unavailable_tunnel(.None)) }
+    fn list(_app: str) -> Result<Vec<TunnelSession>, Failure> { .Err(unavailable_tunnel(.None)) }
+    fn stop(_session: str, _force: bool) -> Result<(), Failure> { .Err(unavailable_tunnel(.None)) }
+}
+
+fn tunnel_provider(provider: Option<str>) -> str needs { TunnelProvider } fails { Failure } {
+    let id = TunnelProvider.id() ?? fail unavailable_tunnel(provider)
+    if provider is .Some(requested) && requested != id { fail unavailable_tunnel(provider) }
+    id
+}
+
+fn invalid_tunnel() -> Failure {
+    .Web(WebError {
+        problem: .InvalidTunnel, message: "An internal Lando error occurred.",
+        remediation: "Rerun the command with --debug --trace. Debug diagnostics are written to stderr; runtime worker logs are in the reported logsDir. Include the command and diagnostics when reporting this failure at https://github.com/lando/v4-preview/issues. Remove secrets before sharing diagnostics.",
+    })
+}
+
+fn tunnel_id(value: str) -> bool {
+    if value.is_empty() || value.len() > 128 || !std.text.is_ascii_alnum(value.byte(0)) { return false }
+    for i in 1..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '_' && c != '-' && c != ':' { return false }
+    }
+    true
+}
+
+fn default_tunnel(app: plan.AppPlan) -> TunnelTarget {
+    let fallback = TunnelTarget.Route { id: app.id.clone() }
+    if app.router is .Some(policy) && !policy.enabled { return fallback }
+    let preferred = app.routes.filter { route =>
+        app.primary_service == .Some(route.service.clone()) && app.services.lookup(route.service) is .Some(service) &&
+            default_listener(service, route.backend.port.number().to_u64())
+    }
+    let routes = if preferred.is_empty() { app.routes.clone() } else { preferred }
+    if routes.is_empty() { return fallback }
+    let first = routes[0].clone()
+    for route in routes {
+        if std.text.ascii_lower_str(route.hostname) != std.text.ascii_lower_str(first.hostname) ||
+            (route.path_prefix ?? "/") != (first.path_prefix ?? "/") { return fallback }
+    }
+    .Route { id: first.hostname.clone(), hostname: .Some(first.hostname.clone()) }
+}
+
+fn tunnel_target(app: plan.AppPlan, raw: Option<str>) -> TunnelTarget fails { Failure } {
+    let value = raw ?? return default_tunnel(app)
+    if value.is_empty() { return default_tunnel(app) }
+    if value.starts_with("http://") || value.starts_with("https://") {
+        let url = std.url.parse(value) ?? fail invalid_tunnel()
+        if !(url.host is "localhost" | "127.0.0.1" | "[::1]" | "::1") || url.port.is_none() || url.port == .Some(0) ||
+            url.port == .Some(if url.scheme == "https" { 443 } else { 80 }) ||
+            !url.userinfo.is_empty() || value.contains("@") || value.contains("?") || value.contains("#") ||
+            value.contains("\\") || value.contains(" ") { fail invalid_tunnel() }
+        return .Loopback { url: value.clone() }
+    }
+    let parts = value.split(":")
+    let number: Option<u64> = if parts.len() > 1 { try std.num.parse_u64(parts[1]) } else { .None }
+    if number is .Some(port) {
+        if !tunnel_id(parts[0]) || port == 0 || port > 65535 { fail invalid_tunnel() }
+        return .Service { service: parts[0].clone(), port }
+    }
+    if !tunnel_id(value) && !valid_host(value) { fail invalid_tunnel() }
+    .Route { id: value.clone() }
+}
+
+pub struct ShareOptions {
+    pub provider: Option<str>
+    pub target: Option<str>
+    pub detached: bool
+}
+
+pub fn share(request: Request, options: ShareOptions) -> TunnelSession
+    needs { TunnelProvider, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let provider = tunnel_provider(options.provider)?
+    let paths = installation()?
+    let app = load_project("app:share", observe_root(app_root(request.cwd, paths)?)?, paths)?.plan
+    start_tunnel(paths, provider, TunnelStart { app: app.clone(), target: tunnel_target(app, options.target)?, detached: options.detached })?
+}
+
+fn start_tunnel(paths: state.Paths, provider: str, start: TunnelStart) -> TunnelSession
+    needs { TunnelProvider, std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let session = match TunnelProvider.start(start) { .Ok(value) => value, .Err(error) => fail error }
+    if session.app != start.app.id || session.provider != provider || !tunnel_id(session.id) { fail invalid_tunnel() }
+    if !safe_session(session) || session.detached != start.detached {
+        let _ = TunnelProvider.stop(session.id, false)
+        fail invalid_tunnel()
+    }
+    if (try update_tunnels(paths, .Register(session.clone()))) is .Err(error) {
+        let _ = TunnelProvider.stop(session.id, false)
+        let _ = update_tunnels(paths, .Forget(session.id.clone()))?
+        fail error
+    }
+    if !start.detached { stop_tunnel(paths, session.id, false)? }
+    session
+}
+
+pub fn share_list(request: Request, requested: Option<str>) -> Vec<TunnelSession>
+    needs { TunnelProvider, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    let provider = tunnel_provider(requested)?
+    let paths = installation()?
+    let app = load_project("app:share:list", observe_root(app_root(request.cwd, paths)?)?, paths)?.plan
+    let listed = match TunnelProvider.list(app.id) { .Ok(value) => value, .Err(error) => fail error }
+    if listed.any({ session => !safe_session(session) }) { fail invalid_tunnel() }
+    let sessions = update_tunnels(paths, .Reconcile(listed))?
+    sessions.filter { session => session.app == app.id && session.provider == provider }
+}
+
+pub fn share_stop(session: str, requested: Option<str>, force: bool) -> TunnelStopped
+    needs { TunnelProvider, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    if !tunnel_id(session) || requested is .Some(id) && !tunnel_id(id) { fail invalid_tunnel() }
+    let provider = tunnel_provider(requested)?
+    stop_tunnel(installation()?, session, force)?
+    TunnelStopped { session: session.clone(), provider }
+}
+
+fn stop_tunnel(paths: state.Paths, session: str, force: bool)
+    needs { TunnelProvider, std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    if TunnelProvider.stop(session, force) is .Err(error) { fail error }
+    let _ = update_tunnels(paths, .Forget(session.clone()))?
+}

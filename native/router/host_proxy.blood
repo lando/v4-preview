@@ -239,6 +239,7 @@ pub struct HostProxySession {
 }
 
 pub struct HostProxyOptions {
+    pub allowed_schemes: Vec<str> = []
     pub session: HostProxySession
     pub allowlist: Vec<str>
     pub mount_container_root: str
@@ -621,9 +622,14 @@ pub fn validate_open_url(url_text: str, allowed_schemes: Vec<str>) -> OpenResult
             message: if scheme == "file" { "Reveal app files by path, not file: URLs." } else { "The requested URL scheme is not allowed." },
         }
     }
-    // Require an absolute hierarchical URL after the scheme.
     let rest = url_text[colon + 1..]
-    if !rest.starts_with("//") { return OpenResult { ok: false, code: "scheme-not-allowed", message: "The requested URL is invalid." } }
+    let invalid = OpenResult { ok: false, code: "scheme-not-allowed", message: "The requested URL is invalid." }
+    for c in url_text.chars() { if c < 32 || c == 127 { return invalid } }
+    if rest.is_empty() || url_text.contains("\\") { return invalid }
+    if scheme == "http" || scheme == "https" {
+        let parsed = std.url.parse(url_text) ?? return invalid
+        if parsed.host.is_empty() || !rest.starts_with("//") { return invalid }
+    }
     OpenResult { ok: true, code: "", message: "" }
 }
 

@@ -131,7 +131,7 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:scratch:stop` | `scratch:stop` | `scratch` | Stop selected or foreground scratch and destroy it |
 | `apps:workspace:attach` | `workspace:attach` | `minimal` | Attach interactively to a workspace sandbox, or `--host` when offered ([Workspaces](./workspaces.md) §4); never in MCP |
 | `apps:workspace:budget` | `workspace:budget` | `minimal` | Show or set local workspace CPU and memory budget plus live headroom ([Workspaces](./workspaces.md) §4) |
-| `apps:workspace:create` | `workspace:create` | `minimal` | Create and place a workspace locally or over SSH with Git transfer, resource admission, and `--dry-run` ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:create` | `workspace:create` | `app` | Create and place a workspace locally or over SSH with Git transfer, resource admission, and `--dry-run` ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `apps:workspace:exec` | `workspace:exec` | `minimal` | Run an argv-precise container-only command in a running workspace service ([Workspaces](./workspaces.md) §4); MCP explicit (non-interactive) |
 | `apps:workspace:export` | `workspace:export` | `minimal` | Export a stopped workspace's exact-byte Git patch to `--output` ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:fetch` | `workspace:fetch` | `minimal` | Fetch a workspace's commits into the project's `refs/lando/workspaces/<name>-<id8>` ([Workspaces](./workspaces.md) §4); MCP explicit |
@@ -146,9 +146,9 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:workspace:preview` | `workspace:preview` | `minimal` | Hold a private foreground tunnel to a running workspace's primary route ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:remove` | `workspace:remove` | `minimal` | Remove a stopped, clean, preserved workspace locally or over SSH; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4) |
 | `apps:workspace:run` | `workspace:run` | `minimal` | Run one declared container tooling task with typed inputs in a running workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:start` | `workspace:start` | `minimal` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:status` | `workspace:status` | `minimal` | Refresh workspace state, trust, and the status of the latest pending request or the one `--request` names ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:stop` | `workspace:stop` | `minimal` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:start` | `workspace:start` | `app` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:status` | `workspace:status` | `provider` | Refresh workspace state, trust, and the status of the latest pending request or the one `--request` names ([Workspaces](./workspaces.md) §4); runs at the provider tier to report the app's URLs; MCP explicit |
+| `apps:workspace:stop` | `workspace:stop` | `app` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `meta:bun` | `bun` | `minimal` | Transparent embedded Bun argv proxy (§8.2.4) |
 | `meta:config` | `config` | `none` | Read, validate, or repair `<userConfRoot>/config.yml` |
 | `meta:doctor` | `doctor` | `none` | Self-resilient diagnostics (§10.9.1), including the filesystem-only `state-compatibility` section for applied state (§5.3) |

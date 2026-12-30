@@ -172,7 +172,7 @@ fn absolute_profile_path(path: str) -> Result<str, Failure> needs { std.sys.Fs }
 fn append_profile(path: str, text: str, how: std.sys.OpenHow) -> Result<ProfileOutcome, Failure>
     needs { std.sys.Fs, state.StateHost } {
     let .Ok(parent) = try std.path.parent(path) else { return .Err(profile_failure(path)) }
-    if (try std.sys.Fs.make_dir_all(parent)).is_err() { return .Err(profile_failure(path)) }
+    if (try state.make_dirs(parent)).is_err() { return .Err(profile_failure(path)) }
     let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 438) else {
         return .Err(profile_failure(path))
     }

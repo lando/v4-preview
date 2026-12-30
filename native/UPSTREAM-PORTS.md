@@ -74,6 +74,18 @@ instead of starting another runtime. Run `bun` or `bun x` directly.
 
 ## Reference qualification
 
+### Intentional difference: a rejected database dump does not change live data
+
+Native imports load the dump into an isolated copy. If the database client
+rejects the dump, native discards that copy and resumes the original volume.
+The reference can leave statements executed before the error in the live
+database. Native reports the rejected SQL and the recovery point without
+directing the user to restore data that did not change.
+
+The physical copy requires a quiet source. Copying files while the server
+can write them would not yield a consistent database or preserve writes made
+after the copy.
+
 ### Intentional difference: a build secret is not a context file
 
 TypeScript packs an included file as ordinary context data
@@ -192,6 +204,15 @@ To reproduce on a disposable Lando 3 app with a `.lando.recipe.yml` layer:
 Native `doctor` does not echo a malformed `DOCKER_HOST` endpoint: a value
 that cannot be parsed can contain credentials that cannot be separated
 from the rest of the endpoint.
+
+Native purge refuses a missing socket named explicitly by `DOCKER_HOST`.
+The reference marks the engine skipped. Native keeps the installation
+because it cannot inspect the configured engine for resources it owns.
+
+If setup dies after publishing the managed nft wrapper but before its version
+marker, Native reinstalls from the verified Debian packages and writes the
+marker. The reference accepts that working wrapper without a marker. Both
+can still use nft shipped as part of a runtime bundle without a marker.
 
 ## First-run Linux comparison
 

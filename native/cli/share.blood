@@ -1,0 +1,33 @@
+namespace lando
+
+fn share_command(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { ops.TunnelProvider, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    let id = canonical(inv.command)
+    let provider = first_value(input, "provider")
+    if id == "app:share:stop" {
+        let positional = if input.positionals.is_empty() { "" } else { input.positionals[0].clone() }
+        let session = first_value(input, "session") ?? positional
+        return match try ops.share_stop(session, provider, is_set(input, "force")) {
+            .Ok(done) => completed(id, std.json.encode(done), "Tunnel ${done.session} stopped.", [], inv),
+            .Err(error) => ops_failure(id, error, "", inv),
+        }
+    }
+    if id == "app:share:list" {
+        let sessions = match try ops.share_list(request, provider) {
+            .Ok(done) => done, .Err(error) => return ops_failure(id, error, "", inv),
+        }
+        let lines = sessions.map { row => "${row.id}\t${row.provider}\t${row.status}" }
+        let text = if lines.is_empty() { "No active tunnels." } else { std.text.join(lines, "\n") }
+        return completed(id, std.json.encode(sessions), text, [], inv)
+    }
+    let options = ops.ShareOptions { provider, target: first_value(input, "target"), detached: is_set(input, "detach") }
+    let session = match try ops.share(request, options) {
+        .Ok(done) => done, .Err(error) => return ops_failure(id, error, "", inv),
+    }
+    let target = first_value(input, "target") ?? ""
+    let label = if target.starts_with("http://") || target.starts_with("https://") { "loopback" }
+        else if target.contains(":") { target.clone() } else { "route" }
+    let suffix = match session.public_url { .Some(url) => " at $url", .None => "" }
+    let text = "Tunnel ${session.id} ${session.status} via ${session.provider} ($label)$suffix"
+    completed(id, std.json.encode(session), text, [], inv)
+}

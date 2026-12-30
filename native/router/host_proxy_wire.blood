@@ -202,11 +202,11 @@ priv fn serve_host_proxy(lfd: std.os.Fd, mut options: HostProxyOptions)
                 HttpResponse { status: 200, content_type: "application/x-ndjson", body: ndjson_result_frames(result), close: false }
             },
             .OpenUrl { url, depth: _, caller: _ } => {
-                let result = validate_open_url(url, [])
+                let result = validate_open_url(url, options.allowed_schemes)
                 if !result.ok {
                     HttpResponse { status: 403, content_type: "application/json", body: "{\"_tag\":\"error\",\"code\":\"scheme-not-allowed\",\"message\":${json_quote(result.message)}}", close: false }
                 } else {
-                    let executed = HostProxyExecutor.open_url(url, [])
+                    let executed = HostProxyExecutor.open_url(url, options.allowed_schemes)
                     write_open_result(executed)
                 }
             },

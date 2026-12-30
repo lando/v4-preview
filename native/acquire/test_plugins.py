@@ -67,6 +67,28 @@ class Plugins(PeerCase):
         self.assertFalse(list(self.home.glob(".cache/lando/sources/.leases/*")))
         return result.stdout
 
+    def test_publish_prepares_without_uploading(self) -> None:
+        project = self.home / "project"
+        _ = (project / "plugin.json").write_bytes(manifest("1.0.0"))
+        command = "meta:plugin:publish"
+        with self.peer() as peer:
+            url = f"{peer.url}/private/"
+            config = self.home / ".npmrc"
+            _ = config.write_text(f"@scope:registry={url}\n")
+            _ = (project / ".npmrc").write_text(f"{url[6:]}:_authToken={TOKEN}\n")
+            preview = json.loads(self.command(command, "--dry-run", "--no-test", "--tag=next"))
+            self.assertEqual(preview["result"], {
+                "pluginName": NAME, "pluginRoot": str(project), "registry": url, "tag": "next",
+                "packageContents": ["plugin.json"], "dryRun": True, "rebuilt": True, "tested": False,
+                "published": False, "exitCode": 0,
+            })
+            missing = json.loads(self.command(command, "--no-test", refuse=True))
+            self.assertEqual(missing["error"]["_tag"], "PluginPublishAuthError")
+            _ = config.write_text(f"{url[6:]}:_authToken=${{NPM_TOKEN}}\n")
+            stopped = json.loads(self.command(command, "--no-test", f"--registry={url}", refuse=True))
+            self.assertEqual(stopped["error"]["_tag"], "NotImplementedError")
+            self.assertEqual(peer.requests, [])
+
     def test_npm_auth_pin_offline_and_revocation(self) -> None:
         package = archive({"package/plugin.json": manifest("1.0.0")})
         spec = f"npm:{NAME}@1.0.0"

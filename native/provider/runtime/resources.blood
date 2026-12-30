@@ -6,7 +6,7 @@ fn network_path(client: Client, reference: str) -> str {
 
 fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str,
     labels: Map<str, str>, control: engineapi.Control)
-    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> OwnedNetwork needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let operation = "network.ensure"
     let inspect = get(client, network_path(client, name), control, operation)?
     if inspect.status == 404 {
@@ -36,13 +36,12 @@ fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str
         }
         let again = get(client, network_path(client, name), control, operation)?
         if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status, body: std.Redacted.new(body_text(again)) } }
-        accept_owned_network(plan, name, driver, again)?
-        return
+        return accept_owned_network(plan, name, driver, again)?
     }
     if inspect.status != 200 {
         fail Failure.Http { operation: "network.inspect", status: inspect.status, body: std.Redacted.new(body_text(inspect)) }
     }
-    let _ = accept_owned_network(plan, name, driver, inspect)?
+    accept_owned_network(plan, name, driver, inspect)?
 }
 
 fn accept_owned_network(plan: plan.AppPlanBase, name: str, driver: str, inspect: engineapi.Response)
@@ -92,18 +91,17 @@ pub fn labels_from_map(labels: Map<str, str>) -> Labels {
 }
 
 fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
-    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> Option<OwnedNetwork> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if app_network_name(plan) is .Some(raw) {
         let app_name = raw.clone()
         let driver = if plan.networking is .Some(net) && net.per_app_bridge is .Some(bridge) {
             bridge.driver ?? "bridge"
         } else { "bridge" }
-        ensure_network(client, plan, app_name, driver, private_network_labels(plan), control)?
+        let _ = ensure_network(client, plan, app_name, driver, private_network_labels(plan), control)?
     }
-    if shared_network(plan) is .Some(raw) {
-        let shared_name = raw.clone()
-        ensure_network(client, plan, shared_name, "bridge", shared_network_labels(plan), control)?
-    }
+    let shared: Option<OwnedNetwork> = if shared_network(plan) is .Some(name) {
+        .Some(ensure_network(client, plan, name, "bridge", shared_network_labels(plan), control)?)
+    } else { .None }
     match plan.networking {
         .Some(net) => match net.authored_networks {
             .Some(networks) => for network in networks {
@@ -117,13 +115,14 @@ fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Co
                     }
                 } else {
                     let driver = network.driver ?? "bridge"
-                    ensure_network(client, plan, network.name, driver, private_network_labels(plan), control)?
+                    let _ = ensure_network(client, plan, network.name, driver, private_network_labels(plan), control)?
                 }
             },
             .None => {},
         },
         .None => {},
     }
+    shared
 }
 
 // --- Volumes ------------------------------------------------------------------
