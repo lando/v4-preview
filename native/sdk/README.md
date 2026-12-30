@@ -293,3 +293,39 @@ snapshot or grant to the plugin. A positive return only covers the listed
 access for this invocation. Re-admit if identity, trust or requested scope
 changes. Keep resolver effects behind the gateway and do not use them to
 prepare review or preview output.
+
+### Installed metadata on the native CLI
+
+On Linux, the exact pipe-oriented request `lando help --all --format=text`
+can show discovered installed command IDs, package names, versions and source
+scopes. The adapter requires distinct, ordinary-user-owned directories explicitly
+selected by `LANDO_SYSTEM_PLUGIN_ROOT`, `LANDO_USER_DATA_ROOT` and
+`LANDO_USER_CONF_ROOT`. It also requires telemetry opt-out (`0` or `false`), an empty
+configuration scope and a current directory with an empty `.lando.stop` and
+no competing app markers. Unknown Lando environment inputs leave ordinary help in charge.
+The supported disable setting is a JSON string array in
+`LANDO_CONFIG__DISABLE_PLUGINS`. A disabled bundled owner falls outside this
+adapter's catalog policy.
+
+The reader observes only `plugins/registry.json` and selected versioned
+`package.json` files. The SDK validates the producer format and derives package
+components without trusting registry paths for lookup. The host uses the
+existing Linux pinned reader primitives, confirms distinct root identities and
+rechecks observed identities and bytes through two passes. The checks protect
+this display observation and make no atomic snapshot guarantee. Unsupported
+registrations, unknown roots and inconsistent observations suppress installed
+metadata and leave the existing help response intact. An observed missing registry contributes an empty scope.
+
+User packages supersede matching system packages. The SDK reserves bundled
+and built-in command IDs. Hidden commands are omitted and alias declarations
+outside this limited catalog policy suppress installed metadata. The route displays only
+validated identifier fields and fixed provenance labels. Command summaries,
+package paths and module contents are outside the display contract.
+
+This is a subset of the reference help catalog. App registry admission,
+configured and default production roots, alternate result formats and private
+command help text need separate integration. The result is discovered metadata
+and carries no permission to execute or resolve values.
+
+Run `python3 -B native/sdk/test-installed-catalog.py native/dist/lando /path/to/baseline/lando` with the
+compiled CLI as an ordinary Linux user to verify the synthetic root cases.

@@ -365,3 +365,5 @@ done:
     return 0;
 #endif
 }
+
+#include "installed_registry.h"

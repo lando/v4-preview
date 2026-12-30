@@ -1,0 +1,123 @@
+namespace lando
+
+extern service InstalledRegistry {
+    fn read(mode: u64, root: [u8], tail: [u8], mut bytes: [u8]) -> u64 = "lando_installed_read_v1"
+}
+
+priv struct RegistryDocument { receipt: str, body: str }
+
+priv fn installed_document(mode: u64, root: str, tail: str) -> Option<RegistryDocument> needs { InstalledRegistry } {
+    let buf = [0u8; 33056]
+    let n = InstalledRegistry.read(mode, root, tail, mut buf)
+    if n < 288 || n > buf.len() { return .None }
+    let .Ok(body) = try std.bytes.to_str(buf[288..n]) else { return .None }
+    .Some(RegistryDocument { receipt: std.enc.hex_str(buf[..288]), body })
+}
+
+priv fn explicit_registry_root(name: str) -> Option<str> needs { std.sys.Env } {
+    let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return .None }
+    if path.len() > 480 || !path.starts_with("/") || path.ends_with("/") ||
+        path != std.path.normalize(path) { return .None }
+    for c in path.chars() { if c < 32 || c > 126 || c == 92 { return .None } }
+    .Some(path)
+}
+
+priv fn installed_names() -> Option<support.EnvironmentNames> needs { EnvironmentNames } {
+    let buf = [0u8; 65536]
+    let size = EnvironmentNames.collect(mut buf)
+    let .Some(frame) = support.environment_names(buf, size) else { return .None }
+    let names = support.ordered_environment_names(frame)
+    let allowed: Vec<str> = ["LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT",
+            "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED",
+            "LANDO_CONFIG__DISABLE_PLUGINS"]
+    for name in names {
+        if name.starts_with("LANDO_") && !allowed.contains(name) { return .None }
+    }
+    .Some(frame)
+}
+
+priv struct RegistryRoots { cwd: str, config: str, system: str, user: str }
+
+priv struct RegistryObservation { sources: Vec<sdk.InstalledSource>, receipts: Vec<str> }
+
+priv fn observe_registries(roots: RegistryRoots, disabled: Vec<str>)
+    -> Option<RegistryObservation> needs { InstalledRegistry } {
+    let .Some(app) = installed_document(2, roots.cwd, "") else { return .None }
+    let .Some(conf) = installed_document(3, roots.config, "") else { return .None }
+    let receipts: Vec<str> = [app.receipt.clone(), conf.receipt.clone()]
+    let identities = Set.new<str>()
+    let _ = identities.insert(app.receipt[..32].clone())
+    if !identities.insert(conf.receipt[..32].clone()) { return .None }
+    let sources: Vec<sdk.InstalledSource> = []
+    let bytes = 0u64
+    for scope in ["system", "user"] {
+        let anchor = if scope == "system" { roots.system } else { roots.user }
+        let root = "$anchor/plugins"
+        let .Some(registry) = installed_document(0, anchor, "") else { return .None }
+        if !identities.insert(registry.receipt[..32].clone()) { return .None }
+        receipts.push(registry.receipt.clone())
+        bytes += registry.body.len()
+        let packages: Vec<sdk.InstalledPackage> = []
+        if !registry.body.is_empty() {
+            let .Ok(rows) = try sdk.npm_packages(root, registry.body, disabled) else { return .None }
+            for row in rows {
+                let tail = "${row.scope}/${row.name}/${row.version}"
+                let .Some(document) = installed_document(1, anchor, tail) else { return .None }
+                if document.receipt[..192] != registry.receipt[..192] { return .None }
+                bytes += document.body.len()
+                if bytes > 262144 { return .None }
+                receipts.push(document.receipt.clone())
+                packages.push(sdk.InstalledPackage { path: "$root/$tail", body: document.body.clone() })
+            }
+        }
+        sources.push(sdk.InstalledSource { scope: scope.clone(), root, registry: if registry.body.is_empty() { "{}" } else { registry.body.clone() }, packages })
+    }
+    // The pinned cwd proves a stop marker and no local Landofile or .lando directory.
+    sources.push(sdk.InstalledSource { scope: "app", root: "${roots.cwd}/.lando/plugins", registry: "{}", packages: [] })
+    .Some(RegistryObservation { sources, receipts })
+}
+
+priv fn observed_installed() -> Option<sdk.Installed>
+    needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    let .Some(frame) = installed_names() else { return .None }
+    let .Ok(telemetry) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
+    if !(support.telemetry_opt_out(frame, telemetry) is .Explicit) { return .None }
+    let .Some(system) = explicit_registry_root("LANDO_SYSTEM_PLUGIN_ROOT") else { return .None }
+    let .Some(user) = explicit_registry_root("LANDO_USER_DATA_ROOT") else { return .None }
+    let .Some(conf) = explicit_registry_root("LANDO_USER_CONF_ROOT") else { return .None }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
+    let roots = [system.clone(), user.clone(), conf.clone(), cwd.clone()]
+    for i in 0..roots.len() {
+        for j in 0..roots.len() {
+            if i != j && (roots[i] == roots[j] || roots[i].starts_with("${roots[j]}/")) { return .None }
+        }
+    }
+    let disabled: Vec<str> = []
+    if support.ordered_environment_names(frame).contains("LANDO_CONFIG__DISABLE_PLUGINS") {
+        let .Ok(.Some(raw)) = try std.sys.Env.var_strict("LANDO_CONFIG__DISABLE_PLUGINS") else { return .None }
+        if raw.len() > 8192 { return .None }
+        let .Ok(value) = try std.json.decode<Vec<str>>(raw) else { return .None }
+        for name in value {
+            if name.is_empty() || name.trim() != name || disabled.contains(name) { return .None }
+            disabled.push(name.clone())
+        }
+    }
+    let policy_roots = RegistryRoots { cwd, config: conf, system, user }
+    let .Some(first) = observe_registries(policy_roots, disabled) else { return .None }
+    let occupied = occupied_commands().split(" ")
+    let .Ok(snapshot) = try sdk.discover_npm_for_completion(1, first.sources, occupied, disabled) else { return .None }
+    // The limited catalog has no custom alias policy. Do not publish a
+    // partial alias graph for packages declaring other spellings.
+    for row in snapshot.commands { if !row.aliases.is_empty() { return .None } }
+    let .Some(last) = observe_registries(policy_roots, disabled) else { return .None }
+    if first.receipts != last.receipts || std.json.encode(first.sources) != std.json.encode(last.sources) { return .None }
+    .Some(snapshot)
+}
+
+fn installed_catalog(inv: Invocation, host: ui.Host) -> Option<support.Response>
+    needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    if inv.format != "text" || inv.trust_project || inv.help || inv.version || inv.json_list ||
+        inv.has_jq || !inv.fields.is_empty() || host.stdout_tty { return .None }
+    let .Some(snapshot) = observed_installed() else { return .None }
+    .Some(observed_catalog_page(snapshot, inv, host))
+}

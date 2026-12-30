@@ -132,8 +132,14 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         // Bare help in core/bin/lando.ts uses only the physical stdout width.
         if args[0] == "-h" || args[0] == "--help" { host.columns = "" }
     }
-    // No shipping provider can prove installed page ownership yet.
-    let response = provide { EnvironmentNames, RawObservation } { dispatch(args, host, .None) }
+    let installed: Option<support.Response> = if args == ["help", "--all", "--format=text"] {
+        provide { EnvironmentNames, InstalledRegistry } {
+            let inv = parse(args, host)
+            if inv.error.is_empty() { installed_catalog(inv, host) } else { Option.None }
+        }
+    } else { .None }
+    // An unavailable observation leaves ordinary help resolution in charge.
+    let response = installed ?? provide { EnvironmentNames, RawObservation } { dispatch(args, host, .None) }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }
     let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }

@@ -1,0 +1,174 @@
+"""Run the shipping installed-catalog route against disposable npm registry roots."""
+import errno
+import json
+import pty
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fixtures import environment
+
+
+def check(binary, baseline, base, original=None):
+    env = environment(str(base))
+    app = base / "working"
+    app.mkdir()
+    stop = app / ".lando.stop"
+    stop.touch()
+    conf, system, user = (base / name for name in ("conf", "system", "data"))
+    for root in (conf, system, user):
+        root.mkdir()
+    for root in (system, user):
+        (root / "plugins").mkdir()
+    name = "@synthetic/fixture"
+    marker = base / "module-ran"
+
+    def install(root, version, command):
+        plugins = root / "plugins"
+        path = plugins / name / version
+        path.mkdir(parents=True)
+        registry = plugins / "registry.json"
+        registry.write_text(json.dumps({name: dict(name=name, version=version, path=str(path),
+                                                  requestedSelector="latest", source="installed")}))
+        desc = path / "package.json"
+        desc.write_text(json.dumps(dict(name=name, version=version, landoPlugin=dict(
+            name=name, version=version, api=4, entry="index.js",
+            contributes=dict(commands=[dict(id=command, summary="SUMMARY_CANARY")])))))
+        (path / "index.js").write_text(
+            f"require('node:fs').writeFileSync({json.dumps(str(marker))}, 'ran');\n")
+        return registry, desc
+
+    exact = ("help", "--all", "--format=text")
+    alternatives = [("help", "--all"), ("help", "--format=text", "--all"),
+                    ("--format=text", "help", "--all"), ("help", "--all", "--format", "text")]
+    comparisons = 0
+    observed_regressions = 0
+
+    def invoke(executable, args, settings, tty):
+        if not tty:
+            p = subprocess.run([executable, *args], cwd=app, env=settings, input=b"",
+                               capture_output=True, timeout=10)
+            return p.returncode, p.stdout, p.stderr
+        with tempfile.TemporaryFile() as stderr:
+            master, slave = pty.openpty()
+            try:
+                with subprocess.Popen([executable, *args], cwd=app, env=settings,
+                                      stdin=subprocess.DEVNULL, stdout=slave, stderr=stderr) as p:
+                    os.close(slave)
+                    slave = -1
+                    chunks = []
+                    while True:
+                        try:
+                            chunk = os.read(master, 65536)
+                        except OSError as error:
+                            if error.errno != errno.EIO:
+                                raise
+                            break
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                    code = p.wait(timeout=10)
+                stderr.seek(0)
+                return code, b"".join(chunks), stderr.read()
+            finally:
+                os.close(master)
+                if slave >= 0:
+                    os.close(slave)
+
+    def run(status=0, args=exact, updates=None, tty=False, fallback=False, defaults=False):
+        nonlocal comparisons, observed_regressions
+        settings = env.copy()
+        if defaults:
+            settings = {k: v for k, v in env.items() if not k.startswith("LANDO_")}
+        settings.update(updates or {})
+        actual = invoke(binary, args, settings, tty)
+        expected = invoke(baseline, args, settings, tty)
+        rc, out, err = actual
+        if fallback:
+            assert actual == expected, (args, tty, rc, expected[0])
+            comparisons += 1
+            if original and invoke(original, args, settings, tty) != expected:
+                observed_regressions += 1
+        else:
+            assert rc == status, (args, rc, err)
+        assert not marker.exists()
+        for value in (b"SUMMARY_CANARY", b"PRIVATE_CANARY", str(base).encode()):
+            assert value not in out + err
+        if fallback and args[0] in ("help", "--format=text"):
+            assert b"synthetic:" not in out + err
+        return out.decode()
+
+    for tty in (False, True):
+        for args in [exact, *alternatives]:
+            run(args=args, tty=tty, fallback=True, defaults=True)
+
+    assert "INSTALLED PLUGIN COMMANDS" not in run(fallback=True)
+    run(fallback=True, tty=True)
+    install(system, "1.0.0", "synthetic:system")
+    assert "synthetic:system" in run() and "(system, discovered)" in run()
+    registry, desc = install(user, "2.0.0", "synthetic:user")
+    out = run()
+    assert "synthetic:user" in out and "(user, discovered)" in out and "synthetic:system" not in out
+    assert run(updates={"LANDO_CONFIG__TELEMETRY__ENABLED": "false"}) == out
+    run(updates={"LANDO_CONFIG__TELEMETRY__ENABLED": "true"}, fallback=True)
+    for tty in (False, True):
+        for args in alternatives:
+            run(args=args, tty=tty, fallback=True)
+    run(fallback=True, tty=True)
+    out = run(updates={"LANDO_CONFIG__DISABLE_PLUGINS": json.dumps([name])})
+    assert "synthetic:" not in out
+    run(fallback=True, updates={"LANDO_CONFIG__DISABLE_PLUGINS": "false"})
+    run(fallback=True, updates={"LANDO_CONFIG__DISABLE_PLUGINS": '["@lando/service-lando"]'})
+    run(fallback=True, updates={"LANDO_CONFIG__PLUGINS": "PRIVATE_CANARY"})
+    run(fallback=True, args=("synthetic:user",))
+    run(fallback=True, args=("synthetic:user", "--help"))
+    body = desc.read_bytes()
+    desc.write_bytes(body.replace(b'"2.0.0"', b'"9.0.0"'))
+    run(fallback=True)
+    desc.unlink()
+    run(fallback=True)
+    target = base / "outside.json"
+    target.write_bytes(body)
+    desc.symlink_to(target)
+    run(fallback=True)
+    desc.unlink()
+    authored = json.loads(body)
+    command = authored["landoPlugin"]["contributes"]["commands"][0]
+    command["aliases"] = ["synthetic-alias"]
+    desc.write_text(json.dumps(authored))
+    run(fallback=True)
+    del command["aliases"]
+    command["hidden"] = True
+    desc.write_text(json.dumps(authored))
+    assert "synthetic:" not in run()
+    desc.write_bytes(body)
+    wire = registry.read_bytes()
+    registry.write_bytes(wire[:-1] + b',' + wire[1:])
+    run(fallback=True)
+    registry.write_bytes(wire.replace(str(user).encode(), str(system).encode()))
+    run(fallback=True)
+    registry.write_bytes(wire)
+    config = conf / "config.yml"
+    config.write_text("disablePlugins: []\n")
+    run(fallback=True)
+    config.unlink()
+    (app / ".lando.yml").write_text("name: other\n")
+    run(fallback=True)
+    (app / ".lando.yml").unlink()
+    stop.unlink()
+    run(fallback=True)
+
+    assert "synthetic:user" not in run(args=("help", "--all"))
+    print(f"{comparisons} byte-exact baseline fallback checks, {observed_regressions} original candidate regressions")
+    print("Installed catalog CLI passed absence, provenance, precedence, disables and refusal controls")
+
+
+if __name__ == "__main__":
+    if sys.platform != "linux" or os.geteuid() == 0 or os.getuid() != os.geteuid():
+        raise SystemExit("Requires an ordinary Linux user")
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = [Path(arg).resolve(strict=True) for arg in sys.argv[1:]]
+        check(paths[0], paths[1], Path(tmp), paths[2] if len(paths) > 2 else None)
