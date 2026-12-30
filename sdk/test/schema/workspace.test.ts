@@ -145,16 +145,19 @@ describe("workspace recovery contracts", () => {
     },
   );
 
-  test("only advisory claims require and allow the unsupported-provider reason", () => {
-    const isClaim = Schema.is(WorkspaceClaim);
-    const unsupported = { enforcementReason: "provider-unsupported" };
-    for (const enforcement of ["pending", "per-container"]) {
-      expect(isClaim({ ...requested, enforcement })).toBe(true);
-      expect(isClaim({ ...requested, enforcement, ...unsupported })).toBe(false);
-    }
-    expect(isClaim({ ...requested, enforcement: "advisory" })).toBe(false);
-    expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason: "unknown" })).toBe(false);
-  });
+  test.each(["provider-unsupported", "not-applied"])(
+    "only advisory claims accept %s",
+    (enforcementReason) => {
+      const isClaim = Schema.is(WorkspaceClaim);
+      for (const enforcement of ["pending", "per-container"]) {
+        expect(isClaim({ ...requested, enforcement })).toBe(true);
+        expect(isClaim({ ...requested, enforcement, enforcementReason })).toBe(false);
+      }
+      expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason })).toBe(true);
+      expect(isClaim({ ...requested, enforcement: "advisory" })).toBe(false);
+      expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason: "unknown" })).toBe(false);
+    },
+  );
 
   test.each([{ cpus: 0 }, { cpus: 0.1234 }, { memoryBytes: requested.memoryBytes - 1 }])(
     "rejects out-of-range or imprecise claims: %j",

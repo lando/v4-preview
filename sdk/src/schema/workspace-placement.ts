@@ -56,8 +56,9 @@ export const WorkspaceClaim = Schema.Union([
   Schema.Struct({
     ...claimResources,
     enforcement: Schema.Literal("advisory").annotate({ description: "Budget accounting only." }),
-    enforcementReason: Schema.Literal("provider-unsupported").annotate({
-      description: "The provider cannot enforce container resource ceilings.",
+    enforcementReason: Schema.Literals(["provider-unsupported", "not-applied"]).annotate({
+      description:
+        "provider-unsupported: the provider cannot enforce container ceilings. not-applied: Lando applies no ceiling yet.",
     }),
   }),
 ]).annotate({ description: "Resources reserved at first admission and how the provider enforces them." });
