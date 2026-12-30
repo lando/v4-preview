@@ -5,6 +5,7 @@ pub struct Request {
     /// The version this Lando was built as. Image build keys include it.
     pub version: str,
     pub cwd: str,
+    pub planned: Option<(trust.ProjectRoot, trust.ProjectInput)> = .None,
     pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken.none(),
     pub consent: Consent = .Unavailable,
 }

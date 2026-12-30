@@ -32,6 +32,15 @@ python3 test-authored.py "$@"
 python3 test-lint.py "$@"
 python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
+    if [[ $(uname -m) == x86_64 && ${LANDO_BUILD_SDK_ENGINE:-on} != off ]]; then
+        python3 -B sdk/test/native_plugins.py dist/lando
+        python3 -B -m sdk.test.installed_plans dist/lando
+        python3 -B -m sdk.test.consent dist/lando
+        python3 -B -m sdk.test.author dist/lando
+        python3 -B -m sdk.test.ports dist/lando
+        clang -O2 sdk/runtime/test-worker.c cli/raw_observation.c -o .local/test-sdk-worker
+        .local/test-sdk-worker
+    fi
     python3 -B acceptance/oracle/init.py check dist/lando
     python3 -B acceptance/oracle/migrate.py dist/lando
     python3 -B acceptance/oracle/init-skills.py dist/lando

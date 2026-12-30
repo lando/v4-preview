@@ -42,8 +42,10 @@ layer AppImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks,
+        HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
         std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
+    let began = std.sys.Clock.now()
     let streams = id == "app:start" || id == "app:exec"
     let served = inv.format == "text" || inv.format == "json" || inv.format == "ndjson" && streams || inv.format == "table" && id == "apps:list"
     if !served { return not_ported(id, "--format=${inv.format}", inv) }
@@ -65,8 +67,42 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
+    let observer: Option<str> = .None
+    let activating = id == "app:start" || id == "app:restart"
+    if activating {
+        ops.recover_activation(request, id) catch { error => return ops_failure(id, error, "", inv) }
+    }
+    if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
+        match try desired_project(roots, document, []) {
+            .Ok(project) => {
+                if activating {
+                    for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
+                    if project.observes_terminal && streams && inv.format != "text" {
+                        observer = .Some(project.activation.clone())
+                    }
+                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
+                    PluginBudget.pause_for_lifecycle()
+                }
+                let planned = plugin_trust_input(document, project) catch { error => return plugin_failure(id, inv, error) }
+                request.planned = .Some((pin, planned))
+            },
+            .Err(error) => return plugin_failure(id, inv, error),
+        }
+    }
     match id {
-        "app:start" => provide { AppImageProgress } { started(id, "ready", "Start", "start", try ops.start(request, { root, items => ask_approval(root, items) }), inv) },
+        "app:start" => provide { AppImageProgress } {
+            let outcome = try ops.start(request, { root, items => ask_approval(root, items) })
+            let result = started(id, "ready", "Start", "start", outcome, inv)
+            if observer is .Some(activation) {
+                PluginBudget.resume()
+                let event = sdk.CommandTerminal { commandId: id.clone(), durationMs: (std.sys.Clock.now() - began) / 1000000,
+                    failureTag: match outcome { .Ok(_) => .None, .Err(problem) => .Some(problem.error.tag()) } }
+                // A failed observer cannot change the command outcome.
+                let frames = terminal_frames(activation, event) ?? []
+                if !frames.is_empty() { result.text = "${std.text.join(frames, "\n")}\n${result.text}" }
+            }
+            result
+        },
         "app:restart" => provide { AppImageProgress } { started(id, "restarted", "Restart", "restart", try ops.restart(request, { root, items => ask_approval(root, items) }), inv) },
         "app:stop" => match try ops.stop(request) {
             .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),

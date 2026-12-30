@@ -65,21 +65,14 @@ static int remove_random(JSContext *ctx) {
     return ok;
 }
 
-// SDK v1 requires a strict script with a function completion value.
-// Invoke that function once and copy only a printable ASCII string result.
+enum { SDK_INPUT = 65536 };
 static int sdk_valid_input(const uint8_t *s, size_t n) {
-    if (n > 64 || (n && (!s || s[0] == '-'))) return 0;
-    for (size_t i = 0; i < n; i++) {
-        uint8_t c = s[i];
-        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-              (c >= '0' && c <= '9') || c == ' ' || c == '_' || c == '-')) return 0;
-    }
-    return 1;
+    return s && n && n <= SDK_INPUT && !memchr(s, 0, n);
 }
 
 static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, const uint8_t *input,
                                size_t input_len, uint8_t *out, size_t cap) {
-    if (!source || !len || len > 16384 || memchr(source, 0, len) || !out || cap != 256) return 0;
+    if (!source || !len || len > 16384 || memchr(source, 0, len) || !out || cap != SDK_RESULT) return 0;
     // QuickJS requires an extra terminator. No path is opened by this adapter.
     char text[16385];
     memcpy(text, source, len);
@@ -96,24 +89,21 @@ static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, const uint8_t 
     uint64_t status = 0;
     if (!ctx) goto teardown;
     JSValue fn = JS_UNDEFINED, result = JS_UNDEFINED, argument = JS_UNDEFINED;
-    if (JS_AddIntrinsicBaseObjects(ctx) || JS_AddIntrinsicEval(ctx) || !remove_random(ctx) ||
+    if (JS_AddIntrinsicBaseObjects(ctx) || JS_AddIntrinsicEval(ctx) || JS_AddIntrinsicJSON(ctx) ||
+        JS_AddIntrinsicRegExp(ctx) || !remove_random(ctx) ||
         expired(rt, &b)) goto done;
+    char request[SDK_INPUT + 1];
+    memcpy(request, input, input_len);
+    request[input_len] = 0;
+    argument = JS_ParseJSON(ctx, request, input_len, "<request>");
+    if (JS_IsException(argument)) goto done;
     // There is no module loader, native callback, libc binding or job pump.
-    fn = JS_Eval(ctx, text, len, "<sdk-v1>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT);
+    fn = JS_Eval(ctx, text, len, "index.js", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT);
     if (!JS_IsFunction(ctx, fn) || expired(rt, &b) || JS_IsJobPending(rt)) goto done;
-    if (input_len) {
-        argument = JS_NewObject(ctx);
-        JSValue args = JS_NewObject(ctx);
-        if (JS_IsException(argument) || JS_IsException(args) ||
-            JS_DefinePropertyValueStr(ctx, args, "value", JS_NewStringLen(ctx, (const char *)input, input_len),
-                                      JS_PROP_ENUMERABLE) <= 0 || JS_PreventExtensions(ctx, args) <= 0) {
-            JS_FreeValue(ctx, args);
-            goto done;
-        }
-        if (JS_DefinePropertyValueStr(ctx, argument, "args", args, JS_PROP_ENUMERABLE) <= 0 ||
-            JS_PreventExtensions(ctx, argument) <= 0) goto done;
-    }
-    result = JS_Call(ctx, fn, JS_UNDEFINED, input_len ? 1 : 0, input_len ? &argument : NULL);
+    JSValue step = JS_Call(ctx, fn, JS_UNDEFINED, 1, &argument);
+    if (JS_IsObject(step) && !expired(rt, &b))
+        result = JS_JSONStringify(ctx, step, JS_UNDEFINED, JS_UNDEFINED);
+    JS_FreeValue(ctx, step);
     if (!JS_IsString(result) || expired(rt, &b) || JS_IsJobPending(rt)) goto done;
     size_t n;
     const char *value = JS_ToCStringLen(ctx, &n, result);
@@ -122,7 +112,7 @@ static uint64_t sdk_guest_eval(const uint8_t *source, size_t len, const uint8_t 
             status = n;
             for (size_t i = 0; i < n; i++) {
                 unsigned char c = value[i];
-                if (c < 32 || c > 126) { status = 0; break; }
+                if (c < 32 || c == 127) { status = 0; break; }
             }
             if (status) memcpy(out, value, n);
         }
@@ -135,7 +125,7 @@ done:
     JS_FreeContext(ctx);
 teardown:
     JS_FreeRuntime(rt);
-    return expired(NULL, &b) ? 257 : status;
+    return expired(NULL, &b) ? SDK_LIMIT : status;
 }
 static int sdk_procfs(void) {
     struct statfs fs;
@@ -186,7 +176,7 @@ uint64_t lando_sdk_worker_v1(void) {
         prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1 ||
         prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) || !sdk_peer(&peer)) return 2;
     struct sdk_request request;
-    uint8_t bytes[16384 + 64];
+    uint8_t bytes[16384 + SDK_INPUT];
     struct iovec iov[] = { { &request, sizeof(request) }, { bytes, sizeof(bytes) } };
     union { struct cmsghdr aligned; char bytes[CMSG_SPACE(sizeof(struct ucred))]; } control;
     struct msghdr msg = { .msg_iov = iov, .msg_iovlen = 2,
@@ -202,7 +192,7 @@ uint64_t lando_sdk_worker_v1(void) {
     memcpy(&sent, CMSG_DATA(c), sizeof(sent));
     if (sent.pid != peer.pid || sent.uid != peer.uid || sent.gid != peer.gid ||
         getppid() != peer.pid || request.version != 1 || request.reserved ||
-        !request.source_len || request.source_len > 16384 || request.input_len > 64 ||
+        !request.source_len || request.source_len > 16384 || request.input_len > SDK_INPUT ||
         n != (ssize_t)(sizeof(request) + request.source_len + request.input_len) ||
         request.start.tv_sec < 0 || request.start.tv_nsec < 0 ||
         request.start.tv_nsec >= 1000000000L || sdk_remaining(request.start) <= 0 ||

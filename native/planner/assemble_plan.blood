@@ -783,9 +783,19 @@ fn refuse_unused_fields(raw: std.json.Value, drafts: Vec<ServiceDraft>) -> std.R
 }
 
 pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig) -> std.Result<plan.ExecutablePlan, Issue> {
+    resolve_with_families(loaded, move host, move config, Map.new<str, Family>(), { ctx, family, seed =>
+        let draft = seed.clone()
+        resolve_family(ctx, family, mut draft)?
+        .Ok(draft)
+    })
+}
+
+pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts, move config: PlanConfig,
+    installed: Map<str, Family>, resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>)
+    -> std.Result<plan.ExecutablePlan, Issue> {
     let resolved = identity_scoped(loaded)
     let document = typed_document(loaded.entry_file, resolved)?
-    validate_claims(resolved, document)?
+    validate_claims(resolved, document, installed)?
     check_service_references(document, resolved, loaded.pending)?
     let ctx = planner_context(document, loaded, move host, move config, router_enabled(resolved))
     check_configs(ctx, document)?
@@ -807,12 +817,15 @@ pub fn resolve_plan(loaded: landofile.LoadScoped, move host: HostFacts, move con
         drafts.push(draft)
     }
     for i in 0..drafts.len() {
-        let draft = drafts[i].clone()
-        let config = draft.config.clone()
-        match resolve_family(ctx, config, mut draft) {
-            .Ok(()) => {},
-            .Err(issue) => return .Err(issue),
+        let reference = service_reference(drafts[i].config)
+        let .Some(family) = selected_family(reference, installed) else {
+            return .Err(Issue {
+                tag: "Unsupported", path: ["services", drafts[i].name.clone(), "type"],
+                message: "Unsupported service type ${reference}.",
+                remediation: "Install the plugin that provides ${reference}.",
+            })
         }
+        let draft = resolve(ctx, family, drafts[i])?
         check_own_port(loaded.pending, draft)?
         apply_route_certificate_defaults(ctx, mut draft)
         if draft.config.init is .Some(authored) { draft.init = .Some(authored) }

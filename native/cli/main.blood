@@ -33,7 +33,8 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
     .None
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
+fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
+    ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, ops.ActivationHooks,
     WorktreeGit, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     std.sys.Clock, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
@@ -56,7 +57,8 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
             if arg == "-v" || arg == "-V" || arg == "--version" { return flag_error("cli:help", arg, inv) }
         }
     }
-    if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
+    if plugin_request(inv, host) is .Some(answer) { return answer }
+    if metadata_help(args, inv, host) is .Some(answer) { return answer }
     if inv.help && !inv.command.is_empty() && inv.command != "help" && inv.format == "text" {
         return help(inv.command, inv, host)
     }
@@ -117,7 +119,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         return provide { SdkEvaluator } { SdkEvaluator.worker().to_u8() }
     }
     if !args.is_empty() && args[0] == "__internal:complete" {
-        let installed = provide { EnvironmentNames, InstalledRegistry } { installed_first_word(args) }
+        let installed = provide { state.StateHost, ProjectReader, InstalledRegistry, PluginStorage } { installed_first_word(args) }
         if installed is .Some(reply) {
             return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
         }
@@ -152,20 +154,15 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         let channel: ui.Channel = if response.stderr { .Stderr } else { .Stdout }
         return terminal.commit([ui.line(channel, response.text)], response.status)
     }
-    let installed: Option<support.Response> = provide { EnvironmentNames, InstalledRegistry } {
-        if inv.command == "help" && inv.rest == ["--all"] && inv.format == "text" && inv.error.is_empty() {
-            installed_catalog(inv, host)
-        } else { Option.None }
-    }
-    let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
+    let budget = allowance()
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost,
-        DoctorHost, StartStateSymbols, engineapi.UnixConnector.Live, NativeObservation, InstalledRegistry,
-        SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, HostSignals, WorktreeGit,
-        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost,
+        DoctorHost, StartStateSymbols, engineapi.UnixConnector.Live, NativeObservation,
+        state.StateHost, ProjectReader, InstalledRegistry, PluginStorage, SdkEvaluator, InvocationBudget(budget), SupervisedWorker } { run_special(inv) }
+    let response = special ?? provide { EnvironmentNames, HostSignals, WorktreeGit, state.StateHost, ProjectReader, InstalledRegistry, PluginStorage,
+        std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live,
         helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof,
-        engineapi.UnixConnector.Live } {
-        dispatch(args, host, .None)
+        engineapi.UnixConnector.Live, SdkEvaluator, InvocationBudget(budget), SupervisedWorker, ProjectServices, ProjectActivation } {
+        dispatch(args, host)
     }
     let caught = provide { HostSignals } { HostSignals.take() }
     if caught != 0 {

@@ -1,0 +1,49 @@
+namespace lando
+
+priv fn consent_paths() -> state.Paths needs { std.sys.Env, std.sys.Fs } fails { sdk.PluginError } {
+    let .Ok(paths) = installation_paths(["userConfRoot", "userDataRoot", "userCacheRoot", "systemPluginRoot"]) else { fail .Scope }
+    if !std.path.is_abs(paths.roots.user_conf_root) { fail .Scope }
+    paths
+}
+
+priv fn consent_identity(plugin: sdk.PluginRegistration) -> trust.PluginIdentity fails { sdk.PluginError } {
+    let scope: trust.PluginScope = match plugin.scope {
+        .System => .System,
+        .User => .User,
+        .App => .App,
+    }
+    // Removal must also work when a linked checkout is missing. Revocation
+    // addresses the whole registration, not any particular version of it.
+    let digest = if plugin.digest.is_empty() { trust.bytes_digest([]) }
+        else { trust.digest_from_hex(plugin.digest) ?? fail .Arguments }
+    trust.PluginIdentity { name: plugin.name.clone(), scope, root: plugin.root.clone(), link: plugin.link.clone(), digest }
+}
+
+priv fn consent_record(key: sdk.PluginRegistration, grant: sdk.Approval) -> trust.PluginRecord fails { sdk.PluginError } {
+    if key.digest.is_empty() { fail .Arguments }
+    let plugin = consent_identity(key)?
+    match grant {
+        .Review => .Review(plugin),
+        .Activation(app) => .Activation { plugin, app_root: app.clone() },
+        .Effects { app, digest, .. } => .Effects { plugin, app_root: app.clone(),
+            effects_digest: trust.digest_from_hex(digest) ?? fail .Arguments },
+    }
+}
+
+priv fn observe_consent(key: sdk.PluginRegistration, grant: sdk.Approval) -> Option<trust.PluginRecord>
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+    let .Ok(roots) = try plugin_roots() else { return .None }
+    if !(grant is .Review) {
+        let .Ok(project) = try project_roots(roots.clone()) else { return .None }
+        if !project.selected.contains(key.name) { return .None }
+        if grant is .Effects { target, .. } && project.execution_target() != target { return .None }
+        let app = match grant {
+            .Review => return .None,
+            .Activation(app) | .Effects { app, .. } => app.clone(),
+        }
+        if project.project != app { return .None }
+    }
+    let .Ok(observed) = try sdk.observe_registration(roots, key) else { return .None }
+    let record: Option<trust.PluginRecord> = try consent_record(observed, grant)
+    record
+}

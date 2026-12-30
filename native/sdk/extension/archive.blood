@@ -1,0 +1,73 @@
+namespace sdk
+
+// Diagnostic only. Never treat package.json as a native manifest or echo
+// untrusted package metadata (including paths and arbitrary script text).
+pub fn missing_manifest(metadata: str) -> PluginError {
+    let doc = std.json.Value.parse(metadata) ?? return .Manifest
+    let .Str(name) = doc.get("name") ?? return .Manifest else { return .Manifest }
+    if name.is_empty() || name.len() > 214 { return .Manifest }
+    for c in name.chars() {
+        if c > 127 || !(std.text.is_ascii_alnum(c.to_u8()) || "@/-_.".contains(std.text.from_scalar(c))) {
+            return .Manifest
+        }
+    }
+    .MissingNativeManifest(name)
+}
+
+// Never extract a tree. Even ignored members must pass the path and link policy.
+pub fn archive_files(input: [u8]) -> PluginFiles fails { PluginError } {
+    if input.len() < 2 || input.len() > 4194304 { fail .Archive }
+    if input[0] == 31 && input[1] == 139 {
+        let expanded = std.compress.gzip.decompress(input, 8388608) ?? fail .Archive
+        return tar_files(expanded)?
+    }
+    tar_files(input)?
+}
+
+priv fn tar_files(bytes: [u8]) -> PluginFiles fails { PluginError } {
+    let options = tar.Options.extract()
+    options.max_tracked_paths = 4096
+    options.max_entry_bytes = 8388608
+    let reader = tar.Reader.with_options(options)
+    reader.push(bytes)
+    let files = PluginFiles { manifest: "" }
+    let metadata = ""
+    let wrapper: Option<bool> = .None
+    let key = ""
+    let content = std.bytes.Bytes.new()
+    loop {
+        let step = reader.next() ?? fail .Archive
+        match step {
+            .Entry(h) => {
+                key = ""
+                content.clear()
+                if h.kind is .Directory { continue }
+                if !(h.kind is .Regular) || !h.link.is_empty() { fail .Archive }
+                let wrapped = h.path.starts_with("package/")
+                let name = if wrapped { h.path[8..].clone() } else { h.path.clone() }
+                if name == "package.json" && h.size <= 16384 { key = name; continue }
+                if name != "plugin.json" && name != "index.js" { continue }
+                if h.size == 0 || h.size > 16384 || wrapper.is_some() && wrapper != .Some(wrapped) {
+                    fail .Archive
+                }
+                wrapper = .Some(wrapped)
+                key = name
+            },
+            .Data { at, len } => {
+                if !key.is_empty() { content.push_bytes(reader.buffer()[at..at + len]) }
+            },
+            .EntryEnd => {
+                if key == "package.json" { metadata = content.to_str() ?? "" }
+                if key == "plugin.json" { files.manifest = content.to_str() ?? fail .Archive }
+                if key == "index.js" { files.source = content.to_str() ?? fail .Archive }
+            },
+            .NeedMore | .End => break,
+        }
+    }
+    reader.expect_end() ?? fail .Archive
+    if files.manifest.is_empty() {
+        if !metadata.is_empty() { fail missing_manifest(metadata) }
+        fail .Archive
+    }
+    files
+}

@@ -1,252 +1,176 @@
 namespace lando
 
 extern service InstalledRegistry {
-    fn read(mode: u64, root: [u8], tail: [u8], mut bytes: [u8]) -> u64 = "lando_installed_read_v1"
+    fn account(mut bytes: [u8]) -> u64 = "lando_plugin_account"
+    fn read(root: [u8], kind: u64, mut bytes: [u8]) -> u64 = "lando_plugin_read"
+    fn replace(root: [u8], before: [u8], after: [u8]) -> u64 = "lando_plugin_replace"
+    fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-priv struct RegistryDocument { receipt: str, body: str }
-
-priv fn installed_document(mode: u64, root: str, tail: str) -> Option<RegistryDocument> needs { InstalledRegistry } {
-    let buf = [0u8; 33056]
-    let n = InstalledRegistry.read(mode, root, tail, mut buf)
-    if n < 288 || n > buf.len() { return .None }
-    let .Ok(body) = try std.bytes.to_str(buf[288..n]) else { return .None }
-    .Some(RegistryDocument { receipt: std.enc.hex_str(buf[..288]), body })
-}
-
-priv fn explicit_registry_root(name: str) -> Option<str> needs { std.sys.Env } {
-    let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return .None }
-    if path.len() > 480 || !path.starts_with("/") || path.ends_with("/") ||
-        path != std.path.normalize(path) { return .None }
-    for c in path.chars() { if c < 32 || c > 126 || c == 92 { return .None } }
-    .Some(path)
-}
-
-priv fn installed_names() -> Option<support.EnvironmentNames> needs { EnvironmentNames } {
-    let buf = [0u8; 65536]
-    let size = EnvironmentNames.collect(mut buf)
-    let .Some(frame) = support.environment_names(buf, size) else { return .None }
-    let names = support.ordered_environment_names(frame)
-    let allowed: Vec<str> = ["LANDO_USER_DATA_ROOT", "LANDO_USER_CONF_ROOT",
-            "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED",
-            "LANDO_CONFIG__DISABLE_PLUGINS"]
-    for name in names {
-        if name.starts_with("LANDO_") && !allowed.contains(name) { return .None }
+priv layer ProjectInputs(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverInputs needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+    fn environment(owner: sdk.RequestOwner, service: str, name: str) -> Option<str> fails { sdk.PluginError } {
+        let doc = roots.document ?? fail .Document
+        let services = doc.get_view("services") ?? fail .Document
+        let config = services.get_view(service) ?? fail .Document
+        let env = config.get_view("environment") ?? return .None
+        let value = env.get_view(name) ?? return .None
+        recheck_owner(owner)?
+        owner.require_environment(service, name)?
+        let text = value.as_str_view() ?? fail .Capability
+        PluginBudget.spend(.Effect(text.len()))?
+        .Some(text.to_owned())
     }
-    .Some(frame)
-}
-
-priv struct RegistryRoots { cwd: str, config: str, system: str, user: str, app_metadata: bool }
-
-priv struct PackageReceipt { path: str, identity: str }
-priv struct RegistryObservation {
-    sources: Vec<sdk.InstalledSource>, receipts: Vec<str>, packages: Vec<PackageReceipt>, app_body: str
-}
-
-// Only canonical name-only YAML can prove this narrow app profile.
-priv fn registry_app_name(body: str) -> bool {
-    let doc = config.marked_document()
-    let .Ok(root) = try config.parse(mut doc, ".lando.yml", "canonical", body) else { return false }
-    let .Some(name) = doc.get(root, "name") else { return false }
-    if doc.nodes[root].kind != .Object || doc.nodes[root].keys != ["name"] ||
-        !doc.nodes[root].directive.is_empty() || !doc.nodes[name].directive.is_empty() ||
-        doc.nodes[name].kind != .String || doc.direct_key(name).is_none() { return false }
-    lint_app_name(doc.nodes[name].text)
-}
-
-priv fn observe_registries(roots: RegistryRoots, disabled: Vec<str>)
-    -> Option<RegistryObservation> needs { InstalledRegistry } {
-    let outside = installed_document(2, roots.cwd, "")
-    let local = outside.is_none() && roots.app_metadata
-    let .Some(app) = (if local { installed_document(5, roots.cwd, "") } else { outside }) else { return .None }
-    if local && !registry_app_name(app.body) { return .None }
-    let .Some(conf) = installed_document(3, roots.config, "") else { return .None }
-    let receipts: Vec<str> = [app.receipt.clone(), conf.receipt.clone()]
-    let identities = Set.new<str>()
-    let _ = identities.insert(app.receipt[..32].clone())
-    if !identities.insert(conf.receipt[..32].clone()) { return .None }
-    let app_anchor = app.receipt[192..288]
-    let sources: Vec<sdk.InstalledSource> = []
-    let packages_seen: Vec<PackageReceipt> = []
-    let bytes = 0u64
-    for scope in ["system", "user", "app"] {
-        let anchor = if scope == "system" { roots.system } else if scope == "user" { roots.user } else { "${roots.cwd}/.lando" }
-        if scope == "app" && (!local || app_anchor == app.receipt[288..384]) {
-            sources.push(sdk.InstalledSource { scope: "app", root: "$anchor/plugins", registry: "{}", packages: [] })
-            continue
-        }
-        let root = "$anchor/plugins"
-        let .Some(registry) = installed_document(0, anchor, "") else { return .None }
-        if scope == "app" && registry.receipt[..96] != app_anchor { return .None }
-        if !identities.insert(registry.receipt[..32].clone()) { return .None }
-        receipts.push(registry.receipt.clone())
-        bytes += registry.body.len()
-        let packages: Vec<sdk.InstalledPackage> = []
-        if !registry.body.is_empty() {
-            let .Ok(rows) = try sdk.npm_packages(root, registry.body, disabled) else { return .None }
-            for row in rows {
-                let tail = "${row.scope}/${row.name}/${row.version}"
-                let .Some(document) = installed_document(1, anchor, tail) else { return .None }
-                if document.receipt[..192] != registry.receipt[..192] { return .None }
-                bytes += document.body.len()
-                if bytes > 262144 { return .None }
-                receipts.push(document.receipt.clone())
-                packages_seen.push(PackageReceipt { path: "$root/$tail", identity: document.receipt.clone() })
-                packages.push(sdk.InstalledPackage { path: "$root/$tail", body: document.body.clone() })
-            }
-        }
-        sources.push(sdk.InstalledSource { scope: scope.clone(), root, registry: if registry.body.is_empty() { "{}" } else { registry.body.clone() }, packages })
+    fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
+        if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
+        recheck_owner(owner)?
+        owner.require_effect("resolve", sdk.DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) })?
+        PluginBudget.spend(.Effect(file.maxBytes))?
+        let .Some(text) = plugin_project(roots.project, file.path, file.maxBytes)? else { return .None }
+        .Some(sdk.ResolverFile { text: ui.redactor([]).text(text), sha256: std.enc.hex_str(std.crypto.sha256(text)) })
     }
-    .Some(RegistryObservation { sources, receipts, packages: packages_seen, app_body: app.body.clone() })
 }
 
-priv struct InstalledObservation {
-    snapshot: sdk.Installed, first: RegistryObservation, roots: RegistryRoots, disabled: Vec<str>
+priv fn resolver_host() -> planner.HostFacts needs { InstalledRegistry } fails { sdk.PluginError } {
+    let buf = std.bytes.Bytes.zeroed(16384)
+    let frame = InstalledRegistry.account(mut buf.slice_mut(0, buf.len()))
+    let split = frame >> 32
+    let length = frame & 4294967295
+    if split == 0 || length <= split || length > buf.len() { fail .Storage }
+    let uid = std.os.current_euid() ?? fail .Storage
+    let gid = std.os.current_egid() ?? fail .Storage
+    planner.HostFacts { os: platform_name(std.os.target()), arch: arch_name(std.os.host_arch_raw()),
+        user: buf.to_str_range(0, split) ?? fail .Storage, home: buf.to_str_range(split, length) ?? fail .Storage,
+        uid: "$uid", gid: "$gid" }
 }
 
-priv fn selected_installed(app_metadata: bool, declarations: bool) -> Option<InstalledObservation>
-    needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    let .Some(frame) = installed_names() else { return .None }
-    let .Ok(telemetry) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
-    if !(support.telemetry_opt_out(frame, telemetry) is .Explicit) { return .None }
-    let .Some(system) = explicit_registry_root("LANDO_SYSTEM_PLUGIN_ROOT") else { return .None }
-    let .Some(user) = explicit_registry_root("LANDO_USER_DATA_ROOT") else { return .None }
-    let .Some(conf) = explicit_registry_root("LANDO_USER_CONF_ROOT") else { return .None }
-    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
-    let roots = [system.clone(), user.clone(), conf.clone(), cwd.clone()]
-    for i in 0..roots.len() {
-        for j in 0..roots.len() {
-            if i != j && (roots[i] == roots[j] || roots[i].starts_with("${roots[j]}/")) { return .None }
+fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants: Vec<str>) -> sdk_planning.Project
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
+    let source = loaded.clone()
+    source.document = plugin_document(roots)?
+    let plugins = selected_plugins(roots, .Project)?
+    let items = plugins.list()
+    for name in roots.selected {
+        let index = items.find_index { row => row.name == name } ?? fail .Document
+        if !items[index].active { fail .Untrusted }
+    }
+    let .Ok(document) = planner.typed_document(source.entry_file, planner.identity_scoped(source)) else { fail .Document }
+    let host = resolver_host()?
+    let config = planner.PlanConfig {
+        host_provider: ops.host_provider(),
+        data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
+        files: provide { ProjectSources(roots.project.clone(), "") } { ops.project_files(roots.project, document) },
+    }
+    let result = provide { ProjectInputs(roots, grants) } {
+        sdk_planning.plan_project(plugins, source, move host, move config) catch {
+            planner.Issue { .. } => fail .Document,
+            _ => ?,
         }
     }
-    let disabled: Vec<str> = []
-    if support.ordered_environment_names(frame).contains("LANDO_CONFIG__DISABLE_PLUGINS") {
-        let .Ok(.Some(raw)) = try std.sys.Env.var_strict("LANDO_CONFIG__DISABLE_PLUGINS") else { return .None }
-        if raw.len() > 8192 { return .None }
-        let .Ok(value) = try std.json.decode<Vec<str>>(raw) else { return .None }
-        for name in value {
-            if name.is_empty() || name.trim() != name || disabled.contains(name) { return .None }
-            disabled.push(name.clone())
-        }
+    PluginBudget.spend(.Check)?
+    result
+}
+
+fn plugin_plan(project: sdk_planning.Project, opts: PluginOptions) -> str fails { sdk.PluginError } {
+    if opts.output is .Contributions { return std.json.encode(project.contributions) }
+    let desired = project.desired
+    if opts.output is .Full {
+        let full = std.json.Value.parse(plan.encode(desired)) ?? fail .Document
+        return (ui.redactor([]).value(full) ?? fail .Document).encode()
     }
-    let policy_roots = RegistryRoots { cwd, config: conf, system, user, app_metadata }
-    let .Some(first) = observe_registries(policy_roots, disabled) else { return .None }
-    let occupied = if declarations { declaration_reserved() } else { occupied_commands().split(" ") }
-    let .Ok(snapshot) = try sdk.discover_npm_for_completion(1, first.sources, occupied, disabled) else { return .None }
-    // Inspection and execution retain their canonical-only admission.
-    for row in snapshot.commands { if !declarations && !row.aliases.is_empty() { return .None } }
-    .Some(InstalledObservation { snapshot, first, roots: policy_roots, disabled })
+    let images: Vec<ResolvedImage> = []
+    for name in desired.services.keys_view() {
+        let service = desired.services.get_view(name) ?? fail .Document
+        let .Some(.Ref(image)) = service.artifact else { fail .Document }
+        let port: Option<u64> = match service.planned_port { .Some(p) => .Some(planner.port_number(p)), .None => .None }
+        images.push(ResolvedImage { name: name.clone(), typeId: service.service_type_id.clone() ?? fail .Document,
+            image: image.r#ref.clone(), port })
+    }
+    std.json.encode(images)
 }
 
-priv fn stable_installed(view: InstalledObservation) -> bool needs { InstalledRegistry } {
-    let .Some(last) = observe_registries(view.roots, view.disabled) else { return false }
-    view.first.app_body == last.app_body && view.first.receipts == last.receipts && std.json.encode(view.first.sources) == std.json.encode(last.sources)
-}
-
-fn installed_catalog(inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    if inv.format != "text" || inv.trust_project || inv.help || inv.version || inv.json_list ||
-        inv.has_jq || !inv.fields.is_empty() || host.stdout_tty { return .None }
-    let .Some(view) = selected_installed(true, true) else { return .None }
-    if !stable_installed(view) { return .None }
-    .Some(observed_catalog_page(view.snapshot, discovery.visible_declaration_aliases(declaration_rows(view)), inv, host))
-}
-
-// An inspection receipt describes bytes observed this invocation. It is not
-// saved consent or a token that any invocation path can spend.
 @derive(std.Json)
-priv struct InstalledInspection {
-    command: str, package: str, version: str, provenance: str
-    manifestSha256: str, entrySha256: str
-    @std.Json(omit_empty) approvalChallenge: str = ""
-    @std.Json(omit_empty) resultProfile: str = ""
-    entry: str = "index.js", manifestApi: u64 = 4
-    implementation: str = "discovered", execution: str = "unavailable"
-}
+priv struct ResolvedImage { name: str, typeId: str, image: str, port: Option<u64> }
 
-// The captured bytes and proof remain in this process. Only the typed
-// inspection projection can be encoded for stdout.
-priv struct CapturedEntry {
-    inspection: InstalledInspection
-    source: str
-    result: Option<sdk.NativeSdkResult>
-}
-
-priv fn inspect_entry(view: InstalledObservation, id: str, input: str) -> Option<CapturedEntry>
-    needs { InstalledRegistry, SdkEvaluator } {
-    for row in view.snapshot.commands {
-        if row.id != id || row.hidden { continue }
-        if row.provenance != "system" && row.provenance != "user" { return .None }
-        let anchor = if row.provenance == "system" { view.roots.system } else { view.roots.user }
-        let tail = "${row.plugin}/${row.version}"
-        let .Some(manifest) = installed_document(1, anchor, tail) else { return .None }
-        let matched = false
-        for package in view.first.packages {
-            if package.path == "$anchor/plugins/$tail" && package.identity == manifest.receipt { matched = true }
+layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, state.StateHost } {
+    fn approved(plugin: sdk.PluginRegistration, grant: sdk.Approval) -> bool fails { sdk.PluginError } {
+        match trust.check_plugin(consent_paths()?, consent_record(plugin, grant)?) {
+            .Allowed => true,
+            .Needs(_) => false,
+            .Refused(_) => fail .Storage,
         }
-        if !matched || std.enc.hex_str(std.crypto.sha256(manifest.body)) != row.manifest_digest ||
-            !sdk.has_npm_js_entry(manifest.body) { return .None }
-        let .Some(entry) = installed_document(4, anchor, tail) else { return .None }
-        // Root, plugins, scope, package and version directories must agree.
-        if entry.receipt[..480] != manifest.receipt[..480] || entry.body.is_empty() ||
-            !stable_installed(view) { return .None }
-        let .Some(last_manifest) = installed_document(1, anchor, tail) else { return .None }
-        let .Some(last_entry) = installed_document(4, anchor, tail) else { return .None }
-        if last_manifest.receipt != manifest.receipt || last_manifest.body != manifest.body ||
-            last_entry.receipt != entry.receipt || last_entry.body != entry.body { return .None }
-        let entry_digest = std.enc.hex_str(std.crypto.sha256(entry.body))
-        // Domain and exact public and private observations are unambiguous
-        // array elements. No paths or filesystem identity fields are printed.
-        let binding: Vec<str> = [
-            "lando-native-sdk-run-v1", row.id.clone(), row.plugin.clone(), row.version.clone(),
-            row.provenance.clone(), "native-sdk1-no-capabilities", "index.js", row.manifest_digest.clone(),
-            entry_digest.clone(), anchor.clone(), view.roots.cwd.clone(), manifest.receipt.clone(),
-            entry.receipt.clone(), view.first.receipts[0].clone(),
-        ]
-        if !input.is_empty() {
-            binding.push("public-text-v1")
-            binding.push(input.clone())
-        }
-        let result: Option<sdk.NativeSdkResult> = if SdkEvaluator.available() == 1 { sdk.native_sdk_v1(manifest.body, id, !input.is_empty()) } else { .None }
-        if !input.is_empty() && result.is_none() { return .None }
-        let resultProfile = if result is .Some(.StaticService) { "static-service-v1" } else { "" }
-        if !resultProfile.is_empty() { binding.push(resultProfile.clone()) }
-        let challenge = std.enc.hex_str(std.crypto.sha256(std.json.encode(binding)))
-        return .Some(CapturedEntry {
-            result, source: entry.body.clone(),
-            inspection: InstalledInspection { command: row.id.clone(), package: row.plugin.clone(),
-                version: row.version.clone(), provenance: row.provenance.clone(),
-                manifestSha256: row.manifest_digest.clone(), entrySha256: entry_digest,
-                resultProfile, approvalChallenge: if result.is_none() { "" } else { "v1-$challenge" } },
-        })
     }
-    .None
-}
 
-fn plugin_inspect(inv: Invocation) -> Option<support.Response>
-    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    if inv.format != "json" || inv.rest.is_empty() || inv.rest.len() > 2 { return .None }
-    let input: Option<str> = if inv.rest.len() == 2 { .Some(inv.rest[1].clone()) } else { .None }
-    .Some(inspect_installed_cli(inv.rest[0], input))
-}
+    fn approve(plugin: sdk.PluginRegistration, grant: sdk.Approval) fails { sdk.PluginError } {
+        let paths = consent_paths()?
+        let record = consent_record(plugin, grant)?
+        match trust.check_plugin(paths, record) {
+            .Allowed => {},
+            .Needs(.Plugin(intent)) => {
+                if intent.missing() != record { fail .Untrusted }
+                let result = provide { PluginStorage } {
+                    trust.approve_plugin(paths, intent, { => observe_consent(plugin, grant) })
+                }
+                match result {
+                    .Ok(_) => {},
+                    .Err(.ChangedPlugin) => fail .ConcurrentChange,
+                    .Err(_) => fail .Storage,
+                }
+            },
+            .Needs(.Project(_)) | .Refused(_) => fail .Storage,
+        }
+    }
 
-fn plugin_run(inv: Invocation) -> Option<support.Response>
-    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    if inv.format != "json" || inv.rest.len() < 2 || inv.rest.len() > 3 { return .None }
-    let input: Option<str> = if inv.rest.len() == 3 { .Some(inv.rest[2].clone()) } else { .None }
-    .Some(run_installed_cli(inv.rest[0], inv.rest[1], input))
-}
+    fn revoke(plugin: sdk.PluginRegistration) fails { sdk.PluginError } {
+        if trust.revoke_plugin(consent_paths()?, consent_identity(plugin)?).is_err() { fail .Storage }
+    }
 
-fn inspect_installed_cli(id: str, input_flag: Option<str>) -> support.Response
-    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    let inv = Invocation { format: "json" }
-    if id.len() > 96 || !id.contains(":") || id.starts_with("-") { return unsupported(inv) }
-    let .Some(view) = selected_installed(false, false) else { return unsupported(inv) }
-    let .Some(input) = sdk_input(input_flag) else { return unsupported(inv) }
-    let .Some(result) = inspect_entry(view, id, input) else { return unsupported(inv) }
-    let .Ok(value) = try std.json.Value.parse(std.json.encode(result.inspection)) else { return unsupported(inv) }
-    let response = ui.Envelope { command: "meta:plugin:inspect", outcome: .Success(value) }
-    support.line(ui.json_envelope(response))
+    fn read(root: str, system: bool) -> str fails { sdk.PluginError } {
+        let flag = if system { 1u64 } else { 0u64 }
+        let buf = std.bytes.Bytes.zeroed(16384)
+        let n = InstalledRegistry.read(root, flag, mut buf.slice_mut(0, buf.len()))
+        if n > buf.len() + 1 && n <= 4194305 {
+            buf.resize(n - 1, 0)
+            n = InstalledRegistry.read(root, flag, mut buf.slice_mut(0, buf.len()))
+        }
+        if n == 0 || n > buf.len() + 1 { fail .Storage }
+        buf.to_str_range(0, n - 1) ?? fail .Storage
+    }
+
+    fn replace_revoked(plugin: sdk.PluginRegistration, before: str, after: str) fails { sdk.PluginError } {
+        let status = 0u64
+        match trust.publish_revoked(consent_paths()?, consent_identity(plugin)?, { =>
+            status = InstalledRegistry.replace(plugin.root, before, after)
+        }) {
+            .Ok(_) => {},
+            .Err(.ChangedPlugin) => fail .ConcurrentChange,
+            .Err(_) => fail .Storage,
+        }
+        match status {
+            1 => (),
+            2 => fail .ConcurrentChange,
+            _ => fail .Storage,
+        }
+    }
+
+    fn capture(path: str, directory_only: bool) -> sdk.PluginFiles fails { sdk.PluginError } {
+        let flag = if directory_only { 1u64 } else { 0u64 }
+        let buf = std.bytes.Bytes.zeroed(32768)
+        let frame = InstalledRegistry.capture(path, flag, mut buf.slice_mut(0, buf.len()))
+        if frame > buf.len() && frame <= 4194304 {
+            buf.resize(frame, 0)
+            frame = InstalledRegistry.capture(path, flag, mut buf.slice_mut(0, buf.len()))
+        }
+        let manifest = frame >> 32
+        let size = frame & 4294967295
+        if frame == 0 || size > buf.len() { fail .Storage }
+        if manifest == 4294967295 { fail sdk.missing_manifest(buf.to_str_range(0, size) ?? fail .Manifest) }
+        if manifest > size { fail .Storage }
+        if manifest == 0 { return sdk.archive_files(buf.view_of()[..size])? }
+        sdk.PluginFiles {
+            manifest: buf.to_str_range(0, manifest) ?? fail .Manifest,
+            source: buf.to_str_range(manifest, size) ?? fail .Manifest,
+        }
+    }
 }
 
 extern service SdkEvaluator {
@@ -255,158 +179,77 @@ extern service SdkEvaluator {
     fn execute(source: [u8], input: [u8], mut out: [u8]) -> u64 = "lando_sdk_evaluate_v1"
 }
 
-@derive(std.Json)
-priv struct SdkResult { sdkApi: u64 = 1, command: str, value: str }
-
-priv fn valid_challenge(token: str) -> bool {
-    if token.len() != 67 || !token.starts_with("v1-") { return false }
-    for i in 3..67 {
-        let c = token.byte(i)
-        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
-    }
-    true
+priv fn recheck_owner(owner: sdk.RequestOwner) needs { ProjectReader, InstalledRegistry, std.sys.Env, std.sys.Fs, state.StateHost, sdk.PluginStore } fails { sdk.PluginError } {
+    selected_plugins(project_roots(plugin_roots()?)?, .Project)?.recheck(owner)?
 }
 
-priv fn sdk_input(flag: Option<str>) -> Option<str> {
-    let .Some(raw) = flag else { return .Some("") }
-    if !raw.starts_with("--input=") || raw.len() <= 8 || raw.len() > 72 || raw.byte(8) == '-' {
-        return .None
+layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+    fn preflight(owner: sdk.RequestOwner, reserved: u64) fails { sdk.PluginError } {
+        recheck_owner(owner)?
+        if SdkEvaluator.available() != 1 { fail .Engine }
+        PluginBudget.preflight(0, reserved + 65536 + 65534, true)?
     }
-    for b in raw[8..].chars() {
-        if !(b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
-            b == ' ' || b == '_' || b == '-') { return .None }
+    fn execute(owner: sdk.RequestOwner, source: str, input: str) -> str fails { sdk.PluginError } {
+        if owner.installed() { recheck_owner(owner)? }
+        if SdkEvaluator.available() != 1 { fail .Engine }
+        let output = std.bytes.Bytes.zeroed(65534)
+        PluginBudget.spend(.Worker(source.len() + input.len()))?
+        let size = SdkEvaluator.execute(source, input, mut output.slice_mut(0, output.len()))
+        if size == 65535 { fail .Limit }
+        if size == 0 || size > output.len() { fail .Execution }
+        PluginBudget.spend(.Output(size))?
+        output.to_str_range(0, size) ?? fail .Execution
     }
-    .Some(raw[8..].clone())
 }
 
-fn run_installed_cli(id: str, confirm: str, input_flag: Option<str>) -> support.Response
-    needs { InstalledRegistry, SdkEvaluator, EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    let inv = Invocation { format: "json" }
-    if SdkEvaluator.available() != 1 || id.len() > 96 || !id.contains(":") || id.starts_with("-") ||
-        !confirm.starts_with("--confirm=") || confirm.len() != 77 { return unsupported(inv) }
-    let token = confirm[10..]
-    if !valid_challenge(token) { return unsupported(inv) }
-    let .Some(view) = selected_installed(false, false) else { return unsupported(inv) }
-    let .Some(input) = sdk_input(input_flag) else { return unsupported(inv) }
-    let .Some(capture) = inspect_entry(view, id, input) else { return unsupported(inv) }
-    let .Some(profile) = capture.result else { return unsupported(inv) }
-    if capture.inspection.approvalChallenge != token ||
-        std.enc.hex_str(std.crypto.sha256(capture.source)) != capture.inspection.entrySha256 {
-        return unsupported(inv)
-    }
-    let out = [0u8; 256]
-    let n = SdkEvaluator.execute(capture.source, input, mut out)
-    if n == 257 {
-        let failure = ui.Envelope { command: "meta:plugin:run", outcome: .Failure(ui.CommandFailure {
-            error: ui.TaggedError { tag: "SdkExecutionLimitError", message: "SDK execution exceeded its budget.",
-                remediation: "Review the confirmed command's computational cost." },
-        }) }
-        return support.Response { text: ui.json_envelope(failure), status: 2 }
-    }
-    if n == 0 || n > out.len() { return unsupported(inv) }
-    let .Ok(text) = try std.bytes.to_str(out[..n]) else { return unsupported(inv) }
-    let command = capture.inspection.command
-    let result = match profile {
-        .Text => std.json.encode(SdkResult { command: command.clone(), value: text.clone() }),
-        .StaticService => {
-            let .Some(proposal) = static_service_result(command, text) else { return unsupported(inv) }
-            proposal
-        },
-    }
-    let .Ok(value) = try std.json.Value.parse(result) else { return unsupported(inv) }
-    let response = ui.Envelope { command: "meta:plugin:run", outcome: .Success(value) }
-    support.line(ui.json_envelope(response))
+priv fn plugin_disables(conf: str) -> Vec<str> needs { std.sys.Env, InstalledRegistry } fails { sdk.PluginError } {
+    let env = std.sys.Env.var_strict("LANDO_CONFIG__DISABLE_PLUGINS") ?? fail .Scope
+    if env is .Some(value) { return std.json.decode<Vec<str>>(value) ?? fail .Scope }
+    let bytes = std.bytes.Bytes.zeroed(1048576)
+    let n = InstalledRegistry.read(conf, 2, mut bytes.slice_mut(0, bytes.len()))
+    if n == 1 { return [] }
+    if n == 0 || n > bytes.len() + 1 { fail .Storage }
+    let text = bytes.to_str_range(0, n-1) ?? fail .Scope
+    if text.trim().is_empty() { return [] }
+    let doc = config.document()
+    let root = config.parse(mut doc, "config.yml", "raw", text) ?? fail .Scope
+    let .Some(setting) = doc.get(root, "disablePlugins") else { return [] }
+    std.json.decode<Vec<str>>(config.json(doc, setting, false)) ?? fail .Scope
 }
 
-priv fn declaration_reserved() -> Vec<str> {
-    let names = occupied_commands().split(" ")
-    for name in ["app:worktree:create", "app:worktree:list"] { names.push(name.clone()) }
-    names
+priv fn plugin_roots() -> sdk.PluginRoots needs { std.sys.Env, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
+    let paths = consent_paths()?
+    let project = discovery.find_app(".", std.path.normalize(paths.roots.user_data_root)) ?? fail .Storage
+    let app: Option<str> = if project is .Some(root) { .Some("$root/.lando/plugins") } else { .None }
+    let user = std.path.normalize(paths.plugins_dir)
+    let system = std.path.normalize(paths.system_plugins_dir)
+    if !user.starts_with("/") || !system.starts_with("/") || system == user ||
+        app == .Some(user.clone()) || app == .Some(system.clone()) { fail .Scope }
+    if project is .Some(root) && user.starts_with("$root/") { fail .Scope }
+    let disabled = [name.trim() for name in plugin_disables(paths.roots.user_conf_root)?]
+    sdk.PluginRoots { user, system, app, disabled }
 }
 
-priv fn declaration_rows(view: InstalledObservation) -> Vec<discovery.Declaration> {
-    let rows: Vec<discovery.Declaration> = []
-    let reserved = declaration_reserved()
-    for row in view.snapshot.commands {
-        let aliases: Vec<str> = []
-        for alias in row.aliases {
-            if !reserved.contains(alias) && canonical(alias).is_empty() { aliases.push(alias.clone()) }
-        }
-        rows.push(discovery.Declaration { id: row.id.clone(), aliases, hidden: row.hidden })
-    }
-    rows
-}
-
-priv fn declaration_token(token: str) -> bool {
-    if token.is_empty() || token.len() > 96 || token.starts_with("-") { return false }
-    for b in token.chars() {
-        if !(b >= 97 && b <= 122 || b >= 48 && b <= 57 || b == 45 || b == 58) { return false }
-    }
-    true
+priv fn selected_plugins(roots: sdk.PluginRoots, mode: sdk.PluginDiscovery) -> sdk.Plugins needs { sdk.PluginStore } fails { sdk.PluginError } {
+    let reserved = occupied_commands().split(" ")
+    for token in ["app:worktree:create", "app:worktree:list"] { reserved.push(token.clone()) }
+    sdk.discover_plugins(roots, reserved, mode)?
 }
 
 fn installed_first_word(args: Vec<str>) -> Option<str>
-    needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
+    needs { sdk.PluginStore, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, state.StateHost } {
     let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
-    if args.len() != 6 || args[1] != "1" || args[3] != "1" || args[4] != "lando" ||
-        !shells.contains(args[2]) ||
-        !declaration_token(args[5]) { return .None }
-    let .Some(view) = selected_installed(true, true) else { return .None }
-    let .Some(reply) = discovery.declared_first(declaration_rows(view), args[5]) else { return .None }
-    if !stable_installed(view) { return .None }
-    .Some(reply)
-}
-
-@derive(std.Json)
-priv struct DeclaredHelp {
-    command: str, package: str, version: str, provenance: str,
-    implementation: str = "discovered", inputs: str = "unknown"
-}
-
-fn installed_declaration_help(args: Vec<str>, host: ui.Host) -> Option<support.Response>
-    needs { InstalledRegistry, EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    let machine = args.len() == 3 && args[2] == "--format=json"
-    if host.stdout_tty || args.len() != 2 && !machine { return .None }
-    let token = if args[0] == "help" { args[1].clone() }
-        else if args[1] == "--help" || args[1] == "-h" { args[0].clone() }
-        else { return .None }
-    if !declaration_token(token) || declaration_reserved().contains(token) || !canonical(token).is_empty() { return .None }
-    let .Some(view) = selected_installed(true, true) else { return .None }
-    let .Some(id) = discovery.declared_id(declaration_rows(view), token) else { return .None }
-    if !stable_installed(view) { return .None }
-    for row in view.snapshot.commands {
-        if row.id != id { continue }
-        if !machine {
-            return .Some(support.line("$id\n${row.plugin} ${row.version} (${row.provenance}, discovered)\nRuntime inputs are unknown."))
+    if args.len() < 5 || args[1] != "1" || args[3] != "1" || !shells.contains(args[2]) { return .None }
+    let .Ok(base) = try plugin_roots() else { return .None }
+    let .Ok(roots) = try project_roots(base) else { return .None }
+    let .Ok(plugins) = try selected_plugins(roots, .Project) else { return .None }
+    let rows: Vec<discovery.Declaration> = []
+    for plugin in plugins.list() {
+        if !plugin.active { continue }
+        for id in plugin.commands {
+            rows.push(discovery.Declaration { id: id.clone(), aliases: [], hidden: false })
         }
-        let details = DeclaredHelp { command: id.clone(), package: row.plugin.clone(),
-            version: row.version.clone(), provenance: row.provenance.clone() }
-        let .Ok(value) = try std.json.Value.parse(std.json.encode(details)) else { return .None }
-        return .Some(support.line(ui.json_envelope(ui.Envelope { command: "cli:help", outcome: .Success(value) })))
     }
-    .None
-}
-
-@derive(std.Json)
-priv struct SdkStaticServiceResult {
-    sdkApi: u64 = 1, command: str, profile: str = "static-service-v1"
-    contribution: sdk.StaticServiceProposal
-    plan: StaticServicePlan
-}
-
-@derive(std.Json)
-priv struct StaticServicePlan { typeId: str, artifact: str, port: u64 }
-
-priv fn static_service_result(command: str, text: str) -> Option<str> {
-    let .Some(proposal) = sdk.static_service_proposal(text) else { return .None }
-    let service = planner.Service {
-        name: proposal.name.clone(), reference: proposal.type.clone(), port: .Some(proposal.port),
-        settings: .Some(planner.Settings { webroot: proposal.webroot.clone(), mountTarget: "/app" }),
-    }
-    let .Ok(plan) = try planner.plan(planner.Config { name: "sdk-contribution", services: [service] }, planner.builtins()) else { return .None }
-    if plan.services.len() != 1 { return .None }
-    let resolved = plan.services[0]
-    let .Some(port) = resolved.plannedPort else { return .None }
-    .Some(std.json.encode(SdkStaticServiceResult { command: command.clone(), contribution: proposal,
-        plan: StaticServicePlan { typeId: resolved.typeId.clone(), artifact: resolved.artifact.clone(), port } }))
+    if rows.is_empty() { return .None }
+    discovery.declared_first(rows, args.get(5) ?? "")
 }

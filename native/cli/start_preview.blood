@@ -363,7 +363,7 @@ priv fn start_preview_plan(location: StartLocation, move boundary: StartBoundary
     start_preview_frame("{\"dryRun\":true,\"app\":$app_name,\"operation\":\"start\",\"runtime\":\"unavailable\",\"services\":[${std.text.join(rows, ",")}],\"imageBuilds\":[],\"removed\":[],\"volumesLeftUnused\":[],\"secrets\":[],\"notes\":[{\"code\":\"runtime-not-observed\",\"message\":${std.json.encode(note)}}]}", true)
 }
 
-fn start_preview(request: StartPreviewRequest) -> support.Response needs { EnvironmentNames, CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
+fn start_preview(request: StartPreviewRequest, graph: Option<planner.Plan>) -> support.Response needs { EnvironmentNames, CompletionSymbols, StartStateSymbols, std.sys.Env, std.sys.Fs } {
     let inv = Invocation { format: "json" }
     let .Some(frame) = start_preview_environment() else { return unsupported(inv) }
     let .Ok(root) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
@@ -396,10 +396,14 @@ fn start_preview(request: StartPreviewRequest) -> support.Response needs { Envir
         }
         return response
     }
-    let .Ok(desired) = try planner.fromStrict(source.text) else { return unsupported(inv) }
-    let ordered: Option<planner.StartOrder> = try desired.startOrder()
-    let .Some(order) = ordered else { return unsupported(inv) }
+    let .Some(desired) = graph else { return unsupported(inv) }
+    let selection: Option<Vec<str>> = try planner.select(desired, .Start, [])
+    let .Some(names_in_order) = selection else { return unsupported(inv) }
+    let order: Option<Vec<str>> = try planner.select(desired, .Start, names_in_order)
+    if desired.name != shape.name || names_in_order.is_empty() || order.is_none() {
+        return unsupported(inv)
+    }
     start_preview_plan(location, move boundary, move source, names, StartDesired {
-        name: shape.name, services: order.declaration, stock: shape.stock,
+        name: shape.name, services: names_in_order, stock: shape.stock,
     })
 }

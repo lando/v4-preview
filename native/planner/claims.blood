@@ -7,23 +7,23 @@ fn string_list(items: Vec<str>, key: str) -> bool {
     false
 }
 
-fn core_service_fields(reference: str) -> Vec<str> {
+fn core_service_fields(base: str) -> Vec<str> {
     let fields = Vec.new<str>()
     for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles", "environment", "storage", "volumes", "dotenv", "endpoints", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks"] {
         fields.push(key.clone())
     }
     for knob in compose_knobs() { fields.push(knob.clone()) }
     for field in compose_fields() { fields.push(field.clone()) }
-    let base = match family_for(reference) { .Some(family) => family.base, .None => "lando" }
     if base == "lando" {
         fields.push("tls")
     }
     fields
 }
 
-fn allowed_service_field(reference: str, key: str) -> bool {
-    if is_extension(key) || string_list(core_service_fields(reference), key) { return true }
-    let .Some(family) = family_for(reference) else { return false }
+fn allowed_service_field(selected: Option<Family>, key: str) -> bool {
+    let base = match selected { .Some(family) => family.base, .None => "lando" }
+    if is_extension(key) || string_list(core_service_fields(base), key) { return true }
+    let .Some(family) = selected else { return false }
     let claims = family.claims
     claims().contains(key)
 }
@@ -162,7 +162,7 @@ fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> 
     }
 }
 
-pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<(), Issue> {
+pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<str, Family>) -> std.Result<(), Issue> {
     let .Object { keys, values } = raw else { return .Ok(()) }
     let ks = keys.view_of()
     let vs = values.view_of()
@@ -197,13 +197,22 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                     }
                 },
             }
+            let family = selected_family(raw_ref, installed)
             for k in 0..fks.len() {
                 let field = fks[k].clone()
-                if !allowed_service_field(raw_ref, field.clone()) {
+                if !allowed_service_field(family, field) {
                     return .Err(unsupported_setting(["services", name.clone(), field]))
                 }
                 let path = ["services", name.clone(), field.clone()]
-                if field == "build" {
+                if field == "creds" {
+                    if !(fvs[k] is .Object { .. }) { return .Err(unsupported_setting(path)) }
+                    check_object_keys(fvs[k], path, ["user", "database", "password", "rootPassword"])?
+                } else if field == "home" {
+                    if !(fvs[k] is .Bool { value: false }) {
+                        check_object_keys(fvs[k], path, ["path"])?
+                        if object_str(fvs[k], "path").is_none() { return .Err(unsupported_setting(path)) }
+                    }
+                } else if field == "build" {
                     match check_build(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "mounts" {
                     match check_mounts(fvs[k], path, ["type", "source", "target", "readOnly", "createHostPath", "content", "mode", "excludes", "includes"]) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
