@@ -91,18 +91,18 @@ fn apply_mailpit_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
         let names = match authored {
             .None => {
                 let all = Vec.new<str>()
-                for sender in php.clone() { all.push(sender.name.clone()) }
+                for sender in php.view_of() { all.push(sender.name.clone()) }
                 all
             },
             .Some(list) => list,
         }
-        for name in names.clone() {
+        for name in names.view_of() {
             let found = false
-            for sender in php.clone() {
+            for sender in php.view_of() {
                 if sender.name == name {
                     found = true
-                    if !pins.contains(name.clone()) {
-                        match mailpit_policy_family("service-lando.mailpit.wire", sender.clone(), mail.name.clone()) {
+                    if !pins.contains(name) {
+                        match mailpit_policy_family("service-lando.mailpit.wire", sender, mail.name) {
                             .Ok(family) => { pins.insert(name.clone(), family); },
                             .Err(issue) => return .Err(issue),
                         }
@@ -128,7 +128,7 @@ fn apply_mailpit_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
             }
             let .Some(index) = mut_idx else { continue }
             let draft = drafts[index].clone()
-            env_text(mut draft, "LANDO_MAIL_HOST", mail.name.clone())
+            env_text(mut draft, "LANDO_MAIL_HOST", mail.name)
             env_text(mut draft, "LANDO_MAIL_PORT", "${port}")
             add_dependency(mut draft, plan.DependencyPlan {
                 service: mail.name.clone(), condition: .ServiceStarted, required: true,
@@ -136,14 +136,14 @@ fn apply_mailpit_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
             let family = pins.get(name.clone()) ?? "debian-bookworm"
             let inputs = Map.new<str, std.json.Value>()
             inputs.insert("mailpit", json_object([
-                ("host", json_str(mail.name.clone())),
+                ("host", json_str(mail.name)),
                 ("port", json_u64(port)),
             ]))
             inputs.insert("msmtp", msmtp_pin(family.clone()))
             add_late_build_step(mut draft, BuildStepSpec {
                 id: "service-lando.php:mailpit",
                 phase: "build",
-                command: .Shell { value: tool_msmtp_build_step_command(family, mail.name.clone(), port) },
+                command: .Shell { value: tool_msmtp_build_step_command(family, mail.name, port) },
                 user: .Some("root"),
                 build_key_inputs: .Some(inputs),
             })

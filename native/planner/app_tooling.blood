@@ -176,7 +176,6 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
         }
         let winner = services[0]
         if services.len() > 1 {
-            let primary = primary_service_name(document.clone())
             let winner_name = drafts[winner].name.clone()
             for index in services.clone() {
                 let candidate = drafts[index].name.clone()
@@ -209,15 +208,30 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
         task_values.push((name.clone(), task.clone()))
         provenance_fields.push((name.clone(), authored_provenance(name, task, file)))
     }
-    let connection_fields = Vec.new<(str, std.json.Value)>()
+    let connection_entries = Vec.new<(str, str, str)>()
     for draft in drafts.clone() {
         for entry in draft.connection_clients.clone() {
             if document.tooling.contains(entry.0.clone()) { continue }
-            connection_fields.push((entry.0.clone(), json_str(entry.1.clone())))
+            connection_entries.push((entry.0.clone(), draft.name.clone(), entry.1.clone()))
         }
+    }
+    let connection_fields = Vec.new<(str, std.json.Value)>()
+    let connection_seen = Set.new<str>()
+    for i in 0..connection_entries.len() {
+        let key = connection_entries[i].0.clone()
+        if connection_seen.contains(key.clone()) { continue }
+        let _ = connection_seen.insert(key.clone())
+        let value = connection_entries[i].2.clone()
+        for j in 0..connection_entries.len() {
+            if connection_entries[j].0 == key && connection_entries[j].1 == primary {
+                value = connection_entries[j].2.clone()
+            }
+        }
+        connection_fields.push((key, json_str(value)))
     }
     let launcher_fields = Vec.new<(str, std.json.Value)>()
     for draft in drafts.clone() {
+        if draft.generated_companion { continue }
         let fields = Vec.new<(str, std.json.Value)>()
         fields.push(("serviceTypeId", json_str(draft.service_type_id.clone())))
         if draft.launchers.len() > 0 {

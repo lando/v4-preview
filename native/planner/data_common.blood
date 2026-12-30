@@ -807,8 +807,8 @@ pub fn catalog_database_source(
 fn catalog_artifact_matches(type_id: str, ref: str) -> bool {
     let versions = data_type_versions(type_id.clone()) ?? []
     for version in versions {
-        match data_type_artifact(type_id.clone(), version) {
-            .Some(artifact) => if canonical_image_reference(artifact) == canonical_image_reference(ref.clone()) { return true },
+        match data_type_artifact(type_id, version) {
+            .Some(artifact) => if canonical_image_reference(artifact) == canonical_image_reference(ref) { return true },
             .None => {},
         }
     }

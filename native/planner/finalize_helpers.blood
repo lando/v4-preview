@@ -179,7 +179,10 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
     let identity = draft.image_identity.clone()
     let known_user: Option<str> = match project_user.clone() {
         .Some(user) => .Some(user.name.clone()),
-        .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
+        .None => match draft.user.clone() {
+            .Some(raw) => .Some(user_principal(raw)),
+            .None => if identity.default_user.is_empty() { .None } else { .Some(identity.default_user.clone()) },
+        },
     }
     let command_user: Option<str> = match project_user {
         .Some(user) => .Some(user.name.clone()),
@@ -230,7 +233,8 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
     }
     let principal = pair.0.clone()
     let target = pair.1.clone()
-    let store = home_store_name(ctx.data_slug.clone(), draft.name.clone(), .Some(principal.clone()))
+    let owner_name = if draft.store_owner.is_empty() { draft.name.clone() } else { draft.store_owner.clone() }
+    let store = home_store_name(ctx.data_slug.clone(), owner_name, .Some(principal.clone()))
     let initialization: Option<plan.VolumeRootInitialization> = match project_user.clone() {
         .Some(user) => .Some(.User { value: plan.VolumeRootInitializationUser {
             user: .Some(user.name.clone()), mode: 493, mount_parents: .None,
@@ -315,6 +319,19 @@ fn claim_owner(mut claims: InitClaims, target: str, owner: str) {
 }
 
 fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<plan.ServiceProjectUser>, home: plan.ServiceHomePlan, mounts: Vec<plan.MountPlan>) -> Vec<plan.MountPlan> {
+    if draft.drop_storage_ownership {
+        let cleared = Vec.new<plan.MountPlan>()
+        for mount in mounts {
+            match mount.clone() {
+                .Volume { value } => cleared.push(.Volume { value: plan.VolumeMountPlan {
+                    store: value.store.clone(), target: value.target.clone(), read_only: value.read_only,
+                    subpath: value.subpath.clone(), initialization: .None, origin: value.origin,
+                } }),
+                _ => cleared.push(mount.clone()),
+            }
+        }
+        return cleared
+    }
     let shared = Vec.new<str>()
     for tree in draft.data_trees.clone() {
         if tree.owner == "each-writer" { shared.push(tree.target.clone()) }
@@ -330,11 +347,11 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
                     if tree.owner != "planned-user" { continue }
                     if shared.contains(tree.target.clone()) { continue }
                     let seeded = tree.seeded_owners ?? []
-                    if !custom && seeded.contains(principal.clone()) { continue }
-                    if is_numeric_principal(principal.clone()) {
-                        claim_owner(mut claims, tree.target.clone(), planned.clone())
-                    } else if !custom && identity.homes.contains(principal.clone()) {
-                        claim_owner(mut claims, tree.target.clone(), principal.clone())
+                    if !custom && seeded.contains(principal) { continue }
+                    if is_numeric_principal(principal) {
+                        claim_owner(mut claims, tree.target, planned)
+                    } else if !custom && identity.homes.contains(principal) {
+                        claim_owner(mut claims, tree.target, principal)
                     }
                 }
             }
@@ -377,7 +394,7 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
                 if catalog_prepares && store == home_store.clone() { continue }
                 if shared.contains(target.clone()) { continue }
                 let cache = false
-                for spec in draft.stores.clone() {
+                for spec in draft.stores.view_of() {
                     if spec.name == store {
                         if spec.kind is .Cache { cache = true }
                     }
@@ -388,7 +405,7 @@ fn apply_mount_initializations(ctx: PlannerContext, draft: ServiceDraft, project
                     _ => {},
                 }
                 if derived || cache {
-                    claim_owner(mut claims, target.clone(), owner.clone())
+                    claim_owner(mut claims, target, owner)
                 }
             }
         },

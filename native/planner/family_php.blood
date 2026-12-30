@@ -392,7 +392,7 @@ fn php_authored_mount_over(ctx: PlannerContext, config: ServiceConfig, target: s
         for i in 0..ks.len() {
             if ks[i] == "target" {
                 if vs[i] is .Str { value: text } {
-                    if php_mount_target_covers(text.clone(), target.clone()) { return true }
+                    if php_mount_target_covers(text, target) { return true }
                 }
             }
         }
@@ -599,7 +599,7 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         if via == "apache" {
             php_add_apache_build_steps(config.clone(), tls_enabled, mut draft)
             for file in php_error_page_files() {
-                php_add_inline_mount(ctx.clone(), config.clone(), mut draft, file.0.clone(), file.1.clone())
+                php_add_inline_mount(ctx, config, mut draft, file.0, file.1)
             }
             if config.framework == .Some("wordpress") && !config.environment.contains("WP_CLI_CONFIG_PATH") {
                 let target = php_wp_cli_apache_config_target()

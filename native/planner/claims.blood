@@ -14,7 +14,7 @@ fn string_list(items: Vec<str>, key: str) -> bool {
 
 fn core_service_fields(reference: str) -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "sqlite"] {
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "sqlite", "schedule"] {
         fields.push(key.clone())
     }
     let base = match lookup_type(builtin_types(), reference) {
@@ -163,9 +163,10 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
         }
         let .List { items } = vs[i] else { return .Err(unsupported_setting(key_path)) }
         let xs = items.view_of()
+        let entry_base = key_path.clone()
         for j in 0..xs.len() {
             if xs[j] is .Str { value: _ } { continue }
-            let entry_path = append_index_path(key_path.clone(), j)
+            let entry_path = append_index_path(entry_base, j)
             match check_object_keys(xs[j].clone(), entry_path.clone(), ["run", "user"]) {
                 .Ok(_) => {},
                 .Err(issue) => return .Err(issue),
@@ -324,14 +325,24 @@ fn check_tooling(value: std.json.Value) -> std.Result<(), Issue> {
     let ks = keys.view_of()
     let vs = values.view_of()
     for i in 0..ks.len() {
-        let .Object { keys: tkeys, .. } = vs[i] else { continue }
+        let .Object { keys: tkeys, values: tvals } = vs[i] else { continue }
         let ts = tkeys.view_of()
+        let tvs = tvals.view_of()
         for j in 0..ts.len() {
             let key = ts[j]
-            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" {
+            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "summary" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "args" || key == "arguments" || key == "vars" || key == "deprecated" || key == "disabled" || key == "wrapper" || key == "destructive" || key == "whenStopped" {
+                if key == "destructive" || key == "disabled" || key == "wrapper" || key == "arguments" {
+                    match tvs[j] {
+                        .Bool { .. } => {},
+                        _ => return .Err(validation_issue(
+                            ["tooling", ks[i].clone(), key.clone()],
+                            "Expected a boolean.",
+                            "Fix each listed value.")),
+                    }
+                }
                 continue
             }
-            return .Err(unsupported_setting(["tooling".clone(), ks[i].clone(), key.clone()]))
+            return .Err(unsupported_setting(["tooling", ks[i].clone(), key.clone()]))
         }
     }
     .Ok(())
@@ -343,6 +354,41 @@ fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> 
         .Object { .. } => check_object_keys(value, path, ["target", "readOnly"]),
         _ => .Err(unsupported_setting(path)),
     }
+}
+
+fn check_schedule(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .List { items } = value else { return .Err(unsupported_setting(path)) }
+    let xs = items.view_of()
+    for i in 0..xs.len() {
+        let entry_path = append_index_path(path.clone(), i)
+        let .Object { keys, values } = xs[i] else { return .Err(validation_issue(entry_path, "Schedule entries must be objects.", "Fix each listed value.")) }
+        let ks = keys.view_of()
+        let vs = values.view_of()
+        for j in 0..ks.len() {
+            let key = ks[j]
+            if key == "name" || key == "every" || key == "run" || key == "user" {
+                match vs[j] {
+                    .Str { value } => if value.trim().is_empty() {
+                        return .Err(validation_issue(append_str_path(entry_path.clone(), key.clone()), "Expected a non-empty string.", "Fix each listed value."))
+                    },
+                    .List { items } => if key == "run" && items.len() == 0 {
+                        return .Err(validation_issue(append_str_path(entry_path.clone(), key.clone()), "A scheduled job needs a command.", "Fix each listed value."))
+                    },
+                    _ => return .Err(validation_issue(append_str_path(entry_path.clone(), key.clone()), "Expected a string or list of strings.", "Fix each listed value.")),
+                }
+            } else if key == "overlap" {
+                match vs[j] {
+                    .Str { value } => if value != "skip" && value != "allow" {
+                        return .Err(validation_issue(append_str_path(entry_path.clone(), key.clone()), "Expected skip or allow.", "Fix each listed value."))
+                    },
+                    _ => return .Err(validation_issue(append_str_path(entry_path.clone(), key.clone()), "Expected skip or allow.", "Fix each listed value.")),
+                }
+            } else {
+                return .Err(unsupported_setting(append_str_path(entry_path.clone(), key.clone())))
+            }
+        }
+    }
+    .Ok(())
 }
 
 pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
@@ -373,6 +419,46 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
             let .Object { keys: fkeys, values: fvals } = svs[j] else { return .Err(unsupported_setting(["services", name])) }
             let fks = fkeys.view_of()
             let fvs = fvals.view_of()
+            if raw_field(svs[j].clone(), "from") is .Some(_) {
+                match raw_field(svs[j].clone(), "from") {
+                    .Some(.Str { value }) => if value.trim().is_empty() {
+                        return .Err(validation_issue(
+                            ["services", name.clone(), "from"],
+                            "The derived service has no ordinary parent.",
+                            "Set from to an ordinary service in this app."))
+                    },
+                    _ => return .Err(validation_issue(
+                        ["services", name.clone(), "from"],
+                        "The derived service has no ordinary parent.",
+                        "Set from to an ordinary service in this app.")),
+                }
+                let command_ok = match raw_field(svs[j].clone(), "command") {
+                    .Some(.Str { value }) => !value.trim().is_empty(),
+                    .Some(.List { items }) => {
+                        let xs = items.view_of()
+                        if xs.len() == 0 { false } else {
+                            match xs[0] { .Str { value } => !value.trim().is_empty(), _ => false }
+                        }
+                    },
+                    _ => false,
+                }
+                if !command_ok {
+                    return .Err(validation_issue(
+                        ["services", name.clone(), "command"],
+                        "A derived service needs a nonblank command.",
+                        "Set command to a shell string or an argv list starting with an executable."))
+                }
+                for k in 0..fks.len() {
+                    let field = fks[k].clone()
+                    if field != "from" && field != "command" {
+                        return .Err(validation_issue(
+                            ["services", name.clone(), field],
+                            "A derived service cannot override this field.",
+                            "Remove this field or configure it on the parent service instead."))
+                    }
+                }
+                continue
+            }
             let raw_ref = match raw_field(svs[j].clone(), "type") {
                 .Some(.Str { value }) => value,
                 _ => {
@@ -451,6 +537,8 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                         },
                         _ => return .Err(unsupported_setting(path)),
                     }
+                } else if field == "schedule" {
+                    match check_schedule(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "depends_on" {
                     match fvs[k] {
                         .List { items } => {

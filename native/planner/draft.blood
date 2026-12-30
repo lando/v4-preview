@@ -157,6 +157,10 @@ pub struct ServiceDraft {
     pub log_sources: Vec<plan.LogSource> = [],
     pub init: bool = true,
     pub used_fields: Vec<str> = [],
+    pub store_owner: str = "",
+    pub derived_from: Option<str> = .None,
+    pub generated_companion: bool = false,
+    pub drop_storage_ownership: bool = false,
 }
 
 pub fn json_env_value(raw: std.json.Value) -> Option<plan.EnvironmentValue> {
@@ -256,7 +260,7 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
     for field in [
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
-        "ports", "environment", "storage", "volumes", "home", "tls",
+        "ports", "environment", "storage", "volumes", "home", "tls", "schedule",
     ] {
         use_field(mut draft, field)
     }

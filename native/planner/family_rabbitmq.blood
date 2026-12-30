@@ -114,7 +114,10 @@ fn apply_rabbitmq_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let version = if draft.service_type_id == "rabbitmq:3" { "3" } else { "4" }
     let stock = rabbitmq_artifact(version)
     let image = config.image.clone() ?? stock
-    draft.artifact = .Some(ref_artifact(image))
+    match tool_build_artifact(ctx.clone(), config.clone()) {
+        .Some(artifact) => draft.artifact = .Some(artifact),
+        .None => draft.artifact = .Some(ref_artifact(image)),
+    }
     let user = tool_env_value(config.clone(), "RABBITMQ_DEFAULT_USER", "lando")
     let pass = tool_env_value(config.clone(), "RABBITMQ_DEFAULT_PASS", "lando")
     env_set(mut draft, "RABBITMQ_DEFAULT_USER", user.clone())

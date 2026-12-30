@@ -44,7 +44,7 @@ fn apply_xhgui_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.R
     for i in 0..drafts.len() {
         if !profiled.contains(drafts[i].name.clone()) { continue }
         let draft = drafts[i].clone()
-        env_text(mut draft, "LANDO_XHGUI_URL", url.clone())
+        env_text(mut draft, "LANDO_XHGUI_URL", url)
         add_dependency(mut draft, plan.DependencyPlan {
             service: server.name.clone(), condition: .ServiceStarted, required: false,
         })

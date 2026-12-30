@@ -97,7 +97,7 @@ fn php_apache_command(ctx: PlannerContext, service_name: str, config: ServiceCon
         directives.push("<VirtualHost *:${tls_port}>".clone())
         let server_name = php_apache_tls_server_name(ctx.clone(), service_name.clone())
         for line in php_apache_tls_directives_template() {
-            directives.push(line.replace("{{SERVER_NAME}}", server_name.clone()))
+            directives.push(line.replace("{{SERVER_NAME}}", server_name))
         }
         for line in tls_site { directives.push(line.clone()) }
         directives.push("</VirtualHost>")

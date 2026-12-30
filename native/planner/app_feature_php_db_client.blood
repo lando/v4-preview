@@ -12,16 +12,65 @@ fn php_db_client_default_version(family: str, postgres_default: str) -> str {
     postgres_default.clone()
 }
 
-fn php_db_client_version_from_artifact(draft: ServiceDraft) -> Option<str> {
-    let .Some(.Ref { value }) = draft.artifact.clone() else { return .None }
-    let reference = value.r#ref.clone()
-    let at = reference.find("@") ?? 999999u64
-    let digest_free = if at < reference.len() { reference[0..at].clone() } else { reference.clone() }
-    let colon = digest_free.rfind(":") ?? 999999u64
-    if colon >= digest_free.len() { return .None }
-    let base = digest_free[0..colon].clone()
-    if base.contains("/") { return .None }
-    .Some(digest_free[colon + 1..].clone())
+fn php_db_client_versions(family: str) -> Vec<str> {
+    if family == "mariadb" { return ["10.11", "11.4", "11.8"] }
+    if family == "mysql" { return ["8.0", "8.4", "9.7"] }
+    if family == "mongodb" { return ["6", "7", "8"] }
+    if family == "postgres" { return ["14", "15", "16", "17", "18", "19"] }
+    []
+}
+
+fn php_db_client_configured_image(draft: ServiceDraft) -> Option<str> {
+    match draft.config.image.clone() {
+        .Some(image) => if image.is_empty() { .None } else { .Some(image.clone()) },
+        .None => match draft.artifact.clone() {
+            .Some(.Ref { value }) => .Some(value.r#ref.clone()),
+            _ => .None,
+        },
+    }
+}
+
+fn php_db_client_version(draft: ServiceDraft, family: str) -> Option<str> {
+    match draft.provenance.clone() {
+        .Some(prov) => match prov.lookup("@lando/service-lando/database-client-version") {
+            .Some(.Str { value }) => return .Some(value.clone()),
+            _ => {},
+        },
+        .None => {},
+    }
+    match draft.config.build.clone() {
+        .Some(build) => match json_field(build, "context") {
+            .Some(.Str { value }) => if !value.is_empty() { return .None },
+            _ => {},
+        },
+        .None => {},
+    }
+    let .Some(image_raw) = php_db_client_configured_image(draft) else { return .None }
+    let at = image_raw.find("@") ?? image_raw.len()
+    let image = if at < image_raw.len() { image_raw[0..at].clone() } else { image_raw.clone() }
+    let repository = if family == "mongodb" { "mongo".clone() } else { family.clone() }
+    let depth: u64 = if family == "mariadb" || family == "mysql" { 2u64 } else { 1u64 }
+    official_image_series(image, repository, depth)
+}
+
+fn php_db_client_join(items: Vec<str>, separator: str) -> str {
+    let out = ""
+    for i in 0..items.len() {
+        if i > 0 { out.push(separator.clone()) }
+        out.push(items[i].clone())
+    }
+    out
+}
+
+fn php_db_client_auto_issue(
+    automatic_names: Vec<str>,
+    target_php: str,
+    failure: str,
+    remediation: str,
+) -> Issue {
+    let joined = php_db_client_join(automatic_names.clone(), ", ")
+    let message = "Automatic client selection on ${joined} failed ${failure}."
+    validation_issue(["services", target_php.clone(), "dbClient"], message, remediation)
 }
 
 fn php_db_client_compare_versions(left: str, right: str) -> std.Ordering {
@@ -119,15 +168,41 @@ fn apply_php_db_client_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) 
         selections.insert(draft.name.clone(), selection.clone())
         if selection == "auto" { automatic.push(index) }
     }
+    let automatic_names = Vec.new<str>()
+    for index in automatic.clone() { automatic_names.push(drafts[index].name.clone()) }
     let detected = Map.new<str, str>()
     if automatic.len() > 0 {
         for draft in drafts.clone() {
             let family = draft.plan_type.clone()
             if !php_db_client_families().contains(family.clone()) { continue }
-            let mut_version = php_db_client_version_from_artifact(draft.clone())
-            let version = match mut_version {
+            let supported = php_db_client_versions(family.clone())
+            let mut_version = php_db_client_version(draft.clone(), family.clone())
+            if mut_version is .None && family == "mysql" && draft.config.image is .Some(_) {
+                let choices = Vec.new<str>()
+                for v in php_db_client_versions("mysql") { choices.push("mysql:${v}".clone()) }
+                let target = if automatic_names.len() == 1 {
+                    "services.${automatic_names[0]}.dbClient".clone()
+                } else {
+                    "dbClient".clone()
+                }
+                let failure = "because Lando can't tell which MySQL version ${draft.name}'s image runs"
+                let remediation = "Set ${target} to the version ${draft.name} runs (${php_db_client_join(choices, ", ")}), or false to install no client."
+                return .Err(php_db_client_auto_issue(automatic_names.clone(), automatic_names[0].clone(), failure, remediation))
+            }
+            let version = match mut_version.clone() {
                 .Some(value) => value,
                 .None => php_db_client_default_version(family.clone(), "18"),
+            }
+            if !supported.contains(version.clone()) {
+                if family == "mariadb" || family == "mysql" {
+                    let label = if family == "mariadb" { "MariaDB" } else { "MySQL" }
+                    let choices = Vec.new<str>()
+                    for v in supported.clone() { choices.push("${family}:${v}".clone()) }
+                    let failure = "for database service \"${draft.name}\" running ${label} ${version}"
+                    let remediation = "Set dbClient: false on the PHP service or check compatibility before choosing one of ${php_db_client_join(choices, ", ")}."
+                    return .Err(php_db_client_auto_issue(automatic_names.clone(), automatic_names[0].clone(), failure, remediation))
+                }
+                continue
             }
             match detected.lookup(family.clone()) {
                 .Some(existing) => {

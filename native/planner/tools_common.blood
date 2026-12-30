@@ -196,7 +196,7 @@ fn tool_authored_mount_targets(config: ServiceConfig) -> Vec<str> {
 
 pub fn tool_author_mounts_over(draft: ServiceDraft, target: str) -> bool {
     for mount_target in tool_authored_mount_targets(draft.config.clone()) {
-        if tool_mount_covers(mount_target, target.clone()) { return true }
+        if tool_mount_covers(mount_target, target) { return true }
     }
     match draft.config.app_mount.clone() {
         .Some(.Object { keys, values }) => {
@@ -205,7 +205,7 @@ pub fn tool_author_mounts_over(draft: ServiceDraft, target: str) -> bool {
             for i in 0..ks.len() {
                 if ks[i] == "target" {
                     if vs[i] is .Str { value: text } {
-                        if tool_mount_covers(text.clone(), target.clone()) { return true }
+                        if tool_mount_covers(text, target) { return true }
                     }
                 }
             }

@@ -68,7 +68,7 @@ fn phpmyadmin_resolve_hosts(feature: str, draft: ServiceDraft, siblings: Vec<Ser
     let ports = Vec.new<u64>()
     for host in hosts.clone() {
         let found: Option<ServiceDraft> = .None
-        for sibling in siblings.clone() {
+        for sibling in siblings.view_of() {
             if sibling.name == host { found = .Some(sibling.clone()) }
         }
         match found {
@@ -95,9 +95,9 @@ fn phpmyadmin_resolve_hosts(feature: str, draft: ServiceDraft, siblings: Vec<Ser
     let agreed_password: Option<plan.EnvironmentValue> = if matched.len() == hosts.len() && matched.len() > 0 {
         let first = phpmyadmin_connection(matched[0].clone()) ?? return .Err(phpmyadmin_hosts_creds_error())
         let agrees = true
-        for sibling in matched.clone() {
+        for sibling in matched.view_of() {
             let connection = phpmyadmin_connection(sibling) ?? return .Err(phpmyadmin_hosts_creds_error())
-            if !tool_env_values_agree(connection.creds.password.clone(), first.creds.password.clone()) { agrees = false }
+            if !tool_env_values_agree(connection.creds.password, first.creds.password) { agrees = false }
         }
         if agrees { .Some(first.creds.password.clone()) } else { .None }
     } else { .None }
@@ -160,11 +160,11 @@ fn apply_phpmyadmin_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> 
             .Some(list) => list,
             .None => {
                 let names = Vec.new<str>()
-                for sibling in siblings.clone() { names.push(sibling.name.clone()) }
+                for sibling in siblings.view_of() { names.push(sibling.name.clone()) }
                 names
             },
         }
-        let wire = match phpmyadmin_resolve_hosts("service-lando.phpmyadmin.wire", draft.clone(), siblings.clone(), hosts) {
+        let wire = match phpmyadmin_resolve_hosts("service-lando.phpmyadmin.wire", draft, siblings, hosts) {
             .Ok(value) => value,
             .Err(issue) => return .Err(issue),
         }
@@ -176,7 +176,7 @@ fn apply_phpmyadmin_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> 
         env_set(mut draft, "PMA_PASSWORD", wire.password.clone())
         for name in wire.matched.clone() {
             let target: Option<ServiceDraft> = .None
-            for sibling in siblings.clone() {
+            for sibling in siblings.view_of() {
                 if sibling.name == name { target = .Some(sibling.clone()) }
             }
             match target {

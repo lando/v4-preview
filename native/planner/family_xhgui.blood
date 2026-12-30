@@ -24,7 +24,10 @@ fn apply_xhgui_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let port = port_number(planned)
     let config = draft.config.clone()
     let image = config.image.clone() ?? XHGUI_IMAGE
-    draft.artifact = .Some(ref_artifact(image))
+    match tool_build_artifact(ctx.clone(), config.clone()) {
+        .Some(artifact) => draft.artifact = .Some(artifact),
+        .None => draft.artifact = .Some(ref_artifact(image)),
+    }
     env_text(mut draft, "XHGUI_SAVE_HANDLER", "pdo")
     env_text(mut draft, "XHGUI_PDO_DSN", "sqlite:${XHGUI_DATA_TARGET}/xhgui.sqlite".clone())
     env_text(mut draft, "PHP_INI_SCAN_DIR", ":${XHGUI_PHP_INI_DIR}".clone())

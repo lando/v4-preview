@@ -3,6 +3,10 @@ namespace planner
 pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
     apply_authored_probes(mut draft)
     apply_custom_image_intent(mut draft)
+    match validate_data_tree_ownership(draft.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
     apply_generated_certificate(ctx.clone(), mut draft, route.clone())
     apply_service_certificate(ctx.clone(), mut draft, route.clone())
     if ctx.capabilities.host_reachability != "none" {
@@ -101,10 +105,12 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         for exclude in app.excludes {
             let target = "/${trim_slashes(app.target)}/${trim_slashes(exclude)}".replace("//", "/")
             if !has_mount_target(mounts.clone(), target.clone()) {
-                let store = shadow_store_name(ctx.data_slug, draft.name, target)
+                let owner_name = if draft.store_owner.is_empty() { draft.name.clone() } else { draft.store_owner.clone() }
+                let store = shadow_store_name(ctx.data_slug, owner_name, target)
+                let shadow_init: Option<plan.VolumeRootInitialization> = if draft.drop_storage_ownership { .None } else { .Some(shadow_initialization()) }
                 mounts.push(.Volume { value: plan.VolumeMountPlan {
                     store, target, read_only: false,
-                    initialization: .Some(shadow_initialization()), origin: .Some(.Derived),
+                    initialization: shadow_init, origin: .Some(.Derived),
                 } })
             }
         }
@@ -130,6 +136,10 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
                 filled_route_keys.push(key.clone())
             }
         }
+    } else if draft.derived_from is .Some(_) && draft.route_hostname_env_keys.len() > 0 {
+        for key in draft.route_hostname_env_keys.clone() {
+            if plan_env_get(draft.environment.clone(), key.clone()) is .Some(_) { filled_route_keys.push(key.clone()) }
+        }
     }
     if draft.app_mount is .Some(app) {
         let count_text = plan_env_get(draft.environment.clone(), "GIT_CONFIG_COUNT") ?? "0"
@@ -142,11 +152,14 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     let environment = draft.environment.clone()
     let steps = Vec.new<BuildStepSpec>()
     for step in draft.build_steps.clone() { steps.push(step.clone()) }
-    if local_ca && draft.base == "lando" {
+    if local_ca && draft.base == "lando" && draft.derived_from is .None {
         steps.push(feature_build_step_advisory("app", local_ca_trust_command(), draft.name.clone()))
     }
+    for step in authored_build_steps(draft.config.clone(), draft.user.clone()) {
+        if draft.derived_from is .Some(_) && step.phase == "app" { continue }
+        steps.push(step.clone())
+    }
     for step in draft.late_build_steps.clone() { steps.push(step.clone()) }
-    for step in authored_build_steps(draft.config.clone(), draft.user.clone()) { steps.push(step.clone()) }
     let build_values = Vec.new<std.json.Value>()
     for step in steps.clone() { build_values.push(build_step_value(step)) }
     let data_tree_values = Vec.new<std.json.Value>()

@@ -1,0 +1,176 @@
+namespace lando
+
+priv struct ScheduleRunArgs {
+    name: str = "",
+    service: Option<str> = .None,
+    too_many: bool = false,
+}
+
+priv fn schedule_run_args(rest: Vec<str>) -> Option<ScheduleRunArgs> {
+    let parsed = ScheduleRunArgs {}
+    let i = 0u64
+    while i < rest.len() {
+        let token = rest[i].clone()
+        i += 1
+        if token == "--service" {
+            if parsed.service is .Some(_) || i >= rest.len() { return .None }
+            let value = rest[i].clone()
+            i += 1
+            if value.is_empty() || value.starts_with("-") { return .None }
+            parsed.service = .Some(value)
+        } else if token.starts_with("--service=") {
+            if parsed.service is .Some(_) { return .None }
+            let value = token[10..].clone()
+            if value.is_empty() || value.starts_with("-") { return .None }
+            parsed.service = .Some(value)
+        } else if token.starts_with("-") {
+            return .None
+        } else if parsed.name.is_empty() {
+            parsed.name = token.clone()
+        } else {
+            parsed.too_many = true
+        }
+    }
+    .Some(parsed)
+}
+
+priv fn schedule_quote(value: str) -> str {
+    std.json.encode(value)
+}
+
+priv fn schedule_string_array(values: Vec<str>) -> str {
+    let out = "["
+    let first = true
+    for value in values {
+        if !first { out = "${out},".clone() }
+        first = false
+        out = "${out}${schedule_quote(value)}".clone()
+    }
+    "${out}]".clone()
+}
+
+priv fn schedule_error(
+    inv: Invocation,
+    status: u8,
+    error: str,
+    tag: str,
+    message: str,
+    remediation: str,
+    extra: Vec<ui.Detail>,
+) -> support.Response {
+    let command = "schedule:run"
+    let result = support.envelope(command, false, error)
+    if inv.format == "json" { return support.Response { text: result, status } }
+    if inv.format == "ndjson" {
+        let frame = "{\"_tag\":\"result\",\"envelope\":${result}}"
+        return support.Response { text: frame, status }
+    }
+    if inv.format == "yaml" {
+        let .Ok(value) = try std.json.Value.parse(result) else { return support.failure(message, status) }
+        let .Ok(yaml) = try ui.yaml_document(value) else { return support.failure(message, status) }
+        return support.Response { text: yaml, status }
+    }
+    let report = ui.Report {
+        primary: ui.Failure { code: tag.clone(), body: message.clone(), remediation: remediation.clone(), extra: extra.clone() },
+        command_id: command,
+    }
+    support.failure(ui.plain_report(report), status)
+}
+
+priv fn schedule_input_error(inv: Invocation, required: bool) -> support.Response {
+    let error = ""
+    let message = ""
+    let remediation = ""
+    if required {
+        message = "Missing required argument name for schedule:run."
+        remediation = "Provide name."
+        error = "{\"_tag\":\"CommandInputValidationError\",\"message\":${schedule_quote(message)},\"remediation\":\"Provide name.\",\"reason\":\"required\",\"target\":\"schedule:run\",\"field\":\"name\",\"kind\":\"arg\"}"
+    } else {
+        message = "schedule:run does not accept raw arguments."
+        remediation = "Remove raw arguments."
+        error = "{\"_tag\":\"CommandInputValidationError\",\"message\":${schedule_quote(message)},\"remediation\":\"Remove raw arguments.\",\"reason\":\"strict\",\"target\":\"schedule:run\",\"field\":\"raw\",\"kind\":\"arg\"}"
+    }
+    schedule_error(inv, 2, error, "CommandInputValidationError", message, remediation, [])
+}
+
+priv fn schedule_project_jobs(doc: config.Document, root: u64) -> Vec<(str, str)> {
+    let jobs = Vec.new<(str, str)>()
+    let .Some(services) = doc.get(root, "services") else { return jobs }
+    let group = doc.nodes[services]
+    if group.kind != .Object { return jobs }
+    for i in 0..group.keys.len() {
+        let service_name = group.keys[i].clone()
+        let service = group.children[i]
+        let .Some(schedule) = doc.get(service, "schedule") else { continue }
+        let list = doc.nodes[schedule]
+        if list.kind != .Array { continue }
+        for child in list.children {
+            let .Some(name_node) = doc.get(child, "name") else { continue }
+            let node = doc.nodes[name_node]
+            if node.kind != .String { continue }
+            jobs.push((service_name.clone(), node.text.clone()))
+        }
+    }
+    jobs
+}
+
+fn schedule_run(inv: Invocation) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env } {
+    if canonical(inv.command) != "schedule:run" || inv.help || inv.version { return .None }
+    let .Some(args) = schedule_run_args(inv.rest) else { return .None }
+    if args.too_many { return .Some(schedule_input_error(inv, false)) }
+    if args.name.is_empty() { return .Some(schedule_input_error(inv, true)) }
+    let .Some(paths) = discovery.roots() else { return .Some(unsupported(inv)) }
+    let .Ok(found) = try discovery.find_app(".", paths.data) else { return .Some(unsupported(inv)) }
+    let .Some(root_dir) = found else { return .Some(unsupported(inv)) }
+    let file = std.path.join(root_dir, ".lando.yml")
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(file, 1048576) else { return .Some(unsupported(inv)) }
+    let .Ok(content) = try bytes.to_str() else { return .Some(unsupported(inv)) }
+    let doc = config.marked_document()
+    let .Ok(root) = try config.parse(mut doc, file, "canonical", content) else { return .Some(unsupported(inv)) }
+    let .Some(name_node) = doc.get(root, "name") else { return .Some(unsupported(inv)) }
+    let app_name = if doc.nodes[name_node].kind == .String { doc.nodes[name_node].text.clone() } else { "" }
+    let jobs = schedule_project_jobs(doc, root)
+    let matches = Vec.new<(str, str)>()
+    let available = Vec.new<str>()
+    let service_filter = args.service ?? ""
+    for job in jobs.clone() {
+        available.push("${job.0}.${job.1}".clone())
+        if job.1 != args.name { continue }
+        if !service_filter.is_empty() && job.0 != service_filter { continue }
+        matches.push(job.clone())
+    }
+    if matches.len() == 0 {
+        let message = if service_filter.is_empty() {
+            "No scheduled job named ${args.name}."
+        } else {
+            "No scheduled job named ${args.name} on service ${service_filter}."
+        }
+        let remediation = if available.is_empty() {
+            "Add a schedule: list on a service in the Landofile."
+        } else {
+            "Choose one of: ${std.text.join(available.clone(), ", ")}."
+        }
+        let error = "{\"_tag\":\"ScheduleJobNotFoundError\",\"message\":${schedule_quote(message)},\"remediation\":${schedule_quote(remediation)},\"available\":${schedule_string_array(available.clone())}}"
+        let extra = Vec.new<ui.Detail>()
+        extra.push(ui.Detail { key: "available", value: std.text.join(available, ", ") })
+        return .Some(schedule_error(inv, 1, error, "ScheduleJobNotFoundError", message.clone(), remediation.clone(), extra))
+    }
+    if matches.len() > 1 {
+        let services = Vec.new<str>()
+        for job in matches.clone() { services.push(job.0.clone()) }
+        let message = "Job name ${args.name} is used on more than one service."
+        let remediation = "Pass --service with one of: ${std.text.join(services.clone(), ", ")}."
+        let error = "{\"_tag\":\"ScheduleJobAmbiguousError\",\"message\":${schedule_quote(message)},\"remediation\":${schedule_quote(remediation)},\"services\":${schedule_string_array(services.clone())}}"
+        let extra = Vec.new<ui.Detail>()
+        extra.push(ui.Detail { key: "services", value: std.text.join(services, ", ") })
+        return .Some(schedule_error(inv, 1, error, "ScheduleJobAmbiguousError", message.clone(), remediation.clone(), extra))
+    }
+    let message = "No applied plan is available for this app."
+    let remediation = "Run `lando start` so the parent service is running, then retry."
+    let error = "{\"_tag\":\"PlanReplanRequiredError\",\"message\":${schedule_quote(message)},\"remediation\":${schedule_quote(remediation)},\"providerId\":\"unobserved\",\"operation\":\"schedule run\",\"app\":${schedule_quote(app_name)}}"
+    let extra = Vec.new<ui.Detail>()
+    extra.push(ui.Detail { key: "providerId", value: "unobserved" })
+    extra.push(ui.Detail { key: "operation", value: "schedule run" })
+    extra.push(ui.Detail { key: "app", value: app_name.clone() })
+    .Some(schedule_error(inv, 1, error, "PlanReplanRequiredError", message.clone(), remediation.clone(), extra))
+}

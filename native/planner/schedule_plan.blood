@@ -1,0 +1,434 @@
+namespace planner
+
+const SCHEDULE_SIDECAR_SUFFIX: str = "-schedule"
+const SCHEDULE_HELPER: str = "/run/lando/helper/engines/lando-scheduler"
+const SCHEDULE_JOB_JSON_MAX: u64 = 100000
+const SCHEDULE_ARGV_MAX: u64 = 1000000
+const SCHEDULE_STATE_DIGEST_LEN: u64 = 16
+
+struct ScheduleJobSpec {
+    pub name: str,
+    pub every: str,
+    pub run: std.json.Value,
+    pub user: Option<str>,
+    pub overlap: str,
+}
+
+fn schedule_field(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    match value {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == key { return .Some(vs[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+fn schedule_job_parse(value: std.json.Value) -> Option<ScheduleJobSpec> {
+    let .Some(.Str { value: name }) = schedule_field(value.clone(), "name") else { return .None }
+    let .Some(.Str { value: every }) = schedule_field(value.clone(), "every") else { return .None }
+    let .Some(run) = schedule_field(value.clone(), "run") else { return .None }
+    let overlap = match schedule_field(value.clone(), "overlap") {
+        .Some(.Str { value }) => value.clone(),
+        _ => "skip",
+    }
+    let user: Option<str> = match schedule_field(value, "user") {
+        .Some(.Str { value }) => .Some(value.clone()),
+        _ => .None,
+    }
+    .Some(ScheduleJobSpec { name, every, run, user, overlap })
+}
+
+fn schedule_duration_ms(body: str) -> Option<u64> {
+    if body.is_empty() { return .None }
+    let total_ns = 0u64
+    let i = 0u64
+    let saw = false
+    while i < body.len() {
+        let start = i
+        let first = body.byte(i)
+        if first < 48 || first > 57 { return .None }
+        if first == 48 && i + 1 < body.len() && body.byte(i + 1) >= 48 && body.byte(i + 1) <= 57 { return .None }
+        let amount = 0u64
+        while i < body.len() {
+            let b = body.byte(i)
+            if b < 48 || b > 57 { break }
+            amount = amount * 10 + (b - 48).to_u64()
+            i += 1
+        }
+        if i == start || i >= body.len() { return .None }
+        let unit_start = i
+        while i < body.len() {
+            let b = body.byte(i)
+            let alpha = (b >= 97 && b <= 122) || b >= 128
+            if !alpha { break }
+            i += 1
+        }
+        let unit = body[unit_start..i].clone()
+        let factor = if unit == "ns" { 1u64 }
+            else if unit == "us" || unit == "µs" || unit == "μs" { 1000u64 }
+            else if unit == "ms" { 1000000u64 }
+            else if unit == "s" { 1000000000u64 }
+            else if unit == "m" { 60000000000u64 }
+            else if unit == "h" { 3600000000000u64 }
+            else { return .None }
+        total_ns = total_ns + amount * factor
+        saw = true
+    }
+    if !saw || total_ns == 0 || total_ns % 1000000 != 0 { return .None }
+    .Some(total_ns / 1000000)
+}
+
+fn schedule_every_ms(every: str) -> Option<u64> {
+    let trimmed = every.trim()
+    let prefix = "@every"
+    if !trimmed.starts_with(prefix) { return .None }
+    let rest = trimmed[prefix.len()..].clone().trim()
+    schedule_duration_ms(rest)
+}
+
+fn schedule_every_expression(every: str) -> Option<str> {
+    let ms = schedule_every_ms(every)?
+    if ms < 1000 || ms % 1000 != 0 { return .None }
+    let seconds = ms / 1000
+    if seconds < 60 {
+        if 60 % seconds != 0 { return .None }
+        if seconds == 1 { return .Some("* * * * * *") }
+        return .Some("*/${seconds} * * * * *".clone())
+    }
+    if seconds % 60 != 0 { return .None }
+    let minutes = seconds / 60
+    if minutes < 60 {
+        if 60 % minutes != 0 { return .None }
+        if minutes == 1 { return .Some("0 * * * * *") }
+        return .Some("0 */${minutes} * * * *".clone())
+    }
+    if minutes % 60 != 0 { return .None }
+    let hours = minutes / 60
+    if hours < 1 || hours > 24 || 24 % hours != 0 { return .None }
+    if hours == 1 { return .Some("0 0 * * * *") }
+    if hours == 24 { return .Some("0 0 0 * * *") }
+    .Some("0 0 */${hours} * * *".clone())
+}
+
+fn schedule_cron_fields(every: str) -> u64 {
+    let count = 0u64
+    for part in every.split(" ") {
+        if !part.is_empty() { count += 1 }
+    }
+    count
+}
+
+fn schedule_expression(every: str) -> Option<str> {
+    let trimmed = every.trim()
+    if trimmed.starts_with("@every") { return schedule_every_expression(trimmed.clone()) }
+    let expanded = if trimmed == "@yearly" || trimmed == "@annually" { "0 0 1 1 *" }
+        else if trimmed == "@monthly" { "0 0 1 * *" }
+        else if trimmed == "@weekly" { "0 0 * * 0" }
+        else if trimmed == "@daily" || trimmed == "@midnight" { "0 0 * * *" }
+        else if trimmed == "@hourly" { "0 * * * *" }
+        else { trimmed.clone() }
+    if schedule_cron_fields(expanded.clone()) != 5u64 { return .None }
+    .Some("0 ${expanded}".clone())
+}
+
+fn schedule_json_value(value: std.json.Value) -> Option<str> {
+    match value {
+        .Str { value } => .Some(tool_json_quote(value)),
+        .List { items } => {
+            let out = "["
+            let first = true
+            for item in items.view_of() {
+                match item {
+                    .Str { value } => {
+                        if !first { out = "${out},".clone() }
+                        first = false
+                        out = "${out}${tool_json_quote(value)}".clone()
+                    },
+                    _ => return .None,
+                }
+            }
+            .Some("${out}]".clone())
+        },
+        _ => .None,
+    }
+}
+
+fn schedule_job_json(job: ScheduleJobSpec, schedule: str) -> Option<str> {
+    let run = schedule_json_value(job.run.clone())?
+    .Some("{\"name\":${tool_json_quote(job.name)},\"schedule\":${tool_json_quote(schedule)},\"run\":${run},\"overlap\":${tool_json_quote(job.overlap)}}".clone())
+}
+
+fn schedule_timezone(draft: ServiceDraft) -> str {
+    let raw = match plan_env_get(draft.environment.clone(), "TZ") {
+        .Some(value) => value,
+        .None => "UTC",
+    }
+    let zone = if raw.starts_with(":") { raw[1..].clone() } else { raw }
+    if zone.is_empty() { "UTC" } else { zone }
+}
+
+fn schedule_zone_valid(zone: str) -> bool {
+    if zone.is_empty() { return false }
+    let segments = zone.split("/")
+    for segment in segments {
+        if segment.is_empty() { return false }
+        for i in 0..segment.len() {
+            let b = segment.byte(i)
+            let ok = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 43 || b == 45
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+fn schedule_user_suffix(user: str) -> str {
+    let slug = Vec.new<u8>()
+    let last_dash = true
+    for i in 0..user.len() {
+        let b = user.byte(i)
+        let lower = if b >= 65 && b <= 90 { b + 32 } else { b }
+        let alpha_num = (lower >= 97 && lower <= 122) || (lower >= 48 && lower <= 57)
+        if alpha_num { slug.push_byte(lower); last_dash = false }
+        else if !last_dash { slug.push_byte(45); last_dash = true }
+    }
+    while slug.len() > 0 && slug.byte(slug.len() - 1) == 45 { let _ = slug.pop() ?? 0u8 }
+    let cleaned = slug.to_str() ?? ""
+    if cleaned == user { return cleaned }
+    let digest = sha256_hex(user)
+    "${cleaned}-${digest[0..6].clone()}".clone()
+}
+
+fn schedule_sidecar_name(service: str, user: Option<str>) -> str {
+    match user {
+        .Some(value) => "${service}${SCHEDULE_SIDECAR_SUFFIX}-${schedule_user_suffix(value)}".clone(),
+        .None => "${service}${SCHEDULE_SIDECAR_SUFFIX}".clone(),
+    }
+}
+
+fn schedule_groups(jobs: Vec<ScheduleJobSpec>) -> Vec<(Option<str>, Vec<ScheduleJobSpec>)> {
+    let out = Vec.new<(Option<str>, Vec<ScheduleJobSpec>)>()
+    for job in jobs {
+        let found = false
+        for i in 0..out.len() {
+            if out[i].0 == job.user {
+                out[i].1.push(job.clone())
+                found = true
+                break
+            }
+        }
+        if !found {
+            let group = Vec.new<ScheduleJobSpec>()
+            group.push(job.clone())
+            out.push((job.user.clone(), group))
+        }
+    }
+    out
+}
+
+fn schedule_companion_draft(
+    ctx: PlannerContext,
+    parent: ServiceDraft,
+    user: Option<str>,
+    jobs: Vec<ScheduleJobSpec>,
+    zone: str,
+) -> std.Result<ServiceDraft, Issue> {
+    let service = parent.name.clone()
+    let sidecar = schedule_sidecar_name(service.clone(), user.clone())
+    let entries = Vec.new<str>()
+    for job in jobs.clone() {
+        let schedule = match schedule_expression(job.every.clone()) {
+            .Some(value) => value,
+            .None => return .Err(validation_issue(
+                ["services", service.clone(), "schedule"],
+                "Scheduled job ${service}.${job.name} has a schedule Lando cannot run: ${job.every}.",
+                "Use a 5-field cron expression, a named schedule such as @hourly, or @every."))
+        }
+        let encoded = match schedule_job_json(job.clone(), schedule) {
+            .Some(value) => value,
+            .None => return .Err(validation_issue(
+                ["services", service.clone(), "schedule"],
+                "Scheduled job ${service}.${job.name} has an invalid command.",
+                "Write run as a non-empty string or an argv list of strings."))
+        }
+        if encoded.len() > SCHEDULE_JOB_JSON_MAX {
+            return .Err(validation_issue(
+                ["services", service.clone(), "schedule"],
+                "Scheduled job ${service}.${job.name} is too large for the scheduler.",
+                "Move the job's commands into a script in the app and run that script."))
+        }
+        entries.push(encoded)
+    }
+    let owner = match user.clone() {
+        .Some(value) => value,
+        .None => match parent.config.user.clone() { .Some(value) => value, .None => "project-user" },
+    }
+    let state = "/tmp/lando-schedule-${sha256_hex("${ctx.app_root}\0${sidecar}\0${owner}")[0..SCHEDULE_STATE_DIGEST_LEN].clone()}".clone()
+    let argv = Vec.new<str>()
+    argv.push(SCHEDULE_HELPER.clone())
+    argv.push("schedule-serve")
+    argv.push("--state")
+    argv.push(state)
+    argv.push("--zone")
+    argv.push(zone.clone())
+    for job in entries.clone() {
+        argv.push("--job")
+        argv.push(job.clone())
+    }
+    let argv_bytes = 0u64
+    for part in argv.clone() { argv_bytes = argv_bytes + part.len() + 1 }
+    if argv_bytes > SCHEDULE_ARGV_MAX {
+        return .Err(validation_issue(
+            ["services", service.clone(), "schedule"],
+            "The scheduled jobs that ${sidecar} runs need ${argv_bytes} bytes of process arguments; the limit is ${SCHEDULE_ARGV_MAX}.",
+            "Move long job commands into scripts in the app and run those scripts."))
+    }
+    let config = parent.config.clone()
+    config.schedule = []
+    config.routes = []
+    config.ports = []
+    config.endpoints = .None
+    config.healthcheck = .None
+    config.readiness = .None
+    config.sqlite = .None
+    config.command = .None
+    config.entrypoint = .None
+    config.depends_on = []
+    match user.clone() {
+        .Some(value) => config.user = .Some(value),
+        .None => {},
+    }
+    let stores = Vec.new<StoreSpec>()
+    for store in parent.stores.clone() {
+        let copy = store.clone()
+        copy.initialization = .None
+        stores.push(copy)
+    }
+    let depends_on = Vec.new<plan.DependencyPlan>()
+    for edge in parent.depends_on.clone() { depends_on.push(edge.clone()) }
+    for edge in parent.config.depends_on.clone() {
+        let condition: plan.ServiceDependencyCondition = if edge.condition == "service_healthy" { .ServiceHealthy }
+            else if edge.condition == "service_completed_successfully" { .ServiceCompletedSuccessfully }
+            else { .ServiceStarted }
+        depends_on.push(plan.DependencyPlan { service: edge.service.clone(), condition, required: edge.required })
+    }
+    depends_on.push(plan.DependencyPlan { service: service.clone(), condition: .ServiceStarted, required: true })
+    let extensions = parent.extensions.clone()
+    if extensions.lookup("compose") is .None {
+        extensions.insert("compose", json_object([("stop_signal", json_str("SIGTERM"))]))
+    }
+    let provenance: Map<str, std.json.Value> = match parent.provenance.clone() {
+        .Some(map) => map,
+        .None => Map.new<str, std.json.Value>(),
+    }
+    provenance.insert("clonedBy", json_object([
+        ("feature", json_str("schedule.compile")),
+        ("from", json_str(service.clone())),
+    ]))
+    let healthcheck = plan.HealthcheckPlan {
+        kind: .None { command: .None, target: .None, url: .None, port: .None },
+        interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5,
+    }
+    let entry_command: plan.CommandSpec = .Argv { value: argv.clone() }
+    let draft = ServiceDraft {
+        name: sidecar.clone(),
+        config,
+        plan_type: parent.plan_type.clone(),
+        service_type_id: parent.service_type_id.clone(),
+        base: parent.base.clone(),
+        features: parent.features.clone(),
+        artifact: parent.artifact.clone(),
+        command: .None,
+        entrypoint: .Some(entry_command),
+        authored_command: .None,
+        authored_entrypoint: .None,
+        user: match user.clone() { .Some(value) => .Some(value), .None => parent.user.clone() },
+        environment: parent.environment.clone(),
+        normalized_environment: parent.normalized_environment.clone(),
+        authored_env_keys: parent.authored_env_keys.clone(),
+        app_mount: parent.app_mount.clone(),
+        mounts: parent.mounts.clone(),
+        stores,
+        data_trees: Vec.new(),
+        build_steps: derived_inherited_build_steps(parent.build_steps.clone()),
+        late_build_steps: Vec.new(),
+        endpoints: Vec.new(),
+        healthcheck: .Some(healthcheck),
+        readiness: .None,
+        readiness_source: .None,
+        listener_authority: .None,
+        depends_on,
+        host_aliases: parent.host_aliases.clone(),
+        working_directory: parent.working_directory.clone(),
+        document_root: parent.document_root.clone(),
+        resolved_webroot: parent.resolved_webroot.clone(),
+        resolved_document_root: parent.resolved_document_root.clone(),
+        planned_port: .None,
+        generated_certificate_port: .None,
+        certs: .None,
+        app_mount_target: parent.app_mount_target.clone(),
+        app_mount_read_only: parent.app_mount_read_only,
+        app_mount_excludes: parent.app_mount_excludes.clone(),
+        app_mount_includes: parent.app_mount_includes.clone(),
+        extensions,
+        route_hostname_env_keys: Vec.new(),
+        image_identity: parent.image_identity.clone(),
+        custom_image: parent.custom_image,
+        provenance: .Some(provenance),
+        tooling_tasks: Vec.new(),
+        launchers: Vec.new(),
+        connection_clients: Vec.new(),
+        connection_tasks: Vec.new(),
+        database: .None,
+        data_version: .None,
+        key_value_endpoint: .None,
+        log_sources: Vec.new(),
+        init: parent.init,
+        used_fields: Vec.new(),
+        store_owner: service.clone(),
+        derived_from: .Some(service.clone()),
+        generated_companion: true,
+        drop_storage_ownership: true,
+    }
+    .Ok(draft)
+}
+
+pub fn apply_schedule_sidecars(
+    ctx: PlannerContext,
+    drafts: Vec<ServiceDraft>,
+    document: Document,
+) -> std.Result<Vec<ServiceDraft>, Issue> {
+    let out = Vec.new<ServiceDraft>()
+    for draft in drafts.clone() {
+        let jobs = Vec.new<ScheduleJobSpec>()
+        for raw in draft.config.schedule.clone() {
+            match schedule_job_parse(raw) {
+                .Some(job) => jobs.push(job),
+                .None => return .Err(validation_issue(
+                    ["services", draft.name.clone(), "schedule"],
+                    "Invalid schedule job on service ${draft.name}.",
+                    "Fix each listed value."))
+            }
+        }
+        if jobs.len() == 0 { continue }
+        let zone = schedule_timezone(draft.clone())
+        if !schedule_zone_valid(zone.clone()) {
+            return .Err(validation_issue(
+                ["services", draft.name.clone(), "environment", "TZ"],
+                "Scheduled jobs for service ${draft.name} use TZ=${zone}, which is not a time zone name Lando knows.",
+                "Set TZ to an IANA zone name such as America/Chicago or UTC, with its exact capitalization."))
+        }
+        for group in schedule_groups(jobs) {
+            match schedule_companion_draft(ctx, draft, group.0, group.1, zone) {
+                .Ok(sidecar) => out.push(sidecar),
+                .Err(issue) => return .Err(issue),
+            }
+        }
+    }
+    let _ = document
+    .Ok(out)
+}

@@ -14,7 +14,7 @@ pub fn feature_storage(ctx: PlannerContext, mut draft: ServiceDraft) {
         match raw {
             .Str { value: target } => {
                 let target_text = target.clone()
-                let store = storage_store_name(ctx.data_slug.clone(), draft.name.clone(), target_text.clone())
+                let store = storage_store_name(ctx.data_slug, draft.name, target_text)
                 add_store(mut draft, StoreSpec {
                     name: store, target: target_text, scope: .Service, kind: .Data,
                     origin: .Authored,

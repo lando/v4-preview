@@ -27,9 +27,10 @@ pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>)
 }
 
 pub fn apply_app_features(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let context = ctx.clone()
     for feature in builtin_app_features() {
         let apply = feature.apply
-        match apply(ctx.clone(), mut drafts) {
+        match apply(context, mut drafts) {
             .Ok(_) => {},
             .Err(issue) => return .Err(issue.clone()),
         }

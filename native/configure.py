@@ -210,6 +210,10 @@ def write_handlers():
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
         print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+    if canonical(inv.command) == "schedule:run" {
+        let result = schedule_run(inv.clone())
+        if result is .Some(_) { return result }
+    }
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
         return .Some(finish(inv, static_cache_refresh()))

@@ -134,7 +134,7 @@ fn apply_adminer_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std
     for i in 0..drafts.len() {
         if drafts[i].plan_type != "adminer" { continue }
         let draft = drafts[i].clone()
-        env_text(mut draft, "LANDO_ADMINER_SERVERS", servers.clone())
+        env_text(mut draft, "LANDO_ADMINER_SERVERS", servers)
         for j in 0..targets.len() {
             match targets[j].password.clone() {
                 .Some(password) => env_set(mut draft, "LANDO_ADMINER_${j}_PASSWORD", password),

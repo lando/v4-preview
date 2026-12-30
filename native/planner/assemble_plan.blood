@@ -112,10 +112,10 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         let hostnames = Vec.new<str>()
         if draft.config.routes.len() > 0 {
             for route in draft.config.routes.clone() {
-                let hostname = evaluate_route_template(route.hostname.clone(), ctx.clone())
+                let hostname = evaluate_route_template(route.hostname, ctx)
                 let scheme = scheme_from_text(route.scheme.clone())
                 let target: Option<EndpointSpec> = if route.endpoint is .Some(_) {
-                    route_endpoint_for(draft.clone(), endpoint.clone(), route.clone())
+                    route_endpoint_for(draft, endpoint, route)
                 } else if route.scheme == "http" {
                     endpoint.clone()
                 } else {
@@ -159,7 +159,7 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
             let target: Option<EndpointSpec> = match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
             match target {
                 .Some(target) => {
-                    let hostname = default_route_hostname(draft.name.clone(), ctx.slug.clone(), "lndo.site")
+                    let hostname = default_route_hostname(draft.name, ctx.slug, "lndo.site")
                     let index = routes.len()
                     let endpoint_field: Option<plan.RouteEndpoint> = if target.name.is_empty() {
                         .Some(.Number { value: port_number(target.port).to_f64() })
@@ -500,6 +500,14 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
         }
         let service = rest[0..dot].clone()
         let member = rest[dot + 1..].clone()
+        if service == draft.name {
+            return .Err(Issue {
+                tag: "ConfigExpressionError".clone(),
+                path: path.clone(),
+                message: "Service ${draft.name} cannot read its own published facts.".clone(),
+                remediation: "Remove the self-reference; a service's published facts are only available after it resolves.".clone(),
+            })
+        }
         return fact_member_value(member, facts, service, path)
     }
     .Err(Issue {
@@ -527,7 +535,7 @@ fn eval_env_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, S
             return .Err(validation_issue(path, "Environment value has an unterminated expression.", "Close the {{ expression }}."))
         }
         let expr = tail[0..close].clone()
-        match eval_service_expression(expr, draft.clone(), facts.clone(), path.clone()) {
+        match eval_service_expression(expr, draft, facts, path) {
             .Ok(value) => parts.push(value),
             .Err(issue) => return .Err(issue),
         }
@@ -552,7 +560,7 @@ fn evaluate_service_environments(drafts: Vec<ServiceDraft>, facts: Map<str, Serv
         for key in keys {
             let .Some(.Str { value: text }) = updated.config.environment.lookup(key.clone()) else { continue }
             if !text.contains("{{") { continue }
-            match eval_env_template(key.clone(), text.clone(), updated.clone(), facts.clone()) {
+            match eval_env_template(key, text, updated, facts) {
                 .Ok(value) => {
                     updated.config.environment.insert(key.clone(), env_value_to_json(value))
                 },
@@ -604,7 +612,7 @@ fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.
             let name = sks[j].clone()
             let .Object { keys: fkeys, .. } = svs[j] else { continue }
             let used = Vec.new<str>()
-            for draft in drafts.clone() {
+            for draft in drafts.view_of() {
                 if draft.name == name {
                     for field in draft.used_fields.clone() { used.push(field.clone()) }
                 }
@@ -614,7 +622,7 @@ fn refuse_unused_fields(request: PlanRequest, drafts: Vec<ServiceDraft>) -> std.
                 let field = fks[k].clone()
                 if field == "type" { continue }
                 if field_is_used(used.clone(), field.clone()) { continue }
-                return .Err(unsupported_setting(["services".clone(), name.clone(), field]))
+                return .Err(unsupported_setting(["services", name.clone(), field]))
             }
         }
     }
@@ -639,12 +647,17 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     let drafts = Vec.new<ServiceDraft>()
     for name in service_names(document.clone()) {
         let .Some(config) = document.services.lookup(name.clone()) else { continue }
+        if config.parent is .Some(_) { continue }
         let reference = service_reference(config.clone())
         let draft = ServiceDraft {
             name: name.clone(), config, plan_type: reference.clone(),
             service_type_id: reference, base: "lando", features: [],
         }
         drafts.push(draft)
+    }
+    match validate_service_definitions(drafts.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
     }
     let reserved_keys = core_service_env_keys()
     for i in 0..drafts.len() {
@@ -680,6 +693,14 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         drafts[i] = draft
     }
     declare_app_endpoints(ctx, mut drafts)
+    match validate_authored_launchers(drafts.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    match validate_route_surfaces(ctx.clone(), drafts.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
     for draft in drafts.clone() {
         if draft.config.routes.len() > 0 { continue }
         let listeners = Vec.new<str>()
@@ -698,36 +719,59 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         }
     }
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
+    match validate_route_conflicts(ctx.clone(), route_pass.routes.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
     let local_ca = routes_use_https_or_certs(drafts.clone(), route_pass.routes.clone())
     match apply_app_features(ctx.clone(), mut drafts) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
-    for i in 0..drafts.len() {
-        let draft = drafts[i].clone()
-        mark_core_consumed_fields(mut draft)
-        drafts[i] = draft
+    let route_infos = Vec.new<(str, Option<RouteInfo>)>()
+    for i in 0..drafts.len() { route_infos.push((drafts[i].name.clone(), route_pass.infos[i].clone())) }
+    let sidecars = match apply_schedule_sidecars(ctx.clone(), drafts.clone(), document.clone()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
     }
-    match refuse_unused_fields(request.clone(), drafts.clone()) {
+    let combined_drafts = drafts.clone()
+    for sidecar in sidecars.clone() {
+        combined_drafts.push(sidecar.clone())
+        route_infos.push((sidecar.name.clone(), .None))
+    }
+    let (all_drafts, all_route_infos) = match materialize_derived_drafts(ctx.clone(), combined_drafts.clone(), document.clone(), route_infos) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    for i in 0..all_drafts.len() {
+        let draft = all_drafts[i].clone()
+        mark_core_consumed_fields(mut draft)
+        all_drafts[i] = draft
+    }
+    match refuse_unused_fields(request.clone(), all_drafts.clone()) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
     let services = Map.new<str, plan.ServicePlan>()
-    for i in 0..drafts.len() {
-        let draft = drafts[i].clone()
+    for i in 0..all_drafts.len() {
+        let draft = all_drafts[i].clone()
         let draft_name = draft.name.clone()
-        match finalize_service(ctx, mut draft, route_pass.infos[i].clone(), local_ca, resolved_at) {
+        match finalize_service(ctx, mut draft, all_route_infos[i].clone(), local_ca, resolved_at) {
             .Ok(plan_service) => services.insert(draft_name, plan_service),
             .Err(issue) => return .Err(issue),
         }
     }
-    let stores = build_stores(drafts.clone(), services.clone())
-    let file_sync_policy = build_file_sync_policy(drafts.clone())
-    let networking = build_networking(ctx.clone(), drafts.clone())
+    match validate_final_dependencies(services.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    let stores = build_stores(all_drafts.clone(), services.clone())
+    let file_sync_policy = build_file_sync_policy(all_drafts.clone())
+    let networking = build_networking(ctx.clone(), all_drafts.clone())
     let extensions = Map.new<str, std.json.Value>()
     extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
     extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))
-    extensions.insert("@lando/core/effective-tooling", effective_tooling_value(ctx.clone(), document.clone(), drafts.clone()))
+    extensions.insert("@lando/core/effective-tooling", effective_tooling_value(ctx.clone(), document.clone(), all_drafts.clone()))
     extensions.insert("@lando/core/invocation-authority", invocation_authority_value(ctx.clone(), document.clone(), route_pass.hosts))
     let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
     let metadata = plan.PlanMetadata { resolved_at, source: source.clone(), runtime: .V4 }
