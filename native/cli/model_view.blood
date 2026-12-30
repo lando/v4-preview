@@ -23,10 +23,10 @@ fn model_path(doc: config.Document, root: u64, source: str, parts: Vec<str>) -> 
         } else if key == "recipe" {
             if source != "merged" { return false }
             if node.kind == .String {
-                if !app.recipeIds().contains(node.text) { return false }
+                if !planner.recipeIds().contains(node.text) { return false }
                 if parts == ["recipe"] { found = true }
             } else {
-                if node.keys != ["id"] || !app.recipeIds().contains(lint_field(doc, id, "id")) { return false }
+                if node.keys != ["id"] || !planner.recipeIds().contains(lint_field(doc, id, "id")) { return false }
                 if parts == ["recipe", "id"] { found = true }
             }
         } else if key == "primary" {
@@ -44,7 +44,7 @@ fn model_path(doc: config.Document, root: u64, source: str, parts: Vec<str>) -> 
 priv fn public_types(doc: config.Document, node: config.Node) -> bool {
     if node.kind != .Object || node.keys.is_empty() || node.keys.len() > 16 { return false }
     let types: Vec<str> = []
-    for entry in app.builtins() { types.push(entry.id.clone()) }
+    for entry in planner.builtins() { types.push(entry.id.clone()) }
     for i in 0..node.keys.len() {
         let name = node.keys[i]
         let child = node.children[i]
@@ -70,8 +70,8 @@ fn summary_layer(doc: config.Document, root: u64, source: str) -> bool {
             if !static_slug(lint_field(doc, root, key)) { return false }
         } else if key == "recipe" && source != "resolved" {
             if node.kind == .String {
-                if !app.recipeIds().contains(node.text) { return false }
-            } else if node.keys != ["id"] || !app.recipeIds().contains(lint_field(doc, id, "id")) { return false }
+                if !planner.recipeIds().contains(node.text) { return false }
+            } else if node.keys != ["id"] || !planner.recipeIds().contains(lint_field(doc, id, "id")) { return false }
         } else if key == "runtime" && source != "resolved" {
             if !public_runtime(node) { return false }
         } else { return false }

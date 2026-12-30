@@ -1,0 +1,8 @@
+name: lando-image-volume
+services:
+  tool:
+    type: lando
+    image: "busybox:1.36"
+    command: sleep infinity
+    volumes:
+      - ./shared:/shared:ro

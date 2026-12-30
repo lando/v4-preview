@@ -1,0 +1,37 @@
+{
+ "document": {
+  "name": "node-ports-multi",
+  "services": {
+   "web": {
+    "type": "node:22",
+    "port": 3000,
+    "ports": [
+     {
+      "target": 3000,
+      "published": 8080,
+      "protocol": "tcp"
+     },
+     {
+      "target": 3000,
+      "published": 8443,
+      "protocol": "tcp"
+     }
+    ]
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-ports-multi",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "node-ports-multi",
+ "resolvedAt": "2026-12-30T09:33:33.908Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-ports-multi/.lando.yml",
+ "files": {}
+}

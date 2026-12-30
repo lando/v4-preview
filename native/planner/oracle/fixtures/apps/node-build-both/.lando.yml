@@ -1,0 +1,10 @@
+name: node-build-both
+services:
+  web:
+    type: "node:22"
+    build:
+      artifact:
+        - run: npm ci
+          user: root
+      app:
+        - npm start

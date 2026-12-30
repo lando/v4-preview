@@ -1,0 +1,9 @@
+name: node-storage-mixed
+services:
+  web:
+    type: "node:22"
+    storage:
+      - /var/one
+      - store: two
+        target: /two
+        scope: app

@@ -93,20 +93,20 @@ fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions
         return std.json.encode(results)
     }
     if !opts.files.is_empty() { fail .Arguments }
-    let extra: Vec<app.ServiceType> = []
+    let extra: Vec<planner.ServiceType> = []
     for row in plugins.list() { if row.trusted && !row.features.is_empty() { fail .Document } }
     for item in plugins.families()? {
         let resolution = item.resolution ?? fail .Document
         if item.base != "l337" || !item.extends.is_empty() || item.identity.is_some() ||
             resolution.defaults.is_some() || !resolution.features.is_empty() { fail .Document }
-        let versions: Vec<app.Version> = []
+        let versions: Vec<planner.Version> = []
         for key in item.versions {
-            versions.push(app.Version { key: key.clone(), artifact: item.artifacts.lookup(key) ?? fail .Manifest })
+            versions.push(planner.Version { key: key.clone(), artifact: item.artifacts.lookup(key) ?? fail .Manifest })
         }
         let image = item.artifacts.lookup("default") ?? ""
-        extra.push(app.ServiceType { id: item.id.clone(), defaultImage: image, defaultPort: item.port, versions })
+        extra.push(planner.ServiceType { id: item.id.clone(), defaultImage: image, defaultPort: item.port, versions })
     }
-    std.json.encode(app.resolveImages(yaml, extra) ?? fail .Document)
+    std.json.encode(planner.resolveImages(yaml, extra) ?? fail .Document)
 }
 
 layer PluginStorage: sdk.PluginStore needs { InstalledRegistry } {

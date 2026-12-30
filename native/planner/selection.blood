@@ -1,0 +1,81 @@
+namespace planner
+
+@derive(Copy, Eq, std.Json)
+pub enum Operation { Info, Restart, Start, Rebuild }
+
+@derive(Show, std.Json)
+pub struct SelectionError {
+    pub tag: str = "ServiceNotFoundError",
+    pub operation: str = "selectServices",
+    pub service: str,
+    pub message: str,
+    pub remediation: str,
+    pub requested: Vec<str>,
+    pub available: Vec<str>,
+}
+
+pub fn select(plan: Plan, op: Operation, requested: Vec<str>) -> Vec<str> fails { Issue, SelectionError } {
+    let available = Vec.new<str>()
+    // Plan is publicly constructible. Check the entire graph before any fast path.
+    validatePrimaryName(plan.primary)?
+    let indices = Map.new<str, u64>()
+    for s in plan.services {
+        indexService(mut indices, s.config.name)?
+        available.push(s.config.name.clone())
+    }
+    let primary = elect(plan.primary, indices)?
+    if primary != plan.primary {
+        fail invalid(["primary"], "Plan is missing its elected primary service.", "Set primary to $primary.")
+    }
+    validate(plan.services, indices)?
+    if requested.is_empty() { return available }
+    let unique = Vec.new<str>()
+    for name in requested {
+        if !unique.contains(name) { unique.push(name.clone()) }
+    }
+    for name in unique {
+        if available.contains(name) { continue }
+        let missing = if unique.contains("") { "" } else { name.clone() }
+        let message = if missing.is_empty() { "Service name cannot be empty." }
+            else { "Service $missing is not defined in ${plan.name}." }
+        let remediation = if available.is_empty() {
+            "Add a service to the Landofile, then retry with a defined service name."
+        } else { "Choose one of: ${std.text.join(available, ", ")}." }
+        fail SelectionError { service: missing, message, remediation, requested: unique.clone(), available: available.clone() }
+    }
+    if op == .Restart { return unique }
+    let ordered = Vec.new<str>()
+    if op == .Info {
+        for name in available { if unique.contains(name) { ordered.push(name.clone()) } }
+        return ordered
+    }
+    // Close over prerequisites, skipping absent optional targets.
+    let pending = Set.new<str>()
+    let queue = move unique
+    let cursor = 0u64
+    while cursor < queue.len() {
+        let name = queue[cursor].clone()
+        cursor += 1
+        if indices.get_view(name) is .Some(index) {
+            if !pending.insert(name.clone()) { continue }
+            for edge in plan.services[index].dependsOn { queue.push(edge.service.clone()) }
+        }
+    }
+    // Remove immediately during a sweep, matching the engine's stable ordering.
+    while pending.len() > 0 {
+        let before = pending.len()
+        for s in plan.services {
+            if !pending.contains(s.config.name) { continue }
+            let blocked = false
+            for edge in s.dependsOn { if pending.contains(edge.service) { blocked = true } }
+            if !blocked {
+                let _ = pending.remove(s.config.name)
+                ordered.push(s.config.name.clone())
+            }
+        }
+        if pending.len() == before {
+            fail invalid(["services"], "Cannot order all requested services.", "Check the plan for cyclic dependencies.")
+        }
+    }
+    ordered
+}

@@ -1,0 +1,7 @@
+name: node-primary-two
+primary: jobs
+services:
+  web:
+    type: "node:22"
+  jobs:
+    type: "node:24"
