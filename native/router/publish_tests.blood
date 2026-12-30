@@ -8,46 +8,54 @@ fn simple_route(host: str) -> plan.RoutePlan fails { plan.PortError } {
     }
 }
 
-fn write_state(root_file: str, cert: str, key: str) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let _ = write_atomic(root_file, cert, 384)?
-    let _ = write_atomic(key, cert, 384)?
-    .Ok(())
+fn test_owner(id: str, root: str) -> RouteOwner {
+    route_owner_from_root(id, root)
+}
+
+fn owned(owner: RouteOwner) -> Owner { RouteOwner.owner(owner) }
+
+fn write_state(root_file: str, cert: str, key: str) -> Result<(), RouteError> needs { std.sys.Fs } {
+    match state.write_atomic(root_file, cert, .Some(384)) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(RouteError.Io { message: e.message }),
+    }
+    match state.write_atomic(key, cert, .Some(384)) {
+        .Ok(_) => .Ok(()),
+        .Err(e) => .Err(RouteError.Io { message: e.message }),
+    }
 }
 
 test "apply writes route file, certificates and TLS config, reuses current material, and withdraws only its owner" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
         let dir = create_temp_dir("router-publish-")?
         defer remove_temp_dir(dir)
         let data_root = "${dir.path}/data"
         let ca = "${dir.path}/caroot"
         let root_pem = ensure_root(ca.clone(), "tester", "host")?
         let paths = route_paths("${data_root}/global")
-        let p = proxy_paths(paths.clone())
-        let owner_a = Owner { id: "alpha", owner_key: "aa".repeat(32) }
-        let owner_b = Owner { id: "beta", owner_key: "bb".repeat(32) }
+        let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
+        let owner_a = test_owner("alpha", "${dir.path}/alpha")
+        let owner_b = test_owner("beta", "${dir.path}/beta")
         let applied = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner_a.clone())?
         let now = std.sys.Clock.wall().ns / 1000000
         assert applied.app == "alpha" && applied.applied_routes.len() == 1
-        let file_a = route_file(p, owner_a.clone())
+        let file_a = route_file(p, owned(owner_a.clone()))
         assert std.sys.Fs.exists(file_a.clone())?
         let content = std.sys.Fs.read_text(file_a.clone())?
         assert parse_route_file_metadata(content) == Option.Some((1, "alpha"))
-        let certs = app_certificate_files(p, owner_a.clone())
+        let certs = app_certificate_files(p, owned(owner_a.clone()))
         assert std.sys.Fs.exists(certs.0.clone())? && std.sys.Fs.exists(certs.1.clone())?
         let cert = std.sys.Fs.read_text(certs.0.clone())?
         let key = std.sys.Fs.read_text(certs.1.clone())?
         assert certificate_pair_is_current(CertificateMaterial { certificate: cert.clone(), private_key: key.clone() },
             ["app.alpha.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root_pem.clone()))
-        // Mode of the private key is 0600; cert is 0644.
         assert std.sys.Fs.stat(certs.1.clone())?.mode & 511 == 384
         assert std.sys.Fs.stat(certs.0.clone())?.mode & 511 == 420
-        // Default certificate and TLS config and dashboard exist.
         let defaults = default_certificate_files(p, "lndo.site")
         assert std.sys.Fs.exists(defaults.0.clone())? && std.sys.Fs.exists(defaults.1.clone())?
         assert std.sys.Fs.exists(default_tls_file(p.clone()))?
         assert std.sys.Fs.exists(dashboard_config_file(p.clone()))?
         assert std.sys.Fs.read_text(default_issuer_file(p.clone(), "lndo.site"))? == root_pem
-        // A second apply with current material writes nothing (same inodes, unchanged modified time).
         let before_cert = std.sys.Fs.stat(certs.0.clone())?
         let before_key = std.sys.Fs.stat(certs.1.clone())?
         let before_route = std.sys.Fs.stat(file_a.clone())?
@@ -56,37 +64,35 @@ test "apply writes route file, certificates and TLS config, reuses current mater
         assert std.sys.Fs.stat(certs.0.clone())?.inode == before_cert.inode
         assert std.sys.Fs.stat(certs.1.clone())?.inode == before_key.inode
         assert std.sys.Fs.stat(file_a.clone())?.inode == before_route.inode
-        // A second owner gets its own files and does not disturb the first.
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.beta.lndo.site")?], owner_b.clone())?
-        let file_b = route_file(p.clone(), owner_b.clone())
-        let certs_b = app_certificate_files(p.clone(), owner_b.clone())
+        let file_b = route_file(p.clone(), owned(owner_b.clone()))
+        let certs_b = app_certificate_files(p.clone(), owned(owner_b.clone()))
         assert std.sys.Fs.exists(file_b.clone())? && std.sys.Fs.exists(certs_b.0.clone())?
         withdraw_owner_routes(paths.clone(), owner_a.clone())?
         assert !std.sys.Fs.exists(file_a)?
         assert !std.sys.Fs.exists(certs.0)? && !std.sys.Fs.exists(certs.1)?
         assert std.sys.Fs.exists(file_b)?
         assert std.sys.Fs.exists(certs_b.0)?
-        // Withdrawing the last owner leaves the router's dashboard intact.
         withdraw_owner_routes(paths, owner_b)?
         assert std.sys.Fs.exists(dashboard_config_file(p))?
     }
 }
 
 test "wrong-name certificate pair is reissued on apply" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
         let dir = create_temp_dir("router-publish-reissue-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
         let root_pem = ensure_root(ca.clone(), "tester", "host")?
         let paths = route_paths("${dir.path}/data/global")
-        let p = proxy_paths(paths.clone())
-        let owner = Owner { id: "alpha", owner_key: "cc".repeat(32) }
+        let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
+        let owner = test_owner("alpha", "${dir.path}/alpha")
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner.clone())?
-        let certs = app_certificate_files(p.clone(), owner.clone())
+        let certs = app_certificate_files(p, owned(owner.clone()))
         let now = std.sys.Clock.wall().ns / 1000000
         let other = issue_leaf(ca.clone(), CertificateSpec { cn: "wrong.example.test", sans: ["wrong.example.test"] }, now)?
         let _ = write_state(certs.0.clone(), other.0.certificate.clone(), certs.1.clone())?
-        let _ = write_atomic(certs.1.clone(), other.0.private_key.clone(), 384)?
+        assert state.write_atomic(certs.1.clone(), other.0.private_key.clone(), .Some(384)) is .Ok
         let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let replaced = std.sys.Fs.read_text(certs.0.clone())?
         let replaced_key = std.sys.Fs.read_text(certs.1.clone())?
@@ -96,14 +102,14 @@ test "wrong-name certificate pair is reissued on apply" {
 }
 
 test "uncoverable HTTPS hostname and unattributable route file fail before writing" {
-    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
         let dir = create_temp_dir("router-publish-refuse-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
         let _ = ensure_root(ca.clone(), "tester", "host")?
         let paths = route_paths("${dir.path}/data/global")
-        let p = proxy_paths(paths.clone())
-        let owner = Owner { id: "alpha", owner_key: "dd".repeat(32) }
+        let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
+        let owner = test_owner("alpha", "${dir.path}/alpha")
         let bad = plan.RoutePlan {
             priority: Option.Some(65540), hostname: "*.localhost", scheme: .Https, service: "web", endpoint: Option.None,
             path_prefix: Option.None, filters: Option.None,
@@ -111,10 +117,93 @@ test "uncoverable HTTPS hostname and unattributable route file fail before writi
         }
         let refused = apply_routes(paths.clone(), Option.Some(ca.clone()), [bad], owner.clone())
         assert refused is .Err(_)
-        assert !std.sys.Fs.exists(route_file(p.clone(), owner.clone()))?
-        // An existing route file without our metadata refuses replacement.
-        let _ = write_atomic(route_file(p.clone(), owner.clone()), "http:\n  routers: {}\n", 420)?
+        assert !std.sys.Fs.exists(route_file(p.clone(), owned(owner.clone())))?
+        assert state.write_atomic(route_file(p.clone(), owned(owner.clone())), "http:\n  routers: {}\n", .Some(420)) is .Ok
         let refused2 = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner)
         assert refused2 is .Err(_)
+    }
+}
+
+test "publication recovers after a crash at key, cert, owner YAML and withdrawal" {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
+        let dir = create_temp_dir("router-publish-recover-")?
+        defer remove_temp_dir(dir)
+        let ca = "${dir.path}/caroot"
+        let root_pem = ensure_root(ca.clone(), "tester", "host")?
+        let paths = route_paths("${dir.path}/data/global")
+        let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
+        let owner = test_owner("alpha", "${dir.path}/alpha")
+        let route = simple_route("app.alpha.lndo.site")?
+        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
+        let certs = app_certificate_files(p.clone(), owned(owner.clone()))
+        let file = route_file(p.clone(), owned(owner.clone()))
+        let now = std.sys.Clock.wall().ns / 1000000
+        let _ = state.remove_file(certs.0.clone())?
+        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
+        assert certificate_pair_is_current(
+            CertificateMaterial { certificate: std.sys.Fs.read_text(certs.0.clone())?, private_key: std.sys.Fs.read_text(certs.1.clone())? },
+            ["app.alpha.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root_pem.clone()),
+        )
+        let _ = state.remove_file(certs.1.clone())?
+        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
+        assert std.sys.Fs.exists(certs.1.clone())?
+        let before = std.sys.Fs.stat(certs.0.clone())?
+        let _ = state.remove_file(file.clone())?
+        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
+        assert std.sys.Fs.exists(file.clone())?
+        assert std.sys.Fs.stat(certs.0.clone())?.inode == before.inode
+        let pending = "${p.global_app_root}/proxy-traefik/pending-withdrawals/${RouteOwner.owner_key(owner)}.json"
+        std.sys.Fs.make_dir_all("${p.global_app_root}/proxy-traefik/pending-withdrawals")?
+        assert state.write_atomic(pending.clone(), "{\"id\":\"alpha\"}\n", .Some(384)) is .Ok
+        withdraw_owner_routes(paths.clone(), owner.clone())?
+        assert !std.sys.Fs.exists(file)?
+        assert !std.sys.Fs.exists(certs.0)?
+        withdraw_owner_routes(paths, owner)?
+        assert !std.sys.Fs.exists(pending)?
+    }
+}
+
+test "warm apply repairs issuer-only drift without rewriting certificates" {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli, FileGraphProof } {
+        let dir = create_temp_dir("router-publish-issuer-")?
+        defer remove_temp_dir(dir)
+        let ca = "${dir.path}/caroot"
+        let root_pem = ensure_root(ca.clone(), "tester", "host")?
+        let paths = route_paths("${dir.path}/data/global")
+        let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
+        let owner = test_owner("alpha", "${dir.path}/alpha")
+        let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner.clone())?
+        let certs = app_certificate_files(p.clone(), owned(owner.clone()))
+        let file = route_file(p.clone(), owned(owner.clone()))
+        let issuer = default_issuer_file(p.clone(), "lndo.site")
+        let before_cert = std.sys.Fs.stat(certs.0.clone())?
+        let before_key = std.sys.Fs.stat(certs.1.clone())?
+        let before_route = std.sys.Fs.stat(file.clone())?
+        assert state.write_atomic(issuer.clone(), "stale-issuer\n", .Some(420)) is .Ok
+        let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner)?
+        assert std.sys.Fs.read_text(issuer)? == root_pem
+        assert std.sys.Fs.stat(certs.0.clone())?.inode == before_cert.inode
+        assert std.sys.Fs.stat(certs.1.clone())?.inode == before_key.inode
+        assert std.sys.Fs.stat(file)?.inode == before_route.inode
+    }
+}
+
+test "route owner comes from recorded plan identity, not a caller path string" {
+    let identity = plan.AppIdentity { app_root: "/srv/app", owner_key: sha256_hex("owner\u{0}/srv/app") }
+    let owner = route_owner_from_identity("renamed", identity)
+    assert RouteOwner.id(owner.clone()) == "renamed"
+    assert RouteOwner.owner_key(owner) == sha256_hex("owner\u{0}/srv/app")
+    assert RouteOwner.owner_key(route_owner_from_root("demo", "/srv/app")) == RouteOwner.owner_key(route_owner_from_root("other", "/srv/app"))
+}
+
+test "stale CAROOT lock file does not block setup" {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
+        let dir = create_temp_dir("router-caroot-lock-")?
+        defer remove_temp_dir(dir)
+        let ca = "${dir.path}/caroot"
+        std.sys.Fs.make_dir_all(ca.clone())?
+        assert state.write_atomic("${ca}/.lando-root.lock", "stale", .Some(384)) is .Ok
+        let pem = ensure_root(ca, "tester", "host")?
+        assert root_pem_is_usable(pem)
     }
 }

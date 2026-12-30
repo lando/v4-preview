@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
     ffi: Ffi {}
-    deps: [Dep { name: "plan", caps: [] }, Dep { name: "platform", caps: [.Env, .Process] }]
+    deps: [Dep { name: "plan", caps: [] }, Dep { name: "platform", caps: [.Env, .Process] }, Dep { name: "state", caps: [.Fs, .Env, .Clock] }]
 }

@@ -1,0 +1,50 @@
+namespace router
+
+pub struct ExpectedGraph {
+    pub owner: RouteOwner
+    pub routes: Vec<plan.RoutePlan>
+    pub transports: Vec<Option<str>>
+    pub https_identities: Vec<str>
+    pub default_names: Vec<str>
+    pub generation: str
+}
+
+/// Live route graph and served-certificate proof. Unit tests supply a layer
+/// that does not sleep and does not write. Production talks to Traefik.
+pub service RouteProof {
+    fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError>;
+    fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError>;
+}
+
+/// Test double: advertised 80/443 and immediate acceptance. Not a production guess.
+pub layer FileGraphProof: RouteProof needs {} {
+    fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> {
+        let _ = paths
+        .Ok(AdvertisedPorts { http: 80, https: 443 })
+    }
+    fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError> {
+        let _ = expected
+        .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https })
+    }
+}
+
+pub fn authorities_for(routes: Vec<plan.RoutePlan>, ports: AdvertisedPorts) -> Vec<(str, str, u64)> {
+    let out = Vec.new<(str, str, u64)>()
+    for route in routes {
+        let schemes = route_schemes(route)
+        for i in 0..schemes.len() {
+            let scheme = schemes[i].clone()
+            let port = if scheme == "http" { ports.http } else { ports.https }
+            out.push((scheme.clone(), route.hostname.clone(), port))
+        }
+    }
+    out
+}
+
+pub fn expected_owner_router_count(routes: Vec<plan.RoutePlan>) -> u64 {
+    let named = 0u64
+    for route in routes {
+        named += route_schemes(route).len()
+    }
+    named + https_upgrade_indexes(routes).len()
+}
