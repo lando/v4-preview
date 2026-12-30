@@ -1,0 +1,351 @@
+namespace router
+
+// ---------------------------------------------------------------------------
+// JSON / YAML scalar text
+// ---------------------------------------------------------------------------
+
+pub fn hex4(c: u32) -> str {
+    let digits = "0123456789abcdef"
+    let out = "\\u"
+    out.push(std.text.from_scalar(digits.byte((((c >> 12) & 15).to_u64())).to_u32()))
+    out.push(std.text.from_scalar(digits.byte((((c >> 8) & 15).to_u64())).to_u32()))
+    out.push(std.text.from_scalar(digits.byte((((c >> 4) & 15).to_u64())).to_u32()))
+    out.push(std.text.from_scalar(digits.byte(((c & 15).to_u64())).to_u32()))
+    out
+}
+
+fn push_hex_byte(mut out: str, b: u8) {
+    let digits = "0123456789ABCDEF"
+    out.push(std.text.from_scalar(digits.byte((b >> 4).to_u64()).to_u32()))
+    out.push(std.text.from_scalar(digits.byte((b & 15).to_u64()).to_u32()))
+}
+
+/// JSON.stringify-compatible quoting for a UTF-8 string.
+pub fn json_quote(value: str) -> str {
+    let out = "\""
+    for c in value.chars() {
+        if c == 34 { out.push("\\\"") }
+        else if c == 92 { out.push("\\\\") }
+        else if c == 8 { out.push("\\b") }
+        else if c == 9 { out.push("\\t") }
+        else if c == 10 { out.push("\\n") }
+        else if c == 12 { out.push("\\f") }
+        else if c == 13 { out.push("\\r") }
+        else if c < 32 { out.push(hex4(c)) }
+        else { out.push(std.text.from_scalar(c)) }
+    }
+    out.push("\"")
+    out
+}
+
+/// doubleQuoteYamlScalar: JSON quoting plus YAML 1.1 control, line-break and BOM escapes.
+pub fn double_quote_yaml_scalar(value: str) -> str {
+    let out = "\""
+    for c in value.chars() {
+        if c == 34 { out.push("\\\"") }
+        else if c == 92 { out.push("\\\\") }
+        else if c == 8 { out.push("\\b") }
+        else if c == 9 { out.push("\\t") }
+        else if c == 10 { out.push("\\n") }
+        else if c == 12 { out.push("\\f") }
+        else if c == 13 { out.push("\\r") }
+        else if c < 32 || c >= 0x7f && c <= 0x9f || c == 0x2028 || c == 0x2029 || c == 0xfeff || c == 0xfffe || c == 0xffff {
+            out.push(hex4(c))
+        } else { out.push(std.text.from_scalar(c)) }
+    }
+    out.push("\"")
+    out
+}
+
+// Go template runs before YAML parsing, even in comments.
+pub fn quote_template_text(value: str) -> str {
+    std.text.replace(double_quote_yaml_scalar(value), "{{", "{\\u007b")
+}
+
+fn is_ascii_lower(c: u8) -> bool { c >= 97 && c <= 122 }
+fn is_ascii_digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+fn lower_ascii(s: str) -> str {
+    let out = ""
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 65 && c <= 90 { out.push(std.text.from_scalar((c + 32).to_u32())) }
+        else { out.push(std.text.from_scalar(c.to_u32())) }
+    }
+    out
+}
+
+fn is_ambiguous_word(value: str) -> bool {
+    let v = lower_ascii(value)
+    v == "true" || v == "false" || v == "null" || v == "yes" || v == "no" ||
+        v == "on" || v == "off" || v == "y" || v == "n"
+}
+
+fn is_exponent(n: str) -> bool {
+    let i = 0u64
+    if i < n.len() && (n.byte(i) == 43 || n.byte(i) == 45) { i += 1 }
+    if i >= n.len() || !(n.byte(i) == 101 || n.byte(i) == 69) { return false }
+    i += 1
+    if i < n.len() && (n.byte(i) == 43 || n.byte(i) == 45) { i += 1 }
+    if i >= n.len() { return false }
+    while i < n.len() {
+        if !is_ascii_digit(n.byte(i)) { return false }
+        i += 1
+    }
+    true
+}
+
+fn is_integer(n: str) -> bool {
+    let i = 0u64
+    if i < n.len() && (n.byte(i) == 43 || n.byte(i) == 45) { i += 1 }
+    if i >= n.len() { return false }
+    if is_ascii_digit(n.byte(i)) {
+        while i < n.len() {
+            if !is_ascii_digit(n.byte(i)) { return false }
+            i += 1
+        }
+        return true
+    }
+    if i + 1 >= n.len() { return false }
+    let p = std.text.ascii_lower(n.byte(i + 1))
+    i += 2
+    if i >= n.len() { return false }
+    if p == 111 {
+        while i < n.len() {
+            let c = n.byte(i)
+            if !(c >= 48 && c <= 55) { return false }
+            i += 1
+        }
+        return true
+    }
+    if p == 120 {
+        while i < n.len() {
+            let c = std.text.ascii_lower(n.byte(i))
+            if !(is_ascii_digit(c) || c >= 97 && c <= 102) { return false }
+            i += 1
+        }
+        return true
+    }
+    if p == 98 {
+        while i < n.len() {
+            let c = n.byte(i)
+            if !(c == 48 || c == 49) { return false }
+            i += 1
+        }
+        return true
+    }
+    false
+}
+
+fn is_legacy_radix(v: str) -> bool {
+    let i = 0u64
+    if i < v.len() && (v.byte(i) == 43 || v.byte(i) == 45) { i += 1 }
+    if i + 2 >= v.len() || v.byte(i) != 48 { return false }
+    let p = std.text.ascii_lower(v.byte(i + 1))
+    i += 2
+    if p == 98 {
+        if i >= v.len() { return false }
+        while i < v.len() {
+            let c = v.byte(i)
+            if !(c == 48 || c == 49 || c == 95) { return false }
+            i += 1
+        }
+        return true
+    }
+    if p == 120 {
+        if i >= v.len() { return false }
+        while i < v.len() {
+            let c = std.text.ascii_lower(v.byte(i))
+            if !(is_ascii_digit(c) || c >= 97 && c <= 102 || c == 95) { return false }
+            i += 1
+        }
+        return true
+    }
+    false
+}
+
+fn is_float_mathematical(n: str) -> bool {
+    let i = 0u64
+    if i < n.len() && (n.byte(i) == 43 || n.byte(i) == 45) { i += 1 }
+    let start = i
+    let digits = 0u64
+    let dots = 0u64
+    while i < n.len() {
+        let c = n.byte(i)
+        if is_ascii_digit(c) {
+            digits += 1
+            i += 1
+            continue
+        }
+        if c == 46 {
+            dots += 1
+            if dots > 1 { return false }
+            i += 1
+            continue
+        }
+        break
+    }
+    if digits == 0 && dots == 0 { return false }
+    if start == i { return false }
+    if i == n.len() { return true }
+    if n.byte(i) == 101 || n.byte(i) == 69 { return is_exponent(n[i..]) }
+    false
+}
+
+fn is_sexagesimal(v: str) -> bool {
+    let i = 0u64
+    if i < v.len() && (v.byte(i) == 43 || v.byte(i) == 45) { i += 1 }
+    if i >= v.len() || !is_ascii_digit(v.byte(i)) { return false }
+    i += 1
+    while i < v.len() && (is_ascii_digit(v.byte(i)) || v.byte(i) == 95) { i += 1 }
+    if i >= v.len() || v.byte(i) != 58 { return false }
+    while i < v.len() && v.byte(i) == 58 {
+        i += 1
+        if i >= v.len() || !is_ascii_digit(v.byte(i)) { return false }
+        i += 1
+        if i < v.len() && is_ascii_digit(v.byte(i)) { i += 1 }
+    }
+    if i < v.len() && v.byte(i) == 46 {
+        i += 1
+        while i < v.len() && (is_ascii_digit(v.byte(i)) || v.byte(i) == 95) { i += 1 }
+    }
+    i == v.len()
+}
+
+fn is_timestamp(v: str) -> bool {
+    if v.len() < 8 || !is_ascii_digit(v.byte(0)) || !is_ascii_digit(v.byte(1)) ||
+        !is_ascii_digit(v.byte(2)) || !is_ascii_digit(v.byte(3)) || v.byte(4) != 45 { return false }
+    let i = 5u64
+    let m = 0u64
+    while i < v.len() && m < 2 && is_ascii_digit(v.byte(i)) {
+        i += 1
+        m += 1
+    }
+    if m == 0 || i >= v.len() || v.byte(i) != 45 { return false }
+    i += 1
+    let d = 0u64
+    while i < v.len() && d < 2 && is_ascii_digit(v.byte(i)) {
+        i += 1
+        d += 1
+    }
+    if d == 0 { return false }
+    if i == v.len() { return true }
+    v.byte(i) == 84 || v.byte(i) == 116
+}
+
+fn is_core_inf_nan(v: str) -> bool {
+    let l = lower_ascii(v)
+    let body = if l.starts_with("+") || l.starts_with("-") { l[1..].clone() } else { l }
+    body == ".inf" || body == ".nan"
+}
+
+fn is_plain_safe(value: str) -> bool {
+    if value.is_empty() || value.byte(0) == 64 { return false }
+    if value.ends_with(":") || value == "~" || value == "-" || value == ":" || value == "?" ||
+        value == "---" || value == "..." { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let ok = c >= 65 && c <= 90 || c >= 97 && c <= 122 || is_ascii_digit(c) ||
+            c == 46 || c == 95 || c == 126 || c == 58 || c == 47 || c == 64 || c == 43 || c == 45
+        if !ok { return false }
+    }
+    if is_ambiguous_word(value) { return false }
+    let numeric = std.text.replace(value, "_", "")
+    if is_exponent(numeric) || is_integer(numeric) || is_legacy_radix(value) ||
+        is_float_mathematical(numeric) || is_sexagesimal(value) || is_timestamp(value) ||
+        is_core_inf_nan(value) { return false }
+    true
+}
+
+fn is_safe_plain_key(key: str) -> bool {
+    if key.is_empty() { return false }
+    let first = key.byte(0)
+    if !(first >= 65 && first <= 90 || first >= 97 && first <= 122 || first == 95) { return false }
+    for i in 1..key.len() {
+        let c = key.byte(i)
+        let ok = c >= 65 && c <= 90 || c >= 97 && c <= 122 || is_ascii_digit(c) ||
+            c == 95 || c == 46 || c == 47 || c == 45
+        if !ok { return false }
+    }
+    !is_ambiguous_word(key) && !is_exponent(key)
+}
+
+fn yaml_scalar_text(value: str) -> str {
+    if is_plain_safe(value) { return value.clone() }
+    double_quote_yaml_scalar(value)
+}
+
+fn yaml_mapping_key_text(key: str, indent: str) -> str {
+    let text = if is_safe_plain_key(key) { key.clone() } else { double_quote_yaml_scalar(key) }
+    if text.len() > 1024 { return "? $text\n$indent" }
+    text
+}
+
+// ---------------------------------------------------------------------------
+// Ordered YAML document
+// ---------------------------------------------------------------------------
+
+pub enum Yaml {
+    Str(str)
+    Num(u64)
+    Bool(bool)
+    Null
+    List(Vec<Yaml>)
+    Map(Vec<(str, Yaml)>)
+    Action(str)
+}
+
+struct Emitted { text: str, block: bool }
+
+fn emit_scalar(value: str) -> str {
+    if value.contains("{{") { quote_template_text(value) } else { yaml_scalar_text(value) }
+}
+
+fn emit_yaml(value: Yaml, indent: str) -> Emitted {
+    match value {
+        .Str(v) => Emitted { text: emit_scalar(v), block: false },
+        .Bool(v) => Emitted { text: if v { "true" } else { "false" }, block: false },
+        .Num(v) => {
+            let text = ""
+            std.text.push_u64(mut text, v)
+            Emitted { text: text, block: false }
+        },
+        .Null => Emitted { text: "null", block: false },
+        .Action(v) => Emitted { text: "\"$v\"", block: false },
+        .List(items) => {
+            if items.is_empty() { return Emitted { text: "[]", block: false } }
+            let child_indent = "${indent}  "
+            let lines = Vec.new<str>()
+            for item in items {
+                let child = emit_yaml(item, child_indent)
+                lines.push("- ${child.text}")
+            }
+            Emitted { text: std.text.join(lines, "\n$indent"), block: true }
+        },
+        .Map(entries) => {
+            if entries.is_empty() { return Emitted { text: "{}", block: false } }
+            let child_indent = "${indent}  "
+            let lines = Vec.new<str>()
+            for entry in entries {
+                let key = entry.0
+                let item = entry.1
+                let name = if key.contains("{{") {
+                    "? ${quote_template_text(key)}\n$indent"
+                } else { yaml_mapping_key_text(key, indent) }
+                let child = emit_yaml(item, child_indent)
+                if child.block {
+                    lines.push("$name:\n$child_indent${child.text}")
+                } else {
+                    lines.push("$name: ${child.text}")
+                }
+            }
+            Emitted { text: std.text.join(lines, "\n$indent"), block: true }
+        },
+    }
+}
+
+pub fn render_dynamic_yaml(document: Yaml) -> str {
+    let body = emit_yaml(document, "").text
+    "${body}\n"
+}
+

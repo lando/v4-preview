@@ -1,0 +1,182 @@
+namespace router
+
+fn read_fixture(name: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text("router/fixtures/${name}.yml") ?? ""
+}
+
+fn owner(id: str, root: str) -> Owner {
+    Owner { id: id.clone(), ownerKey: sha256_hex("owner\u{0}${root}") }
+}
+
+test "renders the reference route file byte for byte for an HTTPS route with upgrade companion" {
+    provide { std.sys.Host } {
+        let app = owner("one", "/srv/app")
+        let route = Route {
+            priority: 65540, hostname: "demo.lndo.site", scheme: "https", service: "web",
+            backend: Backend { service: "web", protocol: "http", port: 8080 },
+        }
+        let text = render_traefik_dynamic_config([route], app, Option.None, Option.None)
+        assert text == read_fixture("one")
+    }
+}
+
+test "renders wildcard, prefix, both-scheme and all filters like the reference" {
+    provide { std.sys.Host } {
+        let app = owner("mixed", "/srv/app")
+        let route0 = Route {
+            priority: 65549, hostname: "web*.app.lndo.site", scheme: "both", service: "web", pathPrefix: .Some("/api"),
+            filters: [
+                Filter { kind: "stripPrefix", prefix: .Some("/old") },
+                Filter { kind: "addPrefix", prefix: .Some("/new") },
+                Filter { kind: "requestHeader", header: .Some("X-Request"), value: .Some("yes: \"quoted\"\nnext") },
+                Filter { kind: "responseHeader", header: .Some("X-Response"), value: .Some("false") },
+                Filter { kind: "redirect", to: .Some("https://example.com/new?q=one#two"), permanent: .Some(true) },
+            ],
+            backend: Backend { service: "web", protocol: "http", port: 8080, host: .Some("edge.example.test") },
+        }
+        let route1 = Route {
+            priority: 3, hostname: "*.wild.app.lndo.site", scheme: "http", service: "web", pathPrefix: .Some("/v1"),
+            backend: Backend { service: "web", protocol: "https", port: 8443 },
+        }
+        let text = render_traefik_dynamic_config([route0, route1], app, Option.None, Option.None)
+        assert text == read_fixture("mixed")
+    }
+}
+
+test "renders dashboard and default TLS configuration like the reference" {
+    provide { std.sys.Host } {
+        assert render_traefik_dashboard_config("lndo.site") == read_fixture("dashboard")
+        let tls = TlsFiles { certFile: "/etc/traefik/dynamic/certs/default-lndo.site.crt", keyFile: "/etc/traefik/dynamic/certs/default-lndo.site.key" }
+        assert render_traefik_default_tls_config(tls) == read_fixture("tlsdefault")
+    }
+}
+
+test "escapes Go template delimiters in every free-text route field" {
+    let hostile = "{{ env `SECRET` }}"
+    let app = owner("app-${hostile.clone()}", "/srv/app")
+    let route = Route {
+        priority: 65540, hostname: "lit.demo.lndo.site", scheme: "http", service: "web",
+        pathPrefix: .Some("/p/${hostile}"),
+        filters: [
+            Filter { kind: "requestHeader", header: .Some("X-Req"), value: .Some(hostile.clone()) },
+        ],
+        backend: Backend { service: "web", protocol: "http", port: 8080, host: .Some(hostile.clone()) },
+    }
+    let yaml = render_traefik_dynamic_config([route], app, Option.None, Option.None)
+    let ns = route_namespace(app)
+    assert yaml.contains("{\\u007b env `SECRET` }}")
+    assert parse_route_file_metadata(yaml) == Option.Some((1, app.id.clone()))
+}
+
+test "rule quoting matches the reference test table" {
+    let base = Route {
+        priority: 2, hostname: "demo.lndo.site", scheme: "http", service: "web",
+        backend: Backend { service: "web", protocol: "http", port: 8080 },
+    }
+    let route = base.clone()
+    route.pathPrefix = .Some("/a`b")
+    assert route_rule(route) == "Host(\"demo.lndo.site\") && PathPrefix(\"/a`b\")"
+    let inject = base.clone()
+    inject.pathPrefix = .Some("/x`) || Host(`other.test")
+    assert route_rule(inject) == "Host(\"demo.lndo.site\") && PathPrefix(\"/x`) || Host(`other.test\")"
+    let quoted = base.clone()
+    quoted.pathPrefix = .Some("/x\") || Host(\"other.test")
+    assert route_rule(quoted) == "Host(\"demo.lndo.site\") && PathPrefix(\"/x\\\") || Host(\\\"other.test\")"
+    let slashes = base.clone()
+    slashes.pathPrefix = .Some("/a\\b\\\"c")
+    assert route_rule(slashes) == "Host(\"demo.lndo.site\") && PathPrefix(\"/a\\\\b\\\\\\\"c\")"
+    let controls = base.clone()
+    controls.pathPrefix = .Some("/\u{0}\u{8}\u{c}\n\t\r\u{7f}")
+    assert route_rule(controls) == "Host(\"demo.lndo.site\") && PathPrefix(\"/\\u0000\\u0008\\u000c\\n\\t\\r\\u007f\")"
+    let wild = base.clone()
+    wild.hostname = "*.API.*.SITE"
+    assert route_rule(wild) == "HostRegexp(\"^[a-z0-9-]+\\\\.api\\\\.[a-z0-9-]+\\\\.site$\")"
+}
+
+test "priorities occupy disjoint bands with path-prefix widening" {
+    let base = Route {
+        priority: 2, hostname: "app.lndo.site", scheme: "https", service: "web",
+        backend: Backend { service: "web", protocol: "http", port: 80 },
+    }
+    assert route_priority(base.clone()) == 65540
+    let exact = base.clone()
+    exact.pathPrefix = .Some("/api")
+    assert route_priority(exact) == 65543
+    let wild = base.clone()
+    wild.hostname = "*.app.lndo.site"
+    assert route_priority(wild) == 3
+    let wild_path = wild.clone()
+    wild_path.pathPrefix = .Some("/v1")
+    assert route_priority(wild_path) == 5
+    let capped = base.clone()
+    let long_prefix = "/"
+    long_prefix.push(std.text.repeat("a", 70000))
+    capped.pathPrefix = Option.Some(long_prefix)
+    assert route_priority(capped) == ROUTE_PRIORITY_MAX
+    assert ROUTE_PRIORITY_MAX == 131075
+}
+
+fn route_for(host: str, scheme: str, prefix: Option<str>) -> Route {
+    Route {
+        priority: 2, hostname: host.clone(), scheme: scheme.clone(), service: "web", pathPrefix: prefix.clone(),
+        backend: Backend { service: "web", protocol: "http", port: 8080 },
+    }
+}
+
+test "HTTPS upgrade companions cover HTTPS-only routes and skip shared HTTP matches" {
+    let routes: Vec<Route> = [
+        route_for("only.demo.lndo.site", "https", Option.None),
+        route_for("both.demo.lndo.site", "both", Option.None),
+        route_for("paired.demo.lndo.site", "https", Option.None),
+        route_for("paired.demo.lndo.site", "http", Option.None),
+        route_for("nested.demo.lndo.site", "https", .Some("/api")),
+        route_for("nested.demo.lndo.site", "http", Option.None),
+        route_for("*.wild.demo.lndo.site", "https", .Some("/v1")),
+    ]
+    assert https_upgrade_indexes(routes) == [0u64, 4u64, 6u64]
+}
+
+test "certificate hostnames sort exact names before wildcards and map partial wildcards" {
+    assert certificate_name_for_hostname("app.lndo.site") == Option.Some("app.lndo.site")
+    assert certificate_name_for_hostname("*.app.lndo.site") == Option.Some("*.app.lndo.site")
+    assert certificate_name_for_hostname("web*.app.lndo.site") == Option.Some("*.app.lndo.site")
+    assert certificate_name_for_hostname("*.localhost") == Option.None
+    assert certificate_name_for_hostname("*.API.*.SITE") == Option.None
+    let routes: Vec<Route> = [
+        Route { priority: 2, hostname: "*.b.lndo.site", scheme: "https", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } },
+        Route { priority: 2, hostname: "z.lndo.site", scheme: "https", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } },
+        Route { priority: 2, hostname: "a.lndo.site", scheme: "https", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } },
+        Route { priority: 2, hostname: "skip.lndo.site", scheme: "http", service: "web", backend: Backend { service: "web", protocol: "http", port: 80 } },
+    ]
+    assert https_hostnames(routes) == ["a.lndo.site", "z.lndo.site", "*.b.lndo.site"]
+}
+
+test "route reload digests and metadata ownership checks match reference semantics" {
+    let owner_key = "ab".repeat(32)
+    assert is_owner_route_file_name("routes-${owner_key}.yml")
+    assert !is_owner_route_file_name("routes-demo.yml")
+    assert !is_owner_route_file_name("routes-${owner_key}.txt")
+    let content = "${render_route_file_metadata("demo")}\nhttp:\n"
+    assert is_owner_layout_route_file("routes-${owner_key}.yml", content)
+    assert !is_owner_layout_route_file("routes-demo.yml", content)
+    assert !is_owner_layout_route_file("routes-${owner_key}.yml", "http:\n")
+    assert parse_route_file_metadata("# lando-route-file: {\"version\":2,\"app\":\"demo\"}\n") is Option.None
+    assert parse_route_file_metadata("http:\n# lando-route-file: {\"version\":1,\"app\":\"demo\"}\n") is Option.None
+    let digest = route_reload_digest([Option.Some("a"), Option.None])
+    assert digest == sha256_hex("[{\"present\":true,\"value\":\"a\"},{\"present\":false}]")
+}
+
+test "default certificate names encode the domain like encodeURIComponent" {
+    assert encode_uri_component("hello world/x@y") == "hello%20world%2Fx%40y"
+    let names = default_certificate_names("sub.test")
+    assert names.0 == "default-sub.test.crt"
+    assert default_certificate_common_name("lndo.site") == "*.lndo.site"
+    assert default_certificate_common_name("localhost") == "localhost"
+    assert default_certificate_hostnames("lndo.site") == ["*.lndo.site", "lndo.site", "traefik.lndo.site"]
+    assert default_proof_hostnames("localhost") == ["localhost", "traefik.localhost"]
+}
+
+test "root PEM usability rejects text without a certificate body" {
+    assert !root_pem_is_usable("not a certificate")
+    assert !root_pem_is_usable("-----BEGIN CERTIFICATE-----\nnot base64!!\n-----END CERTIFICATE-----")
+}
