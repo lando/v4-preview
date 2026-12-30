@@ -47,6 +47,20 @@ class Npm(PeerCase):
         self.assertFalse(list(self.cache.glob("sources/.staging-*")))
         return result.stdout.strip()
 
+    def test_private_metadata_does_not_authorize_another_tarball_origin(self) -> None:
+        data = archive({"package/tool": b"xyz"})
+        token = "fixture-only"
+        with self.peer() as registry_peer, self.peer() as mirror:
+            dist = {"tarball": mirror.url + "/pkg.tgz", "integrity": sri(data)}
+            registry_peer.routes["/%40scope%2Ftool"] = json.dumps({"versions": {"1.0.0": {"dist": dist}}}).encode()
+            mirror.routes["/pkg.tgz"] = data
+            self.probe(registry_peer.url, BEARER=token)
+            self.assertEqual(registry_peer.requests[0][1]["Authorization"], "Bearer " + token)
+            self.assertNotIn("Authorization", mirror.requests[0][1])
+            for record in self.cache.rglob("*"):
+                if record.is_file():
+                    self.assertNotIn(token.encode(), record.read_bytes())
+
     def test_exact_tarball_and_package_file_pins(self) -> None:
         data = archive({"package/bin/tool": b"abc", "package/link": "bin/tool", "package/dir": "bin"})
         with self.peer() as peer:
