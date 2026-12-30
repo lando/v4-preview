@@ -247,3 +247,12 @@ At the time of this first-run capture, native refused `apps:poweroff`. The refer
 powered off the native app and its disposable engine after recording that
 refusal. Both managed sockets were gone at the end. This comparison does not
 exercise global Traefik or the managed SSH service.
+
+### Remaining `apps:poweroff` differences
+
+- `landofileEvents` is `skipped` with a reason, because poweroff never reads a
+  Landofile. A project's own stop hooks do not run. The reference runs them and
+  warns `LANDO_EVENTS_SKIPPED` when a Landofile is broken.
+- Text output has no task tree for deleted scratch apps and no boxed summary.
+- An app recorded on another engine is a failure instead of `skipped`.
+- A global app on a provider other than `lando` is refused.
