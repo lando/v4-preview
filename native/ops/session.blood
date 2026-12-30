@@ -190,8 +190,12 @@ fn AppSession.engine_selection(session: AppSession, readiness: provider_runtime.
 /// taken fails here; what `act` found is the caller's to keep.
 fn AppSession.mutate(session: AppSession, act: (state.AppMutation) -> ())
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    let app = state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }
-    match state.with_in_use(session.paths, .Shared, { => state.with_app_mutation(session.paths, app, act) }) {
+    with_app_lock(session.paths, state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }, act)?
+}
+
+fn with_app_lock(paths: state.Paths, app: state.AppRef, act: (state.AppMutation) -> ())
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    match state.with_in_use(paths, .Shared, { => state.with_app_mutation(paths, app, act) }) {
         .Ok(.Ok(_)) => {},
         .Ok(.Err(error)) => fail lock_failure(error),
         .Err(error) => fail lock_failure(error),

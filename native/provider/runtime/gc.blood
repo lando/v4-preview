@@ -81,26 +81,43 @@ pub fn gc_ownership(paths: state.Paths, provider: str) -> Vec<OwnershipRow>
         let key = std.text.strip_suffix(entry.name, ".json") ?? continue
         if key.len() != 64 || !std.enc.is_lower_hex(key) { fail invalid }
         let .Ok(.Some(raw)) = state.resource_ownership_bucket(paths, plugin, key).read() else { fail invalid }
-        let text = state.encode_json(raw)
-        let inventory = std.json.decode<ReceiptInventory>(text) ?? fail invalid
-        if inventory.providerId != provider || key != inventory.ownerKey ||
-            key != sha256_hex("owner\0${inventory.appRoot}") { fail invalid }
-        let members = Vec.new<str>()
-        for group in inventory.groups {
-            for item in group.resources {
-                if item.volumeScope == .Some("global") { continue }
-                if item.appRoot != inventory.appRoot || item.ownerKey != key || item.providerId != provider ||
-                    item.dataRoot != .Some(paths.roots.user_data_root.clone()) ||
-                    item.identityDigest != .Some(resource_digest(item)) { fail invalid }
-                members.push("${item.kind}:${item.nativeName}")
-            }
-        }
-        if !members.is_empty() {
-            rows.push(OwnershipRow { root: inventory.appRoot.clone(), apps: inventory.appIds.clone(), members,
-                proof: sha256_hex(text), inventory })
-        }
+        let row = read_ownership(raw, paths, provider, key)?
+        if !row.members.is_empty() { rows.push(row) }
     }
     rows
+}
+
+/// What Lando noted for the app at this folder.
+pub fn ownership_at(paths: state.Paths, provider: str, root: str) -> Option<OwnershipRow>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let key = sha256_hex("owner\0$root")
+    match state.resource_ownership_bucket(paths, provider_plugin(provider)?, key).read() {
+        .Ok(.None) => .None,
+        .Ok(.Some(raw)) => {
+            let row = read_ownership(raw, paths, provider, key)?
+            if row.members.is_empty() { .None } else { .Some(row) }
+        },
+        .Err(error) => fail state_failure("resource-ownership.read", error),
+    }
+}
+
+fn read_ownership(raw: state.Json, paths: state.Paths, provider: str, key: str) -> OwnershipRow fails { Failure } {
+    let invalid = invalid_record("gc.ownership")
+    let text = state.encode_json(raw)
+    let inventory = std.json.decode<ReceiptInventory>(text) ?? fail invalid
+    if inventory.providerId != provider || key != inventory.ownerKey ||
+        key != sha256_hex("owner\0${inventory.appRoot}") { fail invalid }
+    let members = Vec.new<str>()
+    for group in inventory.groups {
+        for item in group.resources {
+            if item.volumeScope == .Some("global") { continue }
+            if item.appRoot != inventory.appRoot || item.ownerKey != key || item.providerId != provider ||
+                item.dataRoot != .Some(paths.roots.user_data_root.clone()) ||
+                item.identityDigest != .Some(resource_digest(item)) { fail invalid }
+            members.push("${item.kind}:${item.nativeName}")
+        }
+    }
+    OwnershipRow { root: inventory.appRoot.clone(), apps: inventory.appIds.clone(), members, proof: sha256_hex(text), inventory }
 }
 
 pub struct RetainedVolumes {

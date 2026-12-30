@@ -137,7 +137,7 @@ fn remove_prepared_files(record: plan.AppliedAppPlan, paths: state.Paths) -> boo
     let owner = record_owner(record).owner_key()
     let copies = "${paths.roots.user_data_root}/private-mounts/$owner"
     let removed = false
-    for dir in [router.service_certificates_owner_dir(paths.certs_dir, owner), "$copies/$PROVIDER_ID"] {
+    for dir in [router.service_certificates_owner_dir(paths.certs_dir, owner), "$copies/${record.provider}"] {
         let there = std.sys.Fs.exists(dir) ?? true
         match try std.sys.Fs.remove_tree(dir) {
             .Ok(_) => if there { removed = true },

@@ -140,7 +140,7 @@ fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation
         std.sys.Unix, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
     let keep_data = is_set(input, "keep-data")
     if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
-    let options = ops.DestroyOptions { confirmed: true, keep_data }
+    let options = ops.DestroyOptions { confirmed: true, yes: is_set(input, "yes"), keep_data }
     if unconfirmed(id, ops.destroy_steps(options), destroy_question(keep_data), input, inv) is .Some(refusal) { return refusal }
     match try ops.destroy(request, options) {
         .Ok(done) => completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv),
