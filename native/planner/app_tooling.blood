@@ -92,6 +92,18 @@ fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value
         .Some(value) => fields.push(("whenStopped", json_str(value))),
         .None => {},
     }
+    match task.dir {
+        .Some(value) => fields.push(("dir", json_str(value))),
+        .None => {},
+    }
+    if task.env.len() > 0 {
+        let env = Vec.new<(str, std.json.Value)>()
+        for key in task.env.keys_view() {
+            let .Some(value) = task.env.lookup(key.clone()) else { continue }
+            env.push((key.clone(), env_value_to_json(value)))
+        }
+        fields.push(("env", json_object(env)))
+    }
     json_object(fields)
 }
 

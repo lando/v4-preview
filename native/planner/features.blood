@@ -5,15 +5,6 @@ namespace planner
 pub fn feature_noop(_ctx: PlannerContext, mut _draft: ServiceDraft) {
 }
 
-fn env_value_text(raw: std.json.Value) -> Option<str> {
-    match raw {
-        .Str { value } => .Some(value.clone()),
-        .Bool { value } => .Some(if value { "true" } else { "false" }),
-        .Number { value } => .Some(value.text.clone()),
-        _ => .None,
-    }
-}
-
 pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
     let keys = Vec.new<str>()
     for key in draft.config.environment.keys_view() { keys.push(key.clone()) }
@@ -21,14 +12,16 @@ pub fn feature_env(ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.authored_env_keys = keys.clone()
     for key in keys {
         let .Some(raw) = draft.config.environment.lookup(key.clone()) else { continue }
-        let value = env_value_text(raw) ?? ""
-        env_set(mut draft, key, .String { value })
+        if draft.environment.contains(key.clone()) { continue }
+        match json_env_value(raw) {
+            .Some(value) => env_set(mut draft, key, value),
+            .None => {},
+        }
     }
-    let data_name = if ctx.data_slug.is_empty() { ctx.app_name.clone() } else { ctx.data_slug.clone() }
     env_text(mut draft, "LANDO", "ON")
     env_text(mut draft, "LANDO_APP_NAME", ctx.app_name.clone())
     env_text(mut draft, "LANDO_APP_KIND", "user")
-    env_text(mut draft, "LANDO_PROJECT", data_name)
+    env_text(mut draft, "LANDO_PROJECT", ctx.slug.clone())
     env_text(mut draft, "LANDO_SERVICE_API", "4")
     env_text(mut draft, "LANDO_SERVICE_NAME", draft.name.clone())
     env_text(mut draft, "LANDO_SERVICE_TYPE", draft.plan_type.clone())

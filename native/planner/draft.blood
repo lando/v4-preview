@@ -8,6 +8,7 @@ pub struct PlannerContext {
     pub data_root: str,
     pub app_name: str,
     pub slug: str,
+    pub data_name: str,
     pub data_slug: str,
     pub repo_group_key: Option<str>,
     pub source: str,
@@ -90,6 +91,8 @@ pub struct ToolingTaskSpec {
     pub description: str,
     pub wrapper: bool = false,
     pub when_stopped: Option<str> = .None,
+    pub dir: Option<str> = .None,
+    pub env: Map<str, plan.EnvironmentValue> = Map.new<str, plan.EnvironmentValue>(),
 }
 
 pub struct LauncherSpec {
@@ -119,6 +122,9 @@ pub struct ServiceDraft {
     pub build_steps: Vec<BuildStepSpec> = [],
     pub endpoints: Vec<EndpointSpec> = [],
     pub healthcheck: Option<plan.HealthcheckPlan> = .None,
+    pub readiness: Option<plan.HealthcheckPlan> = .None,
+    pub readiness_source: Option<plan.ServicePlanReadinessSource> = .None,
+    pub log_sources: Option<Vec<plan.LogSource>> = .None,
     pub listener_authority: Option<plan.ListenerAuthority> = .None,
     pub host_aliases: Vec<plan.HostAliasPlan> = [],
     pub working_directory: Option<str> = .None,
@@ -142,6 +148,92 @@ pub struct ServiceDraft {
     pub data_version: Option<plan.ServiceDataVersion> = .None,
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
     pub init: bool = true,
+}
+
+pub fn json_env_value(raw: std.json.Value) -> Option<plan.EnvironmentValue> {
+    match raw {
+        .Str { value } => .Some(.String { value: value.clone() }),
+        .Bool { value } => .Some(.String { value: if value { "true" } else { "false" } }),
+        .Number { value } => .Some(.String { value: value.text.clone() }),
+        .Object { .. } => {
+            let tag = object_str(raw.clone(), "_tag") ?? ""
+            if tag == "SecretRef" {
+                let .Some(reference) = object_str(raw.clone(), "reference") else { return .None }
+                return .Some(.SecretRef { value: plan.SecretRef { _tag: .SecretRef, reference } })
+            }
+            if tag == "BoundText" {
+                let .Some(parts_raw) = object_field(raw.clone(), "parts") else { return .None }
+                let .List { items } = parts_raw else { return .None }
+                let parts = Vec.new<plan.BoundTextPart>()
+                for item in items.view_of() {
+                    match item {
+                        .Str { value } => parts.push(.String { value: value.clone() }),
+                        .Object { .. } => {
+                            let .Some(reference) = object_str(item.clone(), "reference") else { return .None }
+                            let encoding: plan.BoundTextReferenceEncoding = match object_str(item.clone(), "encoding") {
+                                .Some(name) => if name == "uri-component" { .UriComponent } else { .Raw },
+                                .None => .Raw,
+                            }
+                            parts.push(.BoundTextReference { value: plan.BoundTextReference { reference, encoding } })
+                        },
+                        _ => return .None,
+                    }
+                }
+                return .Some(.BoundText { value: plan.BoundText { _tag: .BoundText, parts } })
+            }
+            if tag == "RouteText" {
+                let .Some(parts_raw) = object_field(raw.clone(), "parts") else { return .None }
+                let .List { items } = parts_raw else { return .None }
+                let parts = Vec.new<plan.RouteTextPart>()
+                for item in items.view_of() {
+                    match item {
+                        .Str { value } => parts.push(.String { value: value.clone() }),
+                        .Object { .. } => {
+                            let .Some(service) = object_str(item.clone(), "service") else { return .None }
+                            let member: Option<plan.RouteUrlPartMember> = match object_str(item.clone(), "member") {
+                                .Some(name) => if name == "hostname" { .Some(.Hostname) }
+                                    else if name == "origin" { .Some(.Origin) }
+                                    else if name == "publicPort" { .Some(.PublicPort) }
+                                    else if name == "scheme" { .Some(.Scheme) }
+                                    else { return .None },
+                                .None => .None,
+                            }
+                            let encoding: plan.RouteUrlPartEncoding = match object_str(item.clone(), "encoding") {
+                                .Some(name) => if name == "uri-component" { .UriComponent } else { .Raw },
+                                .None => .Raw,
+                            }
+                            parts.push(.RouteUrlPart { value: plan.RouteUrlPart { service, member, encoding } })
+                        },
+                        _ => return .None,
+                    }
+                }
+                return .Some(.RouteText { value: plan.RouteText { _tag: .RouteText, parts } })
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn object_field(raw: std.json.Value, key: str) -> Option<std.json.Value> {
+    match raw {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == key { return .Some(vs[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+pub fn object_str(raw: std.json.Value, key: str) -> Option<str> {
+    match object_field(raw, key) {
+        .Some(.Str { value }) => .Some(value.clone()),
+        _ => .None,
+    }
 }
 
 pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {
@@ -212,9 +304,11 @@ pub fn passthrough_bind(source: str, target: str, read_only: bool) -> plan.Mount
 }
 
 pub fn context_from_request(move req: PlanRequest, slug: str, data_slug: str) -> PlannerContext {
+    let data_name = if req.data_name.is_empty() { req.document.name.clone() } else { req.data_name.clone() }
     PlannerContext {
         host: req.host, app_root: req.app_root, data_root: req.data_root,
-        app_name: req.document.name.clone(), slug: slug.clone(), data_slug: data_slug.clone(),
+        app_name: req.document.name.clone(), slug: slug.clone(), data_name,
+        data_slug: data_slug.clone(),
         repo_group_key: req.repo_group_key.clone(), source: req.source, resolved_at: req.resolved_at, files: req.files,
         capabilities: req.capabilities,
     }
