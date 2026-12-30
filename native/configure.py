@@ -160,6 +160,8 @@ with open("cli/catalog.blood", "w") as out:
     for command_id, spec in (catalog.get("commandsMeta") or {}).items():
         for spelling in spec.get("spellings") or [command_id]:
             spellings.append((spelling, command_id))
+    if Path("cli/fold.blood").is_file():
+        spellings.append(("experimental:config:fold", "experimental:config:fold"))
     spellings.sort()
     print("fn spelling_owner(token: str) -> str {", file=out)
     for spelling, command_id in spellings:
