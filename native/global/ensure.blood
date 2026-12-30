@@ -195,7 +195,7 @@ fn served_ports(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngin
 fn refuse_ports(error: provider_runtime.Failure, ports: router.TraefikPublishPorts, lists: router.PortLists, mut refused: Map<u64, str>) -> bool {
     let .Http { operation, body, .. } = error else { return false }
     if operation != "container.start" && operation != "container.create" { return false }
-    let refusal = router.publish_refusal(body, [ports.http, ports.https]) ?? return false
+    let refusal = router.publish_refusal(body.expose(), [ports.http, ports.https]) ?? return false
     let known = refused.len()
     for port in refusal.ports { refused.insert(port, refusal.reason.clone()) }
     if refusal.unprivileged_start is .Some(first) {

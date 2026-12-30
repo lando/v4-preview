@@ -1,0 +1,5 @@
+name: host-step-syntax
+services:
+  web: { type: node:22 }
+events:
+  post-start: [{ service: ":host", cmd: "make; echo é $?" }]

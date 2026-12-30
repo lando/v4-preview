@@ -1,0 +1,272 @@
+namespace planner
+
+// The value of an expression planning can settle: one that reads the app, its
+// recipe options, or what another service offers. A secret or a public address
+// is a binding, which stays one: it can be joined to text or URL encoded only.
+
+enum Reading {
+    Missing,
+    Plain { value: std.json.Value },
+    Bound { value: plan.EnvironmentValue },
+}
+
+struct ReadScope {
+    slug: str,
+    recipe: std.json.Value,
+    facts: Map<str, ServiceFacts>,
+    // The user's variables that the setting reads.
+    environment: std.json.Value = json_object([]),
+    // The service whose setting this is, and the port it listens on.
+    service: str = "",
+    port: Option<i64> = .None,
+}
+
+fn app_scope(document: std.json.Value, slug: str) -> ReadScope {
+    ReadScope { slug: slug.clone(), recipe: object_field(object_field(document, "recipe") ?? json_null(), "options") ?? json_null(), facts: Map.new<str, ServiceFacts>() }
+}
+
+fn site_scope(app: ReadScope, site: landofile.Site) -> ReadScope {
+    let scope = app.clone()
+    scope.environment = site.environment.clone()
+    scope
+}
+
+fn unsupported_read(path: Vec<str>, expr: landofile.Expr) -> Issue {
+    Issue {
+        tag: "Unsupported", path: path.clone(), message: "Unsupported expression ${expression_source(expr)}.",
+        remediation: "Read app.name, app.slug, a recipe option, or services.<name>.connectionUrl, .port, .url or .creds.<member>.",
+    }
+}
+
+fn expression_error(path: Vec<str>, message: str, remediation: str) -> Issue {
+    Issue { tag: "ConfigExpressionError", path: path.clone(), message: message.clone(), remediation: remediation.clone() }
+}
+
+fn binding_error(path: Vec<str>, message: str) -> Issue {
+    expression_error(path, message, "Copy bindings directly, concatenate text, or use url.encodeComponent(); other helpers require literal values.")
+}
+
+fn reading_of(value: Option<plan.EnvironmentValue>) -> Reading {
+    match value {
+        .None => .Missing,
+        .Some(.String { value: text }) => .Plain { value: json_str(text) },
+        .Some(bound) => .Bound { value: bound.clone() },
+    }
+}
+
+fn secret_binding(name: str) -> plan.EnvironmentValue { .SecretRef { value: plan.SecretRef { _tag: .SecretRef, reference: name.clone() } } }
+
+fn text_reading(text: Option<str>) -> Reading { if text is .Some(value) { .Plain { value: json_str(value) } } else { .Missing } }
+
+fn port_reading(port: Option<i64>) -> Reading { if port is .Some(number) { .Plain { value: json_i64(number) } } else { .Missing } }
+
+fn route_reading(service: str, member: str) -> Reading {
+    let part: Option<plan.RouteUrlPartMember> = match member { "hostname" => .Some(.Hostname), "origin" => .Some(.Origin), "publicPort" => .Some(.PublicPort), "scheme" => .Some(.Scheme), _ => .None }
+    .Bound { value: .RouteText { value: plan.RouteText { _tag: .RouteText, parts: [.RouteUrlPart { value: plan.RouteUrlPart { service: service.clone(), member: part, encoding: .Raw } }] } } }
+}
+
+fn creds_reading(creds: Option<plan.ServiceCreds>, member: str) -> Option<Reading> {
+    let .Some(own) = creds else { return .Some(.Missing) }
+    .Some(match member {
+        "user" => text_reading(.Some(own.user.clone())),
+        "database" => text_reading(.Some(own.database.clone())),
+        "password" => reading_of(.Some(own.password.clone())),
+        "rootPassword" => reading_of(own.root_password.clone()),
+        _ => return .None,
+    })
+}
+
+// None is a read this planner does not know.
+fn service_reading(scope: ReadScope, service: str, members: Vec<str>) -> Option<Reading> {
+    if members.is_empty() { return .None }
+    let .Some(facts) = scope.facts.lookup(service) else { return .Some(.Missing) }
+    match members[0] {
+        "creds" => if members.len() == 2 { creds_reading(facts.creds, members[1]) } else { .None },
+        _ if members.len() > 1 => .None,
+        "connectionUrl" => .Some(reading_of(facts.connection_url.clone())),
+        "port" => .Some(port_reading(facts.port)),
+        member => if is_route_fact(member) { .Some(route_reading(service, member)) } else { .None },
+    }
+}
+
+fn path_reading(scope: ReadScope, head: str, names: Vec<str>) -> Option<Reading> {
+    match head {
+        "env" => if names.len() == 1 { .Some(if object_field(scope.environment, names[0]) is .Some(value) { .Plain { value } } else { .Missing }) } else { .None },
+        "app" => if names.len() == 1 && (names[0] == "name" || names[0] == "slug") { .Some(text_reading(.Some(scope.slug.clone()))) } else { .None },
+        "router" => if names.len() == 1 && names[0] == "defaultDomain" { .Some(text_reading(.Some("lndo.site"))) } else { .None },
+        "service" => if names.len() != 1 { .None } else if names[0] == "port" { .Some(port_reading(scope.port)) } else if is_route_fact(names[0]) { .Some(route_reading(scope.service, names[0])) } else { .None },
+        "secrets" => if names.len() == 1 && landofile.secret_reference_ok(names[0]) { .Some(.Bound { value: secret_binding(names[0]) }) } else { .None },
+        "services" => if names.is_empty() { .None } else { service_reading(scope, names[0], names[1..].to_vec()) },
+        _ => .None,
+    }
+}
+
+fn read_path(scope: ReadScope, path: Vec<str>, expr: landofile.Expr) -> std.Result<Reading, Issue> {
+    let .Path { head, segs } = expr else { return .Err(unsupported_read(path, expr)) }
+    if head == "recipe" { return call_helper(scope, path, landofile.call_expr("default", [expr.clone(), landofile.literal_null()])) }
+    let names: Vec<str> = []
+    for segment in segs {
+        let .Some(name) = segment_name(segment) else { return .Err(unsupported_read(path, expr)) }
+        names.push(name)
+    }
+    let .Some(reading) = path_reading(scope, head, names) else { return .Err(unsupported_read(path, expr)) }
+    .Ok(reading)
+}
+
+fn call_helper(scope: ReadScope, path: Vec<str>, call: landofile.Expr) -> std.Result<Reading, Issue> {
+    let value = try { landofile.eval_expr(call, landofile.Scope { recipe: scope.recipe.clone(), has_recipe: true })? } catch {
+        landofile.Error { message, remediation, .. } => return .Err(expression_error(path, message, remediation)),
+    }
+    .Ok(if value is .Null { .Missing } else { .Plain { value } })
+}
+
+fn require_reading(path: Vec<str>, expr: landofile.Expr, reading: Reading) -> std.Result<Reading, Issue> {
+    if !(reading is .Missing) { return .Ok(reading.clone()) }
+    let set = if expr is .Path { head, .. } { head == "env" } else { false }
+    .Err(expression_error(path, "${expression_source(expr)} is not ${if set { "set" } else { "available" }}.", "Supply the value, or give a default such as default(${expression_source(expr)}, '')."))
+}
+
+fn read_plain(scope: ReadScope, path: Vec<str>, expr: landofile.Expr, user: str) -> std.Result<std.json.Value, Issue> {
+    match require_reading(path, expr, read_expression(scope, path, expr)?)? {
+        .Plain { value } => .Ok(value.clone()),
+        _ => .Err(binding_error(path, "${user} cannot consume a binding.")),
+    }
+}
+
+fn read_call(scope: ReadScope, path: Vec<str>, callee: str, args: Vec<landofile.Expr>) -> std.Result<Reading, Issue> {
+    let helper = "Helper \"${callee}\""
+    if args.len() == 2 && (callee == "and" || callee == "or") {
+        let left = read_plain(scope, path, args[0], helper)?
+        return .Ok(.Plain { value: if landofile.truthy(left) == (callee == "and") { read_plain(scope, path, args[1], helper)? } else { left } })
+    }
+    if callee == "default" && args.len() == 2 {
+        if read_expression(scope, path, args[0])? is .Missing { return .Ok(.Plain { value: read_plain(scope, path, args[1], helper)? }) }
+        return .Ok(.Plain { value: read_plain(scope, path, args[0], helper)? })
+    }
+    let bindable = callee == "concat" || callee == "url.encodeComponent" && args.len() == 1
+    let readings: Vec<Reading> = []
+    for i in 0..args.len() {
+        let reading = read_expression(scope, path, args[i])?
+        if !(callee == "get" && i == 0) { reading = require_reading(path, args[i], reading)? }
+        if reading is .Bound { .. } && !bindable { return .Err(binding_error(path, "${helper} cannot consume a binding.")) }
+        readings.push(reading)
+    }
+    if readings.any({ reading => reading is .Bound { .. } }) { return join_bindings(path, callee, readings) }
+    let values: Vec<landofile.Expr> = []
+    for reading in readings { values.push(.Literal(if reading is .Plain { value } { value.clone() } else { json_null() })) }
+    call_helper(scope, path, landofile.call_expr(callee, values))
+}
+
+fn join_bindings(path: Vec<str>, callee: str, readings: Vec<Reading>) -> std.Result<Reading, Issue> {
+    let values: Vec<plan.EnvironmentValue> = []
+    for reading in readings {
+        if reading is .Bound { value } { values.push(value.clone()) }
+        else if reading is .Plain { value: .Str { value: text } } { values.push(.String { value: text.clone() }) }
+        else { return .Err(expression_error(path, "Helper \"${callee}\" expected a string value.", "Fix the {{ }} expression.")) }
+    }
+    if callee == "concat" { return .Ok(.Bound { value: join_values(path, values)? }) }
+    let .Some(encoded) = encode_env_component(values[0]) else { return .Err(binding_error(path, "Repeated binding encoding is unsupported.")) }
+    .Ok(.Bound { value: encoded })
+}
+
+fn join_values(path: Vec<str>, values: Vec<plan.EnvironmentValue>) -> std.Result<plan.EnvironmentValue, Issue> {
+    let .Some(joined) = concat_env_values(values) else {
+        return .Err(expression_error(path, "A public URL and a secret cannot share one environment value; split them into two variables.",
+            "Split the public URL and secret into two environment variables."))
+    }
+    .Ok(joined)
+}
+
+fn read_expression(scope: ReadScope, path: Vec<str>, expr: landofile.Expr) -> std.Result<Reading, Issue> {
+    match expr {
+        .Literal(value) => .Ok(if value is .Null { .Missing } else { .Plain { value: value.clone() } }),
+        .Path { .. } => read_path(scope, path, expr),
+        .Call { callee, args } => read_call(scope, path, callee, args),
+        .Cond { pred, yes, no } => {
+            let taken = if landofile.truthy(read_plain(scope, path, pred.get(), "A condition")?) { yes } else { no }
+            read_expression(scope, path, taken.get())
+        },
+    }
+}
+
+fn takes_scalar(value: std.json.Value, path: Vec<str>) -> bool {
+    match value { .Str { .. } | .Number { .. } => true, .Bool { .. } => path.len() > 2 && path[2] == "dotenv", _ => false }
+}
+
+// What a setting holds once its expressions are read. Only one that takes a
+// binding may read a secret or a public address.
+fn read_setting(app: ReadScope, site: landofile.Site) -> std.Result<std.json.Value, Issue> {
+    let scope = site_scope(app, site)
+    let path = path_words(site.destination)
+    let template = site.template
+    let bindable = landofile.secret_binding_path(site.destination) || landofile.secret_command_path(site.destination)
+    let values: Vec<plan.EnvironmentValue> = []
+    for piece in template.pieces {
+        match piece {
+            .Text(text) => values.push(.String { value: text.clone() }),
+            .Secret { name, .. } => values.push(secret_binding(name)),
+            .Code(expr) => match require_reading(path, expr, read_expression(scope, path, expr)?)? {
+                .Bound { value } => values.push(value.clone()),
+                .Plain { value } => {
+                    if template.whole && !takes_scalar(value, path) {
+                        return .Err(expression_error(path, "This field takes text; the expression must return text or a finite number.",
+                            "Return text or a finite number instead of a boolean, null, or collection."))
+                    }
+                    if value is .Object { .. } || value is .List { .. } { return .Err(unsupported_read(path, expr)) }
+                    values.push(.String { value: landofile.as_text(value) })
+                },
+                .Missing => {},
+            },
+            _ => return .Err(unsupported_setting(path)),
+        }
+    }
+    let joined = join_values(path, values)?
+    if !bindable && !(joined is .String { .. }) { return .Err(binding_error(path, "${std.text.join(path, ".")} cannot hold a secret or a public address.")) }
+    .Ok(env_value_to_json(joined))
+}
+
+fn is_service_site(site: landofile.Site) -> bool {
+    is_planned_expression(site.destination) && !is_command_path(site.destination) && (reads_scope(site, "service") || reads_scope(site, "services"))
+}
+
+// The document without the settings at these sites.
+fn without_settings(document: std.json.Value, sites: Vec<landofile.Site>) -> std.json.Value {
+    let out = document.clone()
+    for site in sites {
+        let owner = site.destination[0..if path_words(site.destination)[2] == "environment" { 3 } else { 2 }]
+        let .Some(settings) = value_at(out, owner) else { continue }
+        let .Key(field) = site.destination[owner.len()] else { continue }
+        out = replace_at(out, owner, json_without(settings, field))
+    }
+    out
+}
+
+// Fills in what services read of each other. A setting can decide what its own
+// service publishes, so a service's facts are read once its settings are in.
+fn settle_service_settings(ctx: PlannerContext, resolved: std.json.Value, document: Document, pending: Vec<landofile.Site>,
+    order: Vec<Vec<str>>, resolve: (Document) -> std.Result<Vec<ServiceDraft>, Issue>) -> std.Result<std.json.Value, Issue> {
+    let waiting = pending.filter { site => is_service_site(site) }
+    let out = resolved.clone()
+    let scope = app_scope(resolved, ctx.slug)
+    for group in order {
+        let sites = waiting.filter { site => group.contains(path_words(site.destination)[1]) }
+        if sites.is_empty() { continue }
+        let drafts = resolve(typed_document(ctx.source, without_settings(out, waiting))?)?
+        scope.facts = build_service_facts(drafts)
+        for site in sites {
+            let path = path_words(site.destination)
+            scope.service = path[1].clone()
+            // A worker listens where the service it copies does.
+            let parent = if document.services.lookup(scope.service) is .Some(config) { config.from ?? scope.service } else { "" }
+            scope.port = .None
+            if drafts.find({ draft => draft.name == parent }) is .Some(owner) {
+                check_own_port([site.clone()], owner)?
+                if owner.planned_port is .Some(port) { scope.port = .Some(port_number(port).to_i64()) }
+            }
+            if value_at(out, site.destination) is .None { return .Err(unsupported_setting(path)) }
+            out = replace_at(out, site.destination, read_setting(scope, site)?)
+        }
+        waiting = waiting.filter { site => !group.contains(path_words(site.destination)[1]) }
+    }
+    .Ok(out)
+}

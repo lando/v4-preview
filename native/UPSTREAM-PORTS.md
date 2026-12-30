@@ -12,6 +12,9 @@ recorded executable path containing a `..` component, even if it resolves back
 to the expected directory, and a world-writable install record. Neither is
 trusted as proof of ownership. Both the executable and record stay in place.
 
+Native deliberately does not include Bun. `meta:bun` and `meta:x` refuse
+instead of starting another runtime. Run `bun` or `bun x` directly.
+
 | Upstream | User-visible today | Behavior or maintenance | Native owner and acceptance |
 |---|---|---|---|
 | #4390 | no - CI and nightly install reporting | Nightly install coverage and failure reporting | Platform and acceptance. Port coverage/reporting when native distribution qualifies. |
@@ -91,7 +94,34 @@ Workspace reads and lifecycle mutations. Qualify read-only inspection and
 destroy previews before wiring any state change. Gate checkpoint, recovery and
 cleanup changes on engine identity, live-use tracking and journal failure tests.
 
+## Preserve legacy agent skill files
+
+For `init --agent-skills`, Native treats a changed skill with an ownership
+marker but no digest like a digest mismatch: it preserves the file, reports
+the `conflict` action, and exits 0. TypeScript's
+[`decideFileMode`](../managed-file/src/decisions.ts#L120) treats a missing
+digest as proof of ownership and replaces the file without a backup.
+
+```sh
+cd "$(mktemp -d)" && mkdir -p .agents/skills/lando
+printf '%s\n' '# lando-generated:lando:agent-skills:skill owner=lando%3Aagent-skills' 'My local notes' > .agents/skills/lando/SKILL.md
+lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.md
+```
+
 ### Intentional CLI differences
+
+Native server database imports stage and verify a copy off the live volume, then
+publish it with the reference volume swap protocol. Either CLI can discard
+unfinished staging or finish an interrupted publication. The pre-import
+recovery point uses the shared snapshot catalog; an interrupted snapshot is
+not usable until its sidecar commits. An interrupted TypeScript logical
+import can leave partial writes on the live volume. Restore its recovery point
+with `lando db:restore <snapshot-id> --service <service>` before retrying.
+
+MongoDB without a readable offline version starts directly, as in TypeScript.
+An FCV refusal can write a WiredTiger shutdown checkpoint. The recovery proof
+is that the original image opens the retained volume and returns the same
+documents, not that the raw volume hash stays unchanged.
 
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
@@ -107,3 +137,26 @@ failed, but does not name the program that holds them.
 
 A global `.lando.yml` with `events` is refused by name when a command starts
 global services, because native does not run global events.
+
+Native creates new authored Landofiles at `0600` because local overlays can
+contain secrets. The reference uses `0644` under umask `022`. Both preserve the
+mode of an existing file.
+
+Native checks the bytes and private mode of a pending removal's backup again
+before unlinking the source. TypeScript recovery calls
+[`publishBatchEntry`](../managed-file/src/batch-recovery.ts#L194), whose
+[remove branch](../managed-file/src/batch-entry.ts#L269) checks the source
+but not the backup. The v3 journal and lock are shared; the check differs.
+
+To reproduce on a disposable Lando 3 app with a `.lando.recipe.yml` layer:
+
+1. Run `lando app:config:translate --from lando3 --write` under a debugger and
+   kill it just before `unlink(".lando.recipe.yml")`.
+2. Overwrite `.lando.recipe.yml.bak.<digest>` and change its mode to `0644`.
+3. Run `lando app:config`. TypeScript succeeds and removes the source despite
+   the damaged backup. Native must leave the source and journal in place and
+   name both paths in the error.
+
+Native `doctor` does not echo a malformed `DOCKER_HOST` endpoint: a value
+that cannot be parsed can contain credentials that cannot be separated
+from the rest of the endpoint.

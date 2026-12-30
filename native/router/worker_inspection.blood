@@ -1,0 +1,86 @@
+namespace router
+
+pub enum ProxyWorkerObservation {
+    Malformed(str),
+    Unchecked { app: str, reason: str },
+    Unix(ProxyWorkerSocket),
+}
+
+pub struct ProxyWorkerSocket {
+    pub app: str,
+    pub endpoint: Option<str>,
+    pub expected: str,
+    pub private: bool,
+    pub metadata: Option<ProxySocketMetadata>,
+    pub reachable: Option<bool>,
+}
+
+pub struct ProxySocketMetadata {
+    pub kind: str,
+    pub mode: u32,
+    pub owned: bool,
+}
+
+fn proxy_socket_metadata(endpoint: str) -> Option<ProxySocketMetadata> needs { std.os.Libc } {
+    let .Ok(stat) = try std.os.lstat_bytes(endpoint) else { return .None }
+    let mode = std.sys.stat_mode(stat)
+    let kind = if (mode & 0xf000) == 0xc000 { "socket" }
+        else if (mode & 0xf000) == 0x4000 { "directory" } else { "other" }
+    .Some(ProxySocketMetadata { kind, mode: (mode & 0o777).to_u32(),
+        owned: std.os.current_euid() == .Some(std.sys.stat_uid(stat)) })
+}
+
+fn observe_proxy_worker(data: str, directory: str, provider: str, idle: bool) -> Option<ProxyWorkerObservation>
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let path = "$directory/worker.json"
+    let obj = match try read_worker_json(directory) {
+        .Ok(.Some(record)) => record,
+        .Ok(.None) => return .None,
+        .Err(_) => return .Some(.Malformed(path)),
+    }
+    let .Some(app) = json_string(obj, "appId") else { return .Some(.Malformed(path)) }
+    let .Some(root) = json_string(obj, "appRoot") else { return .Some(.Unchecked { app, reason: "Not checked: legacy worker layout." }) }
+    let site = WorkerSite { app: state.AppRef { id: app.clone(), root, name: app.clone(), kind: "user" }, data: data.clone(), feature: .Proxy }
+    if site.directory() != directory { return .None }
+    if json_string(obj, "providerId") is .Some(selected) {
+        if selected != provider { return .Some(.Unchecked { app, reason: "provider-mismatch" }) }
+    }
+    if json_string(obj, "transport") != .Some("unix-socket") || json_string(obj, "url").is_some() {
+        return .Some(.Unchecked { app, reason: "Not checked: host-proxy transport is not a local Unix socket." })
+    }
+    let expected = site.endpoint()
+    let endpoint = json_string(obj, "socketPath")
+    let matching = endpoint == Option.Some(expected.clone())
+    let private = matching && owned_mode(directory) == .Some(0x4000 | 0o700) &&
+        owned_mode(site.bound()) == .Some(0x4000 | 0o711)
+    let metadata: Option<ProxySocketMetadata> = if matching && !idle { proxy_socket_metadata(expected) } else { .None }
+    let reachable: Option<bool> = if private && metadata is .Some(stat) && stat.kind == "socket" && stat.owned {
+        match try site.read_record() {
+            .Ok(.Some(record)) => .Some(record.probe_proxy(site)),
+            _ => return .Some(.Unchecked { app, reason: "Not checked: could not verify the host-proxy control record." }),
+        }
+    } else { .None }
+    .Some(.Unix(ProxyWorkerSocket { app, endpoint, expected, private, metadata, reachable }))
+}
+
+pub fn observe_proxy_workers(data: str, provider: str, idle: bool) -> Option<Vec<ProxyWorkerObservation>>
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let base = "$data/run"
+    let result = Vec.new<ProxyWorkerObservation>()
+    if (try std.sys.Fs.lstat(base)) is .Ok(_) && owned_mode(base) != .Some(0x4000 | 0o700) { return .None }
+    let entries = match try std.sys.Fs.list(base) {
+        .Ok(entries) => entries.clone(),
+        .Err(std.sys.IoError { kind: .NotFound, .. }) => return .Some(result),
+        .Err(_) => return .None,
+    }
+    entries.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    let count = 0u64
+    for entry in entries {
+        let path = "$base/${entry.name}"
+        if !((try std.sys.Fs.lstat(path)) is .Ok(info) && info.kind is .Dir) { continue }
+        if count == 32 { break }
+        count += 1
+        if observe_proxy_worker(data, path, provider, idle) is .Some(worker) { result.push(worker) }
+    }
+    .Some(result)
+}

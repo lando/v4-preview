@@ -38,16 +38,19 @@ priv fn same_root(left: str, right: str) -> bool needs { std.sys.Fs } {
     }
 }
 
-priv fn runtime_volume(app: plan.AppPlan, config: OverlayConfig) -> Option<str> needs { std.sys.Fs } {
-    let .Some(global) = config.ready_global else { return .None }
+pub fn managed_ssh_volume(app: plan.AppPlan, data_root: str, global: plan.AppliedAppPlan) -> Option<str> needs { std.sys.Fs } {
     if global.id != "global" || global.provider != app.provider { return .None }
-    if !same_root(global.root, std.path.join(config.data_root, "global")) { return .None }
-    if global.identity is .Some(id) && id.data_root is .Some(root) && !same_root(root, config.data_root) { return .None }
+    if !same_root(global.root, std.path.join(data_root, "global")) { return .None }
+    if global.identity is .Some(id) && id.data_root is .Some(root) && !same_root(root, data_root) { return .None }
     let .Some(sidecar) = global.services.get_view("ssh-agent") else { return .None }
+    let store: Option<str> = .None
     for m in sidecar.mounts {
-        if m is .Volume(v) && v.target == overlays.SSH_DIR { return .Some(v.store.clone()) }
+        if plan.mount_target(m) != overlays.SSH_DIR { continue }
+        let .Volume(v) = m else { return .None }
+        if store.is_some() || v.store.is_empty() { return .None }
+        store = .Some(v.store.clone())
     }
-    .None
+    store
 }
 
 priv struct Discovery {
@@ -63,7 +66,9 @@ priv fn ssh_delivery(app: plan.AppPlan, config: OverlayConfig, mut found: Discov
     if config.ssh is .ApprovedHost(explicit) {
         found.ssh = .Some(host_ssh(explicit, config.home)?)
     } else {
-        if runtime_volume(app, config) is .Some(store) { return .Some(.Volume(store)) }
+        if config.ready_global is .Some(global) && managed_ssh_volume(app, config.data_root, global) is .Some(store) {
+            return .Some(.Volume(store))
+        }
         let socket = std.path.join(config.data_root, "ssh/ssh-agent.sock")
         if !ssh_answers(socket) { return .None }
         found.ssh = .Some(socket)

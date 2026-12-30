@@ -89,6 +89,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     if router.worker_command(args) {
         provide { std.sys.Host, std.os.Libc } { return router.run_worker(args) }
     }
+    if args[0] == "stop-all-workers" && args.len() == 2 {
+        provide { std.sys.Host, std.os.Libc, state.StateHost, engineapi.UnixConnector.Live } {
+            router.stop_all_workers(args[1]) ?? return 5
+            return 0
+        }
+    }
     if args[0] == "overlay" || args[0] == "start-workers" || args[0] == "stop-workers" || args[0] == "retire-workers" {
         provide { std.sys.Host, std.os.Libc, state.StateHost, engineapi.UnixConnector.Live } { return overlay_case(args[0]) }
     }

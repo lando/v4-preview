@@ -1,0 +1,209 @@
+namespace planner
+
+// The networks services join and the names they answer to there. Every service
+// is on the app's own network; `networks` adds more.
+
+@derive(std.Json)
+pub struct NetworkAttachment {
+    pub aliases: Vec<str> = [],
+}
+
+struct NameClaim {
+    network: str,
+    name: str,
+    service: str,
+    path: Vec<str>,
+    authored: bool = false,
+}
+
+fn internal_name(ctx: PlannerContext, service: str) -> str { "${service}.${ctx.slug}.internal" }
+
+fn authored_network_name(slug: str, key: str) -> str { "lando-${slug}_${key}" }
+
+fn network_issue(path: Vec<str>, message: str, remedy: str) -> std.Result<(), Issue> { .Err(validation_issue(path, message, remedy)) }
+
+fn is_network_key(key: str) -> bool {
+    for i in 0..key.len() {
+        let byte = key.byte(i)
+        if !std.text.is_ascii_alnum(byte) && (i == 0 || (byte != 95 && byte != 46 && byte != 45)) { return false }
+    }
+    !key.is_empty()
+}
+
+fn is_lando_network(slug: str, name: str) -> bool {
+    if name == "lando-${slug}" || name == "lando_bridge_network" { return true }
+    if !name.starts_with("lando_bridge_") { return false }
+    let token = name["lando_bridge_".len()..].clone()
+    if token.len() != 16 { return false }
+    for i in 0..token.len() { if !std.text.is_ascii_digit(token.byte(i)) && !(token.byte(i) >= 97 && token.byte(i) <= 102) { return false } }
+    true
+}
+
+fn is_external(network: std.json.Value) -> bool { object_field(network, "external") is .Some(.Bool { value: true }) }
+
+fn physical_network_name(slug: str, key: str, network: std.json.Value) -> str {
+    if is_external(network) { object_str(network, "name") ?? key.clone() } else { authored_network_name(slug, key) }
+}
+
+fn check_network(slug: str, key: str, network: std.json.Value) -> std.Result<(), Issue> {
+    let path: Vec<str> = ["networks", key.clone()]
+    check_object_keys(network, path, ["name", "external", "driver"])?
+    if !is_network_key(key) {
+        return network_issue(path, "Invalid network key ${json_str(key).encode()}.", "Start network keys with a letter or digit and use only letters, digits, underscores, dots, and hyphens.")
+    }
+    if !is_external(network) { return .Ok(()) }
+    let name = object_str(network, "name") ?? key.clone()
+    if name.starts_with(authored_network_name(slug, "")) {
+        return network_issue(path, "External network ${name} uses a name Lando generates for this app's own networks.",
+            "Remove external and name to let Lando manage this network, or join a network another project owns by its own name.")
+    }
+    if is_lando_network(slug, name) {
+        return network_issue(path, "External network ${name} is already a Lando app or shared network.", "Remove this declaration; services already join Lando's app and shared networks.")
+    }
+    .Ok(())
+}
+
+fn network_declarations(networks: Option<std.json.Value>) -> Vec<NetworkDeclaration> {
+    entry_names(networks).map { key =>
+        let network = definition(networks, key) ?? json_null()
+        NetworkDeclaration {
+            key: key.clone(), external: is_external(network), driver: object_field(network, "driver") is .Some(_), named: object_field(network, "name") is .Some(_),
+        }
+    }
+}
+
+fn check_networks(ctx: PlannerContext, document: Document, drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let declarations = network_declarations(document.networks)
+    let joined = Set.new<str>()
+    let findings = networkFindings(declarations, "", [])
+    for draft in drafts {
+        let keys = draft.config.networks.keys()
+        for key in keys { joined.insert(key.clone()) }
+        for finding in networkFindings(declarations, draft.name, keys) { findings.push(finding.clone()) }
+    }
+    if !findings.is_empty() { return network_issue(findings[0].path, findings[0].message, findings[0].suggestion) }
+    let owners = Map.new<str, str>()
+    for key in entry_names(document.networks) {
+        let network = definition(document.networks, key) ?? json_null()
+        check_network(ctx.slug, key, network)?
+        if !joined.contains(key) { continue }
+        let name = physical_network_name(ctx.slug, key, network)
+        if owners.lookup(name) is .Some(other) {
+            return network_issue(["networks", key.clone()], "Networks ${other} and ${key} both resolve to network ${name}.",
+                "Give each external network its own name, or join one network entry from every service that needs it.")
+        }
+        owners.insert(name, key.clone())
+    }
+    check_names(ctx, drafts)
+}
+
+fn name_claims(ctx: PlannerContext, draft: ServiceDraft) -> Vec<NameClaim> {
+    let path: Vec<str> = ["services", draft.name.clone()]
+    let claims: Vec<NameClaim> = [
+        NameClaim { network: "default", name: draft.name.clone(), service: draft.name.clone(), path: path.clone(), authored: draft.clone_of is .None },
+        NameClaim { network: "default", name: internal_name(ctx, draft.name), service: draft.name.clone(), path: path.clone() },
+    ]
+    for (network, attachment) in draft.config.networks.entries() {
+        let at = append_str_path(append_str_path(path, "networks"), network)
+        if network != "default" { claims.push(NameClaim { network: network.clone(), name: internal_name(ctx, draft.name), service: draft.name.clone(), path: at.clone() }) }
+        for alias in attachment.aliases {
+            claims.push(NameClaim { network: network.clone(), name: alias.clone(), service: draft.name.clone(), path: append_str_path(at, "aliases"), authored: true })
+        }
+    }
+    claims
+}
+
+fn is_container_shaped(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    !lower.contains(".") && lower.starts_with("lando-") && lower["lando-".len()..].contains("--")
+}
+
+// Each name must reach one service, in any letter case.
+fn check_names(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let owners = Map.new<str, str>()
+    for draft in drafts {
+        if internal_name(ctx, draft.name).len() > 253 {
+            return network_issue(["services", draft.name.clone()], "Service key ${json_str(draft.name).encode()} makes its internal DNS name exceed 253 characters.",
+                "Shorten the service key or app name so the full internal name fits within 253 characters.")
+        }
+        let claims = name_claims(ctx, draft)
+        claims.push(NameClaim { network: "", name: service_container_name(ctx.slug, draft.name), service: draft.name.clone(), path: ["services", draft.name.clone()] })
+        for claim in claims {
+            if claim.authored && is_container_shaped(claim.name) {
+                return network_issue(claim.path, "DNS name ${claim.name} uses the lando-<app>--<service> shape reserved for Lando's container names.",
+                    "Rename this service or DNS alias to a name that does not start with lando- and contain --.")
+            }
+            let key = "${claim.network}\n${std.text.ascii_lower_str(claim.name)}"
+            if owners.lookup(key) is .Some(other) && other != claim.service {
+                return network_issue(claim.path, "DNS name ${claim.name} is already claimed by service ${other}.",
+                    "Rename one of the services or its DNS aliases so each name identifies one service on this network.")
+            }
+            owners.insert(key, claim.service.clone())
+        }
+    }
+    .Ok(())
+}
+
+// Lando names its own jobs, so a job may not take a name any service has on any network.
+fn check_job_name(ctx: PlannerContext, drafts: Vec<ServiceDraft>, job: str) -> std.Result<(), Issue> {
+    let names: Vec<str> = [job.clone(), internal_name(ctx, job), service_container_name(ctx.slug, job)]
+    let wanted = names.map { name => std.text.ascii_lower_str(name) }
+    for draft in drafts {
+        let taken = name_claims(ctx, draft).map { claim => claim.name.clone() }
+        taken.push(service_container_name(ctx.slug, draft.name))
+        for name in taken {
+            if !wanted.contains(std.text.ascii_lower_str(name)) { continue }
+            return network_issue(["services", draft.name.clone()], "Lando's job ${job} conflicts with service ${draft.name} at ${name}.", "Rename the conflicting service, hostname or network alias.")
+        }
+    }
+    .Ok(())
+}
+
+fn aliases_for(ctx: PlannerContext, service: str, extra: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = [internal_name(ctx, service)]
+    for alias in extra { if !out.contains(alias) { out.push(alias.clone()) } }
+    out
+}
+
+fn authored_networks(ctx: PlannerContext, networks: Option<std.json.Value>, drafts: Vec<ServiceDraft>) -> Vec<plan.AuthoredNetworkPlan> {
+    let out: Vec<plan.AuthoredNetworkPlan> = []
+    for key in entry_names(networks) {
+        let network = definition(networks, key) ?? json_null()
+        let members = Map.new<str, plan.AuthoredNetworkPlanMembersValue>()
+        for draft in drafts {
+            let .Some(attachment) = draft.config.networks.lookup(key) else { continue }
+            members.insert(draft.name.clone(), plan.AuthoredNetworkPlanMembersValue { aliases: aliases_for(ctx, draft.name, attachment.aliases) })
+        }
+        if members.len() == 0 { continue }
+        out.push(plan.AuthoredNetworkPlan {
+            key: key.clone(), name: physical_network_name(ctx.slug, key, network), external: is_external(network),
+            driver: if is_external(network) { .None } else { .Some(object_str(network, "driver") ?? "bridge") }, members,
+        })
+    }
+    out
+}
+
+fn build_networking(ctx: PlannerContext, networks: Option<std.json.Value>, drafts: Vec<ServiceDraft>) -> Option<plan.NetworkingPlan> {
+    if drafts.is_empty() { return .None }
+    let shared = Map.new<str, Vec<str>>()
+    let bridge = Map.new<str, Vec<str>>()
+    for draft in drafts {
+        let names = [internal_name(ctx, draft.name)].to_vec()
+        for name in draft.config.hostnames { if !names.contains(name) { names.push(name.clone()) } }
+        shared.insert(draft.name.clone(), names)
+        let .Some(attachment) = draft.config.networks.lookup("default") else { continue }
+        if !attachment.aliases.is_empty() { bridge.insert(draft.name.clone(), attachment.aliases.clone()) }
+    }
+    let authored = authored_networks(ctx, networks, drafts)
+    .Some(plan.NetworkingPlan {
+        per_app_bridge: if ctx.global { .None } else {
+            .Some(plan.PerAppBridgePlan {
+                name: "lando-${ctx.slug}", driver: .Some("bridge"), aliases: if bridge.len() == 0 { .None } else { .Some(bridge) },
+            })
+        },
+        shared_network_membership: if !ctx.capabilities.shared_cross_app_network { .None } else {
+            .Some(plan.SharedNetworkMembershipPlan { name: shared_network_name(ctx.data_root), aliases: shared })
+        },
+        authored_networks: if authored.is_empty() { .None } else { .Some(authored) },
+    })
+}

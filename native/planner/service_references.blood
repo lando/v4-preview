@@ -13,30 +13,60 @@ fn fact_reads(site: landofile.Site, mut out: Vec<str>) {
 }
 
 // The settings whose expressions this planner fills in.
-fn is_planned_expression(path: Vec<landofile.PathPart>) -> bool {
-    let words = path_words(path)
-    if words.len() < 3 { return false }
+fn is_planned_expression(path: Vec<landofile.PathPart>) -> bool { path.len() > 2 && path[0] is .Key("services") }
+
+// A service reads its own port where its container uses it, and its public
+// address in its environment only.
+fn takes_own_fact(document: Document, words: Vec<str>, member: str) -> bool {
+    if words[2] == "environment" { return member == "port" || is_route_fact(member) }
+    if member != "port" { return false }
     match words[2] {
-        "environment" | "command" | "entrypoint" | "routes" | "healthcheck" | "readiness" => true,
-        "dotenv" => words.len() > 3 && words[3] == "values",
+        "command" | "entrypoint" | "extraArgs" => true,
+        "healthcheck" | "readiness" => {
+            if document.services.lookup(words[1]) is .Some(config) && object_str(config.readiness ?? json_null(), "target") == .Some("host") && words[2] == "readiness" { return false }
+            words.len() == 3 || words[3] != "test" && words[3] != "url" || words[3] == "test" && words.len() == 5 && words[4] != "0"
+        },
         _ => false,
     }
 }
 
-// Text the app's own name settled, in a setting that takes any text.
-fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -> bool {
-    let field = if words[0] == "services" && words.len() > 2 { words[2] } else { words[0] }
-    match field { "image" | "labels" | "storage" | "volumes" | "mounts" | "scanner" | "working_dir" => {}, _ => if !is_extension(field) { return false }, }
-    value_at(resolved, site.destination) is .Some(.Str { value: text }) && !text.contains("{{")
+// A short entry is split at its colon or equals sign before planning reads an
+// expression in it, so it can hold none.
+fn is_split_entry(authored: Vec<landofile.PathPart>) -> bool {
+    if authored.len() != 4 || !(authored[3] is .Index(_)) { return false }
+    match path_words(authored)[2] { "volumes" | "devices" | "sysctls" => true, _ => false }
 }
 
-pub fn check_service_references(document: Document, resolved: std.json.Value, pending: Vec<landofile.Site>) -> std.Result<(), Issue> {
+// Text the app's own name settled. The loader has already refused an expression
+// where a setting takes only certain text, such as a user or an image.
+fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -> bool {
+    match words[0] {
+        "services" if words.len() > 2 => {},
+        "configs" | "secrets" | "networks" | "sshAgent" | "gpgAgent" => {},
+        _ => if !is_extension(words[0]) { return false },
+    }
+    match value_at(resolved, site.destination) {
+        .Some(.Str { value: text }) => !text.contains("{{") && !text.contains("$${secret:"),
+        .Some(.Object { .. }) => landofile.secret_binding_path(site.destination),
+        _ => false,
+    }
+}
+
+// The services in the order they settle: each group reads only earlier ones.
+fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<landofile.Site>) -> std.Result<Vec<Vec<str>>, Issue> {
     let reads = Map.new<str, Vec<str>>()
     for site in pending {
         let .Key(root) = site.destination[0] else { continue }
         let words = path_words(site.destination)
-        if root == "tooling" || root == "events" || is_settled(resolved, site, words) { continue }
+        if is_split_entry(site.origin.authored_path) { return .Err(unsupported_setting(words)) }
+        if is_command_path(site.destination) || is_settled(resolved, site, words) { continue }
         if root != "services" || !is_planned_expression(site.destination) { return .Err(unsupported_setting(words)) }
+        for read in site_reads(site) {
+            let .Path { head, segs } = read else { continue }
+            if head != "service" || takes_own_fact(document, words, if segs.is_empty() { "" } else { segment_name(segs[0]) ?? "" }) { continue }
+            return .Err(validation_issue(words, "${expression_source(read)} is not supported at ${std.text.join(words, ".")}.",
+                "Use {{ service.port }} in a service command, entrypoint, extraArgs, environment, or container healthcheck or readiness command."))
+        }
         let found = reads.lookup(words[1]) ?? []
         fact_reads(site, mut found)
         if found.contains(words[1]) {
@@ -48,6 +78,7 @@ pub fn check_service_references(document: Document, resolved: std.json.Value, pe
         }
         reads.insert(words[1].clone(), found)
     }
+    let order: Vec<Vec<str>> = []
     let settled = Set.new<str>()
     let waiting = document.services.keys()
     while !waiting.is_empty() {
@@ -59,10 +90,12 @@ pub fn check_service_references(document: Document, resolved: std.json.Value, pe
                 remediation: "Break the service connection reference cycle.",
             })
         }
-        for name in waiting { if !blocked.contains(name) { settled.insert(name.clone()) } }
+        let ready = waiting.filter { name => !blocked.contains(name) }
+        for name in ready { settled.insert(name.clone()) }
+        order.push(ready)
         waiting = blocked
     }
-    .Ok(())
+    .Ok(order)
 }
 
 // `{{ service.port }}` needs a port the service type or the author named.

@@ -157,11 +157,20 @@ priv fn shell_error(node: config.Node, path: Vec<PathPart>, name: str, operator:
 // Expressions planning or a run still reads, and those that held the user's
 // environment, which an approval shows.
 priv struct Sites {
-    pending: Vec<Site> = [],
-    environment: Vec<Site> = [],
+    pending: Vec<Found> = [],
+    environment: Vec<Found> = [],
 }
 
-priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut sites: Sites, mut issues: Vec<Error>) -> u64 fails { Error } {
+// A site and the authored node it came from.
+priv struct Found {
+    site: Site,
+    source: u64,
+}
+
+priv fn authored_sites(found: Vec<Found>) -> Vec<Site> { found.map { one => one.site.clone() } }
+
+priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut sites: Sites, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
+    needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
     if !has_opener(node.text) { return id }
     let tpl = try { parse_template(node.text)? } catch {
@@ -173,10 +182,10 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
     let before = issues.len()
     let secrets: Vec<str> = []
     for piece in tpl.pieces {
-        if piece is .Secret { name } { secrets.push(name.clone()) }
+        if piece is .Secret { name, .. } { secrets.push(name.clone()) }
     }
     if secrets.len() > 0 {
-        if secret_binding_path(path) {
+        if secret_binding_path(path) || secret_command_path(path) {
             for name in secrets {
                 if !secret_reference_ok(name) {
                     issues.push(locate(Error.expression(node.file, format_path(path), node.text,
@@ -185,9 +194,7 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
                 }
             }
             if issues.len() > before { return id }
-            return into_node(mut doc, node, binding_value(tpl))
-        }
-        if !secret_command_path(path) {
+        } else {
             issues.push(unsupported_secret(node, path, secrets))
         }
     }
@@ -197,24 +204,32 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
         }
     }
     if issues.len() > before { return id }
-    if secrets.len() > 0 && secret_command_path(path) { return id }
     let heads = template_heads(tpl)
+    let source = node.written ?? id
     let site = Site {
         id: format_path(path),
         origin: origin_of(node, path, written),
         destination: path.clone(),
         template: tpl.clone(),
         phase: template_phase(tpl),
+        environment: read_environment(tpl, scope),
     }
-    if heads.contains("env") { sites.environment.push(site.clone()) }
-    if template_load_only(tpl) {
+    if heads.contains("env") { sites.environment.push(Found { site: site.clone(), source }) }
+    if file_call(tpl) is .Some(call) {
+        let result = try { evaluate_file(mut files, call, node, path)? } catch {
+            issue => { issues.push(issue); return id },
+        }
+        return into_node(mut doc, node, result)
+    }
+    let binds = secret_binding_path(path) && template_is_binding(tpl)
+    if binds || template_load_only(tpl) {
         if template_reads_recipe(tpl) && !scope.has_recipe {
             issues.push(Error.expression(node.file, format_path(path), node.text,
                 "The Landofile records no recipe options.",
                 "Record recipe options before using recipe expressions."))
             return id
         }
-        let result = try { eval_template(tpl, scope)? } catch {
+        let result = try { if binds { eval_binding(tpl, scope)? } else { eval_template(tpl, scope)? } } catch {
             Error { message, remediation, .. } => {
                 issues.push(Error.expression(node.file, format_path(path), node.text, message, remediation))
                 return id
@@ -233,27 +248,111 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
                 "Check the scope name. Common scopes are env, app, recipe, and services."), node, path))
             return id
         }
-        if !admitted_head(head, path) {
+        if !admitted_head(tpl, head, path) {
             issues.push(locate(Error.expression(node.file, format_path(path), node.text,
                 "Expression scope \"$head\" is not available at this field.",
                 "Scopes this field can read: recipe, env, app, router, services."), node, path))
             return id
         }
     }
-    sites.pending.push(site)
+    sites.pending.push(Found { site, source })
     id
 }
 
-priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut sites: Sites, mut issues: Vec<Error>) -> u64 fails { Error } {
+priv fn check_command_secrets(doc: config.Document, root: u64, sites: Sites, mut issues: Vec<Error>) {
+    for found in sites.pending {
+        let path = found.site.destination
+        if !secret_command_path(path) || !found.site.template.pieces.any({ piece => piece is .Secret { .. } }) { continue }
+        let .Some(refusal) = command_secret_refusal(doc, root, found.site) else { continue }
+        let node = doc.nodes[found.source]
+        issues.push(Error {
+            tag: "LandofileValidationError",
+            message: "Secret references are not supported at ${format_path(path)} in $refusal.",
+            remediation: command_secret_advice(found.site.template, path),
+            path: format_path(path), file: node.file.clone(), layer: node.layer.clone(),
+        })
+    }
+}
+
+// Decoding moves a shorthand's text, such as a probe's command or a task's,
+// to where its full form keeps it.
+priv fn moved_text(doc: config.Document, root: u64, found: Found, evaluated: bool) -> Option<(Vec<PathPart>, str)> {
+    let destination = found.site.destination
+    let owner = match path_key_at(destination, 0) { "services" => 3u64, "tooling" => 2, _ => return .None }
+    if destination.len() < owner { return .None }
+    let at = root
+    for part in destination[0..owner] { if part is .Key(name) { at = doc.get(at, name) ?? at } }
+    let texts: Vec<(Vec<PathPart>, str)> = []
+    collect_texts(doc, at, destination[0..owner].to_vec(), found.source, mut texts)
+    // Decoding can add words of its own beside an expression.
+    if !evaluated { texts = texts.filter { text => has_opener(text.1) } }
+    if texts.len() != 1 || path_eq(texts[0].0, destination) { return .None }
+    .Some(texts[0].clone())
+}
+
+priv fn collect_texts(doc: config.Document, id: u64, path: Vec<PathPart>, source: u64, mut texts: Vec<(Vec<PathPart>, str)>) {
+    let node = doc.nodes[id]
+    if node.kind == .String && (node.written ?? id) == source { texts.push((path.clone(), node.text.clone())) }
+    for i in 0..node.children.len() {
+        let next = path.clone()
+        next.push(if node.kind == .Object { .Key(node.keys[i].clone()) } else { .Index(i) })
+        collect_texts(doc, node.children[i], next, source, mut texts)
+    }
+}
+
+// What planning or a run still reads follows its text to the full form.
+priv fn settled_pending(doc: config.Document, root: u64, scope: Scope, sites: Sites) -> Vec<Site> fails { Error } {
+    let out: Vec<Site> = []
+    for found in sites.pending {
+        let site = found.site.clone()
+        if moved_text(doc, root, found, false) is .Some((path, text)) {
+            site.template = parse_template(text)?
+            site.environment = read_environment(site.template, scope)
+            site.destination = path
+        }
+        out.push(site)
+    }
+    out
+}
+
+priv fn settled_environment(doc: config.Document, root: u64, sites: Sites) -> Vec<Site> {
+    let out: Vec<Site> = []
+    for found in sites.environment {
+        let site = found.site.clone()
+        if moved_text(doc, root, found, true) is .Some((path, _)) { site.destination = path }
+        if path_key_at(site.destination, 0) == "tooling" { push_leaves(doc, root, 0, site, mut out) } else { out.push(site) }
+    }
+    out
+}
+
+// A task's value that also binds a secret is an object by now, and the approval
+// names each part of it. Events and `toolingDefaults` keep one site for the whole.
+priv fn push_leaves(doc: config.Document, at: u64, depth: u64, site: Site, mut out: Vec<Site>) {
+    if depth < site.destination.len() {
+        let .Some(next) = child_at(doc, at, site.destination[depth]) else { out.push(site.clone()); return }
+        push_leaves(doc, next, depth + 1, site, mut out)
+        return
+    }
+    let node = doc.nodes[at]
+    if node.children.is_empty() { out.push(site.clone()); return }
+    for i in 0..node.children.len() {
+        let part = site.clone()
+        part.destination.push(if node.kind == .Object { .Key(node.keys[i].clone()) } else { .Index(i) })
+        push_leaves(doc, node.children[i], depth + 1, part, mut out)
+    }
+}
+
+priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<PathPart>, written: Map<u64, Written>, mut sites: Sites, mut issues: Vec<Error>, mut files: FileEvaluation) -> u64
+    needs { std.sys.Fs } fails { Error } {
     let node = doc.nodes[id].clone()
-    if node.kind == .String { return eval_string(mut doc, id, scope, path, written, mut sites, mut issues)? }
+    if node.kind == .String { return eval_string(mut doc, id, scope, path, written, mut sites, mut issues, mut files)? }
     if node.kind != .Object && node.kind != .Array { return id }
     let changed = false
     for i in 0..node.children.len() {
         let next_path = path.clone()
         if node.kind == .Object { next_path.push(.Key(node.keys[i].clone())) }
         else { next_path.push(.Index(i)) }
-        let child = eval_sites(mut doc, node.children[i], scope, next_path, written, mut sites, mut issues)?
+        let child = eval_sites(mut doc, node.children[i], scope, next_path, written, mut sites, mut issues, mut files)?
         if child != node.children[i] {
             node.children[i] = child
             changed = true

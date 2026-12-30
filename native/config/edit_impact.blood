@@ -1,0 +1,56 @@
+namespace config
+
+priv fn edit_key_path(path: str, key: str) -> str {
+    if identifier_chars(key, "_-") {
+        if path.is_empty() { key.clone() } else { "$path.$key" }
+    } else { "$path[${std.json.encode(key)}]" }
+}
+
+priv struct Impact {
+    before: Option<std.json.Value>,
+    after: Option<std.json.Value>,
+}
+
+priv fn compare_edit_nodes(pair: Impact, selected: Impact, path: str, mut changed: Vec<str>) {
+    if pair.before == pair.after { return }
+    if !path.is_empty() && pair.before == selected.before && pair.after == selected.after {
+        changed.push(path.clone())
+        return
+    }
+    if pair.before is .Some(.List(before)) && pair.after is .Some(.List(after)) {
+        for i in 0..std.num.max(before.len(), after.len()) {
+            let child = Impact {
+                before: if i < before.len() { .Some(before[i].clone()) } else { .None },
+                after: if i < after.len() { .Some(after[i].clone()) } else { .None },
+            }
+            compare_edit_nodes(child, selected, "$path[$i]", mut changed)
+        }
+        return
+    }
+    if pair.before is .Some(.Object { keys: old, .. }) && pair.after is .Some(.Object { keys: next, .. }) {
+        let before = pair.before ?? .Null
+        let after = pair.after ?? .Null
+        for i in 0..old.len() {
+            let key = old[i]
+            let child = Impact { before: (try before.get(key)).ok(), after: (try after.get(key)).ok() }
+            compare_edit_nodes(child, selected, edit_key_path(path, key), mut changed)
+        }
+        for i in 0..next.len() {
+            let key = next[i]
+            if (try before.get(key)).is_ok() { continue }
+            let child = Impact { before: .None, after: (try after.get(key)).ok() }
+            compare_edit_nodes(child, selected, edit_key_path(path, key), mut changed)
+        }
+        return
+    }
+    changed.push(path.clone())
+}
+
+priv fn edit_impact(before: std.json.Value, after: std.json.Value, selector: str) -> Vec<str> {
+    let changed: Vec<str> = []
+    let .Ok(old) = select_json(before, selector) else { return changed }
+    let .Ok(next) = select_json(after, selector) else { return changed }
+    compare_edit_nodes(Impact { before: .Some(before.clone()), after: .Some(after.clone()) },
+        Impact { before: old, after: next }, "", mut changed)
+    changed
+}

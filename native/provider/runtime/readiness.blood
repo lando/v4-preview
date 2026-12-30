@@ -1,0 +1,78 @@
+namespace provider_runtime
+
+priv fn fcv_version(text: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(text)
+    let marker = "invalid feature compatibility version value '"
+    let start = (lower.find(marker) ?? return .None) + marker.len()
+    let rest = lower[start..]
+    let end = rest.find("'") ?? return .None
+    let version = rest[..end].clone()
+    let parts = version.split(".")
+    if parts.len() != 2 { return .None }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 { return .None }
+        for i in 0..part.len() { if !std.text.is_ascii_digit(part.byte(i)) { return .None } }
+    }
+    .Some(version.clone())
+}
+
+fn startup_exit(client: Client, topology: plan.AppPlanBase, service: plan.ServicePlan,
+    code: i64, control: engineapi.Control) -> Failure
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let fallback = Failure.Refused { message: "Service ${service.name} exited during startup (exit $code)." }
+    if code != 62 || service.r#type != "mongodb" { return fallback }
+    let image = if service.artifact is .Some(.Ref { value }) { value.r#ref.clone() } else { "the selected image" }
+    let version: Option<str> = match try mongo_startup_version(client, topology, service.name, control) {
+        .Ok(found) => found,
+        .Err(.Transport { reason: .Cancelled, operation }) => return transport(operation, .Cancelled),
+        .Err(_) => .None,
+    }
+    .MongoVersion { app: topology.name.clone(), service: service.name.clone(), image, version }
+}
+
+priv fn mongo_startup_version(client: Client, topology: plan.AppPlanBase, service: str,
+    control: engineapi.Control) -> Option<str> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let follower = open_logs_base(client, topology, service, false, .Some(64), false, .None, control)? ?? return .None
+    let result = try {
+        let log = std.bytes.Bytes.new()
+        while follower.next()? is .Some(chunk) {
+            if chunk.data.len() > 65536 - log.len() { break }
+            log.push_bytes(chunk.data.view_of())
+        }
+        fcv_version(std.bytes.to_str(log.view_of()) ?? "")
+    }
+    follower.close()
+    result?
+}
+
+fn wait_ready(client: Client, topology: plan.AppPlanBase, service: plan.ServicePlan, id: str,
+    control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    let probe = service.readiness ?? return
+    let argv = probe_argv(topology, service, probe)?
+    if argv.is_empty() { return }
+    let timeout = duration_ns(probe.timeout_seconds)? / 1000000
+    let interval = std.num.max(250u64, duration_ns(probe.interval_seconds)? / 1000000)
+    let grace = duration_ns(probe.start_period_seconds ?? 0.0)?
+    let started = std.perf.now_ns()
+    let failures = 0i64
+    let limit = std.num.max(1i64, probe.retries)
+    loop {
+        let state = inspect_container(client, id, control)?.and_then { move found => found.State } ??
+            fail Failure.Refused { message: "Service ${service.name} disappeared while waiting for readiness." }
+        if !state.Running { fail startup_exit(client, topology, service, state.ExitCode, control) }
+        let probe_control = engineapi.Control {
+            cancel_fd: control.cancel_fd,
+            deadline_ms: if control.deadline_ms == 0 { timeout } else { std.num.min(control.deadline_ms, timeout) },
+        }
+        let code = match try exec_argv(client, id, argv, .None, .None, [], probe_control, [], false) {
+            .Ok((_, exit, _)) => exit,
+            .Err(.Transport { reason: .Timeout, .. }) => -1,
+            .Err(error) => fail error,
+        }
+        if code == 0 { return }
+        if std.perf.now_ns() - started >= grace { failures += 1 }
+        if failures >= limit { fail Failure.Refused { message: "Service ${service.name} did not become ready in time." } }
+        std.sys.Clock.sleep(std.time.millis(interval.to_i64()))
+    }
+}

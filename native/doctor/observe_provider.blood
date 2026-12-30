@@ -1,0 +1,932 @@
+namespace doctor
+
+pub struct ProviderSectionResult {
+    pub provider: Option<Provider> = .None
+    pub findings: Vec<Finding> = []
+    pub skipped: Vec<Skip> = []
+}
+
+pub fn host_platform_name(host: state.Host) -> str {
+    match host {
+        .Linux => "linux",
+        .Wsl => "wsl",
+        .Darwin => "darwin",
+        .Win32 => "win32",
+    }
+}
+
+pub fn host_platform_family(host: state.Host) -> str {
+    match host {
+        .Linux | .Wsl => "linux",
+        .Darwin => "macos",
+        .Win32 => "win32",
+    }
+}
+
+fn managed_bundle_version(paths: state.Paths) -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let marker = join_path(paths.runtime_bin_dir.clone(), ".runtime-installed-version")
+    let .Some(version) = read_text_optional(marker) else { return .None }
+    let trimmed = version.trim().clone()
+    if trimmed.is_empty() { return .None }
+    if !is_executable(join_path(paths.runtime_bin_dir.clone(), "podman")) { return .None }
+    .Some(trimmed)
+}
+
+pub fn join_path(left: str, right: str) -> str {
+    std.path.join(left, right)
+}
+
+fn docker_doctor_sentence() -> str {
+    "Run `lando doctor --provider=docker` to see which endpoint Lando resolved and why."
+}
+
+fn docker_socket_path(endpoint: str) -> str {
+    if endpoint.starts_with("unix://") { return endpoint[7..endpoint.len()].clone() }
+    endpoint.replace("\\", "/")
+}
+
+fn docker_unreachable_remediation(endpoint: str, platform: str) -> str {
+    let path = docker_socket_path(endpoint.clone())
+    let colima = path.ends_with("/docker.sock") && path.contains("/.colima/")
+    if colima {
+        let marker = "/.colima/"
+        let at = path.find(marker) ?? 0
+        let rest = path[at + marker.len()..path.len()].clone()
+        let slash = rest.find("/") ?? rest.len()
+        let profile = rest[..slash].clone()
+        if profile == "default" {
+            return "Start Colima (`colima start`), then retry. ${docker_doctor_sentence()}"
+        }
+        return "Start Colima (`colima start --profile $profile`), then retry. ${docker_doctor_sentence()}"
+    }
+    if path.ends_with("/docker.sock") && path.contains("/.lima/") {
+        let marker = "/.lima/"
+        let at = path.find(marker) ?? 0
+        let rest = path[at + marker.len()..path.len()].clone()
+        let slash = rest.find("/") ?? rest.len()
+        let instance = rest[..slash].clone()
+        return "Start Lima (`limactl start $instance`), then retry. ${docker_doctor_sentence()}"
+    }
+    if path.ends_with("/.orbstack/run/docker.sock") {
+        return "Start OrbStack (`orb start`), then retry. ${docker_doctor_sentence()}"
+    }
+    if path.ends_with("/.rd/docker.sock") {
+        return "Start Rancher Desktop, then retry. ${docker_doctor_sentence()}"
+    }
+    if path.contains("/.docker/run/") || path.contains("/.docker/desktop/") {
+        return "Start Docker Desktop, then retry. ${docker_doctor_sentence()}"
+    }
+    if platform == "linux" && path.starts_with("/run/user/") && path.ends_with("/docker.sock") {
+        return "Start rootless Docker (`systemctl --user start docker`), then retry. ${docker_doctor_sentence()}"
+    }
+    if platform == "linux" && (path == "/var/run/docker.sock" || path == "/run/docker.sock") {
+        return "Start Docker Engine (`sudo systemctl start docker`), then retry. ${docker_doctor_sentence()}"
+    }
+    "Start Docker Desktop or Docker Engine, then retry. ${docker_doctor_sentence()}"
+}
+
+struct DockerEndpointObs {
+    endpoint: str
+    source: str
+    context_name: Option<str>
+    transport: str
+    socket_path: str
+    failure_message: Option<str>
+    failure_reason: Option<str>
+    failure_remediation: Option<str>
+}
+
+fn resolve_docker_endpoint(env: state.Env, platform: str) -> DockerEndpointObs {
+    let host_value = env.get_non_empty("DOCKER_HOST")
+    let .Some(raw) = host_value else {
+        let endpoint = "unix:///var/run/docker.sock"
+        return DockerEndpointObs {
+            endpoint: endpoint,
+            source: "default",
+            context_name: .None,
+            transport: "socket",
+            socket_path: "/var/run/docker.sock",
+            failure_message: .None,
+            failure_reason: .None,
+            failure_remediation: .None,
+        }
+    }
+    let value = raw.trim().clone()
+    if value.starts_with("unix://") || value.starts_with("/") {
+        let endpoint = if value.starts_with("unix://") {
+            "unix://${value[7..value.len()]}"
+        } else { "unix://$value" }
+        let path = if value.starts_with("unix://") { value[7..value.len()].clone() } else { value.clone() }
+        return DockerEndpointObs {
+            endpoint, source: "DOCKER_HOST", context_name: .None,
+            transport: "socket", socket_path: path,
+            failure_message: .None, failure_reason: .None, failure_remediation: .None,
+        }
+    }
+    if value.starts_with("tcp://") || value.starts_with("http://") || value.starts_with("https://") {
+        let transport = if value.starts_with("https://") { "system-ca" } else { "plain" }
+        return DockerEndpointObs {
+            endpoint: ui.redactor([]).text(value), source: "DOCKER_HOST", context_name: .None,
+            transport, socket_path: "",
+            failure_message: .None, failure_reason: .None, failure_remediation: .None,
+        }
+    }
+    if value.starts_with("npipe://") || value.starts_with("\\\\.\\pipe\\") {
+        return DockerEndpointObs {
+            endpoint: value.clone(), source: "DOCKER_HOST", context_name: .None,
+            transport: "socket", socket_path: value.clone(),
+            failure_message: .None, failure_reason: .None, failure_remediation: .None,
+        }
+    }
+    DockerEndpointObs {
+        endpoint: "[redacted]", source: "DOCKER_HOST", context_name: .None,
+        transport: "plain", socket_path: "",
+        failure_message: .Some("DOCKER_HOST must name a local socket or a TCP endpoint the docker provider can connect to."),
+        failure_reason: .Some("unsupported-endpoint"),
+        failure_remediation: .Some("Point DOCKER_HOST at the engine socket or a supported TCP endpoint, then retry."),
+    }
+}
+
+fn docker_provider_facts(selection: Selection, platform: str, env: state.Env) -> (ProviderFacts, DockerEndpointObs)
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let endpoint = resolve_docker_endpoint(env, platform)
+    if endpoint.failure_message is .Some(_) {
+        let message = if endpoint.failure_message is .Some(value) { value.clone() } else { "" }
+        let remediation = if endpoint.failure_remediation is .Some(value) { value.clone() } else { "" }
+        let facts = ProviderFacts {
+            selection: selection.clone(), id: "docker", name: "Docker Runtime Provider",
+            kind: "user-installed", version: "4.0.0-dev",
+            capabilities_json: .Some(docker_capabilities()),
+            available: true, failure_kind: "status",
+            failure: .Some(ProviderFailure {
+                tag: "UnsupportedDockerEndpointError",
+                message: message.clone(),
+                remediation: remediation.clone(),
+            }),
+            state: "failed", status_message: .Some(message.clone()),
+            status_probe: .Some("failure"), platform: platform.clone(),
+        }
+        return (facts, endpoint)
+    }
+    if !endpoint.socket_path.is_empty() && lstat_host(endpoint.socket_path) is .Some(stat) && stat.kind == "socket" {
+        let facts = ProviderFacts {
+            selection: selection.clone(), id: "docker", name: "Docker Runtime Provider",
+            kind: "user-installed", version: "4.0.0-dev",
+            capabilities_json: .Some(docker_capabilities()),
+            platform: platform.clone(),
+        }
+        match try provider_runtime.docker_info(endpoint.socket_path, .{ deadline_ms: 5000 }) {
+            .Ok(info) => {
+                facts.state = "running"
+                facts.status_message = .Some("ready")
+                facts.runtime_version = provider_runtime.jstr(info, "ServerVersion")
+                facts.capabilities_json = .Some(docker_capabilities().replace(
+                    "Lando declares `start_interval` only after it verifies live that Docker Engine speaks API 1.44 or newer (Docker Engine 25 and later); start Docker and rerun the command.",
+                    "Upgrade to Docker Engine 25 or newer (API 1.44), or unset DOCKER_API_VERSION when it pins an older API.",
+                ))
+                return (facts, endpoint)
+            },
+            .Err(.Transport { reason: .Timeout, .. }) => {
+                facts.name = "docker"
+                facts.version = "unknown"
+                facts.available = false
+                facts.failure_kind = "silent"
+                facts.failure = .Some(ProviderFailure { tag: "ProviderUnavailableError",
+                    message: "Docker did not answer within 5 seconds.",
+                    remediation: "Check that Docker is running, and restart it if it is stuck. Then run `lando doctor` and try again.",
+                })
+                return (facts, endpoint)
+            },
+            .Err(.InvalidJson { .. }) => {
+                facts.failure_kind = "status"
+                facts.status_probe = .Some("failure")
+                facts.failure = .Some(ProviderFailure { tag: "ProviderCapabilityError",
+                    message: "Docker API returned malformed info JSON.",
+                    remediation: "Choose a provider that supports `docker-info`, or remove that requirement from the app.",
+                })
+                return (facts, endpoint)
+            },
+            .Err(_) => {},
+        }
+    }
+    let message = "Failed to connect to the container runtime socket."
+    let remediation = docker_unreachable_remediation(endpoint.endpoint.clone(), platform)
+    let facts = ProviderFacts {
+        selection: selection.clone(), id: "docker", name: "Docker Runtime Provider",
+        kind: "user-installed", version: "4.0.0-dev",
+        capabilities_json: .Some(docker_capabilities()),
+        available: true, failure_kind: "status",
+        failure: .Some(ProviderFailure {
+            tag: "ProviderUnavailableError",
+            message: message.clone(),
+            remediation: remediation.clone(),
+        }),
+        state: "failed", status_message: .Some(message.clone()),
+        status_probe: .Some("failure"), platform: platform.clone(),
+    }
+    (facts, endpoint)
+}
+
+fn lando_provider_facts(selection: Selection, platform: str, paths: state.Paths) -> ProviderFacts
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    if managed_bundle_version(paths).is_none() {
+        let message = "The managed runtime bundle is not installed."
+        return ProviderFacts {
+            selection: selection.clone(), id: "lando", name: "Lando Runtime Provider",
+            kind: "managed", version: "4.0.0-dev",
+            capabilities_json: .Some(lando_capabilities()),
+            available: true, failure_kind: "status",
+            failure: .Some(ProviderFailure {
+                tag: "ProviderUnavailableError",
+                message: message.clone(),
+                remediation: "Run `lando setup` to install the managed runtime.",
+            }),
+            state: "failed", status_message: .Some(message.clone()),
+            status_probe: .Some("failure"), platform: platform.clone(),
+        }
+    }
+    if (try provider_runtime.check_managed_api(paths, provider_runtime.CancelToken { deadline_ms: 1500 })) is .Ok(pid) {
+        return ProviderFacts {
+            selection: selection.clone(), id: "lando", name: "Lando Runtime Provider",
+            kind: "managed", version: "4.0.0-dev",
+            capabilities_json: .Some(lando_capabilities()),
+            available: true, failure_kind: "", failure: .None,
+            state: "running", status_message: .Some("runtime socket reachable"),
+            runtime_pid: .Some(pid),
+            status_probe: .None, platform: platform.clone(),
+        }
+    }
+    if setup.prove_managed_idle(paths) {
+        return ProviderFacts {
+            selection: selection.clone(), id: "lando", name: "Lando Runtime Provider",
+            kind: "managed", version: "4.0.0-dev", capabilities_json: .Some(lando_capabilities()),
+            state: "idle", status_message: .Some("idle (starts on demand)"), platform: platform.clone(),
+        }
+    }
+    let message = "The managed runtime API is absent; process observations cannot prove that no workloads are running. Runtime state is unknown."
+    ProviderFacts {
+        selection: selection.clone(), id: "lando", name: "Lando Runtime Provider",
+        kind: "managed", version: "4.0.0-dev",
+        capabilities_json: .Some(lando_capabilities()),
+        available: true, failure_kind: "status",
+        failure: .Some(ProviderFailure {
+            tag: "ProviderUnavailableError",
+            message: message.clone(),
+            remediation: "Inspect the runtime service with `lando doctor` and its service log. `lando start` can restore runtime access; observation and stop do not launch it.",
+        }),
+        state: "failed", status_message: .Some(message.clone()),
+        status_probe: .Some("failure"), platform: platform.clone(),
+    }
+}
+
+fn podman_socket_path(env: state.Env) -> str needs { std.sys.Fs } {
+    let uid = read_uid_gid().0
+    if env.get_non_empty("CONTAINER_HOST") is .Some(value) {
+        if value.starts_with("unix://") { return value[7..value.len()].clone() }
+    }
+    if env.get_non_empty("DOCKER_HOST") is .Some(value) && value.starts_with("unix://") {
+        return value[7..value.len()].clone()
+    }
+    "/run/user/${uid}/podman/podman.sock".clone()
+}
+
+fn unknown_provider_facts(selection: Selection, id: str, platform: str) -> ProviderFacts {
+    ProviderFacts {
+        selection: selection.clone(), id: id.clone(), name: id.clone(), kind: "user-installed",
+        version: "unknown", available: false, failure_kind: "selection",
+        failure: .Some(ProviderFailure {
+            tag: "NoProviderInstalledError",
+            message: "Runtime provider $id is not installed.".clone(),
+            remediation: "Run `lando setup` to install a runtime provider.",
+        }),
+        state: "failed", status_probe: .None, platform: platform.clone(),
+    }
+}
+
+fn podman_provider_facts(selection: Selection, platform: str, env: state.Env) -> ProviderFacts needs { std.sys.Fs } {
+    let socket = podman_socket_path(env)
+    ProviderFacts {
+        selection: selection.clone(), id: "podman", name: "Podman Runtime Provider",
+        kind: "user-installed", version: "unknown",
+        available: false, failure_kind: "selection",
+        failure: .Some(ProviderFailure {
+            tag: "ProviderUnavailableError",
+            message: "The Podman socket \"$socket\" is not reachable.".clone(),
+            remediation: "Ensure your user-installed Podman is running (e.g. `systemctl --user start podman.socket` on Linux). Verify the socket path or `DOCKER_HOST` env. Run `lando doctor` for a full diagnostic.",
+        }),
+        state: "failed", status_probe: .None, platform: platform.clone(),
+    }
+}
+
+pub fn canonicalize_runtime_dir(runtime_dir: str) -> str needs { std.sys.Fs } {
+    match try std.sys.Fs.resolve(runtime_dir.clone()) {
+        .Ok(value) => return value,
+        .Err(_) => {},
+    }
+    let absolute = if std.path.is_abs(runtime_dir.clone()) { runtime_dir.clone() } else {
+        match try std.sys.Fs.resolve(".") {
+            .Ok(cwd) => std.path.join(cwd, runtime_dir.clone()),
+            .Err(_) => runtime_dir.clone(),
+        }
+    }
+    let missing: Vec<str> = []
+    let current = absolute.clone()
+    for _ in 0..64 {
+        let parent = match try std.path.parent(current.clone()) {
+            .Ok(value) => value,
+            .Err(_) => break,
+        }
+        if parent == current { break }
+        let mut_name = current[parent.len()..current.len()].trim().clone()
+        while mut_name.starts_with("/") { mut_name = mut_name[1..mut_name.len()].clone() }
+        if !mut_name.is_empty() { missing.push(mut_name.clone()) }
+        current = parent
+        if (try std.sys.Fs.resolve(current.clone())) is .Ok(real) {
+            let out = real.clone()
+            let count = missing.len()
+            for i in 0..count {
+                let part = missing[count - 1 - i].clone()
+                out = std.path.join(out.clone(), part)
+            }
+            return out
+        }
+    }
+    absolute
+}
+
+fn private_runtime_dir_name(canonical_runtime_dir: str) -> str {
+    let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(canonical_runtime_dir)))
+    "lando-${digest[..16]}".clone()
+}
+
+pub fn observe_managed_runtime_dir(provider_id: str, host: state.Host, paths: state.Paths,
+    env: state.Env) -> ManagedRuntimeDirFacts needs { std.sys.Fs, std.os.Libc } {
+    let family = host_platform_family(host)
+    let runtime_dir = paths.runtime_dir.clone()
+    let canonical = canonicalize_runtime_dir(runtime_dir)
+    let (uid, own_gid) = read_uid_gid()
+    let rejected: Vec<RuntimeBaseRejected> = []
+    let base: Option<str> = .None
+    let private_dir: Option<str> = .None
+    let candidates: Vec<str> = ["/run/user/${uid}".clone()]
+    if env.get_non_empty("XDG_RUNTIME_DIR") is .Some(value) { candidates.push(value.clone()) }
+    for candidate in candidates {
+        if base is .Some(_) { break }
+        if candidate.is_empty() { continue }
+        let resolved = match try std.sys.Fs.resolve(candidate.clone()) {
+            .Ok(value) => value,
+            .Err(error) => {
+                let reason = if error.kind is .NotFound { "missing" } else { "unreadable" }
+                rejected.push(RuntimeBaseRejected { path: candidate.clone(), reason, mode: .None })
+                continue
+            }
+        }
+        let .Some(stat) = lstat_host(resolved.clone()) else {
+            rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason: "unreadable", mode: .None })
+            continue
+        }
+        let mode_text = format_mode(stat.mode)
+        if stat.kind != "dir" {
+            rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason: "not-directory", mode: .Some(mode_text) })
+            continue
+        }
+        if stat.uid != uid {
+            rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason: "foreign-owner", mode: .Some(mode_text) })
+            continue
+        }
+        if write_access_reason(stat.mode, stat.gid, own_gid) is .Some(reason) {
+            rejected.push(RuntimeBaseRejected { path: resolved.clone(), reason, mode: .Some(mode_text) })
+            continue
+        }
+        base = .Some(resolved.clone())
+        let name = private_runtime_dir_name(canonical)
+        private_dir = .Some(if resolved == "/" { "/$name" } else { "$resolved/$name" })
+    }
+    ManagedRuntimeDirFacts {
+        provider_id: provider_id.clone(),
+        platform_family: family,
+        has_user_data_root: !paths.roots.user_data_root.is_empty(),
+        base,
+        private_runtime_dir: private_dir,
+        rejected,
+    }
+}
+
+fn split_words(text: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let current = ""
+    for c in text.chars() {
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            if !current.is_empty() { words.push(current.clone()); current = "" }
+        } else {
+            current.push_scalar(c)
+        }
+    }
+    if !current.is_empty() { words.push(current.clone()) }
+    words
+}
+
+pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCgroupFacts
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let family = host_platform_family(host)
+    let (uid, _) = read_uid_gid()
+    let systemd_run: Option<str> = .None
+    for candidate in ["/usr/bin/systemd-run", "/bin/systemd-run"] {
+        if is_executable(candidate.clone()) { systemd_run = .Some(candidate.clone()); break }
+    }
+    let can_launch = systemd_run is .Some(_) && is_executable("/bin/sh")
+    let user_runtime_dir = "/run/user/${uid}"
+    let has_user_manager = exists_path("$user_runtime_dir/systemd/private".clone())
+    let has_unified = exists_path("/sys/fs/cgroup/cgroup.controllers")
+    let user_service = "/sys/fs/cgroup/user.slice/user-${uid}.slice/user@${uid}.service"
+    let controllers = read_text_optional("$user_service/cgroup.controllers".clone()) ?? ""
+    let words = split_words(controllers)
+    let has_controllers = words.contains("memory") && words.contains("pids") && words.contains("cpu")
+    let eligible = family == "linux" && can_launch && has_user_manager && has_unified && has_controllers
+    let reason = if family != "linux" { "unsupported-platform" }
+        else if !can_launch { "missing-launcher" }
+        else if !has_user_manager { "no-user-manager" }
+        else if !has_unified { "cgroup-v1" }
+        else if !has_controllers { "missing-controllers" }
+        else { "" }
+    let pid = read_text_optional(paths.provider_pid_path.clone()) ?? ""
+    let pid_trimmed = pid.trim().clone()
+    let parsed_pid: Option<u64> = try { .Some(std.num.parse_u64(pid_trimmed)?) } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let .Some(runtime_pid) = parsed_pid else {
+        return ManagedRuntimeCgroupFacts {
+            provider_id: provider_id.clone(), platform_family: family,
+            has_user_data_root: !paths.roots.user_data_root.is_empty(),
+            pid_present: false, systemd_eligible: eligible, systemd_run,
+            eligibility_reason: reason, service_placement: "shared",
+        }
+    }
+    if !exists_path("/proc/${runtime_pid}".clone()) {
+        return ManagedRuntimeCgroupFacts {
+            provider_id: provider_id.clone(), platform_family: family,
+            has_user_data_root: !paths.roots.user_data_root.is_empty(),
+            pid_present: false, systemd_eligible: eligible, systemd_run,
+            eligibility_reason: reason, service_placement: "shared",
+        }
+    }
+    let cgroup_text = read_text_optional("/proc/${runtime_pid}/cgroup".clone()) ?? ""
+    let cgroup_path: Option<str> = .None
+    for line in cgroup_text.lines() {
+        if line.starts_with("0::") {
+            let value = line[3..line.len()].trim().clone()
+            if !value.is_empty() { cgroup_path = .Some(value) }
+            break
+        }
+    }
+    let placement = if cgroup_path is .Some(path) {
+        if path.is_empty() || path == "/" { "shared" } else {
+            let dir = "/sys/fs/cgroup$path"
+            match lstat_host(dir.clone()) {
+                .Some(stat) => {
+                    if stat.uid != uid { "shared" } else {
+                        let ctrl = read_text_optional("$dir/cgroup.controllers".clone()) ?? ""
+                        let tokens = split_words(ctrl)
+                        if tokens.contains("memory") && tokens.contains("pids") && tokens.contains("cpu") {
+                            "delegated"
+                        } else { "shared" }
+                    }
+                },
+                .None => "shared",
+            }
+        }
+    } else { "shared" }
+    let service_cgroup: Option<str> = if cgroup_path is .Some(path) && !path.is_empty() { .Some(path.clone()) } else { .None }
+    let missing = 0u64
+    let unreadable = placement == "delegated"
+    if placement == "delegated" && managed_runtime(paths) is .Observed(engine) {
+        if (try provider_runtime.running_container_pids(engine, .{ deadline_ms: 1500 })) is .Ok(pids) {
+            unreadable = false
+            for pid in pids {
+                if read_text_optional("/proc/$pid/cgroup") is .Some(text) &&
+                    (text.lines().any { line => line == "0::${service_cgroup ?? ""}" }) { missing += 1 }
+            }
+        }
+    }
+    ManagedRuntimeCgroupFacts {
+        provider_id: provider_id.clone(),
+        platform_family: family,
+        has_user_data_root: !paths.roots.user_data_root.is_empty(),
+        pid_present: true,
+        service_cgroup,
+        service_placement: placement.clone(),
+        containers_without_cgroup: missing,
+        containers_unreadable: unreadable,
+        systemd_eligible: eligible,
+        systemd_run,
+        eligibility_reason: reason,
+    }
+}
+
+pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCurrentFacts
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let marker = join_path(paths.runtime_bin_dir.clone(), ".runtime-installed-version")
+    let installed: Option<str> = match read_text_optional(marker) {
+        .Some(text) => {
+            let trimmed = text.trim().clone()
+            if trimmed.is_empty() { .None } else { .Some(trimmed) }
+        },
+        .None => .None,
+    }
+    let facts = ManagedRuntimeCurrentFacts {
+        provider_id: provider_id.clone(),
+        platform_family: host_platform_family(host),
+        has_user_data_root: !paths.roots.user_data_root.is_empty(),
+        installed_version: installed.clone(),
+        pinned_version: "0.1.9",
+        native_health_scheduling: "unavailable",
+        scheduling_by_service: false,
+        scheduling_reason: "unsupported-version",
+    }
+    if installed is .Some(version) && !version_less(version, "0.1.9") {
+        facts.native_health_scheduling = "next-launch"
+        if managed_runtime(paths) is .Observed(engine) &&
+            (try provider_runtime.managed_scheduler(engine)) is .Ok((.Some(launch_version), ack)) &&
+            !version_less(launch_version, "0.1.9") {
+            facts.native_health_scheduling = if ack { "scheduled" } else { "unacknowledged" }
+            facts.scheduling_by_service = ack
+            if !ack {
+                facts.scheduling_reason = "unacknowledged"
+                facts.scheduling_remediation = "Run `lando poweroff`, then rerun the command: the runtime service relaunches with native healthcheck scheduling."
+            }
+        }
+    }
+    facts
+}
+
+pub fn observe_wsl_mountinfo() -> Option<str> needs { std.sys.Fs } {
+    read_text_optional("/proc/self/mountinfo")
+}
+
+pub struct AcquisitionObs {
+    pub exists: bool = false
+    pub mode: Option<str> = .None
+    pub bind_address: Option<str> = .None
+    pub applied_present: bool = false
+    pub applied_matches: bool = false
+    pub last_applied_bind: Option<str> = .None
+}
+
+fn json_field_str(value: std.json.Value, key: str) -> Option<str> {
+    match value.get_view(key.clone()) {
+        .Some(.Str { value: text }) => .Some(text.clone()),
+        _ => .None,
+    }
+}
+
+fn json_equal(left: std.json.Value, right: std.json.Value) -> bool {
+    left.encode() == right.encode()
+}
+
+pub fn observe_acquisition(paths: state.Paths) -> AcquisitionObs needs { std.sys.Fs } {
+    let directory = join_path(paths.global_app_root.clone(), "proxy-traefik/dynamic")
+    let file = join_path(directory, ".lando-port-acquisition.json")
+    let .Some(text) = read_text_optional(file) else { return AcquisitionObs {} }
+    let parsed: Option<std.json.Value> = match try std.json.Value.parse(text) {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
+    let .Some(root) = parsed else { return AcquisitionObs {} }
+    if !valid_acquisition_state(root.clone()) { return AcquisitionObs {} }
+    let obs = AcquisitionObs { exists: true }
+    obs.mode = json_field_str(root.clone(), "mode")
+    let fingerprint = root.get_view("fingerprint")
+    if fingerprint is .Some(fp) {
+        obs.bind_address = json_field_str(fp.clone(), "bindAddress")
+    }
+    let applied = root.get_view("appliedFingerprint")
+    if applied is .Some(applied_fp) {
+        obs.applied_present = true
+        obs.last_applied_bind = json_field_str(applied_fp.clone(), "bindAddress")
+        if fingerprint is .Some(fp) { obs.applied_matches = json_equal(fp.clone(), applied_fp.clone()) }
+    }
+    obs
+}
+
+fn observation_artifact(path: str) -> SocketArtifact needs { std.sys.Fs, std.os.Libc } {
+    let .Some(stat) = lstat_host(path.clone()) else { return SocketArtifact {} }
+    if stat.kind != "file" {
+        return SocketArtifact { present: true, readable: false, content: "", unsafe: true }
+    }
+    let content = read_text_optional(path.clone())
+    if content is .Some(text) {
+        SocketArtifact { present: true, readable: true, content: text.clone(), unsafe: false }
+    } else {
+        SocketArtifact { present: true, readable: false, content: "", unsafe: false }
+    }
+}
+
+fn extract_stamp_roots(content: str) -> Vec<str> {
+    let roots: Vec<str> = []
+    for line in content.split("\n") {
+        let rest = if line.starts_with("# lando-data-root:") {
+            line[18..line.len()].trim().clone()
+        } else if line.starts_with("// lando-data-root:") {
+            line[19..line.len()].trim().clone()
+        } else { continue }
+        let parsed: Option<std.json.Value> = match try std.json.Value.parse(rest) {
+            .Ok(value) => .Some(value),
+            .Err(_) => .None,
+        }
+        if parsed is .Some(.Str { value: text }) && text.starts_with("/") {
+            if !roots.contains(text.clone()) { roots.push(text.clone()) }
+        }
+    }
+    roots
+}
+
+fn sockets_active(units_present: bool) -> bool needs { std.sys.Process, std.sys.Fs, std.os.Libc } {
+    if !units_present { return false }
+    let program = if is_executable("/usr/bin/systemctl") { "/usr/bin/systemctl" } else { "/bin/systemctl" }
+    for unit in ["lando-proxy-http.socket", "lando-proxy-https.socket"] {
+        let .Some(output) = run_capture(program, ["is-active", unit.clone()]) else { return false }
+        if output.code != 0 || output.stdout.trim() != "active" { return false }
+    }
+    true
+}
+
+pub fn observe_socket_proxy(paths: state.Paths, host: state.Host, config_tree: state.Json, env: state.Env) -> SocketProxyFacts needs { std.sys.Fs, std.os.Libc, std.sys.Process } {
+    let paths_list = [
+        "/etc/systemd/system/lando-proxy-http.socket",
+        "/etc/systemd/system/lando-proxy-http.service",
+        "/etc/systemd/system/lando-proxy-https.socket",
+        "/etc/systemd/system/lando-proxy-https.service",
+        "/etc/polkit-1/rules.d/10-lando-proxy.rules",
+    ]
+    let artifacts: Vec<SocketArtifact> = []
+    for path in paths_list { artifacts.push(observation_artifact(path.clone())) }
+    let current_root = match try std.sys.Fs.resolve(paths.roots.user_data_root.clone()) {
+        .Ok(value) => value,
+        .Err(_) => paths.roots.user_data_root.clone(),
+    }
+    let existing_roots: Vec<str> = []
+    for artifact in artifacts {
+        if artifact.readable {
+            for root in extract_stamp_roots(artifact.content.clone()) {
+                if !existing_roots.contains(root.clone()) && exists_path(root.clone()) {
+                    existing_roots.push(root.clone())
+                }
+            }
+        }
+    }
+    let all_units = artifacts.len() >= 4 &&
+        artifacts[0].present && artifacts[1].present && artifacts[2].present && artifacts[3].present
+    let port_helper = config_bool(config_tree.clone(), ["router", "portHelper"].to_vec())
+    let acquisition_mode = observe_acquisition(paths.clone()).mode
+    SocketProxyFacts {
+        platform: host_platform_name(host),
+        has_user_data_root: !paths.roots.user_data_root.is_empty(),
+        current_root,
+        artifacts,
+        existing_roots,
+        sockets_active: sockets_active(all_units),
+        router_port_helper: port_helper,
+        acquisition_mode,
+    }
+}
+
+pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, host: state.Host,
+    env: state.Env, options: DoctorOptions) -> ProviderSectionResult needs {
+    std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Process, std.sys.Clock, state.StateHost,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let platform = host_platform_name(host)
+    let family = host_platform_family(host)
+    let selection = selection_from_inputs(options.provider.clone(), env.clone(), config_tree.clone())
+    let id = selection.provider_id.clone()
+    let docker: Option<(ProviderFacts, DockerEndpointObs)> =
+        if id == "docker" { .Some(docker_provider_facts(selection, platform, env)) } else { .None }
+    let facts = if id == "lando" {
+        lando_provider_facts(selection.clone(), platform.clone(), paths.clone())
+    } else if docker is .Some((facts, _)) {
+        facts.clone()
+    } else if id == "podman" {
+        podman_provider_facts(selection.clone(), platform.clone(), env.clone())
+    } else {
+        unknown_provider_facts(selection.clone(), id.clone(), platform.clone())
+    }
+    let result = selected_provider_check(facts.clone())
+    let findings: Vec<Finding> = [at("provider", result.finding)]
+    let skipped: Vec<Skip> = []
+    if id == "lando" {
+        if artifact_refresh_finding(paths, paths.provider_socket_path) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+    } else if docker is .Some((_, endpoint)) {
+        if artifact_refresh_finding(paths, endpoint.endpoint) is .Some(finding) { findings.push(at("provider", finding)) }
+    }
+    // Provider contributions in bundled plugin order.
+    if id == "lando" && family == "linux" {
+        if host is .Wsl {
+            if wsl_mount_propagation_check(platform.clone(), observe_wsl_mountinfo()) is .Some(finding) {
+                findings.push(at("provider", finding))
+            }
+        }
+        if managed_runtime_socket_path_check(
+            "lando", family.clone(), !paths.roots.user_data_root.is_empty(),
+            paths.provider_socket_path.clone(),
+        ) is .Some(finding) { findings.push(at("provider", finding)) }
+        if managed_runtime_dir_check(observe_managed_runtime_dir("lando", host, paths.clone(), env.clone())) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+        if managed_runtime_cgroup_check(observe_managed_runtime_cgroups("lando", host, paths.clone())) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+        if managed_runtime_current_check(observe_managed_runtime_current("lando", host, paths.clone())) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+    }
+    if id == "docker" {
+        let endpoint = resolve_docker_endpoint(env.clone(), platform.clone())
+        let docker_facts = DockerEndpointFacts {
+            provider_id: id.clone(),
+            endpoint: .Some(endpoint.endpoint.clone()),
+            source: endpoint.source.clone(),
+            context_name: endpoint.context_name.clone(),
+            transport: endpoint.transport.clone(),
+            failure_message: endpoint.failure_message.clone(),
+            failure_reason: endpoint.failure_reason.clone(),
+            failure_remediation: endpoint.failure_remediation.clone(),
+        }
+        if docker_endpoint_check(docker_facts) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+    }
+    // Proxy contributions in bundled plugin order.
+    let platform_name = platform.clone()
+    let live_or_unverified = facts.state == "running" ||
+        (id == "lando" && lstat_host(paths.provider_socket_path) is .Some(stat) && stat.kind == "socket")
+    if proxy_tls_check(observe_proxy_tls(paths.clone())) is .Some(finding) {
+        findings.push(at("provider", finding))
+    }
+    if live_or_unverified {
+        let pair = acquisition_publish_pair(paths)
+        let bin = resolve_runtime_bin_dir(paths)
+        let bin_opt: Option<str> = if bin.is_empty() { .None } else { .Some(bin) }
+        let http = observe_loopback_snapshot(pair.0, "http", bin_opt, platform)
+        if http.kind == "leftover-rootlessport" {
+            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTP forwarder could not be associated with a stopped router."))
+        } else {
+            for finding in proxy_loopback_ports_checks([http]) { findings.push(at("provider", finding.clone())) }
+        }
+        if tcp_probe("127.0.0.1", pair.1, 200) != "refused" {
+            skipped.push(unchecked("provider", "proxy-loopback-ports", "The HTTPS forwarder's HTTP response was not verified."))
+        }
+    } else {
+        for finding in proxy_loopback_ports_checks(observe_proxy_loopback_ports(paths.clone(), host)) {
+            findings.push(at("provider", finding.clone()))
+        }
+    }
+    let claim = preferred_claim(paths.clone())
+    let bin = resolve_runtime_bin_dir(paths.clone())
+    let bin_opt: Option<str> = if bin.is_empty() { Option.None } else { Option.Some(bin) }
+    let current_root: Option<str> = if paths.roots.user_data_root.is_empty() { Option.None } else { Option.Some(paths.roots.user_data_root.clone()) }
+    for finding in preferred_host_ports_checks(observe_preferred_host_ports(paths.clone(), host),
+        claim, bin_opt, current_root) {
+        findings.push(at("provider", finding.clone()))
+    }
+    if live_or_unverified {
+        let (http, https, bind) = advertised_pair(paths)
+        let host = advertised_probe_host(bind)
+        let snapshot = observe_advertised_snapshot(host, http, "http")
+        if advertised_proxy_ports_check(host, [snapshot]) is .Some(finding) { findings.push(at("provider", finding)) }
+        if tcp_probe(host, https, 200) != "refused" {
+            skipped.push(unchecked("provider", "proxy-advertised-ports", "The advertised HTTPS port's HTTP response was not verified."))
+        }
+    } else {
+        let advertised = observe_advertised_proxy_ports(paths.clone())
+        if advertised_proxy_ports_check(advertised.0, advertised.1) is .Some(finding) {
+            findings.push(at("provider", finding))
+        }
+    }
+    if router_file_watcher_check(observe_watcher_record(paths.clone()), platform_name.clone()) is .Some(finding) {
+        findings.push(at("provider", finding))
+    }
+    if legacy_route_files_check(observe_legacy_route_files(paths.clone()), platform_name.clone()) is .Some(finding) {
+        findings.push(at("provider", finding))
+    }
+    // Proxy contributions (platform independent parts).
+    let acquisition = observe_acquisition(paths.clone())
+    let configured = config_str(config_tree.clone(), ["router", "bindAddress"].to_vec())
+    let env_bind = env.get_non_empty("LANDO_ROUTER_BIND_ADDRESS")
+    let router_finding = router_bind_address_check(RouterBindFacts {
+        configured: configured.clone(),
+        env_bind,
+        persisted: acquisition.exists,
+        persisted_bind: acquisition.bind_address.clone(),
+        persisted_mode: acquisition.mode.clone(),
+        applied_present: acquisition.applied_present,
+        applied_matches: acquisition.applied_matches,
+        last_applied_bind: acquisition.last_applied_bind.clone(),
+    })
+    findings.push(at("provider", router_finding))
+    if socket_proxy_helper_check(observe_socket_proxy(paths.clone(), host, config_tree.clone(), env.clone())) is .Some(finding) {
+        findings.push(at("provider", finding))
+    }
+    // Lando 3 plugin contributions.
+    let app_context = options.app
+    findings.push(at("provider", lando3_leftovers_check(Lando3LeftoversFacts {
+        app_context,
+        provider_id: id.clone(),
+        resources_available: false,
+    })))
+    let shadow_facts = observe_executable_location(env.clone(), platform.clone())
+    findings.push(at("provider", lando3_shadow_check(shadow_facts)))
+    let readiness = observe_setup_readiness(paths)
+    if readiness is .Some(summary) {
+        findings.push(at("provider", setup_readiness_check(summary)))
+    }
+    if id == "lando" && (facts.state == "running" || facts.state == "idle") {
+        let recorded: Option<SetupRuntime> = if readiness is .Some(summary) { summary.runtimeService } else { .None }
+        findings.push(at("provider", runtime_service_check(facts, recorded)))
+    }
+    if facts.available && facts.state != "idle" {
+        let umask: Observation<ExecUmaskFacts> = if facts.state == "running" && docker is .Some((_, endpoint)) {
+            match try provider_runtime.docker_has_running_containers(endpoint.socket_path, .{ deadline_ms: 1500 }) {
+                .Ok(true) => .NotPorted("Exec umask probes for this provider are unavailable."),
+                .Ok(false) => .Absent,
+                .Err(_) => .NotPorted("The Docker container inventory could not be read."),
+            }
+        } else { observe_umask(paths, facts) }
+        match umask {
+            .Observed(umask) => findings.push(at("provider", exec_umask_check(umask))),
+            .Absent => findings.push(at("provider", exec_umask_check(ExecUmaskFacts {
+                engine_version: facts.runtime_version.clone(), exec_umask: "unprobed", effective_exec_umask: "unprobed",
+                compensating: false, probe_status: "unprobed",
+            }))),
+            .NotPorted(reason) => skipped.push(unchecked("provider", "exec-umask", reason)),
+        }
+    }
+    if facts.state == "running" {
+        if id == "lando" {
+            skipped.push(unchecked("provider", "provider-advisory", "The selected provider's advisory details are unavailable."))
+            match observe_oom(paths) {
+                .Observed(events) => for event in events { findings.push(oom_finding(event)) },
+                .Absent => {},
+                .NotPorted(reason) => skipped.push(unchecked("provider", "runtime-oom", reason)),
+            }
+        }
+    }
+    if facts.state == "running" || facts.state == "idle" {
+        let host_proxy = observe_host_proxy(paths, id, facts.state == "idle")
+        for finding in host_proxy.findings { findings.push(finding.clone()) }
+        for skip in host_proxy.skipped { skipped.push(skip.clone()) }
+    }
+    ProviderSectionResult { provider: .Some(result.provider), findings, skipped }
+}
+
+fn basename_of(path: str) -> str {
+    let slash = path.rfind("/") ?? path.len()
+    if slash >= path.len() { return path.clone() }
+    path[slash + 1..path.len()].clone()
+}
+
+fn locate_lando_on_path(env: state.Env, platform: str) -> (str, Option<str>, str, Option<str>, Option<str>) needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process } {
+    // returns running_basename, running_path, candidate_kind, candidate_path, ambiguous_reason
+    let argv0 = match std.os.args().get_cloned(0) { .Some(value) => value, .None => "" }
+    let .Some(exec_path) = match try std.sys.Process.self_path() {
+        .Ok(value) => .Some(value),
+        .Err(_) => if argv0.is_empty() { .None } else { .Some(argv0.clone()) },
+    } else { return ("", .None, "skipped", .None, .None) }
+    let running_basename = basename_of(exec_path.clone())
+    let running_path: Option<str> = match try std.sys.Fs.resolve(exec_path.clone()) {
+        .Ok(value) => .Some(value),
+        .Err(_) => .None,
+    }
+    if running_basename != "lando" && running_basename != "lando4" {
+        return (running_basename, running_path, "skipped", .None, .None)
+    }
+    let path_env = env.get("PATH") ?? ""
+    let entries = path_env.split(":")
+    let found: Option<str> = .None
+    for i in 0..entries.len() {
+        if i >= 256 { return (running_basename, running_path, "ambiguous", .None,
+            .Some("PATH exceeds the 256-entry inspection budget.")) }
+        let directory = entries[i]
+        if directory.is_empty() || !directory.starts_with("/") { continue }
+        let candidate = join_path(directory.clone(), "lando")
+        if is_executable(candidate.clone()) {
+            if (try std.sys.Fs.resolve(candidate.clone())) is .Ok(real) {
+                found = .Some(real.clone())
+                return (running_basename, running_path, "found", found, .None)
+            }
+        }
+    }
+    (running_basename, running_path, "missing", .None, .None)
+}
+
+pub fn observe_executable_location(env: state.Env, platform: str) -> ExecutableLocationFacts needs { std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Process } {
+    let located = locate_lando_on_path(env, platform)
+    ExecutableLocationFacts {
+        running_basename: located.0,
+        running_path: located.1,
+        candidate_kind: located.2,
+        candidate_path: located.3,
+        ambiguous_reason: located.4,
+    }
+}

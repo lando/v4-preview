@@ -69,11 +69,7 @@ fn apply_compose_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     authored_environment(mut draft)
     let user: Option<str> = match draft.config.user { .Some(value) => .Some(value.clone()), .None => .None }
     if user is .Some(value) { draft.user = .Some(value.clone()) }
-    let working: Option<str> = match draft.config.working_dir.clone() {
-        .Some(value) => .Some(apply_service_template(value, match draft.planned_port { .Some(port) => port_number(port), .None => 0u64 })),
-        .None => .None,
-    }
-    if working is .Some(value) { draft.working_directory = .Some(value.clone()) }
+    if draft.config.working_dir is .Some(directory) { draft.working_directory = .Some(directory.clone()) }
 }
 
 fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -92,7 +88,7 @@ fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.app_mount_read_only = .Some(false)
     draft.features.push(feature_spec("service-lando.compose", 600, apply_compose_feature))
     draft.features.push(feature_spec("lando.app-mount", 800, feature_app_mount))
-    if draft.config.tls is .Some(tls) && object_field(object_field(tls, "ca") ?? json_null(), "inherit") is .Some(.Bool { value: true }) { draft.features.push(feature_spec("lando.security", 1100, feature_security)) }
+    if inherits_ca(draft.config) || inherits(draft.config.outbound_proxy) { draft.features.push(feature_spec("lando.security", 1100, feature_security)) }
     for (field, value) in [("command", draft.config.command.clone()), ("entrypoint", draft.config.entrypoint.clone())] {
         if value is .Some(.Str { value: text }) && split_compose_command(text) is .None { return .Err(unsupported_setting(["services", draft.name.clone(), field.clone()])) }
     }

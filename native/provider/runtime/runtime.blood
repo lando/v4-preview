@@ -60,6 +60,7 @@ struct ImageConfig {
     Entrypoint: Option<Vec<str>> = .None
     User: Option<str> = .None
     Labels: Option<Map<str, str>> = .None
+    Env: Option<Vec<str>> = .None
 }
 
 @derive(std.Json)
@@ -122,6 +123,7 @@ struct ContainerNetworkSettings {
 @derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
+    Image: str = ""
     Name: str = ""
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
@@ -309,7 +311,7 @@ fn parse_or_fail(response: engineapi.Response, operation: str) -> std.json.Value
 
 fn expect_status(response: engineapi.Response, operation: str, body: str) fails { Failure } {
     if response.status >= 200 && response.status < 300 { return }
-    fail Failure.Http { operation: operation.clone(), status: response.status, body: body_text(response) }
+    fail Failure.Http { operation: operation.clone(), status: response.status, body: std.Redacted.new(body_text(response)) }
 }
 
 pub struct ApplyReport {
@@ -333,6 +335,10 @@ pub struct StopReport {
     pub receipts: Vec<StopReceipt> = [],
 }
 
+fn is_cancel_failure(error: Failure) -> bool {
+    error is .Transport { reason, .. } && (reason is .Cancelled || reason is .Timeout)
+}
+
 fn rollback_created(client: Client, ids: Vec<str>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } {
     let control = engineapi.Control { cancel_fd: -1, deadline_ms: 8000 }
     for id in ids {
@@ -354,7 +360,7 @@ fn inspect_container(client: Client, reference: str, control: engineapi.Control)
     let response = get(client, "${container_path(reference)}/json", control, "container.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
-        fail Failure.Http { operation: "container.inspect", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "container.inspect", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     match try std.json.decode<ContainerInspect>(body_text(response)) {
         .Ok(value) => .Some(value),
@@ -381,9 +387,11 @@ fn create_container(client: Client, name: str, request: ContainerRequest, contro
     -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "create"]),
         [("name", name.clone())])
+    let client = client.clone()
+    client.docker_gateway_priority = client.docker_gateway_priority && request.gateway_priority
     let response = post_json(client, path, request.body, control, "container.create")?
     if response.status != 201 && response.status != 200 {
-        fail Failure.Http { operation: "container.create", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "container.create", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     let created = parse_or_fail(response, "container.create")?
     let id = jstr(created, "Id") ?? ""
@@ -417,7 +425,7 @@ fn seed_service_environment(client: Client, service: plan.ServicePlan, id: str, 
     match try engineapi.request_upload(mutation_endpoint(client)?, req,
         { i => if i == 0 { .Some(archive.clone()) } else { .None } }, .Some(archive_len)) {
         .Ok(archived) => if archived.status != 200 {
-            fail Failure.Http { operation: "container.environment", status: archived.status, body: body_text(archived) }
+            fail Failure.Http { operation: "container.environment", status: archived.status, body: std.Redacted.new(body_text(archived)) }
         },
         .Err(reason) => fail transport("container.environment", reason),
     }
@@ -427,14 +435,17 @@ fn start_container(client: Client, reference: str, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "start"]), []), control, "container.start")?
     if response.status == 204 || response.status == 304 || response.status == 200 { return }
-    fail Failure.Http { operation: "container.start", status: response.status, body: body_text(response) }
+    fail Failure.Http { operation: "container.start", status: response.status, body: std.Redacted.new(body_text(response)) }
 }
 
 fn remove_container_by_id(client: Client, id: str, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let response = delete(client, engineapi.path_with_query(engineapi.build_path(["containers", id.clone()]), [("force", "true"), ("v", "true")]), control, "container.remove")?
+    check_purge_scope(client, .Container, id, control)?
+    let path = container_path(id)
+    let response = delete(client, if client.purge_scope.is_some() { path }
+        else { engineapi.path_with_query(path, [("force", "true"), ("v", "true")]) }, control, "container.remove")?
     if response.status == 200 || response.status == 204 || response.status == 404 { return }
-    fail Failure.Http { operation: "container.remove", status: response.status, body: body_text(response) }
+    fail Failure.Http { operation: "container.remove", status: response.status, body: std.Redacted.new(body_text(response)) }
 }
 
 fn step_label(service_name: str, step: BuildStep, index: u64) -> str {
@@ -692,7 +703,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
     }
     let create = post_json(client, engineapi.build_path(["containers", container.clone(), "exec"]), json_object(parts), control, "exec.create")?
     if create.status != 201 && create.status != 200 {
-        fail Failure.Http { operation: "exec.create", status: create.status, body: body_text(create) }
+        fail Failure.Http { operation: "exec.create", status: create.status, body: std.Redacted.new(body_text(create)) }
     }
     let created = parse_or_fail(create, "exec.create")?
     let exec_id = jstr(created, "Id") ?? ""
@@ -718,7 +729,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
         let status = duplex.status
         if status != 101 && status != 200 {
             duplex.close()
-            fail Failure.Http { operation: "exec.start", status }
+            fail Failure.Http { operation: "exec.start", status, body: std.Redacted.new("") }
         }
         let outbound = std.bytes.Bytes.new()
         outbound.push_bytes(stdin_bytes.view_of())
@@ -778,7 +789,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
         let status = stream.status
         if status != 200 && status != 101 {
             stream.close()
-            fail Failure.Http { operation: "exec.start", status }
+            fail Failure.Http { operation: "exec.start", status, body: std.Redacted.new("") }
         }
         loop {
             let piece = match try stream.next() {
@@ -834,16 +845,14 @@ fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         match inspect {
             .Some(found) => match found.State {
                 .Some(state) => {
+                    if !state.Running && state.Status != "created" {
+                        fail startup_exit(client, plan, service, state.ExitCode, control)
+                    }
                     if state.Health is .Some(health) {
                         if health.Status == "healthy" { return }
                         if health.Status == "unhealthy" {
                             fail Failure.Refused { message: "Service ${service.name} reported unhealthy.".clone() }
                         }
-                        if !state.Running && state.Status != "created" {
-                            fail Failure.Refused { message: "Service ${service.name} exited before becoming healthy (exit ${state.ExitCode}).".clone() }
-                        }
-                    } else if !state.Running && state.Status != "created" {
-                        fail Failure.Refused { message: "Service ${service.name} exited during startup (exit ${state.ExitCode}).".clone() }
                     } else {
                         return
                     }
@@ -942,6 +951,12 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
             append_helper_mounts(mut service, root)?
         }
         let _projection = create_projection_json(plan, service, create_labels(plan, service)?)?
+        if service.readiness is .Some(probe) {
+            let _argv = probe_argv(plan, service, probe)?
+            let _timeout = duration_ns(probe.timeout_seconds)?
+            let _interval = duration_ns(probe.interval_seconds)?
+            let _grace = duration_ns(probe.start_period_seconds ?? 0.0)?
+        }
         let build_features = features_of(service)?
         let step_index = 0u64
         for step in build_features.buildSteps {
@@ -1060,16 +1075,15 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         if owned_container_id(verified) != container_id {
             fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
         }
-        let running = current.State is .Some(state) && state.Running
-        if !running {
-            start_container(client, container_id, control)?
-            report.started.push(service.name.clone())
-        }
-        // Connect remaining Docker networks.
         for attachment in service_attachments(plan, service.name) {
             if client.runtime.dialect is .Docker && attachment.name != (app_network_name(plan) ?? "") {
                 ensure_network_connection(client, attachment.name, container_id, attachment.aliases, control)?
             }
+        }
+        let running = current.State is .Some(state) && state.Running
+        if !running {
+            start_container(client, container_id, control)?
+            report.started.push(service.name.clone())
         }
         // App-phase build steps run inside the started container with the
         // same identity a user command gets.
@@ -1098,6 +1112,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
             wait_completed(client, service, container_id, control)?
         } else {
             wait_healthy(client, plan, service, container_id, control)?
+            wait_ready(client, plan, service, container_id, control)?
         }
         report.services.push(service.name)
         applied.insert(service_name.clone(), prepared_service)
@@ -1107,6 +1122,24 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         if applied.lookup(name.clone()) is .Some(service) { ordered.insert(name.clone(), service.clone()) }
     }
     (report, ordered)
+}
+
+fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
+    let name = service.clone()
+    let visited = Set.new<str>()
+    loop {
+        if visited.contains(name) {
+            fail Failure.InvalidPlan { message: "Derived image source for $service has a cycle." }
+        }
+        visited.insert(name.clone())
+        let current = plan.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
+        let provenance = current.provenance ?? return name
+        let parent = provenance.lookup("derivedFrom") ?? return name
+        let .Some(source) = parent.as_str() else {
+            fail Failure.InvalidPlan { message: "Derived image source for $service is not a service name." }
+        }
+        name = source
+    }
 }
 
 /// Get everything `desired` needs before anything of the app changes: images are
@@ -1138,10 +1171,16 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
         topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
     }
     let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
-    for name in topology.services.keys_view() {
-        let service = topology.services.lookup(name) ?? continue
+    let sources = Map.new<str, str>()
+    let order = service_order(topology)
+    for name in order {
+        if !selection.is_empty() && !selection.contains(name) { continue }
+        let source = image_source(topology, name)?
+        sources.insert(name.clone(), source.clone())
+        if contexts.contains(source) { continue }
+        let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
         if dockerfile_input(service.artifact) is .Some(input) {
-            contexts.insert(name.clone(), snapshot_context(input, protected)?)
+            contexts.insert(source.clone(), snapshot_context(input, protected)?)
         }
     }
     preflight(client, topology)?
@@ -1158,10 +1197,18 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
     let access = move secrets
     let records = build_records(locked, topology)
     let control = control_of(token)
-    for name in service_order(topology) {
-        if !selection.is_empty() && !selection.contains(name) { continue }
-        let service = topology.services.lookup(name) ?? fail Failure.MissingService { service: name.clone() }
-        let image = ensure_image(client, records, topology, service, contexts.lookup(name), control, mut access)?
+    let built = Map.new<str, RealizedImage>()
+    for name in order {
+        let source = sources.lookup(name) ?? continue
+        let image = match built.lookup(source) {
+            .Some(value) => value,
+            .None => {
+                let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
+                let value = ensure_image(client, records, topology, service, contexts.lookup(source), control, mut access)?
+                built.insert(source.clone(), value.clone())
+                value
+            },
+        }
         images.insert(name.clone(), image)
         ImageProgress.image(name, .Ready)
     }
@@ -1200,7 +1247,9 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
     } {
         .Ok(outcome) => outcome,
         .Err(error) => {
-            rollback_created(client, created_ids)
+            // After a failure the containers stay, so their logs can be read and a
+            // database that already wrote its data keeps the proof of what wrote it.
+            if is_cancel_failure(error) { rollback_created(client, created_ids) }
             fail error
         },
     }
@@ -1223,9 +1272,10 @@ fn service_health_completes(plan: plan.AppPlanBase, service_name: str) -> bool {
 
 fn stop_container(client: Client, reference: str, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    check_purge_scope(client, .Container, reference, control)?
     let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "stop"]), []), control, "container.stop")?
     if response.status == 204 || response.status == 304 || response.status == 200 || response.status == 404 { return }
-    fail Failure.Http { operation: "container.stop", status: response.status, body: body_text(response) }
+    fail Failure.Http { operation: "container.stop", status: response.status, body: std.Redacted.new(body_text(response)) }
 }
 
 fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)

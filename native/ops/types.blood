@@ -5,6 +5,7 @@ pub struct Request {
     /// The version this Lando was built as. Image build keys include it.
     pub version: str,
     pub cwd: str,
+    pub planned: Option<(trust.ProjectRoot, trust.ProjectInput)> = .None,
     pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken.none(),
     pub consent: Consent = .Unavailable,
     /// Services to act on. Empty means the whole app.
@@ -202,6 +203,14 @@ pub struct StopResult {
 }
 
 @derive(std.Json)
+pub struct BuiltImageRemoval {
+    pub removed: u64 = 0,
+    pub released: u64 = 0,
+    @std.Json(rename: "inUse")
+    pub in_use: Vec<str> = [],
+}
+
+@derive(std.Json)
 pub struct DestroyResult {
     pub app: str,
     pub outcome: str,
@@ -215,17 +224,8 @@ pub struct DestroyResult {
     pub snapshots_removed: u64,
     @std.Json(rename: "shutdownObservations", omit_empty)
     pub shutdown_observations: Option<Vec<ShutdownObservation>> = .None,
-    /// Known only when there was nothing to destroy.
     @std.Json(rename: "builtImages", omit_empty)
-    pub built_images: Option<BuiltImages> = .None,
-}
-
-@derive(std.Json)
-pub struct BuiltImages {
-    pub removed: u64 = 0,
-    pub released: u64 = 0,
-    @std.Json(rename: "inUse")
-    pub in_use: Vec<str> = [],
+    pub built_images: Option<BuiltImageRemoval> = .None,
 }
 
 @derive(std.Json)
@@ -423,6 +423,19 @@ pub struct ProjectFiles {
 }
 
 @derive(std.Json)
+pub struct RunLando {
+    pub availability: str,
+    @std.Json(omit_empty)
+    pub reason: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct HostProxy {
+    @std.Json(rename: "runLando")
+    pub run_lando: RunLando,
+}
+
+@derive(std.Json)
 pub struct InfoResult {
     pub app: str,
     @std.Json(rename: "dataName", omit_empty)
@@ -433,12 +446,3 @@ pub struct InfoResult {
     @std.Json(rename: "fileSync")
     pub file_sync: ProjectFiles,
 }
-
-@derive(std.Json)
-pub struct HostProxy {
-    @std.Json(rename: "runLando")
-    pub run_lando: Availability,
-}
-
-@derive(std.Json)
-pub struct Availability { pub availability: str }

@@ -5,6 +5,71 @@ Docker. This package lives at `native/provider/runtime` and is named
 `provider_runtime` while the staged `provider` package still serves CLI
 read-only observation.
 
+## Engine request comparison
+
+`native/test.sh` runs the fixed Docker and Podman recorder cases: a cold apply
+pulls the image, provisions two networks and one volume, creates a container,
+uploads its environment, and starts it. Docker must attach the second network
+before starting. A warm apply must not pull or recreate the container.
+
+For a larger comparison, build `provider_dev.main`, then run this from `native/`
+on Linux with Bun, Python and Bubblewrap:
+
+```sh
+.local/blood/blood --frozen build provider_dev.main --release -o /tmp/opencode/provider_dev
+python3 -B provider/runtime/test-requests.py \
+  --oracle /path/to/bootstrapped/typescript-checkout \
+  --probe /tmp/opencode/provider_dev \
+  --lifecycle \
+  --output /tmp/opencode/new-wire-run \
+  /path/to/docs-corpus /path/to/generated-corpus
+```
+
+Each corpus contains `apps/<fixture>/` and can supply stored planner results at
+`o/<fixture>.json`. Otherwise the script runs the reference planner. Each
+provider receives the same projected desired plan, with the provider selected by
+the test dialect. The script opens fresh recording sockets and uses separate
+host state for each side. It does not start either engine, run application
+processes, execute hooks, or verify the behavior of an engine. The oracle
+checkout is linked read-only. `--lifecycle` records restart, stop, destroy
+with data kept, and destroy, using the engine state from an earlier apply.
+These are provider operations, not comparisons of CLI hooks or route serving.
+The sandbox disables IP networking and seeds only
+the Lando-owned certificate bind sources; it cannot fetch remote build inputs.
+
+The output contains each command's result, the exact ordered method, path,
+query and base64 body, and a normalized diff. Each side assigns a symbol to
+valid per-run identifiers in encounter order and reuses the symbol in later
+phases. This includes volume-instance UUIDs and numeric ports only for
+unpinned publications. Archive comparisons retain entry order, ownership,
+modes and content digests but ignore header mtime. Fingerprints, authored
+labels, port allocation mode, and request order still compare literally.
+Keep the output private: it can contain environment values, source archives
+and credentials.
+
+Reference planner refusals also run the native CLI with an unavailable engine
+in the sandbox. Reaching provider selection is reported separately from a
+native refusal; it does not prove the app would start. The recorder accepts the
+BuildKit transport upgrade without running BuildKit, and services container
+waits from recorded state transitions. It does not run application health
+checks, fetch remote build inputs, or offer BuildKit credentials. A missing
+phase, truly unsupported endpoint or timed-out command is not parity.
+
+The fixed comparison does not assert HTTP byte equality. At this seam:
+
+| Difference | Reason |
+| --- | --- |
+| Docker `/v1.43` versus `/v1.44` | The providers still use different base API prefixes, retained in the trace. Native now carries `GwPriority: 1` on Docker's create-time endpoint and raises that request to 1.48 when the engine advertises support. |
+| Extra engine identity and resource reads; image read order | Native checks the engine for each checked phase and verifies existing ownership before mutation. The reference also lists labeled containers for convergence and inspects images again for create-time defaults. The reference can prepare independent image pulls concurrently. |
+| Network ordering, Podman shared-network endpoint and body | Native ensures the shared network first and uses native Libpod bridge creation with DNS and a metric. The reference creates the private bridge first and uses the compatible create endpoint for the shared bridge. The recorder does not establish that their network defaults are interchangeable. |
+| Volume inspect/create order | For current plans the reference tries idempotent create first. Native inspects before creating to verify an existing volume's ownership. The raw run still records each fresh generation UUID. |
+| Container start and Docker network target spelling | Native uses an inspected container ID and the network name. The reference uses the verified network ID when available and may start a container by name. Keep native's inspected-ID ownership check. Docker now attaches the network before start on both sides. |
+| Environment archive bytes | Native writes `_` literally to match the reference snapshot encoder. Header timestamps are excluded from the decoded comparison; environment payload bytes are not. |
+| Dynamic host port | In `landofile-convert-from-lando-3-9`, the reference probes a host port and sends it to the engine. Native sends an empty `HostPort` and lets the engine allocate atomically. Choosing a number on the host without the reference's collision retries would introduce a bind race, so these requests still differ. |
+| Derived-service image builds | Native now uses the same artifact preparation for a source service and its derived services (for example, `services-derived-services-0`), preserving each derived service's own command. Docker build-session and staging traffic can still differ. |
+| App-phase execution, completion probes, and build requests | Native applies app steps service by service and polls completion by inspect. Reference build steps run in a separate scheduler and its completion requests use the engine's `wait` endpoint. BuildKit sessions, staged builds, missing build folders and remote acquisitions must be distinguished from a successfully uploaded and built context. |
+| Refused create settings, mounts, environment or build inputs | Native fails closed on unsupported Compose/create settings, unbound external networks, missing strict bind sources, unresolved environment and unsupported or unavailable acquisitions. These cases are not parity, even if the reference can proceed further. |
+
 ## Public API (stable; only additive changes after this commit)
 
 ```blood

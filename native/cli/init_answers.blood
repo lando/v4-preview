@@ -4,10 +4,12 @@ enum InitAnswerError {
     Unknown,
     Invalid { name: str, kind: str, remediation: str },
     Excluded { name: str, kind: str, reason: str },
+    InputEnded(str),
+    Interrupted,
     Manifest,
 }
 
-priv fn coerce_init_option(type: std.json.Value, input: str) -> Option<std.json.Value> needs { templates.Publication } {
+fn coerce_init_option(type: std.json.Value, input: str) -> Option<std.json.Value> needs { templates.Publication } {
     match field_text(type, "kind") {
         "enum" => {
             for candidate in init_list(landofile.object_get(type, "values") ?? .Null) {
@@ -29,8 +31,8 @@ priv fn coerce_init_option(type: std.json.Value, input: str) -> Option<std.json.
 
 struct InitAnswers { result: std.json.Value, options: std.json.Value }
 
-fn init_answers(row: InitManifest, name: str, supplied: std.json.Value) -> InitAnswers
-    needs { templates.Publication } fails { InitAnswerError } {
+fn init_answers(row: InitManifest, name: str, supplied: std.json.Value, interactive: bool = false) -> InitAnswers
+    needs { templates.Publication, std.sys.Stdio, HostSignals } fails { InitAnswerError } {
     let result = landofile.json_object()
     for key in landofile.object_keys(supplied) {
         if key == "name" { continue }
@@ -66,15 +68,14 @@ fn init_answers(row: InitManifest, name: str, supplied: std.json.Value) -> InitA
                 fail .Excluded { name: key.clone(), kind: prompt.type.clone(), reason }
             }
         }
-        if fixed.is_none() && excluded.contains(value) {
+        if fixed.is_none() && (interactive || excluded.contains(value)) {
             let type = landofile.object_get(row.options, key) ?? fail .Manifest
             let choices = init_list(landofile.object_get(type, "values") ?? .Null)
-            let found = for choice in choices {
-                if excluded.contains(choice) { continue }
-                value = choice.clone()
-                break true
-            } else { false }
-            if !found { fail .Manifest }
+            let allowed = choices.filter({ choice => !excluded.contains(choice) })
+            if excluded.contains(value) {
+                value = allowed.get_cloned(0) ?? fail .Manifest
+            }
+            if interactive { value = init_prompt_option(prompt, type, value, allowed)? }
         }
         options = landofile.object_put(options, key, value.clone())
         result = landofile.object_put(result, key, value.clone())

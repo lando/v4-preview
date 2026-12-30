@@ -39,7 +39,11 @@ priv fn catalog_page(page: Page, token: str, id: str) -> ui.HelpPage {
 // Borrow inherited stdout only for the size query. Give it back still open
 // before handling either result so the one-shot committer retains stdout.
 fn stdout_columns() -> u64 needs { std.sys.Tty } {
-    let fd = std.os.from_raw(1)
+    terminal_columns(1)
+}
+
+fn terminal_columns(stream: i32) -> u64 needs { std.sys.Tty } {
+    let fd = std.os.from_raw(stream)
     let size = try std.sys.Tty.winsize(fd)
     let _ = std.os.into_raw(move fd)
     match size {
@@ -55,6 +59,10 @@ fn help(token: str, inv: Invocation, host: ui.Host) -> support.Response needs { 
     if data.is_empty() { return unsupported(inv) }
     match try std.json.decode<Page>(data) {
         .Ok(page) => {
+            if id == "plugin:schema" {
+                let fields = landofile.object_keys(sdk.manifest_schema().get("properties") ?? return unsupported(inv))
+                page.footer.push("Manifest fields: ${std.text.join(fields, ", ")}.")
+            }
             let columns = if host.stdout_tty { stdout_columns() } else { 0 }
             support.line(ui.help(catalog_page(page, token, id), inv.policy, host, columns))
         }
@@ -136,40 +144,16 @@ test "compiled help uses the same declarations as the bundled inventory" {
     assert sdk.contribution_owner(snapshot, "providers", "lando")? == "@lando/provider-lando"
 }
 
-// Both fields have passed the SDK's independent public-text approval.
-fn installed_listing(id: str, summary: str, inv: Invocation, host: ui.Host) -> support.Response {
-    let .Ok(page) = try std.json.decode<Page>(page_data("--all")) else { return unsupported(inv) }
-    if page.sections.len() != 1 || page.sections[0].title != "ALL" { return unsupported(inv) }
-    // For these lowercase IDs, English punctuation sorts before digits.
-    // Keep the compiled rows in their declared order.
-    let key = id.replace(":", ".")
-    let rows: Vec<Row> = []
-    let inserted = false
-    for row in page.sections[0].rows {
-        if row.term == id { return unsupported(inv) }
-        if !inserted && key.cmp(row.term.replace(":", ".")) is .Less {
-            rows.push(Row { term: id.clone(), summary: summary.clone(), aside: "" })
-            inserted = true
-        }
-        rows.push(row.clone())
-    }
-    if !inserted { rows.push(Row { term: id.clone(), summary: summary.clone(), aside: "" }) }
-    page.sections[0].rows = move rows
-    support.line(ui.help(catalog_page(page, "--all", ""), inv.policy, host, 0))
-}
-
-// Print canonical discovered IDs and bounded provenance. Package-authored
-// summaries never enter the output because no public text pin is established.
-fn observed_catalog_page(snapshot: sdk.Installed, aliases: Map<str, Vec<str>>, inv: Invocation, host: ui.Host) -> support.Response {
+fn observed_catalog_page(snapshot: sdk.Plugins, inv: Invocation, host: ui.Host) -> support.Response {
     let .Ok(page) = try std.json.decode<Page>(page_data("--all")) else { return unsupported(inv) }
     if page.sections.len() != 1 { return unsupported(inv) }
     let rows: Vec<Row> = []
-    for command in snapshot.commands {
-        let .Ok(accepted) = try aliases.get(command.id) else { continue }
-        let joined = std.text.join(accepted, ", ")
-        let aside = if joined.is_empty() { "" } else { "aliases: $joined" }
-        rows.push(Row { term: command.id.clone(),
-            summary: "${command.plugin} ${command.version} (${command.provenance}, discovered)", aside })
+    for plugin in snapshot.list() {
+        if !plugin.active { continue }
+        for id in plugin.commands {
+            let .Ok(.Some(command)) = try snapshot.command(id) else { return unsupported(inv) }
+            rows.push(Row { term: id.clone(), summary: command.summary, aside: plugin.name.clone() })
+        }
     }
     if !rows.is_empty() {
         page.sections.push(Section { title: "INSTALLED PLUGIN COMMANDS", intro: "", rows })

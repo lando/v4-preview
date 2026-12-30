@@ -1,5 +1,15 @@
 namespace state
 
+pub fn scratch_registry_bucket(paths: Paths) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_data_root.clone(), "scratch", "registry.bin"])
+    make_bucket(path, "registry.bin", 4, .Json, .Some(0o600), false, .Fail, .Fail, false)
+}
+
+pub fn template_consents_bucket(paths: Paths) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_conf_root.clone(), "template-consents.json"])
+    make_bucket(path, "template-consents.json", 2, .Json, .Some(0o600), false, .Fail, .Fail, false)
+}
+
 pub fn sha256_hex(bytes: Vec<u8>) -> str {
     std.enc.hex_32(std.crypto.sha256(bytes))
 }
@@ -79,9 +89,24 @@ pub fn artifact_build_results_bucket(paths: Paths) -> Bucket {
     make_bucket(path, key, 2, .Binary, .None, true, .Quarantine, .Discard, false)
 }
 
+pub fn artifact_pull_checks_bucket(paths: Paths) -> Bucket {
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "artifact-pull-checks", "checks.json"])
+    make_bucket(path, "artifact-pull-checks/checks.json", 1, .Json, .Some(0o600), true, .Discard, .Discard, true)
+}
+
 pub fn app_data_identity_bucket(paths: Paths, owner_key: str) -> Bucket {
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "app-data-identity", "${owner_key}.json"])
     make_bucket(path, "app-data-identity/${owner_key}.json".clone(), 2, .Json, .None, true, .Fail, .Fail, false)
+}
+
+pub fn accelerated_start_bucket(paths: Paths, key: str) -> Bucket {
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "accelerated-starts", "$key.json"])
+    make_bucket(path, "accelerated-starts/$key.json", 3, .Json, .Some(0o600), true, .Fail, .Fail, false)
+}
+
+pub fn read_app_data_identity(paths: Paths, owner_key: str) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    read_unlocked(app_data_identity_bucket(paths, owner_key))
 }
 
 pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {
@@ -167,6 +192,14 @@ pub fn runtime_generation_bucket(paths: Paths) -> Bucket {
 pub fn runtime_shutdown_bucket(paths: Paths) -> Bucket {
     let path = join_for(.Linux, [plugin_state(paths, "@lando/provider-lando"), "runtime-shutdown.json"])
     make_bucket(path, "runtime-shutdown.json", 1, .Json, .Some(384), true, .Fail, .Discard, false)
+}
+
+pub fn observe_runtime_shutdown(paths: Paths) -> Option<Json> needs { std.sys.Fs } {
+    let bucket = runtime_shutdown_bucket(paths)
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(bucket.path, 4096) else { return .None }
+    let .Ok(envelope) = read_envelope(bytes.into_vec(), bucket.path) else { return .None }
+    if envelope.version != bucket.spec.version { return .None }
+    .Some(envelope.data)
 }
 
 pub fn setup_plugin_state_dir(paths: Paths) -> str {

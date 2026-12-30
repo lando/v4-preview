@@ -1,4 +1,7 @@
-# Opt-in QuickJS proof
+# Historical opt-in QuickJS proof
+
+For installed plugins see the [revision 3 guide](../README.md). The native
+build uses `build-product.sh` and the CLI worker, not this proof host.
 
 This Linux x86-64 test host executes one reviewed JavaScript expression.
 It has its own Blood program root and FFI declaration. The shipping SDK has

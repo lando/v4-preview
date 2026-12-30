@@ -20,10 +20,28 @@ fn port_field(entry: std.json.Value, path: Vec<str>, field: str) -> std.Result<O
     .Ok(.Some(require_named_port(path, number)?))
 }
 
+fn hex_group(octets: [u8]) -> str {
+    let digits = std.text.to_hex(octets.to_vec())
+    let start = 0u64
+    while start < digits.len() - 1 && digits.byte(start) == '0' { start += 1 }
+    digits[start..].clone()
+}
+
+// One spelling for each address, so two ways to write `::1` are one publication.
+fn canonical_address(address: str) -> Option<str> {
+    if !address.contains(":") { return .Some(address.clone()) }
+    let ip = std.sys.Ipv6Addr.parse(address) catch { std.Malformed { .. } => return .None }
+    let text = ip.text()
+    if !text.starts_with("::ffff:") || !text.contains(".") { return .Some(text) }
+    // A plan writes an embedded IPv4 address in hex too.
+    let octets = ip.octets()
+    .Some("::ffff:${hex_group(octets[12..14])}:${hex_group(octets[14..16])}")
+}
+
 fn publication(address: Option<str>, host_port: Option<plan.Port>, path: Vec<str>) -> std.Result<Option<plan.EndpointPlanPublishedPublication>, Issue> {
-    // The reference rewrites IPv6 addresses to one spelling.
-    if address is .Some(ip) && ip.contains(":") { return .Err(unsupported_setting(path)) }
-    .Ok(.Some(plan.EndpointPlanPublishedPublication { bind_address: address.clone(), host_port }))
+    let .Some(written) = address else { return .Ok(.Some(plan.EndpointPlanPublishedPublication { host_port })) }
+    let .Some(bind_address) = canonical_address(written) else { return .Err(unsupported_setting(path)) }
+    .Ok(.Some(plan.EndpointPlanPublishedPublication { bind_address: .Some(bind_address), host_port }))
 }
 
 fn authored_endpoint(raw: std.json.Value, path: Vec<str>) -> std.Result<EndpointSpec, Issue> {

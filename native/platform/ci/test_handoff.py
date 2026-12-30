@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tempfile
@@ -100,12 +101,16 @@ class HandoffTests(unittest.TestCase):
         for name, target in (("intel", "darwin-x64"), ("win.exe", "windows-arm64")):
             with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                for binary in handoff.binaries(root, target):
+                probe, cli = handoff.binaries(root, target)
+                for binary in (probe, cli):
                     notices = binary.parent / "licenses" / "blood"
                     notices.mkdir(parents=True)
                     shutil.copy(self.stage / name, binary)
                     for notice in handoff.NOTICES:
                         shutil.copy(handoff.HERE / ".local/linux-x64" / notice, notices)
+                workspace = handoff.HERE.parent
+                licenses = cli.parent / "licenses"
+                runpy.run_path(str(workspace / "fetch/stage.py"))["install_notices"](workspace, licenses)
                 commit = handoff.revision()
                 digest = handoff.fingerprint(root, target, commit)
                 handoff.consume(root, target, digest, execute=False)
@@ -116,11 +121,11 @@ class HandoffTests(unittest.TestCase):
                         handoff.consume(root, target, digest, execute=True)
                     run.assert_not_called()
                 link_path = root / "alias"
-                link_path.symlink_to(binary)
+                link_path.symlink_to(cli)
                 with self.assertRaisesRegex(SystemExit, "regular"):
                     handoff.consume(root, target, digest, execute=False)
                 link_path.unlink()
-                with binary.open("ab") as stream:
+                with cli.open("ab") as stream:
                     stream.write(b"changed")
                 with self.assertRaisesRegex(SystemExit, "SHA"):
                     handoff.consume(root, target, digest, execute=False)
@@ -128,7 +133,7 @@ class HandoffTests(unittest.TestCase):
                 extra.touch()
                 with self.assertRaisesRegex(SystemExit, "file set"):
                     handoff.consume(root, target, digest, execute=False)
-                (notices / "LICENSE").write_bytes(b"changed")
+                (licenses / "blood/LICENSE").write_bytes(b"changed")
                 with self.assertRaisesRegex(SystemExit, "notice"):
                     handoff.consume(root, target, digest, execute=False)
 

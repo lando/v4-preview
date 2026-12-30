@@ -127,14 +127,12 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let root = match config_app_root(id, inv, paths) {
         .Ok(root) => root,
         .Err(error) => return error,
+    }
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => return app_load_failure(id, inv, root, error),
     }
     let folder = std.path.file_name(root) ?? root.clone()
     if source != "resolved" {
@@ -163,22 +161,20 @@ fn app_config_read(id: str, inv: Invocation) -> support.Response
 }
 
 fn app_config_validate(id: str, inv: Invocation) -> support.Response
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
     let paths = match installation_paths(["userDataRoot"]) {
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let handle = match in_use(paths) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let root = match config_app_root(id, inv, paths) {
         .Ok(root) => root,
         .Err(error) => return error,
     }
-    let report = landofile.load(.OnDisk { root: root.clone() })
     let command = if inv.owner.is_empty() { id.clone() } else { inv.owner.clone() }
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => return app_load_failure(command, inv, root, error),
+    }
+    let report = landofile.load(.OnDisk { root: root.clone() })
     match report.outcome {
         .Ready(doc) => {
             if (doc.dependencies.any { item => item is .Include }) && !prepare_include_session(paths) {
@@ -193,10 +189,12 @@ fn app_config_validate(id: str, inv: Invocation) -> support.Response
             safe_config_result(command, inv, result.finish(), "$file: valid.")
         },
         .Invalid { issues } => {
-            let previous = authored(id, inv)
-            if previous.status == 1 { return previous }
             let details = if report.validation_issues.is_empty() { issues } else { report.validation_issues }
             let .Some(issue) = details.get_view(0) else { return not_implemented(id, inv) }
+            if landofile.format_path(issue.path) != "lando" {
+                let previous = authored(id, inv)
+                if previous.status == 1 { return previous }
+            }
             app_load_failure(command, inv, root, as_load_error(issue))
         },
         .Blocked { .. } => not_implemented(id, inv),

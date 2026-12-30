@@ -1,0 +1,110 @@
+namespace sdk
+
+priv layer FixtureStore(files: view PluginFiles, trusted: bool, effects: bool): PluginStore {
+    fn read(root: str, system: bool) -> str {
+        if !system { return "" }
+        let row = Record { name: "demo", files: .Some(files.to_owned()) }
+        std.json.encode(Store { packages: [row] })
+    }
+    fn replace_revoked(plugin: PluginRegistration, before: str, after: str) fails { PluginError } { fail .Storage }
+    fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError } { fail .Storage }
+    fn approved(plugin: PluginRegistration, grant: Approval) -> bool {
+        if grant is .Effects { .. } { return effects }
+        trusted
+    }
+    fn approve(plugin: PluginRegistration, grant: Approval) fails { PluginError } { fail .Storage }
+    fn revoke(plugin: PluginRegistration) fails { PluginError } { fail .Storage }
+}
+
+priv layer FailedTask: ServiceExec {
+    fn preflight(actions: Vec<ServiceAction>) {}
+    fn run(action: ServiceAction) -> ServiceOutput {
+        ServiceOutput { exitCode: 23, stdout: "", stderr: "" }
+    }
+}
+
+test "post-start rechecks approval and the selected action, and fails on a nonzero exit" {
+    let files = PluginFiles { manifest: r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],
+        "postStart":[{"id":"seed","exec":{"service":"web","argv":["seed"]}}]}"# }
+    let roots = PluginRoots { system: "/sys", user: "/user", app: .None,
+        project: "/app", selected: ["demo"], tasks: ["demo#seed"] }
+    let planned = provide { FixtureStore(files, true, true), FailedTask } {
+        let plugins = discover_plugins(roots, [], .Project)?
+        let task = plugins.post_start(["web"])?[0].clone()
+        assert task.approved
+        assert (try run_post_start(roots, task)) is .Err(.Execution)
+        task
+    }
+    provide { FixtureStore(files, true, false), FailedTask } {
+        assert (try run_post_start(roots, planned)) is .Err(.Capability)
+    }
+    provide { FixtureStore(files, true, true), FailedTask } {
+        planned.exec.argv = ["other"]
+        assert (try run_post_start(roots, planned)) is .Err(.ConcurrentChange)
+        roots.tasks = []
+        assert (try run_post_start(roots, planned)) is .Err(.Capability)
+    }
+}
+
+test "a system descriptor is inspectable but cannot supply service families without consent" {
+    let files = PluginFiles { manifest: r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","base":"l337","artifacts":{"default":"nginx:alpine"},"resolution":{}}]}"# }
+    provide { FixtureStore(files, false, false) } {
+        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None,
+            project: "/app", selected: ["demo"] }, [], .Inventory)?
+        assert plugins.list()[0].services == ["widget"]
+        assert plugins.families()?.is_empty()
+    }
+}
+
+test "registration refuses undeclared authority, ambiguous JSON and invalid service defaults" {
+    let valid = r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","base":"l337","artifacts":{"default":"nginx:alpine"},"port":80,"resolution":{}}]}"#
+    for wire in [valid.replace("[]", r#"["env"]"#), valid.replace("80", "65536"),
+        valid.replace("80", "0"), valid.replace("nginx:alpine", "../image"),
+        valid.replace("\"port\":80", "\"aliasOf\":\"compose\""),
+        valid.replace("\"api\"", r#""\u0061pi":3,"api""#), valid.replace("\"api\"", "\"extra\":1,\"api\"")] {
+        let files = PluginFiles { manifest: wire.clone() }
+        provide { FixtureStore(files, false, false) } {
+            assert (try discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [], .Inventory)).is_err()
+        }
+    }
+}
+
+priv layer NoWorker: PluginWorker {
+    fn preflight(owner: RequestOwner, reserved: u64) fails { PluginError } { fail .Engine }
+    fn execute(owner: RequestOwner, source: str, input: str) -> str fails { PluginError } { fail .Engine }
+}
+
+priv layer NoInputs: ResolverInputs {
+    fn environment(owner: RequestOwner, service: str, name: str) -> Option<str> fails { PluginError } { fail .Capability }
+    fn read(owner: RequestOwner, file: ProjectRead) -> Option<ResolverFile> fails { PluginError } { fail .Capability }
+}
+
+test "versioned families resolve defaults in request order from authored port and stable data name" {
+    let files = PluginFiles { manifest: r#"{
+        "api":3,"name":"demo","version":"1.0.0","capabilities":[],
+        "serviceTypes":[{"id":"demo","base":"lando","versions":["2"],"artifacts":{"2":"example:2"},"port":80,
+            "resolution":{"features":["late","early"]}}],
+        "serviceFeatures":[
+            {"id":"early","defaults":{"command":["serve","{{service}}","{{dataName}}","{{version}}","{{port}}"]}},
+            {"id":"late","defaults":{"endpoints":[{"name":"web","protocol":"http"}]}}
+        ],
+        "appFeatures":[{"id":"sibling","selectors":{"names":["peer"]},
+            "defaults":{"environment":{"APP":"{{app}}"}}}]
+    }"# }
+    provide { FixtureStore(files, true, false), NoWorker, NoInputs } {
+        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None,
+            project: "/app", selected: ["demo"] }, [], .Project)?
+        let input = ServiceInput { name: "web", appName: "renamed", dataName: "original",
+            reference: "demo:2", port: .Some(8080), host: ResolverHost { os: "linux", arch: "x64" } }
+        let .Some(res) = plugins.resolve_type(input)? else { assert false; return }
+        assert res.artifact == .Some("example:2")
+        assert res.features[1].defaults.command == ["serve","web","original","2","8080"]
+        assert res.features[0].defaults.endpoints[0].port == .Some(8080)
+        let facts = ServiceFacts { service: "web", app: "renamed", dataName: "original", version: "2", port: .Some(8080) }
+        assert plugins.app_features("demo", facts)?.is_empty()
+        facts.service = "peer"
+        assert plugins.app_features("demo", facts)?[0].defaults.environment.lookup("APP") == .Some("renamed")
+        input.reference = "demo:3"
+        assert (try plugins.resolve_type(input)) is .Err(.Document)
+    }
+}

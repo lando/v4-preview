@@ -1,0 +1,65 @@
+namespace lando
+
+priv fn project_info(roots: sdk.PluginRoots) -> std.json.Value fails { sdk.PluginError } {
+    let doc = plugin_document(roots)?
+    let .Str(name) = doc.get("name") ?? fail .Document else { fail .Document }
+    let services = doc.get("services") ?? fail .Document
+    let result = sdk.ProjectInfo { name, services: landofile.object_keys(services) }
+    std.json.Value.parse(std.json.encode(result)) ?? fail .Document
+}
+
+priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.ServiceExec, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+    fn preflight(owner: sdk.RequestOwner, requests: Vec<sdk.DeclaredRequest>, input_bytes: u64) -> u64 fails { sdk.PluginError } {
+        recheck_owner(owner)?
+        for request in requests { owner.require_effect("command", request)? }
+        let reserved = 0u64
+        let frame = input_bytes
+        let actions = Vec.new<sdk.ServiceAction>()
+        for request in requests {
+            frame += std.json.encode(request.id).len() + 2
+            match sdk.host_action(request)? {
+                .Read(file) => {
+                    let empty = std.bytes.Bytes.new()
+                    let size = ProjectReader.project(roots.project, file.path, mut empty.slice_mut(0, 0))
+                    if size < 2 || size > file.maxBytes + 2 { fail .Document }
+                    reserved += file.maxBytes
+                    frame += file.maxBytes + 2
+                },
+                .AppInfo => frame += project_info(roots)?.encode().len(),
+                .Exec(_) => {
+                    actions.push(owner.service_action("command", request)?)
+                    reserved += CAPTURE_LIMIT
+                    frame += CAPTURE_LIMIT + std.json.encode(sdk.ServiceOutput { exitCode: 255, stdout: "", stderr: "" }).len()
+                },
+            }
+        }
+        if frame > 65536 { fail .Limit }
+        PluginBudget.preflight(requests.len(), reserved, true)?
+        if !actions.is_empty() { sdk.ServiceExec.preflight(actions)? }
+        reserved
+    }
+
+    fn perform(owner: sdk.RequestOwner, request: sdk.DeclaredRequest) -> std.json.Value fails { sdk.PluginError } {
+        recheck_owner(owner)?
+        owner.require_effect("command", request)?
+        match sdk.host_action(request)? {
+            .Read(file) => {
+                PluginBudget.spend(.Effect(file.maxBytes))?
+                let text = plugin_project(roots.project, file.path, file.maxBytes)? ?? fail .Document
+                PluginBudget.dispatched()
+                .Str(ui.redactor([]).text(text))
+            },
+            .AppInfo => {
+                PluginBudget.spend(.Effect(0))?
+                let info = project_info(roots)?
+                PluginBudget.dispatched()
+                info
+            },
+            .Exec(_) => {
+                let result = sdk.ServiceExec.run(owner.service_action("command", request)?)?
+                std.json.Value.parse(std.json.encode(result)) ?? fail .Execution
+            },
+        }
+    }
+}

@@ -110,7 +110,7 @@ fn global_landofile_view(value: std.json.Value, provider: str, add_provider: boo
 }
 
 fn global_config(id: str, inv: Invocation) -> support.Response
-    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    needs { std.sys.Env, std.sys.Fs } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
@@ -124,11 +124,6 @@ fn global_config(id: str, inv: Invocation) -> support.Response
         .Ok(paths) => paths,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let handle = match in_use(installation) {
-        .Ok(handle) => handle,
-        .Err(error) => return in_use_failure(id, inv, error),
-    }
-    defer handle.release()
     let root = installation.global_app_root.clone()
     let dist = std.path.join(root, ".lando.dist.yml")
     let overlay = std.path.join(root, ".lando.yml")

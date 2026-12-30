@@ -1,0 +1,57 @@
+namespace doctor
+
+enum Observation<T> { Observed(T), Absent, NotPorted(str) }
+
+fn unchecked(section: str, check: str, reason: str) -> Skip {
+    Skip { section: section.clone(), check: .Some(check.clone()), reason: "Not checked: $reason" }
+}
+
+fn managed_runtime(paths: state.Paths) -> Observation<provider_runtime.CheckedEngine>
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    if setup.prove_managed_idle(paths) || managed_bundle_version(paths).is_none() { return .Absent }
+    let .Ok(engine) = try provider_runtime.open_managed_observation(paths, .{ deadline_ms: 1500 }) else {
+        return .NotPorted("The managed runtime's container inventory could not be verified.")
+    }
+    .Observed(move engine)
+}
+
+fn proc_umask(stdout: str) -> Option<str> {
+    for line in stdout.split("\n") {
+        if !line.starts_with("Umask:") { continue }
+        let value = line[6..line.len()].trim()
+        if value.len() != 4 { return .None }
+        for i in 0..4 { if value.byte(i) < '0' || value.byte(i) > '7' { return .None } }
+        return .Some(value)
+    }
+    .None
+}
+
+fn observe_umask(paths: state.Paths, facts: ProviderFacts) -> Observation<ExecUmaskFacts>
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    if facts.state != "running" { return .Absent }
+    if facts.id != "lando" { return .NotPorted("Exec umask probes for this provider are unavailable.") }
+    let engine = match managed_runtime(paths) {
+        .Observed(engine) => move engine,
+        .Absent => return .NotPorted("The managed runtime became unavailable before its container inventory could be read."),
+        .NotPorted(reason) => return .NotPorted(reason.clone()),
+    }
+    let .Ok(inventory) = try provider_runtime.installation_containers(engine, paths.roots.user_data_root, .{ deadline_ms: 1500 }) else {
+        return .NotPorted("The running container inventory could not be read.")
+    }
+    for item in inventory {
+        if !item.run.running { continue }
+        let .Ok(.Some(record)) = try provider_runtime.read_applied_plan(paths, facts.id, item.app) else {
+            return .NotPorted("The running service's applied plan could not be verified.")
+        }
+        let .Ok(probe) = try provider_runtime.exec_command(engine, record, item.run.service,
+            ["cat", "/proc/self/status"], .{}, .{ deadline_ms: 1500 }) else { return .Absent }
+        if probe.exit_code != 0 { return .Absent }
+        let .Some(mask) = proc_umask(probe.stdout) else { return .Absent }
+        if mask == "0000" { return .NotPorted("The effective umask through the exec wrapper was not probed.") }
+        return .Observed(ExecUmaskFacts {
+            engine_version: facts.runtime_version.clone(), exec_umask: mask.clone(), effective_exec_umask: mask,
+            compensating: false, probe_status: "ok",
+        })
+    }
+    .Absent
+}

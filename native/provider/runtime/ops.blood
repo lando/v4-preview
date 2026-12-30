@@ -97,7 +97,7 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
     }
     if status != 200 {
         stream.close()
-        fail Failure.Http { operation: "logs.open", status }
+        fail Failure.Http { operation: "logs.open", status, body: std.Redacted.new("") }
     }
     .Some(LogFollower {
         stream,
@@ -149,20 +149,16 @@ pub struct RemoveReport {
     pub volumes: u64,
 }
 
+fn app_filter(app: str) -> str { "{\"label\":[${q("${APP_LABEL}=$app")}]}" }
+
+fn app_container_list_path(app: str) -> str {
+    engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", app_filter(app))])
+}
+
 fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control, remove_volumes: bool)
     -> RemoveReport needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let report = RemoveReport { containers: 0, networks: 0, volumes: 0 }
-    let filters = "{\"label\":[\"${APP_LABEL}=${plan.id}\"]}"
-    let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
-        [("all", "true"), ("filters", filters)])
-    let listing = get(client, list_path, control, "container.list")?
-    if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
-    }
-    let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
-        .Ok(value) => value,
-        .Err(_) => fail Failure.InvalidJson { operation: "container.list" },
-    }
+    let rows = list_container_rows(client, app_filter(plan.id), control)?
     for row in rows {
         if row.Id.is_empty() { continue }
         let found = inspect_container(client, row.Id, control)?
@@ -170,6 +166,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             .None => continue,
             .Some(inspect) => {
                 let labels = container_labels_of(inspect)
+                if client.purge_scope.is_some() && labels.data_root != data_root(plan) { continue }
                 let service = labels.service ?? ""
                 if service.is_empty() {
                     fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
@@ -195,7 +192,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
         let inspected = get(client, network_path(client, name), control, "network.inspect")?
         if inspected.status == 404 { continue }
         if inspected.status != 200 {
-            fail Failure.Http { operation: "network.inspect", status: inspected.status, body: body_text(inspected) }
+            fail Failure.Http { operation: "network.inspect", status: inspected.status, body: std.Redacted.new(body_text(inspected)) }
         }
         let found = match try std.json.decode<NetworkInspect>(body_text(inspected)) {
             .Ok(value) => value,
@@ -215,12 +212,13 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             .Some(app_name) => if app_name == name { mut_own_app_network = true },
             .None => {},
         }
-        if mut_own_app_network {
+        if mut_own_app_network && client.purge_scope.is_none() {
             disconnect_global_app_containers(client, plan, id.clone(), control)?
         }
+        check_purge_scope(client, .Network, id, control)?
         let deleted = delete(client, network_path(client, id), control, "network.remove")?
         if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
-            fail Failure.Http { operation: "network.remove", status: deleted.status, body: body_text(deleted) }
+            fail Failure.Http { operation: "network.remove", status: deleted.status, body: std.Redacted.new(body_text(deleted)) }
         }
         report.networks += 1
     }
@@ -230,7 +228,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             let inspected = get(client, volume_path(client, store.name), control, "volume.inspect")?
             if inspected.status == 404 { continue }
             if inspected.status != 200 {
-                fail Failure.Http { operation: "volume.inspect", status: inspected.status, body: body_text(inspected) }
+                fail Failure.Http { operation: "volume.inspect", status: inspected.status, body: std.Redacted.new(body_text(inspected)) }
             }
             let found = match try std.json.decode<VolumeInspect>(body_text(inspected)) {
                 .Ok(value) => value,
@@ -243,11 +241,15 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             if !volume_labels_owned(plan, store, labels) {
                 fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
             }
+            if client.purge_volumes is .Some(approved) &&
+                (labels.instance.is_none() || approved.lookup(store.name) != labels.instance) {
+                fail invalid_record("uninstall.volume.changed")
+            }
             let claimed = owned_volume(store.name, labels.instance ?? "")
             let again = get(client, volume_path(client, owned_volume_name(claimed)), control, "volume.inspect")?
             if again.status == 404 { continue }
             if again.status != 200 {
-                fail Failure.Http { operation: "volume.inspect", status: again.status, body: body_text(again) }
+                fail Failure.Http { operation: "volume.inspect", status: again.status, body: std.Redacted.new(body_text(again)) }
             }
             let again_found = match try std.json.decode<VolumeInspect>(body_text(again)) {
                 .Ok(value) => value,
@@ -261,9 +263,10 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
                 fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
             }
             if (again_labels.instance ?? "") != owned_volume_generation(claimed) { continue }
+            check_purge_scope(client, .Volume, owned_volume_name(claimed), control)?
             let deleted = delete(client, volume_path(client, owned_volume_name(claimed)), control, "volume.remove")?
             if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
-                fail Failure.Http { operation: "volume.remove", status: deleted.status, body: body_text(deleted) }
+                fail Failure.Http { operation: "volume.remove", status: deleted.status, body: std.Redacted.new(body_text(deleted)) }
             }
             report.volumes += 1
         }
@@ -310,6 +313,7 @@ pub struct ServiceObservation {
     pub stop_signal: Option<str> = .None,
     pub stop_timeout: Option<i64> = .None,
     pub mounts: Vec<ObservedMount> = [],
+    pub integrations: Integrations = Integrations {},
     pub publications: Vec<ObservedPublication> = [],
     pub labels: Map<str, str> = Map.new(),
 }
@@ -360,6 +364,15 @@ fn mounts_of(inspect: ContainerInspect) -> Vec<ObservedMount> {
         })
     }
     out
+}
+
+fn list_container_rows(client: Client, filters: str, control: engineapi.Control) -> Vec<ListRow>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
+        [("all", "true"), ("filters", filters.clone())])
+    let listing = get(client, path, control, "container.list")?
+    if listing.status != 200 { fail Failure.Http { operation: "container.list", status: listing.status, body: std.Redacted.new(body_text(listing)) } }
+    std.json.decode<Vec<ListRow>>(body_text(listing)) ?? fail Failure.InvalidJson { operation: "container.list" }
 }
 
 fn publications_of(inspect: ContainerInspect) -> Vec<ObservedPublication> {
@@ -428,6 +441,7 @@ fn observation_from_inspect(inspect: ContainerInspect, fallback_service: str) ->
         stop_signal: match inspect.Config { .Some(config) => stop_signal_of(config), .None => .None },
         stop_timeout: match inspect.Config { .Some(config) => config.StopTimeout, .None => .None },
         mounts: mounts_of(inspect),
+        integrations: observed_integrations(inspect),
         publications: publications_of(inspect),
         labels: match inspect.Config { .Some(config) => config.Labels.clone() ?? Map.new(), .None => Map.new() },
     }
@@ -486,12 +500,10 @@ fn observe_base(client: Client, target: ObserveTarget, control: engineapi.Contro
         },
         .None => {},
     }
-    let filters = "{\"label\":[${q("${APP_LABEL}=${target.app}")}]}"
-    let list_path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]),
-        [("all", "true"), ("filters", filters)])
+    let list_path = app_container_list_path(target.app)
     let listing = get(client, list_path, control, "container.list")?
     if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
+        fail Failure.Http { operation: "container.list", status: listing.status, body: std.Redacted.new(body_text(listing)) }
     }
     let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
         .Ok(value) => value,
@@ -637,6 +649,7 @@ fn dummy_follower(client: Client, control: engineapi.Control)
 pub fn exec_command(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str,
     argv: Vec<str>, options: ExecOptions, token: CancelToken)
     -> ExecResult needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    verify_record_placement(engine, record)?
     let client = engine_client(engine, token)?
     exec_base(client, record.topology(), service, argv, options, control_of(token))?
 }
@@ -764,13 +777,14 @@ pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provide
     let path = engineapi.build_path(["containers", found.Id.clone(), "restart"])
     let response = post_empty(client, path, control, "container.restart")?
     if response.status != 204 && response.status != 304 {
-        fail Failure.Http { operation: "container.restart", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "container.restart", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     true
 }
 
 pub fn inspect_service(engine: CheckedEngine, record: plan.AppliedAppPlan, service_name: str, token: CancelToken)
     -> Option<ServiceObservation> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    verify_record_placement(engine, record)?
     let client = engine_client(engine, token)?
     inspect_base(client, record.topology(), service_name, control_of(token))?
 }

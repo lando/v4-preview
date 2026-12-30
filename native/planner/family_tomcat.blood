@@ -62,10 +62,6 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
             remediation: "Use a supported Tomcat service type: tomcat, tomcat:9, tomcat:10 or tomcat:11.",
         })
     }
-    match lang_validate_catalog_fields(draft.name.clone(), draft.config.clone()) {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
     let raw_port = draft.config.port ?? tomcat_default_port()
     let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
         .Ok(value) => value,

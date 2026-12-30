@@ -6,6 +6,9 @@ pub extern service StateHost {
     fn app_lock_leave(key: [u8]) = "lando_state_app_lock_leave_v1"
     fn consent_owner(fd: i32) -> i64 = "lando_state_consent_owner_v1"
     fn consent_mode(fd: i32) -> i64 = "lando_state_consent_mode_v1"
+    fn managed_mode(fd: i32, mode: u32) -> i64 = "lando_state_managed_mode_v1"
+    fn repair_owner(root: std.ffi.CStr, path: std.ffi.CStr, storage: std.ffi.CStr,
+        uid: u32, gid: u32, device: u64, inode: u64) -> i64 = "lando_state_repair_owner_v1"
     fn account(mut out: [u8]) -> i64 = "lando_state_account_v1"
 }
 

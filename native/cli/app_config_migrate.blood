@@ -1,0 +1,262 @@
+namespace lando
+
+@derive(Eq, std.Json)
+priv struct RecipeIdentity {
+    sourceKind: str, packageName: str, recipeId: str, manifestVersion: str, contentDigest: str,
+}
+
+priv struct MigrationProvenance {
+    identity: RecipeIdentity,
+    options: std.json.Value,
+    service_map: Option<std.json.Value>,
+}
+
+priv struct MigrationView { path: str, dry_run: bool }
+
+priv fn recipe_option_scalar(value: std.json.Value) -> bool {
+    value is .Str(_) || value is .Bool(_) || value.is_number()
+}
+
+priv fn recipe_options_valid(options: std.json.Value) -> bool {
+    let .Object { values, .. } = options else { return false }
+    for i in 0..values.len() {
+        let value = values[i]
+        if value is .List(items) {
+            for j in 0..items.len() { if !recipe_option_scalar(items[j]) { return false } }
+        } else if !recipe_option_scalar(value) { return false }
+    }
+    true
+}
+
+priv fn recipe_version_valid(version: str) -> bool {
+    let build = version.split("+")
+    if build.len() > 2 || build.len() == 2 && !recipe_version_suffix(build[1]) { return false }
+    let core = build[0].split("-")[0]
+    if core.len() < build[0].len() && !recipe_version_suffix(build[0][core.len() + 1..]) { return false }
+    let numbers = core.split(".")
+    if numbers.len() != 3 { return false }
+    for digits in numbers {
+        if digits.is_empty() || digits.len() > 1 && digits.starts_with("0") { return false }
+        for c in digits.chars() { if c < '0' || c > '9' { return false } }
+    }
+    true
+}
+
+priv fn recipe_version_suffix(suffix: str) -> bool {
+    for part in suffix.split(".") {
+        if part.is_empty() { return false }
+        for c in part.chars() { if !(c == '-' || c < 128 && std.text.is_ascii_alnum(c.to_u8())) { return false } }
+    }
+    true
+}
+
+priv fn read_recipe_identity(raw: std.json.Value) -> Option<RecipeIdentity> {
+    let .Ok(identity) = try std.json.decode<RecipeIdentity>(raw.encode()) else { return .None }
+    if !["bundled", "local", "plugin"].to_vec().contains(identity.sourceKind) ||
+        identity.packageName.is_empty() || !recipe_version_valid(identity.manifestVersion) ||
+        identity.recipeId.is_empty() || !std.text.is_ascii_lower(identity.recipeId.byte(0)) ||
+        identity.recipeId.ends_with("-") || identity.recipeId.contains("--") { return .None }
+    for c in identity.recipeId.chars() { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return .None } }
+    let digest = identity.contentDigest.strip_prefix("sha256:") ?? return .None
+    if digest.len() != 64 { return .None }
+    for c in digest.chars() {
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return .None }
+    }
+    .Some(identity)
+}
+
+priv fn read_recipe_provenance(doc: std.json.Value) -> Option<MigrationProvenance> {
+    let recipe = doc.get("recipe") ?? return .None
+    let identity = read_recipe_identity(recipe.get("producer") ?? return .None) ?? return .None
+    if (recipe.get("id") ?? .Null).as_str() != .Some(identity.recipeId.clone()) ||
+        (recipe.get("version") ?? .Null).as_str() != .Some(identity.manifestVersion.clone()) { return .None }
+    let options = recipe.get("options") ?? return .None
+    if !recipe_options_valid(options) { return .None }
+    .Some(MigrationProvenance { identity, options, service_map: landofile.object_get(recipe, "services") })
+}
+
+priv fn generated_names(node: std.json.Value, mut names: Set<str>) {
+    for name in landofile.object_keys(node.get("services") ?? .Null) { names.insert(name.clone()) }
+    if landofile.object_get(node, "variants") is .Some(.List(rows)) {
+        for i in 0..rows.len() {
+            let variant = rows[i]
+            for name in landofile.object_keys((variant.get("config") ?? .Null).get("services") ?? .Null) {
+                names.insert(name.clone())
+            }
+        }
+    }
+}
+
+priv fn generated_names_for(row: InitManifest, provenance: MigrationProvenance, authored: std.json.Value) -> Option<Set<str>>
+    needs { std.sys.Env, std.sys.Fs } {
+    let options = row.defaults.clone()
+    for key in landofile.object_keys(provenance.options) {
+        options = landofile.object_put(options, key, provenance.options.get(key) ?? .Null)
+    }
+    let rendered = render_init(row, "migration", options) ?? return .None
+    let names = Set.new<str>()
+    if landofile.object_get(authored, "variants").is_some() {
+        let .Ok(content) = state.parse_config_yaml(rendered.landofile) else { return .None }
+        let value = std.json.Value.parse(state.encode_json(content)) ?? return .None
+        generated_names(value, mut names)
+    } else {
+        let document = landofile.compile_contents([".lando.yml"], ["canonical"], [rendered.landofile.clone()], "migration") ?? return .None
+        if !document.issues.is_empty() { return .None }
+        generated_names(document.value, mut names)
+    }
+    .Some(names)
+}
+
+priv fn valid_migration_map(service_map: Option<std.json.Value>, generated: Option<Set<str>>) -> Option<str> {
+    let .Some(map) = service_map else { return .None }
+    let bad_shape = "Recipe provenance or its service map is invalid."
+    let bad_mapping = "Service mappings must name generated services without merging destinations."
+    if !map.is_object() { return .Some(bad_shape) }
+    let destinations = Set.new<str>()
+    for name in landofile.object_keys(map) {
+        let current = (map.get(name) ?? .Null).as_str() ?? return .Some(bad_shape)
+        if name.is_empty() || current.is_empty() || destinations.contains(current.clone()) { return .Some(bad_shape) }
+        destinations.insert(current)
+        if generated is .Some(names) && !names.contains(name.clone()) { return .Some(bad_mapping) }
+    }
+    if generated is .Some(names) {
+        for name in names.items_view() {
+            if landofile.object_get(map, name).is_none() && destinations.contains(name.clone()) { return .Some(bad_mapping) }
+        }
+    }
+    .None
+}
+
+priv enum MigrationResult {
+    Blocked { reason: str, detail: str, remediation: str, target: Option<RecipeIdentity> = .None },
+    Unchanged { target: RecipeIdentity, recorded: RecipeIdentity },
+}
+
+priv fn producer_text(label: str, identity: RecipeIdentity) -> str {
+    "$label: ${identity.recipeId} ${identity.manifestVersion}\nProducer: ${identity.sourceKind} ${identity.packageName}\nDigest: ${identity.contentDigest}\n"
+}
+
+priv fn migration_result(inv: Invocation, view: MigrationView, result: MigrationResult) -> support.Response {
+    let out = std.json.object()
+    let text = "Landofile: ${view.path}\n"
+    out.push("mode", .Str(if view.dry_run { "dry-run" } else { "write" }))
+    match result {
+        .Unchanged { target, recorded } => {
+            let current = target == recorded
+            out.push("status", .Str("no-op"))
+            out.push("landofilePath", .Str(view.path.clone()))
+            out.push("target", std.json.Value.parse(std.json.encode(target)) ?? .Null)
+            out.push("recorded", std.json.Value.parse(std.json.encode(recorded)) ?? .Null)
+            out.push("noMutation", .Str(if current { "already-current" } else { "missing-old-snapshot" }))
+            text.push(producer_text("Target", target))
+            text.push(producer_text("Recorded", recorded))
+            text.push("Status: no-op\n")
+            if view.dry_run { text.push("Dry-run: nothing was written.\n") }
+            text.push(if current { "Nothing changed: already current." } else { "Nothing changed: no old snapshot to migrate from." })
+        },
+        .Blocked { reason, detail, remediation, target } => {
+            out.push("status", .Str("blocked"))
+            out.push("landofilePath", .Str(view.path.clone()))
+            if target is .Some(identity) {
+                out.push("target", std.json.Value.parse(std.json.encode(identity)) ?? .Null)
+                text.push(producer_text("Target", identity))
+            }
+            let blocked = std.json.object()
+            blocked.push("reason", .Str(reason.clone()))
+            blocked.push("detail", .Str(detail.clone()))
+            blocked.push("remediation", .Str(remediation.clone()))
+            out.push("blocked", blocked.finish())
+            text.push("Status: blocked\n")
+            if view.dry_run { text.push("Dry-run: nothing was written.\n") }
+            text.push("Blocked ($reason): $detail\n  $remediation")
+        },
+    }
+    out.push("edges", landofile.json_list())
+    out.push("next", .Str(""))
+    safe_config_result("app:config:migrate", inv, out.finish(), text)
+}
+
+priv fn migration_error(inv: Invocation, reason: str, message: str, remedy: str) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    cli_failure("app:config:migrate", inv, cli_report("app:config:migrate", ui.Failure {
+        code: "AppConfigMigrateError", body: message.clone(), remediation: remedy.clone(),
+        extra: [ui.Detail { key: "reason", value: reason.clone() }],
+    }), 1)
+}
+
+fn app_config_migrate(id: str, inv: Invocation) -> support.Response
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let dry_run = input.values("dry-run").contains("true")
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(root) => root,
+        .Err(error) => return error,
+    }
+    let view = MigrationView { path: std.path.join(root, ".lando.yml"), dry_run }
+    if !dry_run {
+        try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+            error => return app_load_failure(id, inv, root, error),
+        }
+    }
+    let remedy = "Restore canonical YAML with valid recipe provenance and an injective service map; remove includes before retrying."
+    let .Ok(location) = try state.managed_location(root, paths.roots.user_data_root) else { return not_implemented(id, inv) }
+    try { let _ = state.begin_managed_read(location)? } catch {
+        problem => return app_load_failure(id, inv, root, landofile.managed_load_error(root, problem)),
+    }
+    if (try std.sys.Fs.exists(std.path.join(root, ".lando.ts"))) == .Ok(true) {
+        return migration_result(inv, view, .Blocked { reason: "programmatic-landofile", detail: "TypeScript is opaque; never executed.", remediation: remedy.clone() })
+    }
+    let doc = try { landofile.inspect_recipe_yaml(root)? } catch {
+        landofile.Error { tag, message, remediation, .. } => {
+            if tag == "ManagedFileTransactionError" {
+                return app_load_failure(id, inv, root, landofile.Error { tag, message, remediation, file: view.path.clone() })
+            }
+            return migration_result(inv, view, .Blocked { reason: "invalid-provenance",
+                detail: if tag == "Lando3LandofileDetected" { message.clone() } else { "Canonical YAML is unreadable." },
+                remediation: if tag == "Lando3LandofileDetected" { remediation.clone() } else { remedy.clone() } })
+        },
+        std.sys.IoError { .. } => return migration_result(inv, view, .Blocked {
+            reason: "invalid-provenance", detail: "Canonical YAML is unreadable.", remediation: remedy.clone(),
+        }),
+    }
+    let facts = read_recipe_provenance(doc)
+    let rows = std.json.decode<Vec<InitManifest>>(recipe_init_manifest()) ?? return not_implemented(id, inv)
+    let row: Option<InitManifest> = if facts is .Some(p) {
+        for item in rows { if item.id == p.identity.recipeId { break .Some(item.clone()) } } else { .None }
+    } else { .None }
+    let target: Option<RecipeIdentity> = if row is .Some(manifest) {
+        let .Ok(source) = state.parse_config_yaml(manifest.source) else { return not_implemented(id, inv) }
+        let wire = std.json.Value.parse(state.encode_json(source)) ?? return not_implemented(id, inv)
+        let recipe = wire.get("recipe") ?? .Null
+        read_recipe_identity(recipe.get("producer") ?? .Null)
+    } else { .None }
+    if landofile.object_get(doc, "includes").is_some() {
+        return migration_result(inv, view, .Blocked { reason: "includes-present", detail: "Included documents are never followed for migration.",
+            remediation: remedy.clone(), target: if target.is_some() { target.clone() } else if facts is .Some(p) { .Some(p.identity.clone()) } else { .None } })
+    }
+    let .Some(provenance) = facts else {
+        return migration_result(inv, view, .Blocked { reason: "invalid-provenance",
+            detail: "Recipe provenance or its service map is invalid.", remediation: remedy.clone() })
+    }
+    let generated: Option<Set<str>> = if row is .Some(manifest) && target == .Some(provenance.identity.clone()) {
+        generated_names_for(manifest, provenance, doc)
+    } else { .None }
+    if valid_migration_map(provenance.service_map, generated) is .Some(detail) {
+        return migration_result(inv, view, .Blocked { reason: "invalid-service-map", detail: detail.clone(),
+            remediation: remedy.clone(), target: if target.is_some() { target.clone() } else { .Some(provenance.identity.clone()) } })
+    }
+    let .Some(current) = target else {
+        return migration_error(inv, "unknown-recipe", "The recorded recipe is absent from the migration source.",
+            "Install the recorded recipe producer before retrying.")
+    }
+    let old = provenance.identity
+    if old.sourceKind != current.sourceKind || old.packageName != current.packageName || old.recipeId != current.recipeId {
+        return migration_error(inv, "identity-mismatch", "The recorded and target producers belong to different recipe families.",
+            "Restore the recorded recipe source; migration cannot cross producer families.")
+    }
+    migration_result(inv, view, .Unchanged { target: current.clone(), recorded: old.clone() })
+}

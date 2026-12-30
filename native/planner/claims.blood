@@ -7,21 +7,19 @@ fn string_list(items: Vec<str>, key: str) -> bool {
     false
 }
 
-fn core_service_fields(reference: str) -> Vec<str> {
+fn core_service_fields() -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles", "environment", "storage", "volumes", "dotenv", "endpoints", "init", "pull_policy", "expose", "tmpfs", "hostnames"] {
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles", "environment", "storage", "volumes", "dotenv", "endpoints", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "tls", "outboundProxy", "hostnames"] {
         fields.push(key.clone())
     }
     for knob in compose_knobs() { fields.push(knob.clone()) }
     for field in compose_fields() { fields.push(field.clone()) }
-    let base = match family_for(reference) { .Some(family) => family.base, .None => "lando" }
-    if base == "lando" || reference == "compose" { fields.push("tls") }
     fields
 }
 
-fn allowed_service_field(reference: str, key: str) -> bool {
-    if is_extension(key) || string_list(core_service_fields(reference), key) { return true }
-    let .Some(family) = family_for(reference) else { return false }
+fn allowed_service_field(selected: Option<Family>, key: str) -> bool {
+    if is_extension(key) || string_list(core_service_fields(), key) { return true }
+    let .Some(family) = selected else { return false }
     let claims = family.claims
     claims().contains(key)
 }
@@ -60,13 +58,14 @@ fn check_jobs(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
 }
 
 fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
-    check_object_keys(value, path, ["artifact", "app", "prepare", "context", "dockerfile", "dockerfileInline", "args", "target"])?
+    check_object_keys(value, path, ["artifact", "app", "prepare", "context", "dockerfile", "dockerfileInline", "args", "target", "secrets"])?
     for kind in ["artifact", "app", "prepare"] {
         let .Some(raw) = object_field(value, kind) else { continue }
         let at = append_str_path(path, kind)
-        let .List { items } = raw else { check_object_keys(raw, at, ["run", "user"])?; continue }
+        let fields: Vec<str> = if kind == "artifact" { ["run", "user", "sources"] } else { ["run", "user"] }
+        let .List { items } = raw else { check_object_keys(raw, at, fields)?; continue }
         let entries = items.view_of()
-        for i in 0..entries.len() { check_object_keys(entries[i], append_index_path(at, i), ["run", "user"])? }
+        for i in 0..entries.len() { check_object_keys(entries[i], append_index_path(at, i), fields)? }
     }
     .Ok(())
 }
@@ -143,7 +142,7 @@ fn check_tooling(value: std.json.Value) -> std.Result<(), Issue> {
         let ts = tkeys.view_of()
         for j in 0..ts.len() {
             let key = ts[j]
-            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" || key == "args" || key == "arguments" || key == "destructive" {
+            if key == "service" || key == "cmd" || key == "cmds" || key == "description" || key == "user" || key == "dir" || key == "env" || key == "flags" || key == "disabled" || key == "wrapper" || key == "whenStopped" || key == "args" || key == "arguments" || key == "destructive" || key == "vars" || key == "summary" || key == "deprecated" {
                 continue
             }
             return .Err(unsupported_setting(["tooling", ks[i].clone(), key.clone()]))
@@ -160,13 +159,33 @@ fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> 
     }
 }
 
-pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<(), Issue> {
+// Only a value can hold an expression.
+fn check_keys(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    match value {
+        .Object { keys, values } => {
+            let names = keys.view_of()
+            for i in 0..names.len() {
+                let at = append_str_path(path, names[i])
+                if names[i].contains("{{") {
+                    return .Err(validation_issue(at, "Key expressions are not supported at ${std.text.join(at, ".")}.", "Write the key as plain text; only its value can hold an expression."))
+                }
+                check_keys(values.view_of()[i], at)?
+            }
+        },
+        .List { items } => for i in 0..items.view_of().len() { check_keys(items.view_of()[i], append_index_path(path, i))? },
+        _ => {},
+    }
+    .Ok(())
+}
+
+pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<str, Family>) -> std.Result<(), Issue> {
     let .Object { keys, values } = raw else { return .Ok(()) }
+    check_keys(raw, [])?
     let ks = keys.view_of()
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "recipe" || key == "tooling" || key == "events" || key == "router" || is_plan_extension(key) {
+        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "provider" || key == "recipe" || key == "tooling" || key == "toolingDefaults" || key == "events" || key == "router" || key == "configs" || key == "secrets" || key == "networks" || key == "sshAgent" || key == "gpgAgent" || is_plan_extension(key) {
             if key == "tooling" { check_tooling(vs[i].clone())? }
             continue
         }
@@ -183,7 +202,9 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
             let fks = fkeys.view_of()
             let fvs = fvals.view_of()
             if raw_field(svs[j], "from") is .Some(_) {
-                check_object_keys(svs[j], ["services", name.clone()], ["from", "command"])?
+                let own: Vec<str> = ["from", "command", "restart", "stop_signal", "stop_grace_period"]
+                for key in fks { if is_plan_extension(key) { own.push(key.clone()) } }
+                check_object_keys(svs[j], ["services", name.clone()], own)?
                 continue
             }
             let raw_ref = match raw_field(svs[j].clone(), "type") {
@@ -195,16 +216,17 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                     }
                 },
             }
+            let selected = selected_family(raw_ref, installed)
             for k in 0..fks.len() {
                 let field = fks[k].clone()
-                if !allowed_service_field(raw_ref, field.clone()) {
+                if !allowed_service_field(selected, field) {
                     return .Err(unsupported_setting(["services", name.clone(), field]))
                 }
                 let path = ["services", name.clone(), field.clone()]
                 if field == "build" {
                     match check_build(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "mounts" {
-                    match check_mounts(fvs[k], path, ["type", "source", "target", "readOnly", "createHostPath", "content", "excludes", "includes"]) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                    match check_mounts(fvs[k], path, ["type", "source", "target", "readOnly", "createHostPath", "content", "mode", "excludes", "includes"]) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "storage" {
                     match check_storage(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "ports" {
@@ -216,8 +238,10 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                 } else if field == "schedule" {
                     match check_jobs(fvs[k], path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
                 } else if field == "tls" {
-                    if raw_ref == "compose" { check_object_keys(fvs[k], path, ["ca"])? }
-                    if lang_tls_has_unsupported(fvs[k], [name.clone(), field]) is .Some(_) { return .Err(unsupported_setting(path)) }
+                    let generated = if selected is .Some(family) { family.base == "lando" } else { true }
+                    check_tls(fvs[k], path, generated)?
+                } else if field == "outboundProxy" {
+                    check_object_keys(fvs[k], path, ["inherit"])?
                 } else if field == "projectUser" {
                     match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }
                 } else if field == "scanner" {
@@ -251,6 +275,11 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                         },
                         _ => return .Err(unsupported_setting(path)),
                     }
+                } else if field == "extra_hosts" {
+                    for host in landofile.object_keys(fvs[k]) {
+                        if !is_host_alias(host) { return .Err(validation_issue(append_str_path(path, host), "Invalid host alias ${json_str(host).encode()}.",
+                            "Use labels of at most 63 letters, digits, hyphens, or underscores, with no leading or trailing hyphen and at most 253 characters total; omit wildcards, schemes, ports, paths, whitespace, and trailing dots.")) }
+                    }
                 } else if field == "endpoints" {
                     if !(fvs[k] is .List { .. }) { return .Err(unsupported_setting(path)) }
                 } else if field == "dotenv" {
@@ -261,12 +290,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document) -> std.Result<()
                             let eks = ekeys.view_of()
                             let evs = evals.view_of()
                             for e in 0..eks.len() {
-                                match evs[e] {
-                                    .Str { .. } => {},
-                                    .Bool { .. } => {},
-                                    .Number { .. } => {},
-                                    _ => return .Err(unsupported_setting(append_str_path(path, eks[e]))),
-                                }
+                                if json_env_value(evs[e]) is .None { return .Err(unsupported_setting(append_str_path(path, eks[e]))) }
                             }
                         },
                         _ => return .Err(unsupported_setting(path)),

@@ -3,7 +3,7 @@ Package {
     caps: [.Fs, .Env, .Clock, .Process]
     deps: [
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
-        Dep { name: "landofile", caps: [.Fs, .Env] },
+        Dep { name: "landofile", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true },
         Dep { name: "plan", caps: [] },
     ]
 }

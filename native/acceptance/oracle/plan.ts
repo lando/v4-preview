@@ -14,7 +14,13 @@ process.chdir(root);
 const exit = await Effect.runPromiseExit(
   Effect.scoped(
     Effect.gen(function* () {
-      const runtime = yield* openLandoRuntime({ bootstrap: "app", cwd: root, plugins: { policy: "bundled-only" } });
+      // Approval gates what a plan may do on this computer, not what the plan is.
+      const runtime = yield* openLandoRuntime({
+        bootstrap: "app",
+        cwd: root,
+        plugins: { policy: "bundled-only" },
+        projectHostApproval: () => true,
+      });
       return yield* runtime.run(resolveDesiredAppTarget("declared-first", purpose));
     }),
   ),

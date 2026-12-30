@@ -196,7 +196,7 @@ fn confirmation_required(inv: Invocation, input: CommandInput) -> bool {
     input.values("yes").is_empty() || input.values("yes")[0] != "true"
 }
 
-fn rebuild_steps(ctx: globalapp.EnsureRuntimeContext) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+fn rebuild_steps(ctx: globalapp.EnsureRuntimeContext) -> Vec<str> needs { std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } {
     let steps = Vec.new<str>()
     match globalapp.build_global_plan(globalapp.plan_input(ctx)) {
         .Ok(data) => {

@@ -67,7 +67,7 @@ fn WorkerSite.clear(site: WorkerSite, cleanup: WorkerCleanup) needs { std.sys.Fs
 }
 
 priv fn stop_one(site: WorkerSite, cleanup: WorkerCleanup, session: Option<str>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
     let lock = site.claim()?
     defer lock.release()
@@ -79,7 +79,7 @@ priv fn stop_one(site: WorkerSite, cleanup: WorkerCleanup, session: Option<str>)
 }
 
 pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Unix, engineapi.UnixConnector, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
     if app.id == "global" { return }
     let site = WorkerSite { app: app.clone(), data: data_root.clone(), feature: .Proxy }
@@ -87,6 +87,67 @@ pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup)
     for feature in [overlays.Feature.Proxy, .Ssh, .Gpg] {
         site.feature = feature
         if (try stop_one(site, cleanup, .None)) is .Err(error) { failure = .Some(error) }
+    }
+    if failure is .Some(error) { fail error }
+}
+
+priv fn recorded_site(data: str, name: str) -> Option<WorkerSite>
+    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    let directory = "$data/run/$name"
+    let mode = entry_mode(directory)? ?? return .None
+    if (mode & 0xf000) != 0x4000 { return .None }
+    if (mode & 0o022) != 0 { fail .UnsafeState }
+    let obj = read_worker_json(directory)? ?? return .None
+    let app = state.AppRef {
+        id: json_string(obj, "appId") ?? fail .Identity,
+        root: json_string(obj, "appRoot") ?? fail .Identity,
+    }
+    let feature = if name.ends_with("-ssh-agent") { overlays.Feature.Ssh }
+        else if name.ends_with("-gpg-agent") { overlays.Feature.Gpg } else { overlays.Feature.Proxy }
+    let site = WorkerSite { app, data: data.clone(), feature }
+    if site.directory() != directory { fail .Identity }
+    .Some(site)
+}
+
+@derive(Eq)
+pub struct WorkerOwner { pub id: str, pub root: str, pub provider: str, priv proof: str }
+
+pub fn worker_owners(data: str) -> Vec<WorkerOwner> needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    if !worker_dir("$data/run", 0o700, false)? { return [] }
+    let .Ok(names) = list_directory("$data/run") else { fail .UnsafeState }
+    names.sort()
+    let owners = Vec.new<WorkerOwner>()
+    for name in names {
+        if name == "tunnels" { continue }
+        let site = recorded_site(data, name)? ?? continue
+        let record = site.read_record()? ?? fail .UnsafeState
+        owners.push(WorkerOwner { id: site.app.id.clone(), root: site.app.root.clone(),
+            provider: record.input.provider.clone(), proof: sha256_hex(record.identity()) })
+    }
+    owners
+}
+
+priv fn stop_recorded_worker(data: str, name: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    let site = recorded_site(data, name)? ?? return
+    // The read above only locates the owner. Re-read and verify under its lock.
+    stop_one(site, .Stop, .None)?
+}
+
+/// Poweroff holds the installation lock. Even a start that never published
+/// an applied plan can have left a worker. Preserve mounts for stopped apps.
+pub fn stop_all_workers(data_root: str)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
+        std.sys.Poll, state.StateHost } fails { WorkerError } {
+    if !data_root.starts_with("/") { fail .UnsafeState }
+    let directory = "$data_root/run"
+    if !worker_dir(directory, 0o700, false)? { return }
+    let .Ok(names) = list_directory(directory) else { fail .UnsafeState }
+    let failure: Option<WorkerError> = .None
+    for name in names {
+        if name == "tunnels" { continue }
+        if (try stop_recorded_worker(data_root, name)) is .Err(error) { failure = .Some(error) }
     }
     if failure is .Some(error) { fail error }
 }

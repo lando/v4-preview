@@ -172,7 +172,7 @@ fn global_capabilities(ctx: PlanRequestInput) -> planner.Capabilities {
     }
 }
 
-fn load_scoped(root: str) -> std.Result<landofile.LoadScoped, GlobalError> needs { std.sys.Fs, std.sys.Env } {
+fn load_scoped(root: str) -> std.Result<landofile.LoadScoped, GlobalError> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     let report = landofile.load(.OnDisk { root: root.clone() })
     match report.outcome {
         .Ready(scoped) => .Ok(scoped),
@@ -213,7 +213,7 @@ fn load_scoped(root: str) -> std.Result<landofile.LoadScoped, GlobalError> needs
 }
 
 
-fn load_document(root: str) -> std.Result<std.json.Value, GlobalError> needs { std.sys.Fs, std.sys.Env } {
+fn load_document(root: str) -> std.Result<std.json.Value, GlobalError> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
     match load_scoped(root) {
         .Ok(scoped) => .Ok(scoped.document),
         .Err(error) => .Err(error),
@@ -283,7 +283,7 @@ fn generated_services(scoped: landofile.LoadScoped, dist: str, written: Map<str,
 }
 
 pub fn build_global_plan(input: PlanRequestInput) -> std.Result<GlobalPlanData, GlobalError>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
     let policy_path = "${input.conf_root}/global.config.yml"
     let policy = match read_policy(policy_path.clone()) {
         .Ok(value) => value,

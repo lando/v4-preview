@@ -30,7 +30,11 @@ def stage_member(name, source=None):
     if name == "config":
         pin = '    toolchain: "0.0.26"\n'
         manifest = files["package.blood"]
-        if manifest.count(pin) != 1 or (source / "package.lock").read_bytes() != Path("package.lock").read_bytes():
+        workspace_lock = Path("package.lock").read_text()
+        config_lock = (source / "package.lock").read_text()
+        # The workspace also locks the SDK's archive reader.
+        blocks = re.findall(r"    LockedDep \{[^}]*\}", config_lock)
+        if manifest.count(pin) != 1 or not blocks or not all(workspace_lock.count(block) == 1 for block in blocks):
             raise SystemExit("Review config toolchain and dependency lock")
         files["package.blood"] = manifest.replace(pin, "")
     if name == "templates":
@@ -57,10 +61,8 @@ def stage_member(name, source=None):
             path.write_text(data)
 
 
-# Keep discovery's explicit ../config dependency intact.
 stage_member("config")
 stage_member("configcli", "config/configcli")
-stage_member("discovery")
 stage_member("templates", "templates/app")
 for name, source in [("selection", "provider/selection"), ("identity", "provider/identity"),
                      ("doctorread", "provider/doctorread")]:
@@ -70,23 +72,19 @@ if Path("fetch/stage.py").is_file():
     runpy.run_path("fetch/stage.py")["stage"](Path.cwd())
 
 catalog = json.loads(Path("catalog.json").read_text())
-# This native-only SDK diagnostic is distinct from the frozen TS catalog.
-native_diagnostic = Path("cli/installed_registry.blood").is_file()
-native_id, native_alias = "meta:plugin:inspect", "plugin:inspect"
-run_id, run_alias = "meta:plugin:run", "plugin:run"
-native_evaluator = native_diagnostic and Path("cli/sdk_engine/enabled.h").is_file()
-native_spellings = {native_id, native_alias} if native_diagnostic else set()
-if native_evaluator:
-    native_spellings.update((run_id, run_alias))
+# Native plugin commands use the same catalog and collision checks as core.
+native_plugins = json.loads(Path("sdk/commands.json").read_text()) if Path("cli/installed_registry.blood").is_file() else {}
+# Native packages are not npm plugins. Give them their own command IDs;
+# never route a catalogued meta command to the native registry.
+native_ids = set(native_plugins)
+for row in catalog["commands"]:
+    for token in native_ids.intersection(row):
+        if row[0] != f"meta:{token}":
+            raise SystemExit(f"Native plugin command collides with the reference catalog: {token}")
+        row.remove(token)
+catalog["commands"].extend([token] for token in sorted(native_ids))
 aliases = {alias for row in catalog["commands"] for alias in row[1:]}
-if native_spellings & ({row[0] for row in catalog["commands"]} | aliases | catalog["builtins"].keys()):
-    raise SystemExit("Native SDK diagnostic collides with the reference catalog")
-aliases.update(native_spellings)
 commands = "\n".join(" ".join(row) for row in catalog["commands"])
-if native_diagnostic:
-    commands += f"\n{native_id} {native_alias}"
-if native_evaluator:
-    commands += f"\n{run_id} {run_alias}"
 
 
 def literal(text):
@@ -102,37 +100,37 @@ with open("cli/catalog.blood", "w") as out:
     for handler, module in [("recipes", "recipe_catalog.py"), ("recipes", "recipe_defaults.py"), ("templates", "template_catalog.py")]:
         if Path(f"cli/{handler}.blood").is_file():
             runpy.run_path(str(Path(module).resolve()))["emit"](out)
+    if Path("cli/init_skills.blood").is_file():
+        pack = Path("../engine/src/operations/agent-skills-pack.ts").read_text(encoding="utf-8")
+        body = re.search(r"export const AGENT_SKILLS_SKILL_BODY = `((?:\\`|[^`\\])*)`;", pack)
+        if body is None or "${" in body[1]:
+            raise SystemExit("Review changed bundled agent skill pack literal")
+        print("fn bundled_agent_skill() -> str { " + literal(body[1].replace(r"\`", "`")) + " }\n", file=out)
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
     print("fn page_data(topic: str) -> str {", file=out)
     pages = {**catalog["pages"], **catalog["builtins"]}
-    if native_diagnostic:
-        summary = "Inspect pinned installed command metadata (native SDK diagnostic)."
-        pages[native_id] = dict(
-            usage=("lando plugin:inspect COMMAND [--input=TEXT] --format=json"
-                   if native_evaluator else "lando plugin:inspect COMMAND --format=json"),
-            sections=[],
-            summary=summary,
-            destructive="",
-            footer=["Requires an eligible Linux registry observation and a visible canonical command.",
-                    "Reports manifest and entry digests.",
-                    "Eligible SDK v1 entries include a one-invocation confirmation challenge." if native_evaluator
-                    else "Execution is unavailable."],
-        )
-        diagnostics = [dict(term=native_alias, summary=summary, aside="")]
-        if native_evaluator:
-            run_summary = "Run one zero-capability native SDK v1 command after explicit confirmation."
-            pages[run_id] = dict(
-                usage="lando plugin:run COMMAND --confirm=CHALLENGE [--input=TEXT] --format=json",
-                sections=[], summary=run_summary, destructive="",
-                footer=["Use the exact challenge printed by plugin:inspect.",
-                        "Confirmation applies only to this invocation and is never saved."],
-            )
-            diagnostics.append(dict(term=run_alias, summary=run_summary, aside=""))
+    if native_plugins:
+        diagnostics = []
+        for token, spec in native_plugins.items():
+            usage = ["lando", token]
+            for arg in spec.get("args", []):
+                usage.append(arg["name"] if arg.get("required") else f'[{arg["name"]}]')
+            flags = []
+            for flag in spec.get("flags", []):
+                term = "--" + flag["name"] + ("=VALUE" if flag["kind"] == "option" else "")
+                usage.append(term if flag.get("required") else f"[{term}]")
+                flags.append(dict(term=term, summary=flag["description"], aside=""))
+            if spec.get("tail") == "command":
+                usage.append("[-- ARGS...]")
+            sections = [dict(title="FLAGS", intro="", rows=flags)] if flags else []
+            pages[token] = dict(usage=" ".join(usage), sections=sections, summary=spec["summary"], destructive="", footer=[])
+            diagnostics.append(dict(term=token, summary=spec["summary"], aside=""))
+            catalog["commandsMeta"][token] = dict(spec, id=token, spellings=[token], formats=["text", "json"])
         plugin = pages["plugin"]
-        pages["plugin"] = {**plugin, "sections": [*plugin["sections"], dict(
-            title="NATIVE SDK DIAGNOSTICS", intro="",
-            rows=diagnostics,
-        )]}
+        pages["plugin"] = {**plugin, "sections": [dict(title="NATIVE PLUGINS", intro="", rows=diagnostics)]}
+        for section in pages["--all"]["sections"]:
+            rows = [row for row in section["rows"] if not row["term"].startswith(("plugin:", "meta:plugin:"))]
+            section["rows"] = sorted(rows + diagnostics, key=lambda row: row["term"])
     for topic, page in pages.items():
         # Help is built solely from reviewed static text. Reject control bytes
         # before encoding can conceal them in the generated raw string.
@@ -148,15 +146,16 @@ with open("cli/catalog.blood", "w") as out:
             raise SystemExit("Unsafe control character in command metadata")
         print(f'    if id == {literal(command_id)} {{ return {literal(data)} }}', file=out)
     print('    ""\n}', file=out)
-    spellings = []
+    spellings = [(token, token) for token in native_ids]
     for command_id, spec in (catalog.get("commandsMeta") or {}).items():
         for spelling in spec.get("spellings") or [command_id]:
-            spellings.append((spelling, command_id))
+            if spelling not in native_ids:
+                spellings.append((spelling, command_id))
     if Path("cli/fold.blood").is_file():
         spellings.append(("experimental:config:fold", "experimental:config:fold"))
     spellings.sort()
     print("fn spelling_owner(token: str) -> str {", file=out)
-    for spelling, command_id in spellings:
+    for spelling, command_id in sorted(set(spellings)):
         print(f'    if token == {literal(spelling)} {{ return {literal(command_id)} }}', file=out)
     print('    ""\n}', file=out)
     print('fn help_topics() -> str { ' + literal(" ".join(catalog["pages"])) + ' }', file=out)
@@ -174,8 +173,10 @@ RESERVED = {
 
 # The product owns direct help for compiled commands. A standalone fixture
 # with its own dispatcher can register the same IDs for isolated comparisons.
-plugin_ids = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys()
+plugin_ids = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys() - native_ids
 occupied = aliases | catalog["builtins"].keys() | catalog["pages"].keys() | RESERVED
+occupied.update(native_ids)
+RESERVED.update(native_ids)
 if Path("cli/help.blood").is_file():
     RESERVED.update(plugin_ids)
 
@@ -186,6 +187,7 @@ def write_handlers():
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
         ("meta:shellenv", "shellenv(inv)"),
+        ("app:cache:refresh", "refresh_app_cache(inv)"),
         ("meta:setup", "run_setup(inv)"),
         ("meta:config", "meta_config(id, inv)"),
         ("meta:global:config", "global_config(id, inv)"),
@@ -203,32 +205,41 @@ def write_handlers():
         ("meta:recipes:list", "recipes(id, inv)"),
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
+        ("meta:templates:trust", "template_trust_list(id, inv)"),
+        ("apps:scratch:list", "scratch_list(id, inv)"),
         ("app:config", "app_config_read(id, inv)"),
+        ("app:config:set", "app_config_mutation(id, inv)"),
+        ("app:config:unset", "app_config_mutation(id, inv)"),
+        ("app:config:edit", "app_config_mutation(id, inv)"),
         ("app:config:explain", "app_config_explain(id, inv)"),
+        ("app:config:migrate", "app_config_migrate(id, inv)"),
+        ("app:config:translate", "app_config_translate(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
+        ("app:remote:list", "app_remote(id, inv)"),
+        ("app:remote:add", "app_remote(id, inv)"),
+        ("app:agent:skills:install", "app_skills(id, inv)"),
+        ("app:agent:skills:update", "app_skills(id, inv)"),
+        ("app:agent:skills:remove", "app_skills(id, inv)"),
         ("app:trust", "app_trust(inv)"),
         ("experimental:config:fold", "fold(inv)"),
+        ("meta:doctor", "doctor(id, inv)"),
     ]
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
-    EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto, router.CertificateCrypto,
+    ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
+    EnvironmentNames, HostSignals, CompletionSymbols, ConfigEditFiles, templates.Publication, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto, router.CertificateCrypto,
     helper_payload.HelperPayload } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
-    if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
-        return .Some(finish(inv, static_cache_refresh()))
-    }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
-    if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
-    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
-    if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
-    if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }
+    if canonical(inv.command) == "app:start" && project_operation(inv) is .Some(response) { return .Some(response) }
     .None
 }""", file=out)
 

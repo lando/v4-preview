@@ -1,0 +1,99 @@
+namespace lando
+
+fn gc_holdings_text(row: MissingApp) -> str {
+    let parts = Vec.new<str>()
+    for (count, name) in [(row.services.len(), "container"), (row.dataVolumes.len(), "data volume"),
+        (row.cacheVolumes.len(), "cache volume"), (row.journals.len(), "unfinished start"),
+        (row.ownershipMembers.len(), "ownership record")] {
+        if count > 0 { parts.push(if count == 1 { "1 $name" } else { "$count ${name}s" }) }
+    }
+    if row.workerState { parts.push("worker state") }
+    if row.appCaches { parts.push("app caches") }
+    if row.dataIdentity { parts.push("data-identity record") }
+    if row.recovery is .Some(recovery) {
+        for id in recovery.checkpoints { parts.push("checkpoint $id") }
+        for id in recovery.pendingRemovals { parts.push("pending checkpoint removal $id") }
+        for asset in recovery.snapshots {
+            let provider = asset.provider ?? "archive"
+            parts.push("snapshot ${asset.id} (${asset.store}, $provider, ${size_text(asset.sizeBytes)})")
+        }
+    }
+    if parts.is_empty() { return "recorded state only" }
+    std.text.join(parts, ", ")
+}
+
+fn apps_gc_text(report: AppsGcReport) -> str {
+    let n = report.candidates.len()
+    let lines: Vec<str> = [if n == 1 { "1 missing app root." } else { "$n missing app roots." }]
+    if !report.unmatchedApprovals.is_empty() {
+        lines.push("An approval no longer matches the inventory. Run lando apps:gc again.")
+    }
+    for item in report.unreadableJournals {
+        lines.push("Unreadable journal ${item.path}: ${item._tag}: ${item.message} ${item.remediation}")
+    }
+    for item in report.unreadableRecords {
+        lines.push("Unreadable ${item.kind} record ${item.path}: ${item.message} ${item.remediation}")
+    }
+    if report.unattributableRecords > 0 {
+        lines.push("${report.unattributableRecords} record(s) written before roots were recorded name no app folder, so they are kept. Starting the owning app once lets a later sweep attribute them.")
+    }
+    let offline = Vec.new<str>()
+    for scan in report.scans {
+        if scan.complete || !scan.recordedState && scan.errorTag.is_none() { continue }
+        if scan.errorTag.is_some() || (report.candidates.any { row => row.providers.contains(scan.providerId) }) {
+            lines.push("${scan.providerId}: ${scan.message}")
+        } else { offline.push(scan.providerId.clone()) }
+    }
+    if !offline.is_empty() { lines.push("Not observed (their containers and volumes are not listed): ${std.text.join(offline, ", ")}.") }
+    if report.prune {
+        for item in report.roots { lines.push("${item.outcome}: ${item.root}: ${item.reason}") }
+    } else {
+        for row in report.candidates {
+            let providers = if row.providers.is_empty() { "" } else { " (${std.text.join(row.providers, ", ")})" }
+            lines.push("${row.root}$providers: ${gc_holdings_text(row)}")
+            if row.recovery is .Some(data) { lines.push("  Delete only these backups: ${data.approveCommand}") }
+        }
+    }
+    for (name, scans) in [("Orphan", report.orphanScans.clone()), ("Runtime storage", report.runtimeStorageScans.clone())] {
+        if name == "Runtime storage" {
+            for storage in report.runtimeStorage {
+                if storage.message is .Some(message) { lines.push("${storage.provider}: $message.") }
+                if !storage.reportOnlyVolumes.is_empty() {
+                    lines.push("Private runtime storage ${storage.provider} (${storage.engine.endpoint}): no reclaimable items. reported only and kept: ${std.text.join(storage.reportOnlyVolumes, ", ")}.")
+                }
+            }
+        }
+        let items = Vec.new<str>()
+        for scan in scans {
+            if scan.status == "scanned" { continue }
+            let item = "${scan.provider}: ${scan.status}"
+            if scan.reason is .Some(reason) { item.push(" ($reason)") }
+            if scan.errorTag is .Some(tag) { item.push(" $tag") }
+            if scan.message is .Some(message) { item.push(": $message") }
+            items.push(item)
+        }
+        if !items.is_empty() { lines.push("$name scans: ${std.text.join(items, "; ")}") }
+    }
+    if report.prune { lines.push("Removed ${report.completedJournalsRemoved} completed journal documents.") }
+    else if (report.candidates.any { row => !backups_only(row) }) { lines.push("Run lando apps:gc --prune to clean up; add --volumes to delete data and file-sync copies of app files.") }
+    std.text.join(lines, "\n")
+}
+
+fn cleanup_step(row: MissingApp, policy: CleanupPolicy) -> str {
+    if backups_only(row) {
+        let verb = if policy.purge { "Delete" } else { "Keep" }
+        return "$verb the listed backups of ${row.root}."
+    }
+    let items = Vec.new<str>()
+    if !row.providers.is_empty() {
+        items.push("containers")
+        if policy.volumes { items.push("data volumes") }
+        if policy.caches { items.push("cache volumes") }
+    }
+    if policy.purge && row.recovery.is_some() { items.push("verified snapshot archives") }
+    if row.appCaches { items.push("app caches") }
+    if row.workerState { items.push("host workers") }
+    if row.dataIdentity && policy.volumes && !policy.scoped { items.push("data-identity record") }
+    if items.is_empty() { return "Keep the data-identity record for ${row.root}." }
+    "Delete the ${std.text.join(items, ", ")} left by ${row.root}."
+}

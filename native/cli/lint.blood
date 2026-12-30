@@ -185,7 +185,7 @@ priv fn write_lint_findings(mut out: std.json.Writer, file: str, findings: Vec<L
     out.end_array()
 }
 
-enum LintOutcome { Clean, Load(config.Diagnostic), Validation(Vec<LintFinding>) }
+enum LintOutcome { Clean, Load(config.Diagnostic), Journal(landofile.Error), Validation(Vec<LintFinding>) }
 
 fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> support.Response {
     let output = std.json.Writer.new()
@@ -207,6 +207,15 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
         output.field("violations", row)
         output.field("skipped", skip)
         status = 1
+    } else if issue is .Journal(problem) {
+        let source = "{\"file\":${std.json.encode(path)},\"layer\":\"canonical\",\"path\":[]}"
+        let violation = "{\"rule\":\"landofile.load\",\"reason\":\"ManagedFileTransactionError\",\"severity\":\"error\",\"path\":[],\"message\":${std.json.encode(problem.message)},\"suggestion\":${std.json.encode(problem.remediation)},\"scopes\":[\"fragment\"],\"source\":$source}"
+        let skipped = "{\"stage\":\"resolve\",\"reason\":\"earlier-errors\",\"message\":\"Resolve checks and final planning did not run because no effective Landofile was available.\"}"
+        let .Ok(row) = try std.json.Value.parse("[$violation]") else { return unsupported(inv) }
+        let .Ok(skip) = try std.json.Value.parse("[$skipped]") else { return unsupported(inv) }
+        output.field("violations", row)
+        output.field("skipped", skip)
+        status = 1
     } else if issue is .Validation(findings) {
         if findings.is_empty() { return unsupported(inv) }
         write_lint_findings(mut output, path, findings)
@@ -220,22 +229,28 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
     support.Response { text: ui.json_envelope(envelope), status }
 }
 
-fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Fs, std.sys.Env } {
+fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Fs, std.sys.Env, state.StateHost } {
     if inv.trust_project || !inv.rest.is_empty() || inv.help || inv.version || inv.has_jq || inv.format != "json" ||
         inv.json_list || !inv.fields.is_empty() { return unsupported(inv) }
     let .Some(paths) = lint_paths() else { return unsupported(inv) }
-    let .Ok(.Some(root)) = try discovery.find_app(".", paths.data) else { return unsupported(inv) }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
+    let .Ok(.Found(root)) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else { return unsupported(inv) }
     if !view_path(root) || ui.redactor([]).text(root) != root { return unsupported(inv) }
+    let path = std.path.join(root, ".lando.yml")
+    let content = try { landofile.read_checked_canonical_text(root)? } catch {
+        landofile.Error { tag, message, remediation, .. } => return lint_result(inv,
+            std.path.file_name(root) ?? root.clone(), path, .Journal(landofile.Error { tag, message, remediation })),
+        std.sys.IoError { .. } => return unsupported(inv),
+    }
     let .Ok(entries) = try std.sys.Fs.list(root) else { return unsupported(inv) }
+    let data = std.sys.Fs.resolve(paths.roots.user_data_root) ?? paths.roots.user_data_root.clone()
     // Adjacent files can add scripts, dotenv data, includes or additional layers.
     for entry in entries {
         if entry.name != ".lando.yml" && entry.name != "README.md" && entry.name != "LICENSE" {
-            return unsupported(inv)
+            if !installation_lock_only(std.path.join(root, entry.name), data) { return unsupported(inv) }
         }
     }
-    let path = std.path.join(root, ".lando.yml")
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, 65536) else { return unsupported(inv) }
-    let .Ok(content) = try bytes.to_str() else { return unsupported(inv) }
+    if content.len() > 65536 { return unsupported(inv) }
     let doc = config.marked_document()
     let item = match try config.parse(mut doc, path, "canonical", content) {
         .Ok(node) => node,

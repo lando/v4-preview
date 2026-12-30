@@ -1,0 +1,677 @@
+namespace doctor
+
+pub struct RootOwnedFact {
+    pub path: str
+    pub kind: str = "owned"
+    pub recursive: bool = false
+    pub in_storage: bool = false
+    pub command: str = ""
+    pub remediation: str = ""
+}
+
+pub struct RootOwnershipFacts {
+    pub uid: u64 = 1000
+    pub gid: u64 = 1000
+    pub entries: Vec<RootOwnedFact> = []
+    pub incomplete: Vec<str> = []
+    pub fix_enabled: bool = false
+    pub fix_outcome: Option<str> = .None
+    pub fix_error: Option<str> = .None
+    pub recovered: bool = false
+    pub repairable: Option<Vec<str>> = .None
+}
+
+fn hard_link_remedy() -> str {
+    "This file is a hard link to a file outside Lando's files, so changing its owner would change that file too. Remove the link; Lando creates it again if it needs it."
+}
+
+fn root_entry_command(facts: RootOwnershipFacts, entry: RootOwnedFact) -> str {
+    if !entry.command.is_empty() { return entry.command.clone() }
+    if entry.kind == "hard-link" {
+        return "rm -f ${quote_value(entry.path)}"
+    }
+    if entry.kind == "unfinished" { return "lando setup" }
+    let recursive = if entry.recursive && !entry.in_storage { "-R " } else { "" }
+    "sudo chown $recursive${facts.uid}:${facts.gid} ${quote_value(entry.path)}"
+}
+
+fn root_entry_remediation(facts: RootOwnershipFacts, entry: RootOwnedFact, offered: bool) -> str {
+    if entry.kind == "unfinished" {
+        if !entry.remediation.is_empty() { return entry.remediation.clone() }
+        return "${quote_value(entry.path)}: Lando could not finish checking this directory; rerun `lando setup`."
+    }
+    let remedy = if entry.kind == "hard-link" {
+        hard_link_remedy()
+    } else if !offered {
+        "Give it back to your user"
+    } else if facts.fix_outcome == .Some("skipped-manual") {
+        "This run cannot ask for your approval, so doctor changed nothing. Run `lando setup --yes` to let Lando give it back, or give it back yourself"
+    } else {
+        "Run `lando doctor --fix` or `lando setup` (Lando asks before giving these back to you)"
+    }
+    "${entry.path} belongs to root, so Lando cannot write it. This usually happens after running lando with sudo. $remedy, then run lando without sudo: Lando asks for administrator access itself when a step needs it."
+}
+
+pub fn root_ownership_checks(facts: RootOwnershipFacts) -> Vec<Finding> {
+    if facts.uid == 0 { return [] }
+    let checks: Vec<Finding> = []
+    if facts.fix_outcome == .Some("recovered") && facts.recovered {
+        let finding = pass_check("root-owned-entries", [kv("fixOutcome", "recovered")])
+        checks.push(with_recovery(finding, "automatic"))
+    }
+    for entry in facts.entries {
+        let offered = if facts.repairable is .Some(repairable) { repairable.contains(entry.path) }
+            else { entry.kind == "owned" && !entry.in_storage }
+        let context: Vec<(str, ContextValue)> = [kv("path", entry.path.clone())]
+        let context = if entry.kind == "owned" { context } else { append_context(context, "kind", entry.kind.clone()) }
+        let context = if offered && facts.fix_outcome is .Some(outcome) {
+            append_context(context, "fixOutcome", outcome.clone())
+        } else { context }
+        let context = if offered && facts.fix_outcome == .Some("failed") && facts.fix_error is .Some(error) {
+            append_context(context, "fixError", error.clone())
+        } else { context }
+        let command = root_entry_command(facts, entry)
+        let description = root_entry_remediation(facts, entry, offered)
+        let finding = fail_check("root-owned-entries", context, [manual_cmd(description, command)])
+        let finding = with_subject(finding, entry.path.clone())
+        let finding = with_recovery(finding, if offered { "automatic" } else { "manual" })
+        checks.push(finding)
+    }
+    if !facts.incomplete.is_empty() {
+        let description = "Doctor could not inspect every Lando file for root ownership (${std.text.join(facts.incomplete.clone(), "; ")}). Check these paths yourself, or rerun lando doctor."
+        let finding = warn_check("root-owned-entries", [kvs("incomplete", facts.incomplete.clone())], [
+            manual(description),
+        ])
+        checks.push(with_recovery(finding, "manual"))
+    }
+    if checks.is_empty() {
+        checks.push(pass_check("root-owned-entries", []))
+    }
+    checks
+}
+
+pub struct PermissionRefusal {
+    pub reason: str
+    pub path: str
+    pub mode: Option<str> = .None
+}
+
+pub struct SeedRootFacts {
+    pub path: str
+    pub refusal: Option<PermissionRefusal> = .None
+    pub seed_exists: bool = false
+    pub fix_enabled: bool = false
+}
+
+pub fn database_admin_seed_root_check(facts: SeedRootFacts) -> Finding {
+    if facts.refusal is .None {
+        return pass_check("database-admin-seed-root", [kv("path", facts.path.clone())])
+    }
+    let .Some(refusal) = facts.refusal else {
+        return pass_check("database-admin-seed-root", [kv("path", facts.path.clone())])
+    }
+    let context: Vec<(str, ContextValue)> = [
+        kv("reason", refusal.reason.clone()),
+        kv("path", refusal.path.clone()),
+    ]
+    let context = if refusal.mode is .Some(mode) { append_context(context, "mode", mode.clone()) } else { context }
+    let seed_note = if facts.seed_exists { " Do not replace an existing seed." } else { "" }
+    let remedy = "${private_write_remedy(refusal.reason.clone(), refusal.path.clone(), "directory")}$seed_note"
+    let description = if facts.fix_enabled {
+        "${remedy} Run `lando doctor --fix` or `lando setup` to repair this directory."
+    } else {
+        remedy
+    }
+    let finding = warn_check("database-admin-seed-root", context, [manual(description)])
+    let finding = with_subject(finding, refusal.path.clone())
+    with_recovery(finding, "manual")
+}
+
+pub struct WebReportFacts {
+    pub path: str
+    pub refusal: Option<PermissionRefusal> = .None
+    pub fix_enabled: bool = false
+}
+
+fn web_report_remedy(refusal: PermissionRefusal) -> str {
+    if refusal.reason == "insecure-mode" {
+        let quoted = quote_value(refusal.path.clone())
+        return "Make $quoted an owner-only directory with `chmod 700 $quoted`."
+    }
+    if refusal.reason == "world-writable" || refusal.reason == "shared-group-writable" ||
+        refusal.reason == "group-unproven" || refusal.reason == "foreign-owner" ||
+        refusal.reason == "not-directory" || refusal.reason == "symlink" || refusal.reason == "unreadable" {
+        return private_write_remedy(refusal.reason, refusal.path, "directory")
+    }
+    if refusal.reason == "relative-path" {
+        return "Configure an absolute Lando cache path."
+    }
+    if refusal.reason == "unsafe-path" {
+        return "Use a local absolute cache path without control characters or UNC host names; ${quote_value(refusal.path)} cannot be used safely."
+    }
+    if refusal.reason == "redirected" {
+        return "Replace ${quote_value(refusal.path)} with a real directory that only you own; Lando will not use a redirected or replaced report directory."
+    }
+    "Fix the web report storage directory permissions."
+}
+
+pub fn web_report_storage_check(facts: WebReportFacts) -> Finding {
+    if facts.refusal is .None {
+        return pass_check("web-report-storage", [kv("path", facts.path.clone())])
+    }
+    let .Some(refusal) = facts.refusal else {
+        return pass_check("web-report-storage", [kv("path", facts.path.clone())])
+    }
+    let context: Vec<(str, ContextValue)> = [
+        kv("reason", refusal.reason.clone()),
+        kv("path", refusal.path.clone()),
+    ]
+    let context = if refusal.mode is .Some(mode) { append_context(context, "mode", mode.clone()) } else { context }
+    let description = if facts.fix_enabled {
+        "${web_report_remedy(refusal.clone())} Run `lando doctor --fix` or `lando setup` to repair this directory."
+    } else {
+        web_report_remedy(refusal.clone())
+    }
+    let finding = warn_check("web-report-storage", context, [manual(description)])
+    let finding = with_subject(finding, refusal.path.clone())
+    with_recovery(finding, "manual")
+}
+
+pub struct GitIgnoreFacts {
+    pub available: bool = true
+    pub status: str = "inspected"
+    pub path: str = ""
+    pub missing: Vec<str> = []
+    pub reason: str = ""
+    pub mode: Option<str> = .None
+    pub target_path: Option<str> = .None
+    pub config_source: Option<str> = .None
+    pub kind: Option<str> = .None
+    pub path_setting: Option<str> = .None
+    pub work_tree_kind: Option<str> = .None
+    pub work_tree_relocatable: bool = false
+}
+
+fn git_ignore_reason_description(reason: str) -> str {
+    if reason == "world-writable" { return "other users can write to it" }
+    if reason == "shared-group-writable" { return "its group can write to it and is not your private group" }
+    if reason == "group-unproven" { return "Lando could not prove its group is private to you" }
+    if reason == "foreign-owner" { return "it belongs to another user" }
+    if reason == "not-directory" { return "it is not a directory" }
+    if reason == "symlink" { return "it is a symbolic link" }
+    if reason == "unreadable" { return "Lando could not read it safely" }
+    if reason == "insecure-mode" { return "its permissions are not the required owner-only mode" }
+    if reason == "relative-path" { return "the path is relative" }
+    if reason == "unsafe-path" { return "the path is not a safe absolute path" }
+    if reason == "outside-home" { return "core.excludesFile is outside your home and XDG config directories" }
+    if reason == "protected-path" { return "it is a protected Git or Lando path" }
+    if reason == "disabled" { return "core.excludesFile is empty" }
+    if reason == "config-unsafe" { return "Git could not read its global configuration" }
+    if reason == "not-regular-file" { return "it is not a regular file" }
+    if reason == "hard-link" { return "it has more than one hard link" }
+    if reason == "read-only" { return "it is not writable by your user" }
+    if reason == "special-mode-bits" { return "it has special permission bits" }
+    if reason == "inside-git-worktree" { return "it is inside a Git work tree" }
+    if reason == "too-large" { return "it is larger than 1 MiB" }
+    if reason == "not-text" { return "it is not UTF-8 text" }
+    if reason == "changed" { return "it changed during inspection" }
+    if reason == "probe-failed" { return "Git could not evaluate its rules" }
+    reason.clone()
+}
+
+fn git_ignore_config_cause(facts: GitIgnoreFacts) -> Option<str> {
+    let .Some(source) = facts.config_source else { return .None }
+    if facts.path.is_empty() || source == facts.path { return .None }
+    let cause = if facts.reason == "world-writable" { "which other users can write to" }
+        else if facts.reason == "shared-group-writable" { "which its group can write to" }
+        else if facts.reason == "group-unproven" { "whose group Lando could not prove private" }
+        else if facts.reason == "foreign-owner" { "which belongs to another user" }
+        else if facts.reason == "not-directory" { "which is not a directory" }
+        else if facts.reason == "symlink" { "which is a symbolic link" }
+        else if facts.reason == "unreadable" { "which Lando could not read safely" }
+        else if facts.reason == "insecure-mode" { "which does not have the required owner-only permissions" }
+        else if facts.reason == "inside-git-worktree" { "which is inside a Git work tree" }
+        else { "which Lando refused (${facts.reason})" }
+    .Some("the Git config file ${quote_value(source)} sits in ${quote_value(facts.path)}, $cause")
+}
+
+fn git_ignore_unsafe_remedy(facts: GitIgnoreFacts) -> str {
+    let reason = facts.reason.clone()
+    let where_quoted = if facts.path.is_empty() { "the reported path" } else { quote_value(facts.path.clone()) }
+    let kind = facts.kind ?? "file"
+    if reason == "world-writable" || reason == "shared-group-writable" || reason == "group-unproven" ||
+        reason == "foreign-owner" || reason == "not-directory" || reason == "symlink" ||
+        reason == "unreadable" || reason == "insecure-mode" {
+        return private_write_remedy(reason, facts.path.clone(), kind)
+    }
+    if reason == "relative-path" {
+        return "Set ${facts.path_setting ?? "core.excludesFile"} to an absolute path."
+    }
+    if reason == "unsafe-path" {
+        return "Set ${facts.path_setting ?? "core.excludesFile"} to an absolute path that contains no control characters or .. segments; $where_quoted cannot be used safely."
+    }
+    if reason == "outside-home" {
+        return "Move core.excludesFile inside your home directory or XDG config directory, or remove the setting so Lando can manage its default; $where_quoted is outside both."
+    }
+    if reason == "protected-path" {
+        return "Point core.excludesFile somewhere other than a Git config file, a .git directory, or a Lando root; Lando will not edit $where_quoted."
+    }
+    if reason == "disabled" {
+        return "core.excludesFile is set to an empty value, which disables global Git excludes. Set it to a file Lando may manage if you want Lando's ignore rules."
+    }
+    if reason == "config-unsafe" {
+        return "Check your global Git configuration with `git config --global --list`, remove broken or rejected entries, then rerun."
+    }
+    if reason == "not-regular-file" { return "Replace $where_quoted with a regular file, or choose another core.excludesFile path." }
+    if reason == "hard-link" { return "Remove the hard link on $where_quoted and leave one regular file, or choose another core.excludesFile path." }
+    if reason == "too-large" { return "Replace $where_quoted with a Git ignore file smaller than 1 MiB." }
+    if reason == "not-text" { return "Remove binary or NUL bytes from $where_quoted so Lando can read it as UTF-8 Git ignore text." }
+    if reason == "probe-failed" { return "Git could not evaluate the global ignore rules from $where_quoted; check that Git runs from your PATH, then rerun." }
+    "Review $where_quoted and fix the global Git ignore permissions."
+}
+
+pub fn git_global_ignore_check(facts: GitIgnoreFacts) -> Option<Finding> {
+    if !facts.available { return .None }
+    if facts.status == "inspected" {
+        if facts.missing.is_empty() {
+            let finding = pass_check("git-global-ignore", [kv("path", facts.path.clone())])
+            return .Some(finding)
+        }
+        let missing = std.text.join(facts.missing.clone(), ", ")
+        let finding = warn_check("git-global-ignore", [
+            kv("path", facts.path.clone()),
+            kv("missing", missing.clone()),
+        ], [manual_cmd(
+            "Run `lando setup` to restore missing global Git ignore rules: $missing.",
+            "lando setup",
+        )])
+        return .Some(with_recovery(finding, "manual"))
+    }
+    if facts.status == "unsafe" {
+        let path = facts.path.clone()
+        let mode = facts.mode.clone()
+        let cause = git_ignore_config_cause(facts.clone())
+        if facts.target_path is .Some(target) {
+            let target_redacted = target.clone()
+            let context: Vec<(str, ContextValue)> = [kv("reason", facts.reason.clone())]
+            let context = if path.is_empty() { context } else { append_context(context, "path", path.clone()) }
+            let context = if facts.mode is .Some(mode) { append_context(context, "mode", mode) } else { context }
+            let context = append_context(context, "targetPath", target_redacted.clone())
+            let context = append_context(context, "managed", "no")
+            if facts.missing.is_empty() {
+                let finding = pass_check("git-global-ignore", context)
+                return .Some(finding)
+            }
+            let missing = std.text.join(facts.missing.clone(), ", ")
+            let context = append_context(context, "missing", missing.clone())
+            let hand = "Add the missing global Git ignore rules to ${quote_value(target_redacted.clone())}: $missing."
+            let permission_reason = facts.reason == "world-writable" || facts.reason == "shared-group-writable" ||
+                facts.reason == "group-unproven" || facts.reason == "foreign-owner" ||
+                facts.reason == "read-only" || facts.reason == "special-mode-bits" || facts.reason == "insecure-mode"
+            let remedy = if facts.reason == "inside-git-worktree" {
+                hand.clone()
+            } else if permission_reason {
+                "${git_ignore_unsafe_remedy(facts.clone())} $hand"
+            } else {
+                "${hand} Lando does not edit this file because ${git_ignore_reason_description(facts.reason.clone())}."
+            }
+            let description = if cause is .Some(prefix) {
+                "Lando won't edit your global Git ignore file because $prefix. $remedy"
+            } else { remedy }
+            let finding = warn_check("git-global-ignore", context, [manual(description)])
+            let finding = with_subject(finding, target_redacted)
+            return .Some(with_recovery(finding, "manual"))
+        }
+        let context: Vec<(str, ContextValue)> = [kv("reason", facts.reason.clone())]
+        let context = if path.is_empty() { context } else { append_context(context, "path", path.clone()) }
+        let context = if mode is .Some(value) { append_context(context, "mode", value.clone()) } else { context }
+        let remedy = git_ignore_unsafe_remedy(facts.clone())
+        let description = if cause is .Some(prefix) {
+            "Lando won't edit your global Git ignore file because $prefix. $remedy"
+        } else { remedy }
+        let finding = warn_check("git-global-ignore", context, [manual(description)])
+        let finding = if path.is_empty() { finding } else { with_subject(finding, path) }
+        return .Some(with_recovery(finding, "manual"))
+    }
+    .None
+}
+
+pub struct LegacyCatalogsFacts {
+    pub paths: Vec<str> = []
+    pub error: Option<str> = .None
+}
+
+pub fn legacy_snapshot_catalogs_check(facts: LegacyCatalogsFacts) -> Finding {
+    if facts.error is .Some(error) {
+        let description = "Lando could not read the snapshot folder to look for old snapshot catalogs: $error Fix that problem, then rerun lando doctor."
+        let finding = warn_check("legacy-snapshot-catalogs", [kv("error", error.clone())], [manual(description)])
+        return with_recovery(finding, "manual")
+    }
+    let context: Vec<(str, ContextValue)> = [
+        kv("count", "${facts.paths.len()}"),
+        kvs("paths", facts.paths.clone()),
+    ]
+    if facts.paths.is_empty() {
+        let finding = pass_check("legacy-snapshot-catalogs", context)
+        return with_recovery(finding, "manual")
+    }
+    let finding = warn_check("legacy-snapshot-catalogs", context, [manual(
+        "These snapshot catalogs were written by a development build. Their snapshots are no longer listed or restorable, but the catalogs still protect the provider images they reference from lando snapshots:gc. Deleting a catalog directory releases that protection so GC can reclaim the images. Delete it only when you no longer need to keep those images, then run lando snapshots:gc to review them.",
+    )])
+    with_recovery(finding, "manual")
+}
+
+pub struct OrphanedSnapshotsFacts {
+    pub count: u64 = 0
+    pub size: str = "0 B"
+    pub note: Option<str> = .None
+    pub failed: Option<str> = .None
+    pub error: Option<str> = .None
+}
+
+fn snapshot_bytes(bytes: u64) -> str {
+    if bytes < 1024 { return "${bytes} B" }
+    let units = ["KiB", "MiB", "GiB", "TiB"]
+    let value = bytes.to_f64()
+    let unit = 0u64
+    while value >= 1024.0 && unit < 3 {
+        value /= 1024.0
+        unit += 1
+    }
+    let rounded = (value * 10.0).round() / 10.0
+    let whole = rounded.to_u64()
+    let fraction = ((rounded - whole.to_f64()) * 10.0).round().to_u64()
+    if fraction == 0 { "${whole} ${units[unit]}" } else { "${whole}.${fraction} ${units[unit]}" }
+}
+
+pub fn orphaned_snapshots_check(facts: OrphanedSnapshotsFacts) -> Finding {
+    if facts.error is .Some(error) {
+        let description = "Lando could not read snapshot state to look for unreferenced snapshot images: $error Fix that problem, then rerun lando doctor."
+        let finding = warn_check("orphaned-volume-snapshots", [kv("error", error.clone())], [manual(description)])
+        return with_recovery(finding, "manual")
+    }
+    let context: Vec<(str, ContextValue)> = [
+        kv("count", "${facts.count}"),
+        kv("size", if facts.size.is_empty() { snapshot_bytes(0) } else { facts.size.clone() }),
+    ]
+    let context = if facts.note is .Some(note) { append_context(context, "note", note.clone()) } else { context }
+    let context = if facts.failed is .Some(failed) { append_context(context, "failed", failed.clone()) } else { context }
+    if facts.count == 0 && facts.failed is .None {
+        let finding = pass_check("orphaned-volume-snapshots", context)
+        return with_recovery(finding, "manual")
+    }
+    let solution = if facts.failed is .Some(_) && facts.count == 0 {
+        manual_cmd("Fix the reported provider error, then check snapshot images again.", "lando snapshots:gc")
+    } else {
+        manual_cmd("Remove snapshot images no snapshot index references.", "lando snapshots:gc --prune")
+    }
+    let finding = warn_check("orphaned-volume-snapshots", context, [solution])
+    with_recovery(finding, "manual")
+}
+
+pub struct StateIssueFact {
+    pub provider_id: str
+    pub path: str
+    pub reason: str
+    pub app_id: Option<str> = .None
+    pub stored_version: Option<u64> = .None
+    pub supported_version: Option<u64> = .None
+    pub written_by: Option<str> = .None
+    pub remediation: Option<str> = .None
+}
+
+pub struct StateCompatibilityFacts {
+    pub issues: Vec<StateIssueFact> = []
+    pub unavailable: Option<StateIssueFact> = .None
+    pub truncated: bool = false
+}
+
+fn newer_state_remediation(issue: StateIssueFact, reader: str) -> str {
+    let stored = issue.stored_version ?? 0
+    let supported = issue.supported_version ?? 0
+    if issue.written_by is .Some(writer) && writer.len() > 0 && writer.len() <= 64 {
+        if writer != reader {
+            return "Lando $writer wrote ${issue.path} (format $stored; this Lando $reader supports $supported). Leave the file in place and run Lando $writer or newer (`lando update` upgrades an installed Lando)."
+        }
+    }
+    "A newer Lando wrote ${issue.path} (format $stored; this build supports $supported). Leave the file in place and run the build that wrote it, or a newer Lando."
+}
+
+pub fn state_compatibility_checks(facts: StateCompatibilityFacts, reader: str) -> Vec<Finding> {
+    let checks: Vec<Finding> = []
+    if facts.unavailable is .Some(issue) {
+        let context: Vec<(str, ContextValue)> = []
+        if !issue.provider_id.is_empty() { context.push(kv("providerId", issue.provider_id.clone())) }
+        context.push(kv("error", issue.remediation ?? issue.reason.clone()))
+        let finding = warn_check("applied-state-inventory", context, [
+            manual(issue.remediation ?? "Review the other doctor findings and rerun lando doctor."),
+        ])
+        let finding = if issue.provider_id.is_empty() { finding } else { with_subject(finding, issue.provider_id.clone()) }
+        checks.push(with_recovery(finding, "manual"))
+        return checks
+    }
+    for issue in facts.issues {
+        let context: Vec<(str, ContextValue)> = [
+            kv("providerId", issue.provider_id.clone()),
+            kv("path", issue.path.clone()),
+            kv("reason", issue.reason.clone()),
+        ]
+        let context = if issue.app_id is .Some(app) { append_context(context, "appId", app.clone()) } else { context }
+        let finding = if issue.reason == "newer-version" {
+            let context = if issue.stored_version is .Some(v) { append_context(context, "storedVersion", "${v}") } else { context }
+            let context = if issue.supported_version is .Some(v) { append_context(context, "supportedVersion", "${v}") } else { context }
+            let context = if issue.written_by is .Some(writer) { append_context(context, "writtenBy", writer.clone()) } else { context }
+            let description = issue.remediation ?? newer_state_remediation(issue.clone(), reader)
+            warn_check("applied-state", context, [manual(description)])
+        } else {
+            warn_check("applied-state", context, [manual(
+                "Applied-state record \"${issue.path}\" could not be read. Restore a readable copy from a trusted backup or, accepting that unflushed accelerated sync changes may be lost, move it aside and rerun lando doctor.",
+            )])
+        }
+        let finding = with_subject(finding, issue.path.clone())
+        checks.push(with_recovery(finding, "manual"))
+    }
+    if facts.truncated {
+        let finding = warn_check("state-compatibility", [
+            kv("truncated", "true"),
+            kv("limit", "50"),
+        ], [manual("Doctor stopped after 50 protected applied-state findings. Resolve those first, then rerun lando doctor --section state-compatibility.")])
+        checks.push(with_recovery(finding, "manual"))
+    }
+    if checks.is_empty() {
+        let finding = pass_check("state-compatibility", [])
+        checks.push(with_recovery(finding, "manual"))
+    }
+    checks
+}
+
+pub struct AcceleratedStartFact {
+    pub name: str = "accelerated-start"
+    pub subject: str = ""
+    pub context: Vec<(str, ContextValue)> = []
+    pub description: str = ""
+}
+
+pub fn accelerated_start_checks(facts: Vec<AcceleratedStartFact>) -> Vec<Finding> {
+    let checks: Vec<Finding> = []
+    for fact in facts {
+        let finding = warn_check(fact.name.clone(), fact.context.clone(), [manual(fact.description.clone())])
+        let finding = if fact.subject.is_empty() { finding } else { with_subject(finding, fact.subject) }
+        checks.push(with_recovery(finding, "manual"))
+    }
+    checks
+}
+
+pub struct FilesystemWatchFacts {
+    pub platform: str = "linux"
+    pub max_user_watches: str = "unavailable"
+    pub max_user_instances: str = "unavailable"
+    pub max_queued_events: str = "unavailable"
+    pub allocation_stage: str = "complete"
+    pub errno: str = "none"
+    pub cleanup: str = "complete"
+    pub event_delivery: str = "unobserved"
+    pub timed_out: bool = false
+}
+
+fn watch_reason(stage: str, errno: str) -> str {
+    if stage == "complete" { return "allocated" }
+    if stage == "cleanup" { return "cleanup-failed" }
+    if stage == "setup" || stage == "watch" {
+        if errno == "ENOSPC" { return if stage == "setup" { "temporary-storage-full" } else { "inotify-watch-budget-or-kernel-allocation" } }
+        if errno == "EMFILE" { return if stage == "setup" { "process-fd-limit" } else { "process-fd-or-user-inotify-instance-limit" } }
+        if errno == "ENFILE" { return "system-fd-limit" }
+        if errno == "EACCES" || errno == "EPERM" { return "permission-denied" }
+        if errno == "ENOSYS" || errno == "ENOTSUP" || errno == "EOPNOTSUPP" || errno == "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM" {
+            return "unsupported"
+        }
+        return "unknown"
+    }
+    "unknown"
+}
+
+fn watch_context(platform: str, values: Vec<(str, ContextValue)>) -> Vec<(str, ContextValue)> {
+    let merged: Vec<(str, ContextValue)> = [
+        kv("scope", "cli-host"),
+        kv("platform", platform),
+        kv("providerRuntime", "unobserved"),
+        kv("providerVm", "unobserved"),
+        kv("usage", "unknown"),
+        kv("pressure", "unknown"),
+        kv("eventDelivery", "unobserved"),
+        kv("spareCapacity", "unknown"),
+        kv("instanceHeadroom", "unknown"),
+    ]
+    for entry in values {
+        let replaced = false
+        for i in 0..merged.len() {
+            if merged[i].0 == entry.0 {
+                merged[i] = entry.clone()
+                replaced = true
+                break
+            }
+        }
+        if !replaced { merged.push(entry.clone()) }
+    }
+    merged
+}
+
+pub fn filesystem_watch_check(facts: FilesystemWatchFacts) -> Finding {
+    if facts.platform != "linux" && facts.platform != "wsl" && facts.platform != "win32" {
+        let finding = warn_check("filesystem-watch", watch_context(facts.platform.clone(), [kv("observation", "unsupported-platform")]), [manual(
+            "This check supports Linux, WSL, and Windows CLI hosts. Use platform-native filesystem-watch diagnostics on this host; inspect provider runtime/VM watching separately.",
+        )])
+        return with_recovery(finding, "manual")
+    }
+    if facts.timed_out {
+        let values: Vec<(str, ContextValue)> = [
+            kv("observation", "unavailable"),
+            kv("reason", "timeout"),
+            kv("allocation", "unknown"),
+            kv("cleanup", "pending-or-unobserved"),
+        ]
+        let finding = warn_check("filesystem-watch", watch_context(facts.platform.clone(), values), [manual(
+            "The local watch probe timed out. Check CLI-host filesystem responsiveness and rerun doctor; allocation, event delivery, and cleanup could not be confirmed.",
+        )])
+        return with_recovery(finding, "manual")
+    }
+    let allocation = if facts.platform == "win32" {
+        if facts.allocation_stage == "complete" && facts.event_delivery != "confirmed" {
+            "event-not-confirmed"
+        } else if facts.allocation_stage == "complete" {
+            "event-delivered"
+        } else if facts.allocation_stage == "setup" {
+            if facts.errno == "ENOSPC" { "temporary-storage-full" } else { "temporary-directory-unavailable" }
+        } else if facts.allocation_stage == "watch" {
+            if facts.errno == "EACCES" || facts.errno == "EPERM" { "permission-denied" } else { "watch-unavailable" }
+        } else if facts.allocation_stage == "delivery" {
+            if facts.errno == "ETIMEDOUT" { "event-not-delivered" } else { "probe-file-unavailable" }
+        } else { "cleanup-failed" }
+    } else {
+        watch_reason(facts.allocation_stage.clone(), facts.errno.clone())
+    }
+    let proof = if facts.allocation_stage == "complete" && (facts.platform != "win32" || facts.event_delivery == "confirmed") {
+        if facts.platform == "win32" {
+            "one-point-in-time-nonrecursive-event-delivery-on-cli-host-temp"
+        } else { "one-point-in-time-nonrecursive-allocation-only" }
+    } else { "none" }
+    let values: Vec<(str, ContextValue)> = [
+        kv("max_user_watches", facts.max_user_watches.clone()),
+        kv("max_user_instances", facts.max_user_instances.clone()),
+        kv("max_queued_events", facts.max_queued_events.clone()),
+        kv("observation", if facts.platform == "win32" { "local-windows-temp-filesystem" } else { "local-linux-including-wsl" }),
+        kv("allocation", allocation.clone()),
+        kv("eventDelivery", facts.event_delivery.clone()),
+        kv("stage", facts.allocation_stage.clone()),
+        kv("errno", facts.errno.clone()),
+        kv("cleanup", facts.cleanup.clone()),
+        kv("proof", proof),
+    ]
+    let context = watch_context(facts.platform.clone(), values)
+    if facts.allocation_stage == "complete" {
+        if facts.platform == "win32" && facts.event_delivery != "confirmed" {
+            let finding = fail_check("filesystem-watch", context, [manual(
+                "The Windows watcher did not confirm a file event. Check the temporary filesystem and rerun doctor.",
+            )])
+            return with_recovery(finding, "manual")
+        }
+        let finding = pass_check("filesystem-watch", context)
+        return with_recovery(finding, "manual")
+    }
+    let descriptions: Vec<Solution> = if facts.platform == "win32" {
+        [manual("Check the Windows temporary filesystem and permissions, then rerun doctor.")]
+    } else if facts.allocation_stage == "setup" {
+        [manual(match facts.errno {
+            "ENOSPC" => "Free space or inodes on the CLI host's temporary filesystem, then rerun doctor.",
+            "EACCES" | "EPERM" => "Restore access to the CLI host's temporary directory, then rerun doctor.",
+            _ => "Check the temporary-directory setup errno and local file-descriptor availability, then rerun doctor.",
+        })]
+    } else if facts.allocation_stage == "watch" {
+        [manual("First reduce unnecessary file watchers, or check permissions and kernel inotify limits, then rerun doctor.")]
+    } else {
+        [manual("Inspect the reported event-delivery error on the CLI host, then rerun doctor.")]
+    }
+    let finding = fail_check("filesystem-watch", context, descriptions)
+    with_recovery(finding, "manual")
+}
+
+pub struct TemplateConsentsFacts {
+    pub error_path: Option<str> = .None
+    pub reason: Option<str> = .None
+    pub stored_version: Option<str> = .None
+    pub supported_version: Option<str> = .None
+    pub written_by: Option<str> = .None
+    pub remediation: Option<str> = .None
+}
+
+pub fn template_consents_check(facts: TemplateConsentsFacts) -> Finding {
+    if facts.reason is .None {
+        return pass_check("template-consents", [])
+    }
+    let context: Vec<(str, ContextValue)> = [kv("path", facts.error_path ?? "")]
+    let context = append_context(context, "reason", facts.reason ?? "")
+    let context = if facts.stored_version is .Some(v) { append_context(context, "storedVersion", v.clone()) } else { context }
+    let context = if facts.supported_version is .Some(v) { append_context(context, "supportedVersion", v.clone()) } else { context }
+    let context = if facts.written_by is .Some(v) { append_context(context, "writtenBy", v.clone()) } else { context }
+    let finding = warn_check("template-consents", context, [manual(facts.remediation ?? "Review the template consents file.")])
+    with_recovery(finding, "manual")
+}
+
+
+pub fn missing_app_root_checks(facts: StateCompatibilityFacts) -> Vec<Finding> {
+    let checks: Vec<Finding> = []
+    for issue in facts.issues {
+        let error = if issue.reason == "newer-version" {
+            let stored = issue.stored_version ?? 0
+            let supported = issue.supported_version ?? 0
+            "A newer Lando wrote applied state file \"${issue.path}\" with applied-state version $stored; this Lando supports version $supported. Lando cannot safely change the affected runtime resources."
+        } else {
+            "Applied-state record \"${issue.path}\" could not be read."
+        }
+        let description = "Lando could not read app state to look for app folders that no longer exist: $error Fix that problem, then rerun lando doctor."
+        let finding = warn_check("missing-app-root-scan", [kv("error", error)], [manual(description)])
+        let finding = with_subject(finding, issue.provider_id.clone())
+        checks.push(with_recovery(finding, "manual"))
+    }
+    checks
+}

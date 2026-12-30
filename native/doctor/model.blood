@@ -1,0 +1,395 @@
+namespace doctor
+
+pub enum ContextValue {
+    Text(str)
+    List(Vec<str>)
+}
+
+pub struct Solution {
+    pub kind: str
+    pub description: str
+    pub command: Option<str> = .None
+}
+
+pub struct Runtime {
+    pub running: bool
+    pub message: Option<str> = .None
+    pub version: Option<str> = .None
+}
+
+pub struct Finding {
+    pub name: str
+    pub section: str = ""
+    pub subject: Option<str> = .None
+    pub status: str = "pass"
+    pub severity: str = "info"
+    pub runtime_status: Option<str> = .None
+    pub runtime: Option<Runtime> = .None
+    pub context: Vec<(str, ContextValue)> = []
+    pub solutions: Vec<Solution> = []
+    pub contributor: Option<str> = .None
+    pub recovery: Option<str> = .None
+    pub details: Option<std.json.Value> = .None
+    pub id: str = ""
+}
+
+pub struct Skip {
+    pub section: str
+    pub check: Option<str> = .None
+    pub reason: str
+}
+
+pub struct Selection {
+    pub provider_id: str
+    pub source: str
+    pub inputs: Vec<(str, str)> = []
+}
+
+pub struct Provider {
+    pub id: str
+    pub kind: str
+    pub selection: Selection
+    pub name: Option<str> = .None
+    pub version: Option<str> = .None
+    pub runtime_status: Option<str> = .None
+    pub runtime: Option<Runtime> = .None
+    pub capabilities: Option<std.json.Value> = .None
+}
+
+pub struct Summary {
+    pub checks: u64
+    pub passed: u64
+    pub warned: u64
+    pub failed: u64
+    pub self_failed: u64
+}
+
+pub struct Page {
+    pub limit: u64
+    pub matched: u64
+    pub next: Option<str> = .None
+}
+
+pub struct DoctorOptions {
+    pub statuses: Vec<str> = []
+    pub limit: Option<u64> = .None
+    pub after: Option<str> = .None
+    pub sections: Vec<str> = []
+    pub provider: Option<str> = .None
+    pub fix: bool = false
+    pub terminal: bool = false
+    pub app: bool = false
+    pub deprecations: bool = false
+    pub all: bool = false
+}
+
+pub struct Report {
+    pub version: str
+    pub provider: Option<Provider> = .None
+    pub checks: Vec<Finding> = []
+    pub skipped: Vec<Skip> = []
+    pub summary: Summary = Summary { checks: 0, passed: 0, warned: 0, failed: 0, self_failed: 0 }
+    pub page: Option<Page> = .None
+}
+
+pub struct Completion {
+    pub ok: bool
+    pub exit_code: u8
+}
+
+pub fn section_ids() -> Vec<str> {
+    [
+        "global-config", "provider", "app-listeners", "database-credentials", "unused-volumes",
+        "certificate-authority", "network-trust", "subsystems", "global-app", "mcp",
+        "accelerated-starts", "lando-roots", "state-compatibility", "template-consents",
+        "missing-app-roots", "orphaned-volume-snapshots", "legacy-snapshot-catalogs",
+        "filesystem-watch", "debugger-host", "app-version-constraints", "deprecations", "app-config",
+    ]
+}
+
+pub fn kv(key: str, value: str) -> (str, ContextValue) {
+    (key.clone(), .Text(value.clone()))
+}
+
+pub fn kvs(key: str, values: Vec<str>) -> (str, ContextValue) {
+    (key.clone(), .List(values.clone()))
+}
+
+pub fn manual(description: str) -> Solution {
+    Solution { kind: "manual", description: description.clone() }
+}
+
+pub fn manual_cmd(description: str, command: str) -> Solution {
+    Solution { kind: "manual", description: description.clone(), command: .Some(command.clone()) }
+}
+
+pub fn automatic_cmd(description: str, command: str) -> Solution {
+    Solution { kind: "automatic", description: description.clone(), command: .Some(command.clone()) }
+}
+
+pub fn at(section: str, move finding: Finding) -> Finding {
+    finding.section = section.clone()
+    finding
+}
+
+pub fn pass_check(name: str, move context: Vec<(str, ContextValue)>) -> Finding {
+    Finding { name: name.clone(), status: "pass", severity: "info", context, solutions: [] }
+}
+
+pub fn pass_check_with_solutions(name: str, move context: Vec<(str, ContextValue)>, move solutions: Vec<Solution>) -> Finding {
+    Finding { name: name.clone(), status: "pass", severity: "info", context, solutions }
+}
+
+pub fn warn_check(name: str, move context: Vec<(str, ContextValue)>, move solutions: Vec<Solution>) -> Finding {
+    Finding { name: name.clone(), status: "warn", severity: "warn", context, solutions }
+}
+
+pub fn fail_check(name: str, move context: Vec<(str, ContextValue)>, move solutions: Vec<Solution>) -> Finding {
+    Finding { name: name.clone(), status: "fail", severity: "error", context, solutions }
+}
+
+pub fn with_subject(move finding: Finding, subject: str) -> Finding {
+    finding.subject = .Some(subject.clone())
+    finding
+}
+
+pub fn with_runtime_status(move finding: Finding, status: str) -> Finding {
+    finding.runtime_status = .Some(status.clone())
+    finding
+}
+
+pub fn with_runtime(move finding: Finding, move runtime: Runtime) -> Finding {
+    finding.runtime = .Some(runtime)
+    finding
+}
+
+pub fn with_contributor(move finding: Finding, contributor: str) -> Finding {
+    finding.contributor = .Some(contributor.clone())
+    finding
+}
+
+pub fn with_recovery(move finding: Finding, recovery: str) -> Finding {
+    finding.recovery = .Some(recovery.clone())
+    finding
+}
+
+pub fn with_details(move finding: Finding, move details: std.json.Value) -> Finding {
+    finding.details = .Some(details)
+    finding
+}
+
+pub fn summary_of(checks: Vec<Finding>) -> Summary {
+    let passed = 0u64
+    let warned = 0u64
+    let failed = 0u64
+    let self_failed = 0u64
+    for check in checks {
+        if check.status == "pass" { passed += 1 }
+        else if check.status == "warn" { warned += 1 }
+        else if check.status == "fail" { failed += 1 }
+        if check.name == "doctor-self" { self_failed += 1 }
+    }
+    Summary { checks: checks.len(), passed, warned, failed, self_failed }
+}
+
+pub fn make_report(move version: str, move provider: Option<Provider>, findings: Vec<Finding>,
+    move skipped: Vec<Skip>) -> Report {
+    let used = Set.new<str>()
+    let checks: Vec<Finding> = []
+    for finding in findings {
+        let base = if finding.subject is .Some(subject) {
+            "${finding.section}/${finding.name}/$subject"
+        } else {
+            "${finding.section}/${finding.name}"
+        }
+        let id = base.clone()
+        let occurrence = 1u64
+        while !used.insert(id.clone()) {
+            occurrence += 1
+            id = "${base}#${occurrence}"
+        }
+        let check = finding.clone()
+        check.id = id
+        checks.push(check)
+    }
+    let summary = summary_of(checks.clone())
+    Report { version, provider, checks, skipped, summary, page: .None }
+}
+
+pub fn completion(report: Report) -> Completion {
+    Completion {
+        ok: report.summary.self_failed == 0,
+        exit_code: if report.summary.failed > 0 { 1 } else { 0 },
+    }
+}
+
+fn write_context_value(mut out: std.json.Writer, value: ContextValue) {
+    match value {
+        .Text(text) => out.str(text),
+        .List(items) => {
+            out.begin_array()
+            for item in items { out.str(item) }
+            out.end_array()
+        },
+    }
+}
+
+fn write_solution(mut out: std.json.Writer, solution: Solution) {
+    out.begin_object()
+    out.field_str("kind", solution.kind)
+    out.field_str("description", solution.description)
+    out.field_opt("command", solution.command)
+    out.end_object()
+}
+
+fn write_runtime(mut out: std.json.Writer, runtime: Runtime) {
+    out.begin_object()
+    out.field_bool("running", runtime.running)
+    out.field_opt("message", runtime.message)
+    out.field_opt("version", runtime.version)
+    out.end_object()
+}
+
+pub fn write_finding(mut out: std.json.Writer, finding: Finding) {
+    out.begin_object()
+    out.field_str("id", finding.id)
+    out.field_str("section", finding.section)
+    out.field_str("name", finding.name)
+    out.field_opt("subject", finding.subject)
+    out.field_str("status", finding.status)
+    out.field_str("severity", finding.severity)
+    out.field_opt("runtimeStatus", finding.runtime_status)
+    if finding.runtime is .Some(runtime) {
+        out.key("runtime")
+        write_runtime(mut out, runtime)
+    }
+    out.key("context")
+    out.begin_object()
+    for entry in finding.context {
+        out.key(entry.0)
+        write_context_value(mut out, entry.1.clone())
+    }
+    out.end_object()
+    out.key("solutions")
+    out.begin_array()
+    for solution in finding.solutions { write_solution(mut out, solution) }
+    out.end_array()
+    out.field_opt("contributor", finding.contributor)
+    out.field_opt("recovery", finding.recovery)
+    if finding.details is .Some(details) {
+        out.field("details", details)
+    }
+    out.end_object()
+}
+
+fn write_skip(mut out: std.json.Writer, skip: Skip) {
+    out.begin_object()
+    out.field_str("section", skip.section)
+    out.field_opt("check", skip.check)
+    out.field_str("reason", skip.reason)
+    out.end_object()
+}
+
+fn write_selection(mut out: std.json.Writer, selection: Selection) {
+    out.begin_object()
+    out.field_str("providerId", selection.provider_id)
+    out.field_str("source", selection.source)
+    out.key("inputs")
+    out.begin_object()
+    for entry in selection.inputs { out.field_str(entry.0, entry.1) }
+    out.end_object()
+    out.end_object()
+}
+
+fn write_provider(mut out: std.json.Writer, provider: Provider) {
+    out.begin_object()
+    out.field_str("id", provider.id)
+    out.field_str("kind", provider.kind)
+    out.key("selection")
+    write_selection(mut out, provider.selection)
+    out.field_opt("name", provider.name)
+    out.field_opt("version", provider.version)
+    out.field_opt("runtimeStatus", provider.runtime_status)
+    if provider.runtime is .Some(runtime) {
+        out.key("runtime")
+        write_runtime(mut out, runtime)
+    }
+    if provider.capabilities is .Some(capabilities) {
+        out.field("capabilities", capabilities)
+    }
+    out.end_object()
+}
+
+fn write_summary(mut out: std.json.Writer, summary: Summary) {
+    out.begin_object()
+    out.field_u64("checks", summary.checks)
+    out.field_u64("passed", summary.passed)
+    out.field_u64("warned", summary.warned)
+    out.field_u64("failed", summary.failed)
+    out.field_u64("selfFailed", summary.self_failed)
+    out.end_object()
+}
+
+fn write_page(mut out: std.json.Writer, page: Page) {
+    out.begin_object()
+    out.field_u64("limit", page.limit)
+    out.field_u64("matched", page.matched)
+    out.field_opt("next", page.next)
+    out.end_object()
+}
+
+pub fn json_result(report: Report) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("version", report.version)
+    if report.provider is .Some(provider) {
+        out.key("provider")
+        write_provider(mut out, provider)
+    }
+    out.key("checks")
+    out.begin_array()
+    for check in report.checks { write_finding(mut out, check) }
+    out.end_array()
+    out.key("skipped")
+    out.begin_array()
+    for skip in report.skipped { write_skip(mut out, skip) }
+    out.end_array()
+    out.key("summary")
+    write_summary(mut out, report.summary)
+    if report.page is .Some(page) {
+        out.key("page")
+        write_page(mut out, page)
+    }
+    out.end_object()
+    out.finish()
+}
+
+pub fn json_check(check: Finding) -> str {
+    let out = std.json.Writer.new()
+    write_finding(mut out, check)
+    out.finish()
+}
+
+pub fn json_skip(skip: Skip) -> str {
+    let out = std.json.Writer.new()
+    write_skip(mut out, skip)
+    out.finish()
+}
+
+pub fn ndjson_result(report: Report) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("version", report.version)
+    if report.provider is .Some(provider) {
+        out.key("provider")
+        write_provider(mut out, provider)
+    }
+    out.key("summary")
+    write_summary(mut out, report.summary)
+    if report.page is .Some(page) {
+        out.key("page")
+        write_page(mut out, page)
+    }
+    out.end_object()
+    out.finish()
+}

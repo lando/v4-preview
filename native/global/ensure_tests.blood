@@ -111,12 +111,12 @@ test "a refused router port is not asked for again" {
     let lists = router.port_lists(router.PortSettings { http: .Some(80), http_fallbacks: .Some([81, 8080]), https: .Some(8443), https_fallbacks: .Some([]) })?
     let refused = Map.new<u64, str>()
     let denied = provider_runtime.Failure.Http { operation: "container.start", status: 500,
-        body: "{\"message\":\"rootlessport cannot expose privileged port 80, you can add 'net.ipv4.ip_unprivileged_port_start=80' to /etc/sysctl.conf (currently 1024), or choose a larger port number (>= 1024): listen tcp 127.0.0.1:80: bind: permission denied\"}" }
+        body: std.Redacted.new("{\"message\":\"rootlessport cannot expose privileged port 80, you can add 'net.ipv4.ip_unprivileged_port_start=80' to /etc/sysctl.conf (currently 1024), or choose a larger port number (>= 1024): listen tcp 127.0.0.1:80: bind: permission denied\"}") }
     assert refuse_ports(denied, ports, lists, mut refused)
     assert refused.contains(80) && refused.contains(81) && !refused.contains(8080) && !refused.contains(8443)
     // The same answer teaches nothing new, so the caller stops.
     assert !refuse_ports(denied, ports, lists, mut refused)
-    assert !refuse_ports(.Http { operation: "image.pull", status: 500, body: "listen tcp 127.0.0.1:8443: bind: address already in use" }, ports, lists, mut refused)
+    assert !refuse_ports(.Http { operation: "image.pull", status: 500, body: std.Redacted.new("listen tcp 127.0.0.1:8443: bind: address already in use") }, ports, lists, mut refused)
 }
 
 test "a generated service needs no approval until the user's Landofile changes it" {

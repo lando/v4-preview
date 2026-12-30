@@ -36,7 +36,8 @@ with socket.socket(socket.AF_UNIX) as server:
             with Path(sys.argv[2]).open("a") as log:
                 print(request, file=log)
             if request == "GET /v6.0.0/libpod/info HTTP/1.1":
-                payload = b'{"host":{"hostname":"fixture"},"store":{"graphRoot":"/fixture/storage"},"version":{"Version":"6.0.0"}}'
+                version = b"5.8.0" if Path(sys.argv[1]).with_suffix(".old").exists() else b"6.0.0"
+                payload = b'{"host":{"hostname":"fixture"},"store":{"graphRoot":"/fixture/storage"},"version":{"Version":"' + version + b'"}}'
                 status = b"200 OK"
             elif request == "GET /v1.44/info HTTP/1.1":
                 payload = b'{"ID":"docker-setup-fixture","ServerVersion":"27.1.1"}'
@@ -78,6 +79,18 @@ print("Docker setup probed only the selected engine, recorded Docker, and never 
 PY
 
 podman_flags=(setup --provider=podman "${flags[@]:2}")
+touch "$home/docker.old"
+status=0
+run "${podman_flags[@]}" >"$home/old-podman.json" || status=$?
+[[ $status == 1 ]]
+python3 - "$home/old-podman.json" <<'PY'
+import json
+import sys
+with open(sys.argv[1]) as report:
+    assert json.load(report)["error"]["_tag"] == "ProviderUnavailableError"
+PY
+grep -Eq '^defaultProvider: .*docker' "$home/.config/lando/config.yml"
+rm -- "$home/docker.old"
 run "${podman_flags[@]}" >"$home/podman.json"
 python3 - "$home" <<'PY'
 import json

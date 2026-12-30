@@ -1,0 +1,162 @@
+namespace provider_runtime
+
+/// Pin the managed endpoint to the recorded launch and this installation's engine storage.
+pub fn open_managed_observation(paths: state.Paths, cancel: CancelToken) -> CheckedEngine
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let engine = open_engine(Runtime {
+        dialect: .Podman, socket: paths.provider_socket_path.clone(), data_root: paths.roots.user_data_root.clone(),
+        cache_root: paths.roots.user_cache_root.clone(),
+    }, .None, cancel)?
+    let client = engine_client(engine, cancel)?
+    let observed = read_engine_identity(client, control_of(cancel))?
+    if observed.generation != paths.runtime_storage_dir {
+        fail Failure.Refused { message: "Podman storage does not match this installation." }
+    }
+    engine.server_version = observed.server_version.clone()
+    engine
+}
+
+pub struct InstallationContainer {
+    pub app: str
+    pub run: ServiceObservation
+}
+
+pub fn installation_containers(engine: CheckedEngine, root: str, cancel: CancelToken) -> Vec<InstallationContainer>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, cancel)?
+    let control = control_of(cancel)
+    let filters = json_object([("label", json_string_array(["${DATA_ROOT_LABEL}=$root"]))])
+    let rows = list_container_rows(client, filters, control)?
+    let out = Vec.new<InstallationContainer>()
+    for row in rows {
+        let .Some(listed) = row.Labels else { continue }
+        if listed.lookup(DATA_ROOT_LABEL) != .Some(root.clone()) { continue }
+        let .Some(found) = inspect_container(client, row.Id, control)? else { continue }
+        let labels = container_labels_of(found)
+        let .Some(app) = labels.app else { continue }
+        let .Some(service) = labels.service else { continue }
+        if found.Id != row.Id || labels.data_root != .Some(root.clone()) || app.is_empty() || service.is_empty() { continue }
+        if found.State.is_none() { fail Failure.InvalidJson { operation: "container.inspect" } }
+        out.push(InstallationContainer { app: app.clone(), run: observation_from_inspect(found, service) })
+    }
+    out
+}
+
+pub struct OomEvent {
+    pub app: str
+    pub service: str
+    pub name: Option<str>
+    pub image: Option<str>
+    pub exit_code: Option<i64>
+}
+
+fn oom_marker(value: std.json.Value) -> bool {
+    match value {
+        .Bool(value) => value,
+        .Str(value) => std.text.ascii_lower_str(value.trim()) is "true" | "1",
+        _ => false,
+    }
+}
+
+pub fn recent_oom_events(engine: CheckedEngine, cancel: CancelToken) -> Vec<OomEvent>
+    needs { std.sys.Fs, std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, cancel)?
+    let control = control_of(cancel)
+    let until = std.sys.Clock.wall().ns / 1_000_000_000
+    let since = until - 600
+    let filters = json_object([("type", json_string_array(["container"])), ("event", json_string_array(["die"]))])
+    let path = engineapi.path_with_query("/libpod/events",
+        [("since", "$since"), ("until", "$until"), ("stream", "false"), ("filters", filters)])
+    let response = get(client, path, control, "container.events")?
+    if response.status != 200 { fail Failure.Http { operation: "container.events", status: response.status, body: std.Redacted.new(body_text(response)) } }
+    let text = body_text(response).trim()
+    let payloads = Vec.new<std.json.Value>()
+    if text.starts_with("[") {
+        let .List(rows) = parse_or_fail(response, "container.events")? else { fail Failure.InvalidJson { operation: "container.events" } }
+        for event in rows.view_of() { payloads.push(event.clone()) }
+    } else {
+        for line in text.split("\n") {
+            if (try std.json.Value.parse(line)) is .Ok(event) { payloads.push(event.clone()) }
+        }
+    }
+    let out = Vec.new<OomEvent>()
+    for event in payloads {
+        let event_type = jstr(event, "Type") ?? "container"
+        let action = jstr(event, "Action") ?? jstr(event, "Status") ?? jstr(event, "status") ?? jstr(event, "podman_event_name") ?? ""
+        if event_type != "container" || !(std.text.ascii_lower_str(action.trim()) is "die" | "died") { continue }
+        let actor = event.get_view("Actor") ?? .Null
+        let attrs = actor.get_view("Attributes") ?? event.get_view("Attributes") ?? .Null
+        let app = jstr(attrs, APP_LABEL) ?? jstr(attrs, "com.docker.compose.project") ?? ""
+        let service = jstr(attrs, SERVICE_LABEL) ?? jstr(attrs, "com.docker.compose.service") ?? ""
+        if app.is_empty() || service.is_empty() { continue }
+        let marked = oom_marker(event.get_view("OOMKilled") ?? .Null) ||
+            oom_marker(attrs.get_view("OOMKilled") ?? .Null) || oom_marker(attrs.get_view("oomKilled") ?? .Null)
+        if !marked {
+            let id = jstr(event, "id") ?? jstr(event, "ID") ?? jstr(actor, "ID") ?? ""
+            if id.is_empty() { continue }
+            let .Ok(.Some(found)) = try inspect_container(client, id, control) else { continue }
+            if !(found.State is .Some(state) && state.OOMKilled) { continue }
+        }
+        let code = attrs.get_view("containerExitCode") ?? event.get_view("ContainerExitCode") ?? attrs.get_view("exitCode") ?? .Null
+        let exit_code = if code is .Str(raw) { (try std.num.parse_i64(raw.trim())).ok() } else { code.as_i64() }
+        out.push(OomEvent {
+            app: app.clone(), service: service.clone(), exit_code,
+            name: if jstr(attrs, "name") is .Some(value) { .Some(value.clone()) } else { jstr(event, "Name") },
+            image: if jstr(attrs, "image") is .Some(value) { .Some(value.clone()) } else { jstr(event, "Image") },
+        })
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct ListedSnapshot {
+    @std.Json(rename: "RepoTags")
+    pub tags: Option<Vec<str>>
+    @std.Json(rename: "Created")
+    pub created: i64
+    @std.Json(rename: "Size")
+    pub size: u64
+    @std.Json(rename: "Labels")
+    pub labels: Option<Map<str, str>> = .None
+}
+
+pub fn listed_snapshots(engine: CheckedEngine, cancel: CancelToken) -> Vec<ListedSnapshot>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, cancel)?
+    let filters = json_object([("reference", json_string_array(["localhost/lando-volume-snapshot:*"]))])
+    let path = engineapi.path_with_query("/images/json", [("filters", filters)])
+    let response = get(client, path, control_of(cancel), "snapshot.list")?
+    if response.status != 200 { fail Failure.Http { operation: "snapshot.list", status: response.status, body: std.Redacted.new(body_text(response)) } }
+    std.json.decode<Vec<ListedSnapshot>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "snapshot.list" }
+}
+
+pub fn managed_scheduler(engine: CheckedEngine) -> (Option<str>, bool)
+    needs { std.sys.Fs } fails { Failure } {
+    let .Some(proof) = engine.client.managed else { fail managed_refused() }
+    reverify_managed(proof)?
+    let file = "${proof.paths.runtime_run_dir}/healthcheck-scheduler.pid"
+    let ack: Option<u64> = if (try std.sys.Fs.read_regular_bounded_nofollow(file, 128)) is .Ok(bytes) {
+        let text = std.bytes.to_str(bytes) ?? ""
+        if text.ends_with("\n") && !text.starts_with("0") { (try std.num.parse_u64(text[..text.len() - 1])).ok() } else { .None }
+    } else { .None }
+    (proof.record.bundle_version.clone(), ack == .Some(proof.launch.pid) || ack == .Some(proof.serving.pid))
+}
+
+@derive(std.Json)
+struct ContainerPid {
+    State: Option<str> = .None,
+    Pid: Option<u64> = .None,
+}
+
+pub fn running_container_pids(engine: CheckedEngine, cancel: CancelToken) -> Vec<u64>
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = engine_client(engine, cancel)?
+    let response = get(client, "/libpod/containers/json", control_of(cancel), "container.pids")?
+    if response.status != 200 { fail Failure.Http { operation: "container.pids", status: response.status, body: std.Redacted.new(body_text(response)) } }
+    let rows = std.json.decode<Vec<ContainerPid>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "container.pids" }
+    let pids = Vec.new<u64>()
+    for row in rows {
+        if row.State == .Some("running") && row.Pid is .Some(pid) && pid > 0 { pids.push(pid) }
+    }
+    pids
+}

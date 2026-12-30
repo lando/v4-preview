@@ -123,7 +123,7 @@ fn ensure_services(engine: CheckedEngine, locked: state.AppMutation, prepared: P
     for step in steps {
         let id = run_step(client, plan, step, control, mut trace)?
         // The record is what says a running service was seen ready, so one it does not describe is asked.
-        if !(step.change is .Kept) || !recorded { wait_ready(client, plan, step.service, id, control, mut trace)? }
+        if !(step.change is .Kept) || !recorded { wait_service_ready(client, plan, step.service, id, control, mut trace)? }
         outcome.services.push(EnsuredService { name: step.service.name.clone(), change: step.change })
     }
     if !recorded { write_merged(locked, bucket, stored, merged)? }
@@ -201,7 +201,7 @@ fn rename_container(client: Client, id: str, name: str, control: engineapi.Contr
     let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "rename"]), [("name", name.clone())])
     let response = post_empty(client, path, control, "container.rename")?
     if response.status >= 200 && response.status < 300 { return }
-    fail Failure.Http { operation: "container.rename", status: response.status, body: body_text(response) }
+    fail Failure.Http { operation: "container.rename", status: response.status, body: std.Redacted.new(body_text(response)) }
 }
 
 /// Bring one service up and return its container. Each change is noted before it
@@ -281,18 +281,15 @@ fn require_command_readiness(service: plan.ServicePlan) fails { Failure } {
     }
 }
 
-fn wait_ready(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, id: str, control: engineapi.Control, mut trace: EnsureTrace)
+fn wait_service_ready(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, id: str, control: engineapi.Control, mut trace: EnsureTrace)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
     if (try wait_healthy(client, plan, service, id, control)) is .Err(error) {
         if error is .Refused { .. } { trace.not_ready = .Some(not_ready(client, service.name, id, control)?) }
         fail error
     }
     let probe = service.readiness ?? return
-    let .Command { command, .. } = probe.kind else { return }
-    let argv: Vec<str> = match command {
-        .Shell { value } => ["sh", "-c", value.clone()],
-        .Argv { value } => value.clone(),
-    }
+    let argv = if probe.kind is .Command { command, .. } { command_argv(command) } else { probe_argv(plan, service, probe)? }
+    if argv.is_empty() { return }
     let once = ReadinessCheck { container: id.clone(), argv, user: probe.user.clone(), timeout_ms: (probe.timeout_seconds * 1000.0).to_u64() }
     // Failures inside the start period are free; the retries count from its end.
     let grace = (probe.start_period_seconds ?? 0.0) * 1000000000.0

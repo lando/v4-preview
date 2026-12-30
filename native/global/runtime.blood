@@ -159,8 +159,14 @@ pub fn provider_error(error: provider_runtime.Failure, operation: str) -> Global
     let (tag, message) = match error {
         .Refused { message } | .InvalidPlan { message } => ("GlobalAppError", message.clone()),
         .MissingService { service } => ("GlobalAppError", "Service $service is not in the global plan."),
-        .Http { operation: call, status, body } => ("ProviderUnavailableError", "The engine refused $call with HTTP $status.${engine_reason(body)}"),
+        .Http { operation: call, status, body } => ("ProviderUnavailableError", "The engine refused $call with HTTP $status.${engine_reason(body.expose())}"),
+        .NotInstalled { provider } => return unported("The provider $provider"),
+        .DockerEndpoint => return unported("The provider docker"),
+        .ConnectUnavailable { .. } | .ManagedNotInstalled { .. } => ("ProviderUnavailableError", "Lando's container engine is not running."),
+        .MongoVersion { service, .. } => ("GlobalAppError", "Service $service exited during startup."),
         .Transport { operation: call, .. } => ("ProviderUnavailableError", "Lando could not reach its container engine for $call."),
+        .ImagePull { image, status, cause, .. } => ("ProviderUnavailableError", if status == 200 { "Could not pull container image $image: $cause." }
+            else { "Could not pull container image $image (HTTP $status): $cause." }),
         .ImageTransfer { operation: call } => ("ProviderUnavailableError", if call == "image.build" { "Container image build failed." } else { "Container image pull failed." }),
         .Io { operation: call, path } => ("ProviderUnavailableError", "Lando could not complete $call at $path."),
         .InvalidJson { operation: call } => ("ProviderUnavailableError", "The container engine sent an unreadable answer to $call."),

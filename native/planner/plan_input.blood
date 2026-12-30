@@ -8,7 +8,9 @@ pub struct HostFacts {
     pub user: str,
     pub uid: str,
     pub gid: str,
+    // The account's home. `$HOME` can name another one, and `~` follows it.
     pub home: str,
+    pub env_home: Option<str> = .None,
     pub arch: str = "",
 }
 
@@ -18,6 +20,8 @@ pub struct FileFact {
     pub present: bool = false,
     pub text: str = "",
     pub sha256: str = "",
+    // The names in a directory.
+    pub entries: Option<Vec<str>> = .None,
 }
 
 @derive(std.Json)
@@ -114,11 +118,13 @@ pub struct ServiceConfig {
     pub package_root: Option<str> = .None,
     @std.Json(rename: "packageCache")
     pub package_cache: Option<bool> = .None,
-    pub globals: Vec<std.json.Value> = [],
+    pub globals: Option<std.json.Value> = .None,
     pub storage: Vec<std.json.Value> = [],
     @std.Json(rename: "extraArgs")
     pub extra_args: Vec<std.json.Value> = [],
     pub tls: Option<std.json.Value> = .None,
+    @std.Json(rename: "outboundProxy")
+    pub outbound_proxy: Option<std.json.Value> = .None,
     pub ini: Option<std.json.Value> = .None,
     pub extensions: Vec<std.json.Value> = [],
     pub xdebug: Option<std.json.Value> = .None,
@@ -131,11 +137,15 @@ pub struct ServiceConfig {
     pub scanner: Option<std.json.Value> = .None,
     pub init: Option<bool> = .None,
     pub pull_policy: Option<str> = .None,
+    pub configs: Vec<std.json.Value> = [],
+    pub secrets: Vec<std.json.Value> = [],
+    pub networks: Map<str, NetworkAttachment> = Map.new<str, NetworkAttachment>(),
 }
 
 @derive(std.Json)
 pub struct Document {
     pub name: str,
+    pub provider: Option<str> = .None,
     pub lando: Option<str> = .None,
     pub primary: Option<str> = .None,
     pub recipe: Option<std.json.Value> = .None,
@@ -148,11 +158,17 @@ pub struct Document {
     @std.Json(rename: "serviceDefaults")
     pub service_defaults: Option<std.json.Value> = .None,
     pub configs: Option<std.json.Value> = .None,
+    pub secrets: Option<std.json.Value> = .None,
+    @std.Json(rename: "sshAgent")
+    pub ssh_agent: Option<std.json.Value> = .None,
+    @std.Json(rename: "gpgAgent")
+    pub gpg_agent: Option<std.json.Value> = .None,
 }
 
 // What planning observes besides the Landofile and the host.
 pub struct PlanConfig {
     pub data_root: str,
+    pub host_provider: str = "lando",
     pub data_name: str = "",
     pub repo_group_key: Option<str> = .None,
     pub resolved_at: str,
@@ -164,18 +180,21 @@ pub struct PlanConfig {
 
 // Fills in the app's name and the router's domain, which every other setting may
 // quote. Text a run evaluates keeps its expressions.
-pub fn identity_scoped(loaded: landofile.LoadScoped) -> std.json.Value {
-    let slug = normalize_app_slug(object_str(loaded.document, "name") ?? "", loaded.root)
+pub fn identity_scoped(loaded: landofile.LoadScoped) -> std.Result<std.json.Value, Issue> {
+    let scope = app_scope(loaded.document, normalize_app_slug(object_str(loaded.document, "name") ?? "", loaded.root))
     let out = loaded.document.clone()
     for site in loaded.pending {
-        if is_invocation_site(site) { continue }
-        let .Some(.Str { value: text }) = value_at(out, site.destination) else { continue }
-        for (name, value) in [("app.name", slug.clone()), ("app.slug", slug.clone()), ("router.defaultDomain", "lndo.site")] {
-            for spelling in ["{{ ${name} }}", "{{${name}}}"] { text = text.replace(spelling, value) }
-        }
-        out = replace_at(out, site.destination, json_str(text))
+        if is_invocation_site(site) || reads_scope(site, "services") || reads_scope(site, "service") || reads_scope(site, "env") && is_command_path(site.destination) { continue }
+        if reads_literal_secret(site) { continue }
+        let next = read_setting(scope, site)?
+        if !holds_command_secret(site, next) { out = replace_at(out, site.destination, next) }
     }
-    out
+    .Ok(out)
+}
+
+// The settings of a loaded project, with its own name and root filled in.
+pub fn project_document(loaded: landofile.LoadScoped) -> std.Result<Document, Issue> {
+    typed_document(loaded.entry_file, identity_scoped(loaded)?)
 }
 
 // The settings families read, out of a document the loader accepted.
@@ -248,11 +267,6 @@ fn language_type(image: str, repository: str, language: str) -> Option<str> {
 
 pub fn service_reference(config: ServiceConfig) -> str {
     config.r#type.clone() ?? "lando"
-}
-
-// A resolved expression leaves only route/service templates in authored strings.
-pub fn apply_service_template(text: str, port: u64) -> str {
-    text.replace("{{ service.port }}", "${port}")
 }
 
 pub fn validation_issue(path: Vec<str>, message: str, remediation: str) -> Issue {

@@ -1,0 +1,136 @@
+namespace lando
+
+priv struct WrittenTranslation {
+    written: Vec<str> = [],
+    backups: Vec<str> = [],
+    removed: Vec<str> = [],
+}
+
+priv enum TranslateWriteError {
+    Link { path: str, destination: str },
+    Encoding(str),
+}
+
+priv fn ensure_translation_file(root: str, path: str)
+    needs { std.sys.Fs } fails { TranslateWriteError } {
+    if (try std.sys.Fs.read_link(std.path.join(root, path))) is .Ok(link) {
+        fail .Link { path: path.clone(), destination: link }
+    }
+}
+
+priv fn expect_translation_source(root: str, path: str, sources: Vec<landofile.TranslationSource>) -> Option<state.ManagedFile>
+    needs { std.sys.Fs, state.StateHost } fails { state.ManagedFileError, TranslateWriteError } {
+    ensure_translation_file(root, path)?
+    let before = state.read_managed_file(root, path)?
+    let expected = sources.find { source => source.name == path }
+    match (before, expected) {
+        (.Some(file), .Some(source)) => {
+            if !source.valid_utf8 { fail .Encoding(path.clone()) }
+            if file.digest != source.digest { fail state.ManagedFileError.Changed(std.path.join(root, path)) }
+            .Some(file)
+        },
+        (.None, .None) => .None,
+        _ => fail state.ManagedFileError.Changed(std.path.join(root, path)),
+    }
+}
+
+priv fn apply_translation_plan(root: str, data: str, plan: TranslatePlan, sources: Vec<landofile.TranslationSource>) -> WrittenTranslation
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { state.ManagedFileError, TranslateWriteError } {
+    let result = WrittenTranslation {}
+    if plan.targets.is_empty() && plan.deletions.is_empty() { return result }
+    let location = state.managed_location(root, data)?
+    let conditions = [
+        state.ManagedCondition { path: source.name.clone(), digest: .Some(source.digest.clone()) }
+        for source in sources
+    ]
+    for stem in [".lando.base", ".lando.dist", ".lando.upstream", ".lando", ".lando.local", ".lando.user"] {
+        conditions.push(state.ManagedCondition { path: "$stem.ts", digest: .None })
+        for extension in ["yml", "yaml"] {
+            let path = "$stem.$extension"
+            if !(sources.any { source => source.name == path }) {
+                conditions.push(state.ManagedCondition { path, digest: .None })
+            }
+        }
+    }
+    if !(sources.any { source => source.name == ".lando.recipe.yml" }) {
+        conditions.push(state.ManagedCondition { path: ".lando.recipe.yml", digest: .None })
+    }
+    let targets: Vec<state.ManagedTarget> = []
+    for target in plan.targets {
+        let path = std.path.file_name(target.path) ?? fail state.ManagedFileError.Unsafe(target.path.clone())
+        let before = expect_translation_source(root, path, sources)?
+        let bytes = std.bytes.of_str(target.content)
+        let hash = std.enc.hex_str(std.crypto.sha256(bytes))
+        if before is .Some(file) && file.digest == hash { continue }
+        let mode = if before is .Some(file) { file.mode & 0o777 } else { 0o600 }
+        targets.push(state.ManagedTarget { path, write: .Replace { bytes, before, mode } })
+        result.written.push(target.path.clone())
+    }
+    for deletion in plan.deletions {
+        let name = deletion.sourceId
+        let path = std.path.join(root, name)
+        let .Some(before) = expect_translation_source(root, name, sources)? else {
+            fail state.ManagedFileError.Changed(path.clone())
+        }
+        targets.push(state.ManagedTarget { path: name.clone(), write: .Remove(before) })
+        result.removed.push(path)
+    }
+    let receipt = state.run_managed_batch(location, state.ManagedBatch { targets, conditions })?
+    result.written.sort()
+    result.removed.sort()
+    result.backups = receipt.backups
+    result
+}
+
+priv fn render_written_translation(receipt: WrittenTranslation, plan: TranslatePlan) -> str {
+    let annotations = legacy_diagnostics_text(plan.diagnostics)
+    let text: Vec<str> = []
+    if receipt.written.is_empty() && receipt.removed.is_empty() {
+        text.push(if annotations.is_empty() { "# Already Lando 4, nothing to convert" } else { "# Nothing converted" })
+        if !annotations.is_empty() { text.push(annotations.clone()) }
+        return std.text.join(text, "\n")
+    }
+    for path in receipt.written { text.push("# $path: wrote lando4 Landofile layer.") }
+    for path in receipt.removed { text.push("# $path: removed translated source.") }
+    if !annotations.is_empty() { text.push(annotations.clone()) }
+    if !plan.deletions.is_empty() {
+        text.push("# deletions: ${std.text.join([entry.sourceId.clone() for entry in plan.deletions], ", ")}")
+    }
+    let plural = if receipt.backups.len() == 1 { "" } else { "s" }
+    text.push("# Receipt: ${receipt.written.len()} written, ${receipt.removed.len()} removed, ${receipt.backups.len()} backup$plural")
+    for path in receipt.backups { text.push("# backup: $path") }
+    let review = (plan.diagnostics.filter { item => item.kind == "needs-review" }).len()
+    let dropped = (plan.diagnostics.filter { item => item.kind == "dropped" }).len()
+    text.push("# Review: $review needs-review, $dropped dropped")
+    text.push("# Next: lando app:config:lint")
+    std.text.join(text, "\n")
+}
+
+fn write_legacy_translation(id: str, inv: Invocation, path: str, data: str, plan: TranslatePlan, sources: Vec<landofile.TranslationSource>) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let root = std.path.parent(path) ?? return not_implemented(id, inv)
+    let receipt = try { apply_translation_plan(root, data, plan, sources)? } catch {
+        TranslateWriteError.Link { path, destination } => return translate_failure(id, inv, landofile.TranslationSourceError {
+            message: "$path is a link to $destination, and conversion doesn't write through a link.",
+            remediation: "Replace $path with a copy of the file it links to, then run the command again.",
+        }),
+        TranslateWriteError.Encoding(file) => return translate_failure(id, inv, landofile.TranslationSourceError {
+            message: "$file is not valid UTF-8, so conversion did not change it.",
+            remediation: "Save $file as UTF-8 and try again.",
+        }),
+        error => return app_load_failure(id, inv, root, landofile.managed_load_error(root, error)),
+    }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("mode", "write")
+    out.field_str("inputPath", path)
+    out.field_str("target", "lando4")
+    out.field("written", receipt.written)
+    out.field("backups", receipt.backups)
+    out.field("removed", receipt.removed)
+    out.field("diagnostics", plan.diagnostics)
+    out.field("deletions", plan.deletions)
+    out.end_object()
+    let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }
+    safe_config_result(id, inv, payload, render_written_translation(receipt, plan))
+}

@@ -1,0 +1,151 @@
+namespace provider_runtime
+
+@derive(Copy)
+pub enum HostProviderSource { Override, Env, Config, Default }
+
+pub struct HostProviderSelection {
+    pub provider: str,
+    pub source: HostProviderSource,
+}
+
+pub fn host_provider(sources: state.Sources, env: state.Env, override: Option<str>) -> HostProviderSelection {
+    if override is .Some(id) { return HostProviderSelection { provider: id.clone(), source: .Override } }
+    let id = (env.get("LANDO_PROVIDER") ?? "").trim()
+    if !id.is_empty() { return HostProviderSelection { provider: id.clone(), source: .Env } }
+    if sources.setting(["defaultProvider"]) is .Known { value: .Str(id), .. } {
+        return HostProviderSelection { provider: id, source: .Config }
+    }
+    HostProviderSelection { provider: "lando", source: .Default }
+}
+
+pub enum Placement {
+    Desired { provider: str },
+    Recorded { plan: plan.AppliedAppPlan },
+}
+
+pub fn Placement.provider(placement: Placement) -> str {
+    match placement {
+        .Desired { provider } => provider.clone(),
+        .Recorded { plan } => plan.provider.clone(),
+    }
+}
+
+pub struct EngineSelection {
+    pub paths: state.Paths,
+    pub placement: Placement,
+    pub core_version: str,
+    pub readiness: Readiness = .Engine,
+    pub refresh: bool = false,
+}
+
+pub enum Readiness {
+    Engine,
+    App { id: str },
+    Service { app: plan.AppPlanBase, name: str },
+}
+
+pub fn select_engine(input: EngineSelection, env: state.Env, cancel: CancelToken)
+    -> CheckedEngine needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    let (provider, expected) = match input.placement {
+        .Desired { provider } => (provider.clone(), Option<EngineIdentity>.None),
+        .Recorded { plan } => (plan.provider.clone(), plan.engine_identity.clone().map { move id =>
+            EngineIdentity { fingerprint: id.fingerprint, endpoint: id.endpoint }
+        }),
+    }
+    let (dialect, socket) = match provider {
+        "lando" => (Dialect.Podman, input.paths.provider_socket_path.clone()),
+        "docker" => (Dialect.Docker, selected_docker_socket(env)?),
+        _ => fail .NotInstalled { provider: provider.clone() },
+    }
+    let runtime = Runtime.new(dialect, socket, input.paths.roots.user_data_root,
+        input.paths.roots.user_cache_root, .None, .None)
+    runtime.core_version = input.core_version.clone()
+    runtime.refresh = input.refresh
+    if dialect is .Docker {
+        let path = match input.readiness {
+            .Engine => "/info",
+            .App { id } => app_container_list_path(id),
+            .Service { app, name } => "${container_path(container_name(app, name))}/json",
+        }
+        if !(input.readiness is .Engine) {
+            let client = Client { runtime: runtime.clone() }
+            let _ = get(client, path, control_of(cancel), "docker-api") catch {
+                error => fail connect_failure(error, path, .Docker),
+            }
+        }
+        return try { open_engine(move runtime, expected, cancel)? } catch {
+            error => fail connect_failure(error, "/info", .Docker),
+        }
+    }
+    let bin = std.path.join(input.paths.runtime_bin_dir, "podman")
+    if !(std.sys.Fs.exists(bin) ?? false) && !(std.sys.Fs.exists(socket) ?? false) {
+        match input.readiness {
+            .Service { app, name } => fail .ConnectUnavailable {
+                path: "${container_path(container_name(app, name))}/json", dialect: .Podman,
+            },
+            .App { .. } => fail .ManagedNotInstalled { bin_dir: input.paths.runtime_bin_dir.clone(), operation: "setup" },
+            .Engine => fail .ManagedNotInstalled { bin_dir: input.paths.runtime_bin_dir.clone(), operation: "getStatus" },
+        }
+    }
+    open_engine(move runtime, expected, cancel)?
+}
+
+fn connect_failure(error: Failure, path: str, dialect: Dialect) -> Failure {
+    match error {
+        .Transport { reason, .. } if reason is .SocketMissing || reason is .SocketAccessDenied || reason is .ConnectionRefused =>
+            .ConnectUnavailable { path: path.clone(), dialect },
+        _ => error.clone(),
+    }
+}
+
+@derive(std.Json)
+struct DockerConfig { @std.Json(omit_empty) currentContext: Option<str> = .None }
+
+@derive(std.Json)
+struct DockerContextEndpoint { Host: str }
+
+@derive(std.Json)
+struct DockerContextEndpoints { docker: DockerContextEndpoint }
+
+@derive(std.Json)
+struct DockerContext { Name: str, Endpoints: DockerContextEndpoints }
+
+fn docker_socket(host: str) -> str fails { Failure } {
+    let path = std.text.strip_prefix(host, "unix://") ?? host.clone()
+    if !path.starts_with("/") || path.contains("\0") { fail .DockerEndpoint }
+    std.path.normalize(path)
+}
+
+pub fn selected_docker_socket(env: state.Env) -> str needs { std.sys.Fs } fails { Failure } {
+    if env.get_non_empty("LANDO_TEST_DOCKER_SOCKET") is .Some(socket) { return docker_socket(socket)? }
+    if env.get_non_empty("DOCKER_HOST") is .Some(socket) { return docker_socket(socket)? }
+    let home = env.get_non_empty("HOME")
+    if env.get("LANDO_DOCKER_DESKTOP") == .Some("1") && home is .Some(value) {
+        return docker_socket(std.path.join(value, ".docker/desktop/docker.sock"))?
+    }
+    let base = env.get_non_empty("DOCKER_CONFIG") ??
+        (if home is .Some(value) { std.path.join(value, ".docker") } else { "" })
+    let name = env.get_non_empty("DOCKER_CONTEXT") ?? docker_current_context(base)?
+    if name == "default" { return "/var/run/docker.sock" }
+    if base.is_empty() || !base.starts_with("/") { fail .DockerEndpoint }
+    let digest = sha256_hex(name)
+    let meta = std.path.join(base, "contexts/meta/$digest/meta.json")
+    let .Ok(raw) = try std.sys.Fs.read_regular_bounded_nofollow(meta, 65_536) else { fail .DockerEndpoint }
+    let .Ok(context) = try std.json.decode_bytes<DockerContext>(raw.view_of()) else { fail .DockerEndpoint }
+    if context.Name != name { fail .DockerEndpoint }
+    docker_socket(context.Endpoints.docker.Host)?
+}
+
+fn docker_current_context(base: str) -> str needs { std.sys.Fs } fails { Failure } {
+    if base.is_empty() { return "default" }
+    let path = std.path.join(base, "config.json")
+    match try std.sys.Fs.read_regular_bounded_nofollow(path, 2_097_152) {
+        .Err(error) if error.kind is .NotFound => "default",
+        .Err(_) => fail .DockerEndpoint,
+        .Ok(raw) => {
+            let .Ok(config) = try std.json.decode_bytes<DockerConfig>(raw.view_of()) else { fail .DockerEndpoint }
+            let name = config.currentContext ?? ""
+            if name.is_empty() { "default" } else { name.clone() }
+        },
+    }
+}

@@ -32,7 +32,10 @@ pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> 
     let session = open_session(request, "app:exec", false)?
     let (name, command) = split_words(session.desired, asked)?
     let record = session.record()
-    let engine = session.engine(.None)?
+    let engine = match session.reach()? {
+        .Engine(value) => value,
+        .Down(observed) => fail runtime_failure(observed),
+    }
     let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
     let run = runs.lookup(name)
     let running = run is .Some(found) && found.running
@@ -61,7 +64,13 @@ pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> 
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "exec"),
     }
-    match try pump(mut stream, asked.forward_stdin, emit) {
+    let exit_code = finish_exec(move stream, asked.forward_stdin, emit, name)?
+    ExecResult { app: record.name.clone(), service: name, command, exit_code }
+}
+
+fn finish_exec(move stream: provider_runtime.ExecStream, forward_stdin: bool, emit: (str, [u8]) -> bool, name: str) -> i64
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio, engineapi.UnixConnector } fails { Failure } {
+    match try pump(mut stream, forward_stdin, emit) {
         .Ok(_) => {},
         .Err(error) => {
             stream.close()
@@ -79,7 +88,7 @@ pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> 
             remediation: "Check the service with `lando info`, then retry.", operation: "exec",
         }
     }
-    ExecResult { app: record.name.clone(), service: name, command, exit_code }
+    exit_code
 }
 
 fn pump(mut stream: provider_runtime.ExecStream, forward_stdin: bool, emit: (str, [u8]) -> bool)

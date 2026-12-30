@@ -1,7 +1,8 @@
 namespace planner
 
 // Files of the app that `configFiles` puts at a daemon's own config path. The
-// caller reads them: a file it reports nothing about cannot be planned.
+// caller reads them: a file it reports nothing about cannot be planned, nor a
+// directory with a link or anything else but files and directories in it.
 
 pub struct ConfigSource { pub key: str, pub authored: str, pub source: str, pub digest: str }
 
@@ -9,6 +10,27 @@ pub struct ConfigSource { pub key: str, pub authored: str, pub source: str, pub 
 fn config_file_slot(reference: str) -> str {
     let .Some(family) = family_for(reference) else { return "" }
     match family.id { "php" => "php", "solr" => "dir", "mysql" | "mariadb" | "postgres" | "mongodb" => "server", _ => "" }
+}
+
+fn file_digest(ctx: PlannerContext, path: str) -> Option<str> {
+    let fact = file_fact(ctx, path)?
+    if fact.sha256.is_empty() { .None } else { .Some(fact.sha256.clone()) }
+}
+
+// The identity of a directory covers the name and content of every file in it.
+fn directory_digest(ctx: PlannerContext, path: str) -> Option<str> {
+    let records: Vec<str> = []
+    record_files(ctx, path, "", mut records)?
+    records.sort()
+    .Some(sha256_hex(std.text.join(records, "")))
+}
+
+fn record_files(ctx: PlannerContext, directory: str, prefix: str, mut records: Vec<str>) -> Option<()> {
+    for name in (file_fact(ctx, directory)?).entries? {
+        let path = "${directory}/${name}"
+        if file_digest(ctx, path) is .Some(digest) { records.push("${prefix}${name}\0${digest}\n") } else { record_files(ctx, path, "${prefix}${name}/", mut records)? }
+    }
+    .Some(())
 }
 
 fn resolve_config_sources(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Result<(), Issue> {
@@ -23,18 +45,15 @@ fn resolve_config_sources(ctx: PlannerContext, mut draft: ServiceDraft) -> std.R
             return .Err(validation_issue(path, "Service ${draft.name} sets configFiles.${entry.0}, but its type does not use it.",
                 "Remove configFiles.${entry.0}, or mount your own file with mounts:. Only ${entry.2} it."))
         }
-        // A directory's identity covers every file in it, which no caller reports yet.
-        if entry.0 == "dir" { return .Err(unsupported_setting(path)) }
-        if authored.is_empty() || authored.starts_with("/") || authored.starts_with("~") {
-            return .Err(validation_issue(path, "path ${authored} must be relative to the app root and name a file inside the app.",
+        let source = lang_normalize_posix("${ctx.app_root}/${authored}")
+        if authored.is_empty() || authored.starts_with("/") || authored.starts_with("~") || source != ctx.app_root && !below(ctx.app_root, source) {
+            return .Err(validation_issue(path, "path ${authored} must be relative to the app root and stay inside the app.",
                 "Use a readable source inside the app and a path relative to the app root."))
         }
-        if authored.split("/").any({ part => part.is_empty() || part == "." || part == ".." }) { return .Err(unsupported_setting(path)) }
-        let fact = ctx.files.lookup(authored) ?? FileFact {}
-        if fact.sha256.is_empty() { return .Err(unsupported_setting(path)) }
-        draft.config_sources.push(ConfigSource {
-            key: entry.0.clone(), authored: authored.clone(), source: "${ctx.app_root}/${authored}", digest: fact.sha256.clone(),
-        })
+        let digest = if entry.0 == "dir" { directory_digest(ctx, source) } else { file_digest(ctx, source) }
+        if digest is .Some(value) {
+            draft.config_sources.push(ConfigSource { key: entry.0.clone(), authored: authored.clone(), source, digest: value })
+        } else { return .Err(unsupported_setting(path)) }
     }
     .Ok(())
 }

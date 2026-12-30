@@ -9,6 +9,15 @@ is `landofile_cli.main`; library consumers depend only on `landofile`.
 Replacement and candidate inputs are blocked until those write workflows
 land. On-disk load reads `.lando.yml` and overlay layers under the app root.
 
+Successful loads also return `input_snapshot`. Use `FromDirectory` when the
+starting directory is not already a proven app root; the snapshot then includes
+the directories searched before finding the app. The proof covers layer and
+include bytes and file identity, discovered layer names, and load-time host
+environment inputs. It is process-local: do not serialize it to a receipt or
+command cache. Call `inputs_unchanged` immediately before using the load to
+publish a cache, grant trust, or act on the app. A changed, missing, or
+unreadable input invalidates the proof; reload rather than using the old result.
+
 ## LoadReport
 
 | Outcome | Meaning |

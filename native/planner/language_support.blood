@@ -221,52 +221,12 @@ fn lang_tcp_then_probe(port: plan.Port, argv: Vec<str>, start_period: f64) -> pl
     }
 }
 
-fn lang_path_append(path: Vec<str>, part: str) -> Vec<str> {
-    let out = Vec.new<str>()
-    for item in path { out.push(item.clone()) }
-    out.push(part.clone())
-    out
-}
-
-fn lang_tls_has_unsupported(value: std.json.Value, path: Vec<str>) -> Option<Issue> {
-    let .Object { keys, values } = value else { return .Some(unsupported_setting(path)) }
-    let ks = keys.view_of()
-    let vs = values.view_of()
-    for i in 0..ks.len() {
-        // The host's own CAs are the only thing to inherit, and commands refuse a config that sets them.
-        if ks[i] == "ca" && vs[i] is .Object { keys: names, .. } && !names.view_of().any({ name => name != "inherit" }) { continue }
-        if ks[i] != "cert" {
-            return .Some(unsupported_setting(lang_path_append(path.clone(), ks[i].clone())))
-        }
-        let .Bool { .. } = vs[i] else {
-            return .Some(unsupported_setting(lang_path_append(path.clone(), ks[i].clone())))
-        }
-    }
-    .None
-}
-
-fn lang_validate_catalog_fields(service_name: str, config: ServiceConfig) -> std.Result<(), Issue> {
-    match config.tls.clone() {
-        .Some(value) => {
-            let path = Vec.new<str>()
-            path.push("services"); path.push(service_name.clone()); path.push("tls")
-            match lang_tls_has_unsupported(value, path) {
-                .Some(issue) => return .Err(issue),
-                .None => {},
-            }
-        },
-        .None => {},
-    }
-    .Ok(())
-}
-
 fn lang_mount_covers(outer: str, inner: str) -> bool {
     let parent = lang_normalize_posix(outer)
     let target = lang_normalize_posix(inner)
     parent == "/" || target == parent || below(parent, target)
 }
 
-// Every container path a Landofile mounts something at, the app aside.
 // The container path of a `mounts` or `volumes` entry.
 fn volume_target(entry: std.json.Value) -> Option<str> {
     let .Str { value } = entry else { return object_str(entry, "target") }
@@ -274,6 +234,7 @@ fn volume_target(entry: std.json.Value) -> Option<str> {
     .Some(parts[if parts.len() > 1 { 1 } else { 0 }].clone())
 }
 
+// Every container path a Landofile mounts something at, the app aside.
 fn authored_mount_targets(config: ServiceConfig) -> Vec<str> {
     let targets: Vec<str> = []
     for entry in config.mounts { if volume_target(entry) is .Some(target) { targets.push(target) } }
@@ -284,6 +245,11 @@ fn authored_mount_targets(config: ServiceConfig) -> Vec<str> {
     for entry in config.storage {
         let target: Option<str> = if entry is .Str { value } { .Some(value.clone()) } else { object_str(entry, "target") }
         if target is .Some(path) { targets.push(path) }
+    }
+    for entry in config.tmpfs { targets.push(entry[0..entry.find(":") ?? entry.len()].clone()) }
+    for entry in config.configs {
+        let name = if entry is .Str { value } { value.clone() } else { object_str(entry, "source") ?? "" }
+        targets.push(object_str(entry, "target") ?? "/${name}")
     }
     targets
 }

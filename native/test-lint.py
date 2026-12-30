@@ -4,12 +4,11 @@ import json
 import runpy
 from pathlib import Path
 
-from fixtures import environment
+from fixtures import Snapshot, environment, only_installation_lock, snapshot
 from smoke import ROOT, run
 
 views = runpy.run_path(str(Path(__file__).with_name("test-authored.py")))
 fixture_root = views["fixture_root"]
-snapshot = views["snapshot"]
 MARKER = views["MARKER"]
 APP = "name: lint-sample\n"
 WEB = APP + "primary: web\nservices:\n  web:\n    type: node:22\n"
@@ -57,6 +56,12 @@ INVALID_POLICY = {
     "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT": "other",
 }
 
+def lint_changed_only_lock(
+    root: Path, app: Path, data_root: str, before: Snapshot,
+) -> bool:
+    return only_installation_lock(before, snapshot(root), (app / data_root).relative_to(root))
+
+
 def check(files: dict[str, str], baseline: Path | None = None, code: int = 0) -> str | None:
     with fixture_root() as root:
         env = environment(str(root))
@@ -67,7 +72,7 @@ def check(files: dict[str, str], baseline: Path | None = None, code: int = 0) ->
             (app / name).write_text(content)
         before = snapshot(root)
         actual = run(ROOT / "dist/lando", CLI, app, env)
-        if before != snapshot(root):
+        if not lint_changed_only_lock(root, app, env["LANDO_USER_DATA_ROOT"], before):
             return "native process changed the fixture or its isolated roots"
         if MARKER.encode() in actual[1] + actual[2]:
             return "synthetic marker leaked"
@@ -98,7 +103,9 @@ def shell_checks(reference):
             (app / ".lando.yml").write_text(WEB)
             before = snapshot(root)
             result = run(ROOT / "dist/lando", CLI, app, env)
-            if result[0] or result[2] or not json.loads(result[1])["result"]["valid"] or before != snapshot(root):
+            if result[0] or result[2] or not json.loads(result[1])["result"]["valid"] or not (
+                lint_changed_only_lock(root, app, env["LANDO_USER_DATA_ROOT"], before)
+            ):
                 raise SystemExit(f"Expected read-only lint success for {overrides}, {empty}")
             if reference and result != run(reference, CLI, app, env):
                 raise SystemExit(f"Reference mismatch for {overrides}, {empty}")
@@ -126,7 +133,9 @@ def shell_checks(reference):
                     continue
                 before = snapshot(root)
                 result = run(ROOT / "dist/lando", CLI, app, env)
-                if result[0] or result[2] or not json.loads(result[1])["result"]["valid"] or before != snapshot(root):
+                if result[0] or result[2] or not json.loads(result[1])["result"]["valid"] or not (
+                    lint_changed_only_lock(root, app, env["LANDO_USER_DATA_ROOT"], before)
+                ):
                     raise SystemExit(f"Expected read-only lint success for {key}{mode}")
     print(f"Lint shell contexts {len(profiles)} passed, 8 controlled")
 
@@ -165,7 +174,10 @@ def host_checks(reference):
                 refuse_host(app, env, name[:60])
             else:
                 expect_lint_success(app, env, name[:60])
-            if before != snapshot(root):
+            unchanged = before == snapshot(root) if name == "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT" else (
+                lint_changed_only_lock(root, app, env["LANDO_USER_DATA_ROOT"], before)
+            )
+            if not unchanged:
                 raise SystemExit("host handling changed the fixture")
             if reference and name in INVALID_POLICY:
                 code, out, err = run(reference, CLI, app, env)

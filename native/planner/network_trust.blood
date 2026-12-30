@@ -1,0 +1,71 @@
+namespace planner
+
+// What a service takes of the network the host sits on: its proxy, and the
+// addresses it reaches without one. A proxy or CA certificate Lando's own
+// config names is not an input of this planner yet.
+
+fn inherits(setting: Option<std.json.Value>) -> bool { object_field(setting ?? json_null(), "inherit") is .Some(.Bool { value: true }) }
+
+fn inherits_ca(config: ServiceConfig) -> bool { inherits(object_field(config.tls ?? json_null(), "ca")) }
+
+// `tls.ca.certs` names files this planner does not read.
+fn check_tls(value: std.json.Value, path: [str], generated: bool) -> std.Result<(), Issue> {
+    check_object_keys(value, path, ["cert", "ca"])?
+    let cert = object_field(value, "cert") ?? json_bool(false)
+    if !(cert is .Bool { value: on } && (generated || !on)) { return .Err(unsupported_setting(append_str_path(path, "cert"))) }
+    let .Some(ca) = object_field(value, "ca") else { return .Ok(()) }
+    let at = append_str_path(path, "ca")
+    check_object_keys(ca, at, ["inherit", "certs"])?
+    if object_field(ca, "certs") is .Some(certs) && !(if certs is .List { items } { items.view_of().is_empty() } else { false }) { return .Err(unsupported_setting(append_str_path(at, "certs"))) }
+    .Ok(())
+}
+
+// Once each in a stable order. `*` stands for every address, and only alone.
+fn no_proxy_list(entries: Vec<str>) -> str {
+    let unique: Vec<str> = []
+    let all: Vec<str> = ["localhost", "127.0.0.1", "::1", ".internal"]
+    for entry in entries { all.push(entry.clone()) }
+    for entry in all {
+        let name = std.text.ascii_lower_str(entry.trim())
+        if name == "*" { return name }
+        if !name.is_empty() && !unique.contains(name) { unique.push(name) }
+    }
+    unique.sort()
+    std.text.join(unique, ",")
+}
+
+// What the router answers: every app's default hostnames, and this app's others.
+fn routed_no_proxy(routes: Vec<plan.RoutePlan>) -> Vec<str> {
+    let domain = ".lndo.site"
+    let out: Vec<str> = [domain.clone()]
+    for route in routes {
+        let host = std.text.ascii_lower_str(route.hostname)
+        let entry = if host.starts_with("*.") { host[1..].clone() } else { host }
+        if !entry.ends_with(domain) { out.push(entry) }
+    }
+    out
+}
+
+fn share_proxy(mut draft: ServiceDraft, routed: Vec<str>) {
+    if !inherits(draft.config.outbound_proxy) || !draft.features.any({ feature => feature.id == "lando.security" }) { return }
+    if draft.config.environment.keys().any({ key => std.text.ascii_lower_str(key) == "no_proxy" }) { return }
+    for key in ["NO_PROXY", "no_proxy"] { env_text(mut draft, key, no_proxy_list(routed)) }
+}
+
+// The app's own names join the value Lando planned. Any other value is the author's.
+fn add_app_no_proxy(ctx: PlannerContext, routed: Vec<str>, drafts: Vec<ServiceDraft>, mut services: Map<str, plan.ServicePlan>) {
+    let names = routed.clone()
+    for draft in drafts { for claim in name_claims(ctx, draft) { names.push(claim.name.clone()) } }
+    for name in services.keys() { for known in [name.clone(), internal_name(ctx, name), service_container_name(ctx.slug, name)] { names.push(known.clone()) } }
+    let planned = no_proxy_list(routed)
+    for name in services.keys() {
+        let .Some(service) = services.lookup(name) else { continue }
+        let own = names.clone()
+        for alias in service.host_aliases { own.push(alias.hostname.clone()) }
+        if object_field(service.extensions.lookup("compose") ?? json_null(), "extra_hosts") is .Some(.Object { keys, .. }) { for host in keys.view_of() { own.push(host.clone()) } }
+        for key in ["NO_PROXY", "no_proxy"] {
+            if plan_env_get(service.environment, key) is .Some(value) && value == planned { service.environment.insert(key.clone(), .String { value: no_proxy_list(own) }) }
+        }
+        services.insert(name.clone(), service)
+    }
+}

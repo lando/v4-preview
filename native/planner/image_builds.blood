@@ -5,7 +5,7 @@ namespace planner
 
 fn has_build_context(config: ServiceConfig) -> bool { object_field(config.build ?? json_null(), "context") is .Some(_) }
 
-struct BuildScript { run: str, user: Option<str> }
+struct BuildScript { run: str, user: Option<str>, sources: Vec<std.json.Value> = [] }
 
 // The scripts under `build.artifact`, `build.prepare` or `build.app`.
 fn build_scripts(config: ServiceConfig, kind: str) -> Vec<BuildScript> {
@@ -15,7 +15,11 @@ fn build_scripts(config: ServiceConfig, kind: str) -> Vec<BuildScript> {
     if raw is .List { items } { for item in items.view_of() { entries.push(item.clone()) } } else { entries.push(raw) }
     for entry in entries {
         if entry is .Str { value: run } { scripts.push(BuildScript { run: run.clone(), user: .None }) }
-        else if object_str(entry, "run") is .Some(run) { scripts.push(BuildScript { run, user: object_str(entry, "user") }) }
+        else if object_str(entry, "run") is .Some(run) {
+            let script = BuildScript { run, user: object_str(entry, "user") }
+            if object_field(entry, "sources") is .Some(.List { items }) { script.sources = items.view_of().to_vec() }
+            scripts.push(script)
+        }
     }
     scripts
 }
@@ -28,11 +32,42 @@ pub fn authored_build_steps(config: ServiceConfig, planned_user: Option<str>) ->
             steps.push(BuildStepSpec {
                 id: "authored-${kind}:${i + 1}", phase: phase.clone(), command: .Argv { value: ["sh", "-c", scripts[i].run.clone()] },
                 user: if scripts[i].user is .Some(user) { .Some(user.clone()) } else if kind == "artifact" { planned_user.clone() } else { .None },
-                nested_command: kind == "app",
+                nested_command: kind == "app", acquisitions: git_acquisitions(scripts[i].sources, i + 1),
             })
         }
     }
     steps
+}
+
+// Lando clones each repository on the host and copies it into the image.
+fn git_acquisitions(sources: Vec<std.json.Value>, step: u64) -> Option<Vec<plan.ServiceBuildAcquisition>> {
+    if sources.is_empty() { return .None }
+    let out: Vec<plan.ServiceBuildAcquisition> = []
+    for i in 0..sources.len() {
+        out.push(.Git { value: plan.ServiceBuildAcquisitionGit {
+            url: object_str(sources[i], "git") ?? "", r#ref: object_str(sources[i], "ref"),
+            context_name: "authored-git-${step}-${i + 1}", destination: object_str(sources[i], "path") ?? "",
+        } })
+    }
+    .Some(out)
+}
+
+// One repository nested in another would be copied over.
+fn check_git_sources(service: str, config: ServiceConfig) -> std.Result<(), Issue> {
+    let claimed: Vec<str> = []
+    let scripts = build_scripts(config, "artifact")
+    for i in 0..scripts.len() {
+        for j in 0..scripts[i].sources.len() {
+            let target = object_str(scripts[i].sources[j], "path") ?? ""
+            let .Some(other) = claimed.find({ path => covers(path, target) || covers(target, path) }) else { claimed.push(target); continue }
+            let path: Vec<str> = ["services", service.clone(), "build", "artifact"]
+            if object_field(config.build ?? json_null(), "artifact") is .Some(.List { .. }) { path.push("${i}") }
+            for part in ["sources", "${j}", "path"] { path.push(part.clone()) }
+            return .Err(validation_issue(path, "Git source path ${target} overlaps ${other}, which another source already fills.",
+                "Give each git source its own image directory, not one inside another."))
+        }
+    }
+    .Ok(())
 }
 
 // Whether inline Dockerfile text has a FROM. None when only a parser could tell.
@@ -213,19 +248,14 @@ fn prepare_extensions(consumer: Map<str, std.json.Value>) -> Map<str, std.json.V
 }
 
 // Adds a job for each service with prepare scripts, and returns a draft of each job.
-fn add_prepare_jobs(drafts: Vec<ServiceDraft>, mut services: Map<str, plan.ServicePlan>) -> std.Result<Vec<ServiceDraft>, Issue> {
+fn add_prepare_jobs(ctx: PlannerContext, drafts: Vec<ServiceDraft>, mut services: Map<str, plan.ServicePlan>) -> std.Result<Vec<ServiceDraft>, Issue> {
     let jobs: Vec<ServiceDraft> = []
     for draft in drafts {
         let scripts = build_scripts(draft.config, "prepare")
         if scripts.is_empty() || draft.clone_of is .Some(_) { continue }
         let .Some(consumer) = services.lookup(draft.name) else { continue }
         let (job, digest) = prepare_job(consumer, services, scripts)?
-        for name in services.keys() {
-            if std.text.ascii_lower_str(name) == std.text.ascii_lower_str(job.name) {
-                return .Err(validation_issue(["services", name.clone()], "The build.prepare job ${job.name} for service ${draft.name} conflicts with service ${name}.",
-                    "Rename the conflicting service, hostname or network alias."))
-            }
-        }
+        check_job_name(ctx, drafts, job.name)?
         consumer.depends_on.push(plan.DependencyPlan { service: job.name.clone(), condition: .ServiceCompletedSuccessfully, required: true })
         consumer.extensions.insert("@lando/core/build-prepare", json_object([("job", json_str(job.name)), ("digest", json_str(digest))]))
         jobs.push(ServiceDraft {

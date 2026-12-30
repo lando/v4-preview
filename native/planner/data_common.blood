@@ -609,8 +609,9 @@ pub fn canonical_image_repository(reference: str) -> str {
     let full = canonical_image_reference(reference)
     let last_slash = full.rfind("/") ?? 0u64
     let tail = full[last_slash + 1..].clone()
-    let cut = if tail.contains("@") { tail.find("@") ?? tail.len() } else { tail.rfind(":") ?? tail.len() }
-    full[0..last_slash + 1 + cut].clone()
+    // A digest follows the tag, and holds a colon of its own.
+    let named = tail[0..tail.find("@") ?? tail.len()].clone()
+    full[0..last_slash + 1 + (named.find(":") ?? named.len())].clone()
 }
 
 pub fn is_official_image(image: str, repository: str) -> bool {
@@ -698,11 +699,10 @@ pub struct AllowedFields {
 }
 
 pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFields) -> Option<Issue> {
-    if config.endpoints is .Some(_) { return .Some(data_refuse(name, "endpoints")) }
     if config.dotenv is .Some(_) { return .Some(data_refuse(name, "dotenv")) }
-    if config.tls is .Some(_) { return .Some(data_refuse(name, "tls")) }
+    if object_field(config.tls ?? json_null(), "cert") is .Some(.Bool { value: true }) { return .Some(data_refuse(name, "tls")) }
     if config.hostnames.len() > 0 { return .Some(data_refuse(name, "hostnames")) }
-    if config.globals.len() > 0 { return .Some(data_refuse(name, "globals")) }
+    if config.globals is .Some(_) { return .Some(data_refuse(name, "globals")) }
     if config.upload_dirs.len() > 0 { return .Some(data_refuse(name, "uploadDirs")) }
     if config.webroot is .Some(_) { return .Some(data_refuse(name, "webroot")) }
     if config.allow_override is .Some(_) { return .Some(data_refuse(name, "allowOverride")) }

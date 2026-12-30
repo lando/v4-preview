@@ -18,15 +18,28 @@ pub struct RouterInteraction {
 pub struct ApprovedRouterOffer {
     priv offer: RouterOffer,
     priv approved: socket_proxy.ApprovedProposal,
-    priv sudo: str,
+}
+
+pub struct SetupHostApproval {
+    pub trust: Option<ApprovedTrustOffer>,
+    pub router: Option<ApprovedRouterOffer>,
+    pub session: Option<SudoSession>,
+}
+
+pub struct SudoSession {
+    priv program: str
+    priv askpass: bool
+    priv purpose: str
+    priv terminal: bool
 }
 
 @derive(Copy)
-pub enum RouterElevation { Cached, Required, WillPrompt, Unavailable }
+pub enum RouterElevation { Cached, Askpass, Required, WillPrompt, Unavailable }
 
 pub fn RouterElevation.json(elevation: RouterElevation) -> str {
     match elevation {
         .Cached => "{\"state\":\"cached\"}",
+        .Askpass => "{\"state\":\"askpass\"}",
         .Required => "{\"state\":\"required\",\"detail\":${std.json.encode(CREDENTIALS_REMEDIATION)}}",
         .WillPrompt => "{\"state\":\"will-prompt\"}",
         .Unavailable => "{\"state\":\"unavailable\",\"detail\":\"sudo is not installed or is not on PATH.\"}",
@@ -36,6 +49,7 @@ pub fn RouterElevation.json(elevation: RouterElevation) -> str {
 pub fn RouterElevation.text(elevation: RouterElevation) -> str {
     match elevation {
         .Cached => "Administrator access: sudo already has your credentials.",
+        .Askpass => "Administrator access: SUDO_ASKPASS supplies the password.",
         .Required => "Administrator access: not available to this run. ${CREDENTIALS_REMEDIATION}",
         .WillPrompt => "Administrator access: sudo asks for your password once.",
         .Unavailable => "Administrator access: not available to this run. sudo is not installed or is not on PATH.",
@@ -156,9 +170,16 @@ fn sudo_ok(program: str, args: Vec<str>, timeout: u64) -> bool needs { std.sys.E
     run_capture(program, args, timeout) is .Some(output) && output.status is .Code { code: 0 }
 }
 
+fn has_askpass() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let path = host_value("SUDO_ASKPASS")
+    !path.is_empty() && (try std.sys.Fs.stat(path)) is .Ok(info) &&
+        info.kind is .File && (info.mode & 73u16) != 0
+}
+
 pub fn host_elevation(interaction: RouterInteraction) -> RouterElevation
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let .Some(program) = sudo_path() else { return .Unavailable }
+    if has_askpass() { return .Askpass }
     if sudo_ok(program, ["-n", "-v"], 2_000_000_000) { .Cached }
     else if interaction.terminal { .WillPrompt }
     else { .Required }
@@ -169,47 +190,119 @@ fn offer_summary(offer: RouterOffer) -> str {
     "${info.summary}\n${info.reason}\nAccount: ${info.account}\nTargets: 127.0.0.1:80 -> 127.0.0.1:${info.http_target}, 127.0.0.1:443 -> 127.0.0.1:${info.https_target}\nFiles: ${std.text.join(info.paths, ", ")}\n"
 }
 
-fn approve_host_prompt(summary: str, yes: bool) -> bool needs { std.sys.Stdio } {
+fn approve_host_prompt(summary: str) -> bool needs { std.sys.Stdio } {
     if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(summary))).is_err() { return false }
-    if yes { return true }
-    if (try std.sys.Stdio.write_err_bytes(b"Apply this host change? [y/N] ")).is_err() { return false }
+    if (try std.sys.Stdio.write_err_bytes(b"[y/N] ")).is_err() { return false }
     let input = std.bytes.Bytes.new()
     if (try std.sys.Stdio.read_in_max(mut input, 64)).is_err() { return false }
     let answer = (std.bytes.to_str(input) ?? "").trim().lower()
     answer == "y" || answer == "yes"
 }
 
-pub fn approve_router(offer: RouterOffer, interaction: RouterInteraction) -> Result<Option<ApprovedRouterOffer>, Failure>
+pub fn approve_setup_host_changes(trust: Option<TrustOffer>, router: Option<RouterOffer>, interaction: RouterInteraction,
+    owns_ticket: view std.cell.Cell<bool>)
+    -> Result<SetupHostApproval, Failure> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if trust.is_some() || router.is_some() { let _ = host_elevation(interaction) }
+    let standard = Vec.new<str>()
+    if trust.is_some() { standard.push(TRUST_SUMMARY.clone()) }
+    if router is .Some(offer) && offer.proposal.consent() is .Standard { standard.push(offer.proposal.details().summary.clone()) }
+    let approved_standard = interaction.yes || (interaction.terminal && !standard.is_empty() &&
+        approve_host_prompt("Setup needs to change your system:\n  - ${std.text.join(standard, " (recommended)\n  - ")} (recommended)\nRun `lando setup --dry-run` to see the exact commands.\nApprove these changes? "))
+    let approved_trust: Option<ApprovedTrustOffer> = if trust is .Some(offer) && approved_standard {
+        .Some(ApprovedTrustOffer { offer: offer.clone() })
+    } else { .None }
+    let approved_router: Option<ApprovedRouterOffer> = if router is .Some(offer) {
+        let decision: socket_proxy.Decision = match offer.proposal.consent() {
+            .Standard if interaction.yes => .YesFlag,
+            .Standard if approved_standard => .Terminal,
+            .InteractiveOnly => if consent_status(offer, interaction) == "ask" &&
+                approve_host_prompt("${offer.proposal.details().reason}\n${offer.proposal.details().summary}? ") {
+                .Terminal
+            } else { .Decline },
+            .Standard => .Decline,
+        }
+        if decision is .Decline { .None } else {
+            let approved = socket_proxy.approve(offer.proposal, decision) ?? return .Err(.RouterChange(.NotApproved))
+            .Some(ApprovedRouterOffer { offer: offer.clone(), approved })
+        }
+    } else { .None }
+    let session: Option<SudoSession> = if approved_trust.is_some() || approved_router.is_some() {
+        let purposes = Vec.new<str>()
+        if approved_trust.is_some() { purposes.push("trust Lando's local CA in the system store") }
+        if approved_router is .Some(change) {
+            let summary = change.offer.proposal.details().summary
+            purposes.push("${summary[..1].lower()}${summary[1..]}")
+        }
+        .Some(require_sudo(interaction, std.text.join(purposes, " and "), owns_ticket)?)
+    } else { .None }
+    .Ok(SetupHostApproval {
+        trust: approved_trust, router: approved_router, session,
+    })
+}
+
+fn require_sudo(interaction: RouterInteraction, purpose: str, owns_ticket: view std.cell.Cell<bool>) -> Result<SudoSession, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    let decision: socket_proxy.Decision = match consent_status(offer, interaction) {
-        "approved" => if approve_host_prompt(offer_summary(offer), true) { .YesFlag } else { return .Err(.RouterChange(.NotApproved)) },
-        "ask" => if approve_host_prompt(offer_summary(offer), false) { .Terminal } else { return .Ok(.None) },
-        _ => return .Ok(.None),
-    }
-    let approved = socket_proxy.approve(offer.proposal, decision) ?? return .Err(.RouterChange(.NotApproved))
-    let sudo = require_sudo(interaction, "--skip-proxy")?
-    .Ok(.Some(ApprovedRouterOffer { offer: offer.clone(), approved, sudo }))
-}
-
-fn require_sudo(interaction: RouterInteraction, opt_out: str) -> Result<str, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let .Some(sudo) = sudo_path() else {
-        return .Err(unavailable("Administrator access is unavailable: sudo is not installed.",
-            "Install sudo or run `lando setup $opt_out`."))
+        return .Err(unavailable("Lando needs administrator access to $purpose, but sudo could not run.",
+            "Install sudo and allow your user to use it, or run this step as root."))
     }
-    if !sudo_ok(sudo, ["-n", "-v"], 2_000_000_000) &&
-        !(interaction.terminal && sudo_ok(sudo, ["-v"], 60_000_000_000)) {
-        return .Err(unavailable("Administrator access is required for the approved host change.",
-            "Authorize sudo in a terminal or run `lando setup $opt_out`."))
+    let askpass = has_askpass()
+    if sudo_ok(sudo, ["-n", "-v"], 2_000_000_000) {
+        return .Ok(SudoSession { program: sudo, askpass, purpose: purpose.clone(), terminal: interaction.terminal })
     }
-    .Ok(sudo)
+    if !askpass && !interaction.terminal {
+        return .Err(unavailable("Lando needs administrator access to $purpose, and this run cannot ask for a password.",
+            CREDENTIALS_REMEDIATION.clone()))
+    }
+    let authorized = if askpass { sudo_ok(sudo, ["-A", "-v"], 60_000_000_000) }
+        else { prompt_sudo(sudo, purpose) && sudo_ok(sudo, ["-n", "-v"], 2_000_000_000) }
+    if !authorized {
+        let _ = sudo_ok(sudo, ["-k"], 2_000_000_000)
+        return .Err(unavailable("sudo did not grant administrator access to $purpose.",
+            "Read sudo's message above, check that your user may use sudo (or that `SUDO_ASKPASS` prints the right password), then rerun."))
+    }
+    owns_ticket.set(true)
+    .Ok(SudoSession { program: sudo, askpass, purpose: purpose.clone(), terminal: interaction.terminal })
 }
 
-layer SudoSocketRunner(program: str): socket_proxy.Runner needs { std.sys.Process, std.sys.Env } {
+fn prompt_sudo(sudo: str, purpose: str) -> bool needs { std.sys.Process, std.sys.Stdio, std.sys.Env } {
+    let announce = "Lando needs administrator access to $purpose. sudo asks for your password next.\n"
+    if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(announce))).is_err() { return false }
+    let cmd = std.sys.command(sudo)
+    std.sys.arg(mut cmd, "-v")
+    std.sys.in_dir(mut cmd, "/")
+    cmd.env = .Some(host_environment())
+    let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    }) else { return false }
+    let outcome = try child.wait_within(60_000_000_000)
+    child.abort()
+    outcome is .Ok(.Some(.Code { code: 0 }))
+}
+
+pub fn close_setup_privilege(session: Option<SudoSession>, owns_ticket: view std.cell.Cell<bool>) needs { std.sys.Process, std.sys.Env } {
+    if session is .Some(open) && owns_ticket.get() {
+        let _ = sudo_ok(open.program, ["-k"], 2_000_000_000)
+    }
+}
+
+fn checked_sudo_args(session: SudoSession, command: Vec<str>, owns_ticket: view std.cell.Cell<bool>) -> Option<Vec<str>>
+    needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    if !(session.askpass && owns_ticket.get()) && !sudo_ok(session.program, ["-n", "-v"], 2_000_000_000) {
+        if !session.askpass && !session.terminal { return .None }
+        // The expired user ticket is gone; setup owns any replacement it requests.
+        owns_ticket.set(true)
+        if !session.askpass && !prompt_sudo(session.program, session.purpose) { return .None }
+    }
+    let args: Vec<str> = [if session.askpass { "-A" } else { "-n" }, "--"]
+    for arg in command { args.push(arg.clone()) }
+    .Some(args)
+}
+
+layer SudoSocketRunner(session: SudoSession, owns_ticket: view std.cell.Cell<bool>): socket_proxy.Runner needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
     fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } {
-        let args: Vec<str> = ["-n", "--"]
-        for arg in command.argv() { args.push(arg.clone()) }
-        let output = run_capture(program, args, 30_000_000_000) ?? fail .InstallFailed
+        let args = checked_sudo_args(session, command.argv(), owns_ticket) ?? fail .InstallFailed
+        let output = run_capture(session.program, args, 30_000_000_000) ?? fail .InstallFailed
         match output.status {
             .Code { code: 0 } => {},
             .Code { code: 3 | 5 } => fail .Changed,
@@ -218,12 +311,13 @@ layer SudoSocketRunner(program: str): socket_proxy.Runner needs { std.sys.Proces
     }
 }
 
-pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, terminal: bool) -> Result<(), Failure>
+pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, session: SudoSession, terminal: bool,
+    owns_ticket: view std.cell.Cell<bool>) -> Result<(), Failure>
     needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
     let offer = approval.offer
     let cold = offer.proposal.cold()
     let launch = runtime.launched_engine()
-    let result: Result<(), socket_proxy.Failure> = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(approval.sudo) } {
+    let result: Result<(), socket_proxy.Failure> = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(session, owns_ticket) } {
         if cold {
             if launch is .Some(witness) { try socket_proxy.apply_after_launch(approval.approved, witness) }
             else { .Err(socket_proxy.Failure.Changed) }
@@ -240,9 +334,9 @@ pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, term
         return .Err(.RouterChange(.Changed))
     }
     let changed = RouterOffer { paths: offer.paths.clone(), request: offer.request.clone(), proposal }
-    if !approve_host_prompt(offer_summary(changed), false) { return .Err(.RouterChange(.Changed)) }
+    if !approve_host_prompt("${offer_summary(changed)}Apply this host change? ") { return .Err(.RouterChange(.Changed)) }
     let confirmed = socket_proxy.approve(changed.proposal, .Terminal) ?? return .Err(.RouterChange(.Changed))
-    let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(approval.sudo) } {
+    let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(session, owns_ticket) } {
         try socket_proxy.apply(confirmed)
     }
     match applied { .Ok(_) => .Ok(()), .Err(error) => .Err(.RouterChange(error)) }

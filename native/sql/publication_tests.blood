@@ -1,0 +1,149 @@
+namespace sql
+
+test "a successful dump is published only after the producer finishes" {
+    provide { std.sys.SystemFs } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-publish")?
+        defer dir.close_quiet()
+        let path = dir.join("dump.sql")?
+        let destination = inspect_export(path)?
+        let size = publish_export(destination, false, { fd =>
+            std.sys.Fs.write_all(fd, "complete") ?? return .None
+            assert !(std.sys.Fs.exists(path) ?? true)
+            .Some(8)
+        })?
+        assert size == 8
+        assert std.sys.Fs.read_text(path)? == "complete"
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}
+
+test "a failed or cancelled producer leaves the confirmed original and no partial file" {
+    provide { std.sys.SystemFs } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-original")?
+        defer dir.close_quiet()
+        let path = dir.join("dump.sql")?
+        std.sys.write_text(path, "original")?
+        let destination = inspect_export(path)?
+        assert destination.overwrites()
+        let unconfirmed = try publish_export(destination, false, { _ => .Some(0) })
+        assert unconfirmed is .Err(.ConfirmationRequired)
+        let cancelled = try publish_export(destination, true, { fd =>
+            std.sys.Fs.write_all(fd, "partial") ?? return .None
+            .None
+        })
+        assert cancelled is .Err(.ProducerFailed)
+        assert std.sys.Fs.read_text(path)? == "original"
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}
+
+test "an export without overwrite approval cannot replace a file created during streaming" {
+    provide { std.sys.SystemFs } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-arrival")?
+        defer dir.close_quiet()
+        let path = dir.join("dump.sql")?
+        let destination = inspect_export(path)?
+        let result = try publish_export(destination, false, { fd =>
+            std.sys.Fs.write_all(fd, "dump") ?? return .None
+            std.sys.write_text(path, "concurrent") ?? return .None
+            .Some(4)
+        })
+        assert result is .Err(.DestinationChanged)
+        assert std.sys.Fs.read_text(path)? == "concurrent"
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}
+
+test "a malformed PostgreSQL completion marker cannot replace a confirmed export" {
+    provide { std.sys.SystemFs } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-truncated")?
+        defer dir.close_quiet()
+        let path = dir.join("dump.sql")?
+        std.sys.write_text(path, "original")?
+        let destination = inspect_export(path)?
+        let writer = DumpWriter.new(ExportFormat { compression: .Plain, sqlite_copy: false }, .None, .Postgres)?
+        let result = try publish_export(destination, true, { fd =>
+            (try writer.push(fd, std.bytes.of_str("-- PostgreSQL database dump\n\n--\n-- PostgreSQL database "))).ok() ?? return .None
+            (try writer.push(fd, std.bytes.of_str("dump complete \n--\n"))).ok() ?? return .None
+            (try writer.finish()).ok()
+        })
+        assert result is .Err(.ProducerFailed)
+        assert std.sys.Fs.read_text(path)? == "original"
+    }
+}
+
+test "a complete PostgreSQL export publishes all bytes across a split completion marker" {
+    provide { std.sys.SystemFs } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-complete")?
+        defer dir.close_quiet()
+        let path = dir.join("dump.sql")?
+        let destination = inspect_export(path)?
+        let writer = DumpWriter.new(ExportFormat { compression: .Plain, sqlite_copy: false }, .None, .Postgres)?
+        let head = "-- PostgreSQL database dump\r\n\nSELECT 'café';\n\n--\r\n-- PostgreSQL database "
+        let tail = "dump complete\r\n--\r\n\n"
+        let size = publish_export(destination, false, { fd =>
+            (try writer.push(fd, std.bytes.of_str(head))).ok() ?? return .None
+            (try writer.push(fd, std.bytes.of_str(tail))).ok() ?? return .None
+            (try writer.finish()).ok()
+        })?
+        assert size == head.len() + tail.len()
+        assert std.sys.Fs.read_text(path)? == "$head$tail"
+    }
+}
+
+test "MongoDB export requires the closing block even when a prefix ends on a block boundary" {
+    provide { std.sys.SystemFs } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "mongo-archive")?
+        defer dir.close_quiet()
+        let path = dir.join("dump.archive")?
+        let archive = std.sys.Fs.read("../plugins/sql/test/fixtures/mongo-archive/empty.archive")?
+        std.sys.write_text(path, "original")?
+        for length in [449u64, archive.len()] {
+            let destination = inspect_export(path)?
+            let writer = DumpWriter.new(ExportFormat { compression: .Plain, sqlite_copy: false }, .None, .Mongodb)?
+            let result = try publish_export(destination, true, { fd =>
+                let at = 0u64
+                while at < length {
+                    let end = std.num.min(at + 17, length)
+                    (try writer.push(fd, archive.view_of()[at..end])).ok() ?? return .None
+                    at = end
+                }
+                (try writer.finish()).ok()
+            })
+            if length == archive.len() {
+                assert result is .Ok(size) && size == archive.len()
+                assert std.sys.Fs.read(path)? == archive
+            } else {
+                assert result is .Err(.ProducerFailed)
+                assert std.sys.Fs.read_text(path)? == "original"
+            }
+        }
+    }
+}
+
+test "MariaDB's defaults follow the dump header without altering the rest of the stream" {
+    provide { std.sys.SystemFs } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "maria-preamble")?
+        defer dir.close_quiet()
+        let path = dir.join("dump.sql")?
+        let writer = DumpWriter.new(ExportFormat { compression: .Plain, sqlite_copy: false }, .None, .Mariadb)?
+        let .Some(defaults) = mysql_defaults(std.bytes.of_str("utf8mb4\tutf8mb4_bin\r\n")) else { assert false; return }
+        writer.set_mysql_defaults(defaults)
+        let banner = r#"/*M!999999\- enable the sandbox mode */"#
+        let body = "INSERT INTO t VALUES ('雪');\r\n-- Dump completed\r\n"
+        let _ = publish_export(inspect_export(path)?, false, { fd =>
+            for part in ["$banner\r\n-- MariaDB dum", "p 10.19\r\n-- Host: localhost\r", "\n\r", "\n$body"] {
+                (try writer.push(fd, std.bytes.of_str(part))).ok() ?? return .None
+            }
+            (try writer.finish()).ok()
+        })?
+        assert std.sys.Fs.read_text(path)? ==
+            "$banner\r\n-- MariaDB dump 10.19\r\n-- Host: localhost\r\n\r\nALTER DATABASE CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;\r\n$body"
+    }
+}
+
+test "database defaults cannot add SQL to the dump" {
+    assert mysql_defaults(std.bytes.of_str("utf8mb4\tutf8mb4_bin; DROP TABLE users;\n")).is_none()
+    assert mysql_defaults(std.bytes.of_str("utf8mb4\tNULL\n")).is_none()
+    assert mysql_defaults(std.bytes.of_str("utf8mb4\tutf8mb4_bin\nextra\n")).is_none()
+}

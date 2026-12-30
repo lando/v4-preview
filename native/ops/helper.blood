@@ -1,7 +1,12 @@
 namespace ops
 
-fn deliver_helper(paths: state.Paths) -> str
+/// The provider mount and proxy shim come from the same immutable artifact.
+fn deliver_helper(paths: state.Paths) -> (str, router.ContainerHelperArtifact)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, helper_payload.HelperPayload, state.StateHost }
     fails { Failure } {
-    provider_runtime.deliver_helper(paths) catch { error => fail .HelperUnavailable { message: error.message.clone() } }
+    let directory = provider_runtime.deliver_helper(paths) catch { error => fail .HelperUnavailable { message: error.message.clone() } }
+    let arch = host_arch() ?? fail .HelperUnavailable { message: "Lando has no container helper for this processor." }
+    let path = "$directory/engines/${router.CONTAINER_HELPER_FILE}"
+    let bytes = std.sys.Fs.read(path) catch { _ => fail .HelperUnavailable { message: "Cannot read the delivered container helper." } }
+    (directory, router.ContainerHelperArtifact { path, digest: std.enc.hex_str(std.crypto.sha256(bytes.view_of())), arch })
 }

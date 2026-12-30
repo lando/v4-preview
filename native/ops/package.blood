@@ -8,13 +8,15 @@ Package {
     deps: [
         Dep { name: "plan", caps: [] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
+        Dep { name: "sql", caps: [.Fs, .Env, .Clock, .Process] }
+        Dep { name: "overlays", caps: [] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
-        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio, .Clock, .Process], allow_ffi: true }
         Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
-        Dep { name: "overlays", caps: [.Fs, .Env] }
-        Dep { name: "planner", caps: [.Fs, .Env] }
+        Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
         Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
         Dep { name: "helper-payload", caps: [], allow_ffi: true }

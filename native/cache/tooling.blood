@@ -1,0 +1,61 @@
+namespace cache
+
+priv fn assignment(word: str) -> bool {
+    let key = word.split("=")[0].clone()
+    if key.len() == word.len() || key.is_empty() { return false }
+    for i in 0..key.len() {
+        let c = key.byte(i)
+        if !std.text.is_ascii_alpha(c) && c != '_' && !(i > 0 && std.text.is_ascii_digit(c)) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn shell_program(command: str) -> str {
+    if command.contains("\n") || command.contains("\r") || command.contains("`") || command.contains("$(") {
+        return ""
+    }
+    let word = ""
+    let program = ""
+    let quote = 0u8
+    let escaped = false
+    for c in command.chars() {
+        if escaped { escaped = false }
+        else if quote != 0 {
+            if c == quote.to_u32() { quote = 0 }
+            else if c == '\\' && quote == '"' { escaped = true }
+        } else if c == '"' || c == '\'' { quote = c.to_u8() }
+        else if c == '\\' || c == '|' || c == '&' || c == ';' || c == '<' || c == '>' ||
+            c == '(' || c == ')' || c == '{' || c == '}' || c == '[' || c == ']' { return "" }
+        else if std.text.is_whitespace(c) {
+            if program.is_empty() && !assignment(word) { program = word.clone() }
+            word = ""
+            continue
+        }
+        std.text.push_char(mut word, c)
+    }
+    if quote != 0 { return "" }
+    if program.is_empty() && !assignment(word) { word } else { program }
+}
+
+pub fn run_program(command: std.json.Value, wrapper: bool) -> str {
+    let program = match command {
+        .Str(text) => shell_program(text),
+        .List(args) => {
+            let view = args.view_of()
+            let first = if view.is_empty() { "" } else { view[0].as_str() ?? "" }
+            let flag = if view.len() < 2 { "" } else { view[1].as_str() ?? "" }
+            if wrapper && view.len() > 3 && (first == "sh" || first == "bash") && flag.starts_with("-") && flag.ends_with("c") {
+                view[3].as_str() ?? ""
+            } else { first }
+        },
+        _ => "",
+    }
+    if program.len() > 64 || program.starts_with("-") || program.starts_with("+") { return "" }
+    for c in program.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+            c == '_' || c == '.' || c == '+' || c == '/' || c == '-') { return "" }
+    }
+    program
+}

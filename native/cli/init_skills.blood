@@ -1,0 +1,231 @@
+namespace lando
+
+priv fn skill_path() -> str { ".agents/skills/lando/SKILL.md" }
+priv fn skill_owner() -> str { "lando:agent-skills" }
+priv fn skill_id() -> str { "${skill_owner()}:skill" }
+
+enum SkillAction { Create, Update, Unchanged, Adopted, Conflict }
+
+fn SkillAction.label(action: SkillAction) -> str {
+    match action {
+        .Create => "create",
+        .Update => "update",
+        .Unchanged => "skip-unchanged",
+        .Adopted => "skip-adopted",
+        .Conflict => "conflict",
+    }
+}
+
+fn SkillAction.glyph(action: SkillAction) -> str {
+    match action {
+        .Create => "+",
+        .Update => "~",
+        .Unchanged => "=",
+        .Adopted | .Conflict => "!",
+    }
+}
+
+@derive(std.Json)
+priv struct SkillEntry { id: str, path: str, action: str }
+
+@derive(std.Json)
+struct InstalledSkill { verb: str, appRoot: str, entries: Vec<SkillEntry> }
+
+struct SkillInstall { root: str, action: SkillAction, elapsed: u64 }
+
+fn SkillInstall.result(installed: SkillInstall) -> InstalledSkill {
+    InstalledSkill { verb: "install", appRoot: installed.root.clone(),
+        entries: [SkillEntry { id: skill_id(), path: skill_path(), action: installed.action.label() }] }
+}
+
+fn SkillInstall.text(installed: SkillInstall) -> str {
+    "Installed agent skills in ${installed.root} (1 file).\n  ${installed.action.glyph()} ${skill_path()} (${installed.action.label()})"
+}
+
+priv enum SkillError { Path, Io, Decode, Changed, Owner(str) }
+
+fn skill_failure(inv: Invocation, root: str, error: SkillError) -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs } {
+    init_failure(inv, skill_diagnostic(root, error, "apply"))
+}
+
+priv fn skill_diagnostic(root: str, error: SkillError, verb: str) -> InitDiagnostic {
+    let relative = skill_path()
+    let absolute = std.path.join(root, relative)
+    let (reason, path, summary, remediation) = match error {
+        .Path => ("path", relative.clone(), "A file Lando manages is outside the allowed directory or behind a link.",
+            "Managed-file paths must stay inside the resolved base (app root) without escaping via symlinks."),
+        .Io => ("io", absolute.clone(), "Lando could not read or write a file it manages.",
+            "Check filesystem permissions and available disk space, then retry."),
+        .Decode => ("decode", absolute.clone(), "A file Lando manages could not be decoded.",
+            "$absolute is not valid UTF-8 text; Lando only edits UTF-8 text files."),
+        .Changed => ("conflict", relative.clone(), "A file Lando manages has changes Lando cannot reconcile.",
+            "$relative changed while Lando was updating it. Re-run the command to retry against the latest bytes."),
+        .Owner(owner) => ("conflict", relative.clone(), "A file Lando manages has changes Lando cannot reconcile.",
+            "Managed file \"$relative\" is owned by \"$owner\", not \"${skill_owner()}\"."),
+    }
+    InitDiagnostic { tag: "ManagedFileError", message: "$summary ($path)", remediation,
+        fields: [("reason", reason), ("operation", verb.clone()), ("path", path)] }
+}
+
+priv fn skill_marker_index(lines: Vec<str>) -> Option<u64> {
+    if lines.get_cloned(0) is .Some("---") {
+        for i in 1..lines.len() {
+            if lines[i] == "---" { return .Some(i + 1) }
+        }
+    }
+    for i in 0..lines.len() {
+        if !lines[i].trim().is_empty() { return .Some(i) }
+    }
+    .None
+}
+
+priv fn skill_body_digest(body: str) -> str { std.enc.hex_str(std.crypto.sha256(body)) }
+
+priv fn skill_contents(body: str) -> str {
+    let digest = skill_body_digest(body)
+    let markup = "# lando-generated:${skill_id()} owner=lando%3Aagent-skills sha256=$digest — managed by Lando; delete this line to adopt this file."
+    let lines = body.split("\n")
+    let out = ""
+    let at = skill_marker_index(lines) ?? 0
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        if i == at { out.push("$markup\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+priv fn skill_decide(before: str, body: str, remove: bool) -> SkillAction fails { SkillError } {
+    let disk = before.replace("\r\n", "\n")
+    let lines = disk.split("\n")
+    let .Some(at) = skill_marker_index(lines) else { return .Adopted }
+    let .Some(line) = lines.get_cloned(at) else { return .Adopted }
+    let words: Vec<str> = []
+    for word in line.trim().replace("\t", " ").split(" ") {
+        if !word.is_empty() { words.push(word.clone()) }
+    }
+    if words.get_cloned(0) != .Some("#") { return .Adopted }
+    let marker = words.get_cloned(1) ?? ""
+    if !marker.starts_with("lando-generated:") || marker == "lando-generated:" { return .Adopted }
+    let i = 2u64
+    let owner = words.get_cloned(i) ?? ""
+    if owner.starts_with("owner=") && owner.len() > 6 {
+        let encoded = owner[6..]
+        let text = ""
+        let decoded = try { std.enc.push_percent_decode(mut text, encoded)?; text } catch { std.Malformed { .. } => encoded.clone() }
+        if decoded != skill_owner() { fail .Owner(decoded) }
+        i += 1
+    } else if remove {
+        return .Adopted
+    }
+    if marker != "lando-generated:${skill_id()}" { return .Adopted }
+    let without = ""
+    for j in 0..lines.len() {
+        if j == at { continue }
+        if j > 0 && !(at == 0 && j == 1) { without.push("\n") }
+        without.push(lines[j])
+    }
+    let hash = words.get_cloned(i) ?? ""
+    if remove && !hash.starts_with("sha256=") { return .Adopted }
+    if without == body && !remove { return .Unchanged }
+    if hash == "sha256=${skill_body_digest(without)}" { return .Update }
+    .Conflict
+}
+
+fn install_init_skill(root: str) -> SkillInstall needs { templates.Publication, std.sys.Clock } fails { SkillError } {
+    let timer = std.time.Timer.start()
+    let empty: Vec<u8> = []
+    let size = templates.Publication.skill_read(root, mut empty)
+    let body = bundled_agent_skill()
+    if size > 1_048_580 { fail .Io }
+    let before = Vec.filled(if size >= 4 { size - 4 } else { 0 }, 0u8)
+    let action = match size {
+        0 => SkillAction.Create,
+        1 => fail .Io,
+        2 => fail .Path,
+        3 => fail .Changed,
+        _ => {
+            if !before.is_empty() && templates.Publication.skill_read(root, mut before) != size { fail .Changed }
+            let previous = std.text.from_utf8_slice(before) ?? fail .Decode
+            skill_decide(previous, body, false)?
+        },
+    }
+    if action is .Create || action is .Update {
+        let rendered = skill_contents(body)
+        match templates.Publication.skill_write(root, before, rendered, if action is .Update { 1 } else { 0 }) {
+            4 => {},
+            2 => fail .Path,
+            3 => fail .Changed,
+            _ => fail .Io,
+        }
+    }
+    SkillInstall { root: root.clone(), action, elapsed: std.time.Timer.elapsed_ms(timer) }
+}
+
+priv fn remove_app_skill(root: str) -> Option<SkillAction> needs { templates.Publication } fails { SkillError } {
+    let empty: Vec<u8> = []
+    let size = templates.Publication.skill_read(root, mut empty)
+    if size > 1_048_580 { fail .Io }
+    if size == 0 { return .None }
+    if size == 1 { fail .Io }
+    if size == 2 { fail .Path }
+    if size == 3 { fail .Changed }
+    if size == 4 { return .None }
+    let before = Vec.filled(size - 4, 0u8)
+    if templates.Publication.skill_read(root, mut before) != size { fail .Changed }
+    let previous = std.text.from_utf8_slice(before) ?? fail .Decode
+    match skill_decide(previous, bundled_agent_skill(), true)? {
+        .Unchanged | .Update => match templates.Publication.skill_write(root, before, "", 2) {
+            4 => .Some(.Update),
+            2 => fail .Path,
+            3 => fail .Changed,
+            _ => fail .Io,
+        },
+        .Conflict => .Some(.Conflict),
+        .Adopted => .None,
+        .Create => fail .Changed,
+    }
+}
+
+fn app_skills(id: str, inv: Invocation) -> support.Response
+    needs { templates.Publication, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    if !inv.rest.is_empty() { return unsupported(inv) }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    let verb = id["app:agent:skills:".len()..id.len()]
+    let operation = if verb == "remove" { "remove" } else { "apply" }
+    let changed: Result<Option<SkillAction>, SkillError> = try {
+        if verb == "remove" { remove_app_skill(root)? } else { .Some(install_init_skill(root)?.action) }
+    }
+    let action = match changed {
+        .Ok(value) => value,
+        .Err(error) => {
+            let diagnostic = skill_diagnostic(root, error, operation)
+            let extra = [ui.Detail { key: field.0.clone(), value: field.1.clone() } for field in diagnostic.fields]
+            return cli_failure(id, inv, cli_report(id, ui.Failure { code: diagnostic.tag.clone(),
+                body: diagnostic.message.clone(), remediation: diagnostic.remediation.clone(), extra }), 1)
+        },
+    }
+    let entries: Vec<SkillEntry> = if action is .Some(item) {
+        [SkillEntry { id: skill_id(), path: skill_path(), action: item.label() }]
+    } else { [] }
+    let shown = ui.escape_diagnostic(ui.redactor([]).text(root))
+    let heading = if verb == "remove" { "Processed agent skill removal" } else if verb == "install" { "Installed agent skills" }
+        else { "Updated agent skills" }
+    let text = "$heading in $shown (${entries.len()} ${if entries.is_empty() { "files" } else { "file" }})."
+    if action is .Some(item) {
+        let deleted = verb == "remove" && item is .Update
+        text.push("\n  ${if deleted { "-" } else { item.glyph() }} ${skill_path()} (${if deleted { "remove" } else { item.label() }})")
+    } else { text.push("\n  (no Lando-owned agent skill files to remove)") }
+    let frame = std.json.encode(InstalledSkill { verb: verb.clone(), appRoot: root.clone(), entries })
+    let .Ok(result) = try std.json.Value.parse(frame) else { return unsupported(inv) }
+    safe_config_result(id, inv, move result, text)
+}

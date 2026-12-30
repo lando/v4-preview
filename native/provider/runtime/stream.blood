@@ -31,12 +31,14 @@ pub struct ExecExit {
 pub linear struct ExecStream {
     duplex: engineapi.Duplex
     mux: engineapi.Multiplexer
-    ready: Vec<ExecChunk>
     exec_id: str
     client: Client
     control: engineapi.Control
     stdin_open: bool
     eof: bool
+    ready: Vec<engineapi.Frame>
+    frame_index: u64
+    frame_offset: u64
 }
 
 pub struct LogTarget {
@@ -81,7 +83,7 @@ pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, 
     let create = post_json(client, engineapi.build_path(["containers", container.clone(), "exec"]),
         json_object(parts), control, "exec.create")?
     if create.status != 201 && create.status != 200 {
-        fail Failure.Http { operation: "exec.create", status: create.status, body: body_text(create) }
+        fail Failure.Http { operation: "exec.create", status: create.status, body: std.Redacted.new(body_text(create)) }
     }
     let created = parse_or_fail(create, "exec.create")?
     let exec_id = jstr(created, "Id") ?? ""
@@ -102,17 +104,19 @@ pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, 
     if duplex.status != 101 && duplex.status != 200 {
         let status = duplex.status
         duplex.close()
-        fail Failure.Http { operation: "exec.start", status }
+        fail Failure.Http { operation: "exec.start", status, body: std.Redacted.new("") }
     }
     ExecStream {
         duplex,
-        mux: engineapi.Multiplexer.new(),
-        ready: Vec.new<ExecChunk>(),
+        mux: engineapi.Multiplexer.progressive(),
         exec_id,
         client,
         control,
         stdin_open: spec.attach_stdin,
         eof: false,
+        ready: [],
+        frame_index: 0,
+        frame_offset: 0,
     }
 }
 
@@ -134,42 +138,25 @@ pub fn ExecStream.end_stdin(mut stream: ExecStream) needs { std.sys.Net } {
     }
 }
 
-// One read can carry several frames. They are kept in arrival order, and a frame
-// longer than the caller's limit is returned in pieces, so no output is lost.
 pub fn ExecStream.read(mut stream: ExecStream, max: u64) -> ExecRead
     needs { std.sys.Net, std.sys.Poll } fails { Failure } {
-    let limit = if max == 0 || max > STREAM_READ_MAX { STREAM_READ_MAX } else { max }
-    if !stream.ready.is_empty() {
-        let first = stream.ready[0].clone()
-        if first.bytes.len() <= limit {
-            stream.ready = stream.ready.slice(1, stream.ready.len())
-            return ExecRead.Data(first)
-        }
-        stream.ready[0].bytes = first.bytes.slice(limit, first.bytes.len())
-        return ExecRead.Data(ExecChunk { channel: first.channel, bytes: first.bytes.slice(0, limit) })
-    }
     if stream.eof { return ExecRead.Eof }
+    let limit = if max == 0 || max > STREAM_READ_MAX { STREAM_READ_MAX } else { max }
+    if stream.frame_index < stream.ready.len() { return next_output(mut stream, limit) }
     let empty = std.bytes.Bytes.new()
     let step = match try stream.duplex.step(empty, 0, 50) {
         .Ok(value) => value,
-        .Err(reason) => {
-            if reason is .Closed {
-                stream.eof = true
-                return ExecRead.Eof
-            }
-            fail transport("exec.read", reason)
-        },
+        .Err(.Closed) => return output_end(mut stream)?,
+        .Err(reason) => fail transport("exec.read", reason),
     }
     match step {
         .Read { data } => {
             let frames = Vec.new<engineapi.Frame>()
             stream.mux.feed(data.view_of(), mut frames)
-            for frame in frames {
-                let channel = if frame.stream == 2 { "stderr" } else { "stdout" }
-                if frame.stream == 2 && is_podman_attach_copy_error(std.bytes.to_str(frame.data.view_of()) ?? "") { continue }
-                stream.ready.push(ExecChunk { channel, bytes: frame.data.clone() })
-            }
-            ExecRead.Idle
+            stream.ready = frames
+            stream.frame_index = 0
+            stream.frame_offset = 0
+            next_output(mut stream, limit)
         },
         .Wrote { .. } => ExecRead.Idle,
         .WriteClosed => {
@@ -177,11 +164,37 @@ pub fn ExecStream.read(mut stream: ExecStream, max: u64) -> ExecRead
             ExecRead.Idle
         },
         .Idle => ExecRead.Idle,
-        .Eof => {
-            stream.eof = true
-            ExecRead.Eof
-        },
+        .Eof => output_end(mut stream)?,
     }
+}
+
+priv fn output_end(mut stream: ExecStream) -> ExecRead fails { Failure } {
+    stream.eof = true
+    if !stream.mux.complete() { fail transport("exec.read", .Protocol) }
+    .Eof
+}
+
+priv fn next_output(mut stream: ExecStream, limit: u64) -> ExecRead {
+    while stream.frame_index < stream.ready.len() {
+        let frame = stream.ready[stream.frame_index]
+        let start = stream.frame_offset
+        let left = frame.data.len() - start
+        if start == 0 && frame.stream == 2 &&
+            is_podman_attach_copy_error(std.bytes.to_str(frame.data.view_of()) ?? "") {
+            stream.frame_index += 1
+            continue
+        }
+        let take = if left > limit { limit } else { left }
+        let bytes = Vec.with_capacity<u8>(take)
+        bytes.push_bytes(frame.data.view_of()[start..start + take])
+        let channel = if frame.stream == 2 { "stderr" } else { "stdout" }
+        if left == take {
+            stream.frame_index += 1
+            stream.frame_offset = 0
+        } else { stream.frame_offset += take }
+        return .Data(ExecChunk { channel, bytes })
+    }
+    .Idle
 }
 
 pub fn ExecStream.resize(mut stream: ExecStream, cols: u64, rows: u64)
@@ -192,13 +205,13 @@ pub fn ExecStream.resize(mut stream: ExecStream, cols: u64, rows: u64)
         [("w", "${cols}".clone()), ("h", "${rows}".clone())])
     let response = post_empty(stream.client, path, stream.control, "exec.resize")?
     if response.status != 200 && response.status != 201 && response.status != 204 {
-        fail Failure.Http { operation: "exec.resize", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "exec.resize", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
 }
 
 pub fn ExecStream.finish(move stream: ExecStream) -> ExecExit
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
-    let ExecStream { duplex, mux, ready, exec_id, client, control, stdin_open, eof } = stream
+    let ExecStream { duplex, mux, exec_id, client, control, stdin_open, eof, ready, frame_index, frame_offset } = stream
     if stdin_open { duplex.end_stdin() }
     duplex.close()
     let exit_code = wait_exec_exit(client, exec_id, control)?
@@ -206,7 +219,7 @@ pub fn ExecStream.finish(move stream: ExecStream) -> ExecExit
 }
 
 pub fn ExecStream.close(move stream: ExecStream) needs { std.sys.Net, std.sys.Poll } {
-    let ExecStream { duplex, mux, ready, exec_id, client, control, stdin_open, eof } = stream
+    let ExecStream { duplex, mux, exec_id, client, control, stdin_open, eof, ready, frame_index, frame_offset } = stream
     duplex.close()
 }
 
@@ -246,7 +259,7 @@ pub fn open_logs(engine: CheckedEngine, target: LogTarget, options: LogOptions, 
     if http.status != 200 {
         let status = http.status
         http.close()
-        fail Failure.Http { operation: "logs.open", status }
+        fail Failure.Http { operation: "logs.open", status, body: std.Redacted.new("") }
     }
     LogStream {
         ready: Vec.new<LogLine>(),

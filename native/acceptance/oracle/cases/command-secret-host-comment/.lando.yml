@@ -1,0 +1,7 @@
+name: command-secret-host-comment
+services:
+  web: { type: node:22 }
+tooling:
+  # Only the host shell starts a comment after an escaped space.
+  sh: { service: web, cmd: "x \\ # ${secret:A}" }
+  host: { service: ":host", cmd: "x \\ # ${secret:A}" }

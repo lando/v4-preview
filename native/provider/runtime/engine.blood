@@ -10,14 +10,36 @@ pub struct CheckedEngine {
     priv client: Client
     priv identity: EngineIdentity
     priv generation: str
+    priv server_version: Option<str>
 }
 
 pub fn CheckedEngine.identity(engine: CheckedEngine) -> EngineIdentity {
     engine.identity.clone()
 }
 
-fn clone_client(client: Client) -> Client {
-    Client { runtime: client.runtime.clone(), managed: client.managed.clone() }
+pub fn CheckedEngine.with_helper(move engine: CheckedEngine, root: str) -> CheckedEngine {
+    engine.client.runtime.helper_root = .Some(root.clone())
+    engine
+}
+
+pub fn CheckedEngine.server_version(engine: CheckedEngine) -> Option<str> {
+    engine.server_version.clone()
+}
+
+struct EngineObservation {
+    identity: EngineIdentity
+    generation: str
+    server_version: Option<str> = .None
+    docker_gateway_priority: bool = false
+}
+
+fn supports_gateway_priority(headers: Map<str, str>) -> bool {
+    let version = headers.lookup("api-version") ?? return false
+    let parts = version.split(".")
+    if parts.len() != 2 { return false }
+    let major = std.num.parse_u64(parts[0]) ?? return false
+    let minor = std.num.parse_u64(parts[1]) ?? return false
+    major > 1 || (major == 1 && minor >= 48)
 }
 
 fn identity_fingerprint(parts: Vec<str>) -> str {
@@ -34,11 +56,11 @@ fn nested_str(value: std.json.Value, outer: str, inner: str) -> Option<str> {
 }
 
 fn read_engine_identity(client: Client, control: engineapi.Control)
-    -> (EngineIdentity, str) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> EngineObservation needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
     let response = get(client, path, control, "engine.info")?
     if response.status != 200 {
-        fail Failure.Http { operation: "engine.info", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "engine.info", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     let value = parse_or_fail(response, "engine.info")?
     let endpoint = client.runtime.socket.clone()
@@ -53,7 +75,8 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
             parts.push("podman")
             parts.push(hostname)
             parts.push(graph.clone())
-            (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, graph)
+            EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint },
+                generation: graph, server_version: nested_str(value, "version", "Version") }
         },
         .Docker => {
             if value.get_view("BuildahVersion") is .Some(_) {
@@ -66,7 +89,7 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
                 parts.push("podman")
                 parts.push(name)
                 parts.push(root.clone())
-                (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, root)
+                EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, generation: root }
             } else {
                 let id = jstr(value, "ID") ?? ""
                 if id.is_empty() {
@@ -75,7 +98,8 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
                 let parts = Vec.new<str>()
                 parts.push("docker")
                 parts.push(id.clone())
-                (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, id)
+                EngineObservation { identity: EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, generation: id,
+                    docker_gateway_priority: supports_gateway_priority(response.headers) }
             }
         },
     }
@@ -94,40 +118,53 @@ fn placement_refused(recorded: EngineIdentity, current: EngineIdentity) -> Failu
 pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
     -> CheckedEngine needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let client = Client { runtime }
-    let generation = ""
-    let identity = match managed_paths(client.runtime) {
+    let observed = match managed_paths(client.runtime) {
         .Some(paths) => {
             let proof = verify_managed(paths, control_of(token))?
             let observed = managed_identity(proof)?
             client.managed = .Some(proof)
-            observed
+            EngineObservation { identity: observed, generation: "" }
         },
-        .None => {
-            let observed = read_engine_identity(client, control_of(token))?
-            generation = observed.1
-            observed.0
-        },
+        .None => read_engine_identity(client, control_of(token))?,
     }
     match expected {
-        .Some(want) => if !placement_matches(want, identity) {
-            fail placement_refused(want, identity)
+        .Some(want) => if !placement_matches(want, observed.identity) {
+            fail placement_refused(want, observed.identity)
         },
         .None => {},
     }
-    CheckedEngine { client, identity, generation }
+    client.docker_gateway_priority = observed.docker_gateway_priority
+    CheckedEngine { client, identity: observed.identity, generation: observed.generation,
+        server_version: observed.server_version }
 }
 
 fn engine_client(engine: CheckedEngine, token: CancelToken)
     -> Client needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     if engine.client.managed is .Some(proof) {
         reverify_managed(proof)?
-        return clone_client(engine.client)
+        return engine.client.clone()
     }
     let observed = read_engine_identity(engine.client, control_of(token))?
-    if observed.0.fingerprint != engine.identity.fingerprint || observed.1 != engine.generation {
-        fail placement_refused(engine.identity, observed.0)
+    if observed.identity.fingerprint != engine.identity.fingerprint || observed.generation != engine.generation {
+        fail placement_refused(engine.identity, observed.identity)
     }
-    clone_client(engine.client)
+    let client = engine.client.clone()
+    client.docker_gateway_priority = observed.docker_gateway_priority
+    client
+}
+
+pub fn check_managed_api(paths: state.Paths, token: CancelToken) -> u64
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
+        data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
+    let engine = open_engine(move runtime, .None, token)?
+    let observed = read_engine_identity(engine_client(engine, token)?, control_of(token))?
+    if observed.generation != paths.runtime_storage_dir {
+        fail Failure.Refused { message: "Podman storage does not match this installation." }
+    }
+    let .Some(proof) = engine.client.managed else { fail managed_refused() }
+    reverify_managed(proof)?
+    proof.launch.pid
 }
 
 @derive(std.Json, Eq, Copy)
@@ -139,32 +176,110 @@ pub struct StorageInventory {
     pub image: u64
 }
 
-fn inventory_count(engine: CheckedEngine, token: CancelToken, path: str) -> u64
+fn inventory_rows(engine: CheckedEngine, token: CancelToken, path: str) -> Vec<std.json.Value>
     needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let client = engine_client(engine, token)?
     let response = get(client, path, control_of(token), "uninstall.inventory")?
     if response.status != 200 { fail Failure.Refused { message: "Cannot read the managed inventory." } }
-    let items = parse_or_fail(response, "uninstall.inventory")?
-    if !items.is_array() { fail Failure.InvalidJson { operation: "uninstall.inventory" } }
-    items.len()
+    std.json.decode<Vec<std.json.Value>>(body_text(response)) ?? fail Failure.InvalidJson { operation: "uninstall.inventory" }
 }
 
-// Never infer private placement from a socket name or a data-root label.
-pub fn managed_inventory(paths: state.Paths, token: CancelToken) -> StorageInventory
+@derive(Eq)
+pub struct ManagedInventory {
+    pub counts: StorageInventory
+    pub containers: Vec<str>
+    pub images: Vec<str>
+    pub volumes: Map<str, str>
+    pub owned: bool
+}
+
+pub fn managed_engine(paths: state.Paths, token: CancelToken) -> CheckedEngine
     needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
         data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
     let engine = open_engine(move runtime, .None, token)?
     // The local proof names the process, not where it keeps its data. Ask it.
     let observed = read_engine_identity(engine_client(engine, token)?, control_of(token))?
-    if observed.1 != paths.runtime_storage_dir {
+    if observed.generation != paths.runtime_storage_dir {
         fail Failure.Refused { message: "Podman storage does not match this installation." }
     }
-    StorageInventory {
-        container: inventory_count(engine, token, "/libpod/containers/json?all=true")?,
-        pod: inventory_count(engine, token, "/libpod/pods/json")?,
-        volume: inventory_count(engine, token, "/libpod/volumes/json")?,
-        network: inventory_count(engine, token, "/libpod/networks/json")?,
-        image: inventory_count(engine, token, "/libpod/images/json?all=true")?,
+    engine
+}
+
+pub fn managed_inventory(engine: CheckedEngine, records: Vec<plan.AppliedAppPlan>, token: CancelToken) -> ManagedInventory
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let containers = Vec.new<str>()
+    let images = Vec.new<str>()
+    let owned = true
+    for record in records {
+        if record.engine_identity is .Some(id) && id.fingerprint != engine.identity.fingerprint { owned = false }
+    }
+    for row in inventory_rows(engine, token, "/libpod/containers/json?all=true")? {
+        let id = jstr(row, "Id") ?? fail invalid_record("uninstall.container")
+        let labels = read_labels(row)
+        let service = labels.service.clone() ?? ""
+        let found = for record in records {
+            let topology = record.topology()
+            if record.services.lookup(service).is_some() && container_labels_owned(topology, service, labels) {
+                let inspect = inspect_container(engine_client(engine, token)?, container_name(topology, service), control_of(token))?
+                if inspect is .Some(current) && current.Id == id && container_labels_owned(topology, service, container_labels_of(current)) {
+                    break true
+                }
+            }
+        } else { false }
+        if !found || id.is_empty() || containers.contains(id) { owned = false }
+        containers.push(id)
+    }
+    for row in inventory_rows(engine, token, "/libpod/images/json?all=true")? {
+        let id = jstr(row, "Id") ?? fail invalid_record("uninstall.image")
+        if id.len() != 64 || (std.enc.hex_decode_vec(id) ?? fail invalid_record("uninstall.image")).len() != 32 {
+            fail invalid_record("uninstall.image")
+        }
+        images.push(id)
+    }
+    let volumes = Map.new<str, str>()
+    for row in inventory_rows(engine, token, "/libpod/volumes/json")? {
+        let name = jstr(row, "Name") ?? fail invalid_record("uninstall.volume")
+        let labels = read_labels(row)
+        let instance = labels.instance.clone() ?? ""
+        let found = for record in records {
+            if record.stores.any({ store => store.name == name && !(store.scope is .Global) &&
+                volume_labels_owned(record.topology(), store, labels) }) { break true }
+        } else { false }
+        if !found || instance.is_empty() || volumes.lookup(name).is_some() { owned = false }
+        volumes.insert(name, instance)
+    }
+    let counts = StorageInventory {
+        container: containers.len(), image: images.len(),
+        pod: inventory_rows(engine, token, "/libpod/pods/json")?.len(),
+        volume: volumes.len(),
+        network: inventory_rows(engine, token, "/libpod/networks/json")?.len(),
+    }
+    ManagedInventory { counts, containers, images, volumes, owned }
+}
+
+pub fn CheckedEngine.for_purge(move engine: CheckedEngine, inventory: ManagedInventory) -> CheckedEngine {
+    engine.client.purge_volumes = .Some(inventory.volumes.clone())
+    engine
+}
+
+// Only the verified private engine can retire its subuid-owned image layers.
+// Never use force: a newly arrived container must prevent removal.
+pub fn retire_private_images(paths: state.Paths, expected: Vec<str>, token: CancelToken)
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let engine = managed_engine(paths, token)?
+    let before = managed_inventory(engine, [], token)?
+    if before.counts.container != 0 || before.counts.pod != 0 || before.counts.volume != 0 ||
+        before.images != expected { fail invalid_record("uninstall.inventory") }
+    // Podman lists the base before the images built from it. Deleting a
+    // child may already prune its untagged intermediate parent.
+    let images = before.images
+    images.reverse()
+    for id in images {
+        let client = engine_client(engine, token)?
+        let response = delete(client, engineapi.build_path(["libpod", "images", id.clone()]), control_of(token), "uninstall.image")?
+        if response.status != 200 && response.status != 404 {
+            fail Failure.Http { operation: "uninstall.image", status: response.status, body: std.Redacted.new(body_text(response)) }
+        }
     }
 }
