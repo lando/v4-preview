@@ -101,3 +101,32 @@ build for Linux x64 and arm64, Darwin x64 and arm64 (15.0), and Windows x64
 and arm64. Foreign objects used Zig's libc headers. Windows used the GNU
 target: those headers do not work with the platform driver's MSVC triple.
 Only Linux x64 linked and ran. Foreign objects do not qualify a release.
+
+## Integrated size and host trust
+
+Linux x64 Blood 0.0.26 release builds of `lando.main -o dist/lando` in a
+disposable copy, with the original CLI retained in all three. Measured
+3,629,400 bytes unchanged, 4,954,248 with a reachable `Downloader.download`
+call, and 4,985,848 with the certificate service as well (+31,600). The
+second measurement includes HTTP, decoding, socket and root discovery
+code, not just the TLS library. Only the third binary contained the
+certificate writer's date format and subject strings. The ordinary CLI
+does not yet wire these consumers.
+
+`std.sys.TlsRoots.system_roots` selects by OS on both x64 and arm64:
+
+* Linux reads a PEM bundle. The pinned runtime includes Debian's
+  `/etc/ssl/certs/ca-certificates.crt`, Red Hat's
+  `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`,
+  `/etc/ssl/ca-bundle.pem`, `/etc/pki/tls/cacert.pem`, `/etc/ssl/cert.pem`
+  and `/usr/local/share/certs/ca-root-nss.crt`.
+* Darwin uses Security.framework trust settings and `SecCertificateCopyData`.
+* Windows uses CryptoAPI (`CertOpenStore`, `CertEnumCertificatesInStore`,
+  `CertGetEnhancedKeyUsage`).
+
+For DER results, respect the runtime's CA-only filter and apply its denied
+certificates to the whole verified chain. Supplemental PEMs never replace
+denials. The fetch consumer emitted IR and Clang compiled all shards for
+both architectures on each OS (54 per Linux target, 47 per Darwin and
+Windows target). The discovery observations above are from those builds;
+only Linux x64 was executed.
