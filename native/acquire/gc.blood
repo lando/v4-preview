@@ -113,7 +113,7 @@ priv fn last_use(path: str, kind: str, id: str) -> Option<i64> needs { std.sys.F
 
 priv fn retire(mut view: Inventory, path: str)
     needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failure } {
-    let parent = std.path.parent(path) ?? fail .Cache
+    let parent = std.path.parent_in(std.path.host_flavor(), path) ?? fail .Cache
     if (std.sys.Fs.resolve(parent) ?? fail .Cache) != parent { fail .Cache }
     let token = (std.Uuid.v4() ?? fail .Cache).text()
     let aside = std.path.join(view.root, ".gc-${std.sys.Process.pid()}-$token")
@@ -124,7 +124,8 @@ priv fn retire(mut view: Inventory, path: str)
 priv fn Inventory.entry(mut view: Inventory, kind: str, id: str)
     needs { std.sys.Fs, std.sys.Random, std.sys.Process } fails { Failure } {
     if !hex_id(id, if kind == "git" { 40 } else { 64 }) { fail .Cache }
-    let path = std.path.join(std.path.join(view.root, kind), id)
+    let flavor = std.path.host_flavor()
+    let path = std.path.join_in(flavor, std.path.join_in(flavor, view.root, kind), id)
     let bytes = measure(path, 0)?
     let valid = last_use(path, kind, id)?
     let mtime = valid ?? (std.sys.Fs.lstat(path) ?? fail .Cache).modified.ns / 1_000_000
@@ -176,7 +177,7 @@ priv fn inventory(root: str, cutoff_ms: i64, move report: GcReport) -> Inventory
 
 pub fn gc(store: Store, days: u64, prune: bool) -> GcReport
     needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, fetch.Native } fails { Failure } {
-    if days > 100000 || !std.path.is_abs(store.user_cache_root) || !std.path.is_abs(store.user_data_root) {
+    if days > 100000 || !absolute_roots(store) {
         fail .InvalidLocator
     }
     let cutoff = std.sys.Clock.wall().ns / 1_000_000 - days.to_i64() * 86_400_000

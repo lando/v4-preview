@@ -93,7 +93,7 @@ priv fn parse_pins(mut pins: Pins, text: str) fails { Failure } {
 }
 
 priv fn read_pins(mut pins: Pins, path: str) -> str needs { std.sys.Fs } {
-    if !std.path.is_abs(path) || path.contains("\0") { return "corrupt" }
+    if !std.path.is_abs_in(std.path.host_flavor(), path) || path.contains("\0") { return "corrupt" }
     let bytes = match try std.sys.Fs.read_regular_bounded_nofollow(path, 8_388_608) {
         .Ok(b) => b,
         .Err(e) => return if e.kind is .NotFound { "missing" } else { "unreadable" },

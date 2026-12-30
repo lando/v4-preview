@@ -22,7 +22,7 @@ priv fn leftover(mut view: Inventory, path: str, move row: Leftover)
 
 priv fn leases(mut view: Inventory)
     needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Failure } {
-    let dir = std.path.join(view.root, ".leases")
+    let dir = std.path.join_in(std.path.host_flavor(), view.root, ".leases")
     for name in names(dir)? {
         if !name.ends_with(".json") { continue }
         let path = std.path.join(dir, name)
