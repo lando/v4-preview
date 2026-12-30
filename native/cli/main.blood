@@ -23,7 +23,7 @@ fn canonical(token: str) -> str {
     ""
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -33,6 +33,9 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return raw_installation(inv, .Select(request))
     }
     let inv = parse(args, host)
+    if inv.command == "app:worktree:create" || inv.command == "app:worktree:list" {
+        return worktree(inv.command, inv)
+    }
     if !inv.error.is_empty() {
         // Selection errors precede conflicts and can contain an unreviewed
         // flag or environment value. Never serialize it with a projection.
@@ -126,7 +129,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     }
     // The selected raw route checks environment names before using any
     // admitted values. Keep renderer selection from reading ambient settings.
-    let host = if !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
+    let worktree_route = if args.contains("app:worktree:create") || args.contains("app:worktree:list") {
+        let command = parse(args, ui.Host {}).command
+        command == "app:worktree:create" || command == "app:worktree:list"
+    } else { false }
+    let host = if worktree_route || !raw_selection_request(args).is_none() { ui.Host {} } else { ui.host() }
     if cold(args, host) {
         host.settings.renderer = ""
         // Bare help in core/bin/lando.ts uses only the physical stdout width.
@@ -142,7 +149,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     let response = if args.len() == 3 && args[0] == "plugin:inspect" && args[2] == "--format=json" {
         provide { EnvironmentNames, InstalledRegistry } { inspect_installed_cli(args[1]) }
     } else {
-        installed ?? provide { EnvironmentNames, RawObservation } { dispatch(args, host, .None) }
+        installed ?? provide { EnvironmentNames, RawObservation, WorktreeGit } { dispatch(args, host, .None) }
     }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }
