@@ -19,14 +19,14 @@ for (const layout of [
 ] as const) {
   worktreeFixture(
     `matches native Git removal preflight for a ${layout} submodule`,
-    async ({ root, parent, git, run }) => {
+    async ({ root, parent, git, run, host }) => {
       const source = join(parent, "source");
       const path = join(parent, "preview");
       const name = "vendor/sub module";
       await git(root, "clone", "--quiet", "--", root, source);
       await git(root, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", "--", source, name);
       await git(root, "commit", "--quiet", "-m", "Track local submodule");
-      const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+      const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
       const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
       const input = { root, target, reviewed, force: false };
       await run(requireRemovableWorktree(input));

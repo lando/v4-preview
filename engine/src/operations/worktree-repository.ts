@@ -3,6 +3,7 @@ import { gitCommonDir } from "@lando/git/repository";
 import { type GitWorktree, gitAddWorktree, gitWorktrees } from "@lando/git/worktrees";
 import { discoveryCwd, withAppDiscovery } from "@lando/landofile/operation-discovery";
 import { isPathWithin } from "@lando/paths";
+import { mapFailures } from "@lando/sdk/command-result";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import { type AbsolutePath, COMMAND_WARNING_CODES } from "@lando/sdk/schema";
 import { ProcessRunner, RuntimeCwd } from "@lando/sdk/services";
@@ -15,8 +16,21 @@ import {
   verifyPinnedRoot,
 } from "../project-approval/authorize.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { makeEngineGitHost } from "../services/git-host.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
+
+export const worktreeGitHost = makeEngineGitHost().pipe(
+  mapFailures(
+    (error) =>
+      new AppWorktreeError({
+        reason: error.reason,
+        message: error.message,
+        remediation: error.remediation,
+        cause: error,
+      }),
+  ),
+);
 
 export const readWorktreeRepository = Effect.fnUntraced(function* () {
   const cwd = yield* canonicalAppRoot(yield* discoveryCwd());
@@ -71,9 +85,10 @@ export const worktreePath = (repository: WorktreeRepository, path: string) =>
   canonicalMissingAppRoot(resolve(repository.cwd, path));
 
 export const checkoutWorktree = Effect.fnUntraced(function* <E = never>(
-  input: Parameters<typeof gitAddWorktree<E>>[0],
+  input: Parameters<typeof gitAddWorktree<E>>[1],
 ) {
-  const { checkoutFilters, ...tree } = yield* gitAddWorktree(input);
+  const host = yield* worktreeGitHost;
+  const { checkoutFilters, ...tree } = yield* gitAddWorktree(host, input);
   if (checkoutFilters !== undefined) {
     const code = "LANDO_GIT_WORKTREE_FILTERS_SKIPPED";
     yield* publishCommandWarnings([

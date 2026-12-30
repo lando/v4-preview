@@ -3,7 +3,7 @@ import { realpath } from "node:fs/promises";
 import { destroyAppWorktree, listAppWorktrees } from "@lando/engine/operations/app-worktree";
 import { advanceProvision } from "@lando/engine/testing/state-store";
 import { AbsolutePath } from "@lando/sdk/schema";
-import { type ConfirmSpec, EventService, InteractionService } from "@lando/sdk/services";
+import { type ConfirmSpec, EventService, HostEnvironment, InteractionService } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { worktreeDestroySpec } from "../../src/cli/command-specs/app-worktree.ts";
@@ -71,6 +71,7 @@ const exercise = Effect.fnUntraced(function* (
             }),
         }),
         Effect.updateService(CliInvocation, (invocation) => ({ ...invocation, env: worktree.host.env })),
+        Effect.provideService(HostEnvironment, { ...process.env, ...worktree.host.env }),
         Effect.result,
       );
       const events = yield* EventService;

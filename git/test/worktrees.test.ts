@@ -13,9 +13,9 @@ import { worktreeFixture as fixture } from "./worktree-fixture.ts";
 
 fixture(
   "a Git index refresh preserves the checkout proof but replacing its admin directory does not",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     const path = join(parent, "next");
-    const tree = await run(gitAddWorktree({ root, path, branch: "work" }));
+    const tree = await run(gitAddWorktree(host, { root, path, branch: "work" }));
     const proof = worktreeIncarnation(tree, join(root, ".git"));
     const before = await run(proof);
     await git(path, "update-index", "--refresh");
@@ -33,9 +33,9 @@ fixture(
 
 fixture(
   "refuses a same-branch replacement after Git reports a clean final status",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     const path = join(parent, "reviewed");
-    const target = await run(gitAddWorktree({ root, path, branch: "feature" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "feature" }));
     const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
     const input = { root, target, reviewed, force: false };
     await run(requireRemovableWorktree(input));
@@ -59,9 +59,9 @@ fixture(
 
 fixture(
   "creates a clean linked checkout and removes it even when invoked from that checkout",
-  async ({ parent, root, head, git, run }) => {
+  async ({ parent, root, head, git, run, host }) => {
     const path = join(parent, "next");
-    const target = await run(gitAddWorktree({ root, path, branch: "work", fromRef: "refs/heads/trunk" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "work", fromRef: "refs/heads/trunk" }));
     expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
     expect(await run(gitWorktrees(path))).toEqual([
       { path: root, head, branch: "trunk", main: true },
@@ -76,7 +76,7 @@ fixture(
 
 fixture(
   "preserves newline and trailing space in Git worktree paths and lock reasons",
-  async ({ parent, root, head, git, run }) => {
+  async ({ parent, root, head, git, run, host }) => {
     const path = join(parent, "checkout\nbranch refs/heads/fake ");
     await git(root, "worktree", "add", "--detach", path);
     await git(root, "worktree", "lock", "--reason", "busy\nprunable", path);
@@ -90,7 +90,7 @@ fixture(
 
 fixture(
   "does not run Git hooks, filesystem monitors, or filters during create or removal",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     const path = join(parent, "preview");
     const marker = join(parent, "executed");
     const hook = join(parent, "post-checkout");
@@ -104,7 +104,7 @@ fixture(
     await git(root, "config", "filter.example=driver.required", "true");
     const config = await readFile(join(root, ".git", "config"));
 
-    const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
     expect(target).toMatchObject({ checkoutFilters: "matched" });
     expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
     const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
@@ -119,7 +119,7 @@ fixture(
 
 fixture(
   "rejects nonempty, symlinked, Git administrative, and stale destinations",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     const occupied = join(parent, "occupied");
     const alias = join(parent, "alias");
     const stale = join(parent, "stale");
@@ -129,7 +129,7 @@ fixture(
     await git(root, "worktree", "add", "--detach", stale);
     await rm(stale, { recursive: true });
     for (const path of [occupied, alias, join(alias, "new"), join(root, ".git", "objects", "new"), stale]) {
-      await expect(run(gitAddWorktree({ root, path, branch: "unused" }))).rejects.toMatchObject({
+      await expect(run(gitAddWorktree(host, { root, path, branch: "unused" }))).rejects.toMatchObject({
         _tag: "AppWorktreeError",
         reason: "invalid-destination",
       });
@@ -142,7 +142,7 @@ fixture(
 
 fixture(
   "opens an existing branch without resetting it and rejects option-like or conflicting refs",
-  async ({ parent, root, head, git, run }) => {
+  async ({ parent, root, head, git, run, host }) => {
     const path = join(parent, "branch");
     await git(root, "branch", "existing");
     await git(root, "commit", "--quiet", "--allow-empty", "-m", "Different HEAD");
@@ -153,10 +153,10 @@ fixture(
       ["existing", "HEAD", "branch-conflict"],
     ] as const) {
       await expect(
-        run(gitAddWorktree({ root, path, branch, ...(fromRef ? { fromRef } : {}) })),
+        run(gitAddWorktree(host, { root, path, branch, ...(fromRef ? { fromRef } : {}) })),
       ).rejects.toMatchObject({ reason });
     }
-    expect(await run(gitAddWorktree({ root, path, branch: "existing" }))).toEqual({
+    expect(await run(gitAddWorktree(host, { root, path, branch: "existing" }))).toEqual({
       path,
       head,
       branch: "existing",
@@ -168,9 +168,9 @@ fixture(
 
 fixture(
   "refuses Git-stale records and a changed revision even with force",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     const path = join(parent, "stale");
-    const target = await run(gitAddWorktree({ root, path, branch: "stale" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "stale" }));
     const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
     await git(path, "commit", "--quiet", "--allow-empty", "-m", "Changed after review");
     await expect(run(gitRemoveWorktree({ root, target, reviewed, force: true }))).rejects.toMatchObject({
@@ -189,12 +189,12 @@ fixture(
 
 fixture(
   "compares an unmerged checkout to main HEAD rather than the caller and rechecks before removal",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     const caller = join(parent, "caller");
     const path = join(parent, "target");
     await git(root, "worktree", "add", "-b", "caller", caller);
     await git(caller, "commit", "--quiet", "--allow-empty", "-m", "Not in main");
-    const target = await run(gitAddWorktree({ root: caller, path, branch: "target" }));
+    const target = await run(gitAddWorktree(host, { root: caller, path, branch: "target" }));
     const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
     const input = { root: caller, target, reviewed, force: false };
     await expect(run(requireRemovableWorktree(input))).rejects.toMatchObject({ reason: "unmerged" });
@@ -210,9 +210,9 @@ fixture(
 
 fixture(
   "refuses the main checkout, locked worktrees, and a replaced Git pointer even with force",
-  async ({ parent, root, head, git, run }) => {
+  async ({ parent, root, head, git, run, host }) => {
     const path = join(parent, "locked");
-    const target = await run(gitAddWorktree({ root, path, branch: "locked" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "locked" }));
     const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
     const input = { root, target, reviewed, force: true };
     await git(root, "worktree", "lock", path);

@@ -4,6 +4,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
+import type { GitRepositoryError } from "./repository-error.ts";
 import { gitRepositoryRequest } from "./repository-request.ts";
 
 export interface GitWorktree {
@@ -32,6 +33,16 @@ const gitFailure = (path: string, command: string | undefined, cause: unknown) =
     message: `Git ${command ?? "command"} could not complete for this worktree.`,
     remediation: "Check the repository path, permissions, and host Git installation, then retry.",
     cause,
+  });
+
+/** Map a Git package failure into the public worktree error without losing its message or remedy. */
+export const worktreeGitFailure = (path: string) => (error: GitRepositoryError) =>
+  new AppWorktreeError({
+    path,
+    reason: error.reason,
+    message: error.message,
+    remediation: error.remediation,
+    cause: error,
   });
 
 export type GitConfigEntry = readonly [key: string, value: string];
@@ -151,8 +162,15 @@ const parseWorktrees = (stdout: string): readonly GitWorktree[] | undefined => {
 
 export const removeNewline = (stdout: string) => stdout.replace(/\n$/u, "");
 
-export const resolveWorktreeRef = Effect.fnUntraced(function* (
-  git: ReturnType<typeof worktreeGit>,
+export const resolveWorktreeRef = Effect.fnUntraced(function* <E>(
+  git: {
+    readonly run: (
+      args: readonly string[],
+    ) => Effect.Effect<
+      { readonly exitCode: number | undefined; readonly stdout: string; readonly stderr: string },
+      E
+    >;
+  },
   path: string,
   ref: string,
 ) {
@@ -168,8 +186,10 @@ export const resolveWorktreeRef = Effect.fnUntraced(function* (
   return head;
 });
 
-export const worktreeRepository = Effect.fnUntraced(function* (root: string) {
-  const runner = yield* ProcessRunner;
+export const worktreeRepositoryWith = Effect.fnUntraced(function* (
+  runner: ProcessRunner["Service"],
+  root: string,
+) {
   const git = worktreeGit(runner, root);
   const common = yield* git.checked(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const commonDir = yield* Effect.tryPromise({
@@ -185,6 +205,10 @@ export const worktreeRepository = Effect.fnUntraced(function* (root: string) {
       remediation: "Inspect `git worktree list --porcelain` and repair inconsistent records before retrying.",
     });
   return { git, runner, commonDir, records };
+});
+
+export const worktreeRepository = Effect.fnUntraced(function* (root: string) {
+  return yield* worktreeRepositoryWith(yield* ProcessRunner, root);
 });
 
 export const linkedWorktreeGitDir = Effect.fnUntraced(function* (

@@ -3,7 +3,7 @@ import { mkdir, open, realpath, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Effect } from "effect";
 import { type InertGitHost, alternateObjects, gitFs, optionalStat } from "./inert-git.ts";
-import { repositoryError } from "./repository-error.ts";
+import { type GitRepositoryError, repositoryError } from "./repository-error.ts";
 import type { PinnedGit } from "./worktree-pin.ts";
 
 const gitBoolean = (value: string) =>
@@ -20,7 +20,13 @@ const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.
 export const copyRegular = Effect.fnUntraced(function* (
   source: string,
   target: string,
-  options?: { readonly allowNullDevice: boolean },
+  options?: {
+    readonly allowNullDevice?: boolean;
+    readonly flag?: "wx";
+    readonly mode?: number;
+    readonly message?: string;
+    readonly reason?: GitRepositoryError["reason"];
+  },
 ) {
   const info = yield* gitFs(() => optionalStat(source), "Could not inspect Git metadata.");
   if (info === undefined) return false;
@@ -31,21 +37,26 @@ export const copyRegular = Effect.fnUntraced(function* (
   const redirected = repositoryError("git-redirected", "Git metadata is not a regular file.", [source]);
   if (!info.isFile()) return yield* redirected;
   yield* Effect.uninterruptible(
-    gitFs(async () => {
-      // A container can put a link to a private file here after the check above.
-      const file = await open(source, openFlags);
-      try {
-        const opened = await file.stat({ bigint: true });
-        // Windows has no way to open a file without following a link.
-        const followed = constants.O_NOFOLLOW === undefined && opened.ino !== info.ino;
-        if (!opened.isFile() || followed) throw redirected;
-        await writeFile(target, file.createReadStream({ autoClose: false }), {
-          mode: Number(opened.mode) & 0o644,
-        });
-      } finally {
-        await file.close();
-      }
-    }, "Could not copy Git metadata into the private view."),
+    gitFs(
+      async () => {
+        // A container can put a link to a private file here after the check above.
+        const file = await open(source, openFlags);
+        try {
+          const opened = await file.stat({ bigint: true });
+          // Windows has no way to open a file without following a link.
+          const followed = constants.O_NOFOLLOW === undefined && opened.ino !== info.ino;
+          if (!opened.isFile() || followed) throw redirected;
+          await writeFile(target, file.createReadStream({ autoClose: false }), {
+            mode: options?.mode ?? Number(opened.mode) & 0o644,
+            ...(options?.flag === undefined ? {} : { flag: options.flag }),
+          });
+        } finally {
+          await file.close();
+        }
+      },
+      options?.message ?? "Could not copy Git metadata into the private view.",
+      options?.reason,
+    ),
   );
   return true;
 });
@@ -110,9 +121,10 @@ export const personalSettings = Effect.fnUntraced(function* (
 export const openWorktreeView = Effect.fnUntraced(function* (
   host: InertGitHost,
   repo: PinnedGit,
-  options: { readonly head: string },
+  options: { readonly head: string; readonly workTree?: string },
 ) {
   const { directory, pin, config } = repo;
+  const workTree = options.workTree ?? pin.root;
   const dir = join(directory, "view");
   const format = repo.objectFormat;
   const core = [
@@ -146,7 +158,7 @@ export const openWorktreeView = Effect.fnUntraced(function* (
   const personal = yield* personalSettings(host, repo, join(dir, "xdg"));
   const selectors = {
     GIT_DIR: dir,
-    GIT_WORK_TREE: pin.root,
+    GIT_WORK_TREE: workTree,
     ...personal,
   };
   const alternate = { GIT_ALTERNATE_OBJECT_DIRECTORIES: alternateObjects(pin.commonDir) };

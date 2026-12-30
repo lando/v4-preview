@@ -14,9 +14,9 @@ import { worktreeFixture } from "./worktree-fixture.ts";
 
 worktreeFixture(
   "refuses ignored user files before teardown and keeps them without force",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     const path = join(parent, "preview");
-    const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
     const input = { root, target, force: false };
     await run(requireRemovableWorktree(input));
     await writeFile(join(path, ".gitignore"), "private/\n");
@@ -53,9 +53,9 @@ for (const kind of ["ignored", "unignored"] as const) {
     const hasReplacement = failure === "replacement" || failure === "changed-head-with-replacement";
     worktreeFixture(
       `${restoreFailed ? "reports failed recovery" : "preserves local content"} for an ${kind} override (${failure})`,
-      async ({ parent, root, git, run }) => {
+      async ({ parent, root, git, run, host }) => {
         const path = join(parent, "preview");
-        const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+        const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
         if (kind === "ignored") {
           const info = join(root, ".git", "info");
           await mkdir(info, { recursive: true });
@@ -128,9 +128,9 @@ for (const kind of ["ignored", "unignored"] as const) {
 
   worktreeFixture(
     `requires fresh ownership proof for an ${kind} local override`,
-    async ({ parent, root, run }) => {
+    async ({ parent, root, run, host }) => {
       const path = join(parent, "preview");
-      const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+      const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
       if (kind === "ignored") {
         const info = join(root, ".git", "info");
         await mkdir(info, { recursive: true });
@@ -154,9 +154,9 @@ for (const kind of ["ignored", "unignored"] as const) {
   for (const phase of ["preflight", "removal"] as const) {
     worktreeFixture(
       `refuses ${phase} when an ${kind} override changes after ownership proof`,
-      async ({ parent, root, run }) => {
+      async ({ parent, root, run, host }) => {
         const path = join(parent, "preview");
-        const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+        const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
         if (kind === "ignored") {
           const info = join(root, ".git", "info");
           await mkdir(info, { recursive: true });
@@ -182,13 +182,13 @@ for (const kind of ["ignored", "unignored"] as const) {
 
 worktreeFixture(
   "proof never exempts a tracked local modification or additional ignored files",
-  async ({ parent, root, git, run }) => {
+  async ({ parent, root, git, run, host }) => {
     await writeFile(join(root, ".lando.local.yml"), "name: tracked\n");
     await writeFile(join(root, ".gitignore"), "private.txt\n");
     await git(root, "add", ".");
     await git(root, "commit", "--quiet", "-m", "Track local override");
     const path = join(parent, "preview");
-    const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
     const file = join(path, ".lando.local.yml");
     await writeFile(file, "name: modified\n");
     const local = await run(readWorktreeLocalForRemoval(path));
@@ -215,9 +215,9 @@ worktreeFixture(
 
 worktreeFixture(
   "refuses to consume managed-local proof for a symlink",
-  async ({ parent, root, run }) => {
+  async ({ parent, root, run, host }) => {
     const path = join(parent, "preview");
-    const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
     const file = join(parent, "user.yml");
     const localFile = join(path, ".lando.local.yml");
     await writeFile(file, "name: user\n");
@@ -236,9 +236,9 @@ worktreeFixture(
 
 worktreeFixture(
   "refuses to remove a replacement override even when its bytes match the proof",
-  async ({ parent, root, run }) => {
+  async ({ parent, root, run, host }) => {
     const path = join(parent, "preview");
-    const target = await run(gitAddWorktree({ root, path, branch: "preview" }));
+    const target = await run(gitAddWorktree(host, { root, path, branch: "preview" }));
     const localFile = join(path, ".lando.local.yml");
     await writeFile(localFile, "name: generated\n");
     const local = await run(readWorktreeLocalForRemoval(path));
