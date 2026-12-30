@@ -113,7 +113,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         },
         .ManagedNotInstalled { .. } => "Run `lando setup` to install the managed runtime.",
         .PlacementConflict { root, desired, recorded, .. } =>
-            "From $root, run `lando app:destroy --provider=$recorded` before starting on $desired. To keep the existing realization, select $recorded instead.",
+            "From $root, run `lando destroy --provider=$recorded --keep-data --yes` before starting on $desired. To keep the existing realization, select $recorded instead.",
         .EngineUnreachable { .. } => UNREACHABLE_REMEDIATION.clone(),
         .DatabaseVersion { refusal } => refusal.remediation.clone(),
         .HelperUnavailable { .. } => HELPER_REMEDIATION.clone(),
