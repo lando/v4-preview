@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 # How to run: from native/ in the disposable engine environment:
-# python3 -B -m sdk.test.live dist/lando
+# python3 -B -m sdk.test.live dist/lando [MAIL_PACKAGE REVIEWED_PLUGIN_DIGEST]
 """Live outside-package acceptance. Retain the apps for inspection after poweroff."""
 
 import json
@@ -15,7 +15,6 @@ from typing import Final
 
 from .author import publish
 
-OWNER: Final = "@outside/mailhog"
 WEB: Final = """  web:
     type: lando
     image: docker.io/curlimages/curl:8.12.1
@@ -60,9 +59,9 @@ class App:
         return json.loads(self.run("mail:messages"))["total"]
 
 
-def mailhog(binary: Path, root: Path) -> None:
-    selection = f'x-lando-plugins: ["{OWNER}"]\nx-lando-post-start: ["{OWNER}#seed"]\n'
-    app = App(binary, root / "mail", f"name: {root.name}\n{selection}services:\n{WEB}  mail: {{type: outside-mailhog}}\n")
+def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
+    """Accept any reviewed single-type mail package with seed, mail:messages and mail:flush."""
+    app = App(binary, root / "mail", f"name: {root.name}\nservices:\n{WEB}")
     seed = app.directory / "bin/seed"
     seed.parent.mkdir()
     seed.write_text(
@@ -71,19 +70,31 @@ def mailhog(binary: Path, root: Path) -> None:
         '--mail-rcpt proof@example.org -T - "smtp://$1:1025"\n'
     )
     seed.chmod(0o755)
-    digest = json.loads(app.run("plugin:add", publish(root / "publisher")))["digest"]
+    package = publish(root / "publisher") if release is None else release[0]
+    installed = json.loads(app.run("plugin:add", package))
+    owner, digest = installed["name"], installed["digest"]
     try:
+        if release is not None and release[1] != digest:
+            sys.exit(f"Review {owner} before granting access. Installed digest: {digest}")
+        inventory = next(item for item in json.loads(app.run("plugin:list")) if item["name"] == owner)
+        service_type, = inventory["services"]
+        selection = f'x-lando-plugins: ["{owner}"]\nx-lando-post-start: ["{owner}#seed"]\n'
+        (app.directory / ".lando.yml").write_text(
+            f'name: {root.name}\n{selection}services:\n{WEB}  mail: {{type: "{service_type}"}}\n'
+        )
         app.run("start", error="PluginUntrustedError")
-        app.grant(OWNER, digest)
+        app.run("start", "--trust-project", error="PluginUntrustedError")
+        app.grant(owner, digest)
         app.run("start", error="PluginCapabilityError")
-        row = next(item for item in json.loads(app.run("plugin:list")) if item["name"] == OWNER)
-        app.grant(OWNER, digest, row["effects"][0]["digest"])
+        row = next(item for item in json.loads(app.run("plugin:list")) if item["name"] == owner)
+        task = next(item for item in row["effects"] if item["kind"] == "post-start" and item["subject"] == "seed")
+        app.grant(owner, digest, task["digest"])
         tools = json.loads(app.run("plugin:plan", "--full"))["extensions"]["@lando/sdk/tooling"]
-        app.grant(OWNER, digest, tools["mail:messages"]["effect"])
+        app.grant(owner, digest, tools["mail:messages"]["effect"])
         app.run("start")
         assert app.messages() == 1
         app.run("mail:flush", error="PluginCapabilityError")
-        app.grant(OWNER, digest, tools["mail:flush"]["effect"])
+        app.grant(owner, digest, tools["mail:flush"]["effect"])
         app.run("mail:flush")
         assert app.messages() == 0
         app.run("start")
@@ -94,23 +105,24 @@ def mailhog(binary: Path, root: Path) -> None:
         assert [service["name"] for service in started["servicesStarted"]] == ["web"]
         other.run("mail:flush", error="UnknownCommandError")
 
-        app.run("plugin:trust", "revoke", OWNER)
+        app.run("plugin:trust", "revoke", owner)
         app.run("start", error="PluginUntrustedError")
         app.run("mail:flush", error="PluginUntrustedError")
-        app.grant(OWNER, digest)
+        app.grant(owner, digest)
         app.run("mail:flush", error="PluginCapabilityError")
-        app.grant(OWNER, digest, tools["mail:messages"]["effect"])
+        app.grant(owner, digest, tools["mail:messages"]["effect"])
         assert app.messages() == 1
         app.run("stop")
         app.run("mail:messages", error="PluginExecutionError")
         other.run("stop")
     finally:
-        app.run("plugin:remove", OWNER)
+        app.run("plugin:remove", owner)
 
 
 def bounded_command(binary: Path, root: Path) -> None:
     owner = "@outside/inputs"
-    web = WEB + "    environment: {APP_PASSWORD: private-canary}\n"
+    (root / "outside").mkdir()
+    web = WEB + "    environment: {APP_PASSWORD: private-canary}\n    volumes: ['../outside:/outside:ro']\n"
     app = App(binary, root / "inputs", f'name: {root.name}inputs\nx-lando-plugins: ["{owner}"]\nservices:\n{web}')
     package = root / "commands"
     package.mkdir()
@@ -134,7 +146,8 @@ def bounded_command(binary: Path, root: Path) -> None:
             app.grant(owner, digest, effect["digest"])
         report = ("probe:report", "--allow-request=report")
         app.run(*report, error="PluginExecutionError")
-        app.run("start")
+        app.run("start", error="HostApprovalRequiredError")
+        app.run("start", "--trust-project")
         app.run("probe:report", error="PluginCapabilityError")
         value = json.loads(app.run(*report, "--format=json"))["result"]["report"]
         assert value["exitCode"] == 0 and "[redacted]" in value["stdout"]
@@ -156,7 +169,12 @@ if __name__ == "__main__":
     home = Path.home().resolve(strict=True)
     if home.parent != Path("/tmp/opencode") or not home.name.startswith("bl-eng-"):
         sys.exit("Run only in a disposable managed engine home.")
+    if len(sys.argv) not in (2, 4) or not __debug__:
+        sys.exit("Usage: python3 -B -m sdk.test.live BINARY [MAIL_PACKAGE REVIEWED_PLUGIN_DIGEST]")
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    release = (Path(sys.argv[2]).resolve(strict=True), sys.argv[3]) if len(sys.argv) == 4 else None
     base = Path(tempfile.mkdtemp(prefix="sdk", dir=home / "apps"))
-    for check in (mailhog, bounded_command):
-        check(Path(sys.argv[1]).resolve(strict=True), base)
-        print(f"Live plugin {check.__name__} passed in {base}")
+    mailhog(binary, base, release)
+    print(f"Live plugin mailhog passed in {base}")
+    bounded_command(binary, base)
+    print(f"Live plugin bounded_command passed in {base}")

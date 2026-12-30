@@ -20,7 +20,7 @@ fn planned(name: str, landofile: str) -> (state.Paths, plan.AppPlan)
         user_conf_root: "$root/conf", user_cache_root: "$root/cache",
         user_data_root: "$root/data", system_plugin_root: "$root/system",
     }, .Linux)
-    let desired = plan_app("app:start", "$root/app", paths)?
+    let desired = load_project("app:start", "$root/app", paths)?.plan
     (paths, desired)
 }
 
@@ -115,4 +115,56 @@ test "signals are named one way however the engine spells them" {
 test "engine timestamps become UTC milliseconds and the zero time means never" {
     assert iso_millis(.Some("2026-12-30T05:05:07.747512345-06:00")) == .Some("2026-12-30T11:05:07.747Z")
     assert iso_millis(.Some("0001-01-01T00:00:00Z")).is_none()
+}
+
+fn session_of(paths: state.Paths, root: str) -> AppSession
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    let pin = match trust.observe_project_root(root) {
+        .Ok(value) => value,
+        .Err(refusal) => fail trust_failure(refusal),
+    }
+    let project = load_project("app:start", root, paths)?
+    AppSession {
+        root: root.clone(), pin, paths: paths.clone(), desired: project.plan.clone(), project, applied: .None,
+        cancel: provider_runtime.CancelToken.none(), version: "test",
+    }
+}
+
+const OUTSIDE_MOUNT: str = "name: outside
+services:
+  web:
+    type: node:lts
+    volumes:
+      - ../elsewhere:/elsewhere:ro
+"
+
+test "a folder outside the project is refused, asked about once, and refused again after it moves" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let (paths, desired) = planned("consent", OUTSIDE_MOUNT)?
+        let root = desired.root.clone()
+        let session = session_of(paths, root)?
+        let asked = 0u64
+        let refused = try session.require_approval("app:start", .Unavailable, { _, _ => { asked += 1; .Yes } })
+        assert refused is .Err(.HostApproval { refusal, declined }) && !declined && refusal.items[0].kind == "bind-mount"
+        assert asked == 0
+
+        let declined = try session.require_approval("app:start", .Ask, { at, items => { asked += 1; if at == root && items.len() == 1 { .No } else { .Yes } } })
+        assert declined is .Err(.HostApproval { declined: said_no, .. }) && said_no
+        assert (try session.recheck_approval()) is .Err(.HostApproval { .. })
+
+        session.require_approval("app:start", .Ask, { _, _ => { asked += 1; .Yes } })?
+        assert asked == 2
+        session.recheck_approval()?
+        session.require_approval("app:start", .Unavailable, { _, _ => .No })?
+
+        std.sys.write_text("$root/.lando.yml", OUTSIDE_MOUNT.replace("../elsewhere:", "../other:"))?
+        assert (try session.recheck_approval()) is .Err(.HostApproval { .. })
+    }
+}
+
+test "what the project does later does not stop a start" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+        let (paths, desired) = planned("later", "$DATABASE_APP\ntooling:\n  build:\n    service: :host\n    cmd: make\n")?
+        session_of(paths, desired.root)?.require_approval("app:start", .Unavailable, { _, _ => .No })?
+    }
 }

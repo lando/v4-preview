@@ -50,6 +50,11 @@ priv layer ProjectSources(move root: str): std.sys.Fs needs { std.sys.Fs, Projec
 priv fn project_roots(move roots: sdk.PluginRoots) -> sdk.PluginRoots
     needs { ProjectReader, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
     if roots.app.is_none() { return roots }
+    project_source(move roots)?.0
+}
+
+priv fn project_source(move roots: sdk.PluginRoots) -> (sdk.PluginRoots, landofile.LoadScoped)
+    needs { ProjectReader, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
     roots.project = plugin_app_root(roots)?
     let report = provide { ProjectSources(roots.project.clone()) } { landofile.load(.OnDisk { root: roots.project.clone() }) }
     let .Ready(loaded) = report.outcome else { fail .Document }
@@ -72,7 +77,7 @@ priv fn project_roots(move roots: sdk.PluginRoots) -> sdk.PluginRoots
     }
     let document = landofile.object_remove(loaded.document, "x-lando-plugins")
     roots.document = .Some(landofile.object_remove(document, "x-lando-post-start"))
-    roots
+    (roots, loaded)
 }
 
 priv fn plugin_document(roots: sdk.PluginRoots) -> std.json.Value fails { sdk.PluginError } {
