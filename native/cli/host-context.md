@@ -37,3 +37,42 @@ The synthetic layer exercises the same binding entry point that a future
 root adapter would supply. The normal CLI has no service layer or dispatch
 change yet. This preserves startup and refusals while the registry, endpoint
 transport and trust acquisition owners complete their parts.
+
+## Linux provider diagnostic
+
+`lando doctor --provider=docker --format=json` exposes the provider section.
+The rootless Docker endpoint is the current user's `docker.sock` in a
+canonically spelled, same-UID, mode-0700 `XDG_RUNTIME_DIR`. The adapter
+requires complete startup names, explicit telemetry opt-out and verified
+absence of admitted configuration, data, cache, plugin and app inputs.
+It does not discover host Docker contexts or accept a socket URI. Neither
+an absent socket nor a failed connection proves an absent provider.
+
+The host supplies a descriptor-backed endpoint and anchors its lookup in
+the retained directory. It compares cwd and endpoint identity before and
+after the read. The provider read receives the fresh remaining monotonic
+budget. Its request and negotiation retry share that budget. Provider reports
+omit identity evidence on this route. The report covers only the provider
+section. Other doctor profiles retain the native refusal.
+
+Linux links the pinned llhttp Docker-info transport. macOS and Windows use
+a fail-closed link stub. Non-Linux packaging and live daemon conformance
+require independent qualification.
+
+Each visited directory checks all six YAML/TypeScript layers before its
+regular, non-symlink `.lando.stop` boundary. A marker of uncertain form
+refuses. Worktree overrides use the local layer. The required absence of
+the selected data root excludes its scratch and global roots.
+
+Checks compare descriptor identity, canonical names and socket metadata
+at observation time. The Unix connect still resolves a pathname relative
+to the pinned runtime directory. A same-UID peer can replace and restore
+the socket or project markers between checks. The samples do not provide
+atomic identity or authenticate the server. Live hostile-peer admission
+needs a connected-handle transport and peer identity verification.
+
+Configure verifies the checked-in llhttp 9.5.0 release archive against the
+provider stager's SHA-256 and copies only the reviewed parser files. Builds
+perform no dependency download. Linux packages install its MIT notice under
+`licenses/llhttp/LICENSE-MIT`. The standalone provider package remains
+independent.

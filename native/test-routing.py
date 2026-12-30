@@ -10,12 +10,17 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace = Path(tmp) / "native"
     workspace.mkdir()
     shutil.copy(ROOT.parent / ".bun-version", tmp)
-    for file in ["catalog.json", "configure.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
+    for file in ["catalog.json", "configure.py", "doctor_source.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
                  "recipe_defaults.py", "recipe_defaults.json",
                  "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
     for package in ["cli", "support", "ui", "sdk", "discovery", "config", "app"]:
         shutil.copytree(ROOT / package, workspace / package)
+
+    for member in ("lib", "selection", "identity", "doctorread", "unix", "windows"):
+        shutil.copytree(ROOT / "provider" / member, workspace / "provider" / member)
+
+    shutil.copytree(ROOT / "vendor", workspace / "vendor")
 
     fixture = workspace / "fixture"
     fixture.mkdir()
@@ -28,7 +33,7 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/app", "fixture"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/app", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", "fixture"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))

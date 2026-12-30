@@ -46,7 +46,7 @@ def prepare(root, *, revision=None):
 def normalize_generated(workspace):
     # configure.py writes host newlines to generated CLI and staged members.
     files = [workspace / "cli" / f"{name}.blood" for name in ("catalog", "routes", "stamp")]
-    for member in ("config", "configcli", "discovery", "app"):
+    for member in ("config", "configcli", "discovery", "app", "provider", "selection", "identity", "doctorread"):
         files.extend((workspace / ".local" / member).glob("*.blood"))
     for generated in files:
         generated.write_bytes(generated.read_bytes().replace(b"\r\n", b"\n"))

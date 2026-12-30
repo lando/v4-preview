@@ -3,12 +3,15 @@ Package {
     entry: "lando.main"
     caps: [.Stdio, .Env, .Fs, .Tty]
     ffi: Ffi {
-        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1", "lando_raw_document_v1", "lando_admit", "lando_source", "lando_directory", "lando_tooling", "lando_generation_status", "lando_static_cache_create", "lando_installed_read_v1", "lando_worktree_v1", "lando_worktree_source_v1"]
-        common: Link { c_sources: ["names.c", "raw_observation.c", "completion_lookup.c", "worktree_git.c"] }
+        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1", "lando_raw_document_v1", "lando_admit", "lando_source", "lando_directory", "lando_tooling", "lando_generation_status", "lando_static_cache_create", "lando_installed_read_v1", "lando_worktree_v1", "lando_worktree_source_v1", "lando_doctor_open", "lando_doctor_check", "lando_doctor_close", "lando_doctor_clock"]
+        common: Link { c_sources: ["names.c", "raw_observation.c", "completion_lookup.c", "worktree_git.c", "doctor_host.c"] }
     }
     deps: [
         Dep { name: "app", caps: [] }
         Dep { name: "sdk", caps: [] }
+        Dep { name: "selection", caps: [] }
+        Dep { name: "doctorread", caps: [] }
+        Dep { name: "provider", caps: [], allow_ffi: true }
         Dep { name: "support", caps: [] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "discovery", caps: [.Fs, .Env, .Stdio] }

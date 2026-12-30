@@ -37,7 +37,7 @@ priv fn observe_lint() -> bool needs { EnvironmentNames } {
 
 // Only conf and cache may also be real, empty directories.
 // ENOENT from a missing parent or a dangling symlink cannot prove absence.
-priv fn clean_root(path: str, allow_empty: bool) -> bool needs { std.sys.Fs } {
+fn clean_root(path: str, allow_empty: bool) -> bool needs { std.sys.Fs } {
     if !path.starts_with("/") || path != std.path.normalize(path) || path.ends_with("/") { return false }
     for c in path.chars() { if c < 32 || c == 127 { return false } }
     let .Ok(parent) = try std.path.parent(path) else { return false }

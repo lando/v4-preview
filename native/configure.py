@@ -55,6 +55,10 @@ def stage_member(name, source=None):
 stage_member("config")
 stage_member("configcli", "config/configcli")
 stage_member("discovery")
+for name, source in [("selection", "provider/selection"), ("identity", "provider/identity"),
+                     ("doctorread", "provider/doctorread")]:
+    stage_member(name, source)
+runpy.run_path("doctor_source.py")["stage_doctor"](Path.cwd())
 if Path("cli/recipes.blood").is_file():
     stage_member("app")
 

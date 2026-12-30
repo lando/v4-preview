@@ -10,4 +10,7 @@ python3 configure.py
 mkdir -p dist/licenses/blood
 "$blood" --frozen build lando.main --release -o dist/lando
 cp "$toolchain"/{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} dist/licenses/blood/
+if [[ $(uname -s) == Linux ]]; then
+    python3 -c 'from doctor_source import install_doctor_notice; from pathlib import Path; install_doctor_notice(Path.cwd(), Path("dist/licenses/llhttp"))'
+fi
 wc -c dist/lando
