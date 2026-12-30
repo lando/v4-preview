@@ -1,52 +1,7 @@
 namespace lando
 
-fn global_error_status(error: globalapp.GlobalError) -> u8 { 1 }
-
-fn global_error_text(id: str, error: globalapp.GlobalError) -> str {
-    let out = "${ui.escape_diagnostic(ui.redactor([]).text(error.message.clone()))}"
-    if !error.remediation.is_empty() {
-        out.push("\n  ↳ ${ui.escape_diagnostic(ui.redactor([]).text(error.remediation.clone()))}")
-    }
-    out.push("\ncode: ${error.tag}")
-    if error.tag == "ToolingExecError" && !error.operation.is_empty() {
-        out.push("\ntool: ${error.operation}")
-    } else if !error.operation.is_empty() {
-        out.push("\noperation: ${error.operation}")
-    }
-    if !error.provider_id.is_empty() { out.push("\nproviderId: ${error.provider_id}") }
-    if !error.desired_provider_id.is_empty() { out.push("\ndesiredProviderId: ${error.desired_provider_id}") }
-    if !error.realized_provider_id.is_empty() { out.push("\nrealizedProviderId: ${error.realized_provider_id}") }
-    if !error.written_by.is_empty() { out.push("\nwrittenBy: ${error.written_by}") }
-    if !error.reason.is_empty() { out.push("\nreason: ${error.reason}") }
-    if !error.detail.is_empty() { out.push("\ndetail: ${error.detail}") }
-    if !error.scope.is_empty() { out.push("\nscope: ${error.scope}") }
-    if !error.app_ref_id.is_empty() { out.push("\nappId: ${error.app_ref_id}") }
-    if error.stored_version is .Some(value) { out.push("\nstoredVersion: ${value}") }
-    if error.supported_version is .Some(value) { out.push("\nsupportedVersion: ${value}") }
-    out.push("\ncommandId: ${id}")
-    out
-}
-
-fn global_error_response(id: str, inv: Invocation, error: globalapp.GlobalError) -> support.Response {
-    if inv.format == "json" || inv.format == "ndjson" {
-        let payload = globalapp.error_json(error.clone())
-        if error.tag == "ToolingExecError" && error.operation != "status" && error.operation != "info" && !error.operation.is_empty() {
-            payload = payload.replace("\"operation\":${std.json.encode(error.operation.clone())}", "\"tool\":${std.json.encode(if error.operation.starts_with("meta:") { error.operation.clone() } else { "meta:global:${error.operation}".clone() })}")
-        } else if error.tag == "ToolingExecError" && !error.operation.is_empty() {
-            payload = payload.replace("\"operation\":${std.json.encode(error.operation.clone())}", "\"tool\":${std.json.encode("meta:global:${error.operation}".clone())}")
-        }
-        return support.Response { text: support.envelope(id, false, payload), status: global_error_status(error) }
-    }
-    if inv.format == "yaml" {
-        let report = ui.Report {
-            command_id: id.clone(),
-            primary: ui.Failure {
-                code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(),
-            },
-        }
-        return cli_failure(id, inv, report, 1)
-    }
-    support.failure(global_error_text(id, error), global_error_status(error))
+fn global_error_response(id: str, inv: Invocation, error: globalapp.GlobalError) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    ops_failure(id, ops.global_failure(error), "", inv)
 }
 
 fn global_result(id: str, inv: Invocation, payload: str, text: str, keys: Vec<str>) -> support.Response {
@@ -85,38 +40,22 @@ fn global_list(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys
     global_result(id, inv, payload, text, ["revision", "diagnostics", "services", "retainedPolicies"])
 }
 
-fn global_status(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
-    let id = "meta:global:status"
-    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
-    let input = parse_command(spec, inv.rest)
-    let selected = input.values("service")
-    let paths = match global_install_paths() {
-        .Ok(value) => value,
-        .Err(error) => return installation_root_failure(id, inv, error),
-    }
-    let data = match globalapp.global_status_data(paths, state.Env.from_process(), version(), selected) {
-        .Ok(value) => value,
-        .Err(error) => return global_error_response(id, inv, error),
-    }
-    global_result(id, inv, data.json.clone(), data.text.clone(), ["app", "materialized", "revision", "policyState", "runtimeState", "services", "pending", "diagnostics"])
-}
-
-fn global_info(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, engineapi.UnixConnector, std.sys.Poll, state.StateHost } {
-    let id = "meta:global:info"
-    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
-    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
-    let input = parse_command(spec, inv.rest)
-    let selected = input.values("service")
+/// The global app as it is now: `global:info` or `global:status`.
+fn observed_global(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, router.RouteProof, state.StateHost } {
+    let spec = load_spec(id) ?? return not_implemented(id, inv)
+    if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
+    let services = parse_command(spec, inv.rest).values("service")
     let ctx = match global_runtime_context() {
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let data = match globalapp.global_info_data(ctx, selected) {
-        .Ok(value) => value,
-        .Err(error) => return global_error_response(id, inv, error),
+    let outcome = if id == "meta:global:info" {
+        try { let found = ops.global_info(ctx, services)?; (std.json.encode(found), info_text(found)) }
+    } else {
+        try { let found = ops.global_status(ctx, services)?; (std.json.encode(found), global_status_text(found)) }
     }
-    global_result(id, inv, data.json.clone(), data.text.clone(), ["app", "services", "fileSync"])
+    match outcome { .Ok((payload, text)) => completed(id, payload, text, [], inv), .Err(error) => ops_failure(id, error, "", inv) }
 }
 
 fn start_payload(data: globalapp.LifecycleStartData) -> (str, str, Vec<str>) {

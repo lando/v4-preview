@@ -111,6 +111,13 @@ pub fn read_app_data_identity(paths: Paths, owner_key: str) -> Result<Option<Jso
     read_unlocked(app_data_identity_bucket(paths, owner_key))
 }
 
+/// The work an earlier global command left unfinished.
+pub fn read_global_reconciliation(paths: Paths) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    let key = ".lando.reconciliation.json"
+    read_unlocked(make_bucket(join_for(.Linux, [paths.global_app_root.clone(), key.clone()]), key, 1, .Json, .Some(0o600), true, .Fail, .Fail, false))
+}
+
 pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {
     let digest = sha256_hex(std.bytes.of_str(coordination_key))
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "volume-initialization", "${digest}.json"])

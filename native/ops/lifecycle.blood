@@ -229,7 +229,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         RouterView.Receipt { served: publish_routes(served, session.paths)? }
     } else {
         if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
-        view_router(session.paths, record_owner(record), change.serves_routes)?
+        view_router(session.paths, record, change.serves_routes)
     }
     let started = Vec.new<StartedService>()
     for name in record.services.keys_view() {

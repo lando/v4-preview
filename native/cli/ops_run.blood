@@ -317,7 +317,9 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
 }
 
 fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
-    let status: u8 = match error { .Cancelled => 130, .NotPorted { .. } => 2, _ => 1 }
+    let status: u8 = match error {
+        .Cancelled => 130, .NotPorted { .. } => 2, .Global { error: found } => if found.tag == "NativeUnsupportedError" { 2 } else { 1 }, _ => 1,
+    }
     let message = match error { .Provider { .. } | .ProviderUnavailable { .. } => engine_text(error.message()), _ => error.message() }
     let fields = error.fields()
     let wanted: Vec<trust.ApprovalItem> = match error { .HostApproval { refusal, .. } => refusal.items.clone(), _ => [] }

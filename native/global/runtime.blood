@@ -205,18 +205,40 @@ pub fn require_global_provider(ctx: EnsureRuntimeContext) needs { std.sys.Fs, st
     if provider != "lando" { fail unported("The provider $provider") }
 }
 
+fn decoded_plan(data: GlobalPlanData) -> plan.AppPlan fails { GlobalError } {
+    plan.decode(data.plan_json) catch {
+        _ => fail GlobalError {
+            tag: "GlobalAppError", message: "The global app plan could not be decoded.",
+            remediation: "Fix the global app configuration, then retry.", operation: "plan",
+        },
+    }
+}
+
+/// Whether the generated global Landofile exists.
+pub fn is_materialized(ctx: EnsureRuntimeContext) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists("${ctx.paths.global_app_root}/.lando.dist.yml") ?? false
+}
+
+/// What the global app's Landofile asks for now, without writing anything.
+pub fn planned_global(ctx: EnsureRuntimeContext) -> plan.AppPlan
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } fails { GlobalError } {
+    match build_global_plan(plan_input(ctx)) { .Ok(data) => decoded_plan(data)?, .Err(error) => fail error }
+}
+
+/// The policy and what each contributed service is under it.
+pub fn observed_policy(ctx: EnsureRuntimeContext) -> (i64, Vec<GlobalEntry>) needs { std.sys.Fs } fails { GlobalError } {
+    let policy = match read_policy("${ctx.paths.roots.user_conf_root}/${policy_name()}") { .Ok(value) => value, .Err(error) => fail error }
+    let resolved = resolve_global_services_with_source(policy, planner.Capabilities {}, ctx.paths.roots.user_data_root, ctx.home, "runtime")
+    (policy.revision, resolved.entries)
+}
+
 /// Bring the generated global Landofile up to date and plan it.
 pub fn load_global(ctx: EnsureRuntimeContext) -> LoadedGlobal
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } fails { GlobalError } {
     let input = plan_input(ctx)
     if install_global(input) is .Err(error) { fail error }
     let data = match build_global_plan(input) { .Ok(value) => value, .Err(error) => fail error }
-    let decoded = plan.decode(data.plan_json) catch {
-        _ => fail GlobalError {
-            tag: "GlobalAppError", message: "The global app plan could not be decoded.",
-            remediation: "Fix the global app configuration, then retry.", operation: "plan",
-        },
-    }
+    let decoded = decoded_plan(data)?
     LoadedGlobal { plan: decoded.clone(), project: trust.ProjectInput { document: data.scoped.clone(), plan: decoded, generated: data.generated.clone() }, remedies: missing_remedies(ctx) }
 }
 

@@ -1,0 +1,243 @@
+namespace ops
+
+// The global app as it runs now, for global:info and global:status.
+
+/// What the last command applied, or None while nothing runs.
+fn global_record(ctx: globalapp.EnsureRuntimeContext) -> Option<plan.AppliedAppPlan>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    match globalapp.resolve_global_placement(globalapp.global_placement_context(ctx), false) {
+        .Ok(found) => found.plan,
+        .Err(error) => fail global_failure(error),
+    }
+}
+
+fn global_selection(ctx: globalapp.EnsureRuntimeContext, record: Option<plan.AppliedAppPlan>) -> provider_runtime.EngineSelection
+    needs { std.sys.Env, std.sys.Fs } {
+    provider_runtime.EngineSelection {
+        paths: ctx.paths.clone(), core_version: ctx.version.clone(),
+        placement: match record { .Some(found) => .Recorded { plan: found.clone() }, .None => .Desired { provider: host_provider() } },
+    }
+}
+
+fn traefik_runs(runs: Map<str, provider_runtime.ServiceObservation>) -> bool { runs.lookup(TRAEFIK) is .Some(run) && run.running }
+
+/// `services` limits the rows; empty means all.
+pub fn global_info(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> InfoResult
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
+        router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let applied = global_record(ctx)?
+    let record = match applied {
+        .Some(found) => found,
+        .None => {
+            if !globalapp.is_materialized(ctx) { return InfoResult { app: "global", services: [] } }
+            plan.applied_record(planned_global(ctx)?, .None)
+        },
+    }
+    let engine = match reach_engine(global_selection(ctx, applied), ctx.cancel)? {
+        .Engine(value) => value,
+        .Down(observed) => fail unreachable_container(observed, first_container(record, services)),
+    }
+    let runs = observe_app(engine, record.id, record_root(record), ctx.cancel)?
+    let named = [name.clone() for name in record.services.keys_view()]
+    let extra = [name.clone() for name in runs.keys_view() if !named.contains(name)]
+    // The record can miss a service that runs. The Landofile may still say what it is.
+    let desired: Option<plan.AppPlan> = if extra.is_empty() { .None } else { (try planned_global(ctx)).ok() }
+    extra.sort_by { a, b => std.text.cmp(a, b) }
+    let known = [name.clone() for name in named]
+    for name in extra { known.push(name.clone()) }
+    for wanted in services { if !known.contains(wanted) { fail unknown_global_service("info", wanted, known) } }
+
+    let subject = Subject {
+        record: record.clone(), primary: record.topology().primary_service, defined: named, document: plan_json(plan.encode_applied(record)),
+        view: view_router(ctx.paths, record, traefik_runs(runs)), taken: false,
+    }
+    let rows = Vec.new<ServiceInfo>()
+    let shown = Vec.new<str>()
+    for name in known {
+        if !services.is_empty() && !services.contains(name) { continue }
+        let run = runs.lookup(name)
+        if record.services.lookup(name) is .Some(service) {
+            shown.push(name.clone())
+            rows.push(subject.row(service, run))
+            continue
+        }
+        let found = run ?? continue
+        let planned: Option<plan.ServicePlan> = match desired { .Some(value) => value.services.lookup(name), .None => .None }
+        if planned is .Some(service) && desired is .Some(value) {
+            let row = with_run_facts(subject.planned_row(service, value), found)
+            row.status = service_state(.Some(found), completes(value.services, name))
+            rows.push(row)
+        } else { rows.push(leftover_row(record, found, false)) }
+    }
+    let policy = files_policy("global:info", record.services, record.file_sync_policy, shown)?
+    InfoResult {
+        app: record.name.clone(), services: rows,
+        file_sync: .Some(ProjectFiles {
+            planned: .Some(policy.clone()), applied: if applied.is_some() { Option.Some(policy) } else { Option.None }, pending_change: false,
+        }),
+    }
+}
+
+fn planned_global(ctx: globalapp.EnsureRuntimeContext) -> plan.AppPlan
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    match try globalapp.planned_global(ctx) { .Ok(value) => value, .Err(error) => fail global_failure(error) }
+}
+
+fn unknown_global_service(command: str, name: str, move known: Vec<str>) -> Failure {
+    known.sort_by { a, b => std.text.cmp(a, b) }
+    let list = std.text.join(known, ", ")
+    let tool = "meta:global:$command"
+    if command == "status" {
+        let names = if list.is_empty() { "none" } else { list }
+        return .Tooling { message: "Unknown global service: $name; available: $names.", remediation: "Select a catalog or observed service: $names.", tool }
+    }
+    if list.is_empty() {
+        return .Tooling { message: "$tool: service $name is not in the global app plan.",
+            remediation: "Add service $name to the Landofile, or pick an existing service name.", tool }
+    }
+    .Tooling { message: "$tool: service $name is not in the global app plan (available: $list).",
+        remediation: "Use one of the available services ($list).", tool }
+}
+
+/// How far the global app can be observed right now.
+enum Sight {
+    Running(Map<str, provider_runtime.ServiceObservation>),
+    /// Proven to run nothing.
+    Idle,
+    Unseen,
+}
+
+const UNVERIFIED: str = "The global app's recorded engine could not be verified, so its resource state is unknown."
+
+fn diagnosed(summary: str, error: Failure) -> str {
+    let parts = [part.clone() for part in [summary.clone(), error.message(), error.remediation()] if !part.is_empty()]
+    std.text.join(parts, " ")
+}
+
+fn observe_global(ctx: globalapp.EnsureRuntimeContext, record: Option<plan.AppliedAppPlan>, mut diagnostics: Vec<str>) -> Sight
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } {
+    match try reach_engine(global_selection(ctx, record), ctx.cancel) {
+        .Ok(.Engine(engine)) => match try observe_app(engine, "global", ctx.paths.global_app_root, ctx.cancel) {
+            .Ok(runs) => .Running(runs),
+            .Err(error) => {
+                diagnostics.push(diagnosed("The global runtime could not be observed; resource state is unknown.", error))
+                .Unseen
+            },
+        },
+        .Ok(.Down(observed)) => {
+            diagnostics.push(UNVERIFIED.clone())
+            if observed == .Idle { .Idle } else { .Unseen }
+        },
+        .Err(error) => {
+            diagnostics.push(if error is .ConnectUnavailable { .. } || error is .ManagedNotInstalled { .. } { UNVERIFIED.clone() } else { diagnosed(UNVERIFIED, error) })
+            .Unseen
+        },
+    }
+}
+
+/// What an earlier command left unfinished.
+fn saved_work(paths: state.Paths) -> Vec<PendingWork> needs { std.sys.Clock, std.sys.Fs, state.StateHost } fails { Failure } {
+    let saved = match state.read_global_reconciliation(paths) {
+        .Ok(.Some(found)) => found,
+        .Ok(.None) => return [],
+        .Err(error) => fail .State { message: "Unable to read or save global service reconciliation state.", remediation: error.remediation, path: error.path },
+    }
+    let pending = saved.get("pending") ?? state.Json.Null
+    match try std.json.decode<Vec<PendingWork>>(state.encode_json(pending)) {
+        .Ok(found) => found,
+        .Err(_) => fail .State {
+            message: "Unable to read or save global service reconciliation state.", path: "${paths.global_app_root}/.lando.reconciliation.json",
+            remediation: "Repair access to the global app state directory, then repeat the policy command.",
+        },
+    }
+}
+
+/// Each global service as the policy wants it and as it runs. It reports what
+/// it cannot read instead of failing, so a broken setup can still be examined.
+pub fn global_status(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> GlobalStatus
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector,
+        router.RouteProof, state.StateHost }
+    fails { Failure } {
+    let diagnostics = Vec.new<str>()
+    let record: Option<plan.AppliedAppPlan> = global_record(ctx) catch {
+        error => {
+            diagnostics.push(diagnosed("Applied global placement could not be read.", error))
+            .None
+        },
+    }
+    let policy: Option<(i64, Vec<globalapp.GlobalEntry>)> = match try globalapp.observed_policy(ctx) {
+        .Ok(found) => .Some(found),
+        .Err(error) => {
+            diagnostics.push(diagnosed("Saved global policy or contribution metadata could not be resolved.", global_failure(error)))
+            .None
+        },
+    }
+    let pending: Vec<PendingWork> = saved_work(ctx.paths) catch {
+        error => {
+            diagnostics.push(diagnosed("Pending reconciliation records could not be read.", error))
+            [PendingWork { phase: "evidence", services: [], message: "Pending reconciliation records could not be read." }]
+        },
+    }
+    let materialized = globalapp.is_materialized(ctx)
+    if materialized && policy.is_some() && (try planned_global(ctx)) is .Err(error) {
+        diagnostics.push(diagnosed("Desired configuration could not be validated; contribution rows show saved policy and plugin defaults.", error))
+    }
+    let sight = observe_global(ctx, record, mut diagnostics)
+    let runs = match sight { .Running(found) => found, _ => Map.new<str, provider_runtime.ServiceObservation>() }
+    let entries: Vec<globalapp.GlobalEntry> = match policy { .Some((_, found)) => found, .None => [] }
+
+    let names = [entry.id.clone() for entry in entries]
+    let seen = Vec.new<str>()
+    if record is .Some(found) { for name in found.services.keys_view() { seen.push(name.clone()) } }
+    for name in runs.keys_view() { seen.push(name.clone()) }
+    for work in pending { for name in work.services { seen.push(name.clone()) } }
+    for name in seen { if !names.contains(name) { names.push(name.clone()) } }
+    names.sort_by { a, b => std.text.cmp(a, b) }
+    for wanted in services { if !names.contains(wanted) { fail unknown_global_service("status", wanted, names) } }
+
+    let view: Option<RouterView> = match record { .Some(found) => .Some(view_router(ctx.paths, found, traefik_runs(runs))), .None => .None }
+    let all_pending = pending.clone()
+    let rows = Vec.new<GlobalServiceStatus>()
+    for name in names {
+        if !services.is_empty() && !services.contains(name) { continue }
+        let entry: Option<globalapp.GlobalEntry> = .None
+        for found in entries { if found.id == name { entry = .Some(found.clone()) } }
+        let applied: Option<plan.ServicePlan> = match record { .Some(found) => found.services.lookup(name), .None => .None }
+        let run = runs.lookup(name)
+        let status = match sight {
+            .Running(_) => service_state(run, match record { .Some(found) => completes(found.services, name), .None => false }),
+            .Idle => "stopped",
+            .Unseen => "unknown",
+        }
+        let row = GlobalServiceStatus {
+            service: name.clone(), status: status.clone(),
+            r#type: match applied { .Some(service) => service.r#type.clone(), .None => if entry is .Some(found) && found.enabled { "compose" } else { "unknown" } },
+            provider: match record { .Some(found) => found.provider.clone(), .None => host_provider() },
+            primary: record is .Some(found) && found.topology().primary_service == .Some(name.clone()),
+            desired: match entry { .Some(found) => found.state.clone(), .None => if policy.is_some() { "unmanaged" } else { "unavailable" } },
+            policy: match entry { .Some(found) => .Some(plan_json(globalapp.entry_json(found))), .None => .None },
+            pending: [work.clone() for work in pending if work.services.is_empty() || work.services.contains(name)],
+        }
+        if record is .Some(found) && applied is .Some(service) && view is .Some(routes) {
+            row.connections = project_connections(found, service, status, run)
+            row.routes = project_routes(found, service, status, routes)
+        }
+        let told = row.pending.any { work => work.phase == "containers" || work.phase == "evidence" }
+        if row.desired == "disabled" && status != "stopped" && !told {
+            let work = PendingWork {
+                phase: if status == "unknown" { "evidence" } else { "containers" }, services: [name.clone()],
+                message: "Disabled contribution still has running or unverified resources.",
+            }
+            row.pending.push(work.clone())
+            all_pending.push(work)
+        }
+        rows.push(row)
+    }
+    GlobalStatus {
+        materialized, revision: match policy { .Some((revision, _)) => .Some(revision), .None => .None },
+        policy_state: if policy.is_some() { "available" } else { "unavailable" },
+        runtime_state: match sight { .Running(_) => "available", .Idle => "idle", .Unseen => "unavailable" },
+        services: rows, pending: all_pending, diagnostics,
+    }
+}
