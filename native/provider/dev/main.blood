@@ -20,6 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     let user_flag: Option<str> = .None
     let cwd_flag: Option<str> = .None
     let stdin_text = ""
+    let stdin_file: Option<str> = .None
     let command = Vec.new<str>()
     let cache = cache_flag
     let helper = helper_flag
@@ -52,6 +53,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
             cwd_option = .Some(arg[6..].clone())
         } else if arg.starts_with("--stdin=") {
             stdin_text = arg[8..].clone()
+        } else if arg.starts_with("--stdin-file=") {
+            stdin_file = .Some(arg[13..].clone())
         } else if arg == "--follow" {
             follow = true
         } else if arg == "--timestamps" {
@@ -129,8 +132,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
     }
     let control = engineapi.Control { cancel_fd, deadline_ms: 0 }
 
+    let effective_stdin = match stdin_file {
+        .Some(path) => std.sys.Fs.read_text(path) ?? stdin_text.clone(),
+        .None => stdin_text.clone(),
+    }
     let status = dispatch(action, client, executable, record, control, mut_services, command, follow, timestamps,
-        tail_option, remove_volumes, user_option, cwd_option, stdin_text)
+        tail_option, remove_volumes, user_option, cwd_option, effective_stdin)
     std.sys.Signals.close(watcher) ?? ()
     status
 }

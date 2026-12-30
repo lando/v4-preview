@@ -22,6 +22,23 @@ struct BuildStep {
 }
 
 @derive(std.Json)
+struct ProviderCommandSpec {
+    command: Vec<str>
+    cwd: Option<str> = .None
+    env: Option<Map<str, str>> = .None
+    stdin: Option<str> = .None
+    tty: Option<bool> = .None
+}
+
+pub struct AppCommand {
+    pub argv: Vec<str>
+    pub cwd: Option<str> = .None
+    pub env: Vec<(str, str)> = []
+    pub tty: bool = false
+    pub stdin: str = "ignore"
+}
+
+@derive(std.Json)
 struct Features {
     buildSteps: Vec<BuildStep> = []
 }
@@ -64,10 +81,22 @@ struct ContainerHealth {
 }
 
 @derive(std.Json)
+struct ContainerEndpoint {
+    NetworkID: Option<str> = .None
+    Aliases: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+struct ContainerNetworkSettings {
+    Networks: Option<Map<str, ContainerEndpoint>> = .None
+}
+
+@derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
+    NetworkSettings: Option<ContainerNetworkSettings> = .None
 }
 
 @derive(std.Json)
@@ -348,8 +377,198 @@ fn remove_container_by_id(client: Client, id: str, control: engineapi.Control)
     fail Failure.Http { operation: "container.remove", status: response.status, body: body_text(response) }
 }
 
+fn step_label(service_name: str, step: BuildStep, index: u64) -> str {
+    if !step.id.is_empty() { return step.id.clone() }
+    "${service_name}:step:${index + 1}"
+}
+
+fn string_list(value: std.json.Value, label: str, service_name: str) -> Vec<str> fails { Failure } {
+    let argv = Vec.new<str>()
+    if !value.is_array() {
+        fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has a command that is not a string or argv array.".clone(),
+        }
+    }
+    for i in 0..value.len() {
+        if value.at_view(i) is .Some(item) {
+            if item.as_str() is .Some(part) {
+                argv.push(part)
+            } else {
+                fail Failure.InvalidPlan {
+                    message: "Build step ${label} for service ${service_name} has a non-string command argument.".clone(),
+                }
+            }
+        }
+    }
+    argv
+}
+
+fn app_command(service_name: str, step: BuildStep, index: u64) -> AppCommand fails { Failure } {
+    let label = step_label(service_name, step, index)
+    let value = match step.command {
+        .Some(value) => value,
+        .None => fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has no command.".clone(),
+        },
+    }
+    let result = AppCommand { argv: Vec.new<str>() }
+    match value {
+        .Str { value } => {
+            result.argv.push("sh")
+            result.argv.push("-c")
+            result.argv.push(value.clone())
+        },
+        .List { .. } => result.argv = string_list(value, label, service_name)?,
+        .Object { .. } => {
+            let spec = match try std.json.decode<ProviderCommandSpec>(value.encode()) {
+                .Ok(decoded) => decoded,
+                .Err(_) => fail Failure.InvalidPlan {
+                    message: "Build step ${label} for service ${service_name} has a malformed provider command object.".clone(),
+                },
+            }
+            if spec.command.is_empty() {
+                fail Failure.InvalidPlan {
+                    message: "Build step ${label} for service ${service_name} has an empty provider command command.".clone(),
+                }
+            }
+            result.argv = spec.command
+            result.cwd = spec.cwd
+            result.tty = spec.tty ?? false
+            match spec.stdin {
+                .None => {},
+                .Some(mode) => if mode == "ignore" {
+                    result.stdin = "ignore"
+                } else if mode == "inherit" {
+                    result.stdin = "inherit"
+                } else {
+                    fail Failure.InvalidPlan {
+                        message: "Build step ${label} for service ${service_name} has an unsupported stdin mode ${mode}.".clone(),
+                    }
+                },
+            }
+            match spec.env {
+                .Some(map) => {
+                    let keys = map.keys_view()
+                    for i in 0..keys.len() {
+                        match map.lookup(keys[i]) {
+                            .Some(v) => result.env.push((keys[i].clone(), v)),
+                            .None => {},
+                        }
+                    }
+                },
+                .None => {},
+            }
+        },
+        _ => fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has a command that is not a string, argv array or provider command object.".clone(),
+        },
+    }
+    if result.argv.is_empty() {
+        fail Failure.InvalidPlan {
+            message: "Build step ${label} for service ${service_name} has an empty command.".clone(),
+        }
+    }
+    result
+}
+
+fn app_step_identity(service: plan.ServicePlan, step: BuildStep, command: AppCommand) -> (Option<str>, Vec<(str, str)>) {
+    let env = Vec.new<(str, str)>()
+    let explicit: Option<str> = match step.user {
+        .Some(value) => .Some(value.clone()),
+        .None => .None,
+    }
+    if explicit is .Some(_) {
+        // explicit identity keeps only the command's own environment
+    } else {
+        match service.project_user {
+            .Some(project) => {
+                match service.home {
+                    .Some(.Persisted { value }) => env.push(("HOME", value.target.clone())),
+                    .Some(.Authored { value }) => env.push(("HOME", value.target.clone())),
+                    _ => {},
+                }
+                env.push(("LANDO_USER", project.name.clone()))
+                env.push(("LANDO_UID", "${project.uid}"))
+                env.push(("LANDO_GID", "${project.gid}"))
+            },
+            .None => {},
+        }
+    }
+    for pair in command.env { env.push((pair.0.clone(), pair.1.clone())) }
+    let user: Option<str> = match explicit {
+        .Some(value) => .Some(value.clone()),
+        .None => match service.project_user {
+            .Some(project) => {
+                let digits = true
+                for i in 0..project.name.len() {
+                    let c = project.name.byte(i)
+                    if c < 48 || c > 57 { digits = false; break }
+                }
+                if digits { .Some("${project.uid}:${project.gid}") } else { .Some(project.name.clone()) }
+            },
+            .None => .None,
+        },
+    }
+    (user, env)
+}
+
+fn validate_build_step(service_name: str, step: BuildStep, index: u64) fails { Failure } {
+    let label = step_label(service_name, step, index)
+    if step.phase == "app" {
+        let command = app_command(service_name, step, index)?
+        if command.tty {
+            fail Failure.Unsupported { feature: "Build step ${label} requests a TTY, which the native app-step runner does not support yet." }
+        }
+        if command.stdin == "inherit" {
+            fail Failure.Unsupported { feature: "Build step ${label} inherits stdin, which the native app-step runner does not support yet." }
+        }
+        return
+    }
+    if step.phase == "build" {
+        let value = match step.command {
+            .Some(value) => value,
+            .None => fail Failure.InvalidPlan {
+                message: "Build step ${label} for service ${service_name} has no command.".clone(),
+            },
+        }
+        match value {
+            .Str { .. } => {},
+            .List { .. } => {
+                let _ = string_list(value, label, service_name)?
+            },
+            _ => fail Failure.Unsupported {
+                feature: "Build step ${label} uses a provider command object in the artifact build phase.",
+            },
+        }
+        for acquisition in step.acquisitions {
+            if acquisition.kind != "file" {
+                fail Failure.Unsupported {
+                    feature: "Build step ${label} uses acquisition kind ${acquisition.kind}, which this provider does not support.",
+                }
+            }
+        }
+        return
+    }
+    fail Failure.Unsupported {
+        feature: "Build step ${label} uses unknown phase ${step.phase}.",
+    }
+}
+
+fn append_frames(mut mux: engineapi.Multiplexer, chunk: [u8],
+    mut stdout: std.bytes.Bytes, mut stderr: std.bytes.Bytes) {
+    let frames = Vec.new<engineapi.Frame>()
+    mux.feed(chunk, mut frames)
+    for frame in frames {
+        if frame.stream == 2 {
+            stderr.push_bytes(frame.data.view_of())
+        } else {
+            stdout.push_bytes(frame.data.view_of())
+        }
+    }
+}
+
 fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
-    workdir: Option<str>, control: engineapi.Control, stdin_bytes: Vec<u8>)
+    workdir: Option<str>, env: Vec<(str, str)>, control: engineapi.Control, stdin_bytes: Vec<u8>)
     -> (str, i64, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Failure } {
     let has_stdin = !stdin_bytes.is_empty()
     let parts = Vec.new<(str, str)>()
@@ -365,6 +584,11 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
     match workdir {
         .Some(dir) => parts.push(("WorkingDir", q(dir))),
         .None => {},
+    }
+    if !env.is_empty() {
+        let items = Vec.new<str>()
+        for pair in env { items.push("${pair.0}=${pair.1}") }
+        parts.push(("Env", json_string_array(items)))
     }
     let create = post_json(client, engineapi.build_path(["containers", container.clone(), "exec"]), json_object(parts), control, "exec.create")?
     if create.status != 201 && create.status != 200 {
@@ -395,30 +619,46 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
             duplex.close()
             return ("", status.to_i64(), "")
         }
-        match try duplex.write(stdin_bytes.view_of()) {
-            .Ok(_) => {},
-            .Err(reason) => { duplex.close(); fail transport("exec.stdin", reason) },
-        }
-        duplex.end_stdin()
-        loop {
-            let read = match try duplex.read_some(50) {
-                .Ok(value) => value,
-                .Err(reason) => { duplex.close(); fail transport("exec.read", reason) },
-            }
-            match read {
-                .Data(chunk) => {
-                    let frames = Vec.new<engineapi.Frame>()
-                    mux.feed(chunk.view_of(), mut frames)
-                    for frame in frames {
-                        if frame.stream == 2 {
-                            stderr.push_bytes(frame.data.view_of())
-                        } else {
-                            stdout.push_bytes(frame.data.view_of())
-                        }
+        let outbound = std.bytes.Bytes.new()
+        outbound.push_bytes(stdin_bytes.view_of())
+        let offset = 0u64
+        let half_closed = false
+        let done = false
+        while !done {
+            let outcome: Option<engineapi.DuplexStepResult> = match try duplex.step(outbound, offset, 50) {
+                .Ok(value) => .Some(value),
+                .Err(reason) => {
+                    if reason is .Closed {
+                        .None
+                    } else {
+                        duplex.close()
+                        fail transport("exec.read", reason)
                     }
                 },
-                .Idle => {},
-                .Eof => break,
+            }
+            match outcome {
+                .None => done = true,
+                .Some(step) => match step {
+                    .Read { data } => append_frames(mut mux, data.view_of(), mut stdout, mut stderr),
+                    .Wrote { count } => {
+                        offset += count
+                        if offset >= outbound.len() && !half_closed {
+                            duplex.end_stdin()
+                            half_closed = true
+                        }
+                    },
+                    .WriteClosed => {
+                        offset = outbound.len()
+                        half_closed = true
+                    },
+                    .Idle => {
+                        if offset >= outbound.len() && !half_closed {
+                            duplex.end_stdin()
+                            half_closed = true
+                        }
+                    },
+                    .Eof => done = true,
+                },
             }
         }
         duplex.close()
@@ -445,17 +685,7 @@ fn exec_argv(client: Client, container: str, argv: Vec<str>, user: Option<str>,
                 .Err(reason) => { stream.close(); fail transport("exec.read", reason) },
             }
             match piece {
-                .Some(chunk) => {
-                    let frames = Vec.new<engineapi.Frame>()
-                    mux.feed(chunk.view_of(), mut frames)
-                    for frame in frames {
-                        if frame.stream == 2 {
-                            stderr.push_bytes(frame.data.view_of())
-                        } else {
-                            stdout.push_bytes(frame.data.view_of())
-                        }
-                    }
-                },
+                .Some(chunk) => append_frames(mut mux, chunk.view_of(), mut stdout, mut stderr),
                 .None => break,
             }
         }
@@ -621,11 +851,36 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
             },
         }
         let _healthcheck = encoded_healthcheck(plan, service)?
-        for step in features_of(service)?.buildSteps {
+        let build_features = features_of(service)?
+        let step_index = 0u64
+        for step in build_features.buildSteps {
+            validate_build_step(service.name, step.clone(), step_index)?
+            step_index += 1
             if step.phase != "app" {
                 for acquisition in step.acquisitions {
                     let _bytes = load_acquisition(client, acquisition)?
                 }
+            }
+        }
+        for mount in service.mounts {
+            match mount {
+                .Bind { value } => {
+                    if value.create_host_path is .Some(false) {
+                        if !(std.sys.Fs.exists(value.source) ?? false) {
+                            fail Failure.Refused {
+                                message: "ServiceStartError: cannot start service ${service.name}: bind mount ${value.target} source ${value.source} does not exist and createHostPath is false.".clone(),
+                            }
+                        }
+                    }
+                    if value.file_mode is .Some(_) {
+                        if !(std.sys.Fs.exists(value.source) ?? false) {
+                            fail Failure.Refused {
+                                message: "ServiceStartError: cannot start service ${service.name}: cannot read the file-mode bind source for ${value.target} at ${value.source}.".clone(),
+                            }
+                        }
+                    }
+                },
+                _ => {},
             }
         }
         for dep in service.depends_on {
@@ -706,34 +961,14 @@ fn apply_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control
                 }
             }
         }
-        // App-phase build steps run inside the started container as root.
+        // App-phase build steps run inside the started container with the
+        // same identity a user command gets.
+        let app_index = 0u64
         for step in request.app_steps {
-            let argv = match step.command {
-                .Some(.Str { value }) => {
-                    let list = Vec.new<str>()
-                    list.push("sh")
-                    list.push("-c")
-                    list.push(value.clone())
-                    list
-                },
-                .Some(.List { .. }) => {
-                    let list = Vec.new<str>()
-                    let command = step.command ?? .Null
-                    for i in 0..command.len() {
-                        if command.at_view(i) is .Some(item) {
-                            if item.as_str() is .Some(part) { list.push(part) }
-                        }
-                    }
-                    list
-                },
-                _ => Vec.new<str>(),
-            }
-            if argv.is_empty() { continue }
-            let user = match step.user {
-                .Some(value) => value.clone(),
-                .None => "root",
-            }
-            let (_, exit_code, _) = exec_argv(client, container_id, argv, .Some(user), .None, control, Vec.new<u8>())?
+            let command = app_command(service.name, step.clone(), app_index)?
+            app_index += 1
+            let (user, env) = app_step_identity(service, step.clone(), command)
+            let (_, exit_code, _) = exec_argv(client, container_id, command.argv, user, command.cwd, env, control, Vec.new<u8>())?
             if exit_code != 0 && step.advisory is .None {
                 fail Failure.Refused { message: "App build step ${step.id} for ${service.name} failed with exit code ${exit_code}.".clone() }
             }

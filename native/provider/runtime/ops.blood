@@ -27,7 +27,7 @@ fn exec_base(client: Client, plan: plan.AppPlanBase, service_name: str, argv: Ve
         },
     }
     let stdin_bytes = std.bytes.of_str(stdin_text)
-    let (stdout, exit_code, stderr) = exec_argv(client, container, argv, user, workdir, control, stdin_bytes)?
+    let (stdout, exit_code, stderr) = exec_argv(client, container, argv, user, workdir, Vec.new<(str, str)>(), control, stdin_bytes)?
     ExecResult { exit_code, stdout, stderr }
 }
 
@@ -83,7 +83,7 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
     .Some(LogFollower {
         stream,
         mux: engineapi.Multiplexer.new(),
-        ready: Vec.new(),
+        ready: Vec.new<engineapi.Frame>(),
         done: false,
     })
 }
@@ -185,6 +185,14 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             fail Failure.Refused { message: "Network ${name} is not verifiably owned by this app; refusing to remove it.".clone() }
         }
         let id = if found.Id.is_empty() { name.clone() } else { found.Id.clone() }
+        let mut_own_app_network = false
+        match app_network_name(plan) {
+            .Some(app_name) => if app_name == name { mut_own_app_network = true },
+            .None => {},
+        }
+        if mut_own_app_network {
+            disconnect_global_app_containers(client, plan, id.clone(), control)?
+        }
         let deleted = delete(client, network_path(client, id), control, "network.remove")?
         if deleted.status != 200 && deleted.status != 204 && deleted.status != 404 {
             fail Failure.Http { operation: "network.remove", status: deleted.status, body: body_text(deleted) }

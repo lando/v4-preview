@@ -12,6 +12,8 @@ pub enum Failure {
     Io { operation: str, path: str },
     InvalidPlan { message: str },
     InvalidJson { operation: str },
+    Unsupported { feature: str },
+    State { operation: str, message: str, remediation: str },
 }
 
 pub struct Runtime {

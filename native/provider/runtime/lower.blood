@@ -191,7 +191,7 @@ fn exposed_ports(service: plan.ServicePlan) -> Vec<str> {
                     .Udp => "udp",
                     _ => "tcp",
                 }
-                let key = "${value.port}/$proto"
+                let key = "${value.port.number()}/$proto"
                 if !ports.contains(key) { ports.push(key) }
             },
             .Published { value } => {
@@ -199,7 +199,7 @@ fn exposed_ports(service: plan.ServicePlan) -> Vec<str> {
                     .Udp => "udp",
                     _ => "tcp",
                 }
-                let key = "${value.port}/$proto"
+                let key = "${value.port.number()}/$proto"
                 if !ports.contains(key) { ports.push(key) }
             },
             .Unix { .. } => {},
