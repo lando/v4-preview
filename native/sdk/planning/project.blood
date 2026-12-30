@@ -30,13 +30,12 @@ pub fn winning_tool(effective: Option<plan.EffectiveTooling>, action: sdk.Servic
     source.service_type_id.is_some() && value == action.exec.argv
 }
 
-pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, host: sdk.ResolverHost, move config: planner.PlanConfig)
-    -> Project needs { sdk.PluginWorker, sdk.PluginStore, sdk.ResolverFiles } fails { sdk.PluginError, planner.Issue } {
+pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move host: planner.HostFacts, move config: planner.PlanConfig)
+    -> Project needs { sdk.PluginWorker, sdk.PluginStore, sdk.ResolverInputs } fails { sdk.PluginError, planner.Issue } {
     let document = planner.typed_document(loaded)?
     let types = plugins.families()?
     let installed = declarations(types)?
     planner.validate_claims(loaded.document, document, installed)?
-    let inputs = loaded.document.get("services") ?? fail .Document
     let names = document.services.keys_view().to_vec()
     let tasks = plugins.post_start(names)?
     for name in names {
@@ -46,18 +45,16 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, host: sd
         }
     }
     let views = Map.new<str, sdk.ContributionView>()
-    let redactor = ui.redactor([])
     for name in names {
-        if document.services.get_view(name) is .Some(service) && service.from.is_some() { continue }
-        let safe = redactor.value(inputs.get(name) ?? fail .Document) ?? fail .Document
+        let service = document.services.get_view(name) ?? fail .Document
+        if service.from.is_some() { continue }
         let input = sdk.ServiceInput { name: name.clone(), appName: document.name.clone(),
             dataName: if config.data_name.is_empty() { document.name.clone() } else { config.data_name.clone() },
-            service: safe, host: host.clone() }
+            reference: planner.service_reference(service), port: service.port,
+            host: sdk.ResolverHost { os: host.os.clone(), arch: host.arch.clone() } }
         views.insert(name.clone(), plugins.contributions(input)?)
     }
-    let facts = planner.HostFacts { os: host.os.clone(), arch: host.arch.clone(), home: host.home.clone(),
-        user: host.user.clone(), uid: host.uid.clone(), gid: host.gid.clone() }
-    let admitted = planner.resolve_with_families(loaded, move facts, move config, installed, { ctx, family, seed =>
+    let admitted = planner.resolve_with_families(loaded, move host, move config, installed, { ctx, family, seed =>
         let .Some(viewed) = views.get_view(seed.name) else { return .Err(invalid_defaults(seed.name)) }
         resolve_service(ctx, family, seed, viewed, types)
     })?

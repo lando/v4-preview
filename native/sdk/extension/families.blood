@@ -16,6 +16,7 @@ pub struct TypeDef {
     pub port: Option<u64> = .None
     pub identity: Option<ImageUser> = .None
     pub projectFiles: Vec<ProjectRead> = []
+    pub environmentInputs: Vec<str> = []
     pub worker: bool = false
     pub resolution: Option<TypeResolution> = .None
 }
@@ -180,13 +181,18 @@ priv fn check_feature(feature: PluginFeature) fails { PluginError } {
 
 priv fn validate_type(def: TypeDef, features: Vec<PluginFeature>) fails { PluginError } {
     if !token(def.id) || def.id.len() > 96 || !among(def.base, ["lando", "l337"]) { fail .Manifest }
+    if !def.worker && (!def.projectFiles.is_empty() || !def.environmentInputs.is_empty()) { fail .Manifest }
+    let names = Set.new<str>()
+    for name in def.environmentInputs {
+        if name.is_empty() || name.contains("=") || !printable(name, 256) || !names.insert(name.clone()) { fail .Manifest }
+    }
     if !def.aliasOf.is_empty() {
         if !token(def.aliasOf) || !def.extends.is_empty() || !def.versions.is_empty() || !def.artifacts.is_empty() ||
-            def.port.is_some() || def.identity.is_some() || !def.projectFiles.is_empty() || def.worker ||
+            def.port.is_some() || def.identity.is_some() || def.worker ||
             def.resolution.is_some() { fail .Manifest }
         return
     }
-    if def.worker == def.resolution.is_some() || !def.worker && !def.projectFiles.is_empty() { fail .Manifest }
+    if def.worker == def.resolution.is_some() { fail .Manifest }
     if def.port is .Some(port) && !valid_port(port) { fail .Manifest }
     if !def.extends.is_empty() && !token(def.extends) { fail .Manifest }
     if def.extends.is_empty() && def.artifacts.is_empty() { fail .Manifest }

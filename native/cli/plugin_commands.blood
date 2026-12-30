@@ -108,7 +108,8 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
     let name = words[words.len()-1].clone()
     let edit = sdk.Edit { name: name.clone(), scope: opts.scope, action }
     match try sdk.edit_plugin(roots, edit) {
-        .Ok(_) => {},
+        .Ok(.Some(effect)) => return std.json.encode(effect),
+        .Ok(.None) => {},
         .Err(.Capability) => {
             let digest = opts.effects ?? fail .Capability
             let (current, loaded) = project_source(plugin_roots()?)?

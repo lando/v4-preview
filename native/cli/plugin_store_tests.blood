@@ -20,7 +20,7 @@ test "verified package replacement checks identity and revokes even same-byte gr
             let request = sdk.Install { path: root.clone(), acquired: .Some(origin.clone()) }
             let first = sdk.install_plugin(roots, request)?
             let grant = sdk.Edit { name: "herbs", scope: .User, action: .Grant { digest: first.digest.clone(), approval: .Review } }
-            sdk.edit_plugin(roots, grant)?
+            let _ = sdk.edit_plugin(roots, grant)?
             let stale = first.clone()
             stale.digest = "stale"
             request.replace = .Some(stale)
@@ -33,7 +33,7 @@ test "verified package replacement checks identity and revokes even same-byte gr
             request.acquired = .None
             assert sdk.install_plugin(roots, request)?.digest == first.digest
             assert !sdk.discover_plugins(roots, [], .Inventory)?.list()[0].trusted
-            sdk.edit_plugin(roots, grant)?
+            let _ = sdk.edit_plugin(roots, grant)?
             std.sys.write_text("$root/plugin.json", files.manifest.replace("1.0.0", "2.0.0"))?
             request.acquired = .Some(origin.clone())
             let next = sdk.install_plugin(roots, request)?

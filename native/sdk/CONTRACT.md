@@ -82,8 +82,13 @@ process, environment, endpoints, storage, app mount, probes, dependencies,
 tooling and launchers. They can bind a parent connection's typed password
 to an environment field, not read its value.
 There are no guest fields for peer facts, log sources or certificate intent.
-A worker resolver gets redacted service config, service name, app name,
-data name, host facts and only authorized declared files. It can refuse
+A worker resolver gets the service name, app name, data name, `host.{os,arch}`,
+`service.{type,port,environment}` and only authorized declared files. It
+never receives a service document or host account. A worker type declares
+`environmentInputs` by exact name. Absent keys are omitted. Present keys
+require a string and a separate `resolve-environment` effect grant per
+service name and type, even for innocuous names. A grant covers future
+values at that site, not another service. It can refuse
 invalid settings with the same `failure` shape as a command. A validated
 refusal becomes `PluginDocumentError`, not a worker crash. Planner
 validation and lowering are never guest operations. Reject unsupported
@@ -209,6 +214,10 @@ resolved document and plugin and task selections. Tooling binds the winning
 action, including its user and directory. The store checks prerequisites
 and observes the registration and execution target again under its lock.
 Before each worker and broker effect, rediscover the active registration.
+`plugin:list` and the effect grant receipt identify the data disclosed to
+the worker: file contents, stdout and stderr, app and service names, or a
+named environment value. Redaction cannot guarantee these inputs contain
+no secrets. A worker can include granted data in its output.
 Check the effect grant before the action. A resolver read also requires
 `--allow-file=TYPE:PATH` for this invocation. Revocation blocks new calls
 and subsequent checks, not work already admitted.

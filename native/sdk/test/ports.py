@@ -19,8 +19,11 @@ def mailpit(cli: Shell) -> None:
     app.write_text(config)
     cli.install(SDK / "ports/mailpit")
     plan = ("plugin:plan", "--full")
-    for bind in (":18025", "0.0.0.0:18025", "[::]:18025"):
+    for index, bind in enumerate((":18025", "0.0.0.0:18025", "[::]:18025")):
         app.write_text(config + f'    port: 8025\n    environment: {{MP_UI_BIND_ADDR: "{bind}"}}\n')
+        if index == 0:
+            cli.refuse("PluginCapabilityError", *plan)
+            cli.allow("@outside/mailpit", "MP_UI_BIND_ADDR")
         service = json.loads(cli.run(*plan))["services"]["mail"]
         assert service["environment"]["MP_SMTP_BIND_ADDR"] == "0.0.0.0:8025"
         assert service["environment"]["MP_UI_BIND_ADDR"] == bind
@@ -30,6 +33,8 @@ def mailpit(cli: Shell) -> None:
                     'environment: {MP_UI_BIND_ADDR: "localhost:8025"}',
                     'environment: {MP_UI_BIND_ADDR: ":65536"}'):
         app.write_text(config + f"    {setting}\n")
+        if "MP_SMTP_BIND_ADDR" in setting:
+            cli.allow("@outside/mailpit", "MP_SMTP_BIND_ADDR")
         cli.refuse("PluginDocumentError", *plan)
 
 

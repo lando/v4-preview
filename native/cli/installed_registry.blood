@@ -7,7 +7,19 @@ extern service InstalledRegistry {
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
-priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+priv layer ProjectInputs(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverInputs needs { ProjectReader, InstalledRegistry, PluginBudget, std.sys.Fs, std.sys.Env, state.StateHost, sdk.PluginStore } {
+    fn environment(owner: sdk.RequestOwner, service: str, name: str) -> Option<str> fails { sdk.PluginError } {
+        let doc = roots.document ?? fail .Document
+        let services = doc.get_view("services") ?? fail .Document
+        let config = services.get_view(service) ?? fail .Document
+        let env = config.get_view("environment") ?? return .None
+        let value = env.get_view(name) ?? return .None
+        recheck_owner(owner)?
+        owner.require_environment(service, name)?
+        let text = value.as_str_view() ?? fail .Capability
+        PluginBudget.spend(.Effect(text.len()))?
+        .Some(text.to_owned())
+    }
     fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
         if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
         recheck_owner(owner)?
@@ -18,7 +30,7 @@ priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk
     }
 }
 
-priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { sdk.PluginError } {
+priv fn resolver_host() -> planner.HostFacts needs { InstalledRegistry } fails { sdk.PluginError } {
     let buf = std.bytes.Bytes.zeroed(16384)
     let frame = InstalledRegistry.account(mut buf.slice_mut(0, buf.len()))
     let split = frame >> 32
@@ -26,7 +38,7 @@ priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { 
     if split == 0 || length <= split || length > buf.len() { fail .Storage }
     let uid = std.os.current_euid() ?? fail .Storage
     let gid = std.os.current_egid() ?? fail .Storage
-    sdk.ResolverHost { os: platform_name(std.os.target()), arch: arch_name(std.os.host_arch_raw()),
+    planner.HostFacts { os: platform_name(std.os.target()), arch: arch_name(std.os.host_arch_raw()),
         user: buf.to_str_range(0, split) ?? fail .Storage, home: buf.to_str_range(split, length) ?? fail .Storage,
         uid: "$uid", gid: "$gid" }
 }
@@ -47,8 +59,8 @@ fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants:
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
         files: provide { ProjectSources(roots.project.clone(), "") } { ops.project_files(roots.project, document) },
     }
-    let result = provide { ProjectFiles(roots, grants) } {
-        sdk_planning.plan_project(plugins, source, host, move config) catch {
+    let result = provide { ProjectInputs(roots, grants) } {
+        sdk_planning.plan_project(plugins, source, move host, move config) catch {
             planner.Issue { .. } => fail .Document,
             _ => ?,
         }

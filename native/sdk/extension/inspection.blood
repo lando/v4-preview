@@ -12,11 +12,9 @@ pub struct ContributionView {
 }
 
 pub fn Plugins.contributions(plugins: Plugins, input: ServiceInput) -> ContributionView
-    needs { PluginWorker, ResolverFiles } fails { PluginError } {
-    let config = input.service.encode()
-    let cursor = std.json.Cursor.new(config)
-    let parts = (cursor.str_or("type", "lando") ?? fail .Document).split(":")
-    let result = ContributionView { typeId: parts[0].clone(), port: cursor.opt_u64("port") ?? fail .Document }
+    needs { PluginWorker, ResolverInputs } fails { PluginError } {
+    let parts = input.reference.split(":")
+    let result = ContributionView { typeId: parts[0].clone(), port: input.port }
     if plugins.resolve_type(input)? is .Some(service) {
         result.extends = service.definition.extends
         result.artifact = service.artifact

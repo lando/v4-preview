@@ -28,20 +28,61 @@ def preflight(cli: Shell) -> None:
     }))
     (package / "index.js").write_text('() => ({kind:"result",text:"ok",result:true})')
     cli.install(package)
+    row, = json.loads(cli.run("plugin:list"))
+    write, read = row["effects"]
+    assert write["disclosure"] == "stdout-stderr" and read["disclosure"] == "file-contents"
     cli.allow("sequence", "write")
     command = ("sequence:run", "--allow-request=write", "--allow-request=read", "--format=json")
     # Without preflight the first exec would try to open the absent engine.
     refused = json.loads(cli.run(*command, status=2))["error"]
     assert refused["_tag"] == "PluginCapabilityError" and refused["effectsStarted"] == 0, refused
-    cli.allow("sequence", "read")
+    receipt = cli.run("plugin:trust", "sequence", f"--app={cli.cwd}",
+                      f"--digest={row['digest']}", f"--effects={read['digest']}")
+    assert json.loads(receipt)["disclosure"] == "file-contents"
     cli.refuse("PluginDocumentError", *command[:-1])
     (cli.cwd / "report").write_text("ready")
     oversized = json.loads(cli.run(*command, "a" * 33000, status=2))["error"]
     assert oversized["_tag"] == "PluginLimitError" and oversized["effectsStarted"] == 0, oversized
 
 
+def resolver(cli: Shell) -> None:
+    """The worker can observe presence without echoing a sensitive value."""
+    package = cli.cwd / "listener"
+    package.mkdir()
+    app = cli.cwd / ".lando.yml"
+    app.write_text("name: demo\nx-lando-plugins: [listener]\nservices:\n"
+                   "  web: {type: listener, environment: {COLOR: private-canary, OTHER: private-canary}}\n")
+    manifest = package / "plugin.json"
+    manifest.write_text(json.dumps({
+        "name": "listener", "api": 3, "version": "1.0.0", "capabilities": [], "entry": "index.js",
+        "serviceTypes": [{"id": "listener", "base": "lando", "worker": True, "artifacts": {"default": "alpine:3"}}],
+    }))
+    (package / "index.js").write_text("""({service,host}) => ({
+      defaults:{environment:{
+        OBSERVED:service.environment?.COLOR === 'private-canary' ? 'present' : 'absent',
+        OTHER_INPUT:service.environment?.OTHER || host.home || host.user || host.uid || host.gid ? 'present' : 'absent'
+      }}
+    })""")
+    cli.install(package, link=True)
+    inspect = ("plugin:plan", "--contributions")
+    private = json.loads(cli.run(*inspect))["web"]["defaults"]["environment"]
+    assert private == {"OBSERVED": "absent", "OTHER_INPUT": "absent"}, private
+    data = json.loads(manifest.read_text())
+    data["serviceTypes"][0]["environmentInputs"] = ["COLOR"]
+    manifest.write_text(json.dumps(data))
+    cli.approve("listener")
+    cli.refuse("PluginCapabilityError", *inspect)
+    effect, = json.loads(cli.run("plugin:list"))[0]["effects"]
+    assert (effect["disclosure"], effect["service"], effect["request"]["id"]) == ("environment-value", "web", "COLOR")
+    cli.allow("listener", "COLOR")
+    shared = json.loads(cli.run(*inspect))["web"]["defaults"]["environment"]
+    assert shared == {"OBSERVED": "present", "OTHER_INPUT": "absent"}, shared
+    app.write_text(app.read_text() + "  second: {type: listener, environment: {COLOR: private-canary}}\n")
+    cli.refuse("PluginCapabilityError", *inspect)
+
+
 if __name__ == "__main__":
-    for check in (preflight,):
+    for check in (preflight, resolver):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Plugin consent {check.__name__} passed")

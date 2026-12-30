@@ -199,7 +199,7 @@ pub struct Edit {
     pub action: PluginEdit
 }
 
-pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails { PluginError } {
+pub fn edit_plugin(roots: PluginRoots, edit: Edit) -> Option<PluginEffect> needs { PluginStore } fails { PluginError } {
     let revision = load_store(roots, edit.scope)?
     let index = revision.store.packages.find_index { row => row.name == edit.name } ?? fail .Missing
     let row = revision.store.packages[index].clone()
@@ -214,11 +214,14 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails {
                     if app.is_empty() || app != roots.project || !roots.selected.contains(row.name) { fail .Scope }
                 },
             }
-            if approval is .Effects { digest: effect, .. } {
+            let receipt: Option<PluginEffect> = if approval is .Effects { digest: effect, .. } {
                 package.target = roots.execution_target()
-                if (package_effects(package).find_index { item => item.digest == effect }).is_none() { fail .Capability }
-            }
+                let effects = package_effects(package, roots)
+                let index = effects.find_index { item => item.digest == effect } ?? fail .Capability
+                .Some(effects[index].clone())
+            } else { .None }
             PluginStore.approve(key, approval)?
+            return receipt
         },
         .Revoke => PluginStore.revoke(registration(revision.root, edit.scope, row, ""))?,
         .Remove | .Unlink => {
@@ -227,4 +230,5 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails {
             commit_store(revision, registration(revision.root, edit.scope, row, ""))?
         },
     }
+    .None
 }

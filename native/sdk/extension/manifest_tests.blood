@@ -74,7 +74,8 @@ priv layer NoWorker: PluginWorker {
     fn execute(owner: RequestOwner, source: str, input: str) -> str fails { PluginError } { fail .Engine }
 }
 
-priv layer NoFiles: ResolverFiles {
+priv layer NoInputs: ResolverInputs {
+    fn environment(owner: RequestOwner, service: str, name: str) -> Option<str> fails { PluginError } { fail .Capability }
     fn read(owner: RequestOwner, file: ProjectRead) -> Option<ResolverFile> fails { PluginError } { fail .Capability }
 }
 
@@ -90,12 +91,11 @@ test "versioned families resolve defaults in request order from authored port an
         "appFeatures":[{"id":"sibling","selectors":{"names":["peer"]},
             "defaults":{"environment":{"APP":"{{app}}"}}}]
     }"# }
-    provide { FixtureStore(files, true, false), NoWorker, NoFiles } {
+    provide { FixtureStore(files, true, false), NoWorker, NoInputs } {
         let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None,
             project: "/app", selected: ["demo"] }, [], .Project)?
         let input = ServiceInput { name: "web", appName: "renamed", dataName: "original",
-            service: std.json.Value.parse(r#"{"type":"demo:2","port":8080}"#)?,
-            host: ResolverHost { os: "linux", user: "me", home: "/home/me", uid: "1000", gid: "1000", arch: "x64" } }
+            reference: "demo:2", port: .Some(8080), host: ResolverHost { os: "linux", arch: "x64" } }
         let .Some(res) = plugins.resolve_type(input)? else { assert false; return }
         assert res.artifact == .Some("example:2")
         assert res.features[1].defaults.command == ["serve","web","original","2","8080"]
@@ -104,7 +104,7 @@ test "versioned families resolve defaults in request order from authored port an
         assert plugins.app_features("demo", facts)?.is_empty()
         facts.service = "peer"
         assert plugins.app_features("demo", facts)?[0].defaults.environment.lookup("APP") == .Some("renamed")
-        input.service = std.json.Value.parse(r#"{"type":"demo:3"}"#)?
+        input.reference = "demo:3"
         assert (try plugins.resolve_type(input)) is .Err(.Document)
     }
 }

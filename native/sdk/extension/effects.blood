@@ -5,17 +5,34 @@ pub struct PluginEffect {
     pub kind: str
     pub subject: str
     pub request: DeclaredRequest
+    @std.Json(omit_empty) pub service: Option<str> = .None
+    @std.Json(omit_empty) pub disclosure: Option<str> = .None
     pub digest: str = ""
 }
 
-priv fn effect(kind: str, subject: str, request: DeclaredRequest, target: str) -> PluginEffect {
-    let item = PluginEffect { kind: kind.clone(), subject: subject.clone(), request: request.clone() }
+priv fn effect(kind: str, subject: str, request: DeclaredRequest, target: str, service: Option<str> = .None) -> PluginEffect {
+    let disclosure: Option<str> = if service.is_some() { .Some("environment-value") }
+        else if request.read.is_some() { .Some("file-contents") }
+        else if request.exec.is_some() && kind == "command" { .Some("stdout-stderr") }
+        else if request.appInfo { .Some("app-and-service-names") }
+        else { .None }
+    let item = PluginEffect { kind: kind.clone(), subject: subject.clone(), request: request.clone(), service: service.clone(), disclosure }
     let prefix = if request.exec.is_some() { target.clone() } else { "" }
     item.digest = std.enc.hex_str(std.crypto.sha256("$prefix${std.json.encode(item)}"))
     item
 }
 
-priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
+priv fn environment_effect(id: str, service: str, name: str) -> PluginEffect {
+    effect("resolve-environment", id, DeclaredRequest { id: name.clone() }, "", .Some(service.clone()))
+}
+
+pub fn RequestOwner.require_environment(owner: RequestOwner, service: str, name: str)
+    needs { PluginStore } fails { PluginError } {
+    let item = environment_effect(owner.command, service, name)
+    if !granted(owner, item)? { fail .Capability }
+}
+
+priv fn package_effects(package: PackageSnapshot, roots: PluginRoots) -> Vec<PluginEffect> {
     let effects: Vec<PluginEffect> = []
     for task in package.manifest.postStart {
         effects.push(effect("post-start", task.id, task_request(task), package.target))
@@ -23,6 +40,17 @@ priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
     for def in package.manifest.serviceTypes {
         for file in def.projectFiles {
             effects.push(effect("resolve", def.id, DeclaredRequest { id: file.path.clone(), read: .Some(file.clone()) }, ""))
+        }
+        if def.environmentInputs.is_empty() { continue }
+        let doc = roots.document ?? continue
+        let .Object { keys, values } = doc.get_view("services") ?? continue else { continue }
+        for i in 0..keys.len() {
+            let reference = values[i].get_view("type") ?? continue
+            if (reference.as_str() ?? "").split(":")[0] != def.id { continue }
+            let env = values[i].get_view("environment") ?? continue
+            for name in def.environmentInputs {
+                if env.get_view(name).is_some() { effects.push(environment_effect(def.id, keys[i], name)) }
+            }
         }
     }
     for command in package.manifest.commands {
@@ -33,11 +61,14 @@ priv fn package_effects(package: PackageSnapshot) -> Vec<PluginEffect> {
     effects
 }
 
+priv fn granted(owner: RequestOwner, item: PluginEffect) -> bool needs { PluginStore } fails { PluginError } {
+    let plugin = owner.registration ?? fail .Capability
+    PluginStore.approved(plugin, .Effects { app: owner.project.clone(), digest: item.digest.clone(), target: owner.target.clone() })?
+}
+
 priv fn authorized(owner: RequestOwner, kind: str, request: DeclaredRequest)
     -> bool needs { PluginStore } fails { PluginError } {
-    let plugin = owner.registration ?? fail .Capability
-    let item = effect(kind, owner.command, request, owner.target)
-    PluginStore.approved(plugin, .Effects { app: owner.project.clone(), digest: item.digest, target: owner.target.clone() })?
+    granted(owner, effect(kind, owner.command, request, owner.target))?
 }
 
 pub fn RequestOwner.require_effect(owner: RequestOwner, kind: str, request: DeclaredRequest)

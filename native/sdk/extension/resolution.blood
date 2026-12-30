@@ -3,26 +3,31 @@ namespace sdk
 @derive(std.Json)
 pub struct ResolverHost {
     pub os: str
-    pub user: str
-    pub uid: str
-    pub gid: str
-    pub home: str
     pub arch: str
+}
+
+@derive(std.Json)
+priv struct ResolverService {
+    r#type: str
+    port: Option<u64>
+    environment: Map<str, str>
 }
 
 pub struct ServiceInput {
     pub name: str
     pub appName: str
     pub dataName: str
-    pub service: std.json.Value
+    pub reference: str
+    pub port: Option<u64>
     pub host: ResolverHost
 }
 
 pub struct ResolverFile { pub text: str, pub sha256: str }
 
 // Resolver reads have their own consent, independent of command requests.
-pub service ResolverFiles {
+pub service ResolverInputs {
     fn read(owner: RequestOwner, file: ProjectRead) -> Option<ResolverFile> fails { PluginError };
+    fn environment(owner: RequestOwner, service: str, name: str) -> Option<str> fails { PluginError };
 }
 
 @derive(std.Json)
@@ -39,7 +44,7 @@ priv struct ResolveStep {
     name: str
     appName: str
     dataName: str
-    service: std.json.Value
+    service: ResolverService
     host: ResolverHost
     projectFiles: Vec<FileInput>
 }
@@ -145,19 +150,26 @@ pub fn Plugins.app_features(plugins: Plugins, id: str, facts: ServiceFacts) -> V
 }
 
 priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: ServiceInput) -> TypeResolution
-    needs { PluginWorker, ResolverFiles } fails { PluginError } {
+    needs { PluginWorker, ResolverInputs } fails { PluginError } {
     let owner = request_owner(package, def.id)
     let files: Vec<FileInput> = []
     for file in def.projectFiles {
-        let .Some(reply) = ResolverFiles.read(owner, file)? else {
+        let .Some(reply) = ResolverInputs.read(owner, file)? else {
             files.push(FileInput { path: file.path.clone(), present: false })
             continue
         }
         if reply.text.len() > file.maxBytes { fail .Limit }
         files.push(FileInput { path: file.path.clone(), present: true, text: .Some(reply.text), sha256: .Some(reply.sha256) })
     }
+    let environment = Map.new<str, str>()
+    for name in def.environmentInputs {
+        if ResolverInputs.environment(owner, input.name, name)? is .Some(value) {
+            environment.insert(name.clone(), value.clone())
+        }
+    }
     let step = ResolveStep { name: input.name.clone(), appName: input.appName.clone(), dataName: input.dataName.clone(),
-        service: input.service.clone(), host: input.host.clone(), projectFiles: files }
+        service: ResolverService { r#type: input.reference.clone(), port: input.port, environment },
+        host: input.host.clone(), projectFiles: files }
     let wire = checked_worker(owner, package.source, std.json.encode(step))?
     if (std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution) == "failure" {
         let _ = command_result(wire)?
@@ -169,11 +181,8 @@ priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: Service
 }
 
 pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<ServiceContribution>
-    needs { PluginWorker, ResolverFiles } fails { PluginError } {
-    let config = std.json.encode(input.service)
-    let cursor = std.json.Cursor.new(config)
-    let reference = cursor.str_or("type", "lando") ?? fail .Document
-    let parts = reference.split(":")
+    needs { PluginWorker, ResolverInputs } fails { PluginError } {
+    let parts = input.reference.split(":")
     let id = parts[0]
     for row in plugins.selected {
         if row.info.active && row.info.services.contains(id) && row.info.conflicts.contains(id) { fail .Collision }
@@ -190,7 +199,7 @@ pub fn Plugins.resolve_type(plugins: Plugins, input: ServiceInput) -> Option<Ser
         let key = if version.is_empty() { "default" } else { version.clone() }
         let artifact = def.artifacts.lookup(key)
         if artifact.is_none() && def.extends.is_empty() { fail .Document }
-        let port = cursor.opt_u64("port") ?? fail .Document
+        let port = input.port
         if port is .Some(number) && !valid_port(number) { fail .Document }
         let facts = ServiceFacts { service: input.name.clone(), app: input.appName.clone(), dataName: input.dataName.clone(),
             version: version.clone(), port: if port.is_some() { port } else { def.port } }
