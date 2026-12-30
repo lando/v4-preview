@@ -4,7 +4,11 @@ namespace ops
 /// last applied at the same root.
 pub struct AppSession {
     pub root: str,
+    /// The project folder as it was before anything in it was read.
+    pub pin: trust.ProjectRoot,
     pub paths: state.Paths,
+    /// The Landofile and the plan made from it, as the user is asked about them.
+    pub project: trust.ProjectInput,
     pub desired: plan.AppPlan,
     pub applied: Option<plan.AppliedAppPlan>,
     pub cancel: provider_runtime.CancelToken,
@@ -25,9 +29,14 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     require_supported_host(command, mutates)?
     let paths = installation()?
     let root = app_root(request.cwd)?
-    let desired = plan_app(command, root, paths)?
+    let pin = match trust.observe_project_root(root) {
+        .Ok(value) => value,
+        .Err(refusal) => fail trust_failure(refusal),
+    }
+    let project = load_project(command, root, paths)?
+    let desired = project.plan.clone()
     let applied = applied_at(command, paths, desired)?
-    AppSession { root, paths, desired, applied, cancel: request.cancel, version: request.version.clone() }
+    AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone() }
 }
 
 fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
@@ -54,7 +63,7 @@ fn no_landofile(cwd: str) -> Failure needs { std.sys.Fs } {
     .LandofileNotFound { cwd: cwd.clone(), stopped_at: dir, marker: false }
 }
 
-fn plan_app(command: str, root: str, paths: state.Paths) -> plan.AppPlan
+fn load_project(command: str, root: str, paths: state.Paths) -> trust.ProjectInput
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     let scoped = match landofile.load(.OnDisk { root: root.clone() }).outcome {
         .Ready(value) => value,
@@ -85,15 +94,15 @@ fn plan_app(command: str, root: str, paths: state.Paths) -> plan.AppPlan
     }
     if has_events { fail .NotPorted { command: command.clone(), feature: "The Landofile setting events" } }
     if base.provider != PROVIDER_ID { fail .NotPorted { command: command.clone(), feature: "A provider other than lando" } }
-    executable(base)
+    trust.ProjectInput { document: scoped, plan: executable(base) }
 }
 
 fn blocked_landofile(command: str, root: str, gaps: Vec<landofile.Gap>) -> Failure {
     let feature = "This Landofile"
     for gap in gaps {
         match gap {
-            .HostEnvironment { name, .. } => return .HostApproval { message: "This project needs approval to read $name.", app_root: root.clone() },
-            .ProjectApproval { .. } => return .HostApproval { message: "This project needs approval before it can run.", app_root: root.clone() },
+            .HostEnvironment { name, .. } => feature = "Reading $name from your environment",
+            .ProjectApproval { .. } => feature = "A Landofile that needs approval before it is read",
             .Unreadable { path, .. } => return .Landofile {
                 tag: "LandofileParseError", message: "Lando could not read $path.",
                 remediation: "Check that the file is readable, then retry.", file: path.clone(),
