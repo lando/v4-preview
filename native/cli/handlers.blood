@@ -1,0 +1,29 @@
+namespace lando
+
+fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+    if id == "meta:version" { return .Some(print_version(inv, host)) }
+    if id == "meta:completion" { return .Some(completion_script(inv)) }
+    if id == "meta:shellenv" { return .Some(shellenv(inv)) }
+    if id == "meta:recipes:list" { return .Some(recipes(id, inv)) }
+    if id == "meta:recipes:describe" { return .Some(recipes(id, inv)) }
+    if id == "meta:templates:describe" { return .Some(describe_template(inv, host)) }
+    if id == "app:config" { return .Some(authored(id, inv)) }
+    if id == "app:config:validate" { return .Some(authored(id, inv)) }
+    if id == "app:config:lint" { return .Some(lint(inv)) }
+    if id == "experimental:config:fold" { return .Some(fold(inv)) }
+    .None
+}
+
+fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+    if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
+    if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
+        return .Some(finish(inv, static_cache_refresh()))
+    }
+    if destroy_preview_args(inv) { return .Some(destroy_preview()) }
+    if app_info_args(inv) is .Some(services) { return .Some(app_info(services)) }
+    if doctor_invocation(inv) { return .Some(doctor_request(inv) ?? unsupported(inv)) }
+    if start_preview_invocation(inv) is .Some(request) { return .Some(start_preview(request)) }
+    if canonical(inv.command) == "meta:plugin:inspect" { return plugin_inspect(inv) }
+    if canonical(inv.command) == "meta:plugin:run" { return plugin_run(inv) }
+    .None
+}
