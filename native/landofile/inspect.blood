@@ -18,6 +18,20 @@ pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs, std.
     from_config(doc, parsed)
 }
 
+pub fn inspect_recipe_yaml(root: str) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    let file = std.path.join(root, ".lando.yml")
+    let content = read_checked_canonical_text(root)?
+    let doc = config.document()
+    let parsed = parsed_root(mut doc, file, "canonical", content, Scope { root: root.clone() })?
+    if lando3_layer(doc, parsed) {
+        fail Error { tag: "Lando3LandofileDetected", file: file.clone(),
+            message: "$file is written for Lando 3. Convert it before using this app with Lando 4.",
+            remediation: "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first." }
+    }
+    from_config(doc, parsed)
+}
+
 pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
     needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
     let inputs = read_layers(root)?

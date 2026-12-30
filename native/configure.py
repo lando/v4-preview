@@ -203,6 +203,7 @@ def write_handlers():
         ("meta:templates:describe", "describe_template(inv, host)"),
         ("app:config", "app_config_read(id, inv)"),
         ("app:config:explain", "app_config_explain(id, inv)"),
+        ("app:config:migrate", "app_config_migrate(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
         ("app:trust", "app_trust(inv)"),
