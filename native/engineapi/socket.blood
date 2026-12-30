@@ -23,6 +23,7 @@ pub enum Endpoint {
 
 // Per-request limits. A non-negative cancel_fd is a pipe or socketpair read end
 // that the caller owns; readability, EOF or an error on it cancels the request.
+@derive(Copy, Eq)
 pub struct Control {
     pub cancel_fd: i32 = -1,
     pub deadline_ms: u64 = 0,
@@ -185,8 +186,8 @@ fn Connection.recv_once(mut c: Connection) -> i64 needs { std.sys.Net } fails { 
         .Ok(n) => n.to_i64(),
         .Err(error) => match error.kind {
             .WouldBlock => -1,
-            .BrokenPipe => 0,
-            .Other { code } => if code == std.os.ECONNRESET { 0 } else { fail .Io },
+            .BrokenPipe => fail .Closed,
+            .Other { code } => if code == std.os.ECONNRESET { fail .Closed } else { fail .Io },
             _ => fail .Io,
         },
     }
