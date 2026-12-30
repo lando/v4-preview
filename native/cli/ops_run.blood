@@ -48,20 +48,56 @@ layer HiddenSecrets(values: std.sync.Shared<std.sync.Mutex<Vec<str>>>): ops.Secr
     }
 }
 
-/// A value can come back in any text, such as an engine's answer. In JSON it is written escaped.
+/// How a program can print `values`, as the reference's output layers spell them: with either
+/// line ending, URI-encoded, escaped in JSON, and in base64. A spelling too plain to tell from
+/// ordinary output is left out, as it is there.
+fn hidden_spellings(values: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for value in values {
+        let endings: Vec<str> = [value.clone()]
+        if value.contains("\n") {
+            let lf = std.text.replace(value, "\r\n", "\n")
+            endings.push(lf.clone())
+            endings.push(std.text.replace(lf, "\n", "\r\n"))
+        }
+        for spelling in endings {
+            let strict = planner.encode_uri_component(spelling)
+            let loose = strict.clone()
+            for (escaped, plain) in [("%21", "!"), ("%2A", "*"), ("%27", "'"), ("%28", "("), ("%29", ")")] {
+                loose = std.text.replace(loose, escaped, plain)
+            }
+            let quoted = std.json.encode(spelling)
+            let bytes = std.bytes.of_str(spelling)
+            for variant in [spelling.clone(), loose, strict, quoted[1..quoted.len() - 1].clone(),
+                std.enc.base64_str(bytes.view_of(), .Standard), std.enc.base64_str(bytes.view_of(), .StandardNoPad),
+                std.enc.base64_str(bytes.view_of(), .Url), std.enc.base64_str(bytes.view_of(), .UrlNoPad)] {
+                if ops.usable_redaction(variant) && !out.contains(variant) { out.push(variant.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// A value can come back in any text, such as an engine's answer or what a container printed.
 fn without_secrets(move response: support.Response, values: Vec<str>) -> support.Response {
     if values.is_empty() { return response }
-    let tokens = values.clone()
-    for value in values {
-        let quoted = std.json.encode(value)
-        let escaped = quoted[1..quoted.len() - 1].clone()
-        if escaped != value { tokens.push(escaped) }
-    }
-    let hide = ui.redactor(tokens)
+    let hide = ui.redactor(hidden_spellings(values))
     response.text = hide.literals(response.text)
     response.notice = hide.literals(response.notice)
     response.events = [hide.literals(event) for event in response.events]
     response
+}
+
+test "what a secret store supplied is hidden in every spelling the reference hides" {
+    let shown = support.Response {
+        text: "{\"error\":\"auth s3cr3t-Demo/Value+1 failed\",\"header\":\"Basic czNjcjN0LURlbW8vVmFsdWUrMQ==\",\"quoted\":\"say \\\"hi\\\" 4ever\"}",
+        notice: "retry with ?token=s3cr3t-Demo%2FValue%2B1", events: ["line one\r\nline two", "port 1234"],
+    }
+    let hidden = without_secrets(move shown, ["s3cr3t-Demo/Value+1", "say \"hi\" 4ever", "line one\nline two", "1234"])
+    assert hidden.text == "{\"error\":\"auth [redacted] failed\",\"header\":\"Basic [redacted]\",\"quoted\":\"[redacted]\"}"
+    assert hidden.notice == "retry with ?token=[redacted]"
+    // Four digits are too common to hide, so they hide nothing.
+    assert hidden.events == ["[redacted]", "port 1234"]
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
