@@ -37,6 +37,60 @@ priv fn default_podman_endpoint() -> bool needs { CompletionSymbols } {
     true
 }
 
+// Admit only the static Node service type verified against compiled TS.
+priv fn info_desired_plan(content: str, shape: StaticPreviewApp) -> Option<app.Plan> {
+    let doc = config.document()
+    let .Ok(root) = try config.parse(mut doc, ".lando.yml", "canonical", content) else { return .None }
+    let .Some(services) = doc.get(root, "services") else { return .None }
+    let declarations = Vec.new<app.Service>()
+    for name in shape.services {
+        let .Some(service) = doc.get(services, name) else { return .None }
+        let .Some(kind) = doc.get(service, "type") else { return .None }
+        if doc.nodes[kind].text != "node:22" || !static_slug(name) { return .None }
+        declarations.push(app.Service { name: name.clone(), reference: "node:22" })
+    }
+    let .Ok(plan) = try app.plan(app.Config { name: shape.name.clone(), services: declarations }, app.builtins()) else { return .None }
+    if plan.primary.is_empty() { return .None }
+    for item in plan.services { if item.typeId != "node:22" { return .None } }
+    .Some(plan)
+}
+
+@derive(std.Json)
+priv struct DesiredInfoRow {
+    app: str,
+    service: str,
+    api: u64 = 4,
+    type: str,
+    provider: str,
+    primary: bool,
+    status: str,
+    runtimeObserved: bool,
+    @std.Json(omit_empty) parked: Option<bool> = .None,
+}
+
+priv fn info_desired_rows(plan: app.Plan, id: str, observed: Vec<provider.AppService>) -> Vec<DesiredInfoRow> {
+    let result = Vec.new<DesiredInfoRow>()
+    for service in plan.services {
+        let name = service.config.name
+        let row = DesiredInfoRow { app: plan.name.clone(), service: name.clone(),
+            type: service.typeId.clone(), provider: id.clone(), primary: plan.primary == name,
+            status: "unknown", runtimeObserved: false }
+        for seen in observed {
+            if seen.service == name {
+                row.runtimeObserved = true
+                row.parked = seen.parked
+                row.status = match seen.status {
+                    "exited" | "created" | "dead" | "removing" | "absent" => "stopped",
+                    "running" | "paused" | "restarting" => seen.status.clone(),
+                    _ => "unknown",
+                }
+            }
+        }
+        result.push(row)
+    }
+    result
+}
+
 fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys.Env, std.sys.Fs, provider.Transport } {
     let refused = unsupported(Invocation { command: "app:info", format: "json" })
     let started = DoctorHost.monotonic()
@@ -47,6 +101,7 @@ fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys
     // The admitted shape consists solely of a literal name and service types.
     // It grants no named env, secret, host bind, plugin or hook access.
     let .Some(app) = static_preview_app(source.text) else { return refused }
+    if !view_atom(app.name) { return refused }
     for service in app.services { if !view_atom(service) { return refused } }
     let .Ok(env) = try std.sys.Env.var_strict("LANDO_PROVIDER") else { return refused }
     let env_input: selection.Input = if env is .Some(id) { .Value(id.clone()) } else { .Absent }
@@ -105,6 +160,20 @@ fn app_info() -> support.Response needs { CompletionSymbols, DoctorHost, std.sys
     if !(observation.source is .SelectedEndpoint) { return unavailable }
     let .Listed(rows) = observation.result else { return unavailable }
     for row in rows { if !app.services.contains(row.service) { return unavailable } }
+    if data_present == 0 && CompletionSymbols.directory(data, 1) == 1 {
+        if info_desired_plan(source.text, app) is .Some(plan) {
+            let name = std.json.encode(plan.name)
+            let services = std.json.encode(info_desired_rows(plan, id, rows))
+            if preview_roots(root, true) != .Some(roots.clone()) || read_destroy_source(root) != .Some(source.clone()) {
+                return refused
+            }
+            if CompletionSymbols.directory(data, 1) != 1 { return unavailable }
+            let .Some(final) = info_observation(source, origin, id) else { return unavailable }
+            if (try host_read_remaining(context, final, DoctorHost.monotonic())).is_err() { return unavailable }
+            let body = "{\"app\":$name,\"providerId\":\"$id\",\"observationSource\":\"selected-endpoint\",\"services\":$services}"
+            return support.line(support.envelope("app:info", true, body))
+        }
+    }
     let services = std.json.encode(rows)
     let body = "{\"providerId\":\"$id\",\"observationSource\":\"selected-endpoint\",\"services\":$services}"
     support.line(support.envelope("app:info", true, body))

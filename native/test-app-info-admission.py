@@ -59,6 +59,7 @@ def check(binary):
             assert result.returncode == status and result.stderr == b"", result
             assert state() == before
             assert b"SyntheticPrivateValue" not in result.stdout and str(root).encode() not in result.stdout
+            assert b"sk-canary" not in result.stdout
             assert b"a" * 64 not in result.stdout
             doc = json.loads(result.stdout)
             assert doc["ok"] == (status == 0)
@@ -118,6 +119,7 @@ def check(binary):
             done.result()
         print("Silent peer was closed within the outer budget")
         for body in (
+            original.replace("name: oracle", "name: sk-canary"),
             original.replace("type: node:22", 'type: node:22\n    environment: {VALUE: "{{ env.SyntheticPrivateValue }}"}'),
             original.replace("type: node:22", "type: node:22\n    environment: {VALUE: '${secret:SyntheticPrivateValue}'}"),
             original.replace("type: node:22", "type: node:22\n    volumes: ['../SyntheticPrivateValue:/data:ro']"),
@@ -145,7 +147,7 @@ def check(binary):
             pass
         else:
             raise AssertionError("Rejected app admission connected")
-        print("Two endpoint refusals and eight denied inputs made zero connects; all fixture trees preserved")
+        print("Two endpoint refusals and nine denied inputs made zero connects; all fixture trees preserved")
 
 
 if __name__ == "__main__":
