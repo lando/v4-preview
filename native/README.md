@@ -292,12 +292,12 @@ It never treats the remainder of that protocol as global flags.
   standalone manifest and excludes its stdin inspector and Stdio grant.
   The staged input adapter imports the pure config package with an empty
   grant. The CLI uses only bundled recipe metadata and service projections.
-- The CLI grants UI Env and Stdio, and discovery and configcli Fs, Env
-  and Stdio. The SDK and config parser receive empty grants. Authored views
-  and discovery pass captured bytes to the pure config API. Only the
+- The CLI grants UI Env and Stdio, and configcli Fs, Env and Stdio.
+  The SDK and config parser receive empty grants. Authored views
+  pass captured bytes to the pure config API. Only the
   diagnostic fold delegates directory acquisition to configcli.
-  Configuration stages `.local/config`, `.local/configcli` and
-  `.local/discovery` as siblings so the declared `../config` dependency
+  Configuration stages `.local/config` and `.local/configcli`
+  as siblings so the declared `../config` dependency
   resolves. The workspace supplies the Blood pin after checking the
   standalone config pin and matching YAML lock. The product builds
   `lando.main`. Standalone test entries stay unreachable. If a file was

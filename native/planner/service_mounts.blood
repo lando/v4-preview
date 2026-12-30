@@ -1,0 +1,193 @@
+namespace planner
+
+// Turns the mounts a Landofile writes and the ones features add into one
+// ordered list. An authored mount replaces a feature mount at its target.
+
+const INLINE_MAX_BYTES: u64 = 65536
+const LOCAL_CA_TARGET: str = "/etc/lando/certs/lando-local-ca.pem"
+
+struct AuthoredMounts {
+    mounts: Vec<plan.MountPlan> = [],
+}
+
+fn claim_mount(mut claimed: AuthoredMounts, path: Vec<str>, mount: plan.MountPlan) -> std.Result<(), Issue> {
+    if !has_mount_target(claimed.mounts, mount_target(mount)) {
+        claimed.mounts.push(mount.clone())
+        return .Ok(())
+    }
+    .Err(validation_issue(path, "Multiple mounts claim ${mount_target(mount)}.", "Keep only one entry at this destination."))
+}
+
+fn is_path_source(source: str) -> bool {
+    source.starts_with(".") || source.starts_with("/") || source.starts_with("~")
+}
+
+fn authored_bind(ctx: PlannerContext, source: str, target: str, read_only: bool, creates_source: bool) -> plan.MountPlan {
+    let home_relative = source == "~" || source.starts_with("~/")
+    let absolute = source.starts_with("/")
+    let resolved = if home_relative { "${ctx.host.home}${source[1..]}" }
+        else if absolute { source.clone() } else { "${ctx.app_root}/${source}" }
+    .Bind { value: plan.BindMountPlan {
+        source: lang_normalize_posix(resolved), target: target.clone(), read_only,
+        create_host_path: if creates_source { .None } else { .Some(false) },
+        realization: .Passthrough, origin: .Some(.Authored),
+        relative_to: if home_relative || absolute { .None } else { .Some(.App) },
+    } }
+}
+
+struct MountEntry {
+    kind: str,
+    source: str,
+    target: str,
+    read_only: bool = false,
+}
+
+// `source:target:mode`. A source that is no path names a volume, and an entry
+// with only a target gets a volume of its own.
+fn short_mount(path: Vec<str>, spec: str) -> std.Result<MountEntry, Issue> {
+    let parts = spec.split(":")
+    if parts.len() == 1 { return .Ok(MountEntry { kind: "volume", source: "", target: spec.clone() }) }
+    if parts.len() > 3 || parts[0].is_empty() || parts[1].is_empty() { return .Err(unsupported_setting(path)) }
+    let entry = MountEntry { kind: if is_path_source(parts[0]) { "bind" } else { "volume" }, source: parts[0].clone(), target: parts[1].clone() }
+    if parts.len() == 3 {
+        for token in parts[2].split(",") {
+            match token {
+                "ro" => entry.read_only = true,
+                "rw" => entry.read_only = false,
+                _ => return .Err(unsupported_setting(path)),
+            }
+        }
+    }
+    .Ok(entry)
+}
+
+// One entry of `mounts` or Compose `volumes`. Compose names every kind but a bind.
+fn authored_mount(ctx: PlannerContext, draft: ServiceDraft, path: Vec<str>, raw: std.json.Value) -> std.Result<plan.MountPlan, Issue> {
+    let entry = if raw is .Str { value } { short_mount(path, value)? } else {
+        MountEntry {
+            kind: object_str(raw, "type") ?? "bind", source: object_str(raw, "source") ?? "", target: object_str(raw, "target") ?? "",
+            read_only: object_field(raw, "readOnly") is .Some(.Bool { value: true }),
+        }
+    }
+    let target = container_target(path, entry.target)?
+    if entry.source.contains("\\") { return .Err(unsupported_setting(path)) }
+    if entry.kind != "bind" && object_field(raw, "createHostPath") is .Some(_) {
+        return .Err(validation_issue(path, "Mount createHostPath applies only to bind mounts.", "Remove createHostPath or change this mount to a host bind."))
+    }
+    match entry.kind {
+        "bind" => {
+            if entry.source.is_empty() { return .Err(validation_issue(path, "Bind mount at ${target} requires a source.", "Set source to a host path.")) }
+            .Ok(authored_bind(ctx, entry.source, target, entry.read_only, !(object_field(raw, "createHostPath") is .Some(.Bool { value: false }))))
+        },
+        "volume" => {
+            if is_path_source(entry.source) { return .Err(unsupported_setting(path)) }
+            let store = if entry.source.is_empty() { storage_store_name(ctx.data_slug, store_owner(draft), target) } else { app_store_name(ctx.data_slug, entry.source) }
+            .Ok(.Volume { value: plan.VolumeMountPlan { store, target, read_only: entry.read_only, origin: .Some(.Authored) } })
+        },
+        "tmpfs" => {
+            if !entry.source.is_empty() { return .Err(unsupported_setting(path)) }
+            .Ok(.Tmpfs { value: plan.TmpfsMountPlan { target, read_only: entry.read_only, origin: .Some(.Authored) } })
+        },
+        "inline" => {
+            let content = object_str(raw, "content") ?? return .Err(unsupported_setting(path))
+            if content.len() > INLINE_MAX_BYTES {
+                return .Err(validation_issue(path, "The inline content for ${target} must be UTF-8 text of at most 64 KiB.",
+                    "Keep a larger or binary file on the host and mount it with source, or with configs.<name>.file."))
+            }
+            .Ok(.Inline { value: plan.InlineMountPlan { target, content, mode: 292, origin: .Some(.Authored) } })
+        },
+        _ => .Err(unsupported_setting(path)),
+    }
+}
+
+fn authored_mounts(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<Vec<plan.MountPlan>, Issue> {
+    let lando = AuthoredMounts {}
+    for store in draft.stores {
+        if !(store.origin is .Authored) { continue }
+        claim_mount(mut lando, ["services", draft.name.clone(), "storage"], .Volume { value: plan.VolumeMountPlan {
+            store: store.name.clone(), target: store.target.clone(), read_only: false, origin: .Some(.Authored),
+        } })?
+    }
+    for i in 0..draft.config.mounts.len() {
+        let path: Vec<str> = ["services", draft.name.clone(), "mounts", "${i}"]
+        claim_mount(mut lando, path, authored_mount(ctx, draft, path, draft.config.mounts[i])?)?
+    }
+    let compose = AuthoredMounts {}
+    for i in 0..draft.config.volumes.len() {
+        let path: Vec<str> = ["services", draft.name.clone(), "volumes", "${i}"]
+        claim_mount(mut compose, path, authored_mount(ctx, draft, path, draft.config.volumes[i])?)?
+    }
+    let out: Vec<plan.MountPlan> = []
+    for mount in compose.mounts { if !has_mount_target(lando.mounts, mount_target(mount)) { out.push(mount.clone()) } }
+    for mount in lando.mounts { out.push(mount.clone()) }
+    .Ok(out)
+}
+
+fn feature_mounts(draft: ServiceDraft) -> Vec<plan.MountPlan> {
+    let mounts: Vec<plan.MountPlan> = []
+    if draft.app_mount is .Some(app) {
+        mounts.push(.Bind { value: plan.BindMountPlan {
+            source: app.source.clone(), target: app.target.clone(), read_only: app.read_only,
+            realization: .Passthrough, role: .Some(.App),
+            excludes: .Some(app.excludes.clone()), includes: .Some(app.includes.clone()),
+            origin: .Some(.Service), relative_to: .Some(.App),
+        } })
+    }
+    for mount in draft.mounts { mounts.push(mount.clone()) }
+    for store in draft.stores {
+        if store.origin is .Authored { continue }
+        mounts.push(.Volume { value: plan.VolumeMountPlan {
+            store: store.name.clone(), target: store.target.clone(), read_only: false, origin: .Some(store.origin),
+        } })
+    }
+    mounts
+}
+
+// The mounts a service declares, before Lando adds shadows, a home and its CA.
+fn declared_mounts(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<Vec<plan.MountPlan>, Issue> {
+    let authored = authored_mounts(ctx, draft)?
+    let declared = AuthoredMounts {}
+    for mount in feature_mounts(draft) {
+        if has_mount_target(authored, mount_target(mount)) { continue }
+        claim_mount(mut declared, ["services", draft.name.clone(), "mounts"], mount)?
+    }
+    for mount in authored { declared.mounts.push(mount.clone()) }
+    .Ok(declared.mounts)
+}
+
+fn has_app_mount(mounts: Vec<plan.MountPlan>) -> bool {
+    mounts.any({ mount => if mount is .Bind { value } { value.role is .Some(.App) } else { false } })
+}
+
+// Each app path a family excludes lives in a volume instead of the host tree.
+fn shadow_excludes(ctx: PlannerContext, draft: ServiceDraft, mut mounts: Vec<plan.MountPlan>) -> std.Result<(), Issue> {
+    let .Some(app) = draft.app_mount else { return .Ok(()) }
+    for exclude in app.excludes {
+        let path: Vec<str> = ["services", draft.name.clone(), "appMount", "excludes"]
+        let target = container_target(path, "${app.target}/${exclude}")?
+        if !below(app.target, target) {
+            return .Err(validation_issue(path, "Mount exclude ${exclude} resolves outside ${app.target}.",
+                "Use a relative path beneath the mount, without .. segments that leave it."))
+        }
+        if has_mount_target(mounts, target) { continue }
+        mounts.push(.Volume { value: plan.VolumeMountPlan {
+            store: shadow_store_name(ctx.data_slug, store_owner(draft), target), target, read_only: false, origin: .Some(.Derived),
+        } })
+    }
+    .Ok(())
+}
+
+// A tmpfs starts empty and root-owned, so the project user could not write it.
+fn own_tmpfs(mounts: Vec<plan.MountPlan>, project: Option<plan.ServiceProjectUser>) -> Vec<plan.MountPlan> {
+    let .Some(user) = project else { return mounts.clone() }
+    let out: Vec<plan.MountPlan> = []
+    for mount in mounts {
+        let .Tmpfs { value: tmpfs } = mount.clone() else {
+            out.push(mount.clone())
+            continue
+        }
+        tmpfs.options = .Some("uid=${user.uid},gid=${user.gid},mode=0770")
+        out.push(.Tmpfs { value: tmpfs })
+    }
+    out
+}

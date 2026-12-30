@@ -5,6 +5,16 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { NODE_PACKAGE_CACHE_PRELOAD_SOURCE } from "../../plugins/service-lando/src/services/node-package-cache.ts";
 import { landoErrorPageBytes } from "../../plugins/service-lando/src/services/http-errors.ts";
+import { adminerPlugin } from "../../plugins/service-lando/src/services/_adminer-plugin.ts";
+import {
+  MSMTP_SUPPORTED_FAMILIES,
+  msmtpBuildKeyInput,
+  msmtpBuildStepCommand,
+  msmtpPinFor,
+} from "../../plugins/service-lando/src/services/php-msmtp.ts";
+import { phpXhprofCollector, phpXhprofIni } from "../../plugins/service-lando/src/services/_xhprof-collector.ts";
+import { isScheduleZoneName } from "../../plugins/schedule/src/jobs.ts";
+import { phpXhprofTooling } from "../../plugins/service-lando/src/services/php-xhprof.ts";
 import { serviceTypes } from "../../plugins/service-lando/src/index.ts";
 import { CORE_SERVICE_ENV_KEYS } from "../../sdk/src/schema/generated/core-service-env.ts";
 import {
@@ -93,6 +103,33 @@ function dataTables() {
   return outLines;
 }
 
+// Image facts of every bundled service type: published artifacts, and the accounts inside them.
+function catalogTables() {
+  const outLines = ["", "pub fn catalog_type(id: str) -> Option<CatalogType> {", "    match id {"];
+  for (const [id, type] of serviceTypes) {
+    const { artifacts = {}, identity, versions } = type;
+    const fields = [];
+    if (versions !== undefined) fields.push("versioned: true");
+    const images = Object.entries(artifacts).map(([version, image]) => `(${raw(version)}, ${raw(image)})`);
+    if (images.length > 0) fields.push(`artifacts: [${images.join(", ")}]`);
+    if (identity !== undefined) {
+      const homes = Object.entries(identity.homes).map(([user, home]) => `(${raw(user)}, ${raw(home)})`);
+      const parts = [`default_user: ${raw(identity.defaultUser)}`, `homes: [${homes.join(", ")}]`];
+      if (identity.preparedHomes !== undefined) parts.push(`prepared_homes: ${vecStr(identity.preparedHomes)}`);
+      if (identity.projectUser !== undefined) {
+        const { name, uid, gid } = identity.projectUser;
+        parts.push(`project_user: .Some(plan.ServiceProjectUser { name: ${raw(name)}, uid: ${uid}, gid: ${gid} })`);
+      }
+      const launcher = identity.projectUserDefault?.launcherImage;
+      if (launcher !== undefined) parts.push(`launcher_image: .Some(${raw(launcher)})`);
+      fields.push(`identity: .Some(ImageIdentity { ${parts.join(", ")} })`);
+    }
+    outLines.push(`        ${raw(id)} => .Some(CatalogType { ${fields.join(", ")} }),`);
+  }
+  outLines.push("        _ => .None,", "    }", "}");
+  return outLines;
+}
+
 function dataVersionLiteral(contract, upgradeOverride) {
   const opt = (value, fn) => (value === undefined ? ".None" : `.Some(${fn(value)})`);
   const strings = (values) => vecStr(values);
@@ -146,8 +183,8 @@ function dataVersionFunctions() {
   outLines.push(
     "",
     "pub fn postgres_migration(settings: Vec<str>) -> plan.ServiceDataMigration {",
-    "    let dump_command: Vec<str> = [\"bash\".clone(), \"-c\".clone(), " + raw(dump.command[2]) + ", \"lando-postgres-migration\".clone()]",
-    "    let load_command: Vec<str> = [\"bash\".clone(), \"-c\".clone(), " + raw(load.command[2]) + ", \"lando-postgres-migration\".clone()]",
+    "    let dump_command: Vec<str> = [\"bash\", \"-c\", " + raw(dump.command[2]) + ", \"lando-postgres-migration\"]",
+    "    let load_command: Vec<str> = [\"bash\", \"-c\", " + raw(load.command[2]) + ", \"lando-postgres-migration\"]",
     "    let file: Option<str> = .None",
     "    for setting in settings.clone() {",
     "        let prefix = \"config_file=\"",
@@ -180,12 +217,47 @@ function dataVersionFunctions() {
   return outLines;
 }
 
+const msmtpRows = MSMTP_SUPPORTED_FAMILIES.map((family) => {
+  const pin = msmtpPinFor(family);
+  const command = msmtpBuildStepCommand(pin, { host: "{{HOST}}", port: "{{PORT}}" });
+  return `        ${JSON.stringify(family)} => .Some((${raw(command)}, ${raw(JSON.stringify(msmtpBuildKeyInput(pin)))})),`;
+});
+const msmtpFn = `// The build command that installs msmtp, and what identifies the package it installs.
+fn msmtp_step(family: str) -> Option<(str, str)> {
+    match family {
+${msmtpRows.join("\n")}
+        _ => .None,
+    }
+}`;
+
+const xhprofTask = phpXhprofTooling("", "on", { via: "apache", port: 80, webroot: "" }).xhprof;
+const xhprofFns = `fn php_xhprof_collector(start: str) -> str {
+    if start == "on" { ${raw(phpXhprofCollector("on"))} } else { ${raw(phpXhprofCollector("off"))} }
+}
+
+fn php_xhprof_ini() -> str { ${raw(phpXhprofIni)} }
+
+fn php_xhprof_script() -> str { ${raw(xhprofTask.cmd[2])} }
+
+fn php_xhprof_status_script() -> str { ${raw(xhprofTask.cmd[4])} }`;
+
+const zones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])].filter(isScheduleZoneName).sort();
+
 const lines = [
   "namespace planner",
   "",
   "// Generated by generate_plan_data.mjs from the reference service modules.",
   "",
   `pub fn node_cache_preload() -> str { ${raw(NODE_PACKAGE_CACHE_PRELOAD_SOURCE)} }`,
+  "",
+  `pub fn adminer_plugin() -> str { ${raw(adminerPlugin)} }`,
+  "",
+  msmtpFn,
+  "",
+  xhprofFns,
+  "",
+  "// Every name has a space on both sides.",
+  `fn time_zones() -> str { ${raw(` ${zones.join(" ")} `)} }`,
   "",
   "pub fn error_page(status: str) -> str {",
   "    match status {",
@@ -201,6 +273,7 @@ const lines = [
   "}",
   "",
   ...dataTables(),
+  ...catalogTables(),
   ...dataVersionFunctions(),
   "",
 ];
@@ -209,6 +282,7 @@ if (process.argv.includes("--write")) {
   writeFileSync(out, content);
   console.log(`wrote ${out}`);
   await Bun.spawnSync(["bun", join(here, "generate_php_data.mjs"), "--write"], { stdout: "inherit" });
+  await Bun.spawnSync(["bun", join(here, "generate_lang_data.mjs"), "--write"], { stdout: "inherit" });
 } else {
   const current = readFileSync(out, "utf8");
   if (current !== content) {
@@ -217,4 +291,6 @@ if (process.argv.includes("--write")) {
   }
   const php = Bun.spawnSync(["bun", join(here, "generate_php_data.mjs")], { stdout: "inherit", stderr: "inherit" });
   if (php.exitCode !== 0) process.exit(php.exitCode ?? 1);
+  const lang = Bun.spawnSync(["bun", join(here, "generate_lang_data.mjs")], { stdout: "inherit", stderr: "inherit" });
+  if (lang.exitCode !== 0) process.exit(lang.exitCode ?? 1);
 }

@@ -17,10 +17,20 @@ pub struct Node {
     pub line: u64,
     pub column: u64,
     pub directive: str = "",
+    // The parsed node this one came from. Folds and evaluation carry it along.
+    pub written: Option<u64> = .None,
+}
+
+// The root of one file before any fold. Its text may come out of a template.
+@derive(Copy)
+pub struct ParsedFile {
+    pub root: u64,
+    pub rendered: bool = false,
 }
 
 pub struct Document {
     pub nodes: Vec<Node> = Vec.new<Node>(),
+    pub parsed: Vec<ParsedFile> = Vec.new<ParsedFile>(),
     priv expanded_ports: u64 = 0,
     // Only the canonical diagnostic projection needs YAML key positions.
     priv capture_keys: bool = false,
@@ -33,6 +43,7 @@ pub fn document() -> Document { Document {} }
 
 pub fn Document.add(mut doc: Document, move node: Node) -> u64 {
     let id = doc.nodes.len()
+    if node.written is .None { node.written = .Some(id) }
     doc.nodes.push(move node)
     id
 }
@@ -74,7 +85,7 @@ pub fn unsupported(node: Node, path: str, message: str) -> Diagnostic {
 }
 
 priv fn blank_like(source: Node, kind: Kind) -> Node {
-    Node { kind, file: source.file.clone(), layer: source.layer.clone(), line: source.line, column: source.column }
+    Node { kind, file: source.file.clone(), layer: source.layer.clone(), line: source.line, column: source.column, written: source.written }
 }
 
 priv fn put_child(mut out: Node, key: str, id: u64) {

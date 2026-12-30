@@ -33,6 +33,7 @@ second=$!
 wait "$first"
 wait "$second"
 [[ -s $default/rootCA.pem && -s $default/rootCA-key.pem && $(stat -c '%a' "$default/rootCA-key.pem") == 600 ]]
+[[ ! -e $default/.lando-root-pending ]]
 before=$(sha256sum "$default/rootCA.pem" "$default/rootCA-key.pem")
 stop_both
 printf 'Two native setups shared one CA across separate empty homes.\n'
@@ -46,9 +47,11 @@ openssl verify -CAfile "$default/rootCA.pem" -verify_hostname app.test "$home/is
 [[ $(sha256sum "$default/rootCA.pem" "$default/rootCA-key.pem") == "$before" ]]
 
 mv -- "$default/rootCA-key.pem" "$home/saved-native-key.pem"
+mkdir -m 700 "$default/.lando-root-pending"
 cert=$(sha256sum "$default/rootCA.pem")
 run "$home" '' "$native" "${flags[@]}"
 [[ ! -e $default/rootCA-key.pem && $(sha256sum "$default/rootCA.pem") == "$cert" ]]
+[[ ! -e $default/.lando-root-pending ]]
 mv -- "$home/saved-native-key.pem" "$default/rootCA-key.pem"
 printf 'A certificate-only CAROOT was preserved; no new private key was made.\n'
 
@@ -68,6 +71,7 @@ run "$peer" "$interrupted" strace -o "$peer/links.log" -e trace=link,linkat \
 cert=$(sha256sum "$interrupted/rootCA.pem")
 run "$peer" "$interrupted" "$native" "${flags[@]}"
 [[ $(sha256sum "$interrupted/rootCA.pem") == "$cert" && -s $interrupted/rootCA-key.pem ]]
+[[ ! -e $interrupted/.lando-root-pending ]]
 run "$peer" "$interrupted" "$probe" sign "$interrupted/rootCA.pem" "$interrupted/rootCA-key.pem" >"$peer/after-kill.pem"
 openssl verify -CAfile "$interrupted/rootCA.pem" -verify_hostname app.test "$peer/after-kill.pem"
 printf 'SIGKILL between CA publication links recovered the original certificate and matching key.\n'

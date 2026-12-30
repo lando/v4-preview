@@ -35,19 +35,14 @@ priv fn cache_refusal(id: str, inv: Invocation, detail: str) -> support.Response
 
 priv fn cache_plan(app: CacheApp, paths: state.Paths, data_name: str, now: std.time.Timestamp,
     files: Map<str, planner.FileFact>) -> Result<plan.AppPlanBase, planner.Issue> needs { std.sys.Env } {
-    let raw = app.document.document
-    let .Ok(document) = try std.json.decode<planner.Document>(raw.encode()) else {
-        return .Err(planner.unsupported_setting(["document"]))
-    }
     let os = match paths.host { .Linux | .Wsl => "linux", .Darwin => "darwin", .Win32 => "win32" }
     let facts = planner.HostFacts {
         os, home: std.sys.Env.var("HOME") ?? "", user: std.sys.Env.var("USER") ?? "",
         uid: "${std.os.current_euid() ?? 1000}", gid: "${std.os.current_egid() ?? 1000}",
         arch: if std.os.host_arch() is .Some(.Aarch64) { "arm64" } else { "x64" },
     }
-    try planner.plan_app(move planner.LoadScoped { document, source: app.document.entry_file.clone(),
-        raw_document: .Some(raw.clone()) }, move facts,
-        move planner.PlanConfig { app_root: app.document.root.clone(), data_root: paths.roots.user_data_root.clone(),
+    try planner.plan_app(app.document, move facts,
+        move planner.PlanConfig { data_root: paths.roots.user_data_root.clone(),
             data_name: data_name.clone(), resolved_at: std.time.format_rfc3339(now), files: files.clone() })
 }
 

@@ -51,10 +51,12 @@ priv fn mapped(err: config.Diagnostic) -> Error { Error.from_config(err) }
 
 priv fn parsed_root(mut doc: config.Document, file: str, layer: str, content: str, env: Scope) -> u64 fails { Error } {
     let rendered = render_landofile(file, content, env)?
-    try { config.parse(mut doc, file, layer, rendered)? } catch {
+    let root = try { config.parse(mut doc, file, layer, rendered)? } catch {
         config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
             fail mapped(config.Diagnostic { tag, file, layer, line, column, path, message, remediation }),
     }
+    if detect_engine(content) is .Some(_) && doc.parsed.len() > 0 { doc.parsed[doc.parsed.len() - 1].rendered = true }
+    root
 }
 
 priv fn merged(mut doc: config.Document, base: u64, overlay: u64) -> u64 fails { Error } {
@@ -333,7 +335,8 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     scope.env = env.env.clone()
     let pending: Vec<Site> = []
     let issues: Vec<Error> = []
-    let evaluated = eval_sites(mut doc, root, scope, [], mut pending, mut issues)?
+    let written = written_values(doc)
+    let evaluated = eval_sites(mut doc, root, scope, [], written, mut pending, mut issues)?
     if issues.len() > 0 {
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }
@@ -366,7 +369,7 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }
     let origins = Origins {}
-    collect_origins(doc, ordered, [], mut origins)
+    collect_origins(doc, ordered, [], written, mut origins)
     Document {
         value: from_config(doc, ordered),
         root: folder.clone(),

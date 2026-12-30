@@ -127,10 +127,10 @@ priv fn refresh(original: Vec<sdk.InstalledSource>, original_pin: sdk.PagePin, w
 def build(tmp):
     # A separate entry supplies a constant observation. The shipping entry
     # receives no document, scope or pins through its environment or argv.
-    for package in ["cli", "support", "sdk", "ui", "platform", ".local"]:
+    for package in ["cli", "support", "sdk", "ui", "platform", "planner", "landofile", ".local"]:
         folder = ROOT / package
         if package == ".local":
-            for name in ["planner", "config", "configcli", "provider", "selection", "identity", "doctorread"]:
+            for name in ["config", "configcli", "provider", "selection", "identity", "doctorread"]:
                 shutil.copytree(folder / name, tmp / package / name)
         else:
             shutil.copytree(folder, tmp / package, ignore=shutil.ignore_patterns(".local", "dist"))
