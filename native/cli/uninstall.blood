@@ -1,0 +1,188 @@
+namespace lando
+
+@derive(std.Json)
+priv struct UninstallStep {
+    id: str
+    label: str
+    target: str
+    destructive: bool = true
+    detail: str
+    status: str = "skipped"
+    @std.Json(omit_empty) outcome: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct UninstallReport {
+    dryRun: bool
+    refused: bool
+    mode: str
+    failed: bool = false
+    steps: Vec<UninstallStep> = []
+}
+
+priv fn preserved(paths: state.Paths) -> Vec<UninstallStep> needs { std.sys.Env, std.sys.Fs } {
+    let env = state.Env.from_process()
+    let home = state.resolve_host_home(env)
+    let data = paths.roots.user_data_root
+    let cache = paths.roots.user_cache_root
+    let keep = "Preserved by --keep-data; rerun with --purge to remove this state."
+    let running = "Preserved by --keep-data so running Lando apps retain runtime connectivity."
+    let sync = "Preserved by --keep-data so accelerated file-sync sessions can reconnect."
+    let steps: Vec<UninstallStep> = [
+        UninstallStep { id: "running-apps", label: "running Lando apps and provider resources", target: "Lando apps",
+            detail: "Preserved by --keep-data; rerun with --purge to check for running apps." },
+        UninstallStep { id: "managed-provider-machines", label: "managed provider machines", target: "Lando-managed provider machines",
+            detail: "Preserved by --keep-data because the managed machine contains app volumes; --purge removes it." },
+        UninstallStep { id: "runtime-service", label: "managed runtime service", target: paths.runtime_dir.clone(), detail: running.clone() },
+        UninstallStep { id: "managed-provider-runtime", label: "managed provider runtime", target: std.path.join(data, "providers/provider-lando"),
+            detail: "Preserved by --keep-data to retain machine ownership state and the runtime bundle." },
+        UninstallStep { id: "mutagen-binary", label: "Mutagen binary", target: std.path.join(paths.bin_dir, "mutagen"), detail: sync.clone() },
+        UninstallStep { id: "mutagen-agents", label: "Mutagen agents", target: std.path.join(paths.bin_dir, "mutagen-agents"), detail: sync.clone() },
+    ]
+    let linux = paths.host is .Linux | .Wsl
+    if linux {
+        let drop = "/etc/systemd/system/user@.service.d/delegate.conf"
+        if (try install_stat(drop)) is .Ok(.Some(_)) {
+            steps.push(UninstallStep { id: "provider-lando:delegate-cgroups", label: "cgroups delegation drop-in",
+                target: drop.clone(), destructive: false, status: "manual",
+                detail: "This system-wide drop-in is not recorded as owned by this installation. If no other installation or program needs it, run `sudo rm -- $drop` and then `sudo systemctl daemon-reload`." })
+        }
+    }
+    let ca = env.get_non_empty("CAROOT") ?? std.path.join(env.get_non_empty("XDG_DATA_HOME") ?? "$home/.local/share", "mkcert")
+    let absent = (try install_stat(ca)) is .Ok(.None)
+    steps.push(UninstallStep { id: "local-ca:trust", label: "local CA trust", target: ca.clone(), destructive: false,
+        status: if absent { "skipped" } else { "manual" },
+        detail: if absent { "No local CA in $ca." } else { "Review shared CA trust manually. No certificates were removed." } })
+    if linux {
+        let units = Vec.new<str>()
+        for suffix in ["http.socket", "http.service", "https.socket", "https.service"] {
+            units.push("/etc/systemd/system/lando-proxy-$suffix")
+        }
+        units.push("/etc/polkit-1/rules.d/10-lando-proxy.rules")
+        steps.push(UninstallStep { id: "socket-proxy-helper:socket-proxy-helper", label: "socket proxy helper",
+            target: std.text.join(units, ", "), detail: "Preserved by --keep-data; rerun with --purge to remove this host-maintained resource." })
+    }
+    steps.push(UninstallStep { id: "global-app-state", label: "global app state", target: paths.global_app_root.clone(), detail: keep.clone() })
+    steps.push(UninstallStep { id: "caches", label: "caches", target: cache.clone(), detail: keep.clone() })
+    steps.push(UninstallStep { id: "host-proxy-sessions", label: "host-proxy sessions", target: std.path.join(data, "run"),
+        destructive: false, detail: running })
+    let profile = env.get_non_empty("LANDO_SHELL_PROFILE") ?? std.path.join(home, ".profile")
+    let missing = (try install_stat(profile)) is .Ok(.None)
+    steps.push(UninstallStep { id: "shell-entries", label: "shell entries", target: profile, destructive: false,
+        status: if missing { "skipped" } else { "manual" },
+        detail: if missing { "No shell profile with a Lando shellenv block is present." } else { "Review Lando shellenv blocks manually." } })
+    steps.push(UninstallStep { id: "git-global-ignore", label: "global Git ignore rules", target: std.path.join(home, ".config/git/ignore"),
+        destructive: false, detail: "Could not verify the global Git ignore file. Review it manually." })
+    steps.push(UninstallStep { id: "user-conf-root", label: "user config root", target: paths.roots.user_conf_root.clone(), detail: keep.clone() })
+    steps.push(UninstallStep { id: "user-data-root", label: "user data root", target: data.clone(), detail: keep.clone() })
+    steps.push(UninstallStep { id: "user-cache-root", label: "user cache root", target: cache.clone(), detail: keep })
+    steps
+}
+
+priv fn uninstall_plan(paths: state.Paths, move report: UninstallReport) -> UninstallReport
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, fetch.Native, state.StateHost } {
+    let file = paths.install_record_file
+    let execute = !report.dryRun && !report.refused
+    if report.mode == "purge" {
+        report.steps.push(UninstallStep { id: "running-apps", label: "running Lando apps and provider resources",
+            target: paths.roots.user_data_root.clone(), status: "manual",
+            detail: "Native purge cannot verify engine claims and runtime ownership. Use the complete Lando CLI for --purge." })
+        if execute { report.failed = true }
+    } else {
+        report.steps = preserved(paths)
+    }
+    let binary = UninstallStep { id: "installed-binary", label: "installed binary", target: file.clone(),
+        detail: "no-record: Lando 4 has no install record. Lando never adopts an executable it did not install. Use the installer that manages this copy, or install Lando 4 in a different directory. No executable is owned without $file." }
+    let record = UninstallStep { id: "install-record", label: "install record", target: file.clone(),
+        detail: "Remove the install record after executable cleanup." }
+    match try inspect_install(file) {
+        .Ok(.None) => (),
+        .Err(problem) => {
+            binary.status = if problem is .Changed { "user-owned" } else { "manual" }
+            binary.detail = "Cannot verify the recorded executable. Leave it in place and check the install record."
+            record.status = "manual"
+            record.detail = "Preserve the install record so you can retry uninstall."
+            if execute { report.failed = true }
+        },
+        .Ok(.Some(proof)) => {
+            binary.target = proof.data.executable.path.clone()
+            if proof.binary.is_some() {
+                binary.status = "owned"
+                binary.detail = "The install record $file proves ownership of this Lando 4 executable."
+            } else { binary.detail = "The recorded executable ${binary.target} is already absent." }
+            record.status = "owned"
+            if execute && !report.failed {
+                match try retire_install(file, proof) {
+                    .Ok(_) => {
+                        if proof.binary.is_some() { binary.outcome = .Some("completed") }
+                        record.outcome = .Some("completed")
+                    },
+                    .Err(problem) => {
+                        report.failed = true
+                        binary.outcome = .Some("failed")
+                        binary.detail = if problem is .Restore { "Could not restore the executable. Inspect .lando-install before retrying." }
+                            else { "Cleanup did not finish. Check the installation and retry." }
+                        record.outcome = .Some("manual")
+                    },
+                }
+            }
+        },
+    }
+    report.steps.push(binary)
+    report.steps.push(record)
+    if execute {
+        for i in 0..report.steps.len() {
+            if report.steps[i].outcome.is_none() {
+                report.steps[i].outcome = .Some(if report.steps[i].status == "skipped" { "skipped" } else { "manual" })
+            }
+        }
+    }
+    report
+}
+
+fn uninstall(paths: state.Paths, input: CommandInput, inv: Invocation) -> support.Response
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost } {
+    if !input.values("forget-engine").is_empty() { return not_implemented("meta:uninstall", inv) }
+    let dry = input.values("dry-run") == ["true"]
+    let confirm = input.values("yes") == ["true"]
+    let plan = UninstallReport { dryRun: dry, refused: !dry && !confirm,
+        mode: if input.values("purge") == ["true"] { "purge" } else { "keep-data" } }
+    if dry || !confirm { return uninstall_output(uninstall_plan(paths, move plan), inv) }
+    match state.with_in_use(paths, .Exclusive, { => uninstall_plan(paths, plan.clone()) }) {
+        .Ok(result) => uninstall_output(result, inv),
+        .Err(.Busy { .. }) | .Err(.Timeout { .. }) => maintenance_failure(inv, "LandoInUseError",
+            "Cannot uninstall while this installation is in use.", "Close other Lando commands and shells, then retry."),
+        .Err(.Unsafe { .. }) | .Err(.Io { .. }) => maintenance_failure(inv, "LandoInUseError",
+            "Cannot lock this installation.", "Check ownership, permissions, and filesystem support for file locking."),
+        .Err(.Cancelled { .. }) => maintenance_failure(inv, "LandoInUseError",
+            "The installation lock wait was cancelled.", "Retry the command when ready."),
+    }
+}
+
+priv fn uninstall_output(report: UninstallReport, inv: Invocation) -> support.Response {
+    let ok = !report.failed && !report.refused
+    let status: u8 = if ok { 0 } else { 1 }
+    if inv.format != "text" {
+        let payload = std.json.encode(report)
+        let error = r#"{"_tag":"LandoCommandError","message":"Command meta:uninstall completed unsuccessfully (exit 1).","remediation":"Inspect the command output, correct the reported problem, then retry.","commandId":"meta:uninstall","exitCode":1}"#
+        let json = if ok { support.envelope("meta:uninstall", true, payload) }
+            else { "{\"apiVersion\":\"v4\",\"command\":\"meta:uninstall\",\"ok\":false,\"result\":$payload,\"error\":$error,\"warnings\":[],\"deprecations\":[]}" }
+        if inv.format == "json" { return support.Response { text: json, status } }
+        let doc = std.json.Value.parse(json) ?? return unsupported(inv)
+        return support.Response { text: ui.yaml_document(doc) ?? return unsupported(inv), status }
+    }
+    let text = if report.refused { "uninstall refused: destructive execution requires --yes\nuninstall plan" }
+        else if report.dryRun { "uninstall plan (dry-run)\nmode: ${report.mode}" }
+        else if report.failed { "uninstall incomplete\nmode: ${report.mode}" }
+        else { "uninstall complete\nmode: ${report.mode}" }
+    for step in report.steps {
+        let label = match step.status { "owned" => "owned by Lando", "manual" => "manual remediation", _ => step.status.clone() }
+        if step.outcome is .Some(result) { label.push(" [$result]") }
+        let risk = if step.destructive { "destructive" } else { "non-destructive" }
+        text.push("\n- ${step.label}: $label ($risk) — ${step.target}. ${step.detail}")
+    }
+    if report.refused { text.push("\nRerun `lando uninstall --${report.mode} --yes` after reviewing this plan.") }
+    else if report.dryRun { text.push("\nNo changes were made.") }
+    else if ok { text.push("\nremoved allowed Lando-owned uninstall targets.") }
+    support.Response { text, status }
+}

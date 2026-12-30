@@ -202,7 +202,12 @@ priv fn lando3_layer(doc: config.Document, root: u64) -> bool {
     has_portforward(doc, root)
 }
 
-priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64, mut issues: Vec<Error>) -> u64 needs { std.sys.Fs } fails { Error } {
+priv struct Composition {
+    issues: Vec<Error> = [],
+    includes: Vec<Dependency> = [],
+}
+
+priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64, mut composition: Composition) -> u64 needs { std.sys.Fs } fails { Error } {
     if depth > 32 {
         fail Error.unsupported(file, "includes", "Landofile includes exceed the maximum depth of 32.")
     }
@@ -227,34 +232,49 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
             fail Error.unsupported(file, "includes", "includes must be a list of local paths.")
         }
         let items = doc.nodes[inc].children.clone()
-        for child in items {
+        for i in 0..items.len() {
+            let child = items[i]
             let source = include_entry_source(doc, child)
             if source.is_empty() {
                 fail Error.unsupported(file, "includes", "Each include needs a source path.")
             }
             if remote_source(source) { fail Error.remote_include(file, source) }
             let path = resolve_include(file, source)
+            let physical: Option<str> = try std.sys.Fs.resolve(path)
+            if physical is .Some(target) {
+                if !env.root.is_empty() && !target.starts_with("${env.root}/") {
+                    fail Error.unsupported(file, "includes", "Include $path resolves outside the project.")
+                }
+            }
             let missing = false
-            let loaded = try { read_include(path)? } catch {
-                Error { tag, message, remediation, path: err_path, file: err_file, layer: err_layer, line, column, expression } => {
-                    issues.push(Error {
-                        tag: tag.clone(),
-                        message: message.clone(),
-                        remediation: remediation.clone(),
-                        path: err_path.clone(),
-                        file: err_file.clone(),
-                        layer: err_layer.clone(),
-                        line,
-                        column,
-                        expression: expression.clone(),
+            let loaded = try {
+                let .Some(target) = physical else {
+                    fail Error {
+                        tag: "LandofileIncludeError", message: "Could not resolve include $path.",
+                        remediation: "Check that the include path exists and is readable.",
+                    }
+                }
+                read_include(target)?
+            } catch {
+                Error { .. } => {
+                    composition.issues.push(Error {
+                        tag: "LandofileIncludeError",
+                        message: "Include $source at $path does not exist.",
+                        remediation: "Check the includes: entry and retry after the referenced Landofile fragment is available.",
+                        path: "includes[$i]",
+                        file: file.clone(),
+                        layer: "canonical",
                     })
                     missing = true
                     ""
                 },
             }
             if missing { continue }
+            let relative = std.path.relative(env.root, path)
+            let digest = std.enc.hex_str(std.crypto.sha256(loaded))
+            composition.includes.push(.Include { source: "local:$relative", digest })
             let parsed = parsed_root(mut doc, path, layer, loaded, env)?
-            let fragment = compose_source(mut doc, parsed, path, layer, env, depth + 1, mut issues)?
+            let fragment = compose_source(mut doc, parsed, path, layer, env, depth + 1, mut composition)?
             out = if started { merged(mut doc, out, fragment)? } else { fragment }
             started = true
         }
@@ -277,13 +297,11 @@ priv fn check_derived(doc: config.Document, root: u64, mut issues: Vec<Error>) {
         let node = doc.nodes[from_id]
         issues.push(Error {
             tag: "LandofileValidationError",
-            message: "The parent service does not exist.",
-            remediation: "Set from to the name of an ordinary service in this app.",
+            message: "Landofile has invalid values (1 issue).",
+            remediation: "Fix each listed value.",
             path: "services.${group.keys[i]}.from",
             file: node.file.clone(),
             layer: node.layer.clone(),
-            line: node.line,
-            column: node.column,
         })
     }
 }
@@ -304,7 +322,22 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     let named = ensure_name(mut doc, evaluated, folder)
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, named, mut report)
-    if report.issues.len() > 0 { issues.push(Error.from_config(report.issues[0])) }
+    if report.issues.len() > 0 {
+        let n = report.issues.len()
+        let first = report.issues[0]
+        let noun = if n == 1 { "issue" } else { "issues" }
+        let aggregate = Error {
+            tag: "LandofileValidationError",
+            message: "Landofile has invalid values ($n $noun).",
+            remediation: "Fix each listed value.",
+            path: first.path.clone(),
+            file: first.file.clone(),
+            layer: first.layer.clone(),
+        }
+        let validation_issues = [Issue.from_error(Error.from_config(issue)) for issue in report.issues]
+        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps,
+            issues: [aggregate], validation_issues }
+    }
     if issues.len() > 0 || decoded.is_none() {
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }
@@ -335,9 +368,9 @@ priv fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Docume
     if file.ends_with(".ts") { fail Error.typescript(file) }
     let doc = config.document()
     let parsed = parsed_root(mut doc, file, "canonical", content, env)?
-    let issues: Vec<Error> = []
-    let composed = compose_source(mut doc, parsed, file, "canonical", env, 0, mut issues)?
-    if issues.len() > 0 { fail issues[0].clone() }
+    let composition = Composition {}
+    let composed = compose_source(mut doc, parsed, file, "canonical", env, 0, mut composition)?
+    if composition.issues.len() > 0 { fail composition.issues[0].clone() }
     let digest = layer_digest(content)
     require_clean(move finish(mut doc, composed, env, folder, file,
         move [AuthoredSource { file: file.clone(), layer: .Canonical, digest: digest.clone() }],
@@ -353,9 +386,9 @@ priv fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, fo
     for i in 0..contents.len() {
         if files[i].ends_with(".ts") { fail Error.typescript(files[i]) }
         let parsed = parsed_root(mut doc, files[i], layers[i], contents[i], env)?
-        let issues: Vec<Error> = []
-        let overlay = compose_source(mut doc, parsed, files[i], layers[i], env, 0, mut issues)?
-        if issues.len() > 0 { fail issues[0].clone() }
+        let composition = Composition {}
+        let overlay = compose_source(mut doc, parsed, files[i], layers[i], env, 0, mut composition)?
+        if composition.issues.len() > 0 { fail composition.issues[0].clone() }
         let digest = layer_digest(contents[i])
         sources.push(AuthoredSource { file: files[i].clone(), layer: Layer.from_name(layers[i]), digest: digest.clone() })
         deps.push(.LocalFile { path: files[i].clone(), digest })
@@ -396,11 +429,12 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
     }
     for name in names { deps.push(.HostEnvironment { name: name.clone() }) }
     env = env_from_names(names.clone())
+    if !files.is_empty() { env.root = std.path.parent(files[0]) ?? "" }
     let current = 0u64
     let started = false
-    let issues: Vec<Error> = []
+    let composition = Composition {}
     for i in 0..roots.len() {
-        let overlay = compose_source(mut doc, roots[i], files[i], layers[i], env, 0, mut issues)?
+        let overlay = compose_source(mut doc, roots[i], files[i], layers[i], env, 0, mut composition)?
         current = if started { merged(mut doc, current, overlay)? } else { overlay }
         started = true
     }
@@ -408,8 +442,9 @@ pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, f
         fail Error.syntax(folder, "No eligible Landofile layer found at $folder.", "Specify a directory containing a Landofile.")
     }
     let file = if files.len() > 0 { files[files.len()-1].clone() } else { folder.clone() }
-    if issues.len() > 0 {
-        return Document { root: folder.clone(), file: file.clone(), sources, dependencies: deps, issues }
+    if composition.issues.len() > 0 {
+        return Document { root: folder.clone(), file: file.clone(), sources, dependencies: deps, issues: composition.issues }
     }
+    for include in composition.includes { deps.push(include.clone()) }
     finish(mut doc, current, env, folder, file, move sources, move deps)?
 }

@@ -1,8 +1,9 @@
 Package {
     name: "provider_runtime"
-    caps: [.Fs, .Net, .Random]
+    caps: [.Fs, .Net, .Random, .Clock, .Env, .Process]
     deps: [
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "plan", caps: [] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
     ]
 }

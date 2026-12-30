@@ -58,3 +58,9 @@ Port shared invocation consent and safe host Git observation before dependent
 Workspace reads and lifecycle mutations. Qualify read-only inspection and
 destroy previews before wiring any state change. Gate checkpoint, recovery and
 cleanup changes on engine identity, live-use tracking and journal failure tests.
+
+### Intentional CLI differences
+
+Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
+and **merged** views. The current TypeScript CLI prints their values. Names
+such as `pinned` and `pwdless` are not masked.

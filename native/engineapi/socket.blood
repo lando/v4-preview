@@ -214,3 +214,44 @@ fn Connection.await_soft(mut c: Connection, wait_ms: u64) -> bool needs { std.sy
     if ready == 0 { return false }
     socket_ready
 }
+
+// Waits up to wait_ms for any of the requested readiness, respecting the
+// deadline and cancel descriptor. Returns 1 for readable, 2 for writable, 0 idle.
+fn Connection.await_any(mut c: Connection, want_read: bool, want_write: bool, wait_ms: u64)
+    -> u8 needs { std.sys.Poll } fails { Failure } {
+    let socket_raw = c.fd.borrow().raw_fd()
+    let interest = if want_read && want_write {
+        std.sys.Interest.of(.Readable).with(.Writable)
+    } else if want_write {
+        std.sys.Interest.of(.Writable)
+    } else {
+        std.sys.Interest.of(.Readable)
+    }
+    std.sys.Poll.modify(mut c.poll, socket_raw, std.sys.Token { raw: 1 }, interest) ?? fail .Io
+    let timeout = wait_ms * 1_000_000
+    let span = if c.deadline_ns == 0 {
+        timeout
+    } else {
+        let now = std.perf.now_ns()
+        if now >= c.deadline_ns { fail .Timeout }
+        let left = c.deadline_ns - now
+        if left < timeout { left } else { timeout }
+    }
+    let ready = std.sys.Poll.wait(mut c.poll, mut c.events, .Some(span)) ?? fail .Io
+    if c.deadline_ns != 0 && std.perf.now_ns() >= c.deadline_ns { fail .Timeout }
+    if ready == 0 { return 0 }
+    let readable = false
+    let writable = false
+    for event in c.events {
+        if event.token == (std.sys.Token { raw: 2 }) {
+            if event.readable || event.hangup || event.error { fail .Cancelled }
+        } else if event.token == (std.sys.Token { raw: 1 }) {
+            if event.readable { readable = true }
+            if event.writable { writable = true }
+        }
+    }
+    if readable && writable { return 3 }
+    if readable { return 1 }
+    if writable { return 2 }
+    0
+}

@@ -1,0 +1,248 @@
+namespace lando
+
+fn config_app_root(id: str, inv: Invocation, paths: state.Paths) -> Result<str, support.Response>
+    needs { std.sys.Fs, std.sys.Env } {
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .Err(not_implemented(id, inv)) }
+    let .Ok(search) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
+        return .Err(not_implemented(id, inv))
+    }
+    match search {
+        .Found(root) => .Ok(root),
+        .Stopped { directory, reason } => {
+            let cause = match reason {
+                .Marker => ".lando.stop at $directory",
+                .Root => "the filesystem root",
+                .Bound => "the fixed bound of 64 parent levels",
+                .Excluded => "the excluded Lando global app or scratch tree at $directory",
+            }
+            let message = "No .lando.yml or .lando.ts found. Searched from $cwd through $directory; stopped at $cause."
+            let remedy = if reason is .Marker {
+                "Run `lando init` in $cwd, or move/remove the .lando.stop at $directory to search above it."
+            } else { "Run `lando init` in $cwd to create an app." }
+            .Err(cli_failure(id, inv, cli_report(id, ui.Failure {
+                code: "LandofileNotFoundError", body: message, remediation: remedy,
+                extra: [ui.Detail { key: "cwd", value: cwd }],
+            }), 1))
+        },
+    }
+}
+
+priv struct ViewSelection { verb: str, source: str, key: str, summary: bool }
+
+priv fn add_selector(mut out: std.json.ObjectBuilder, req: ViewSelection) {
+    if req.verb == "get" { out.push("subcommand", .Str("get")) }
+    if !req.key.is_empty() {
+        out.push(if req.verb == "get" { "key" } else { "path" }, .Str(req.key.clone()))
+    }
+}
+
+priv fn raw_app_config(id: str, inv: Invocation, req: ViewSelection, layers: Vec<landofile.AuthoredLayer>) -> support.Response {
+    let data = std.buf.new<std.json.Value>()
+    let out = std.json.object()
+    out.push("source", .Str("raw"))
+    add_selector(mut out, req)
+    let text = ""
+    let found = false
+    for layer in layers {
+        let .Ok(safe) = try ui.redactor([]).value(layer.document) else { return not_implemented(id, inv) }
+        let selected: Option<std.json.Value> = if req.key.is_empty() { .Some(safe.clone()) } else {
+            let .Ok(selected) = config_selector(safe, req.key) else { return not_implemented(id, inv) }
+            selected
+        }
+        let row = std.json.object()
+        row.push("layer", .Str(layer.layer.clone()))
+        row.push("file", .Str(layer.file.clone()))
+        row.push("form", .Str("yaml"))
+        if !text.is_empty() { text.push("\n") }
+        text.push("${layer.layer}\t${layer.file}\t")
+        if selected is .Some(value) {
+            found = true
+            text.push(value.encode())
+            row.push("document", value.clone())
+        }
+        data.push(row.finish())
+    }
+    let values = std.json.Value.List(data)
+    if req.verb == "get" { text = if found { values.encode() } else { "" } }
+    if req.verb != "get" || found { out.push(if req.verb == "get" { "value" } else { "layers" }, values) }
+    if req.summary {
+        let names = [(std.path.file_name(layer.file) ?? layer.file.clone()) for layer in layers]
+        text = "layers\t${std.text.join(names, ", ")}"
+    }
+    safe_config_result(id, inv, out.finish(), text)
+}
+
+priv struct AppView {
+    value: std.json.Value,
+    files: Vec<str>,
+    folder: str,
+    sources: std.json.Value = landofile.json_list(),
+}
+
+priv fn display_app_config(id: str, inv: Invocation, req: ViewSelection, data: AppView) -> support.Response {
+    let safe = data.value
+    let app = (safe.get("name") ?? .Null).as_str() ?? data.folder.clone()
+    let out = std.json.object()
+    let resolved = req.source == "resolved"
+    if req.key.is_empty() || resolved { out.push("app", .Str(app.clone())) }
+    if resolved && !req.key.is_empty() { out.push("sources", data.sources.clone()) }
+    out.push("source", .Str(req.source.clone()))
+    if !req.key.is_empty() {
+        add_selector(mut out, req)
+        let .Ok(selected) = config_selector(safe, req.key) else { return not_implemented(id, inv) }
+        let text = config_value_text(selected)
+        if selected is .Some(item) { out.push("value", item.clone()) }
+        return safe_config_result(id, inv, out.finish(), text)
+    }
+    if resolved && inv.format == "yaml" && !inv.json_list && inv.fields.is_empty() && !inv.has_jq {
+        let .Ok(yaml) = try ui.yaml_document(safe) else { return not_implemented(id, inv) }
+        return support.line("$yaml\n")
+    }
+    out.push("landofile", safe.clone())
+    if resolved { out.push("sources", data.sources.clone()) }
+    let names = config_members(safe.get("services") ?? .Null)
+    let shown = if names.is_empty() { "(none)" } else { std.text.join(names, ", ") }
+    let recipe = (safe.get("recipe") ?? .Null).get("id") ?? .Null
+    let text = "app\t$app\nservices\t$shown"
+    if recipe is .Str(name) { text.push("\nrecipe\t$name") }
+    if !data.files.is_empty() { text.push("\nlayers\t${std.text.join(data.files, ", ")}") }
+    safe_config_result(id, inv, out.finish(), text)
+}
+
+fn app_config_read(id: str, inv: Invocation) -> support.Response
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let verb = input.positionals.get_cloned(0) ?? "view"
+    let key = input.positionals.get_cloned(1) ?? (input.values("path").get_cloned(0) ?? "")
+    if verb == "describe" { return config_description(id, inv, key, "Landofile") }
+    if verb == "validate" { return app_config_validate(id, inv) }
+    if inv.json_list && !inv.has_jq { return support.line(std.json.encode(view_keys())) }
+    if verb != "view" && verb != "get" || verb == "get" && key.is_empty() { return not_implemented(id, inv) }
+    let default = if verb == "get" && (key == "variants" || key.starts_with("variants[") || key.starts_with("variants.")) { "raw" } else { "resolved" }
+    let source = input.values("source").get_cloned(0) ?? default
+    let req = ViewSelection { verb, source: source.clone(), key, summary: input.values("summary").contains("true") }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let handle = match in_use(paths) {
+        .Ok(handle) => handle,
+        .Err(error) => return in_use_failure(id, inv, error),
+    }
+    defer handle.release()
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(root) => root,
+        .Err(error) => return error,
+    }
+    let folder = std.path.file_name(root) ?? root.clone()
+    if source != "resolved" {
+        let layers = try { landofile.authored_namespace(root, source == "merged")? } catch {
+            landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
+                return app_load_failure(id, inv, root, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
+            std.sys.IoError { .. } => return not_implemented(id, inv),
+        }
+        if source == "raw" { return raw_app_config(id, inv, req, layers) }
+        let .Some(last) = layers.get_view(layers.len() - 1) else { return not_implemented(id, inv) }
+        if last.includes && !prepare_include_session(paths) { return not_implemented(id, inv) }
+        let .Ok(value) = try ui.redactor([]).value(last.document) else { return not_implemented(id, inv) }
+        let files = [(std.path.file_name(layer.file) ?? layer.file.clone()) for layer in layers if layer.layer != "merged"]
+        return display_app_config(id, inv, req, AppView { value, files, folder })
+    }
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    match report.outcome {
+        .Ready(scoped) => resolved_app_config(id, inv, req, paths, scoped, report.authored_sources),
+        .Invalid { issues } => {
+            let details = if report.validation_issues.is_empty() { issues } else { report.validation_issues }
+            let .Some(issue) = details.get_view(0) else { return not_implemented(id, inv) }
+            app_load_failure(id, inv, root, as_load_error(issue))
+        },
+        .Blocked { .. } => not_implemented(id, inv),
+    }
+}
+
+fn app_config_validate(id: str, inv: Invocation) -> support.Response
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let handle = match in_use(paths) {
+        .Ok(handle) => handle,
+        .Err(error) => return in_use_failure(id, inv, error),
+    }
+    defer handle.release()
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(root) => root,
+        .Err(error) => return error,
+    }
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    let command = if inv.owner.is_empty() { id.clone() } else { inv.owner.clone() }
+    match report.outcome {
+        .Ready(doc) => {
+            if (doc.dependencies.any { item => item is .Include }) && !prepare_include_session(paths) {
+                return not_implemented(id, inv)
+            }
+            let file = std.path.join(root, ".lando.yml")
+            let result = std.json.object()
+            result.push("filePath", .Str(file.clone()))
+            result.push("subcommand", .Str("validate"))
+            result.push("valid", .Bool(true))
+            result.push("issues", landofile.json_list())
+            safe_config_result(command, inv, result.finish(), "$file: valid.")
+        },
+        .Invalid { issues } => {
+            let previous = authored(id, inv)
+            if previous.status == 1 { return previous }
+            let details = if report.validation_issues.is_empty() { issues } else { report.validation_issues }
+            let .Some(issue) = details.get_view(0) else { return not_implemented(id, inv) }
+            app_load_failure(command, inv, root, as_load_error(issue))
+        },
+        .Blocked { .. } => not_implemented(id, inv),
+    }
+}
+
+priv fn resolved_app_config(id: str, inv: Invocation, req: ViewSelection, paths: state.Paths,
+    doc: landofile.LoadScoped, sources: Vec<landofile.AuthoredSource>) -> support.Response
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let present_names = Set.new<str>()
+    let reads: Vec<trust.EnvironmentRead> = []
+    let tokens: Vec<str> = []
+    let includes = std.buf.new<std.json.Value>()
+    for dependency in doc.dependencies {
+        if dependency is .Include { source, digest } {
+            let include = std.json.object()
+            include.push("id", .Str(source.clone()))
+            include.push("sha256", .Str(digest.clone()))
+            includes.push(include.finish())
+        }
+        if dependency is .HostEnvironment(name) {
+            if std.sys.Env.var(name) is .Some(value) {
+                present_names.insert(name.clone())
+                tokens.push(value)
+                reads.push(trust.EnvironmentRead { name: name.clone(), item: trust.ApprovalItem { kind: "environment", file: doc.entry_file.clone() } })
+            }
+        }
+    }
+    let grants = trust.environment_grants(present_names, reads)
+    if inv.trust_project || !grants.is_empty() {
+        let .Ok(root) = trust.observe_project_root(doc.root) else { return not_implemented(id, inv) }
+        let decision = trust.check_project(paths, trust.ProjectRequest { root, grants, mode: .Check })
+        if !(decision is .Allowed) { return not_implemented(id, inv) }
+    }
+    let files = [(std.path.file_name(layer.file) ?? layer.file.clone()) for layer in sources]
+    let .Ok(value) = try ui.redactor(tokens).value(doc.document) else { return not_implemented(id, inv) }
+    let app_name = (value.get("name") ?? .Null).as_str() ?? ""
+    let slug = planner.normalize_app_slug(app_name, doc.root)
+    if reserved_app_failure(id, inv, slug) is .Some(failure) { return failure }
+    if includes.len() > 0 && !prepare_include_session(paths) { return not_implemented(id, inv) }
+    let folder = std.path.file_name(doc.root) ?? doc.root.clone()
+    display_app_config(id, inv, req, AppView { value, files, folder, sources: .List(includes) })
+}
+
+fn prepare_include_session(paths: state.Paths) -> bool needs { std.sys.Fs } {
+    (try acquire.prepare_source_leases(acquire.Store {
+        user_cache_root: paths.roots.user_cache_root.clone(), user_data_root: paths.roots.user_data_root.clone(),
+    })).is_ok()
+}

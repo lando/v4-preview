@@ -1,0 +1,116 @@
+namespace provider_runtime
+
+@derive(std.Json)
+pub struct EngineIdentity {
+    pub fingerprint: str
+    pub endpoint: str
+}
+
+pub struct CheckedEngine {
+    priv client: Client
+    priv identity: EngineIdentity
+    priv version: str
+    priv generation: str
+}
+
+pub fn CheckedEngine.identity(engine: CheckedEngine) -> EngineIdentity {
+    engine.identity.clone()
+}
+
+fn clone_client(client: Client) -> Client {
+    Client { runtime: client.runtime.clone() }
+}
+
+fn identity_fingerprint(parts: Vec<str>) -> str {
+    let items = Vec.new<str>()
+    for part in parts { items.push(q(part)) }
+    sha256_hex(json_array(items))
+}
+
+fn nested_str(value: std.json.Value, outer: str, inner: str) -> Option<str> {
+    match value.get_view(outer) {
+        .Some(obj) => jstr(obj, inner),
+        .None => .None,
+    }
+}
+
+fn read_engine_identity(client: Client, control: engineapi.Control)
+    -> (EngineIdentity, str, str) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
+    let response = get(client, path, control, "engine.info")?
+    if response.status != 200 {
+        fail Failure.Http { operation: "engine.info", status: response.status }
+    }
+    let value = parse_or_fail(response, "engine.info")?
+    let endpoint = client.runtime.socket.clone()
+    match client.runtime.dialect {
+        .Podman => {
+            let hostname = nested_str(value, "host", "hostname") ?? ""
+            let graph = nested_str(value, "store", "graphRoot") ?? ""
+            if hostname.is_empty() || graph.is_empty() {
+                fail Failure.Refused { message: "Could not read Podman engine identity from /libpod/info." }
+            }
+            let parts = Vec.new<str>()
+            parts.push("podman")
+            parts.push(hostname)
+            parts.push(graph.clone())
+            let version = nested_str(value, "version", "APIVersion") ?? ""
+            (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, version, graph)
+        },
+        .Docker => {
+            if value.get_view("BuildahVersion") is .Some(_) {
+                let name = jstr(value, "Name") ?? ""
+                let root = jstr(value, "DockerRootDir") ?? ""
+                if name.is_empty() || root.is_empty() {
+                    fail Failure.Refused { message: "Could not read Podman-compatible engine identity from /info." }
+                }
+                let parts = Vec.new<str>()
+                parts.push("podman")
+                parts.push(name)
+                parts.push(root.clone())
+                (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, jstr(value, "ServerVersion") ?? "", root)
+            } else {
+                let id = jstr(value, "ID") ?? ""
+                if id.is_empty() {
+                    fail Failure.Refused { message: "Could not read Docker engine identity from /info." }
+                }
+                let parts = Vec.new<str>()
+                parts.push("docker")
+                parts.push(id.clone())
+                (EngineIdentity { fingerprint: identity_fingerprint(parts), endpoint }, jstr(value, "ServerVersion") ?? "", id)
+            }
+        },
+    }
+}
+
+fn placement_matches(recorded: EngineIdentity, current: EngineIdentity) -> bool {
+    recorded.fingerprint == current.fingerprint || recorded.endpoint == current.endpoint
+}
+
+fn placement_refused(recorded: EngineIdentity, current: EngineIdentity) -> Failure {
+    Failure.Refused {
+        message: "These resources are recorded for engine ${recorded.fingerprint[0..12]} at ${recorded.endpoint}, but this command is connected to ${current.fingerprint[0..12]} at ${current.endpoint}.".clone(),
+    }
+}
+
+pub fn open_engine(move runtime: Runtime, expected: Option<EngineIdentity>, token: CancelToken)
+    -> CheckedEngine needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let client = Client { runtime }
+    let observed = read_engine_identity(client, control_of(token))?
+    match expected {
+        .Some(want) => if !placement_matches(want, observed.0) {
+            fail placement_refused(want, observed.0)
+        },
+        .None => {},
+    }
+    CheckedEngine { client, identity: observed.0, version: observed.1, generation: observed.2 }
+}
+
+fn engine_client(engine: CheckedEngine, token: CancelToken)
+    -> Client needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let observed = read_engine_identity(engine.client, control_of(token))?
+    if observed.0.fingerprint != engine.identity.fingerprint || observed.2 != engine.generation {
+        fail placement_refused(engine.identity, observed.0)
+    }
+    clone_client(engine.client)
+}

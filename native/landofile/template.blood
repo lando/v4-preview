@@ -334,6 +334,10 @@ priv fn render_chunks(chunks: Vec<Chunk>, scope: Scope, file: str) -> str fails 
     out
 }
 
+pub fn render_text_template(file: str, content: str, scope: Scope) -> str fails { Error } {
+    render_chunks(parse_chunks(content)?, scope, file)?
+}
+
 pub fn render_landofile(file: str, content: str, env: Scope) -> str fails { Error } {
     let .Some(found) = detect_engine(content) else { return content.clone() }
     let engine = found.0

@@ -23,26 +23,17 @@ priv fn startup_frame() -> Option<support.EnvironmentNames> needs { Startup } {
 }
 
 priv fn startup_roots(frame: support.EnvironmentNames, opt_out: support.TelemetryOptOut)
-    -> Option<Roots> needs { Startup, std.sys.Env } {
+    -> Option<Roots> needs { Startup, std.sys.Env, std.sys.Fs } {
     if Startup.admit() != 1 { return .None }
     let keys = support.ordered_environment_names(frame)
-    for key in ["HOME", "USERPROFILE", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-        "LANDO_USER_CACHE_ROOT", "LANDO_CONFIG__USER_CACHE_ROOT", "LANDO_USER_DATA_ROOT",
-        "LANDO_CONFIG__USER_DATA_ROOT", "LANDO_USER_CONF_ROOT", "LANDO_CONFIG__USER_CONF_ROOT",
-        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__SYSTEM_PLUGIN_ROOT"] {
-        let .Ok(value) = try std.sys.Env.var_strict(key) else { return .None }
-        if value.is_some() != keys.contains(key) { return .None }
-        if value is .Some(path) && (!path.starts_with("/") || !safe_text(path) ||
-            path != std.path.normalize(path) || path == "/") { return .None }
-    }
-    let .Some(system) = system_root() else { return .None }
     let .Some(p) = roots() else { return .None }
+    let system = system_plugin_root()
+    if !p.cache.starts_with("/") || !p.data.starts_with("/") || !p.conf.starts_with("/") ||
+        !system.starts_with("/") || !safe_text(p.cache) || !safe_text(p.data) || !safe_text(p.conf) ||
+        !safe_text(system) { return .None }
     let paths = with_installation(p, Installation { system_plugin_root: system.clone(),
         environment_names: keys, complete: true })
-    if system_plugins_with_opt_out(paths, opt_out).is_none() { return .None }
-    for absent in [paths.data.clone(), paths.conf.clone(), system] {
-        if Startup.directory(absent, 1) != 1 { return .None }
-    }
+    if system_plugins_with_opt_out(paths).is_none() { return .None }
     .Some(paths)
 }
 
@@ -118,11 +109,10 @@ priv struct InvocationRoots {
     frame: support.EnvironmentNames, opt_out: support.TelemetryOptOut, paths: Roots
 }
 
-priv fn invocation_roots() -> Option<InvocationRoots> needs { Startup, std.sys.Env } {
+priv fn invocation_roots() -> Option<InvocationRoots> needs { Startup, std.sys.Env, std.sys.Fs } {
     let .Some(frame) = startup_frame() else { return .None }
     let .Ok(value) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
     let opt_out = support.telemetry_opt_out(frame, value)
-    if !(opt_out is .Explicit) { return .None }
     let .Some(paths) = startup_roots(frame, opt_out) else { return .None }
     .Some(InvocationRoots { frame, opt_out, paths })
 }
@@ -134,7 +124,7 @@ priv fn static_observation(version: str, reader: bool, invocation: InvocationRoo
     let opt_out = invocation.opt_out
     let paths = invocation.paths
     if reader && Startup.directory(paths.cache, 0) != 1 { return .None }
-    let .Some(system) = system_plugins_with_opt_out(paths, opt_out) else { return .None }
+    let .Some(system) = system_plugins_with_opt_out(paths) else { return .None }
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
     let root = cwd.clone()
     let first = read_authored(root)
@@ -185,7 +175,7 @@ priv fn static_observation(version: str, reader: bool, invocation: InvocationRoo
     if body.len() > 1048576 { return .None }
 
     let .Some(last_paths) = startup_roots(frame, opt_out) else { return .None }
-    let .Some(last_system) = system_plugins_with_opt_out(last_paths, opt_out) else { return .None }
+    let .Some(last_system) = system_plugins_with_opt_out(last_paths) else { return .None }
     if last_paths.cache != paths.cache || last_paths.data != paths.data ||
         last_paths.conf != paths.conf || last_system != system { return .None }
 
@@ -230,6 +220,7 @@ pub fn refresh_invocation(version: str) -> Option<StaticRefresh>
     let .Some(payload) = derived else { return .None }
     let encoded: Option<Vec<u8>> = try cache.encode(payload)
     let .Some(body) = encoded else { return .None }
+    if (try std.sys.Fs.make_dir_all(cache_root)).is_err() { return .None }
     if StaticCacheWriter.create(cache_root, key, sanitized(manifest.name), root, source.text, source.identity,
         source.modified, body) != 1 { return .None }
     .Some(StaticRefresh { app: payload.name.clone(), tasks: payload.entries.len(),

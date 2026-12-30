@@ -1,11 +1,9 @@
 namespace lando
 
-priv fn consent_paths() -> state.Paths needs { std.sys.Env } fails { sdk.PluginError } {
-    let paths = discovery.roots() ?? fail .Scope
-    let system = discovery.system_root() ?? fail .Scope
-    if !std.path.is_abs(paths.conf) { fail .Scope }
-    state.paths_for(state.Roots { user_conf_root: paths.conf, user_cache_root: paths.cache,
-        user_data_root: paths.data, system_plugin_root: system }, state.current_host())
+priv fn consent_paths() -> state.Paths needs { std.sys.Env, std.sys.Fs } fails { sdk.PluginError } {
+    let .Ok(paths) = installation_paths(["userConfRoot", "userDataRoot", "userCacheRoot", "systemPluginRoot"]) else { fail .Scope }
+    if !std.path.is_abs(paths.roots.user_conf_root) { fail .Scope }
+    paths
 }
 
 priv fn consent_identity(plugin: sdk.PluginRegistration) -> trust.PluginIdentity fails { sdk.PluginError } {

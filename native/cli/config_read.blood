@@ -1,0 +1,113 @@
+namespace lando
+
+fn config_members(value: std.json.Value) -> Vec<str> {
+    landofile.object_keys(value)
+}
+
+fn config_selector(value: std.json.Value, selector: str) -> Result<Option<std.json.Value>, ()> {
+    config.select_json(value, selector)
+}
+
+fn safe_config_result(id: str, inv: Invocation, move value: std.json.Value, fallback: str) -> support.Response {
+    if inv.has_jq { return apply_jq(support.envelope(id, true, value.encode()), inv) }
+    if inv.json_list || !inv.fields.is_empty() {
+        let keys = if id == "app:config" { view_keys() } else { schema_keys(id) }
+        return public_object_result(id, keys, value.encode(), inv)
+    }
+    if inv.format == "json" || inv.format == "yaml" {
+        return present(.Object { command: id.clone(), value }, inv)
+    }
+    support.Response { text: fallback.clone(), silent: fallback.is_empty() }
+}
+
+fn config_value_text(value: Option<std.json.Value>) -> str {
+    match value {
+        .None => "",
+        .Some(.Str(text)) => text.clone(),
+        .Some(other) => other.encode(),
+    }
+}
+
+priv fn table_rows(value: std.json.Value, prefix: str, mut rows: Vec<(str, str)>) {
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = if prefix.is_empty() { keys[i].clone() } else { "$prefix.${keys[i]}" }
+            table_rows(values[i], key, mut rows)
+        }
+    } else { rows.push((prefix.clone(), config_value_text(.Some(value.clone())))) }
+}
+
+priv fn config_table(value: std.json.Value) -> str {
+    if !(value is .Object) { return config_value_text(.Some(value.clone())) }
+    let rows: Vec<(str, str)> = []
+    table_rows(value, "", mut rows)
+    let width = 3u64
+    for row in rows { width = std.num.max(width, row.0.len()) }
+    let text = "KEY${std.text.repeat(" ", width - 3)}  VALUE"
+    for row in rows {
+        text.push("\n${row.0}${std.text.repeat(" ", width - row.0.len() + 2)}${row.1}")
+    }
+    text
+}
+
+priv fn installation_view(sources: state.Sources, raw: bool) -> state.Json {
+    if raw {
+        for layer in sources.layers { if layer.kind is .ConfigFile { return layer.tree.clone() } }
+        return state.Json.Obj([])
+    }
+    let resolved = state.config_view(sources)
+    let fields: Vec<state.Field> = []
+    for key in ["sources", "debugger", "sshAgent", "gpgAgent", "defaultSecretStore",
+        "userDataRoot", "userConfRoot", "userCacheRoot", "systemPluginRoot", "disablePlugins", "defaultProvider",
+        "defaultRouter", "defaultFileSyncEngine", "serviceDefaults", "telemetry", "defaultRenderer", "logLevel",
+        "color", "landofileLoad", "tls", "outboundProxy", "outboundRedirects", "registryMirrors", "router", "scanner",
+        "mcp", "hostProxy", "agentEnv", "notify", "commandAliases", "hostEvents", "tracing"] {
+        if resolved.get(key) is .Some(value) { fields.push(state.Field { key: key.clone(), value }) }
+    }
+    state.Json.Obj(fields)
+}
+
+fn meta_config(id: str, inv: Invocation) -> support.Response
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let verb = input.positionals.get_cloned(0) ?? "view"
+    let key = input.positionals.get_cloned(1) ?? (input.values("path").get_cloned(0) ?? "")
+    if verb == "describe" { return config_description(id, inv, key, "config.yml") }
+    if verb != "view" && verb != "get" { return not_implemented(id, inv) }
+    if verb == "get" && key.is_empty() { return not_implemented(id, inv) }
+    let source = input.values("source").get_cloned(0) ?? "resolved"
+    let raw = source == "raw"
+    let sources = installation_sources()
+    if sources.has_errors() || sources.has_env_rejections() || !sources.valid_installation() {
+        return not_implemented(id, inv)
+    }
+    let paths = match sources.resolve_roots(["userDataRoot"]) {
+        .Ok(roots) => state.paths_for(roots, sources.host),
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let handle = match in_use(paths) {
+        .Ok(handle) => handle,
+        .Err(error) => return in_use_failure(id, inv, error),
+    }
+    defer handle.release()
+    let .Ok(value) = try std.json.Value.parse(state.encode_json(installation_view(sources, raw))) else { return not_implemented(id, inv) }
+    let out = std.json.object()
+    let format = if inv.format == "text" { "table" } else { inv.format.clone() }
+    if !key.is_empty() {
+        let .Ok(selected) = config_selector(value, key) else { return not_implemented(id, inv) }
+        let .Ok(safe) = try ui.redactor([]).value(selected ?? .Null) else { return not_implemented(id, inv) }
+        out.push("subcommand", .Str(verb))
+        out.push("key", .Str(key.clone()))
+        if selected.is_some() { out.push("value", if ui.secret_field(key) { .Str("[redacted]") } else { safe.clone() }) }
+        out.push("format", .Str(format))
+        let result = out.finish()
+        let displayed = (try result.get("value")).ok()
+        return safe_config_result(id, inv, result, config_value_text(displayed))
+    }
+    let .Ok(safe) = try ui.redactor([]).value(value) else { return not_implemented(id, inv) }
+    out.push("format", .Str(format))
+    out.push(if raw { "raw" } else { "config" }, safe.clone())
+    safe_config_result(id, inv, out.finish(), config_table(safe))
+}

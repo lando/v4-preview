@@ -218,16 +218,16 @@ priv fn plugin_disables(conf: str) -> Vec<str> needs { std.sys.Env, InstalledReg
 }
 
 priv fn plugin_roots() -> sdk.PluginRoots needs { std.sys.Env, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
-    let paths = discovery.roots() ?? fail .Scope
-    let system = discovery.system_root() ?? fail .Scope
-    let project = discovery.find_app(".", paths.data) ?? fail .Storage
+    let paths = consent_paths()?
+    let project = discovery.find_app(".", std.path.normalize(paths.roots.user_data_root)) ?? fail .Storage
     let app: Option<str> = if project is .Some(root) { .Some("$root/.lando/plugins") } else { .None }
-    let user = std.path.join(paths.data, "plugins")
-    if !user.starts_with("/") || !system.starts_with("/") || system == paths.data ||
-        app == .Some(user.clone()) || app == .Some("$system/plugins") { fail .Scope }
+    let user = std.path.normalize(paths.plugins_dir)
+    let system = std.path.normalize(paths.system_plugins_dir)
+    if !user.starts_with("/") || !system.starts_with("/") || system == user ||
+        app == .Some(user.clone()) || app == .Some(system.clone()) { fail .Scope }
     if project is .Some(root) && user.starts_with("$root/") { fail .Scope }
-    let disabled = [name.trim() for name in plugin_disables(paths.conf)?]
-    sdk.PluginRoots { user, system: std.path.join(system, "plugins"), app, disabled }
+    let disabled = [name.trim() for name in plugin_disables(paths.roots.user_conf_root)?]
+    sdk.PluginRoots { user, system, app, disabled }
 }
 
 priv fn selected_plugins(roots: sdk.PluginRoots, mode: sdk.PluginDiscovery) -> sdk.Plugins needs { sdk.PluginStore } fails { sdk.PluginError } {

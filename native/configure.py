@@ -192,17 +192,26 @@ def write_handlers():
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
         ("meta:shellenv", "shellenv(inv)"),
+        ("meta:setup", "run_setup(inv)"),
+        ("meta:config", "meta_config(id, inv)"),
+        ("meta:global:config", "global_config(id, inv)"),
+        ("meta:global:config:validate", "global_config(id, inv)"),
+        ("app:config:describe", 'describe_config_command(id, inv, "Landofile")'),
+        ("meta:global:config:describe", 'describe_config_command(id, inv, "Global Landofile")'),
         ("meta:recipes:list", "recipes(id, inv)"),
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
-        ("app:config", "authored(id, inv)"),
-        ("app:config:validate", "authored(id, inv)"),
+        ("app:config", "app_config_read(id, inv)"),
+        ("app:config:explain", "app_config_explain(id, inv)"),
+        ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
         ("experimental:config:fold", "fold(inv)"),
     ]
     with open("cli/handlers.blood", "w") as out:
         print("namespace lando\n", file=out)
-        print("fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs { EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {", file=out)
+        print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
+    EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc, acquire.Sources, state.StateHost } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)

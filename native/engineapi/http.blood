@@ -232,10 +232,10 @@ fn read_head(mut c: Connection) -> Head needs { std.sys.Net, std.sys.Poll } fail
 enum BodyMode { None, Length(u64), Chunked, Close }
 
 fn body_mode(method: Method, head: Head) -> BodyMode fails { Failure } {
+    if head.status == 101 { return .Close }
     if method == .Head || head.status == 204 || head.status == 304 || head.status < 200 {
         return .None
     }
-    if head.status == 101 { return .Close }
     if head.headers.lookup("transfer-encoding") is .Some(encoding) {
         let lower = std.text.ascii_lower_str(encoding)
         let encodings = lower.split(",")

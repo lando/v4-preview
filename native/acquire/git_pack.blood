@@ -1,6 +1,7 @@
 namespace acquire
 
 priv struct GitObject { kind: str, data: std.bytes.Bytes }
+priv struct ObjectRange { kind: str, start: u64, size: u64 }
 priv const PACK_LIMIT: u64 = 536_870_912
 
 priv fn next_byte(data: [u8], mut at: u64) -> u8 fails { Failure } {
@@ -80,7 +81,8 @@ priv fn base_position(data: [u8], mut at: u64, start: u64) -> u64 fails { Failur
 }
 
 // No thin packs: every delta must refer to an object already in this pack.
-priv fn read_pack(bytes: [u8]) -> Map<str, GitObject> needs { fetch.Native } fails { Failure } {
+priv fn read_pack(bytes: [u8], storage: std.os.Fd) -> Map<str, ObjectRange>
+    needs { fetch.Native, std.sys.Fs } fails { Failure } {
     if bytes.len() < 32 || !std.bytes.starts_with(bytes, "PACK") { fail .GitProtocol }
     let end = bytes.len() - 20
     let data = bytes[0..end]
@@ -88,7 +90,8 @@ priv fn read_pack(bytes: [u8]) -> Map<str, GitObject> needs { fetch.Native } fai
     let version = std.bytes.load_u32_be(data, 4)
     let count = std.bytes.load_u32_be(data, 8).to_u64()
     if !(version is 2 | 3) || count > 250_000 { fail .GitProtocol }
-    let objects = Map.new<str, GitObject>()
+    let objects = Map.new<str, ObjectRange>()
+    let written = 0u64
     let offsets = Map.new<u64, str>()
     let remaining = PACK_LIMIT
     let at = 12u64
@@ -125,13 +128,16 @@ priv fn read_pack(bytes: [u8]) -> Map<str, GitObject> needs { fetch.Native } fai
             GitObject { kind: name, data: std.bytes.Bytes.from_vec(move raw) }
         } else {
             let prev = objects.get_view(base) ?? fail .GitProtocol
-            let body = apply_delta(prev.data.view_of(), raw, remaining)?
+            let base_bytes = std.sys.Fs.read_exact_at(storage, prev.start, prev.size) ?? fail .Cache
+            let body = apply_delta(base_bytes, raw, remaining)?
             remaining -= body.len()
             GitObject { kind: prev.kind.clone(), data: body }
         }
         let hash = oid(obj)?
         offsets.insert(start, hash.clone())
-        objects.insert(hash, obj)
+        std.sys.Fs.write_all(storage, obj.data.view_of()) ?? fail .Cache
+        objects.insert(hash, ObjectRange { kind: obj.kind.clone(), start: written, size: obj.data.len() })
+        written += obj.data.len()
     }
     if at != data.len() { fail .GitProtocol }
     objects

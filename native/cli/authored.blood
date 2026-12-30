@@ -247,7 +247,7 @@ priv fn safe_layer(doc: config.Document, first: u64, root: u64, narrow: bool, mo
     true
 }
 
-priv fn view_keys() -> Vec<str> {
+fn view_keys() -> Vec<str> {
     ["subcommand", "key", "summary", "description", "default", "keys", "schema", "app", "source",
         "landofile", "sources", "hostEvents", "path", "layers", "value", "filePath", "dryRun",
         "affectedPaths", "changed", "effective", "merged", "valid", "issues"]
@@ -533,7 +533,7 @@ priv fn view_error(id: str, inv: Invocation, error: str, message: str) -> suppor
     support.Response { text: yaml, status: 1 }
 }
 
-priv fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnostic) -> support.Response {
+fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnostic) -> support.Response {
     if problem.tag != "LandofileParseError" { return unsupported(inv) }
     let path = problem.file
     let layer = problem.layer
@@ -545,18 +545,19 @@ priv fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Di
     let title = ""
     let remedy = ""
     let extra = ""
-    if message.starts_with("Duplicate mapping key ") && line > 1 && line <= lines.len() && col == 1 {
-        let key = lines[line-1].split(":")[0].clone()
-        if key != "name" && key != "services" && key != "tooling" { return unsupported(inv) }
-        let first = 0u64
-        for n in 0..line-1 {
-            if lines[n].starts_with("$key:") { first = n+1; break }
-        }
-        if first == 0 { return unsupported(inv) }
-        title = "Duplicate mapping key ${std.json.encode(key)} at line $line, column 1 (first at line $first, column 1)."
-        if message != title { return unsupported(inv) }
+    if message.starts_with("Duplicate mapping key ") {
+        let marker = " (first at line "
+        let .Ok(start) = try message.find(marker) else { return unsupported(inv) }
+        let coordinates = message[start + marker.len()..].clone()
+        let tail = coordinates.split(", column ")
+        if tail.len() != 2 || !tail[1].ends_with(").") { return unsupported(inv) }
+        let first_value: Option<u64> = try std.num.parse_u64(tail[0])
+        let column_value: Option<u64> = try std.num.parse_u64(tail[1][..tail[1].len()-2])
+        let .Some(first) = first_value else { return unsupported(inv) }
+        let .Some(first_column) = column_value else { return unsupported(inv) }
+        title = ui.redactor([]).text(message)
         remedy = "Combine the entries under one key or remove the unwanted entry."
-        extra = ",\"duplicateKey\":{\"coordinateSpace\":\"authored\",\"first\":{\"line\":$first,\"column\":1},\"repeated\":{\"line\":$row,\"column\":1}}"
+        extra = ",\"duplicateKey\":{\"coordinateSpace\":\"authored\",\"first\":{\"line\":$first,\"column\":$first_column},\"repeated\":{\"line\":$row,\"column\":$col}}"
     } else if message.starts_with("Malformed YAML") && !lines.is_empty() && lines[lines.len()-1].ends_with(": [") {
         row = lines.len()
         col = lines[row-1].len()

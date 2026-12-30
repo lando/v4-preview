@@ -3,8 +3,8 @@ Package {
     entry: "provider_dev.main"
     caps: [.Env, .Fs, .Net, .Random, .Stdio, .Process, .Clock]
     deps: [
-        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "plan", caps: [] }
-        Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
     ]
 }

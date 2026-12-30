@@ -1,0 +1,69 @@
+namespace lando
+
+fn app_config_explain(id: str, inv: Invocation) -> support.Response
+    needs { state.StateHost, std.sys.Clock, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let handle = match in_use(paths) {
+        .Ok(handle) => handle,
+        .Err(error) => return in_use_failure(id, inv, error),
+    }
+    defer handle.release()
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(root) => root,
+        .Err(error) => return error,
+    }
+    let yaml = std.path.join(root, ".lando.yml")
+    let typescript = std.path.join(root, ".lando.ts")
+    let programmatic = std.sys.Fs.exists(typescript) ?? false
+    let has_yaml = std.sys.Fs.exists(yaml) ?? false
+    if !programmatic && !has_yaml { return not_implemented(id, inv) }
+    let reason = ""
+    let detail = ""
+    let remediation = ""
+    let form = "absent"
+    let file = yaml.clone()
+    if programmatic && !has_yaml {
+        file = typescript
+        form = "programmatic"
+        reason = "programmatic-landofile"
+        detail = "A programmatic Landofile is opaque to provenance comparison and is never executed for it."
+        remediation = "Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly."
+    } else {
+        let canonical = try { landofile.read_canonical_yaml(root)? } catch {
+            landofile.Error { tag, message, remediation, path, file, layer, line, column, expression } =>
+                return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression }),
+            std.sys.IoError { .. } => return not_implemented(id, inv),
+        }
+        if canonical.get_view("recipe").is_some() || canonical.encode().contains("{{") {
+            return not_implemented(id, inv)
+        }
+        if programmatic {
+            reason = "programmatic-landofile"
+            detail = "A programmatic Landofile is opaque to provenance comparison and is never executed for it."
+            remediation = "Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly."
+        } else {
+            reason = "no-recipe"
+            detail = "This Landofile records no `recipe:` provenance."
+            remediation = "Only a Landofile written by `lando init` from a recipe records provenance to explain."
+        }
+    }
+    let comparison = std.json.object()
+    comparison.push("status", .Str("blocked"))
+    comparison.push("reason", .Str(reason.clone()))
+    comparison.push("detail", .Str(detail.clone()))
+    comparison.push("remediation", .Str(remediation.clone()))
+    let bounds = std.json.object()
+    bounds.push("_tag", .Str("complete"))
+    let out = std.json.object()
+    out.push("landofilePath", .Str(file.clone()))
+    out.push("form", .Str(form))
+    out.push("comparison", comparison.finish())
+    out.push("bounds", bounds.finish())
+    out.push("services", landofile.json_list())
+    out.push("options", landofile.json_list())
+    safe_config_result(id, inv, out.finish(),
+        "Landofile: $file\nRecipe: none recorded\nComparison: blocked ($reason)\n  $detail\n  $remediation\nOptions: none recorded")
+}

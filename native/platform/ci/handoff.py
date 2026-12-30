@@ -53,8 +53,10 @@ def fingerprint(root, target, commit):
     for binary in (probe, cli):
         expected.add(binary.relative_to(root))
         notices = {f"blood/{name}": pin for name, pin in NOTICES.items()}
-        if binary == cli and target.startswith("linux-"):
+        if binary == cli:
             notices["llhttp/LICENSE-MIT"] = "ebca854e0134cd256d673627c20499f42577eb74bacf08b9f25b626a73c91277"
+            notices["mbedtls/LICENSE"] = "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b"
+            notices["mbedtls/TF-PSA-Crypto-LICENSE"] = "da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118"
             if target == "linux-x64":
                 notices.update(QUICKJS_NOTICES)
         for name, pin in notices.items():

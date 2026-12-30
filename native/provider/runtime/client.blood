@@ -6,30 +6,55 @@ pub enum Dialect { Podman, Docker }
 @derive(Show)
 pub enum Failure {
     Transport { operation: str, reason: engineapi.Failure },
-    Http { operation: str, status: u64, body: str },
+    Http { operation: str, status: u64 },
+    ImageTransfer { operation: str },
     Refused { message: str },
     MissingService { service: str },
     Io { operation: str, path: str },
     InvalidPlan { message: str },
     InvalidJson { operation: str },
+    Unsupported { feature: str },
+    State { operation: str, message: str, remediation: str },
 }
 
 pub struct Runtime {
     pub dialect: Dialect
     pub socket: str
-    pub helper_root: Option<str> = .None
+    pub data_root: str = ""
     pub cache_root: str = ""
+    pub helper_root: Option<str> = .None
     pub acquisition_root: Option<str> = .None
+    pub core_version: str = "4.0.0-dev+native"
 }
 
-pub fn Runtime.new(dialect: Dialect, socket: str, helper_root: Option<str>, cache_root: str,
-    acquisition_root: Option<str>) -> Runtime {
-    Runtime { dialect, socket: socket.clone(), helper_root: helper_root.clone(),
-        cache_root: cache_root.clone(), acquisition_root: acquisition_root.clone() }
+pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: str,
+    helper_root: Option<str>, acquisition_root: Option<str>) -> Runtime {
+    Runtime {
+        dialect, socket: socket.clone(), data_root: data_root.clone(),
+        cache_root: cache_root.clone(), helper_root: helper_root.clone(),
+        acquisition_root: acquisition_root.clone(),
+    }
 }
 
 pub struct Client {
     pub runtime: Runtime
+}
+
+// Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
+// readability, EOF or error cancels the exchange promptly. deadline_ms is a
+// relative total budget (0 = none). The provider never closes cancel_fd.
+@derive(Copy, Eq)
+pub struct CancelToken {
+    pub cancel_fd: i32 = -1
+    pub deadline_ms: u64 = 0
+}
+
+pub fn CancelToken.none() -> CancelToken {
+    CancelToken { cancel_fd: -1, deadline_ms: 0 }
+}
+
+fn control_of(token: CancelToken) -> engineapi.Control {
+    engineapi.Control { cancel_fd: token.cancel_fd, deadline_ms: token.deadline_ms }
 }
 
 fn transport(operation: str, reason: engineapi.Failure) -> Failure {
@@ -47,7 +72,7 @@ fn prefix(runtime: Runtime) -> str {
     }
 }
 
-pub fn send(client: Client, method: engineapi.Method, path: str, body: str,
+fn send(client: Client, method: engineapi.Method, path: str, body: str,
     content_type: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let req = engineapi.Request {
@@ -62,22 +87,22 @@ pub fn send(client: Client, method: engineapi.Method, path: str, body: str,
     }
 }
 
-pub fn get(client: Client, path: str, control: engineapi.Control, operation: str)
+fn get(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Get, path, "", "", control, operation)?
 }
 
-pub fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
+fn delete(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Delete, path, "", "", control, operation)?
 }
 
-pub fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
+fn post_json(client: Client, path: str, body: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Post, path, body, "application/json", control, operation)?
 }
 
-pub fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
+fn post_empty(client: Client, path: str, control: engineapi.Control, operation: str)
     -> engineapi.Response needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     send(client, .Post, path, "", "", control, operation)?
 }
@@ -259,47 +284,6 @@ pub fn volume_labels_owned(plan: plan.AppPlanBase, store: plan.DataStorePlan, la
     if labels.store != .Some(store.name.clone()) { return false }
     if labels.app != .Some(data_id(plan)) { return false }
     true
-}
-
-// Prepares the bind source directory for the in-container helper: one content
-// addressed binary plus role hard links, command shims and the login hook.
-pub fn helper_directory(source_bin: str, cache_root: str)
-    -> Option<str> needs { std.sys.Fs } fails { Failure } {
-    let bytes = match try std.sys.Fs.read(source_bin) {
-        .Ok(value) => value,
-        .Err(_) => fail Failure.Io { operation: "helper.read", path: source_bin.clone() },
-    }
-    let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
-    let dir = "${cache_root}/container-helper/linux-x64/${digest}"
-    let target = "${dir}/lando-container-helper"
-    if !(std.sys.Fs.exists(target) ?? false) {
-        std.sys.Fs.make_dir_all("${dir}/engines") ?? fail Failure.Io { operation: "helper.mkdir", path: dir.clone() }
-        std.sys.Fs.make_dir_all("${dir}/shims") ?? fail Failure.Io { operation: "helper.mkdir", path: dir.clone() }
-        std.sys.Fs.make_dir_all("${dir}/profile") ?? fail Failure.Io { operation: "helper.mkdir", path: dir.clone() }
-        std.sys.Fs.copy_file(source_bin, target) ?? fail Failure.Io { operation: "helper.copy", path: target.clone() }
-        let roles = ["lando-container-helper", "lando-service-run", "lando-scheduler", "lando-park",
-            "lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"]
-        for role in roles {
-            let link = "${dir}/engines/$role"
-            std.sys.Fs.link_os(std.path.OsPath.from_str(target), std.path.OsPath.from_str(link)) ??
-                fail Failure.Io { operation: "helper.link", path: link.clone() }
-        }
-        let commands = ["lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"]
-        for name in commands {
-            let shim = "${dir}/shims/$name"
-            let body = "#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec /run/lando/helper/engines/$name \"$@\"\n"
-            std.sys.Fs.write(shim, bytes_vec(body)) ??
-                fail Failure.Io { operation: "helper.shim", path: shim.clone() }
-        }
-        let hook = "${dir}/profile/zz-lando-service-path.sh"
-        std.sys.Fs.write(hook, bytes_vec("# Lando helper profile hook\n")) ??
-            fail Failure.Io { operation: "helper.profile", path: hook.clone() }
-    }
-    .Some(dir)
-}
-
-fn bytes_vec(text: str) -> Vec<u8> {
-    std.bytes.of_str(text)
 }
 
 pub fn host_path_exists(path: str) -> bool needs { std.sys.Fs } {

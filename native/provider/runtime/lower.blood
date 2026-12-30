@@ -78,8 +78,6 @@ fn mount_suffix(read_only: bool) -> str {
 
 pub struct ContainerRequest {
     pub body: str,
-    pub fingerprint: str,
-    pub app_steps: Vec<BuildStep>,
 }
 
 fn env_snapshot(environment: Vec<(str, str)>) -> str {
@@ -115,72 +113,7 @@ fn env_snapshot(environment: Vec<(str, str)>) -> str {
     text
 }
 
-pub fn create_fingerprint(plan: plan.AppPlanBase, service: plan.ServicePlan, labels: Map<str, str>) -> str {
-    let projection = ""
-    projection.push("artifact:")
-    match service.artifact {
-        .Some(.Ref { value }) => projection.push("ref:${value.r#ref}:${value.digest ?? ""}"),
-        .Some(.Build { value }) => projection.push("build:${value.context}:${value.content_hash ?? ""}"),
-        .Some(.InlineBuild { value }) => projection.push("inline:${value.context}"),
-        .None => projection.push("none"),
-    }
-    projection.push("|command:")
-    match command_argv_opt(service.command) {
-        .Some(argv) => projection.push(std.json.encode(argv)),
-        .None => projection.push("null"),
-    }
-    projection.push("|entrypoint:")
-    match command_argv_opt(service.entrypoint) {
-        .Some(argv) => projection.push(std.json.encode(argv)),
-        .None => projection.push("null"),
-    }
-    projection.push("|init:${service.init ?? false}")
-    projection.push("|wd:${service.working_directory ?? ""}")
-    projection.push("|env:")
-    let env = env_of_service(service)
-    for pair in env {
-        if pair.0 == "LANDO_HOST_IP" { continue }
-        projection.push(pair.0)
-        projection.push("=")
-        projection.push(pair.1)
-        projection.push(";")
-    }
-    projection.push("|mounts:")
-    for mount in service.mounts {
-        match mount {
-            .Bind { value } => projection.push("b:${value.source}:${value.target}:${value.read_only};"),
-            .Volume { value } => projection.push("v:${value.store}:${value.target}:${value.read_only};"),
-            .Tmpfs { value } => projection.push("t:${value.target}:${value.read_only};"),
-            .Inline { value } => projection.push("i:${value.target}:${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(value.content).view_of()))}:${value.mode};"),
-        }
-    }
-    projection.push("|exposed:")
-    for port in exposed_ports(service) { projection.push("${port};") }
-    projection.push("|aliases:")
-    for alias in service.host_aliases { projection.push("${alias.hostname}:${alias.ip};") }
-    projection.push("|networks:")
-    for attachment in service_attachments(plan, service.name) {
-        projection.push(attachment.name)
-        projection.push(":")
-        for alias in attachment.aliases { projection.push("${alias},") }
-        projection.push(";")
-    }
-    projection.push("|labels:")
-    let keys = labels.keys_view()
-    for i in 0..keys.len() {
-        if keys[i] == CREATE_CONFIG_LABEL { continue }
-        match labels.lookup(keys[i]) {
-            .Some(value) => {
-                projection.push(keys[i])
-                projection.push("=")
-                projection.push(value)
-                projection.push(";")
-            },
-            .None => {},
-        }
-    }
-    "v5:${sha256_hex(projection)}"
-}
+
 
 fn exposed_ports(service: plan.ServicePlan) -> Vec<str> {
     let ports = Vec.new<str>()
@@ -191,7 +124,7 @@ fn exposed_ports(service: plan.ServicePlan) -> Vec<str> {
                     .Udp => "udp",
                     _ => "tcp",
                 }
-                let key = "${value.port}/$proto"
+                let key = "${value.port.number()}/$proto"
                 if !ports.contains(key) { ports.push(key) }
             },
             .Published { value } => {
@@ -199,7 +132,7 @@ fn exposed_ports(service: plan.ServicePlan) -> Vec<str> {
                     .Udp => "udp",
                     _ => "tcp",
                 }
-                let key = "${value.port}/$proto"
+                let key = "${value.port.number()}/$proto"
                 if !ports.contains(key) { ports.push(key) }
             },
             .Unix { .. } => {},
@@ -212,9 +145,9 @@ fn exposed_ports(service: plan.ServicePlan) -> Vec<str> {
 @derive(std.Json)
 struct HealthcheckWire {
     Test: Vec<str>
-    Interval: u64
-    Timeout: u64
-    Retries: i64
+    @std.Json(omit_empty) Interval: Option<u64> = .None
+    @std.Json(omit_empty) Timeout: Option<u64> = .None
+    @std.Json(omit_empty) Retries: Option<i64> = .None
     @std.Json(omit_empty) StartPeriod: Option<u64> = .None
     @std.Json(omit_empty) StartInterval: Option<u64> = .None
 }
@@ -224,23 +157,29 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
         .Some(value) => value,
         .None => return .None,
     }
+    if hc.execution_target is .Some(.Host) || hc.user.is_some() || hc.start_interval_seconds.is_some() {
+        fail Failure.Unsupported { feature: "Service ${service.name} uses an unimplemented healthcheck setting.".clone() }
+    }
     let checks = Vec.new<str>()
     match hc.kind {
-        .None => checks.push("NONE"),
-        .Command { command } => {
+        .None => return .Some(std.json.encode(HealthcheckWire { Test: ["NONE"] })),
+        .Command { command, target } => {
+            if target.is_some() { fail Failure.Unsupported { feature: "command healthcheck listener target" } }
             checks.push("CMD")
             for part in command_argv(command) { checks.push(part.clone()) }
         },
-        .Tcp { dial } => {
+        .Tcp { dial, command } => {
             let host = service.name.clone()
+            if app_network_name(plan).is_none() {
+                let attachments = service_attachments(plan, service.name)
+                if attachments.is_empty() || attachments[0].aliases.is_empty() {
+                    fail Failure.Refused { message: "No managed network realizes the healthcheck for ${service.name}.".clone() }
+                }
+                host = attachments[0].aliases[0].clone()
+            }
             let port = match dial {
                 .Port { port } => port.number(),
-                .Listener { listener } => {
-                    if app_network_name(plan) is .None && !listener.names.is_empty() {
-                        host = listener.names[0].clone()
-                    }
-                    listener.port.number()
-                },
+                .Listener { listener } => listener.port.number(),
             }
             let timeout = number_text(hc.timeout_seconds)
             checks.push("CMD")
@@ -252,6 +191,10 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
             checks.push("${port}")
             checks.push("--timeout")
             checks.push(timeout)
+            if command_argv_opt(command) is .Some(argv) && !argv.is_empty() {
+                checks.push("--")
+                for part in argv { checks.push(part.clone()) }
+            }
         },
         .Http { url } => {
             let timeout = number_text(hc.timeout_seconds)
@@ -266,24 +209,23 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
     }
     let timing = HealthcheckWire {
         Test: checks,
-        Interval: duration_ns(hc.interval_seconds),
-        Timeout: duration_ns(hc.timeout_seconds),
-        Retries: hc.retries,
+        Interval: .Some(duration_ns(hc.interval_seconds)?),
+        Timeout: .Some(duration_ns(hc.timeout_seconds)?),
+        Retries: .Some(hc.retries),
         StartPeriod: match hc.start_period_seconds {
-            .Some(seconds) => .Some(duration_ns(seconds)),
-            .None => .None,
-        },
-        StartInterval: match hc.start_interval_seconds {
-            .Some(seconds) => .Some(duration_ns(seconds)),
+            .Some(seconds) => .Some(duration_ns(seconds)?),
             .None => .None,
         },
     }
     .Some(std.json.encode(timing))
 }
 
-fn duration_ns(seconds: f64) -> u64 {
-    if seconds <= 0.0 { return 0 }
-    (seconds * 1000000000.0).to_u64()
+fn duration_ns(seconds: f64) -> u64 fails { Failure } {
+    if seconds == 0.0 { return 0 }
+    if seconds < 0.001 || seconds >= 9223372036.854776 {
+        fail Failure.InvalidPlan { message: "Healthcheck timing is outside the engine's supported range." }
+    }
+    (seconds * 1000000000.0).round().to_u64()
 }
 
 fn parse_u64_value(value: std.json.Value) -> Option<u64> {
@@ -315,36 +257,34 @@ fn compose_stop_timeout(compose: Compose) -> Option<i64> {
     }
 }
 
+struct SupervisionStop {
+    signal: str,
+    number: u32,
+    timeout: i64,
+}
+
+fn supervision_stop(service: plan.ServicePlan, compose: Compose) -> Option<SupervisionStop> fails { Failure } {
+    if extension_str(service, "@lando/core/command-supervision") != .Some("service-run") ||
+        helper_source(service).is_none() { return .None }
+    let signal = compose_stop_signal(compose) ?? "SIGTERM"
+    let number = stop_signal_number(signal) ?? fail Failure.InvalidPlan {
+        message: "Service ${service.name} declares an unsupported stop signal.".clone(),
+    }
+    let timeout = compose_stop_timeout(compose) ?? 10
+    if timeout < 0 || timeout > 9223372036 {
+        fail Failure.InvalidPlan { message: "Service ${service.name} declares an unsupported stop timeout.".clone() }
+    }
+    .Some(SupervisionStop { signal, number, timeout })
+}
+
 fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, image: str,
-    helper_root: Option<str>, control: engineapi.Control)
+    identity: CreateIdentity, control: engineapi.Control)
     -> ContainerRequest needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let name = container_name(plan, service.name)
-    let prepared = prepare_private_mounts(client, plan, service, name)?
     let env_pairs = env_of_service(service)
-    if env_resolved_count(service) != env_pairs.len() {
-        fail Failure.InvalidPlan { message: "Service ${service.name} has an environment value that requires binding resolution.".clone() }
-    }
     // Compose knobs this provider refuses rather than silently dropping.
     let compose = compose_of(service)?
-    // Labels.
-    let labels = Map.new<str, str>()
-    add_labels(mut labels, compose_labels(service)?)
-    put(mut labels, APP_LABEL, plan.id)
-    put(mut labels, APP_ROOT_LABEL, app_root(plan))
-    put(mut labels, SERVICE_LABEL, service.name)
-    if plan.extensions.lookup("@lando/core/scratch") is .Some(scratch) {
-        if scratch.is_object() && scratch.get_view("id") is .Some(id) {
-            if id.as_str() is .Some(scratch_id) && scratch_id == plan.id {
-                put(mut labels, SCRATCH_LABEL, "TRUE")
-                put(mut labels, SCRATCH_ID_LABEL, scratch_id)
-            }
-        }
-    }
-    if helper_root is .Some(root) { put(mut labels, HELPER_SOURCE_LABEL, root) }
-    if data_root(plan) is .Some(root) { put(mut labels, DATA_ROOT_LABEL, root) }
-    // Fingerprint computed without the fingerprint label itself.
-    let fingerprint = create_fingerprint(plan, service, labels)
-    put(mut labels, CREATE_CONFIG_LABEL, fingerprint)
+    let prepared = prepare_private_mounts(client, plan, service, name)?
 
     // Env array.
     let env_items = Vec.new<str>()
@@ -371,9 +311,7 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
         },
         .None => {},
     }
-    let supervised = extension_str(service, "@lando/core/command-supervision") is .Some(mode) && mode == "service-run" &&
-        helper_root is .Some(_)
-    let authored_entrypoint = command_argv_opt(service.entrypoint)
+    let authored_entrypoint = entrypoint_argv(service.entrypoint)
     let cmd = command_argv_opt(service.command)
     let entrypoint_json = ""
     let cmd_json = ""
@@ -383,15 +321,7 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
     }
     let stop_signal = ""
     let stop_timeout = -1i64
-    if supervised {
-        let signal_name = compose_stop_signal(compose) ?? "SIGTERM"
-        let signal_number = match stop_signal_number(signal_name) {
-            .Some(value) => value,
-            .None => fail Failure.InvalidPlan {
-                message: "Service ${service.name} declares an unsupported stop signal ${signal_name}.".clone(),
-            },
-        }
-        let timeout = compose_stop_timeout(compose) ?? 10
+    if supervision_stop(service, compose)? is .Some(stop) {
         let wrapped = Vec.new<str>()
         match authored_entrypoint {
             .Some(argv) => for part in argv { wrapped.push(part.clone()) },
@@ -401,14 +331,14 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
         entry.push(CONTAINER_HELPER_SERVICE_RUN.clone())
         entry.push("service-run")
         entry.push("--stop-signal")
-        entry.push("${signal_number}".clone())
+        entry.push("${stop.number}".clone())
         entry.push("--stop-timeout")
-        entry.push("${timeout}".clone())
+        entry.push("${stop.timeout}".clone())
         entry.push("--")
         for part in wrapped { entry.push(part.clone()) }
         entrypoint_json = std.json.encode(entry)
-        stop_signal = signal_name.clone()
-        stop_timeout = timeout
+        stop_signal = stop.signal.clone()
+        stop_timeout = stop.timeout
     } else {
         match authored_entrypoint {
             .Some(argv) => entrypoint_json = std.json.encode(argv),
@@ -495,16 +425,6 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
             },
         }
     }
-    // Helper mounts.
-    if helper_root is .Some(root) {
-        binds.push("${root}:${CONTAINER_HELPER_TARGET}:ro")
-        let commands = ["lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"]
-        for command in commands {
-            binds.push("${root}/shims/${command}:/usr/local/bin/${command}:ro")
-        }
-        binds.push("${root}/profile/zz-lando-service-path.sh:${CONTAINER_HELPER_PROFILE_TARGET}:ro")
-    }
-
     // HostConfig fields.
     let host_parts = Vec.new<(str, str)>()
     match service.init {
@@ -518,6 +438,7 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
     }
     if !mounts.is_empty() { host_parts.push(("Mounts", json_array(mounts))) }
     if !tmpfs_pairs.is_empty() { host_parts.push(("Tmpfs", json_object(tmpfs_pairs))) }
+    if publication_bindings(service)? is .Some(bindings) { host_parts.push(("PortBindings", bindings)) }
     if !service.host_aliases.is_empty() {
         let items = Vec.new<str>()
         for alias in service.host_aliases { items.push(q("${alias.hostname}:${alias.ip}")) }
@@ -592,16 +513,12 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
         for port in ports { port_pairs.push((port.clone(), "{}")) }
         parts.push(("ExposedPorts", json_object(port_pairs)))
     }
-    parts.push(("Labels", labels_json(labels)))
+    parts.push(("Labels", labels_json(identity.labels)))
     parts.push(("HostConfig", host_config))
     if !networking.is_empty() { parts.push(("NetworkingConfig", networking)) }
     if !stop_signal.is_empty() { parts.push(("StopSignal", q(stop_signal))) }
     if stop_timeout >= 0 { parts.push(("StopTimeout", "${stop_timeout}")) }
-    let app_steps = Vec.new<BuildStep>()
-    for step in features_of(service)?.buildSteps {
-        if step.phase == "app" { app_steps.push(step.clone()) }
-    }
-    ContainerRequest { body: json_object(parts), fingerprint, app_steps }
+    ContainerRequest { body: json_object(parts) }
 }
 
 // --- Container lifecycle ------------------------------------------------------

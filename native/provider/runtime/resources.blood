@@ -31,34 +31,43 @@ fn ensure_network(client: Client, plan: plan.AppPlanBase, name: str, driver: str
         }
         let created = post_json(client, create_path, body, control, "network.create")?
         if created.status != 200 && created.status != 201 && created.status != 409 {
-            fail Failure.Http { operation: "network.create", status: created.status, body: body_text(created) }
+            fail Failure.Http { operation: "network.create", status: created.status }
         }
         let again = get(client, network_path(client, name), control, operation)?
-        if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status, body: body_text(again) } }
-        let found = parse_or_fail(again, "network.inspect")?
-        if found is .Object { return }
-        fail Failure.Refused { message: "Network ${name} could not be verified after create.".clone() }
+        if again.status != 200 { fail Failure.Http { operation: "network.inspect", status: again.status } }
+        accept_owned_network(plan, name, driver, again)?
+        return
     }
     if inspect.status != 200 {
-        fail Failure.Http { operation: "network.inspect", status: inspect.status, body: body_text(inspect) }
+        fail Failure.Http { operation: "network.inspect", status: inspect.status }
     }
+    accept_owned_network(plan, name, driver, inspect)?
+    if shared { return }
+}
+
+fn accept_owned_network(plan: plan.AppPlanBase, name: str, driver: str, inspect: engineapi.Response)
+    -> OwnedNetwork fails { Failure } {
     let found = parse_or_fail(inspect, "network.inspect")?
     if found.get_view("Name") is .Some(field) {
         if field.as_str() is .Some(actual) && actual != name {
             fail Failure.Refused { message: "Exact network name ${name} could not be verified.".clone() }
         }
     }
+    let id = jstr(found, "Id") ?? jstr(found, "ID") ?? jstr(found, "id") ?? ""
+    if id.is_empty() {
+        fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
+    }
     let labels_value = found.get_view("Labels") ?? .Null
     let actual = decode_string_map(labels_value)
     if !network_labels_owned(plan, name, labels_from_map(actual)) {
-        fail Failure.Refused { message: "Network ${name} is not verifiably owned by this app; refusing to reuse or modify it.".clone() }
+        fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
     }
     if found.get_view("Driver") is .Some(field) {
         if field.as_str() is .Some(actual) && actual != driver {
-            fail Failure.Refused { message: "Network ${name} uses driver ${actual}, not planned ${driver}.".clone() }
+            fail Failure.Refused { message: "Network ${name} uses driver ${actual}, not planned ${driver}. Run `lando destroy --keep-data`, then `lando start` to recreate the network with the planned driver.".clone() }
         }
     }
-    if shared { return }
+    owned_network(id)
 }
 
 pub fn labels_from_map(labels: Map<str, str>) -> Labels {
@@ -101,7 +110,7 @@ fn ensure_networks(client: Client, plan: plan.AppPlanBase, control: engineapi.Co
                         fail Failure.Refused { message: "External network ${network.name} does not exist.".clone() }
                     }
                     if inspected.status != 200 {
-                        fail Failure.Http { operation: "network.external", status: inspected.status, body: body_text(inspected) }
+                        fail Failure.Http { operation: "network.external", status: inspected.status }
                     }
                 } else {
                     let driver = network.driver ?? "bridge"
@@ -133,7 +142,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
         return
     }
     if inspect.status != 404 {
-        fail Failure.Http { operation: "volume.inspect", status: inspect.status, body: body_text(inspect) }
+        fail Failure.Http { operation: "volume.inspect", status: inspect.status }
     }
     let instance = make_uuid()?
     let labels = volume_creation_labels(plan, store, instance)
@@ -143,7 +152,7 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
     ])
     let created = post_json(client, "/volumes/create", body, control, "volume.create")?
     if created.status != 201 && created.status != 200 {
-        fail Failure.Http { operation: "volume.create", status: created.status, body: body_text(created) }
+        fail Failure.Http { operation: "volume.create", status: created.status }
     }
     let confirmed = parse_or_fail(created, "volume.create")?
     let actual = decode_string_map(confirmed.get_view("Labels") ?? .Null)
@@ -174,7 +183,7 @@ fn inspect_image(client: Client, reference: str, control: engineapi.Control)
     let response = get(client, image_path(client, reference), control, "image.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
-        fail Failure.Http { operation: "image.inspect", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "image.inspect", status: response.status }
     }
     let text = body_text(response)
     match try std.json.decode<ImageInspect>(text) {
@@ -231,8 +240,8 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     }
     if stream.status != 200 {
         let status = stream.status
-        let text = stream_to_text(move stream)?
-        fail Failure.Http { operation: "image.pull", status, body: text }
+        stream.close()
+        fail Failure.Http { operation: "image.pull", status }
     }
     let text = match try stream_to_text(move stream) {
         .Ok(value) => value,
@@ -244,15 +253,21 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
         if parse_json(line.trim()) is .Some(value) {
             if jstr(value, "error") is .Some(message) {
                 if !message.is_empty() {
-                    fail Failure.Refused { message: "Image pull ${reference} failed: ${message}".clone() }
+                    fail Failure.ImageTransfer { operation: "image.pull" }
                 }
             }
         }
     }
 }
 
-fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePlan, control: engineapi.Control)
-    -> str needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+struct RealizedImage {
+    reference: str,
+    artifact: plan.ArtifactRef,
+}
+
+fn ensure_image(client: Client, records: BuildRecords, service: plan.ServicePlan, control: engineapi.Control)
+    -> RealizedImage needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
+        std.sys.Process, state.StateHost } fails { Failure } {
     let artifact = match service.artifact {
         .Some(.Ref { value }) => value,
         .Some(.Build { .. }) => fail Failure.InvalidPlan { message: "Service ${service.name} uses an authored image build, which this provider does not implement yet.".clone() },
@@ -270,21 +285,48 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         let step = features.buildSteps[i].clone()
         if step.phase != "app" { build_steps.push(step) }
     }
-    if build_steps.is_empty() {
-        if inspect_image(client, base, control)? is .None {
-            pull_image(client, base, control)?
-            if inspect_image(client, base, control)? is .None {
-                fail Failure.Refused { message: "Image ${base} is still missing after pull.".clone() }
-            }
-        }
-        return base
-    }
-    let store = sha256_hex(client.runtime.cache_root)[0..8]
-    let key_text = build_key(service, base, build_steps)
-    let tag = "lando-build-${store}-${component(plan.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
-    if inspect_image(client, tag, control)? is .Some(_) { return tag }
-    if inspect_image(client, base, control)? is .None {
+    let image = inspect_image(client, base, control)?
+    if artifact.origin.is_none() && !(service.pull_policy is .Some(.Never)) &&
+        (image.is_none() || service.pull_policy is .Some(.Always)) {
         pull_image(client, base, control)?
+        image = inspect_image(client, base, control)?
+    }
+    let observed = image ?? fail Failure.Refused { message: "Image ${base} is not present locally.".clone() }
+    let source = artifact.clone()
+    if source.origin.is_none() && source.digest.is_none() {
+        source.digest = repo_digest(observed, artifact.r#ref)
+    }
+    if build_steps.is_empty() || artifact.origin is .Some(.Build) {
+        return RealizedImage { reference: base, artifact: source }
+    }
+    let lock = acquire_build_lock(records)?
+    defer lock.release()
+    let started_at = std.sys.Clock.now()
+    let cache_root = match state.canonical_missing_app_root(records.paths.roots.user_cache_root) {
+        .Ok(path) => path,
+        .Err(error) => fail Failure.State {
+            operation: "artifact.cache-root", message: error.message(), remediation: error.remediation(),
+        },
+    }
+    let store = sha256_hex(cache_root)[0..8]
+    let key_text = artifact_build_key(client.runtime.core_version, service, source)?
+    let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
+    let built = RealizedImage {
+        reference: tag.clone(),
+        artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
+    }
+    let receipt = ArtifactBuildReceipt {
+        owner: records.owner.clone(), providerId: service.provider.clone(), service: service.name.clone(),
+        buildKey: key_text.clone(), artifactRef: tag.clone(), sourceArtifactRef: source.r#ref.clone(),
+        sourceArtifactDigest: source.digest.clone(), durationMs: 0.0, completedAt: "",
+        transcriptPath: transcript_path(records, "artifact", service.name, key_text),
+    }
+    if inspect_image(client, tag, control)? is .Some(local) {
+        let owned = local.Config.and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
+        if owned != .Some(store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
+        if source.digest.is_some() && !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
+            return built
+        }
     }
     let (dockerfile, payload) = derived_build(client, base, build_steps)?
     let labels = "{\"${BUILD_STORE_LABEL}\":\"${store}\"}"
@@ -306,8 +348,8 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
     }
     if stream.status != 200 {
         let status = stream.status
-        let text = stream_to_text(move stream)?
-        fail Failure.Http { operation: "image.build", status, body: text }
+        stream.close()
+        fail Failure.Http { operation: "image.build", status }
     }
     let text = match try stream_to_text(move stream) {
         .Ok(value) => value,
@@ -318,11 +360,11 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         if trimmed.is_empty() { continue }
         if parse_json(trimmed) is .Some(value) {
             if jstr(value, "error") is .Some(message) {
-                if !message.is_empty() { fail Failure.Refused { message: "Image build for ${service.name} failed: ${message}".clone() } }
+                if !message.is_empty() { fail Failure.ImageTransfer { operation: "image.build" } }
             }
             if value.get_view("errorDetail") is .Some(detail) {
                 if jstr(detail, "message") is .Some(message) {
-                    if !message.is_empty() { fail Failure.Refused { message: "Image build for ${service.name} failed: ${message}".clone() } }
+                    if !message.is_empty() { fail Failure.ImageTransfer { operation: "image.build" } }
                 }
             }
         }
@@ -330,23 +372,43 @@ fn ensure_image(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
     if inspect_image(client, tag, control)? is .None {
         fail Failure.Refused { message: "Image build for ${service.name} produced no ${tag}.".clone() }
     }
-    tag
+    receipt.durationMs = (std.sys.Clock.now() - started_at).to_f64() / 1000000.0
+    receipt.completedAt = std.time.format_rfc3339(std.sys.Clock.wall())
+    write_artifact_build(records, receipt)?
+    built
 }
 
-fn build_key(service: plan.ServicePlan, base: str, steps: Vec<BuildStep>) -> str {
-    let text = "artifact:${base};"
-    for step in steps {
-        text.push(step.id)
-        text.push("|")
-        text.push(step.phase)
-        text.push("|")
-        match step.command {
-            .Some(value) => text.push(value.encode()),
-            .None => {},
-        }
-        text.push(";")
+fn image_repo(reference: str) -> str {
+    let at = reference.find("@") ?? reference.len()
+    let unpinned = reference[0..at]
+    let colon = last_index(unpinned, ":")
+    let slash = last_index(unpinned, "/")
+    let repo = if colon > slash { unpinned[0..colon.to_u64()] } else { unpinned }
+    let first_slash = repo.find("/") ?? repo.len()
+    if first_slash == repo.len() { return "docker.io/library/${repo}" }
+    let first = repo[0..first_slash]
+    if first == "docker.io" || first == "index.docker.io" {
+        let name = repo[first_slash + 1..]
+        if name.contains("/") { return "docker.io/${name}" }
+        return "docker.io/library/${name}"
     }
-    sha256_hex(text)
+    if first.contains(".") || first.contains(":") || first == "localhost" { return repo.clone() }
+    "docker.io/${repo}"
+}
+
+fn repo_digest(image: ImageInspect, reference: str) -> Option<str> {
+    let repo = image_repo(reference)
+    let entries = image.RepoDigests ?? return .None
+    let first: Option<str> = .None
+    for entry in entries {
+        let at = entry.find("@") ?? continue
+        if image_repo(entry[0..at].clone()) != repo { continue }
+        let digest = entry[at + 1..]
+        if !digest.contains(":") { continue }
+        if reference.ends_with("@${digest}") { return .Some(digest.clone()) }
+        if first.is_none() { first = .Some(digest.clone()) }
+    }
+    first
 }
 
 fn load_acquisition(client: Client, acquisition: Acquisition) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
