@@ -1,7 +1,7 @@
 namespace acquire
 
 priv struct Checkout {
-    objects: Map<str, GitObject>
+    objects: Map<str, ObjectRange>
     links: Map<str, str>
     remaining: u64 = PACK_LIMIT
     entries: u64 = 250_000
@@ -15,11 +15,12 @@ priv fn tree_name(bytes: [u8]) -> str fails { Failure } {
     name
 }
 
-priv fn checkout_tree(mut state: Checkout, dir: str, hash: str, depth: u64) needs { std.sys.Fs } fails { Failure } {
+priv fn checkout_tree(mut state: Checkout, storage: std.os.Fd, dir: str, hash: str, depth: u64)
+    needs { std.sys.Fs } fails { Failure } {
     if depth > 128 { fail .ExtractFailed }
     let obj = state.objects.get(hash) ?? fail .IntegrityMismatch
     if obj.kind != "tree" { fail .IntegrityMismatch }
-    let data = obj.data.view_of()
+    let data = std.sys.Fs.read_exact_at(storage, obj.start, obj.size) ?? fail .Cache
     let at = 0u64
     let names = Map.new<str, bool>()
     while at < data.len() {
@@ -42,16 +43,18 @@ priv fn checkout_tree(mut state: Checkout, dir: str, hash: str, depth: u64) need
         if mode is "40000" | "160000" {
             std.sys.Fs.create_dir_mode(path, 0o755) ?? fail .ExtractFailed
             // Gitlinks are empty directories. Never contact submodule URLs.
-            if mode == "40000" { checkout_tree(mut state, path, id, depth + 1)? }
+            if mode == "40000" { checkout_tree(mut state, storage, path, id, depth + 1)? }
             continue
         }
         let blob = state.objects.get_view(id) ?? fail .IntegrityMismatch
-        if blob.kind != "blob" || blob.data.len() > state.remaining { fail .IntegrityMismatch }
-        state.remaining -= blob.data.len()
-        let bytes = blob.data.view_of()
+        if blob.kind != "blob" || blob.size > state.remaining { fail .IntegrityMismatch }
+        state.remaining -= blob.size
         match mode {
-            "100644" | "100755" => create(path, bytes, if mode == "100755" { 0o755 } else { 0o644 })?,
+            "100644" | "100755" => copy_range(storage, blob.start, blob.size, path,
+                if mode == "100755" { 0o755 } else { 0o644 })?,
             "120000" => {
+                if blob.size > 65536 { fail .ExtractFailed }
+                let bytes = std.sys.Fs.read_exact_at(storage, blob.start, blob.size) ?? fail .Cache
                 let target = std.text.from_utf8_slice(bytes) ?? fail .ExtractFailed
                 let _ = segments(target)?
                 state.links.insert(path, target)
@@ -61,15 +64,19 @@ priv fn checkout_tree(mut state: Checkout, dir: str, hash: str, depth: u64) need
     }
 }
 
-priv fn checkout(pack: [u8], commit: str, root: str) needs { std.sys.Fs, fetch.Native } fails { Failure } {
-    let objects = read_pack(pack)?
+priv fn checkout(pack: [u8], commit: str, entry: Entry) needs { std.sys.Fs, fetch.Native } fails { Failure } {
+    let root = std.path.join(std.path.join(entry.stage, "entry"), "tree")
+    std.sys.Fs.make_dir_all(root) ?? fail .Cache
+    let storage = spool(entry.stage, "objects")?
+    defer std.sys.Fs.close_quiet(move storage)
+    let objects = read_pack(pack, storage)?
     let obj = objects.get(commit) ?? fail .IntegrityMismatch
-    let header = obj.data.view_of()
-    if obj.kind != "commit" || header.len() < 46 || !std.bytes.starts_with(header, "tree ") ||
-        header[45] != '\n' { fail .IntegrityMismatch }
+    if obj.kind != "commit" || obj.size < 46 { fail .IntegrityMismatch }
+    let header = std.sys.Fs.read_exact_at(storage, obj.start, 46) ?? fail .Cache
+    if !std.bytes.starts_with(header, "tree ") || header[45] != '\n' { fail .IntegrityMismatch }
     let tree = std.text.from_utf8_slice(header[5..45]) ?? fail .GitProtocol
     let state = Checkout { objects, links: Map.new<str, str>() }
-    checkout_tree(mut state, root, tree, 0)?
+    checkout_tree(mut state, storage, root, tree, 0)?
     for path in state.links.keys_view() {
         std.sys.Fs.symlink(state.links.get(path) ?? fail .ExtractFailed, path) ?? fail .ExtractFailed
     }

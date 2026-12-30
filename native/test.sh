@@ -10,6 +10,7 @@ python3 -B provider/runtime/test.py
 python3 -B acceptance/oracle/corpus.py check dist/landofile
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
+python3 -B test-maintenance.py dist/lando
 python3 -B acceptance/oracle/cli.py check dist/lando
 python3 smoke.py "$@"
 python3 test-cli-diff.py "$@"

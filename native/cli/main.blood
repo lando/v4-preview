@@ -33,7 +33,9 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
     .None
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response
+    needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, state.StateHost } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -75,6 +77,9 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     }
     if !id.is_empty() && !inv.rest.contains("--preview") {
         if command_flags(id, inv) is .Some(error) { return error }
+    }
+    if id is "meta:sources:gc" | "meta:uninstall" {
+        return maintenance(id, inv)
     }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
@@ -150,7 +155,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
     let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } {
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit,
+        std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Random.Live, fetch.Native, state.StateHost } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

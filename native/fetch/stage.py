@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
+import runpy
 import tarfile
 from pathlib import Path
 from typing import Final
@@ -26,6 +28,25 @@ INCLUDES: Final = [
         EVEREST, f"{EVEREST}/kremlib", "drivers/p256-m", "drivers/p256-m/p256-m",
     )),
 ]
+
+
+def install_notices(root: Path, licenses: Path) -> None:
+    """Ship the shared HTTP parser and both TLS licenses from pinned sources."""
+    runpy.run_path(str(root / "doctor_source.py"))["install_doctor_notice"](root, licenses / "llhttp")
+    notices = licenses / "mbedtls"
+    notices.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        notices.chmod(0o755)
+    for source, name, expected in (
+        ("LICENSE", "LICENSE", "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b"),
+        (f"{PSA}/LICENSE", "TF-PSA-Crypto-LICENSE", "da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118"),
+    ):
+        data = (root / ".local/fetch" / source).read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise SystemExit(f"Invalid Mbed TLS notice: {source}")
+        put(notices / name, data)
+        if os.name == "posix":
+            (notices / name).chmod(0o644)
 
 
 def put(path: Path, data: bytes) -> None:
@@ -88,6 +109,7 @@ def stage(root: Path) -> None:
     manifest = f'''Package {{
     name: "fetch"
     caps: []
+    test_caps: [.Clock, .Env, .Fs, .Net]
     deps: [Dep {{ name: "http1", caps: [], allow_ffi: true }}]
     ffi: Ffi {{
         symbols: ["lando_fetch_*"]
