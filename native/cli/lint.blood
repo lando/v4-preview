@@ -188,6 +188,10 @@ priv fn write_lint_findings(mut out: std.json.Writer, file: str, findings: Vec<L
 enum LintOutcome { Clean, Load(config.Diagnostic), Journal(landofile.Error), Validation(Vec<LintFinding>) }
 
 fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> support.Response {
+    if inv.format == "text" {
+        if issue is .Clean { return support.line("${ui.escape_diagnostic(path)}: no config lint findings.") }
+        return unsupported(inv)
+    }
     let output = std.json.Writer.new()
     output.begin_object()
     output.field_str("app", app)
@@ -230,7 +234,7 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
 }
 
 fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.Fs, std.sys.Env, state.StateHost } {
-    if inv.trust_project || !inv.rest.is_empty() || inv.help || inv.version || inv.has_jq || inv.format != "json" ||
+    if inv.trust_project || !inv.rest.is_empty() || inv.help || inv.version || inv.has_jq || !(inv.format is "json" | "text") ||
         inv.json_list || !inv.fields.is_empty() { return unsupported(inv) }
     let .Some(paths) = lint_paths() else { return unsupported(inv) }
     let .Some(root) = inv.project_root else { return unsupported(inv) }
