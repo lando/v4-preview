@@ -216,7 +216,7 @@ def postgres(cli: Shell) -> None:
     app.write_text(original.replace("${secret:ENDPOINT_DB}", "changed-canary"))
     denied = cli.run("start", "--format=json", status=1)
     assert "changed-canary" not in denied
-    error = json.loads(denied)["envelope"]["error"]
+    error = json.loads(denied.splitlines()[-1])["envelope"]["error"]
     assert error["_tag"] == "HostApprovalRequiredError" and error["items"][0]["changed"], error
     app.write_text(original.replace("ENDPOINT_DB", "bad key"))
     cli.refuse("PluginDocumentError", "plugin:plan", "--full")

@@ -41,7 +41,7 @@ class App:
         assert "private-canary" not in result.stdout + result.stderr
         if error:
             assert result.returncode != 0, result
-            response = json.loads(result.stdout)
+            response = json.loads(result.stdout.splitlines()[-1])
             assert response.get("envelope", response)["error"]["_tag"] == error, result
         else:
             assert result.returncode == 0, result
@@ -102,7 +102,7 @@ def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
         assert app.messages() == 1
 
         other = App(binary, root / "plain", f"name: {root.name}plain\nservices:\n{WEB}")
-        started = json.loads(other.run("start", "--format=json"))["envelope"]["result"]
+        started = json.loads(other.run("start", "--format=json").splitlines()[-1])["envelope"]["result"]
         assert [service["name"] for service in started["servicesStarted"]] == ["web"]
         other.run("mail:flush", error="UnknownCommandError")
 

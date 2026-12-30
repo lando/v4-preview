@@ -79,7 +79,8 @@ def notify(cli: Shell) -> None:
     cli.install(broken)
     cli.env["LANDO_NOTIFY_THRESHOLD_MS"] = "0"
     start = ("start", "--format=ndjson")
-    event, result = [json.loads(line) for line in cli.run(*start, status=1).splitlines()]
+    init, failed, event, result = [json.loads(line) for line in cli.run(*start, status=1).splitlines()]
+    assert (init["event"], failed["event"]) == ("cli-app:start-init", "cli-app:start-error")
     assert event["_tag"] == "event" and event["event"] == "notify.desktop"
     assert event["payload"]["urgency"] == "failure"
     assert "HostApprovalRequiredError" in event["payload"]["body"]
@@ -88,7 +89,10 @@ def notify(cli: Shell) -> None:
     assert json.loads(cli.run("start", "--json=app", status=1)) == result["envelope"]
     yaml = cli.run("start", "--format=yaml", status=1)
     assert yaml.startswith("apiVersion: v4\n") and "notify.desktop" not in yaml
-    notice, rebuilt = [json.loads(line) for line in cli.run("rebuild", "--yes", "--format=json", status=1).splitlines()]
+    init, failed, notice, rebuilt = [
+        json.loads(line) for line in cli.run("rebuild", "--yes", "--format=json", status=1).splitlines()
+    ]
+    assert (init["event"], failed["event"]) == ("cli-app:rebuild-init", "cli-app:rebuild-error")
     assert notice["event"] == "notify.desktop" and "app:rebuild" in notice["payload"]["title"]
     assert rebuilt["envelope"]["error"]["_tag"] == "HostApprovalRequiredError"
     for args, tag in (
@@ -107,7 +111,9 @@ def notify(cli: Shell) -> None:
     for enabled, threshold in (("false", "0"), ("true", "3600000")):
         cli.env["LANDO_NOTIFY_ENABLED"] = enabled
         cli.env["LANDO_NOTIFY_THRESHOLD_MS"] = threshold
-        assert json.loads(cli.run(*start, status=1)) == result
+        init, failed, final = map(json.loads, cli.run(*start, status=1).splitlines())
+        assert (init["event"], failed["event"]) == ("cli-app:start-init", "cli-app:start-error")
+        assert final == result
 
 
 if __name__ == "__main__":

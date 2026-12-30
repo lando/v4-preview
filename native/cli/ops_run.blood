@@ -218,7 +218,7 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
     match outcome {
         .Ok(result) => {
             let status = result.exit_code.to_u8()
-            if machine { support.Response { text: ui.result_frame(ui.Envelope { command: id.clone(), outcome: .Success(json_value(std.json.encode(result))) }), status } }
+            if machine { machine_output(ui.Envelope { command: id.clone(), outcome: .Success(json_value(std.json.encode(result))) }, status, inv) }
             else { support.Response { text: "", silent: true, status } }
         },
         .Err(error) => ops_failure(id, error, "", inv),
@@ -232,12 +232,6 @@ fn joined(left: Vec<str>, right: Vec<str>) -> Vec<str> {
 }
 
 fn json_value(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
-
-/// These report progress, so their plain JSON is one frame per line.
-fn framed_output(id: str, inv: Invocation) -> bool {
-    let stream = id is "app:start" | "app:rebuild" | "app:exec"
-    !inv.has_jq && (inv.format == "ndjson" || inv.format == "json" && stream && inv.fields.is_empty())
-}
 
 /// What is wrong with the requested output, or a request that only lists the
 /// result's fields. Asked before the command does anything.
@@ -259,7 +253,7 @@ fn refused_output(id: str, spec: CommandSpec, inv: Invocation) -> Option<support
 }
 
 /// The finished command in the requested machine format.
-fn machine_output(id: str, document: ui.Envelope, status: u8, inv: Invocation) -> support.Response {
+fn machine_output(document: ui.Envelope, status: u8, inv: Invocation) -> support.Response {
     if inv.has_jq {
         let picked = apply_jq(ui.json_envelope(document), inv)
         if picked.status == 0 { picked.status = status }
@@ -269,7 +263,7 @@ fn machine_output(id: str, document: ui.Envelope, status: u8, inv: Invocation) -
         let yaml: Option<str> = (try ui.yaml_envelope(document)).ok()
         return support.Response { text: yaml ?? ui.json_envelope(document), status }
     }
-    support.Response { text: if framed_output(id, inv) { ui.result_frame(document) } else { ui.json_envelope(document) }, status }
+    support.Response { text: ui.json_envelope(document), status }
 }
 
 fn is_machine(inv: Invocation) -> bool { inv.format is "json" | "ndjson" | "yaml" }
@@ -309,7 +303,7 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
         }
         let result = json_value(payload)
         if !inv.fields.is_empty() { result = select_object(result, inv.fields, schema_keys(id)) ?? result }
-        return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Success(result), warnings: items }, 0, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Success(result), warnings: items }, 0, inv)
     }
     let notices = Vec.new<str>()
     for warning in warnings { notices.push("⚠ ${ui.escape_diagnostic(warning.message)} ${ui.escape_diagnostic(warning.remediation)}") }
@@ -324,7 +318,7 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
         let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), extra: fields }
-        return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()

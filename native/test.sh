@@ -37,6 +37,7 @@ python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 python3 -B test-maintenance.py dist/lando
 if [[ $(uname -s) == Linux ]]; then bash setup/test-purge-ignore.sh dist/lando; fi
 python3 -B acceptance/oracle/cli.py check dist/lando
+python3 -B test-command-frames.py dist/lando
 python3 smoke.py "$@"
 python3 test-cli-diff.py "$@"
 python3 test-cli-signals.py "$@"
