@@ -4,6 +4,7 @@
 #include "mbedtls/asn1write.h"
 #include "mbedtls/oid.h"
 #include "mbedtls/pem.h"
+#include "mbedtls/platform.h"
 #include "mbedtls/platform_util.h"
 #include "mbedtls/x509_crt.h"
 #include "psa/crypto.h"
@@ -206,6 +207,26 @@ static int stamp(char out[15], int64_t ms) {
                     t.hour, t.min, t.sec) != 14;
 }
 
+/* The issuer must repeat the root's subject byte for byte: Go, and so Traefik,
+ * finds a leaf's root by comparing the encoded names, and mkcert writes some
+ * attributes as PrintableString where a name parsed from text becomes UTF-8. */
+static int copy_name(mbedtls_asn1_named_data **out, const mbedtls_x509_name *name) {
+    for (; name; name = name->next) {
+        mbedtls_asn1_named_data *copy = mbedtls_calloc(1, sizeof *copy);
+        if (!copy) return -1;
+        copy->next = *out;
+        *out = copy;
+        /* The writer puts every attribute in a set of its own. */
+        if (name->MBEDTLS_PRIVATE(next_merged) ||
+            !(copy->oid.p = mbedtls_calloc(1, name->oid.len + 1)) ||
+            !(copy->val.p = mbedtls_calloc(1, name->val.len + 1))) return -1;
+        memcpy(copy->oid.p, name->oid.p, copy->oid.len = name->oid.len);
+        memcpy(copy->val.p, name->val.p, copy->val.len = name->val.len);
+        copy->val.tag = name->val.tag;
+    }
+    return 0;
+}
+
 int lando_fetch_sign(const char *root, const char *root_key, const char *subject, const char *pem,
                      int64_t start, int64_t end, const unsigned char *names, size_t len,
                      unsigned char *out, size_t cap) {
@@ -219,7 +240,7 @@ int lando_fetch_sign(const char *root, const char *root_key, const char *subject
     mbedtls_pk_init(&key);
     mbedtls_pk_init(&signer);
     mbedtls_x509write_crt_init(&crt);
-    char issuer[8192], from[15], to[15];
+    char from[15], to[15];
     unsigned char serial[16];
     int rc = -1;
     if (psa_crypto_init() || psa_generate_random(serial, sizeof serial) ||
@@ -227,8 +248,7 @@ int lando_fetch_sign(const char *root, const char *root_key, const char *subject
         mbedtls_pk_parse_key(&key, (const unsigned char *)pem, strlen(pem) + 1, NULL, 0)) goto done;
     if (!is_root && (parse(&ca, root) || ca.next || !mbedtls_x509_crt_get_ca_istrue(&ca) ||
         mbedtls_x509_crt_check_key_usage(&ca, MBEDTLS_X509_KU_KEY_CERT_SIGN) ||
-        !paired(&ca, &signer, root_key) ||
-        mbedtls_x509_dn_gets(issuer, sizeof issuer, &ca.subject) < 0)) goto done;
+        !paired(&ca, &signer, root_key))) goto done;
     serial[0] = (serial[0] & 0x7f) | 1;
     mbedtls_x509write_crt_set_version(&crt, MBEDTLS_X509_CRT_VERSION_3);
     mbedtls_x509write_crt_set_md_alg(&crt, MBEDTLS_MD_SHA256);
@@ -236,7 +256,8 @@ int lando_fetch_sign(const char *root, const char *root_key, const char *subject
     mbedtls_x509write_crt_set_issuer_key(&crt, is_root ? &key : &signer);
     if (mbedtls_x509write_crt_set_serial_raw(&crt, serial, sizeof serial) ||
         mbedtls_x509write_crt_set_subject_name(&crt, subject) ||
-        mbedtls_x509write_crt_set_issuer_name(&crt, is_root ? subject : issuer) ||
+        (is_root ? mbedtls_x509write_crt_set_issuer_name(&crt, subject) :
+            copy_name(&crt.MBEDTLS_PRIVATE(issuer), &ca.subject)) ||
         mbedtls_x509write_crt_set_validity(&crt, from, to) ||
         mbedtls_x509write_crt_set_basic_constraints(&crt, is_root, is_root ? 0 : -1) ||
         mbedtls_x509write_crt_set_key_usage(&crt, is_root ? MBEDTLS_X509_KU_KEY_CERT_SIGN :

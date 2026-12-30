@@ -1,6 +1,7 @@
 """Structural wire comparison, with a separate identity namespace per run."""
 
 from base64 import b64decode
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from hashlib import sha256
@@ -40,19 +41,30 @@ ENGINE_ID: Final = re.compile(r"[0-9a-f]{64}")
 DynamicBindings: TypeAlias = Mapping[str, frozenset[str]]
 
 
+def container_id(name: str, generation: int) -> str:
+    """The recorder's ID of the nth container created under a name: a recreated container is a new one."""
+    return sha256(f"/{name}#{generation}".encode()).hexdigest()
+
+
 class Symbols:
     """Assign symbols in encounter order and keep repeated references linked."""
 
     def __init__(self) -> None:
         self.tables: dict[str, dict[str, str]] = {}
+        self.generations: Counter[str] = Counter()
 
     def replace(self, family: str, value: str) -> str:
         table = self.tables.setdefault(family, {})
         return table.setdefault(value, f"<{family}-{len(table) + 1}>")
 
-    def created(self, family: str, name: str, token: str) -> None:
+    def network_created(self, name: str) -> None:
         """This recorder derives resource IDs from create names, so the name identifies one in any order."""
-        self.tables.setdefault(family, {})[sha256(token.encode()).hexdigest()] = f"<{family}:{name}>"
+        self.tables.setdefault("networks", {})[sha256(name.encode()).hexdigest()] = f"<networks:{name}>"
+
+    def container_created(self, name: str) -> None:
+        self.generations[name] += 1
+        generation = self.generations[name]
+        self.tables.setdefault("containers", {})[container_id(name, generation)] = f"<containers:{name}#{generation}>"
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,9 +142,9 @@ def normalize(requests: Iterable[Request], dynamic: DynamicBindings, symbols: Sy
         if resource == ["networks", "create"] and isinstance(body, dict):
             name = body.get("Name", body.get("name"))
             if isinstance(name, str):
-                symbols.created("networks", name, name)
+                symbols.network_created(name)
         if resource == ["containers", "create"] and (names := query.get("name")):
-            symbols.created("containers", names[0], f"/{names[0]}")
+            symbols.container_created(names[0])
         if resource == ["volumes", "create"]:
             if isinstance(body, dict):
                 labels = body.get("Labels", body.get("labels"))

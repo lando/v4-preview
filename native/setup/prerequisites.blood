@@ -156,7 +156,7 @@ fn range_prerequisite(range: SubordinateRange) -> Prerequisite {
 /// Inspect the host read-only and propose what the managed runtime needs, in the order setup applies it.
 pub fn plan_prerequisites(paths: state.Paths, base: RuntimeBase) -> Result<Vec<Prerequisite>, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
-    if !(paths.host is .Linux) { return .Ok([]) }
+    if !(paths.host is .Linux | .Wsl) { return .Ok([]) }
     let host = parse_host_release(read_text_optional("/etc/os-release") ?? "")
     let user = account_name()
     let planned = Vec.new<Prerequisite>()

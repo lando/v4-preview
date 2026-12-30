@@ -444,5 +444,8 @@ fn files_lines(files: ops.ProjectFiles) -> Vec<str> {
         for line in policy_lines(planned, if files.pending_change { "next start" } else { "planned" }) { lines.push(line.clone()) }
     }
     if files.pending_change { lines.push("project-files\tnote\tRun `lando start` to apply the planned change safely.") }
+    if files.applied.is_some() && files.planned.is_none() {
+        lines.push("project-files\tnote\tDesired policy unavailable. Run `lando app:cache:refresh` to inspect desired configuration.")
+    }
     lines
 }

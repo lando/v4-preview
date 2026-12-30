@@ -75,6 +75,24 @@ pub struct ScratchInfo {
     pub mounts: Vec<ScratchMount>,
     pub network: ScratchNetwork,
     pub endpoints: Vec<ScratchServiceEndpoints>,
+    /// The routes the shared router serves for the app now. None for an app that asks for none.
+    @std.Json(omit_empty)
+    pub routes: Option<Vec<ScratchRoute>> = .None,
+}
+
+/// One address the shared router serves for a scratch app. Only a concrete host has a URL.
+@derive(std.Json)
+pub struct ScratchRoute {
+    pub service: str,
+    pub host: str,
+    pub protocol: str,
+    @std.Json(rename: "pathPrefix")
+    pub path_prefix: str,
+    @std.Json(rename: "hostMatch")
+    pub host_match: str,
+    pub port: u64,
+    @std.Json(omit_empty)
+    pub url: Option<str> = .None,
 }
 
 const SCRATCH_BASE_MAX: u64 = 25
@@ -232,19 +250,21 @@ fn require_scratch_reference(reference: str) fails { Failure } {
     if reference.trim().is_empty() { fail .ScratchIdInvalid { id: reference.clone() } }
 }
 
-/// One scratch app with what its plan mounts, joins and listens on.
-pub fn scratch_info(reference: str) -> ScratchInfo
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+/// One scratch app with what its plan mounts, joins and listens on, and the
+/// routes the shared router serves for it now.
+pub fn scratch_info(reference: str, version: str, cancel: provider_runtime.CancelToken) -> ScratchInfo
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, router.RouteProof, state.StateHost }
+    fails { Failure } {
     require_scratch_reference(reference)?
     let paths = installation()?
     let entry = resolve_scratch(scratch_entries(paths)?, reference)?
     let summary = summary_of(entry)
-    let topology: Option<plan.AppPlanBase> = match cached_scratch_plan(paths, entry.id) {
-        .Some(cached) => .Some(cached.topology()),
+    let known: Option<plan.AppliedAppPlan> = match cached_scratch_plan(paths, entry.id) {
+        .Some(cached) => .Some(plan.applied_record(cached, .None)),
         .None => {
-            let found: Option<plan.AppPlanBase> = .None
+            let found: Option<plan.AppliedAppPlan> = .None
             for record in all_records(paths)? {
-                if record.id == entry.id && record_root(record) == entry.root_path { found = .Some(record.topology()) }
+                if record.id == entry.id && record_root(record) == entry.root_path { found = .Some(record.clone()) }
             }
             found
         },
@@ -253,16 +273,19 @@ pub fn scratch_info(reference: str) -> ScratchInfo
         id: summary.id.clone(), app: summary.app.clone(), source: summary.source.clone(), mode: summary.mode.clone(),
         created: summary.created.clone(), status: summary.status.clone(), mounts: [], network: ScratchNetwork {}, endpoints: [],
     }
-    let app = topology ?? return info
-    if !app.routes.is_empty() { fail .NotPorted { command: "apps:scratch:info", feature: "The routes of a scratch app" } }
+    let record = known ?? return info
+    let app = record.topology()
+    if !app.routes.is_empty() && !(app.router is .Some(policy) && !policy.enabled) {
+        info.routes = .Some(served_scratch_routes(paths, record, version, cancel))
+    }
     for name in app.services.keys_view() {
         let service = app.services.lookup(name) ?? continue
         for mount in service.mounts { info.mounts.push(scratch_mount(name, mount)) }
         let endpoints = Vec.new<ScratchEndpoint>()
         for endpoint in service.endpoints {
             endpoints.push(match endpoint {
-                .Internal { value } => ScratchEndpoint { protocol: std.text.ascii_lower_str("${value.protocol}"), port: .Some(value.port.number().to_u64()), name: value.name.clone() },
-                .Published { value } => ScratchEndpoint { protocol: std.text.ascii_lower_str("${value.protocol}"), port: .Some(value.port.number().to_u64()), name: value.name.clone() },
+                .Internal { value } => ScratchEndpoint { protocol: match value.protocol { .Http => "http", .Https => "https", .Tcp => "tcp", .Udp => "udp" }, port: .Some(value.port.number().to_u64()), name: value.name.clone() },
+                .Published { value } => ScratchEndpoint { protocol: match value.protocol { .Http => "http", .Https => "https", .Tcp => "tcp", .Udp => "udp" }, port: .Some(value.port.number().to_u64()), name: value.name.clone() },
                 .Unix { value } => ScratchEndpoint { protocol: "unix", name: value.name.clone() },
             })
         }
@@ -275,6 +298,24 @@ pub fn scratch_info(reference: str) -> ScratchInfo
         }
     }
     info
+}
+
+/// What the shared router serves of the app now. Empty when it serves nothing of it or cannot be asked.
+fn served_scratch_routes(paths: state.Paths, record: plan.AppliedAppPlan, version: str, cancel: provider_runtime.CancelToken) -> Vec<ScratchRoute>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, router.RouteProof, state.StateHost } {
+    let routes = Vec.new<ScratchRoute>()
+    let runs = match try global_services_up(paths, version, cancel) { .Ok(names) => names.contains(TRAEFIK), .Err(_) => false }
+    if !runs { return routes }
+    let .Observed { ports: .Some(ports), served: .Some(served) } = view_router(paths, record, true) else { return routes }
+    for found in served {
+        let planned = record.routes.get_cloned(found.index) ?? continue
+        let address = router.route_address(planned, found.scheme, if found.scheme == "http" { ports.http } else { ports.https })
+        routes.push(ScratchRoute {
+            service: planned.service.clone(), host: address.host.clone(), protocol: address.protocol.clone(), path_prefix: address.path_prefix.clone(),
+            host_match: address.host_match.clone(), port: address.port, url: if address.host_match == "exact" { .Some(address.url.clone()) } else { .None },
+        })
+    }
+    routes
 }
 
 fn scratch_mount(service: str, mount: plan.MountPlan) -> ScratchMount {

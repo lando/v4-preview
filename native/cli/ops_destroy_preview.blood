@@ -1,0 +1,157 @@
+namespace lando
+
+/// How many snapshots and checkpoints this folder has. None means the catalog cannot be read.
+priv struct SavedCounts { snapshots: Option<u64>, checkpoints: Option<u64> }
+
+priv fn saved_counts(paths: state.Paths, root: str) -> SavedCounts needs { std.sys.Fs, state.StateHost } {
+    let owner = planner.app_identity_key("owner", root)
+    SavedCounts { snapshots: (try count_snapshots(paths, owner)).ok(), checkpoints: (try count_checkpoints(paths, owner)).ok() }
+}
+
+priv fn count_snapshots(paths: state.Paths, owner: str) -> u64 needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
+    let error = CatalogError { path: paths.snapshots_dir.clone() }
+    let .Ok(dir) = state.canonical_missing_app_root(paths.snapshots_dir) else { fail error }
+    let catalog = SnapshotCatalog { identity: "" }
+    read_owner_snapshots(paths, "$dir/$owner", owner, mut catalog)?
+    catalog.snapshots.len()
+}
+
+@derive(std.Json)
+priv struct LeavingCheckpoint { id: str }
+@derive(std.Json)
+priv struct LeavingRecovery { checkpoints: Vec<LeavingCheckpoint> }
+@derive(std.Json)
+priv struct LeavingRecord { version: u64, data: LeavingRecovery }
+
+/// A checkpoint that `apps:gc` has started to remove does not count.
+priv fn count_checkpoints(paths: state.Paths, owner: str) -> u64 needs { std.sys.Fs, state.StateHost } fails { CatalogError } {
+    let dir = "${paths.checkpoints_dir}/$owner"
+    let ids = Vec.new<str>()
+    let leaving = Vec.new<str>()
+    for name in gc_entries(dir)? {
+        let path = "$dir/$name"
+        if name == "apps-gc.json" {
+            let record = std.json.decode<LeavingRecord>(gc_record(path)?.1) ?? fail CatalogError { path }
+            if record.version != 1 { fail CatalogError { path } }
+            leaving = record.data.checkpoints.map { row => row.id.clone() }
+        } else if name.ends_with(".json") && !name.ends_with(".removing.json") {
+            ids.push(saved_checkpoint(paths, owner, path)?.0.id.clone())
+        }
+    }
+    (ids.filter { id => !leaving.contains(id) }).len()
+}
+
+fn run_destroy_preview(request: ops.Request, keep_data: bool, inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { ops.Failure } {
+    let preview = ops.preview_destroy(request, keep_data)?
+    let counts = saved_counts(preview.paths, preview.root)
+    completed("app:destroy", std.json.encode(destroy_preview_json(preview, counts)), destroy_preview_text(preview, counts), [], inv)
+}
+
+priv fn names_json(names: Vec<str>) -> std.json.Value {
+    let values = [std.json.Value.Str(name.clone()) for name in names]
+    std.json.Value.List(values.items)
+}
+
+priv fn count_json(count: Option<u64>) -> std.json.Value {
+    match count { .Some(value) => std.json.Value.from_i64(value.to_i64()), .None => std.json.Value.Str("unknown") }
+}
+
+priv fn destroy_preview_json(preview: ops.DestroyPreview, counts: SavedCounts) -> std.json.Value {
+    let data = if preview.keep_data { "keep" } else { "remove" }
+    let actions = std.json.object()
+    for pair in [("containers", "remove"), ("networks", "remove"), ("routes", "withdraw"), ("dataVolumes", data), ("snapshots", "keep"),
+        ("checkpoints", "keep"), ("cacheVolumes", "keep"), ("builtImages", "keep"), ("snapshotScope", "all-providers")] {
+        actions.push(pair.0, std.json.Value.Str(pair.1.clone()))
+    }
+    let providers = Vec.new<std.json.Value>()
+    for held in preview.providers {
+        let recorded = std.json.Value.Str("unknown")
+        if held.recorded is .Some(apps) {
+            let rows = Vec.new<std.json.Value>()
+            for app in apps {
+                let row = std.json.object()
+                row.push("app", std.json.Value.Str(app.app.clone()))
+                row.push("services", names_json(app.services))
+                row.push("routes", names_json(app.routes))
+                row.push("dataStores", names_json(app.data_stores))
+                row.push("cacheStores", names_json(app.cache_stores))
+                rows.push(row.finish())
+            }
+            recorded = std.json.Value.List(rows.items)
+        }
+        let runtime = std.json.object()
+        match held.runtime {
+            .Observed { containers, data_volumes, cache_volumes } => {
+                runtime.push("state", std.json.Value.Str("observed"))
+                runtime.push("containers", names_json(containers))
+                runtime.push("dataVolumes", names_json(data_volumes))
+                runtime.push("appCacheVolumes", names_json(cache_volumes))
+            },
+            .Idle => runtime.push("state", std.json.Value.Str("idle")),
+            .Unknown => runtime.push("state", std.json.Value.Str("unknown")),
+        }
+        let row = std.json.object()
+        row.push("providerId", std.json.Value.Str(held.provider.clone()))
+        row.push("recorded", recorded)
+        row.push("runtime", runtime.finish())
+        providers.push(row.finish())
+    }
+    let inventory = std.json.object()
+    inventory.push("providers", std.json.Value.List(providers.items))
+    inventory.push("snapshots", count_json(counts.snapshots))
+    inventory.push("checkpoints", count_json(counts.checkpoints))
+    let target = std.json.object()
+    target.push("kind", std.json.Value.Str("app"))
+    let out = std.json.object()
+    out.push("dryRun", std.json.Value.Bool(true))
+    out.push("root", std.json.Value.Str(preview.root.clone()))
+    out.push("target", target.finish())
+    out.push("actions", actions.finish())
+    out.push("inventory", inventory.finish())
+    out.push("deferredChecks", names_json(["ownership", "in-use", "file-sync", "lifecycle-hooks"]))
+    out.finish()
+}
+
+priv fn shown_names(names: Vec<str>) -> str {
+    if names.is_empty() { return "none" }
+    std.text.join([ui.escape_diagnostic(name) for name in names], ", ")
+}
+
+priv fn shown_count(count: Option<u64>) -> str { match count { .Some(value) => "$value", .None => "unknown" } }
+
+priv fn destroy_preview_text(preview: ops.DestroyPreview, counts: SavedCounts) -> str {
+    let volumes = "app and service data volumes (including databases)"
+    let gone = "containers, networks and routes, including container writable layers and unused anonymous volumes"
+    let saved = "saved snapshots and checkpoints; shared cache volumes and reusable built images"
+    let lines = ["Dry run: destroy this app at ${ui.escape_diagnostic(preview.root)}."].to_vec()
+    if preview.keep_data {
+        lines.push("Delete: $gone.")
+        lines.push("Keep: host project files; $volumes; $saved.")
+    } else {
+        lines.push("Delete: $gone; $volumes.")
+        lines.push("Keep: host project files; $saved.")
+        lines.push("Databases stored in these volumes will be lost. To keep named data volumes, rerun with --keep-data and without --volumes or --purge.")
+    }
+    lines.push("Saved snapshots: ${shown_count(counts.snapshots)} (including checkpoint members); checkpoints: ${shown_count(counts.checkpoints)}.")
+    for held in preview.providers {
+        let id = held.provider
+        match held.recorded {
+            .None => lines.push("$id: applied plans unknown."),
+            .Some(apps) => {
+                if apps.is_empty() { lines.push("$id: no recorded plan.") }
+                for app in apps {
+                    lines.push("$id recorded for ${ui.escape_diagnostic(app.app)}: services: ${shown_names(app.services)}; routes: ${shown_names(app.routes)}; data stores: ${shown_names(app.data_stores)}; cache stores: ${shown_names(app.cache_stores)}.")
+                }
+            },
+        }
+        match held.runtime {
+            .Observed { containers, data_volumes, cache_volumes } =>
+                lines.push("$id observed: containers: ${shown_names(containers)}; data volumes: ${shown_names(data_volumes)}; app cache volumes: ${shown_names(cache_volumes)}."),
+            .Idle => lines.push("$id runtime idle: containers and volumes unknown."),
+            .Unknown => lines.push("$id runtime unknown: containers and volumes unknown."),
+        }
+    }
+    lines.push("Only the real run checks ownership, resources in use, file sync and lifecycle hooks.")
+    std.text.join(lines, "\n")
+}

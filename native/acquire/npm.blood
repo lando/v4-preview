@@ -110,7 +110,11 @@ priv fn npm(input: ExactNpm) -> Snapshot
     }
     let dist = resolve_dist(input, registry)?
     if (dist.integrity ?? "").trim().is_empty() && (dist.shasum ?? "").trim().is_empty() { fail .IntegrityMissing }
-    let bytes = npm_get(input, dist.tarball, false)?
+    let bytes = match try npm_get(input, dist.tarball, false) {
+        .Ok(bytes) => bytes,
+        .Err(.FetchFailed(reason)) => fail .TarballFailed { url: dist.tarball.clone(), reason },
+        .Err(other) => fail other,
+    }
     verify_dist(dist, bytes)?
     let hashes = TarballDigests { sha224: checksum_hex(.Sha224, bytes)?,
         sha384: checksum_hex(.Sha384, bytes)?, sha512: checksum_hex(.Sha512, bytes)? }

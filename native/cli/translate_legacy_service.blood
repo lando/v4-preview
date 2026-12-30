@@ -632,11 +632,43 @@ fn LegacyService.me_user(mut s: LegacyService) {
     s.note("rewritten", ["meUser"], "Rewrote meUser as the service user.", "Review user in the generated service.")
 }
 
+fn value_leaves(value: std.json.Value, path: Vec<str>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    if legacy_tag(value).is_none() {
+        if value is .List(items) { for i in 0..items.len() { for leaf in value_leaves(items[i], step_path(path, "$i")) { out.push(leaf.clone()) } } }
+        if value is .Object { keys, values } { for i in 0..keys.len() { for leaf in value_leaves(values[i], step_path(path, keys[i])) { out.push(leaf.clone()) } } }
+    }
+    if out.is_empty() { [path.clone()] } else { out }
+}
+
+priv fn LegacyService.no_rule(mut s: LegacyService, path: Vec<str>) {
+    let at: Vec<str> = ["services", s.legacy.clone()]
+    for step in path { at.push(step.clone()) }
+    let app = single_key("services", single_key(s.legacy, s.authored))
+    s.note("dropped", path, "Conversion has no rule for ${landofile.format_path(legacy_value_path(app, at))}, so it was left out.",
+        "Configure this setting by hand in Lando 4, and report it so conversion can handle it.")
+}
+
 // The settings that every type shares.
 fn LegacyService.common(mut s: LegacyService) -> Option<ListenAssignment> {
     let facts = legacy_type_facts(s.id) ?? LegacyTypeFacts {}
     s.type_note()
-    if s.has("type") && !(s.id is "compose" | "lando") {
+    if legacy_type_facts(s.id).is_none() {
+        let image = s.override("image")
+        if image is .Str(name) && !name.is_empty() {
+            s.put("type", .Str("compose"))
+            s.put("image", image)
+            s.note("needs-review", ["type"],
+                if s.id.is_empty() { "This service names no type, so it became a Compose service that runs its image." }
+                else { "Service type ${s.id} uses a Compose fallback with its explicit image." },
+                "Review the Compose service and its image before starting the app.")
+        } else {
+            s.blocked = true
+            s.note("unsupported", [], "Service ${s.name} has no image to convert.",
+                "Add the service's Lando 3 type, such as type: php:8.3, or an image to this service, then convert again.")
+        }
+        for path in value_leaves(s.get("type"), ["type"]) { if path.len() > 1 { s.no_rule(path) } }
+    } else if s.has("type") && !(s.id is "compose" | "lando") {
         let selected = select_legacy_type(LegacyTypeAt {
             service: s.name.clone(), legacy: s.legacy.clone(), authored: legacy_string(s.get("type")), own_image: s.own_image(),
         })
@@ -711,24 +743,19 @@ fn LegacyService.apply_listen_port(mut s: LegacyService, listen: Option<ListenAs
     s.note("unsupported", found.path, message, remediation)
 }
 
-// The settings that native conversion knows, whether it keeps, moves or drops them.
-priv fn is_known_setting(key: str) -> bool {
-    key is "api" | "app_mount" | "authentication" | "backend" | "backend_port" | "backends" | "build" | "build_as_root" |
-        "build_as_root_internal" | "build_internal" | "command" | "composer" | "composer_version" | "config" | "core" | "creds" |
-        "dataDir" | "dataHome" | "db_client" | "entrypoint" | "environment" | "globals" | "healthcheck" | "hogfrom" | "home" |
-        "hosts" | "image" | "info" | "mailFrom" | "maxMessages" | "meUser" | "mem" | "moreHttpPorts" | "overrides" | "password" |
-        "path" | "persist" | "pinPairs" | "plugins" | "port" | "portforward" | "ports" | "refreshCerts" | "run" | "run_as_root" |
-        "run_as_root_internal" | "run_internal" | "scanner" | "scripts" | "services" | "sport" | "ssl" | "sslExpose" | "supported" |
-        "supportedIgnore" | "type" | "user" | "via" | "volumes" | "webroot" | "working_dir" | "xdebug"
-}
-
 fn LegacyService.lower(mut s: LegacyService) {
     let written = s.service.clone()
-    for key in landofile.object_keys(written) { if !is_known_setting(key) { s.unported = true; return } }
     if s.has("api") && s.get("api").encode() != "3" { s.unported = true; return }
     let type = legacy_field_text(written, "type")
     s.id = legacy_type_id(type ?? legacy_field_text(s.inherited, "type") ?? "")
-    if s.id.is_empty() || legacy_type_facts(s.id).is_none() || (s.has("services") && !(s.id is "compose" | "lando")) { s.unported = true; return }
+    let shipped = legacy_type_facts(s.id).is_some()
+    if (!shipped && !landofile.object_keys(s.inherited).is_empty()) || (s.has("services") && type.is_none() && !(s.id is "compose" | "lando")) { s.unported = true; return }
+    let ignored = legacy_unknown_keys(single_key("services", single_key("own", written)))
+    for key in landofile.object_keys(written) {
+        // A plugin may have read it.
+        if may_read_legacy_key(written, key) && !is_legacy_setting(key) && (s.id is "compose" | "lando" || !is_builder_internal(key)) { s.unported = true; return }
+    }
+    for path in ignored { if path.len() == 3 { s.service = landofile.object_remove(s.service, path[2]) } }
     if (type ?? "").starts_with("mailhog") { s.without_mailhog() }
     s.service = s.convert_text(s.service)
     let held = s.notes.clone()

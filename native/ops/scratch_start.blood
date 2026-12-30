@@ -27,7 +27,7 @@ const FORK_REMEDIATION: str = "Run from an app directory or pass --source <path>
 /// the folder it is given, for the scratch app of the id it is given.
 pub fn scratch_start(input: ScratchStart, ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>) -> Completed<ScratchHandle>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, events.Sink, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     require_supported_host("apps:scratch:start", true)?
     let paths = installation()?
@@ -94,7 +94,7 @@ fn fork_name(root: str) -> str needs { std.sys.Fs, std.sys.Env, state.StateHost 
 fn acquire_scratch(input: ScratchStart, paths: state.Paths, entry: state.ScratchEntry, fork: Option<str>,
     ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>) -> Completed<ScratchHandle>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, events.Sink, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     step_scratch(paths, .Acquire, entry)?
     let planned: Option<plan.AppPlan> = .None
@@ -104,9 +104,11 @@ fn acquire_scratch(input: ScratchStart, paths: state.Paths, entry: state.Scratch
     }
     if input.keep_on_failure { fail failure.of_scratch(.Some(entry.id.clone())) }
     // The interrupted command cannot be cancelled a second time: what it made must still go.
+    // What the cleanup could not remove matters less than why the start failed.
+    let left = Vec.new<Warning>()
     let cleanup = try reap_scratch(paths, input.request.version, provider_runtime.CancelToken.none(), ScratchReap {
         id: entry.id.clone(), reason: .AcquireFailure, plan: planned.clone(), materialization_only: planned.is_none(),
-    })
+    }, mut left)
     if cleanup is .Err(error) {
         fail .Scratch {
             operation: "cleanup", scratch: .Some(entry.id.clone()), message: "Automatic cleanup for scratch app ${entry.id} reported a failure.",
@@ -179,7 +181,7 @@ fn load_scratch_project(pin: trust.ProjectRoot, paths: state.Paths, shape: Scrat
 fn materialize_and_start(input: ScratchStart, paths: state.Paths, entry: state.ScratchEntry, fork: Option<str>,
     ask: (str, Vec<trust.ApprovalItem>) -> Answer, render: (str, str) -> Result<(), Failure>, mut planned: Option<plan.AppPlan>) -> Completed<ScratchHandle>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, events.Sink, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     let id = entry.id
     let root = entry.root_path

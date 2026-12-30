@@ -56,7 +56,7 @@ fn convert_legacy_app(source: LegacySource, slug: str, recipe: Option<LegacyReci
     if app.recipe.is_none() && orphan_config_note(source) is .Some(note) { notes.push(note) }
     for note in empty_section_notes(source) { notes.push(note.clone()) }
     if app.version_note() is .Some(note) { notes.push(note) }
-    for list in [app.notes.clone(), app.undecided.clone(), app.php_reviews(value)] { for note in list { notes.push(note.clone()) } }
+    for list in [app.notes.clone(), app.undecided.clone(), unknown_key_notes(source), app.php_reviews(value)] { for note in list { notes.push(note.clone()) } }
     .Some(LegacyConversion { value, notes: settle_notes(notes), names: app.renames.clone(), homes: app.home_notes(value) })
 }
 

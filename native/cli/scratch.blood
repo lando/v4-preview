@@ -7,7 +7,7 @@ namespace lando
 const SCRATCH_UNPORTED: [str; 6] = ["mount-cwd", "share-global-storage", "exclude", "no-local-overrides", "hostname", "interactive"]
 
 fn scratch_command(id: str, inv: Invocation) -> support.Response
-    needs { ops.ActivationHooks, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process,
+    needs { acquire.Sources, ops.ActivationHooks, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process,
         std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto,
         router.RouteProof, state.StateHost } {
     let spec = load_spec(id) ?? return unsupported(inv)
@@ -38,23 +38,24 @@ fn scratch_command(id: str, inv: Invocation) -> support.Response
                 completed(id, std.json.encode(rows), if rows.is_empty() { "No scratch apps found." } else { std.text.join(lines, "\n") }, [], inv)
             },
             "apps:scratch:info" => {
-                let info = ops.scratch_info(reference)?
+                let info = ops.scratch_info(reference, version(), cancel)?
                 completed(id, std.json.encode(info), scratch_info_text(info), [], inv)
             },
             "apps:scratch:stop" | "apps:scratch:destroy" => {
-                let handle = ops.destroy_scratch(reference, ops.ScratchDestroy {
+                let done = ops.destroy_scratch(reference, ops.ScratchDestroy {
                     version: version(), cancel, keep_volumes: id == "apps:scratch:destroy" && is_set(input, "keep-volumes"),
                 })?
                 let verb = if id == "apps:scratch:stop" { "stopped and destroyed" } else { "destroyed" }
-                completed(id, std.json.encode(handle), "$verb: ${handle.id}", [], inv)
+                completed(id, std.json.encode(done.value), "$verb: ${done.value.id}", done.warnings, inv)
             },
             "apps:scratch:gc" => {
-                let report = ops.sweep_scratch(version(), cancel, is_set(input, "prune"))?
+                let swept = ops.sweep_scratch(version(), cancel, is_set(input, "prune"))?
+                let report = swept.value
                 let lines: Vec<str> = ["inspected: ${report.inspected}", "candidates: ${report.candidates.len()}"]
                 for candidate in report.candidates { lines.push("  $candidate") }
                 lines.push("reaped: ${report.reaped.len()}")
                 lines.push("errors: ${report.errors.len()}")
-                completed(id, std.json.encode(report), std.text.join(lines, "\n"), [], inv)
+                completed(id, std.json.encode(report), std.text.join(lines, "\n"), swept.warnings, inv)
             },
             _ => not_implemented(id, inv),
         }
@@ -93,6 +94,13 @@ fn scratch_info_text(info: ops.ScratchInfo) -> str {
     }
     lines.push(if endpoints.is_empty() { "endpoints: (none)" } else { "endpoints:" })
     for line in endpoints { lines.push(line.clone()) }
+    if info.routes is .Some(routes) {
+        lines.push(if routes.is_empty() { "routes: (none confirmed by the router)" } else { "routes:" })
+        for route in routes {
+            let address = route.url ?? "${ops.authority(route.protocol, route.host, route.port, route.path_prefix)} [${route.protocol} pattern]"
+            lines.push("  ${route.service} $address")
+        }
+    }
     std.text.join(lines, "\n")
 }
 
@@ -116,7 +124,7 @@ fn scratch_source(input: CommandInput) -> ops.ScratchSource fails { ops.Failure 
 }
 
 fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Response
-    needs { ops.ActivationHooks, ops.SecretOutput, events.Sink, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
+    needs { ops.ActivationHooks, ops.SecretOutput, acquire.Sources, events.Sink, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
         std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload,
         router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { ops.Failure } {
@@ -173,8 +181,9 @@ fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Respo
         let _ = try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("started: ${handle.id} (press Ctrl-C to stop and destroy)\n"))
     }
     wait_for_cancel()
-    ops.release_scratch(handle.id, version())?
-    completed(id, "{\"handle\":${std.json.encode(handle)},\"detached\":false,\"rendered\":true}", "", started.warnings, inv)
+    let warnings = started.warnings
+    for left in ops.release_scratch(handle.id, version())? { warnings.push(left.clone()) }
+    completed(id, "{\"handle\":${std.json.encode(handle)},\"detached\":false,\"rendered\":true}", "", warnings, inv)
 }
 
 fn wait_for_cancel() needs { HostSignals, std.sys.Poll } {

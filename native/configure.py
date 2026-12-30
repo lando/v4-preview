@@ -221,6 +221,9 @@ def write_handlers():
         ("meta:config", "meta_config(id, inv)"),
         ("meta:global:config", "global_config(id, inv)"),
         ("meta:global:config:validate", "global_config(id, inv)"),
+        ("meta:global:config:set", "global_config_write(id, inv)"),
+        ("meta:global:config:unset", "global_config_write(id, inv)"),
+        ("meta:global:config:edit", "global_config_write(id, inv)"),
         ("meta:global:list", "global_list(inv)"),
         ("meta:global:status", "observed_global(id, inv)"),
         ("meta:global:info", "observed_global(id, inv)"),
@@ -272,7 +275,6 @@ def write_handlers():
         print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, CompletionSymbols, DoctorHost, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
-    if destroy_preview_args(inv) { return .Some(destroy_preview()) }
     .None
 }""", file=out)
 

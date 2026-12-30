@@ -59,7 +59,7 @@ fn observed_global(id: str, inv: Invocation) -> support.Response
 }
 
 fn global_start(inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
+    needs { acquire.Sources, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let id = "meta:global:start"
     let spec = load_spec(id) ?? return not_implemented(id, inv)
@@ -72,7 +72,7 @@ fn global_start(inv: Invocation) -> support.Response
 }
 
 fn global_restart(inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
+    needs { acquire.Sources, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let id = "meta:global:restart"
     let spec = load_spec(id) ?? return not_implemented(id, inv)
@@ -85,7 +85,7 @@ fn global_restart(inv: Invocation) -> support.Response
 }
 
 fn global_rebuild(inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
+    needs { acquire.Sources, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost } {
     let id = "meta:global:rebuild"
     let spec = load_spec(id) ?? return not_implemented(id, inv)

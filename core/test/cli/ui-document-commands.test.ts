@@ -22,7 +22,9 @@ import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
 import {
   workspaceCreateSpec,
   workspaceListSpec,
+  workspaceStartSpec,
   workspaceStatusSpec,
+  workspaceStopSpec,
 } from "../../src/cli/command-specs/apps-workspace.ts";
 import { metaConfigSpec, renderUpdateResult } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
@@ -186,15 +188,21 @@ const surfaces: ReadonlyArray<{
   readonly dataHeadings?: readonly string[];
   readonly render: (ctx?: RenderContext) => string;
 }> = [
-  {
-    name: "apps:workspace:create",
-    render: (ctx) =>
+  ...(
+    [
+      ["create", workspaceCreateSpec],
+      ["start", workspaceStartSpec],
+      ["stop", workspaceStopSpec],
+    ] as const
+  ).map(([method, spec]) => ({
+    name: spec.id,
+    render: (ctx?: RenderContext) =>
       renderedText(
-        workspaceCreateSpec.render?.(
+        spec.render?.(
           {
             requestId: "req_1",
             workspaceId: "ws_1",
-            method: "create",
+            method,
             delivery: "settled",
             machine: { alias: "local", installationId: "inst_local" },
             workspace: {
@@ -202,25 +210,30 @@ const surfaces: ReadonlyArray<{
               name: "fix-cart",
               project: "project_1",
               machine: "local",
-              state: "running",
+              state: method === "stop" ? "stopped" : "running",
               generation: 1,
               trust: "none-required",
               commit: "a".repeat(40),
               branch: "fix-cart",
               services: ["appserver", "database"],
-              claim: {
-                cpus: 2,
-                memoryBytes: 4 * 1024 ** 3,
-                enforcement: "advisory",
-                enforcementReason: "not-applied",
-              },
-              routes: ["https://shop--fix-cart-3f2a9c1e.lndo.site"],
+              ...(method === "stop"
+                ? {}
+                : {
+                    claim: {
+                      cpus: 0.125,
+                      memoryBytes: 256 * 1024 ** 2,
+                      enforcement: "advisory" as const,
+                      enforcementReason: "not-applied" as const,
+                    },
+                    routes: ["https://shop--fix-cart-3f2a9c1e.lndo.site"],
+                  }),
               expired: false,
               fresh: false,
               observedAt: "2026-12-29T10:00:00.000Z",
               directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
             },
-            completed: ["checkout", "activate"],
+            completed:
+              method === "create" ? ["checkout", "activate"] : [method === "stop" ? "stop" : "activate"],
             next: [],
           },
           undefined,
@@ -228,7 +241,7 @@ const surfaces: ReadonlyArray<{
         ),
         ctx,
       ) ?? "",
-  },
+  })),
   {
     name: "apps:workspace:list",
     render: (ctx) =>

@@ -46,12 +46,13 @@ CLANG = r'''#!/bin/bash
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 cross=${here%/bin} clang="@LLVM@/clang" args=() link=1 source=
 @LIBRARY_PATH@
-for a in "$@"; do case $a in -c|-E|-S|-fsyntax-only) link=;; *.c) source=1;; esac; done
+for a in "$@"; do case $a in -c|-E|-S|-fsyntax-only|-v|--version) link=;; *.c) source=1;; esac; done
 case " $* " in
 *aarch64-unknown-linux-gnu*) args=(--sysroot="$cross/linux-arm64");;
 *-apple-*)
     [[ " $* " == *' -isysroot '* ]] || args=(-isysroot "$cross/macos-sdk")
-    [[ -z $link ]] || args+=(-fuse-ld=lld --ld-path="$here/ld64.lld");;
+    # Blood signs the program itself, but only over a signature the linker wrote.
+    [[ -z $link ]] || args+=(-fuse-ld=lld --ld-path="$here/ld64.lld" -Wl,-adhoc_codesign);;
 *-windows-msvc*)
     dir=$cross/windows-x64
     if [[ " $* " == *aarch64-pc-windows* ]]; then dir=$cross/windows-arm64; fi

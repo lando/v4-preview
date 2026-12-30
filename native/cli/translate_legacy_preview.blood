@@ -68,7 +68,7 @@ priv fn has_sections(doc: config.Document, parsed: config.ParsedSource) -> bool 
     doc.nodes[parsed.root].keys.any { key => !(key is "name" | "plugins" | "pluginDirs") }
 }
 
-fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> LegacyPreview needs { std.sys.Fs } {
+fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> LegacyPreview needs { std.sys.Fs, std.sys.Env } {
     let detection = landofile.detect_translation(sources)
     let docs: Vec<(str, config.Document, config.ParsedSource)> = []
     let previous_recipe: Option<(config.Document, u64)> = .None
@@ -103,7 +103,6 @@ fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> 
     let files: Vec<LegacyLayoutFile> = []
     for (file, doc, parsed) in docs {
         let layer = legacy_source_layer(file)
-        let id = parsed.root
         if (parsed.tokens.any { token => token.role == .Alias || token.anchor.is_some() }) {
             return .Unported(file.clone())
         }

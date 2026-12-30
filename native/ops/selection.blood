@@ -12,7 +12,8 @@ fn chosen_services(app: str, wanted: Vec<str>, known: Vec<str>) -> Vec<str> fail
     out
 }
 
-/// These services and all they depend on, because a service cannot start before those.
+/// These services and all they depend on, in the order they start: what a
+/// service needs comes before it, and otherwise the app's own order holds.
 fn with_dependencies(services: Map<str, plan.ServicePlan>, chosen: Vec<str>) -> Vec<str> {
     let out = chosen.clone()
     let at = 0u64
@@ -24,7 +25,20 @@ fn with_dependencies(services: Map<str, plan.ServicePlan>, chosen: Vec<str>) -> 
         }
         at += 1
     }
-    out
+    if chosen.is_empty() { return out }
+    let ordered = Vec.new<str>()
+    while ordered.len() < out.len() {
+        let before = ordered.len()
+        for name in services.keys_view() {
+            if !out.contains(name) || ordered.contains(name) { continue }
+            let service = services.lookup(name) ?? continue
+            if service.depends_on.any({ needed => out.contains(needed.service) && !ordered.contains(needed.service) }) { continue }
+            ordered.push(name.clone())
+        }
+        // A circle has no order, and the planner refuses it with a reason.
+        if ordered.len() == before { return out }
+    }
+    ordered
 }
 
 fn service_names(services: Map<str, plan.ServicePlan>) -> Vec<str> {

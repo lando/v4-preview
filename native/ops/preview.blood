@@ -82,7 +82,7 @@ pub fn preview(request: Request, command: str) -> PreviewResult
         .Down(.Idle) => ("idle", .None),
         .Down(_) => ("unavailable", .None),
     }
-    let names = session.desired.services.keys().filter { name => selection.is_empty() || selection.contains(name) }
+    let names = if selection.is_empty() { service_names(session.desired.services) } else { selection.clone() }
     let rows = Vec.new<PreviewedService>()
     let unsettled = Vec.new<str>()
     match seen {

@@ -20,7 +20,7 @@ class PinnedFile:
     name: str
     digest: str
 
-    def seed(self, cache: Path, host: Path, *, reference: bool) -> bool:
+    def seed(self, cache: Path, host: Path) -> bool:
         if not re.fullmatch(r"[0-9a-f]{64}", self.digest):
             return False
         source = cache / self.digest
@@ -34,15 +34,10 @@ class PinnedFile:
             return False
         if sha256(data).hexdigest() != self.digest:
             return False
-        if reference:
-            target = host / "data" / "cache" / "sources" / "file" / self.digest
-            (target / "tree").mkdir(parents=True, exist_ok=True)
-            (target / "tree" / "file").write_bytes(data)
-            (target / "entry.json").write_bytes(metadata)
-        else:
-            target = host / "acquisitions"
-            target.mkdir(exist_ok=True)
-            (target / self.digest).write_bytes(data)
+        target = host / "data" / "cache" / "sources" / "file" / self.digest
+        (target / "tree").mkdir(parents=True, exist_ok=True)
+        (target / "tree" / "file").write_bytes(data)
+        (target / "entry.json").write_bytes(metadata)
         return True
 
 

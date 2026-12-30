@@ -1257,6 +1257,24 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:workspace:start",
+    namespace: "apps",
+    summary: "Start or finish starting a local workspace.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Retry a stored start request by its request ID." }),
+    },
+  },
+  {
     id: "apps:workspace:status",
     namespace: "apps",
     summary: "Show one workspace's state and pending request.",
@@ -1272,6 +1290,24 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
     flags: {
       request: Flags.string({ description: "Ask about one stored request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:stop",
+    namespace: "apps",
+    summary: "Stop a local workspace without removing its folder or data.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Retry a stored stop request by its request ID." }),
     },
   },
   {

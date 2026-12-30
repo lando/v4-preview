@@ -9,7 +9,7 @@ fn unported_flags(id: str) -> Vec<str> {
         "app:start" => ["park", "web", "no-snapshot", "restore-point"],
         "app:restart" => ["no-snapshot", "restore-point"],
         "app:rebuild" => ["no-snapshot", "restore-point"],
-        "app:destroy" => ["dry-run", "provider", "root", "purge", "purge-caches"],
+        "app:destroy" => ["provider", "root", "purge", "purge-caches"],
         "app:info" => ["deep", "create-config", "web"],
         "app:exec" => ["interactive"],
         "apps:list" => ["prune"],
@@ -100,7 +100,7 @@ test "what a secret store supplied is hidden in every spelling the reference hid
 }
 
 fn ops_command(id: str, inv: Invocation) -> support.Response
-    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks,
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, ops.ActivationHooks, acquire.Sources,
         HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
         std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, fetch.Native } {
     let began = std.sys.Clock.now()
@@ -108,7 +108,17 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let input = parse_command(spec, inv.rest)
     let previews = id is "app:start" | "app:restart" | "app:rebuild" && is_set(input, "dry-run")
-    if previews && inv.trust_project { return preview_conflict(id, inv) }
+    if previews && inv.trust_project {
+        return refused_flags(id, "trust-project", "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval.",
+            "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.", inv)
+    }
+    if id == "app:destroy" && is_set(input, "keep-data") {
+        let against = ["volumes", "purge"].to_vec().filter { name => is_set(input, name) }
+        if !against.is_empty() {
+            return refused_flags(id, "keep-data", "lando destroy: --keep-data cannot be combined with ${std.text.join(against.map { name => "--$name" }, " or ")}.",
+                "Keep --keep-data and remove --volumes and --purge, or omit --keep-data to delete named data volumes.", inv)
+        }
+    }
     for name in unported_flags(id) {
         if is_set(input, name) { return not_ported(id, "--$name", inv) }
     }
@@ -128,6 +138,10 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             message: "Lando could not read the current directory.", path: ".", remediation: "Change to a directory that exists, then retry.",
         }, "", inv),
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
+    }
+    if id == "app:destroy" && is_set(input, "dry-run") {
+        let keep_data = is_set(input, "keep-data")
+        return run_destroy_preview(request, keep_data, inv) catch { error => ops_failure(id, error, "", inv) }
     }
     let observer: Option<str> = .None
     let info_error: Option<sdk.PluginError> = .None
@@ -215,22 +229,20 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     }
 }
 
-fn preview_conflict(id: str, inv: Invocation) -> support.Response {
-    let message = "lando ${id[4..]}: --trust-project cannot be combined with --dry-run, which saves no approval."
-    let remediation = "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first."
+fn refused_flags(id: str, flag: str, message: str, remediation: str, inv: Invocation) -> support.Response {
     if is_machine(inv) {
         let extra = Vec.new<(str, std.json.Value)>()
-        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", "trust-project"), ("kind", "flag")] {
+        for pair in [("reason", "conflict"), ("target", id.clone()), ("field", flag.clone()), ("kind", "flag")] {
             extra.push((pair.0.clone(), std.json.Value.Str(pair.1.clone())))
         }
         let document = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
-            error: ui.TaggedError { tag: "CommandInputValidationError", message, remediation, extra },
+            error: ui.TaggedError { tag: "CommandInputValidationError", message: message.clone(), remediation: remediation.clone(), extra },
         }) }
         let yaml: Option<str> = if inv.format == "yaml" { (try ui.yaml_envelope(document)).ok() } else { .None }
         return support.Response { text: yaml ?? ui.json_envelope(document), status: 2 }
     }
-    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
-        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
+    let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message.clone(), remediation: remediation.clone(),
+        extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: flag.clone() },
             ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
     text_failure(inv, report, 2)
 }
@@ -416,6 +428,8 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
+    let remediation = error.remediation()
+    if error is .Global { .. } { fields = with_cause(fields, mut body, mut remediation) }
     for field in fields {
         if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
@@ -431,6 +445,8 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
                 extra.push(ui.Detail { key: "cause", value: json_text(.Some(field.1.clone()), "_tag") })
                 extra.push(ui.Detail { key: "kind", value: json_text(.Some(field.1.clone()), "kind") })
                 if refused is .Some(refusal) { extra.push(ui.Detail { key: "appRoot", value: refusal.app_root.clone() }) }
+            } else if field.0 == "app" {
+                extra.push(ui.Detail { key: "appId", value: json_text(.Some(field.1.clone()), "id") })
             },
             .List(items) => {
                 let names = Vec.new<str>()
@@ -449,7 +465,7 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body, remediation: error.remediation(), extra,
+        primary: ui.Failure { code: error.tag(), body, remediation, extra,
             structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
         additional: if cleanup is .Some(problem) { [ui.AdditionalError { role: .Cleanup, failure: ui.Failure {
@@ -460,7 +476,25 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
     reply
 }
 
-/// What a failed start left behind and what to do next.
+/// One report for a global app error and what caused it. The cause's own fields win.
+priv fn with_cause(fields: Vec<(str, std.json.Value)>, mut message: str, mut remediation: str) -> Vec<(str, std.json.Value)> {
+    let .Some(found) = fields.find({ field => field.0 == "cause" }) else { return fields.clone() }
+    let .Object { keys, values } = found.1 else { return fields.clone() }
+    let out = Vec.new<(str, std.json.Value)>()
+    for i in 0..keys.len() {
+        let text = values[i].as_str() ?? ""
+        match keys[i] {
+            "_tag" => out.push(("cause", values[i].clone())),
+            "message" => if !text.is_empty() && text != message { message.push("\n$text") },
+            "remediation" => if !text.is_empty() && text != remediation { remediation.push(" $text") },
+            "cause" => {},
+            key => out.push((key.clone(), values[i].clone())),
+        }
+    }
+    for field in fields { if !out.any({ seen => seen.0 == field.0 }) { out.push((field.0.clone(), field.1.clone())) } }
+    out
+}
+
 /// The same command again. Only a known service gets this far, so its name needs no quoting.
 fn rerun_command(verb: str, input: CommandInput) -> str {
     let out = "lando $verb"
@@ -469,6 +503,7 @@ fn rerun_command(verb: str, input: CommandInput) -> str {
     out
 }
 
+/// What a failed start left behind and what to do next.
 fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
     let retry = "fix the reported error, then run `$rerun`."
     let names_other = failure.error is .ServiceNotFound { .. }
@@ -486,9 +521,10 @@ fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
 fn with_items(cause: std.json.Value, items: std.json.Value) -> std.json.Value {
     let .Object { keys, values } = cause else { return cause.clone() }
     let out = std.json.object()
+    let listed: Option<std.json.Value> = .Some(items.clone())
     for at in 0..keys.view_of().len() {
         out.push(keys.view_of()[at].clone(), values.view_of()[at].clone())
-        if keys.view_of()[at] == "appRoot" { out.push("items", items.clone()) }
+        if keys.view_of()[at] == "appRoot" && listed.take() is .Some(rows) { out.push("items", rows) }
     }
     out.finish()
 }
@@ -499,7 +535,7 @@ fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
 
 /// The reference's report names these first, in this order.
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["providerId", "cause", "kind", "appRoot", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
+    let first = ["appId", "providerId", "cause", "kind", "appRoot", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }
