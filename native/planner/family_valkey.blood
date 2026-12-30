@@ -64,7 +64,7 @@ fn valkey_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
 }
 
 fn valkey_types() -> Vec<TypeDef> { data_type_defs("valkey".clone(), VALKEY_DEFAULT_PORT, data_root_identity([])) }
-fn valkey_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone()] }
+fn valkey_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn valkey_family() -> Family {
     Family { id: "valkey".clone(), types: valkey_types, claims: valkey_claims, resolve: valkey_family_resolve }
 }

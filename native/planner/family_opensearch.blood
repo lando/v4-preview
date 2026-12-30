@@ -91,7 +91,7 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
 }
 
 fn opensearch_types() -> Vec<TypeDef> { data_type_defs("opensearch".clone(), OPENSEARCH_DEFAULT_PORT, data_identity("opensearch".clone(), [("opensearch".clone(), "/usr/share/opensearch".clone())])) }
-fn opensearch_claims() -> Vec<str> { ["extraArgs".clone()] }
+fn opensearch_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn opensearch_family() -> Family {
     Family { id: "opensearch".clone(), types: opensearch_types, claims: opensearch_claims, resolve: opensearch_family_resolve }
 }

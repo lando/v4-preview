@@ -117,7 +117,7 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 }
 
 fn mongodb_types() -> Vec<TypeDef> { data_type_defs("mongodb".clone(), MONGODB_DEFAULT_PORT, data_root_identity([])) }
-fn mongodb_claims() -> Vec<str> { ["creds".clone(), "configFiles".clone(), "extraArgs".clone()] }
+fn mongodb_claims() -> Vec<str> { ["creds".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn mongodb_family() -> Family {
     Family { id: "mongodb".clone(), types: mongodb_types, claims: mongodb_claims, resolve: mongodb_family_resolve }
 }

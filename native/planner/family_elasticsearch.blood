@@ -90,7 +90,7 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
 }
 
 fn elasticsearch_types() -> Vec<TypeDef> { data_type_defs("elasticsearch".clone(), ELASTICSEARCH_DEFAULT_PORT, data_identity_prepared("elasticsearch".clone(), [("elasticsearch".clone(), "/usr/share/elasticsearch".clone())], ["elasticsearch".clone()])) }
-fn elasticsearch_claims() -> Vec<str> { ["extraArgs".clone()] }
+fn elasticsearch_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn elasticsearch_family() -> Family {
     Family { id: "elasticsearch".clone(), types: elasticsearch_types, claims: elasticsearch_claims, resolve: elasticsearch_family_resolve }
 }

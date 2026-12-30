@@ -57,7 +57,7 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
 }
 
 fn memcached_types() -> Vec<TypeDef> { data_type_defs("memcached".clone(), MEMCACHED_DEFAULT_PORT, data_identity("memcache".clone(), [("memcache".clone(), "/home/memcache".clone())])) }
-fn memcached_claims() -> Vec<str> { ["extraArgs".clone()] }
+fn memcached_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn memcached_family() -> Family {
     Family { id: "memcached".clone(), types: memcached_types, claims: memcached_claims, resolve: memcached_family_resolve }
 }

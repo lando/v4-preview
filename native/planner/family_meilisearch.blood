@@ -62,7 +62,7 @@ fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut d
 }
 
 fn meilisearch_types() -> Vec<TypeDef> { data_type_defs("meilisearch".clone(), MEILISEARCH_DEFAULT_PORT, data_root_identity([])) }
-fn meilisearch_claims() -> Vec<str> { ["extraArgs".clone()] }
+fn meilisearch_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn meilisearch_family() -> Family {
     Family { id: "meilisearch".clone(), types: meilisearch_types, claims: meilisearch_claims, resolve: meilisearch_family_resolve }
 }

@@ -390,7 +390,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
 }
 
 fn postgres_types() -> Vec<TypeDef> { data_type_defs("postgres".clone(), POSTGRES_DEFAULT_PORT, data_root_identity([])) }
-fn postgres_claims() -> Vec<str> { ["creds".clone(), "conf".clone(), "configFiles".clone(), "extraArgs".clone()] }
+fn postgres_claims() -> Vec<str> { ["creds".clone(), "conf".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn postgres_family() -> Family {
     Family { id: "postgres".clone(), types: postgres_types, claims: postgres_claims, resolve: postgres_family_resolve }
 }

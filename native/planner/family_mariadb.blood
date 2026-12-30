@@ -5,7 +5,7 @@ fn mariadb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
 }
 
 fn mariadb_types() -> Vec<TypeDef> { data_type_defs("mariadb".clone(), 3306, data_root_identity([])) }
-fn mariadb_claims() -> Vec<str> { ["creds".clone(), "cnf".clone(), "configFiles".clone(), "extraArgs".clone()] }
+fn mariadb_claims() -> Vec<str> { ["creds".clone(), "cnf".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn mariadb_family() -> Family {
     Family { id: "mariadb".clone(), types: mariadb_types, claims: mariadb_claims, resolve: mariadb_family_resolve }
 }

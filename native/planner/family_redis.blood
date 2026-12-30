@@ -145,7 +145,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
 }
 
 fn redis_types() -> Vec<TypeDef> { data_type_defs("redis".clone(), REDIS_DEFAULT_PORT, data_root_identity([])) }
-fn redis_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone()] }
+fn redis_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
 pub fn redis_family() -> Family {
     Family { id: "redis".clone(), types: redis_types, claims: redis_claims, resolve: redis_family_resolve }
 }
