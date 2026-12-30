@@ -42,7 +42,6 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     }
     let features = Vec.new<str>()
     if !options.skip_install_ca { features.push("system certificate trust installation") }
-    if !options.skip_proxy { features.push("proxy ports and private DNS") }
     if !features.is_empty() { return .Err(.UnportedSetup { features }) }
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
     let .Some(pin) = bundle_pin(arch.clone()) else {
@@ -64,7 +63,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     }
     let skipped = Vec.new<str>()
     skipped.push("certificate authority trust")
-    skipped.push("proxy")
+    if options.skip_proxy { skipped.push("proxy") }
     if options.skip_shell_integration { skipped.push("shell integration") }
     let plan = SetupPlan {
         provider: "lando",
@@ -81,6 +80,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         changes: Vec.new<str>(),
         paths: installation.clone(),
         skip_shell: options.skip_shell_integration,
+        skip_proxy: options.skip_proxy,
     }
     let final_plan = SetupPlan {
         provider: plan.provider.clone(),
@@ -97,6 +97,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
         changes: plan_changes(plan.clone()),
         paths: plan.paths.clone(),
         skip_shell: plan.skip_shell,
+        skip_proxy: plan.skip_proxy,
     }
     .Ok(final_plan)
 }
@@ -196,6 +197,7 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     let podman = podman_version(paths.clone())
     let runtime = ready_from_launch(paths.clone(), RUNTIME_VERSION.clone(), podman.clone(), launched.pid,
         launched.container_cgroups.clone(), false)
+    runtime.setup_launch = launched.engine.clone()
     write_setup_state(paths.clone(), podman.clone(), plan.bundle)?
     .Ok(runtime)
 }
@@ -213,7 +215,7 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     }
     match outcome {
         .Ok(runtime) => {
-            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell })?
+            write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell, skip_proxy: plan.skip_proxy })?
             .Ok(runtime)
         },
         .Err(error) => {

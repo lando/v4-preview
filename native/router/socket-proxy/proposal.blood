@@ -37,7 +37,7 @@ pub struct Request {
 }
 
 pub struct Snapshot {
-    pub engine: Engine,
+    pub engine: Option<Engine>,
     pub units: Units,
     pub ports: Map<u16, PortState>,
     pub proxyd: Option<str>,
@@ -64,7 +64,7 @@ pub fn Failure.message(error: Failure) -> str {
         .ForeignUnit => "Lando cannot use the port helper because its files belong to another install or their ownership could not be proven.",
         .LegacyUnit => "Lando cannot use the port helper from an older Lando build.",
         .NoHops => "No proven free router hop pair is available.",
-        .Changed => "The engine, ports, or helper files changed after approval. Lando changed nothing.",
+        .Changed => "The port helper's situation changed after setup planned it (the engine, ports or helper files changed), so Lando changed nothing and keeps its fallback ports.",
         .NotApproved => "The port helper change was not approved.",
         .InstallFailed => "Installing the port helper failed.",
     }
@@ -84,7 +84,8 @@ enum Stamp { Missing, Owner(str), Unreadable }
 
 pub struct Proposal {
     priv request: Request,
-    priv engine: Engine,
+    priv engine: Option<Engine>,
+    priv ownership: Ownership,
     priv ports: Map<u16, PortState>,
     priv http_target: u16,
     priv https_target: u16,
@@ -102,6 +103,36 @@ pub struct CheckedCommand {
 
 pub fn Proposal.consent(proposal: Proposal) -> Consent { proposal.consent }
 
+pub fn Proposal.cold(proposal: Proposal) -> bool { proposal.engine.is_none() }
+
+pub fn Proposal.matches_launch(proposal: Proposal, launch: provider_runtime.LaunchedManagedEngine) -> bool {
+    proposal.engine == .Some(provider_observation(launch.observation()))
+}
+
+pub struct Details {
+    pub account: str,
+    pub http_target: u16,
+    pub https_target: u16,
+    pub paths: Vec<str>,
+    pub summary: str,
+    pub reason: str,
+}
+
+pub fn Proposal.details(proposal: Proposal) -> Details {
+    let action = proposal.ownership
+    let summary = if action is .RemovedOwner(_) || action is .Legacy {
+        "Take over the helper that serves ports 80 and 443"
+    } else { "Install the helper that serves ports 80 and 443" }
+    let reason = "Binding ports 80 and 443 needs administrator rights, so a systemd socket proxy that Lando owns serves them and forwards to the router on ports ${proposal.http_target} and ${proposal.https_target}. Without it, URLs carry high ports."
+    if action is .Legacy { reason.push(" An older Lando build installed the current helper without recording its owner; any other Lando install using it switches to fallback ports.") }
+    if action is .RemovedOwner(root) { reason.push(" A Lando install that no longer exists ($root) left the current helper.") }
+    reason.push(" To stop future offers, run `lando config set router.portHelper false`.")
+    Details {
+        account: proposal.request.user.clone(), http_target: proposal.http_target, https_target: proposal.https_target,
+        paths: artifact_paths(), summary, reason,
+    }
+}
+
 pub fn Proposal.argv(proposal: Proposal) -> Vec<str> { ["/bin/sh", "-c", proposal.script.clone()] }
 
 pub fn CheckedCommand.argv(command: CheckedCommand) -> Vec<str> { ["/bin/sh", "-c", command.script.clone()] }
@@ -115,9 +146,20 @@ pub fn approve(proposal: Proposal, decision: Decision) -> ApprovedProposal fails
 }
 
 pub fn apply(approved: ApprovedProposal) needs { Host, Runner } fails { Failure } {
+    let .Some(engine) = approved.proposal.engine else { fail .Changed }
+    apply_verified(approved, engine)?
+}
+
+pub fn apply_after_launch(approved: ApprovedProposal, launch: provider_runtime.LaunchedManagedEngine)
+    needs { Host, Runner } fails { Failure } {
+    if !approved.proposal.cold() { fail .Changed }
+    apply_verified(approved, provider_observation(launch.observation()))?
+}
+
+fn apply_verified(approved: ApprovedProposal, engine: Engine) needs { Host, Runner } fails { Failure } {
     let prior = approved.proposal
     let .Ok(.Some(fresh)) = try plan(prior.request) else { fail .Changed }
-    if fresh.engine != prior.engine || fresh.ports != prior.ports || fresh.consent != prior.consent ||
+    if fresh.engine != .Some(engine.clone()) || fresh.ports != prior.ports || fresh.consent != prior.consent ||
         fresh.http_target != prior.http_target || fresh.https_target != prior.https_target ||
         fresh.script != prior.script { fail .Changed }
     Runner.install(CheckedCommand { script: fresh.script.clone() })?
@@ -151,6 +193,8 @@ fn classify(request: Request, units: Units) -> Ownership needs { Host } fails { 
             .Unreadable if i == 4 => .Unreadable,
             .Unsafe | .Unreadable => fail .ForeignUnit,
         }
+        // The unit files prove ownership. When only root can read the polkit
+        // rule, the installer checks its matching marker under the host lock.
         if value is .Unreadable {
             if seen.is_none() { fail .ForeignUnit }
             continue
@@ -199,10 +243,12 @@ pub fn plan(request: Request) -> Option<Proposal> needs { Host } fails { Failure
     let facts = Host.inspect(request)?
     if !facts.systemd { return .None }
     let ownership = classify(request, facts.units)?
-    if facts.engine.provider.is_empty() || facts.engine.fingerprint.is_empty() || facts.engine.instance.is_empty() {
-        fail .NotObserved
+    if facts.engine is .Some(engine) {
+        if engine.provider.is_empty() || engine.fingerprint.is_empty() || engine.instance.is_empty() {
+            fail .NotObserved
+        }
+        if !engine.rootless && !facts.engine_denied { return .None }
     }
-    if !facts.engine.rootless && !facts.engine_denied { return .None }
     let low_http = state_at(facts.ports, request.http)
     let low_https = state_at(facts.ports, request.https)
     let takeover = ownership is .Legacy || ownership is .RemovedOwner(_)
@@ -224,8 +270,9 @@ pub fn plan(request: Request) -> Option<Proposal> needs { Host } fails { Failure
         request: request.clone(), ownership: ownership.clone(), facts: facts.units.clone(),
         proxyd: proxyd.clone(), http_target, https_target,
     })?
+    let consent: Consent = if ownership is .Legacy { .InteractiveOnly } else { .Standard }
     .Some(Proposal {
-        request: request.clone(), engine: facts.engine.clone(), ports: facts.ports.clone(),
-        http_target, https_target, consent: if ownership is .Legacy { .InteractiveOnly } else { .Standard }, script,
+        request: request.clone(), engine: facts.engine.clone(), ports: facts.ports.clone(), ownership,
+        http_target, https_target, consent, script,
     })
 }

@@ -3,11 +3,24 @@ namespace socket_proxy
 fn observe_engine(paths: state.Paths) -> Engine
     needs { std.sys.Unix, std.sys.Net, std.sys.Fs } fails { Failure } {
     let engine = provider_runtime.observe_managed_engine(paths) ?? fail .NotObserved
+    provider_observation(engine)
+}
+
+fn provider_observation(engine: provider_runtime.ManagedEngineObservation) -> Engine {
     Engine {
         provider: "lando",
-        fingerprint: engine.fingerprint,
-        instance: engine.instance,
+        fingerprint: engine.fingerprint.clone(),
+        instance: engine.instance.clone(),
         rootless: engine.rootless,
+    }
+}
+
+fn observe_optional_engine(paths: state.Paths) -> Option<Engine>
+    needs { std.sys.Unix, std.sys.Net, std.sys.Fs } fails { Failure } {
+    match try std.sys.Fs.lstat(paths.provider_socket_path) {
+        .Err(error) if error.kind is .NotFound => .None,
+        .Ok(info) if info.kind is .Other => .Some(observe_engine(paths)?),
+        .Err(_) | .Ok(_) => fail .NotObserved,
     }
 }
 
@@ -28,16 +41,26 @@ fn artifact_at(path: str) -> Artifact needs { std.sys.Fs } {
     }
 }
 
-fn helper_listens(unit: str, fragment: str, port: u16) -> bool needs { std.sys.Process } {
-    let result: Option<std.sys.Output> = try { .Some(platform.capture("/usr/bin/systemctl", ["show", "--no-pager",
-        "--property=ActiveState,SubState,Listen,FragmentPath,DropInPaths,NeedDaemonReload", unit.clone()],
-        "/", [], 2_000_000_000)?) } catch {
+fn host_query(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let result: Option<std.sys.Output> = try {
+        .Some(platform.capture(program, args, "/", [], 2_000_000_000)?)
+    } catch {
         std.sys.IoError { .. } => .None,
         platform.CaptureOverflow.Stdout | platform.CaptureOverflow.Stderr | platform.CaptureOverflow.Unknown => .None,
     }
-    let .Some(out) = result else { return false }
-    if !(out.status is .Code { code: 0 }) { return false }
-    let lines = out.stdout.split("\n")
+    if result is .Some(out) && out.status is .Code { code: 0 } { .Some(out.stdout.clone()) } else { .None }
+}
+
+pub fn effective_account() -> str needs { std.sys.Process } fails { Failure } {
+    let name = (host_query("/usr/bin/id", ["-un"]) ?? fail .NotObserved).trim()
+    if !valid_account(name) { fail .InvalidRequest }
+    name
+}
+
+fn helper_listens(unit: str, fragment: str, port: u16) -> bool needs { std.sys.Process } {
+    let text = host_query("/usr/bin/systemctl", ["show", "--no-pager",
+        "--property=ActiveState,SubState,Listen,FragmentPath,DropInPaths,NeedDaemonReload", unit.clone()]) ?? return false
+    let lines = text.split("\n")
     lines.contains("ActiveState=active") && lines.contains("SubState=listening") &&
         lines.contains("Listen=127.0.0.1:$port (Stream)") && lines.contains("FragmentPath=$fragment") &&
         lines.contains("DropInPaths=") && lines.contains("NeedDaemonReload=no")
@@ -61,6 +84,11 @@ fn listening_in(table: str, port: u16) -> Option<bool> needs { std.sys.Fs } {
         let fields = std.text.split_whitespace(row)
         if fields.len() < 4 || fields[3] != "0A" { continue }
         let address = std.text.rsplit_once(fields[1], ":") ?? return .None
+        // /proc/net/tcp* emits little-endian 32-bit words on supported Linux
+        // hosts. Only wildcard and IPv4 loopback binds can cover 127.0.0.1.
+        if address.before != "00000000" && address.before != "0100007F" &&
+            address.before != "00000000000000000000000000000000" &&
+            address.before != "0000000000000000FFFF00000100007F" { continue }
         let decoded = std.enc.hex_decode_vec(std.text.ascii_lower_str(address.after)) ?? return .None
         if decoded.len() != 2 { return .None }
         if (decoded[0].to_u16() << 8) + decoded[1].to_u16() == port { return .Some(true) }
@@ -86,9 +114,9 @@ fn preferred_state(port: u16, unit: str, path: str) -> PortState
 pub layer LinuxHost(installation: state.Paths): Host
     needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process } {
     fn inspect(request: Request) -> Snapshot fails { Failure } {
-        let canonical = std.sys.Fs.resolve(installation.roots.user_data_root) ?? fail .NotObserved
-        if canonical != request.root { fail .Changed }
-        let engine = observe_engine(installation)?
+        let canonical = canonical_root(installation.roots.user_data_root)?
+        if canonical != request.root || effective_account()? != request.user { fail .Changed }
+        let engine = observe_optional_engine(installation)?
         let paths = artifact_paths()
         let units = Units {
             http_socket: artifact_at(paths[0]), http_service: artifact_at(paths[1]),
@@ -108,7 +136,7 @@ pub layer LinuxHost(installation: state.Paths): Host
             }
         } else { .None }
         // Also reject a replacement while we were looking at the host.
-        if observe_engine(installation)? != engine { fail .Changed }
+        if observe_optional_engine(installation)? != engine { fail .Changed }
         Snapshot { engine, ports, units, proxyd, systemd: (std.sys.Fs.exists("/run/systemd/system") ?? false) }
     }
 
@@ -118,6 +146,21 @@ pub layer LinuxHost(installation: state.Paths): Host
             .Err(error) if error.kind is .NotFound => false,
             .Err(_) => fail .NotObserved,
         }
+    }
+}
+
+pub fn canonical_root(path: str) -> str needs { std.sys.Fs } fails { Failure } {
+    match try std.sys.Fs.resolve(path) {
+        .Ok(resolved) => resolved.clone(),
+        .Err(error) if error.kind is .NotFound => {
+            if !((try std.sys.Fs.lstat(path)) is .Err(missing) && missing.kind is .NotFound) {
+                fail .NotObserved
+            }
+            let parent = std.path.parent(path) ?? fail .NotObserved
+            let name = std.path.file_name(path) ?? fail .NotObserved
+            std.path.join(canonical_root(parent)?, name).clone()
+        },
+        .Err(_) => fail .NotObserved,
     }
 }
 

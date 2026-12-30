@@ -13,11 +13,29 @@ fn fixture_snapshot(units: Units, instance: str, hop: PortState) -> Snapshot {
     ports.insert(48080, .Free)
     ports.insert(38443, .Free)
     Snapshot {
-        engine: Engine { provider: "lando", fingerprint: "same-data-root", instance: instance.clone(), rootless: true },
+        engine: .Some(Engine { provider: "lando", fingerprint: "same-data-root", instance: instance.clone(), rootless: true }),
         units: units.clone(),
         ports,
         proxyd: .Some("/usr/lib/systemd/systemd-socket-proxyd"),
         systemd: true,
+    }
+}
+
+test "a cold approved preview cannot authorize the ordinary runner" {
+    let request = Request { root: "/home/test/lando", user: "test" }
+    let cold = fixture_snapshot(fixture_units(), "unused", .Free)
+    cold.engine = .None
+    let .Some(preview) = provide { FixtureHost(cold) } { plan(request)? } else {
+        assert false
+        return
+    }
+    let approved = approve(preview, .YesFlag)?
+    let calls = std.sync.Shared.new_atomic(0u32)
+    defer std.sync.Shared.release_atomic(move calls)
+    let running = fixture_snapshot(fixture_units(), "unexpected", .Free)
+    provide { FixtureHost(running), CountingRunner(calls) } {
+        assert (try apply(approved)) is .Err(.Changed)
+        assert calls.with({ count => count.load(.Relaxed) }) == 0
     }
 }
 

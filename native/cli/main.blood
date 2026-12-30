@@ -34,7 +34,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 }
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
-    WorktreeGit, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
+    WorktreeGit, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Stdio,
     std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     fetch.Native, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {
     if !args.is_empty() && args[0].starts_with("__internal:") {

@@ -191,9 +191,37 @@ pub struct ManagedEngineObservation {
     pub rootless: bool,
 }
 
+pub struct ManagedLaunchProcess {
+    priv pid: u64,
+    priv start: u64,
+}
+
+pub fn capture_managed_launch(pid: u32) -> ManagedLaunchProcess needs { std.sys.Fs } fails { Failure } {
+    let process = process_identity(pid.to_u64())?
+    ManagedLaunchProcess { pid: process.pid, start: process.start }
+}
+
 pub fn observe_managed_engine(paths: state.Paths) -> ManagedEngineObservation
     needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
+    observe_managed_proof(verify_managed(paths)?)?
+}
+
+pub struct LaunchedManagedEngine {
+    priv observed: ManagedEngineObservation,
+}
+
+pub fn LaunchedManagedEngine.observation(launch: LaunchedManagedEngine) -> ManagedEngineObservation {
+    launch.observed.clone()
+}
+
+pub fn observe_launched_engine(paths: state.Paths, expected: ManagedLaunchProcess) -> LaunchedManagedEngine
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
     let proof = verify_managed(paths)?
+    if proof.launch.pid != expected.pid || proof.launch.start != expected.start { fail managed_refused() }
+    LaunchedManagedEngine { observed: observe_managed_proof(proof)? }
+}
+
+fn observe_managed_proof(proof: ManagedEngine) -> ManagedEngineObservation needs { std.sys.Fs } fails { Failure } {
     let identity = managed_identity(proof)?
     ManagedEngineObservation {
         fingerprint: identity.fingerprint,
