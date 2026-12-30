@@ -1,0 +1,151 @@
+namespace planner
+
+// Physical naming and ownership identity shared by the planner and providers.
+
+pub fn sha256Hex(value: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(value))
+}
+
+fn to_slice(bytes: Vec<u8>) -> str {
+    std.text.from_utf8(bytes) ?? ""
+}
+
+fn trim_dashes(raw: str) -> str {
+    let start = 0u64
+    while start < raw.len() && raw.byte(start) == 45 { start += 1 }
+    let end = raw.len()
+    while end > start && raw.byte(end - 1) == 45 { end -= 1 }
+    raw[start..end].clone()
+}
+
+// Lowercase ASCII words joined by single hyphens, capped and trimmed like the SDK segment helper.
+pub fn segment(value: str, max: u64) -> str {
+    let lower = std.text.ascii_lower_str(value)
+    let out = Vec.new<u8>()
+    let pending = false
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        let alnum = (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+        if !alnum {
+            if !out.is_empty() { pending = true }
+            continue
+        }
+        if pending {
+            out.push(45u8)
+            pending = false
+        }
+        out.push(c)
+        if out.len() >= max { break }
+    }
+    let text = trim_dashes(to_slice(out))
+    if text.len() <= max { return text }
+    trim_dashes(text[0..max].clone())
+}
+
+fn canonical(text: str) -> bool {
+    if text.is_empty() { return false }
+    let dash = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == 45 {
+            if i == 0 || i + 1 == text.len() || dash { return false }
+            dash = true
+            continue
+        }
+        dash = false
+        if !((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) { return false }
+    }
+    true
+}
+
+pub fn normalizeAppSlug(name: str, appRoot: str) -> str {
+    let slug = segment(name, 57)
+    if !slug.is_empty() { return slug }
+    sha256Hex(appRoot)[0..8].clone()
+}
+
+pub fn appIdentityKey(kind: str, canonicalPath: str) -> str {
+    sha256Hex("${kind}\u{0}${canonicalPath}")
+}
+
+pub fn serviceContainerName(slug: str, service: str) -> str {
+    let joined = "lando-${slug}--${service}"
+    if canonical(slug) && canonical(service) && joined.len() <= 63 { return joined }
+    let budget = 63u64 - 5 - 4 - 8
+    let slugPart = segment(slug, budget - 8)
+    let slugValue = if slugPart.is_empty() { "x" } else { slugPart }
+    let servicePart = segment(service, budget - slugValue.len())
+    let serviceValue = if servicePart.is_empty() { "x" } else { servicePart }
+    let hash = sha256Hex("${slug}\u{0}${service}")[0..8].clone()
+    "lando-${slugValue}--${serviceValue}--${hash}"
+}
+
+pub fn serviceStoreName(slug: str, service: str, role: str) -> str {
+    let part = segment(role, 63)
+    "lando-${slug}--${service}--${if part.is_empty() { "data" } else { part }}".replace("lando-${slug}--${service}", serviceContainerName(slug, service))
+}
+
+pub fn homeStoreName(slug: str, service: str, principal: Option<str>) -> str {
+    let container = serviceContainerName(slug, service)
+    match principal {
+        .Some(user) => {
+            let part = segment(user, 32)
+            let label = if part.is_empty() { "user" } else { part }
+            let hash = sha256Hex("${service}\u{0}${user}")[0..8].clone()
+            "${container}--home--${label}-${hash}"
+        },
+        .None => "${container}--home--default",
+    }
+}
+
+pub fn shadowStoreName(slug: str, service: str, target: str) -> str {
+    let part = segment(target, 48)
+    let label = if part.is_empty() { "shadow" } else { part }
+    let hash = sha256Hex(target)[0..8].clone()
+    "${serviceContainerName(slug, service)}--shadow--${label}-${hash}"
+}
+
+pub fn cacheStoreName(key: str) -> str {
+    let clean = canonical(key) && key.len() <= 64
+    if clean { return "lando-cache-${key}" }
+    let part = segment(key, 48)
+    let label = if part.is_empty() { "x" } else { part }
+    "lando-cache-${label}--${sha256Hex(key)[0..8]}"
+}
+
+pub fn sharedNetworkName(dataRoot: str) -> str {
+    "lando_bridge_${sha256Hex("data-root\u{0}${dataRoot}")[0..16]}"
+}
+
+pub fn defaultRouteHostname(service: str, appSlug: str, domain: str) -> str {
+    let lower = std.text.ascii_lower_str(service)
+    let labels = lower.split(".")
+    let valid = labels.len() > 0
+    for label in labels {
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { valid = false }
+        for i in 0..label.len() {
+            let c = label.byte(i)
+            if c != 45 && !((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) { valid = false }
+        }
+    }
+    let part = if valid { lower } else {
+        let seg = segment(service, 63)
+        if seg.is_empty() { sha256Hex(service)[0..8].clone() } else { seg }
+    }
+    "${part}.${appSlug}.${domain}"
+}
+
+test "physical names match the SDK helpers" {
+    assert appIdentityKey("owner", "/home/aaron/projects/core4-worktrees/bl-oracle/recipes/apps/empty") ==
+        "4591d5bfadcdc400aa14ed5a888e18ee6ccf1a219db28bd8bcf49d47ee7cf33d"
+    assert normalizeAppSlug("Wine Bar!!", "/tmp/x") == "wine-bar"
+    assert normalizeAppSlug("!!!", "/tmp/x") == "2e56aa36"
+    assert serviceContainerName("demo", "web") == "lando-demo--web"
+    assert homeStoreName("node-ts", "web", .Some("root")) == "lando-node-ts--web--home--root-3177abf4"
+    assert shadowStoreName("node-ts", "web", "/app/node_modules") ==
+        "lando-node-ts--web--shadow--app-node-modules-ad806e3f"
+    assert cacheStoreName("node-packages") == "lando-cache-node-packages"
+    assert sharedNetworkName("/home/aaron/projects/core4-worktrees/bl-oracle/recipes/home/.local/share/lando") ==
+        "lando_bridge_a6005d0ef7540477"
+    assert defaultRouteHostname("web", "node-postgres", "lndo.site") == "web.node-postgres.lndo.site"
+}

@@ -40,12 +40,18 @@ struct CatalogRequest {
     catalog: bool,
 }
 
+
 // The strict path deliberately emits no private values, names or input text.
 // Only bundled previews and explicit Node selections expose artifact identities.
 pub fn main() -> u8 needs { std.sys.Stdio } {
     try {
         let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
         checkDocument(input)?
+        let plan = try std.json.decode<PlanEnvelope>(input)
+        if plan is .Ok(request) {
+            std.sys.Stdio.write_out(planJson(input)?)?
+            return 0u8
+        }
         let catalog = try std.json.decode<CatalogRequest>(input)
         if catalog is .Ok(request) {
             if !request.catalog { fail unsupported("catalog", "Request the recipe catalog.") }
