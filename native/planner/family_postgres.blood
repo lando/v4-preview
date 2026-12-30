@@ -342,7 +342,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? POSTGRES_DEFAULT_PORT
-    match assert_port_variable(name.clone(), draft.config.environment.clone(), "PGPORT".clone(), port, []) {
+    match assert_port_variable(name.clone(), draft.config.environment.clone(), "PGPORT".clone(), port, "Postgres".clone(), []) {
         .Some(issue) => return .Err(issue), .None => {},
     }
     match draft.config.conf.clone() {

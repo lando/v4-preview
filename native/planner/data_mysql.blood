@@ -352,8 +352,14 @@ fn mysql_family_resolve_common(ctx: PlannerContext, mut draft: ServiceDraft, fam
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? 3306
     match assert_port_variable(name.clone(), draft.config.environment.clone(), "MYSQL_TCP_PORT".clone(), port,
+        if family == "mariadb" { "MariaDB".clone() } else { "MySQL".clone() },
         if family == "mysql" { [(33060u64, "X Protocol listener".clone())] } else { [] }) {
         .Some(issue) => return .Err(issue), .None => {},
+    }
+    if family == "mysql" {
+        match assert_port_reservation(name.clone(), port, "MySQL".clone(), [(33060u64, "X Protocol listener".clone())]) {
+            .Some(issue) => return .Err(issue), .None => {},
+        }
     }
     match draft.config.cnf.clone() {
         .Some(cnf) => if cnf.len() > 0 {

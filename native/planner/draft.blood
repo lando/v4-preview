@@ -20,6 +20,7 @@ pub struct PlannerContext {
 pub struct ImageIdentity {
     pub default_user: str = "",
     pub homes: Map<str, str> = Map.new<str, str>(),
+    pub prepared_homes: Vec<str> = [],
     pub project_user_name: str = "",
     pub project_user_uid: i64 = 0,
     pub project_user_gid: i64 = 0,
@@ -61,6 +62,7 @@ pub struct StoreSpec {
 pub struct DataTreeSpec {
     pub target: str,
     pub owner: str,
+    pub seeded_owners: Option<Vec<str>> = .None,
 }
 
 pub struct AdvisorySpec {
@@ -82,11 +84,13 @@ pub struct EndpointSpec {
     pub port: i64,
     pub name: str,
     pub primary: bool,
+    pub scan_path: Option<str> = .None,
 }
 
 pub struct ToolingTaskSpec {
     pub name: str,
     pub cmd: Vec<str> = [],
+    pub cmd_string: Option<str> = .None,
     pub cmds: Vec<str> = [],
     pub description: str,
     pub wrapper: bool = false,

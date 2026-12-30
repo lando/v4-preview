@@ -1,0 +1,126 @@
+namespace planner
+
+const MSSQL_DEFAULT_PORT: u64 = 1433
+const MSSQL_DATA: str = "/var/opt/mssql"
+const MSSQL_FEATURE_ID: str = "service-lando.mssql"
+const MSSQL_SQLCMD: str = "/opt/mssql-tools18/bin/sqlcmd"
+
+fn mssql_healthcheck_script() -> str {
+    r####"export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+out=$(LC_ALL=C "$@" 2>&1) && exit 0
+case "$out" in
+  "Sqlcmd: Error: Microsoft ODBC Driver 18 for SQL Server : Login failed for user 'sa'..")
+log=${LANDO_MSSQL_ERRORLOG:-/var/opt/mssql/log/errorlog}
+[ -r "$log" ] || exit 1
+tr -d '\000' < "$log" 2>/dev/null | awk 'index($0, "SQL Server is starting at normal priority") { started = NR }
+index($0, "SQL Server is now ready for client connections") { ready = NR }
+index($0, "Recovery is complete") { recovered = NR }
+END { exit !(started > 0 && ready > started && recovered > started) }' >/dev/null 2>&1 || exit 1
+exit 0 ;;
+  *) exit 1 ;;
+esac"####
+}
+
+fn mssql_healthcheck(port: u64) -> plan.HealthcheckPlan {
+    command_healthcheck([
+        "/bin/sh".clone(), "-c".clone(), mssql_healthcheck_script(),
+        "lando-mssql-health".clone(), MSSQL_SQLCMD.clone(),
+        "-S".clone(), "localhost,${port}".clone(), "-U".clone(), "sa".clone(), "-C".clone(),
+        "-b".clone(), "-r1".clone(), "-d".clone(), "master".clone(), "-l".clone(), "2".clone(),
+        "-t".clone(), "2".clone(), "-Q".clone(), "SET NOCOUNT ON; SELECT 1;".clone(),
+    ], 30.0, 10.0, 5.0, 5)
+}
+
+fn mssql_env_value(environment: Map<str, std.json.Value>, key: str, fallback: str) -> plan.EnvironmentValue {
+    match environment.lookup(key) {
+        .Some(raw) => json_env_value(raw) ?? .String { value: fallback.clone() },
+        .None => .String { value: fallback.clone() },
+    }
+}
+
+fn apply_mssql_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = draft.planned_port ?? MSSQL_DEFAULT_PORT
+    let .Some(.Connection { value: connection }) = draft.database.clone() else { return }
+    let creds = connection.creds
+    let environment = draft.config.environment.clone()
+    set_lando_db_env(mut draft, creds.clone(), port)
+    let accept = mssql_env_value(environment.clone(), "ACCEPT_EULA".clone(), "Y".clone())
+    draft.environment.insert("ACCEPT_EULA".clone(), accept)
+    let pid = mssql_env_value(environment.clone(), "MSSQL_PID".clone(), "Developer".clone())
+    draft.environment.insert("MSSQL_PID".clone(), pid)
+    env_text(mut draft, "MSSQL_TCP_PORT", "${port}")
+    add_service_volume(mut draft, ctx.data_slug.clone(), "mssql-data", MSSQL_DATA.clone())
+    draft.healthcheck = .Some(mssql_healthcheck(port))
+    let config = draft.config.clone()
+    if config.command is .Some(_) { draft.command = draft.authored_command.clone() }
+    if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    add_tooling_task(mut draft, ToolingTaskSpec {
+        name: "sqlcmd".clone(),
+        description: "".clone(),
+        cmd: [
+            MSSQL_SQLCMD.clone(), "-S".clone(), "localhost,${port}".clone(),
+            "-U".clone(), "sa".clone(), "-C".clone(),
+        ],
+        wrapper: true,
+        env: env_map([("SQLCMDPASSWORD".clone(), creds.password.clone())]),
+    })
+    draft.connection_clients.push(("sqlcmd".clone(), draft.name.clone()))
+    let _ = ctx
+}
+
+fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let port = draft.config.port ?? MSSQL_DEFAULT_PORT
+    match assert_port_variable(name.clone(), draft.config.environment.clone(), "MSSQL_TCP_PORT".clone(), port,
+        "SQL Server".clone(), [(135u64, "MSDTC RPC endpoint mapper".clone()), (1431u64, "internal loopback connection".clone()), (1434u64, "dedicated admin connection".clone())]) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match assert_port_reservation(name.clone(), port, "SQL Server".clone(),
+        [(135u64, "MSDTC RPC endpoint mapper".clone()), (1431u64, "internal loopback connection".clone()), (1434u64, "dedicated admin connection".clone())]) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    draft.plan_type = "mssql".clone()
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(port)
+    draft.app_mount_target = .None
+    draft.image_identity = data_identity_prepared("mssql".clone(), [("mssql".clone(), "/home/mssql".clone())], ["mssql".clone()])
+    let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
+        return .Err(validation_issue(["services".clone(), name.clone(), "type".clone()],
+            "SQL Server has no artifact for this reference.", "Choose a supported SQL Server version."))
+    }
+    draft.artifact = .Some(ref_artifact(ref_value.clone()))
+    let creds = match resolve_database_creds(name.clone(), "mssql".clone(), draft.config.clone(),
+        ctx.data_name.clone(), "sa".clone(), DATA_MSSQL_DEFAULT_PASSWORD.clone(), .Some(DATA_MSSQL_DEFAULT_PASSWORD.clone())) {
+        .Ok(value) => value.creds, .Err(issue) => return .Err(issue),
+    }
+    normalize_database_environment(mut draft, "mssql".clone(), creds.clone())
+    draft.database = .Some(.Connection { value: plan.DatabaseConnection {
+        family: .Mssql, creds, port: port.to_i64(),
+    } })
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp".clone(), port: port.to_i64(), name: name.clone(), primary: true,
+    })
+    if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "mssql".clone(),
+        reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
+        extension_set(mut draft, "@lando/core/catalog-database", json_str(source))
+    }
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, MSSQL_FEATURE_ID.clone(), apply_mssql_feature)
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn mssql_family() -> Family {
+    Family { id: "mssql".clone(), resolve: mssql_family_resolve }
+}

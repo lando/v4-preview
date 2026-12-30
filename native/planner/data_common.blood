@@ -127,7 +127,7 @@ fn parse_port_text(raw: Option<std.json.Value>) -> Option<u64> {
     }
 }
 
-pub fn assert_port_variable(name: str, environment: Map<str, std.json.Value>, key: str, planned: u64, reserved: Vec<(u64, str)>) -> Option<Issue> {
+pub fn assert_port_variable(name: str, environment: Map<str, std.json.Value>, key: str, planned: u64, daemon: str, reserved: Vec<(u64, str)>) -> Option<Issue> {
     let .Some(raw) = environment.lookup(key.clone()) else { return .None }
     match raw {
         .Str { value } => match parse_port_text(.Some(.Str { value: value.clone() })) {
@@ -136,31 +136,31 @@ pub fn assert_port_variable(name: str, environment: Map<str, std.json.Value>, ke
                 for entry in reserved.clone() {
                     if entry.0 == port {
                         return .Some(env_key_issue(name.clone(), key.clone(),
-                            "${key} is ${value}, which the service reserves for its ${entry.1}.",
-                            "Remove it and set port: to another TCP port number."))
+                            "${key} is ${value}, which ${daemon} reserves for its ${entry.1}.",
+                            "Remove it and set port: to another TCP port number; Lando sets ${key} from port:."))
                     }
                 }
                 .Some(env_key_issue(name.clone(), key.clone(),
                     "${key} is ${value}, but the service listens on ${planned}.",
-                    "Set port: ${value} instead."))
+                    "Set port: ${value} instead; Lando sets ${key} from port:."))
             },
             .None => .Some(env_key_issue(name.clone(), key.clone(),
                 "${key} is \"${value}\", which is not a TCP port number.",
-                "Remove it and set port: instead; the service derives ${key} from port:.")),
+                "Remove it and set port: instead; Lando sets ${key} from port:.")),
         },
         _ => .Some(env_key_issue(name.clone(), key.clone(),
             "${key} requires a literal TCP port number.",
-            "Remove it and set port: instead; the service derives ${key} from port:.")),
+            "Remove it and set port: instead; Lando sets ${key} from port:.")),
     }
 }
 
-pub fn assert_port_reservation(name: str, planned: u64, reserved: Vec<(u64, str)>) -> Option<Issue> {
+pub fn assert_port_reservation(name: str, planned: u64, daemon: str, reserved: Vec<(u64, str)>) -> Option<Issue> {
     for entry in reserved {
         if entry.0 == planned {
             let path = Vec.new<str>()
             path.push("services"); path.push(name.clone()); path.push("port")
             return .Some(validation_issue(path,
-                "The daemon listens on port ${planned}, which it reserves for its ${entry.1}.",
+                "${daemon} listens on port ${planned}, which ${daemon} reserves for its ${entry.1}.",
                 "Set port: to another TCP port number."))
         }
     }
@@ -708,6 +708,7 @@ pub struct AllowedFields {
 }
 
 pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFields) -> Option<Issue> {
+    if config.extra_args.len() > 0 { return .Some(data_refuse(name, "extraArgs")) }
     if config.mounts.len() > 0 { return .Some(data_refuse(name, "mounts")) }
     if config.ports.len() > 0 { return .Some(data_refuse(name, "ports")) }
     if config.storage.len() > 0 { return .Some(data_refuse(name, "storage")) }
@@ -954,4 +955,19 @@ pub fn apply_client_version_provenance(mut draft: ServiceDraft, repository: str)
         .Some(map) => draft.provenance = .Some(map),
         .None => {},
     }
+}
+
+pub fn creds_member_issue(name: str, member: str, message: str, suggestion: str) -> Issue {
+    validation_issue(creds_member_path(name, member), message, suggestion)
+}
+
+pub fn data_identity(default_user: str, homes: Vec<(str, str)>) -> ImageIdentity {
+    data_identity_prepared(default_user, homes, [])
+}
+
+pub fn data_identity_prepared(default_user: str, homes: Vec<(str, str)>, prepared: Vec<str>) -> ImageIdentity {
+    let map = Map.new<str, str>()
+    map.insert("root", "/root")
+    for entry in homes { map.insert(entry.0.clone(), entry.1.clone()) }
+    ImageIdentity { default_user: default_user.clone(), homes: map, prepared_homes: prepared.clone() }
 }
