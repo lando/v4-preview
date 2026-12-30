@@ -105,55 +105,24 @@ fn sha256_bytes_hex(bytes: [u8]) -> str {
     std.enc.hex_str(std.crypto.sha256(bytes))
 }
 
-fn write_bytes_candidate(path: str, bytes: [u8], mode: u32) -> bool needs { std.sys.Fs, std.os.Libc } {
-    let os_path = std.path.OsPath.from_str(path)
-    let fd = match try std.sys.Fs.open_mode_os(os_path, .ReadWriteCreateTrunc, mode) {
-        .Ok(v) => v,
-        .Err(_) => return false,
-    }
-    let raw = std.os.into_raw(fd)
-    let ok = match try std.os.write_raw_all(raw, bytes) {
-        .Ok(_) => true,
-        .Err(_) => false,
-    }
-    if ok {
-        let _ = match try std.os.fchmod(raw, mode) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
-    }
-    std.os.close_quiet(std.os.from_raw(raw))
-    ok
-}
-
-fn write_atomic_bytes(path: str, bytes: [u8], mode: u32) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn write_atomic_bytes(path: str, bytes: [u8], mode: u32) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let parent = std.path.parent(path) ?? "/"
     match try std.sys.Fs.make_dir_all(parent) {
         .Ok(_) => {},
         .Err(_) => return .Err(RouteError.Io { message: "Unable to create ${parent}." }),
     }
-    let pid = std.sys.Process.pid()
-    let stamp = std.sys.Clock.wall().ns
-    let attempt = 0u64
-    while attempt < 20 {
-        let candidate = "${path}.lando-stage.${pid}-${stamp}-${attempt}"
-        if write_bytes_candidate(candidate, bytes, mode) {
-            let renamed = match try std.sys.Fs.rename(candidate, path) {
-                .Ok(_) => true,
-                .Err(_) => false,
-            }
-            if renamed { return .Ok(()) }
-            match remove_if_present(candidate) {
-                .Ok(_) => {},
-                .Err(e) => return .Err(RouteError.Io { message: e.message }),
-            }
-        }
-        attempt += 1
+    let failure = RouteError.Io { message: "Unable to write ${path}." }
+    let file = std.sys.AtomicFile.create(path, mode) ?? return .Err(failure)
+    if (try file.write_all(bytes)).is_err() ||
+        (!(std.os.target() is .Windows) && (try std.os.fchmod(file.borrow_fd().raw_fd(), mode)).is_err()) {
+        file.abort()
+        return .Err(failure)
     }
-    .Err(RouteError.Io { message: "Unable to write ${path}." })
+    if (try file.commit_durable(.Ordered)).is_err() { return .Err(failure) }
+    .Ok(())
 }
 
-fn publish_helper_text(path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn publish_helper_text(path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     match read_text_optional(path.clone()) {
         .Ok(Option.Some(existing)) => if existing == content { return .Ok(()) },
         .Ok(Option.None) => {},
@@ -162,7 +131,7 @@ fn publish_helper_text(path: str, content: str, mode: u32) -> Result<(), RouteEr
     write_atomic_bytes(path, std.bytes.of_str(content).view_of(), mode)
 }
 
-fn publish_helper_engine(helper: ContainerHelperArtifact, name: str, bytes: [u8]) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn publish_helper_engine(helper: ContainerHelperArtifact, name: str, bytes: [u8]) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let engine = container_helper_command_engine_path(helper, name)
     // Copy when hard links are unavailable; content is the same verified binary.
     match read_bytes_optional(engine.clone()) {
@@ -173,7 +142,7 @@ fn publish_helper_engine(helper: ContainerHelperArtifact, name: str, bytes: [u8]
     write_atomic_bytes(engine, bytes, 493)
 }
 
-fn publish_container_helper_command(helper: ContainerHelperArtifact, bytes: [u8]) -> Result<(), RouteError> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc } {
+fn publish_container_helper_command(helper: ContainerHelperArtifact, bytes: [u8]) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     for name in CONTAINER_HELPER_COMMANDS {
         let _ = publish_helper_text(container_helper_command_mount(helper, name), container_helper_command_shim(name), 493)?
         let _ = publish_helper_engine(helper, name, bytes)?
@@ -192,7 +161,7 @@ pub fn resolve_container_helper(
     dist_root: str,
     cache_root: str,
     arch: str,
-) -> Result<ContainerHelperArtifact, RouteError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
+) -> Result<ContainerHelperArtifact, RouteError> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     let override_dir: Option<str> = match std.sys.Env.var("LANDO_CONTAINER_HELPER_DIR") {
         .Some(v) => if v.is_empty() { Option.None } else { Option.Some(v.clone()) },
         .None => Option.None,

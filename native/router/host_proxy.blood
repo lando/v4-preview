@@ -121,7 +121,7 @@ pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDi
                 .Ok(fd) => {
                     let raw = std.os.into_raw(fd)
                     let ok = match try std.os.write_raw_all(raw, generated.clone()) {
-                        .Ok(_) => true,
+                        .Ok(_) => std.os.target() is .Windows || (try std.os.fchmod(raw, 0o444)).is_ok(),
                         .Err(_) => false,
                     }
                     std.os.close_quiet(std.os.from_raw(raw))
@@ -159,7 +159,7 @@ pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredential
     }
     let body = "{\"version\":1,\"app\":${json_quote(credentials.app)},\"session\":${json_quote(credentials.session)},\"token\":${json_quote(credentials.token)}}"
     let path = "${dir.directory}/${HOST_PROXY_CREDENTIALS_NAME}"
-    match atomic_replace(path, body, CREDENTIALS_MODE) {
+    match write_atomic_bytes(path, std.bytes.of_str(body).view_of(), CREDENTIALS_MODE) {
         .Ok(_) => .Ok(()),
         .Err(e) => match e { RouteError.Io { message } => .Err(hp_error(message)), _ => .Err(hp_error("Unable to write host-proxy credentials.")) },
     }
@@ -286,7 +286,6 @@ pub service HostProxyExecutor {
     fn run_lando(request: RunLandoRequest) -> RunLandoResult;
     fn open_url(url: str, allowed: Vec<str>) -> OpenResult;
     fn open_path(container_root: str, host_root: str, path: str) -> OpenResult;
-    fn configure(body: str) -> bool;
 }
 
 pub struct HostProxyFailure {
