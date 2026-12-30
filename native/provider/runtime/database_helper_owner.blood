@@ -35,13 +35,8 @@ priv fn database_helper_owner() -> DatabaseHelperOwner
     DatabaseHelperOwner { machine: sha256_hex(machine)[0..32].clone(), domain: pid_domain, pid, start, boot: boot.trim().clone() }
 }
 
+/// Who owns a helper, so that a later command can tell when it was abandoned.
 fn database_helper_labels(store: str, provider: str, data_root: str) -> str
-    needs { std.sys.Fs, std.sys.Process } fails { Failure } {
-    json_object(helper_owner_labels(store, provider, data_root)?)
-}
-
-/// Who owns a helper or a staging copy, so that a later command can tell when it was abandoned.
-fn helper_owner_labels(store: str, provider: str, data_root: str) -> Vec<(str, str)>
     needs { std.sys.Fs, std.sys.Process } fails { Failure } {
     let owner = database_helper_owner()?
     let labels: Vec<(str, str)> = [
@@ -56,7 +51,7 @@ fn helper_owner_labels(store: str, provider: str, data_root: str) -> Vec<(str, s
         (HELPER_DATA_ROOT_LABEL, q(data_root)),
     ]
     if !owner.boot.is_empty() { labels.push(("dev.lando.helper-owner-boot", q(owner.boot))) }
-    labels
+    json_object(labels)
 }
 
 fn abandoned_database_helper(container: ContainerInspect, provider: str) -> bool needs { std.sys.Fs, std.sys.Process } {

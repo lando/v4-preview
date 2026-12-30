@@ -559,7 +559,7 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     let runs = observe_app(engine, record.id, record_root(record), cancel)?
     let (stops, endings) = shutdown_facts(record, down, runs)
     // An abandoned helper can still hold a volume that goes now.
-    let abandoned = if scope is .Purge { [] } else { provider_runtime.reclaim_abandoned_helpers(engine, paths, cancel) }
+    let abandoned = if scope is .Purge { [] } else { provider_runtime.reclaim_abandoned_helpers(engine, cancel) }
     // Removing the containers also retires the applied record, so routes go first.
     let withdrawn = withdraw_routes(record, paths)?
     let target = record.clone()

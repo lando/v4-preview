@@ -187,9 +187,10 @@ lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.
 
 ### Intentional CLI differences
 
-Native server database imports stage and verify a copy off the live volume, then
-publish it with the reference volume swap protocol. Either CLI can discard
-unfinished staging or finish an interrupted publication. The pre-import
+Native server database imports load and verify a copy of the data, then swap it
+in with the reference volume swap protocol. The copy is a folder of the
+database's own volume, and the publication record names it before it exists.
+Either CLI can discard an unfinished copy or finish an interrupted swap. The pre-import
 recovery point uses the shared snapshot catalog; an interrupted snapshot is
 not usable until its sidecar commits. An interrupted TypeScript logical
 import can leave partial writes on the live volume. Restore its recovery point

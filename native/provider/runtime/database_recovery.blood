@@ -73,7 +73,7 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
     with_retained_locks(check, 0, { => try {
         let marker = volume_publication_path(check.paths, target.lock_key)
         let first = finish_database_publication(check, engine.identity(), activation, target, false, if may_defer { .Defer } else { .Refuse })?
-        tidy_helpers(client, check.paths, token)
+        tidy_helpers(client, token)
         let volume = locate_retained_volume(check, topology, target.store)? ??
             fail Failure.Refused { message: "The database volume does not exist." }
         let container = inspect_container(client, container_name(topology, service), control)? ??

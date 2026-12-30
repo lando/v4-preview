@@ -57,7 +57,7 @@ fn finish_database_publication(check: RetainedCheck, engine: EngineIdentity, act
         let found = (inspect_container(check.client, id, control) catch { error => fail site.failed(.Observation, error) }) ?? continue
         if found.Id != id { fail site.because(.Observation) }
         if abandoned_database_helper(found, plan.provider) {
-            remove_container_by_id(check.client, id, engineapi.Control { deadline_ms: 5000 }) catch {
+            drop_helper(check.client, id, engineapi.Control { deadline_ms: 10000 }) catch {
                 error => fail site.failed(.Observation, error),
             }
             continue
