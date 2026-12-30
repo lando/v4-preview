@@ -1,0 +1,155 @@
+namespace acquire
+
+priv const LIMIT: u64 = 2_147_483_648
+
+priv fn text(bytes: [u8]) -> str fails { Failure } {
+    let n = 0u64
+    while n < bytes.len() && bytes[n] != 0 { n += 1 }
+    std.text.from_utf8_slice(bytes[0..n]) ?? fail .ExtractFailed
+}
+
+priv fn octal(bytes: [u8]) -> u64 fails { Failure } {
+    let value = 0u64
+    for b in bytes {
+        if b == 0 || b == ' ' { continue }
+        if b < '0' || b > '7' { fail .ExtractFailed }
+        value = value * 8 + (b - '0').to_u64()
+    }
+    value
+}
+
+priv fn pax(mut attributes: Map<str, str>, data: [u8]) fails { Failure } {
+    let at = 0u64
+    while at < data.len() {
+        let space = at
+        while space < data.len() && std.text.is_ascii_digit(data[space]) { space += 1 }
+        if space == at || space >= data.len() || data[space] != ' ' || data[at] == '0' { fail .ExtractFailed }
+        let size = std.text.parse_u64(text(data[at..space])?) ?? fail .ExtractFailed
+        if size > data.len() - at || size < space - at + 4 { fail .ExtractFailed }
+        let end = at + size
+        if data[end - 1] != '\n' { fail .ExtractFailed }
+        let row = std.text.from_utf8_slice(data[space + 1..end - 1]) ?? fail .ExtractFailed
+        let pair = std.text.split_once(row, "=") ?? fail .ExtractFailed
+        if pair.before is "path" | "linkpath" | "size" { attributes.insert(pair.before, pair.after) }
+        at = end
+    }
+}
+
+priv fn segments(path: str) -> Vec<str> fails { Failure } {
+    let name = std.text.replace(path, "\\", "/")
+    if name.starts_with("/") || name.contains("\0") { fail .ExtractFailed }
+    let parts = Vec.new<str>()
+    for part in std.text.split(name, "/") {
+        if part.is_empty() || part == "." { continue }
+        if part.contains(":") || (std.os.target() is .Windows && part != ".." &&
+            (part.ends_with(".") || part.ends_with(" "))) { fail .ExtractFailed }
+        parts.push(part.clone())
+    }
+    parts
+}
+
+// Substitute links before processing the following "..". Lexical normalization
+// of the entire target would miss a link that shortens the path before ascent.
+priv fn check_link(root: str, link: str) needs { std.sys.Fs } fails { Failure } {
+    let current = std.path.parent(link) ?? fail .ExtractFailed
+    let pending = Vec.new<str>()
+    pending.push(std.path.file_name(link) ?? fail .ExtractFailed)
+    let followed = 0u64
+    while !pending.is_empty() {
+        let part = pending.pop() ?? fail .ExtractFailed
+        if part == ".." {
+            if current == root { fail .ExtractFailed }
+            current = std.path.parent(current) ?? fail .ExtractFailed
+            continue
+        }
+        let path = std.path.join(current, part)
+        let symlink = match try std.sys.Fs.lstat(path) {
+            .Ok(st) => st.kind == .Symlink,
+            .Err(e) => if e.kind is .NotFound | .NotDir { false } else { fail .ExtractFailed },
+        }
+        if !symlink { current = path; continue }
+        followed += 1
+        if followed > 40 { fail .ExtractFailed }
+        let target = std.sys.Fs.read_link(path) ?? fail .ExtractFailed
+        if !(std.os.target() is .Windows) && target.contains("\\") { fail .ExtractFailed }
+        let parts = segments(target)?
+        parts.reverse()
+        for item in parts { pending.push(item.clone()) }
+    }
+}
+
+priv fn unpack(tar: [u8], root: str) needs { std.sys.Fs } fails { Failure } {
+    let links = Map.new<str, str>()
+    let global = Map.new<str, str>()
+    let next = Map.new<str, str>()
+    let at = 0u64
+    if tar.len() < 512 { fail .ExtractFailed }
+    while at < tar.len() {
+        if tar.len() - at < 512 { fail .ExtractFailed }
+        let header = tar[at..at + 512]
+        if header[0] == 0 { break }
+        let sum = 0u64
+        for i in 0..512 {
+            sum += if i >= 148 && i < 156 { 32u64 } else { header[i].to_u64() }
+        }
+        if sum != octal(header[148..156])? { fail .ExtractFailed }
+        let kind = header[156]
+        let size = octal(header[124..136])?
+        if !(kind is 'L' | 'K' | 'x' | 'g') && next.get_view("size") is .Some(raw) && !raw.is_empty() {
+            size = std.text.parse_u64(raw) ?? fail .ExtractFailed
+        }
+        let start = at + 512
+        if size > tar.len() - start { fail .ExtractFailed }
+        let bytes = tar[start..start + size]
+        at = start + (size + 511) / 512 * 512
+        if at > tar.len() { fail .ExtractFailed }
+        if kind == 'g' { pax(mut global, bytes)?; continue }
+        if kind == 'x' { pax(mut next, bytes)?; continue }
+        if kind == 'L' || kind == 'K' {
+            next.insert(if kind == 'L' { "path" } else { "linkpath" }, text(bytes)?)
+            continue
+        }
+        let name = next.get("path") ?? global.get("path") ?? ""
+        if name.is_empty() {
+            let base = text(header[0..100])?
+            let prefix = text(header[345..500])?
+            name = if prefix.is_empty() { base } else { "$prefix/$base" }
+        }
+        let target = next.get("linkpath") ?? global.get("linkpath") ?? ""
+        next = Map.new<str, str>()
+        let parts = segments(name)?
+        if parts.is_empty() { continue }
+        if parts.contains("..") || parts.len() > 256 { fail .ExtractFailed }
+        let path = std.path.join(root, std.text.join(parts, "/"))
+        if kind == '5' || ((kind == '0' || kind == 0) && name.ends_with("/")) {
+            std.sys.Fs.make_dir_all(path) ?? fail .ExtractFailed
+            continue
+        }
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? fail .ExtractFailed) ?? fail .ExtractFailed
+        if kind == '2' {
+            if target.is_empty() { target = text(header[157..257])? }
+            let _ = segments(target)?
+            links.insert(path, target)
+        } else if kind == '0' || kind == 0 {
+            let _ = links.remove(path)
+            if regular(path, .File) { std.sys.Fs.remove(path) ?? fail .ExtractFailed }
+            let executable = (octal(header[100..108])? & 0o100) != 0
+            create(path, bytes, if executable { 0o755 } else { 0o644 }) ?? fail .ExtractFailed
+        } else { fail .ExtractFailed }
+    }
+    // No file or directory writes after the first link is installed.
+    for path in links.keys_view() {
+        if regular(path, .File) { std.sys.Fs.remove(path) ?? fail .ExtractFailed }
+        std.sys.Fs.symlink(links.get(path) ?? fail .ExtractFailed, path) ?? fail .ExtractFailed
+    }
+    // tree_digest checks every installed link after extraction, and on reuse.
+}
+
+priv fn extract(data: std.bytes.Bytes, root: str) needs { std.sys.Fs } fails { Failure } {
+    if data.len() >= 2 && data.byte(0) == 0x1f && data.byte(1) == 0x8b {
+        let tar = std.compress.gzip.decompress(data.view_of(), LIMIT) ?? fail .ExtractFailed
+        unpack(tar, root)?
+    } else {
+        unpack(data.view_of(), root)?
+    }
+}

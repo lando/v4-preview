@@ -98,14 +98,18 @@ priv fn inspect_doctor(input: selection.Doctor, selected: selection.Record, sock
     }
 }
 
-fn doctor_args(args: Vec<str>) -> bool {
-    args.len() == 3 && (args[0] == "doctor" || args[0] == "meta:doctor") &&
-        args.contains("--provider=docker") && args.contains("--format=json")
+fn doctor_invocation(inv: Invocation) -> bool {
+    if canonical(inv.command) != "meta:doctor" || inv.format != "json" || inv.help || inv.version {
+        return false
+    }
+    let .Some(spec) = load_spec("meta:doctor") else { return false }
+    let input = parse_command(spec, inv.rest)
+    input.error.is_empty() && input.positionals.is_empty() && input.values("provider") == ["docker"]
 }
 
-fn doctor_request(args: Vec<str>) -> Option<support.Response>
+fn doctor_request(inv: Invocation) -> Option<support.Response>
     needs { EnvironmentNames, DoctorHost, std.sys.Env, std.sys.Fs, provider.Transport } {
-    if !doctor_args(args) { return .None }
+    if !doctor_invocation(inv) { return .None }
     let refusal = doctor_failure("DoctorObservationUnavailable", "The selected host runtime could not be verified.")
     let started = DoctorHost.monotonic()
     if started == 0 { return .Some(refusal) }

@@ -1,0 +1,216 @@
+namespace state
+
+@derive(Copy, Eq, Show)
+pub enum Host { Linux, Wsl, Darwin, Win32 }
+
+@derive(Show)
+pub struct Env {
+    priv pairs: Vec<(str, str)>,
+}
+
+pub fn Env.from(move pairs: Vec<(str, str)>) -> Env {
+    Env { pairs }
+}
+
+pub fn Env.from_process() -> Env needs { std.sys.Env } {
+    Env { pairs: std.sys.Env.vars() }
+}
+
+pub fn Env.vars(env: Env) -> Vec<(str, str)> {
+    env.pairs.clone()
+}
+
+pub fn Env.get(env: Env, name: str) -> Option<str> {
+    for i in 0..env.pairs.len() {
+        if env.pairs[i].0 == name { return .Some(env.pairs[i].1.clone()) }
+    }
+    .None
+}
+
+pub fn Env.get_non_empty(env: Env, name: str) -> Option<str> {
+    let .Some(value) = env.get(name) else { return .None }
+    if value.is_empty() { return .None }
+    .Some(value)
+}
+
+/// A copy of the supplied environment with one value replaced.
+pub fn Env.with(env: Env, name: str, value: Option<str>) -> Env {
+    let pairs = Vec.new<(str, str)>()
+    for pair in env.pairs {
+        if pair.0 == name { continue }
+        pairs.push(pair.clone())
+    }
+    if value is .Some(text) { pairs.push((name.clone(), text.clone())) }
+    Env { pairs }
+}
+
+pub fn normalize_host(name: str, env: Env) -> Host {
+    if name == "win32" { return .Win32 }
+    if name == "darwin" { return .Darwin }
+    if name == "wsl" ||
+        name == "linux" && (env.get("WSL_DISTRO_NAME").is_some() || env.get("WSL_INTEROP").is_some()) {
+        return .Wsl
+    }
+    .Linux
+}
+
+pub fn current_host() -> Host needs { std.sys.Env } {
+    if std.os.target() is .Windows { return .Win32 }
+    if std.os.target() is .MacOs { return .Darwin }
+    normalize_host("linux", Env.from_process())
+}
+
+fn separator(c: u8) -> bool { c == '/' || c == 92u8 }
+
+/// Match paths/src/paths-platform.ts even when building paths for a different host.
+pub fn join_for(host: Host, parts: Vec<str>) -> str {
+    let result = ""
+    for i in 0..parts.len() {
+        let part = parts[i]
+        let start = 0u64
+        let end = part.len()
+        while i != 0 && start < end && separator(part.byte(start)) { start += 1 }
+        while end > start && separator(part.byte(end - 1)) { end -= 1 }
+        if start == end { continue }
+        if i != 0 { result.push(if host is .Win32 { "\\" } else { "/" }) }
+        result.push(part[start..end])
+    }
+    result
+}
+
+pub struct Roots {
+    pub user_conf_root: str,
+    pub user_cache_root: str,
+    pub user_data_root: str,
+    pub system_plugin_root: str,
+}
+
+pub fn resolve_host_home(env: Env) -> str {
+    let .Some(home) = env.get("HOME") else {
+        let .Some(profile) = env.get("USERPROFILE") else { return "." }
+        return profile
+    }
+    home
+}
+
+pub fn platform_defaults(host: Host, env: Env) -> Roots {
+    let home = resolve_host_home(env)
+    if host is .Darwin {
+        let support = join_for(host, [home.clone(), "Library", "Application Support", "Lando"])
+        return Roots {
+            user_conf_root: support.clone(),
+            user_cache_root: join_for(host, [home.clone(), "Library", "Caches", "Lando"]),
+            user_data_root: support,
+            system_plugin_root: "/usr/local/share/lando",
+        }
+    }
+    if host is .Win32 {
+        let roaming = env.get_non_empty("APPDATA") ?? join_for(host, [home.clone(), "AppData", "Roaming"])
+        let local = env.get_non_empty("LOCALAPPDATA") ?? join_for(host, [home.clone(), "AppData", "Local"])
+        let shared = env.get_non_empty("PROGRAMDATA") ?? "C:\\ProgramData"
+        return Roots {
+            user_conf_root: join_for(host, [roaming, "Lando"]),
+            user_cache_root: join_for(host, [local.clone(), "Lando", "Cache"]),
+            user_data_root: join_for(host, [local, "Lando", "Data"]),
+            system_plugin_root: join_for(host, [shared, "Lando"]),
+        }
+    }
+    let config = env.get_non_empty("XDG_CONFIG_HOME") ?? join_for(host, [home.clone(), ".config"])
+    let cache = env.get_non_empty("XDG_CACHE_HOME") ?? join_for(host, [home.clone(), ".cache"])
+    let data = env.get_non_empty("XDG_DATA_HOME") ?? join_for(host, [home.clone(), ".local", "share"])
+    Roots {
+        user_conf_root: join_for(host, [config, "lando"]),
+        user_cache_root: join_for(host, [cache, "lando"]),
+        user_data_root: join_for(host, [data, "lando"]),
+        system_plugin_root: "/usr/local/share/lando",
+    }
+}
+
+pub fn home_path(source: str, home: str) -> str {
+    if source == "~" { return home.clone() }
+    if !source.starts_with("~/") { return source.clone() }
+    let host: Host = if home.len() >= 2 && home.byte(1) == ':' { Host.Win32 } else { Host.Linux }
+    join_for(host, [home.clone(), source[2..].clone()])
+}
+
+pub fn sanitize_app_name(name: str) -> str {
+    let cleaned = ""
+    for c in name.chars() {
+        let keep = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' ||
+            c == '.' || c == '_' || c == '-'
+        if keep { cleaned.push_char(c) } else {
+            if !cleaned.is_empty() && !cleaned.ends_with("-") { cleaned.push("-") }
+        }
+    }
+    while cleaned.ends_with("-") { let n = cleaned.len(); cleaned = cleaned[..n-1].clone() }
+    let all_dots = !cleaned.is_empty()
+    for c in cleaned.chars() { if c != '.' { all_dots = false } }
+    if cleaned.is_empty() || all_dots { return "unnamed" }
+    cleaned
+}
+
+pub fn app_root_fingerprint(app_root: str) -> str {
+    let hash = std.crypto.sha256(std.bytes.of_str(app_root))
+    std.enc.hex_32(hash)[..12].clone()
+}
+
+test "host normalization matches platform identity" {
+    let empty = Env.from([("HOME", "/home/a")])
+    assert normalize_host("linux", empty) is .Linux
+    assert normalize_host("win32", empty) is .Win32
+    assert normalize_host("darwin", empty) is .Darwin
+    assert normalize_host("wsl", empty) is .Wsl
+    assert normalize_host("freebsd", empty) is .Linux
+    let wsl = Env.from([("HOME", "/home/a"), ("WSL_INTEROP", "/run/WSL/1")])
+    assert normalize_host("linux", wsl) is .Wsl
+    let distro = Env.from([("HOME", "/home/a"), ("WSL_DISTRO_NAME", "Ubuntu")])
+    assert normalize_host("linux", distro) is .Wsl
+}
+
+test "platform defaults follow xdg, appdata and home" {
+    let linux = platform_defaults(.Linux, Env.from([("HOME", "/home/a")]))
+    assert linux.user_conf_root == "/home/a/.config/lando"
+    assert linux.user_cache_root == "/home/a/.cache/lando"
+    assert linux.user_data_root == "/home/a/.local/share/lando"
+    assert linux.system_plugin_root == "/usr/local/share/lando"
+    let xdg = platform_defaults(.Linux, Env.from([
+        ("HOME", "/home/a"), ("XDG_CONFIG_HOME", "/cfg/"), ("XDG_CACHE_HOME", "/cache"),
+        ("XDG_DATA_HOME", "/data"),
+    ]))
+    assert xdg.user_conf_root == "/cfg/lando"
+    assert xdg.user_cache_root == "/cache/lando"
+    assert xdg.user_data_root == "/data/lando"
+    let mac = platform_defaults(.Darwin, Env.from([("HOME", "/Users/a")]))
+    assert mac.user_conf_root == "/Users/a/Library/Application Support/Lando"
+    assert mac.user_cache_root == "/Users/a/Library/Caches/Lando"
+    assert mac.user_data_root == mac.user_conf_root
+    let win = platform_defaults(.Win32, Env.from([
+        ("USERPROFILE", "C:\\Users\\a"), ("APPDATA", "R:/A"), ("LOCALAPPDATA", "L:/B"),
+        ("PROGRAMDATA", "S:/C"),
+    ]))
+    assert win.user_conf_root == "R:/A\\Lando"
+    assert win.user_cache_root == "L:/B\\Lando\\Cache"
+    assert win.user_data_root == "L:/B\\Lando\\Data"
+    assert win.system_plugin_root == "S:/C\\Lando"
+}
+
+test "join follows the resolved platform even on a foreign host" {
+    assert join_for(.Linux, ["/", "//b/", "c"]) == "/b/c"
+    assert join_for(.Win32, ["D:\\", "/a//", "../b", ""]) == "D:\\a\\../b"
+    assert join_for(.Win32, ["\\\\server\\share\\", "a b", "é"]) == "\\\\server\\share\\a b\\é"
+}
+
+test "app names sanitize and fingerprint the root" {
+    assert sanitize_app_name("my app/one") == "my-app-one"
+    assert sanitize_app_name("...") == "unnamed"
+    assert sanitize_app_name("") == "unnamed"
+    assert app_root_fingerprint("/a/b").len() == 12
+    assert app_root_fingerprint("/a/b") != app_root_fingerprint("/a/c")
+}
+
+test "home path expands only the account home prefix" {
+    assert home_path("~/apps", "/home/a") == "/home/a/apps"
+    assert home_path("~", "/home/a") == "/home/a"
+    assert home_path("/abs", "/home/a") == "/abs"
+    assert home_path("~other/x", "/home/a") == "~other/x"
+}

@@ -96,6 +96,8 @@ def field_checks(owner: str, key: str, shape: Schema, reference: str) -> list[st
         result.append("        check_inline_mode(mode)?")
     if (owner, key) == ("SecretFileValueBoundText", "parts"):
         result.append("        check_secret_parts(parts)?")
+    if (owner, key) == ("EffectiveToolingCurrent", "provenance"):
+        result.append("        check_tooling_provenance(tasks.keys_view(), provenance)?")
     if "prefixItems" in shape:
         head = entries(shape["prefixItems"])
         if head == [{"type": "string", "minLength": 1}] and shape.get("items") == {"type": "string"}:

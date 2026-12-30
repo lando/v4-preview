@@ -6,33 +6,48 @@ extern service EnvironmentNames {
     fn collect(mut out: [u8]) -> u64 = "lando_environment_names_v1"
 }
 
-priv fn lint_environment(text: str) -> bool {
-    let required: Vec<str> = [
-        "LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT",
-        "LANDO_SYSTEM_PLUGIN_ROOT", "LANDO_CONFIG__TELEMETRY__ENABLED",
-    ]
-    // Planning can observe non-Lando variables too, including proxy settings.
-    let optional: Vec<str> = [
-        "HOME", "PATH", "LANG", "TZ", "TERM", "PWD", "USER", "NO_COLOR", "TMPDIR", "XDG_CONFIG_HOME",
-        "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "LANDO_SHELL_PROFILE",
-    ]
-    let seen = Set.new<str>()
-    for name in text.lines() {
-        if name.is_empty() || name.contains("=") || !seen.insert(name.clone()) { return false }
-        if !required.contains(name) && !optional.contains(name) { return false }
+fn dir_has_content(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.list(path.clone()) {
+        .Ok(entries) => !entries.is_empty(),
+        .Err(_) => false,
     }
-    for key in required {
-        if !seen.contains(key) { return false }
-    }
-    true
 }
 
-priv fn observe_lint() -> bool needs { EnvironmentNames } {
-    let bytes = [0u8; 65536]
-    let size = EnvironmentNames.collect(mut bytes)
-    if size == 0 || size > bytes.len() || bytes[size-1] != 10 { return false }
-    let .Ok(text) = try std.bytes.to_str(bytes[..size]) else { return false }
-    lint_environment(text)
+fn has_installed_plugins(data_root: str, system_root: str) -> bool needs { std.sys.Fs } {
+    if dir_has_content("$data_root/plugins") { return true }
+    if dir_has_content("$data_root/plugin-state") { return true }
+    if dir_has_content("$system_root/plugins") { return true }
+    false
+}
+
+fn lint_paths() -> Option<discovery.Roots> needs { std.sys.Env, std.sys.Fs } {
+    let env = state.Env.from_process()
+    let host = state.current_host()
+    let sources = state.read_sources(host, env.clone(), state.RootOverrides {}, true, true)
+    if sources.has_env_rejections() || sources.has_errors() || !sources.valid_installation() { return .None }
+    match env.get("LANDO_TLS_CA_CERTS") {
+        .Some(raw) => match state.parse_json(raw.clone()) {
+            .Some(tree) => if !(tree is state.Json.List(_)) { return .None },
+            .None => return .None,
+        },
+        .None => {},
+    }
+    let required = ["userConfRoot", "userCacheRoot", "userDataRoot", "systemPluginRoot"].to_vec()
+    // Native lint cannot model disabled plugins that change service resolution.
+    match sources.tree.get("disablePlugins") {
+        .Some(tree) => match tree {
+            state.Json.List(items) => if !items.is_empty() { return .None },
+            _ => return .None,
+        },
+        .None => {},
+    }
+    let .Ok(roots) = sources.resolve_roots(required) else { return .None }
+    // Installed plugin discovery is not part of this lint adapter. Refuse only
+    // when plugin state could change the result instead of refusing any root shape.
+    if has_installed_plugins(roots.user_data_root.clone(), roots.system_plugin_root.clone()) { return .None }
+    .Some(discovery.Roots {
+        cache: roots.user_cache_root.clone(), data: roots.user_data_root.clone(), conf: roots.user_conf_root.clone(),
+    })
 }
 
 // Only conf and cache may also be real, empty directories.
@@ -57,24 +72,4 @@ fn clean_root(path: str, allow_empty: bool) -> bool needs { std.sys.Fs } {
     }
 }
 
-fn lint_paths() -> Option<discovery.Roots> needs { EnvironmentNames, std.sys.Env, std.sys.Fs } {
-    if !observe_lint() { return .None }
-    let .Ok(.Some(telemetry)) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
-    if telemetry != "0" && telemetry != "false" { return .None }
-    for name in ["LANDO_USER_CONF_ROOT", "LANDO_USER_DATA_ROOT", "LANDO_USER_CACHE_ROOT", "LANDO_SYSTEM_PLUGIN_ROOT"] {
-        let .Ok(.Some(path)) = try std.sys.Env.var_strict(name) else { return .None }
-        let allow_empty = name == "LANDO_USER_CONF_ROOT" || name == "LANDO_USER_CACHE_ROOT"
-        if !clean_root(path, allow_empty) { return .None }
-    }
-    discovery.roots()
-}
 
-test "lint requires an unambiguous complete installation profile" {
-    let names = "LANDO_USER_CONF_ROOT\nLANDO_USER_DATA_ROOT\nLANDO_USER_CACHE_ROOT\nLANDO_SYSTEM_PLUGIN_ROOT\nLANDO_CONFIG__TELEMETRY__ENABLED\n"
-    assert lint_environment(names)
-    assert !lint_environment("")
-    assert !lint_environment(names.replace("LANDO_USER_DATA_ROOT\n", ""))
-    for extra in ["LANDO_USER_CACHE_ROOT", "HTTP_PROXY", "LANDO_CONFIG__DISABLE_PLUGINS", "UNKNOWN"] {
-        assert !lint_environment("$names$extra\n")
-    }
-}

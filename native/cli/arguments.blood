@@ -4,6 +4,7 @@ namespace lando
 // their own option arity, passthrough boundaries and consent stay intact.
 pub struct Invocation {
     pub command: str = "",
+    pub owner: str = "",
     pub rest: Vec<str> = [],
     pub help: bool = false,
     pub version: bool = false,
@@ -21,6 +22,7 @@ pub struct Invocation {
     pub error: str = "",
     pub flag: str = "",
     pub value: str = "",
+    pub renderer_flag: bool = false,
 }
 
 // Only consume a space-separated field list if unambiguous. A single key
@@ -107,6 +109,162 @@ priv fn parse_format(value: str) -> Option<ui.Format> {
     }
 }
 
+priv fn renderer_control(mut inv: Invocation, flag: str) {
+    let kind = if flag.ends_with("expand") { "expand" } else { "collapse" }
+    let feature = if flag.ends_with("tail") { "renderer `task.detail` streaming-tail control flag" }
+        else { "renderer task tree $kind configuration flag" }
+    inv.reject(flag, "", "Renderer flag $flag: $feature is not available.")
+}
+
+priv fn command_flag_kind(spec: Option<CommandSpec>, token: str) -> str {
+    let .Some(row) = spec else { return "" }
+    for i in 0..row.flags.len() {
+        let flag = row.flags[i]
+        let hit = token == "--${flag.name}" || !flag.char.is_empty() && token == "-${flag.char}"
+        if !hit {
+            for alias in flag.aliases {
+                if token == "--$alias" { hit = true }
+            }
+        }
+        if hit { return flag.kind.clone() }
+    }
+    ""
+}
+
+priv fn drain_owner_tail(mut inv: Invocation, mut flags: ui.Flags, mut formats: ui.FormatFlags) {
+    let spec = load_spec(canonical(inv.command))
+    let tail_kind = if spec is .Some(row) { row.tail.clone() } else { "none" }
+    let positional = spec is .Some(row) && row.positional_service
+    let kept: Vec<str> = []
+    let i = 0u64
+    let tail = tail_kind == "all"
+    let service_lead = false
+    while i < inv.rest.len() {
+        let token = inv.rest[i]
+        if token == "--" {
+            while i < inv.rest.len() {
+                kept.push(inv.rest[i].clone())
+                i += 1
+            }
+            break
+        }
+        i += 1
+        if tail {
+            kept.push(token.clone())
+            continue
+        }
+        if tail_kind == "command" && (token == "-" || !token.starts_with("-")) {
+            if service_lead || !positional || token == "-" {
+                kept.push(token.clone())
+                while i < inv.rest.len() {
+                    kept.push(inv.rest[i].clone())
+                    i += 1
+                }
+                break
+            }
+            service_lead = true
+            kept.push(token.clone())
+            continue
+        }
+        if token == "--help" || token == "-h" { inv.help = true; continue }
+        if token == "--version" || token == "-v" || token == "-V" { inv.version = true; continue }
+        if token == "-j" { formats.json = true; continue }
+        if token == "--debug" { flags.debug = true; continue }
+        if token == "--verbose" { flags.verbose = true; continue }
+        if token == "--trace" { inv.trace = true; continue }
+        if token == "--trust-project" { inv.trust_project = true; continue }
+        if token == "--no-deprecation-warnings" { inv.deprecation_warnings = false; continue }
+        let eq = token.find("=") ?? token.len()
+        let flag = token[..eq].clone()
+        let adjacent = i < inv.rest.len() && !inv.rest[i].starts_with("-")
+        let attached = eq < token.len()
+        let owned = command_flag_kind(spec, flag)
+        if !owned.is_empty() {
+            kept.push(token.clone())
+            if owned != "boolean" && !attached && !adjacent {
+                while i < inv.rest.len() {
+                    kept.push(inv.rest[i].clone())
+                    i += 1
+                }
+                break
+            }
+            continue
+        }
+        if flag == "--expand" || flag == "--no-expand" || flag == "--collapse" || flag == "--no-collapse" ||
+            flag == "--no-tail" || token == "--tail" && !adjacent {
+            renderer_control(mut inv, flag)
+            continue
+        }
+        if flag == "--json" || flag == "--jq" || flag == "--format" || flag == "--renderer" ||
+            flag == "--log-level" || flag == "--color" {
+            let attached = eq < token.len()
+            let consume = !attached && adjacent && (flag != "--json" || space_fields(inv.rest[i]))
+            let value = if attached { token[eq+1..].clone() } else if consume { inv.rest[i].clone() } else { "" }
+            if consume { i += 1 }
+            let missing = !consume && value.is_empty()
+            if flag == "--json" {
+                let keys: Vec<str> = []
+                if attached || consume {
+                    for field in value.split(",") { keys.push(field.trim()) }
+                }
+                if keys.contains("") {
+                    inv.reject(flag, value, "Invalid --json field list \"$value\".")
+                } else {
+                    formats.json = true
+                    inv.json_list = keys.is_empty()
+                    inv.fields = keys
+                }
+            } else if flag == "--jq" {
+                if missing { inv.reject(flag, value, "--jq requires a value.") }
+                else {
+                    formats.json = true
+                    inv.has_jq = true
+                    inv.jq = value
+                }
+            } else if flag == "--format" {
+                let choices = "text, json, yaml, table, ndjson"
+                if missing {
+                    inv.reject(flag, value, "--format requires a value (one of: $choices).")
+                } else if parse_format(value) is .Some(format) {
+                    formats.explicit = .Some(format)
+                } else {
+                    inv.reject(flag, value, "Unsupported result format value \"$value\" from flag. Allowed: $choices.")
+                }
+            } else {
+                let item: Option<str> = if missing { .None } else { .Some(value) }
+                if flag == "--renderer" { flags.renderer.push(item) }
+                else if flag == "--color" { flags.color.push(item) }
+                else { flags.log_level.push(item) }
+            }
+            continue
+        }
+        kept.push(token.clone())
+    }
+    inv.rest = kept
+}
+
+priv fn apply_cold(mut inv: Invocation, host: ui.Host, flags: ui.Flags, formats: ui.FormatFlags) {
+    if inv.renderer_flag || !inv.error.is_empty() { return }
+    let id = canonical(inv.command)
+    let cold = inv.command.is_empty() && inv.help || load_spec(id) is .Some(spec) && spec.cold
+    if !cold { return }
+    let quiet = ui.Host {
+        settings: ui.Settings {
+            color: host.settings.color.clone(), renderer: "", log_level: host.settings.log_level.clone(),
+        },
+        term: host.term.clone(), no_color: host.no_color.clone(), force_color: host.force_color.clone(),
+        clicolor_force: host.clicolor_force.clone(), columns: host.columns.clone(),
+        stdin_tty: host.stdin_tty, stdout_tty: host.stdout_tty, stderr_tty: host.stderr_tty,
+    }
+    inv.resolve_policy(flags, quiet)
+    let format = inv.policy.result_format(formats)
+    let route = inv.policy.route(ui.Output { format, selects_result: inv.has_jq || !inv.fields.is_empty() })
+    inv.format = if route.stdout == "envelope" { route.serialization }
+        else if route.stdout == "frames" { "ndjson" }
+        else if format == .Table { "table" }
+        else { "text" }
+}
+
 pub fn parse(args: Vec<str>, host: ui.Host) -> Invocation {
     let inv = Invocation {}
     let flags = ui.Flags {}
@@ -142,10 +300,7 @@ pub fn parse(args: Vec<str>, host: ui.Host) -> Invocation {
         let adjacent = i < args.len() && !args[i].starts_with("-")
         if flag == "--expand" || flag == "--no-expand" || flag == "--collapse" || flag == "--no-collapse" ||
             flag == "--no-tail" || token == "--tail" && !adjacent {
-            let kind = if flag.ends_with("expand") { "expand" } else { "collapse" }
-            let feature = if flag.ends_with("tail") { "renderer `task.detail` streaming-tail control flag" }
-                else { "renderer task tree $kind configuration flag" }
-            inv.reject(flag, "", "Renderer flag $flag: $feature is not available.")
+            renderer_control(mut inv, flag)
             continue
         }
         if flag == "--json" || flag == "--jq" || flag == "--format" || flag == "--renderer" ||
@@ -191,10 +346,20 @@ pub fn parse(args: Vec<str>, host: ui.Host) -> Invocation {
             }
             continue
         }
-        if head && (token == "-" || !token.starts_with("-")) { inv.command = token.clone() }
-        else { inv.rest.push(token.clone()) }
+        if head && (token == "-" || !token.starts_with("-")) {
+            inv.command = token.clone()
+            while i < args.len() {
+                inv.rest.push(args[i].clone())
+                i += 1
+            }
+            break
+        }
+        inv.rest.push(token.clone())
         head = false
     }
+    absorb_subcommands(mut inv)
+    drain_owner_tail(mut inv, mut flags, mut formats)
+    if flags.renderer.len() > 0 || flags.debug || flags.verbose { inv.renderer_flag = true }
     inv.resolve_policy(flags, host)
     formats.json_list = inv.json_list
     formats.command_absent = inv.command.is_empty() && inv.rest.is_empty() && !inv.version && !inv.help && inv.error.is_empty()
@@ -204,6 +369,7 @@ pub fn parse(args: Vec<str>, host: ui.Host) -> Invocation {
         else if route.stdout == "frames" { "ndjson" }
         else if format == .Table { "table" }
         else { "text" }
+    apply_cold(mut inv, host, flags, formats)
     inv
 }
 
@@ -254,6 +420,29 @@ test "diagnostic selections and reserved spellings retain their roles" {
     assert parse(["--format", "text", "-j"], ui.Host {}).format == "text"
     assert parse(["--format=ndjson"], ui.Host {}).format == "ndjson"
     assert parse(["--format=table"], ui.Host {}).format == "table"
+}
+
+test "exec keeps a child --format after the command tail starts" {
+    let child = parse(["exec", "web", "echo", "--format=json"], ui.Host {})
+    assert canonical(child.command) == "app:exec"
+    assert child.format == "text" && child.rest == ["web", "echo", "--format=json"]
+    let sep = parse(["exec", "web", "--", "echo", "--format=json"], ui.Host {})
+    assert sep.format == "text" && sep.rest == ["web", "--", "echo", "--format=json"]
+    let lando = parse(["exec", "--format=json", "echo"], ui.Host {})
+    assert lando.format == "json" && lando.rest == ["echo"]
+}
+
+test "logs --tail 5 is a command flag, not a renderer option" {
+    let inv = parse(["logs", "--tail", "5"], ui.Host {})
+    assert inv.error.is_empty() && inv.rest == ["--tail", "5"]
+    let missing = parse(["logs", "--tail"], ui.Host {})
+    assert missing.error.is_empty() && missing.rest == ["--tail"] && missing.format == "text"
+    let later = parse(["logs", "--tail", "--format=json"], ui.Host {})
+    assert later.error.is_empty() && later.format == "text" && later.rest == ["--tail", "--format=json"]
+    let earlier = parse(["logs", "--format=json", "--tail"], ui.Host {})
+    assert earlier.error.is_empty() && earlier.format == "json" && earlier.rest == ["--tail"]
+    let start = parse(["start", "--tail"], ui.Host {})
+    assert start.flag == "--tail" && start.error.contains("streaming-tail")
 }
 
 test "UI errors preserve source, original order and the last valid output intent" {

@@ -1,0 +1,37 @@
+namespace landofile
+
+pub enum Expr {
+    Literal(std.json.Value),
+    Path { head: str, segs: Vec<Seg> },
+    Call { callee: str, args: Vec<Expr> },
+    Cond { pred: Box<Expr>, yes: Box<Expr>, no: Box<Expr> },
+}
+
+pub enum Seg {
+    Prop(str),
+    Index(i64),
+    Key(str),
+    Dyn(Box<Expr>),
+}
+
+pub enum Piece {
+    Text(str),
+    Code(Expr),
+    Shell { name: str, operator: str = "plain" },
+    Secret { name: str },
+}
+
+pub struct Template {
+    pub whole: bool = false,
+    pub pieces: Vec<Piece> = [],
+}
+
+pub fn literal_bool(v: bool) -> Expr { .Literal(json_bool(v)) }
+pub fn literal_null() -> Expr { .Literal(json_null()) }
+pub fn literal_str(s: str) -> Expr { .Literal(json_str(s)) }
+pub fn literal_number(text: str) -> Expr { .Literal(json_number_text(text)) }
+pub fn path_expr(head: str) -> Expr { .Path { head: head.clone(), segs: [] } }
+
+pub fn call_expr(callee: str, move args: Vec<Expr>) -> Expr {
+    .Call { callee: callee.clone(), args: move args }
+}

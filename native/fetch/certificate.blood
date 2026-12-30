@@ -1,0 +1,167 @@
+namespace fetch
+
+pub struct CertificateSpec { pub cn: str, pub sans: Vec<str> }
+pub struct CertificateMaterial { pub certificate: str, pub private_key: str }
+pub struct RootSubject { pub common_name: str, pub organizational_unit: str }
+pub struct CertInfo {
+    pub not_before_ms: i64
+    pub not_after_ms: i64
+    pub san_dns: Vec<str>
+    pub san_ip: Vec<str>
+    pub subject_cn: str
+    pub subject: str
+    pub issuer: str
+    pub is_ca: bool
+    pub key_usage: u32
+}
+
+@derive(Copy, Eq, Show)
+pub enum CryptoError { InvalidCertificate, InvalidName, InvalidValidity, KeyGeneration, Signing }
+
+pub service CertificateCrypto {
+    fn inspect(certificate: str) -> CertInfo fails { CryptoError }
+    fn key_matches(certificate: str, private_key: str) -> bool
+    fn verify_at(certificate: str, root: str, now_ms: i64) -> bool
+    fn generate_rsa(bits: u32) -> str fails { CryptoError }
+    fn issue_leaf(root_certificate: str, root_private_key: str, spec: CertificateSpec,
+        organizational_unit: str, not_before_ms: i64, not_after_ms: i64)
+        -> CertificateMaterial fails { CryptoError }
+    fn create_root(subject: RootSubject, not_before_ms: i64, not_after_ms: i64)
+        -> CertificateMaterial fails { CryptoError }
+}
+
+priv extern service X509 {
+    fn inspect(pem: std.ffi.CStr, mut fields: [u8], mut ca: u32, mut usage: u32) -> i32 = "lando_fetch_inspect"
+    fn matches(pem: std.ffi.CStr, key: std.ffi.CStr) -> i32 = "lando_fetch_matches"
+    fn verify(pem: std.ffi.CStr, root: std.ffi.CStr, now: i64) -> i32 = "lando_fetch_verify"
+    fn rsa(bits: u32, mut out: [u8]) -> i32 = "lando_fetch_generate_rsa"
+    fn sign(root: std.ffi.CStr, root_key: std.ffi.CStr, subject: std.ffi.CStr, key: std.ffi.CStr,
+        start: i64, end: i64, names: [u8], mut out: [u8]) -> i32 = "lando_fetch_sign"
+}
+
+priv fn read_info(text: str, ca: bool, usage: u32) -> CertInfo fails { CryptoError } {
+    let fields = std.text.split(text, "\0")
+    if fields.len() < 5 { fail .InvalidCertificate }
+    let before = std.time.parse_rfc3339(fields[3]) ?? fail .InvalidCertificate
+    let after = std.time.parse_rfc3339(fields[4]) ?? fail .InvalidCertificate
+    let dns = Vec.new<str>()
+    let ip = Vec.new<str>()
+    let i = 5u64
+    while i + 1 < fields.len() {
+        if fields[i] == "dns" { dns.push(fields[i + 1].clone()) }
+        else if fields[i] == "ip" { ip.push(fields[i + 1].clone()) }
+        else { fail .InvalidCertificate }
+        i += 2
+    }
+    CertInfo {
+        subject: fields[0].clone(), issuer: fields[1].clone(), subject_cn: fields[2].clone(),
+        not_before_ms: before.ns / 1_000_000, not_after_ms: after.ns / 1_000_000,
+        san_dns: dns, san_ip: ip, is_ca: ca, key_usage: usage,
+    }
+}
+
+priv fn rsa(bits: u32) -> str needs { X509 } fails { CryptoError } {
+    let key = std.bytes.Bytes.zeroed(8192)
+    defer key.zeroize()
+    let n = X509.rsa(bits, mut key.slice_mut(0, 8192))
+    if n <= 0 { fail .KeyGeneration }
+    key.to_str_range(0, n.to_u64()) ?? fail .KeyGeneration
+}
+
+priv fn dn(value: str) -> str fails { CryptoError } {
+    if value.is_empty() || !clean(value, true) || value.contains("\\") { fail .InvalidName }
+    std.text.replace(value, ",", "\\,")
+}
+
+priv fn san(mut names: std.bytes.Bytes, name: str) fails { CryptoError } {
+    if (try std.sys.IpAddr.parse(name)) is .Ok(ip) {
+        names.push_byte(7)
+        match ip {
+            .V4(v) => { names.push_byte(4); names.push_bytes(v.octets()) },
+            .V6(v) => { names.push_byte(16); names.push_bytes(v.octets()) },
+        }
+        return
+    }
+    if name.len() > 253 { fail .InvalidName }
+    let labels = std.text.split(name, ".")
+    for i in 0..labels.len() {
+        let label = labels[i]
+        if i == 0 && label == "*" && labels.len() >= 3 { continue }
+        if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { fail .InvalidName }
+        for k in 0..label.len() {
+            let b = label.byte(k)
+            if !std.text.is_ascii_alpha(b) && !std.text.is_ascii_digit(b) && b != '-' && b != '_' { fail .InvalidName }
+        }
+    }
+    names.push_byte(2)
+    names.push_byte(name.len().to_u8())
+    names.push_str(name)
+}
+
+priv fn issue(root: str, root_key: str, subject: str, names: std.bytes.Bytes, start: i64, end: i64)
+    -> CertificateMaterial needs { X509 } fails { CryptoError } {
+    if start < 0 || start / 1000 >= end / 1000 { fail .InvalidValidity }
+    let key = rsa(if names.is_empty() { 3072 } else { 2048 })?
+    let out = std.bytes.Bytes.zeroed(65536)
+    let n = provide { std.mem.Arena } {
+        let ca = std.ffi.CStr.from_str(root) ?? fail .InvalidCertificate
+        let signer = std.ffi.CStr.from_str(root_key) ?? fail .Signing
+        let name = std.ffi.CStr.from_str(subject) ?? fail .InvalidName
+        let pem = std.ffi.CStr.from_str(key) ?? fail .Signing
+        X509.sign(ca, signer, name, pem, start, end, names.view_of(), mut out.slice_mut(0, 65536))
+    }
+    if n <= 0 { fail .Signing }
+    let certificate = out.to_str_range(0, n.to_u64()) ?? fail .Signing
+    CertificateMaterial { certificate, private_key: key }
+}
+
+pub layer CertificateCrypto.Live: CertificateCrypto needs { X509 } {
+    fn inspect(certificate: str) -> CertInfo fails { CryptoError } {
+        let out = std.bytes.Bytes.zeroed(65536)
+        let ca = 0u32
+        let usage = 0u32
+        let n = provide { std.mem.Arena } {
+            let pem = std.ffi.CStr.from_str(certificate) ?? fail .InvalidCertificate
+            X509.inspect(pem, mut out.slice_mut(0, 65536), mut ca, mut usage)
+        }
+        if n <= 0 { fail .InvalidCertificate }
+        read_info(out.to_str_range(0, n.to_u64()) ?? fail .InvalidCertificate, ca != 0, usage)?
+    }
+
+    fn key_matches(certificate: str, private_key: str) -> bool {
+        provide { std.mem.Arena } {
+            let pem = std.ffi.CStr.from_str(certificate) ?? return false
+            let key = std.ffi.CStr.from_str(private_key) ?? return false
+            X509.matches(pem, key) == 1
+        }
+    }
+
+    fn verify_at(certificate: str, root: str, now_ms: i64) -> bool {
+        provide { std.mem.Arena } {
+            let pem = std.ffi.CStr.from_str(certificate) ?? return false
+            let ca = std.ffi.CStr.from_str(root) ?? return false
+            X509.verify(pem, ca, now_ms) == 1
+        }
+    }
+
+    fn generate_rsa(bits: u32) -> str fails { CryptoError } { rsa(bits)? }
+
+    fn issue_leaf(root_certificate: str, root_private_key: str, spec: CertificateSpec,
+        organizational_unit: str, not_before_ms: i64, not_after_ms: i64)
+        -> CertificateMaterial fails { CryptoError } {
+        let names = std.bytes.Bytes.new()
+        let seen = Set.new<str>()
+        for name in spec.sans {
+            if seen.insert(name.clone()) { san(mut names, name)? }
+        }
+        if !seen.contains(spec.cn) { san(mut names, spec.cn)? }
+        let subject = "O=mkcert development certificate,OU=${dn(organizational_unit)?}"
+        issue(root_certificate, root_private_key, subject, names, not_before_ms, not_after_ms)?
+    }
+
+    fn create_root(subject: RootSubject, not_before_ms: i64, not_after_ms: i64)
+        -> CertificateMaterial fails { CryptoError } {
+        let name = "O=mkcert development CA,OU=${dn(subject.organizational_unit)?},CN=${dn(subject.common_name)?}"
+        issue("", "", name, std.bytes.Bytes.new(), not_before_ms, not_after_ms)?
+    }
+}

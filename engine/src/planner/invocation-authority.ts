@@ -29,14 +29,14 @@ import {
 import { serviceCredsScopeForPlan, serviceScopeContext } from "./landofile-scopes.ts";
 
 const KEY = "@lando/core/invocation-authority";
-const Authority = Schema.Struct({
+export const InvocationAuthorityExtension = Schema.Struct({
   sites: InvocationProgram,
   /** From `environmentSitesOf`. A persisted plan leaves it out. */
   environmentSites: Schema.optionalKey(InvocationProgram),
 });
 export const invocationAuthorityForPlan = (plan: AppPlanBase) => {
   const value = plan.extensions[KEY];
-  return value === undefined ? undefined : Schema.decodeUnknownSync(Authority)(value);
+  return value === undefined ? undefined : Schema.decodeUnknownSync(InvocationAuthorityExtension)(value);
 };
 /**
  * The sites that a person reading this plan's host code gets to see. Nothing evaluates them. The first site
@@ -48,10 +48,10 @@ export const shownSitesForPlan = (plan: AppPlanBase): InvocationProgram => {
 };
 export const attachInvocationAuthority = <Plan extends AppPlanBase>(
   plan: Plan,
-  authority: typeof Authority.Type,
+  authority: typeof InvocationAuthorityExtension.Type,
 ): Plan => ({
   ...plan,
-  extensions: { ...plan.extensions, [KEY]: Authority.make(authority) },
+  extensions: { ...plan.extensions, [KEY]: InvocationAuthorityExtension.make(authority) },
 });
 
 export const compilePlanInvocationSites = Effect.fnUntraced(function* (input: {
@@ -83,7 +83,7 @@ export const compilePlanInvocationSites = Effect.fnUntraced(function* (input: {
 
 export const attachCompiledInvocationPlan = <Plan extends AppPlanBase>(
   plan: Plan,
-  authority: typeof Authority.Type,
+  authority: typeof InvocationAuthorityExtension.Type,
   events: EventsPlan,
 ): Plan => attachInvocationAuthority({ ...plan, events }, authority);
 
