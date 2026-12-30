@@ -130,7 +130,7 @@ def build(tmp):
     for package in ["cli", "support", "sdk", "ui", "platform", "planner", "landofile", "doctor", ".local"]:
         folder = ROOT / package
         if package == ".local":
-            for name in ["config", "configcli", "discovery", "provider", "selection", "identity", "doctorread"]:
+            for name in ["config", "configcli", "provider", "selection", "identity", "doctorread"]:
                 shutil.copytree(folder / name, tmp / package / name)
         else:
             shutil.copytree(folder, tmp / package, ignore=shutil.ignore_patterns(".local", "dist"))

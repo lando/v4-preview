@@ -61,10 +61,8 @@ def stage_member(name, source=None):
             path.write_text(data)
 
 
-# Keep discovery's explicit ../config dependency intact.
 stage_member("config")
 stage_member("configcli", "config/configcli")
-stage_member("discovery")
 stage_member("templates", "templates/app")
 for name, source in [("selection", "provider/selection"), ("identity", "provider/identity"),
                      ("doctorread", "provider/doctorread")]:
@@ -189,6 +187,7 @@ def write_handlers():
         ("meta:version", "print_version(inv, host)"),
         ("meta:completion", "completion_script(inv)"),
         ("meta:shellenv", "shellenv(inv)"),
+        ("app:cache:refresh", "refresh_app_cache(inv)"),
         ("meta:setup", "run_setup(inv)"),
         ("meta:config", "meta_config(id, inv)"),
         ("meta:global:config", "global_config(id, inv)"),
@@ -198,12 +197,22 @@ def write_handlers():
         ("meta:recipes:list", "recipes(id, inv)"),
         ("meta:recipes:describe", "recipes(id, inv)"),
         ("meta:templates:describe", "describe_template(inv, host)"),
+        ("meta:templates:trust", "template_trust_list(id, inv)"),
+        ("apps:scratch:list", "scratch_list(id, inv)"),
         ("app:config", "app_config_read(id, inv)"),
+        ("app:config:set", "app_config_mutation(id, inv)"),
+        ("app:config:unset", "app_config_mutation(id, inv)"),
+        ("app:config:edit", "app_config_mutation(id, inv)"),
         ("app:config:explain", "app_config_explain(id, inv)"),
         ("app:config:migrate", "app_config_migrate(id, inv)"),
         ("app:config:translate", "app_config_translate(id, inv)"),
         ("app:config:validate", "app_config_validate(id, inv)"),
         ("app:config:lint", "lint(inv)"),
+        ("app:remote:list", "app_remote(id, inv)"),
+        ("app:remote:add", "app_remote(id, inv)"),
+        ("app:agent:skills:install", "app_skills(id, inv)"),
+        ("app:agent:skills:update", "app_skills(id, inv)"),
+        ("app:agent:skills:remove", "app_skills(id, inv)"),
         ("app:trust", "app_trust(inv)"),
         ("experimental:config:fold", "fold(inv)"),
         ("meta:doctor", "doctor(id, inv)"),
@@ -212,17 +221,14 @@ def write_handlers():
         print("namespace lando\n", file=out)
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
-    EnvironmentNames, HostSignals, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
+    EnvironmentNames, HostSignals, CompletionSymbols, ConfigEditFiles, templates.Publication, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
     engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, discovery.Startup, discovery.StaticCacheWriter, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
-    if canonical(inv.command) == "app:cache:refresh" && inv.format == "json" && inv.rest.is_empty() {
-        return .Some(finish(inv, static_cache_refresh()))
-    }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }
     if canonical(inv.command) == "app:start" || canonical(inv.command) == "app:info" { return project_operation(inv) }
     .None

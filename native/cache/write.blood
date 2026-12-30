@@ -1,7 +1,40 @@
 namespace cache
 
-pub fn write_index(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let file = std.sys.AtomicFile.create(path, 384u32)?
-    if (try file.write_all(bytes)) is .Err(e) { file.abort(); fail e }
-    file.commit_durable(.Stable)?
+@derive(Copy)
+pub enum PublishFailure { Changed, Io }
+
+pub service CacheDirectories {
+    fn prepare(directory: str) -> bool;
+    fn slot_safe(directory: str) -> bool;
+}
+
+pub fn publish(cache_root: str, app_root: str, payload: Payload, inputs: SourceInputs, snapshot: landofile.InputSnapshot)
+    -> Result<str, PublishFailure> needs { CacheDirectories, std.sys.Fs, std.sys.Env } {
+    let named = app_command_cache_path(cache_root, payload.name, app_root)
+    let tooling = tooling_cache_path(cache_root, app_root)
+    if named == tooling { return .Err(.Io) }
+    if !observations_unchanged(app_root, inputs, snapshot, payload.project_files) {
+        return .Err(.Changed)
+    }
+    let .Ok(bytes) = try encode(payload) else { return .Err(.Io) }
+    for path in [named.clone(), tooling.clone()] {
+        let directory = std.path.parent(path) ?? ""
+        if directory.is_empty() || !CacheDirectories.prepare(directory) || !CacheDirectories.slot_safe(directory) {
+            return .Err(.Io)
+        }
+    }
+    for path in [named.clone(), tooling] {
+        let .Ok(file) = try std.sys.AtomicFile.create(path, 0o600) else { return .Err(.Io) }
+        if (try file.write_all(bytes.view_of())).is_err() { file.abort(); return .Err(.Io) }
+        if !observations_unchanged(app_root, inputs, snapshot, payload.project_files) {
+            file.abort()
+            return .Err(.Changed)
+        }
+        if !CacheDirectories.slot_safe(std.path.parent(path) ?? "") {
+            file.abort()
+            return .Err(.Io)
+        }
+        if (try file.commit_durable(.Stable)).is_err() { return .Err(.Io) }
+    }
+    .Ok(named)
 }

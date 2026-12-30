@@ -7,7 +7,7 @@ fn snapshot_inventory(paths: state.Paths) -> Observation<OrphanedSnapshotsFacts>
         .Absent => return .Absent,
         .NotPorted(reason) => return .NotPorted(reason.clone()),
     }
-    let .Ok(images) = try provider_runtime.snapshot_images(engine, .{ deadline_ms: 1500 }) else {
+    let .Ok(images) = try provider_runtime.listed_snapshots(engine, .{ deadline_ms: 1500 }) else {
         return .NotPorted("The managed engine did not return its snapshot image inventory.")
     }
     if (images.any { image => image.tags is .Some(tags) && (tags.any { tag => tag.starts_with("localhost/lando-volume-snapshot:") }) }) {

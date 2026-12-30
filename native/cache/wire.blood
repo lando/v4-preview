@@ -95,6 +95,18 @@ priv fn field(mut w: Wire, name: str, value: str) -> str fails { Invalid } {
     string(mut w, value)?
 }
 
+priv fn optional_string(mut w: Wire, name: str, value: str) -> str fails { Invalid } {
+    if !w.reading { return if value.is_empty() { "" } else { field(mut w, name, value)? } }
+    if w.bytes.len() - w.pos < 4 || std.bytes.load_u32_le(w.bytes, w.pos) == 4294967295 { return "" }
+    let saved = w.pos
+    let pool = w.pool.clone()
+    let next = text(mut w, "")?
+    if next == name { return string(mut w, "")? }
+    w.pos = saved
+    w.pool = pool
+    ""
+}
+
 priv fn digest_field(mut w: Wire, name: str, value: str) -> str fails { Invalid } {
     let hash = field(mut w, name, value)?
     check(hash.len() == 64)?
@@ -115,4 +127,19 @@ priv fn empty(mut w: Wire, name: str) fails { Invalid } {
     tag(mut w, 1)?
     fixed(mut w, 0)?
     end(mut w)?
+}
+
+priv fn strings(mut w: Wire, name: str, values: Vec<str>) -> Vec<str> fails { Invalid } {
+    key(mut w, name)?
+    tag(mut w, 1)?
+    let count = word(mut w, values.len().to_u32())?.to_u64()
+    check(count <= 1024)?
+    let out: Vec<str> = []
+    for i in 0..count {
+        fixed(mut w, i.to_u32())?
+        let value = if w.reading { "" } else { values[i].clone() }
+        out.push(string(mut w, value)?)
+    }
+    end(mut w)?
+    out
 }

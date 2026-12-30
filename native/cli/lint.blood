@@ -233,7 +233,8 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
     if inv.trust_project || !inv.rest.is_empty() || inv.help || inv.version || inv.has_jq || inv.format != "json" ||
         inv.json_list || !inv.fields.is_empty() { return unsupported(inv) }
     let .Some(paths) = lint_paths() else { return unsupported(inv) }
-    let .Ok(.Some(root)) = try discovery.find_app(".", paths.data) else { return unsupported(inv) }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return unsupported(inv) }
+    let .Ok(.Found(root)) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else { return unsupported(inv) }
     if !view_path(root) || ui.redactor([]).text(root) != root { return unsupported(inv) }
     let path = std.path.join(root, ".lando.yml")
     let content = try { landofile.read_checked_canonical_text(root)? } catch {
@@ -242,10 +243,11 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
         std.sys.IoError { .. } => return unsupported(inv),
     }
     let .Ok(entries) = try std.sys.Fs.list(root) else { return unsupported(inv) }
+    let data = std.sys.Fs.resolve(paths.roots.user_data_root) ?? paths.roots.user_data_root.clone()
     // Adjacent files can add scripts, dotenv data, includes or additional layers.
     for entry in entries {
         if entry.name != ".lando.yml" && entry.name != "README.md" && entry.name != "LICENSE" {
-            return unsupported(inv)
+            if !installation_lock_only(std.path.join(root, entry.name), data) { return unsupported(inv) }
         }
     }
     if content.len() > 65536 { return unsupported(inv) }

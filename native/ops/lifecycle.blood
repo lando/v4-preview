@@ -644,20 +644,44 @@ fn AppSession.destroy_locked(session: AppSession, engine: provider_runtime.Check
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
     let had_record = session.applied.is_some()
     let record = session.record()
-    let down = stop_containers(engine, lock, record, session.cancel)?
-    session.stop_workers(.Retire)?
-    let runs = observe_app(engine, record.id, record_root(record), session.cancel)?
+    destroy_record(engine, lock, record, session.cancel, .App { had_record, keep_data: options.keep_data })?
+}
+
+@derive(Copy)
+enum DestroyScope { App { had_record: bool, keep_data: bool }, Missing { volumes: bool, caches: bool }, Purge }
+
+fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
+    cancel: provider_runtime.CancelToken, scope: DestroyScope) -> Completed<DestroyResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
+    let paths = lock.installation()
+    let down = stop_containers(engine, lock, record, cancel)?
+    if !(scope is .Purge) {
+        if (try router.stop_workers(lock.app, paths.roots.user_data_root, .Retire)) is .Err(error) { fail worker_failure(error) }
+    }
+    let runs = observe_app(engine, record.id, record_root(record), cancel)?
     let (_, endings) = shutdown_facts(record, down, runs)
     // Removing the containers also retires the applied record, so routes go first.
-    let withdrawn = withdraw_routes(record, session.paths)?
+    let withdrawn = withdraw_routes(record, paths)?
     let target = record.clone()
-    target.stores = removable_stores(record)
-    let removed = match try provider_runtime.remove(engine, lock, verified(engine, lock, target, session.cancel)?,
-        session.cancel, !options.keep_data) {
+    let (had_record, keep_data) = match scope {
+        .App { had_record, keep_data } => {
+            target.stores = removable_stores(record)
+            (had_record, keep_data)
+        },
+        .Missing { volumes, caches } => {
+            target.stores = [store.clone() for store in record.stores if !(store.scope is .Global) &&
+                (if store.kind is .Some(.Cache) { caches } else { volumes })]
+            (true, !volumes && !caches)
+        },
+        .Purge => (true, false),
+    }
+    let removed = match try provider_runtime.remove(engine, lock, verified(engine, lock, target, cancel)?,
+        cancel, !keep_data) {
         .Ok(report) => report,
         .Err(error) => fail provider_failure(error, "destroy"),
     }
-    let _ = remove_prepared_files(record, session.paths)?
+    // Purge retires prepared files through its no-follow installation snapshot.
+    if scope is .App { .. } { let _ = remove_prepared_files(record, paths)? }
     let changed = had_record || withdrawn || removed.containers + removed.networks + removed.volumes > 0
     let warnings = shutdown_warnings(endings)
     let destroyed = Vec.new<str>()

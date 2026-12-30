@@ -1,7 +1,5 @@
 app:checkpoint:remove
 app:checkpoint:restore
-app:config:set
-app:config:unset
 app:storage:reset
 app:worktree:create
 app:worktree:destroy

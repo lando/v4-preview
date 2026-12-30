@@ -228,7 +228,12 @@ priv fn plugin_disables(conf: str) -> Vec<str> needs { std.sys.Env, InstalledReg
 
 priv fn plugin_roots() -> sdk.PluginRoots needs { std.sys.Env, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
     let paths = consent_paths()?
-    let project = discovery.find_app(".", std.path.normalize(paths.roots.user_data_root)) ?? fail .Storage
+    let cwd = std.sys.Fs.resolve(".") ?? fail .Storage
+    let project: Option<str> = match try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) {
+        .Ok(.Found(root)) => .Some(root),
+        .Ok(.Stopped { .. }) => .None,
+        .Err(_) => fail .Storage,
+    }
     let app: Option<str> = if project is .Some(root) { .Some("$root/.lando/plugins") } else { .None }
     let user = std.path.normalize(paths.plugins_dir)
     let system = std.path.normalize(paths.system_plugins_dir)
@@ -252,13 +257,13 @@ fn installed_first_word(args: Vec<str>) -> Option<str>
     let .Ok(base) = try plugin_roots() else { return .None }
     let .Ok(roots) = try project_roots(base) else { return .None }
     let .Ok(plugins) = try selected_plugins(roots, .Project) else { return .None }
-    let rows: Vec<discovery.Declaration> = []
+    let rows: Vec<Declaration> = []
     for plugin in plugins.list() {
         if !plugin.active { continue }
         for id in plugin.commands {
-            rows.push(discovery.Declaration { id: id.clone(), aliases: [], hidden: false })
+            rows.push(Declaration { id: id.clone(), aliases: [], hidden: false })
         }
     }
     if rows.is_empty() { return .None }
-    discovery.declared_first(rows, args.get(5) ?? "")
+    declared_first(rows, args.get(5) ?? "")
 }

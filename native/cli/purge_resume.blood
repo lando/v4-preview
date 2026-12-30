@@ -1,0 +1,74 @@
+namespace lando
+
+// Once the engine stops it cannot repeat its inventory, and once the first
+// source file goes its tree digest no longer verifies. Persist the approved
+// identities first. A retry may see a subset, never new or replaced entries.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct PurgeCheckpoint {
+    version: u64 = 1
+    root: str
+    generation: str
+    entries: Map<str, str>
+}
+
+fn purge_checkpoint_path(paths: state.Paths, stage: str) -> str {
+    "${paths.roots.user_data_root}/.purge-$stage.json"
+}
+
+fn read_checkpoint(paths: state.Paths, stage: str) -> Option<PurgeCheckpoint>
+    needs { std.sys.Fs } fails { PurgeRefusal } {
+    let file = purge_checkpoint_path(paths, stage)
+    let error = purge_block(stage, "Cannot verify the interrupted purge record at $file.")
+    let .Some(info) = install_stat(file) ?? fail error else { return .None }
+    if info.kind != .File || info.nlink != 1 || (info.mode & 0o077) != 0 { fail error }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(file, 16_777_216) ?? fail error
+    let record = std.json.decode_bytes<PurgeCheckpoint>(raw.view_of()) ?? fail error
+    if record.version != 1 || record.root != paths.roots.user_data_root || record.entries.is_empty() { fail error }
+    .Some(record)
+}
+
+priv fn checkpoint_key(paths: state.Paths, item: PurgeItem) -> Option<str> {
+    if !(item.step is "runtime-service" | "private" | "service") &&
+        !item.path.starts_with("${paths.roots.user_cache_root}/sources/") { return .None }
+    let info = item.info
+    let stable = "${info.dev}:${info.inode}:${info.mode}"
+    if info.kind == .Dir || item.path == "${paths.runtime_run_dir}/service.log" ||
+        item.path == "${paths.runtime_storage_dir}/storage.lock" || item.path == "${paths.runtime_storage_dir}/db.sql" ||
+        item.path == "${paths.runtime_run_dir}/podman.sock" { return .Some(stable) }
+    .Some("$stable:${info.changed.ns}")
+}
+
+fn checkpoint_matches(paths: state.Paths, files: PurgeFiles, checkpoint: PurgeCheckpoint) -> bool {
+    for item in files.items {
+        let cache = item.step == "caches"
+        if cache != checkpoint.generation.is_empty() { continue }
+        let key = checkpoint_key(paths, item) ?? continue
+        if (checkpoint.entries.lookup(item.path) ?? return false) != key { return false }
+    }
+    true
+}
+
+fn save_checkpoint(paths: state.Paths, files: PurgeFiles, generation: str)
+    needs { std.sys.Fs, state.StateHost } fails { PurgeRefusal } {
+    let stage = if generation.is_empty() { "caches" } else { "runtime-service" }
+    let entries = Map.new<str, str>()
+    for item in files.items {
+        if (item.step == "caches") != generation.is_empty() { continue }
+        let key = checkpoint_key(paths, item) ?? continue
+        entries.insert(item.path.clone(), key)
+    }
+    if entries.is_empty() { return }
+    let root = paths.roots.user_data_root
+    let error = purge_block(stage, "Cannot preserve the verified purge inventory.")
+    let .Ok(dir) = state.own_dir(root) else { fail error }
+    let bytes = std.bytes.of_str(std.json.encode(PurgeCheckpoint { root: root.clone(), generation: generation.clone(), entries }))
+    if bytes.len() > 16_777_216 || state.publish_file(dir, ".purge-$stage.json", bytes, .Some(0o600)) is .Err(_) { fail error }
+}
+
+fn clear_checkpoint(paths: state.Paths, stage: str) needs { std.sys.Fs, std.os.Libc } fails { PurgeRefusal } {
+    let path = purge_checkpoint_path(paths, stage)
+    let error = purge_block(stage, "Cannot retire the purge inventory at $path.")
+    let .Some(info) = install_stat(path) ?? fail error else { return }
+    if info.kind != .File || info.nlink != 1 || !purge_unlink(PurgeItem { path, info, step: stage.clone() }) { fail error }
+}

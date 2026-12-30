@@ -1,5 +1,15 @@
 namespace state
 
+pub fn scratch_registry_bucket(paths: Paths) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_data_root.clone(), "scratch", "registry.bin"])
+    make_bucket(path, "registry.bin", 4, .Json, .Some(0o600), false, .Fail, .Fail, false)
+}
+
+pub fn template_consents_bucket(paths: Paths) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_conf_root.clone(), "template-consents.json"])
+    make_bucket(path, "template-consents.json", 2, .Json, .Some(0o600), false, .Fail, .Fail, false)
+}
+
 pub fn sha256_hex(bytes: Vec<u8>) -> str {
     std.enc.hex_32(std.crypto.sha256(bytes))
 }
@@ -87,6 +97,16 @@ pub fn artifact_pull_checks_bucket(paths: Paths) -> Bucket {
 pub fn app_data_identity_bucket(paths: Paths, owner_key: str) -> Bucket {
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "app-data-identity", "${owner_key}.json"])
     make_bucket(path, "app-data-identity/${owner_key}.json".clone(), 2, .Json, .None, true, .Fail, .Fail, false)
+}
+
+pub fn accelerated_start_bucket(paths: Paths, key: str) -> Bucket {
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "accelerated-starts", "$key.json"])
+    make_bucket(path, "accelerated-starts/$key.json", 3, .Json, .Some(0o600), true, .Fail, .Fail, false)
+}
+
+pub fn read_app_data_identity(paths: Paths, owner_key: str) -> Result<Option<Json>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, StateHost } {
+    read_unlocked(app_data_identity_bucket(paths, owner_key))
 }
 
 pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {

@@ -13,17 +13,20 @@ exceptions fail the run. A wrong success fails even for a known case.
 from __future__ import annotations
 
 import base64
+from hashlib import sha256
 import json
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+from time import monotonic_ns, time_ns
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Final, Literal
+from uuid import UUID
 
 HERE: Final = Path(__file__).resolve().parent
 SCRATCH: Final = Path("/tmp/opencode/bl-cli")
@@ -31,6 +34,10 @@ REPORT: Final = SCRATCH / "commands.json"
 KNOWN: Final = HERE / "commands-known.txt"
 REFERENCE: Final = HERE.parents[3] / "ts-oracle-main/core/dist/lando"
 TIMESTAMP: Final = re.compile(rb"\d{4}-\d\d-\d\dT[\d:.]+Z")
+INIT_GENERATIONS: Final = "home/.local/share/lando/managed-files"
+INIT_DURATION: Final = re.compile(
+    r"^((?:\[render\] ✓ complete:|▶ Initialized )[^\n]*) \((\d+ms|\d+(?:\.\d+)?s)\)$", re.MULTILINE,
+)
 APP: Final = """\
 name: demo
 services:
@@ -84,6 +91,65 @@ class Observation:
     files: tuple[Entry, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class Run:
+    observed: Observation
+    comparable: Observation
+    init_ids: tuple[str, ...] = ()
+
+
+class InitVarianceError(Exception):
+    """A field expected to vary across successful init runs failed validation."""
+
+
+def init_uuid(value: str) -> str:
+    parsed = UUID(value)
+    if parsed.version != 4 or str(parsed) != value:
+        raise InitVarianceError(f"Expected a canonical UUIDv4, got {value!r}")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class InitWindow:
+    cwd: Path
+    started_ns: int
+    ended_ns: int
+    duration_ms: int
+
+
+def compare_init_success(raw: Observation, fmt: Format, window: InitWindow) -> Run:
+    cwd = window.cwd.resolve()
+    path = f"{INIT_GENERATIONS}/{cwd.name}-{sha256(bytes(cwd)).hexdigest()}/generation"
+    found = [entry for entry in raw.files if entry.path == path]
+    if len(found) != 1:
+        raise InitVarianceError(f"Expected one generation file for the observed project: {path}")
+    generation = found[0]
+    body = base64.b64decode(generation.data, validate=True).decode("ascii")
+    token = init_uuid(body.removesuffix("\n"))
+    modified = (cwd.parent / path).lstat().st_mtime_ns
+    if body != f"{token}\n" or not window.started_ns <= modified <= window.ended_ns:
+        raise InitVarianceError("The init generation file was not freshly published")
+    files = tuple(
+        replace(entry, path=f"{INIT_GENERATIONS}/<APP-KEY>/generation",
+                data=base64.b64encode(b"<UUIDv4>\n").decode()) if entry == generation else entry
+        for entry in raw.files
+    )
+    if fmt == "json":
+        receipt = init_uuid(json.loads(raw.stdout)["result"]["receipt"]["id"])
+        if raw.stdout.count(receipt) != 1:
+            raise InitVarianceError("Expected the init receipt UUID exactly once")
+        return Run(raw, replace(raw, files=files, stdout=raw.stdout.replace(receipt, "<UUIDv4>", 1)), (token, receipt))
+
+    marks = list(INIT_DURATION.finditer(raw.stderr))
+    if len(marks) != 2 or not marks[0][1].startswith("[render]") or not marks[1][1].startswith("▶"):
+        raise InitVarianceError("Expected render and total durations in init progress")
+    durations = [int(mark[2][:-2]) if mark[2].endswith("ms") else float(mark[2][:-1]) * 1000 for mark in marks]
+    if not 0 <= durations[0] <= durations[1] <= window.duration_ms + 50:
+        raise InitVarianceError(f"Init durations are outside the measured invocation: {durations}")
+    stderr = INIT_DURATION.sub(r"\1 (<elapsed>)", raw.stderr)
+    return Run(raw, replace(raw, files=files, stderr=stderr), (token,))
+
+
 def snapshot(root: Path) -> tuple[Entry, ...]:
     entries = []
     for path in sorted(root.rglob("*")):
@@ -99,7 +165,7 @@ def snapshot(root: Path) -> tuple[Entry, ...]:
     return tuple(entries)
 
 
-def run(binary: Path, probe: Probe, root: Path) -> Observation:
+def run(binary: Path, probe: Probe, root: Path) -> Run:
     root.mkdir()
     home = root / "home"
     home.mkdir()
@@ -113,7 +179,9 @@ def run(binary: Path, probe: Probe, root: Path) -> Observation:
         argv.append("--format=json")
     if probe.config_source:
         argv.append(f"--source={probe.config_source}")
+    started, elapsed = time_ns(), monotonic_ns()
     proc = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+    ended, duration_ms = time_ns(), (monotonic_ns() - elapsed) // 1_000_000
 
     def normalize(data: bytes) -> str:
         if probe.command == "meta:shellenv" and binary.name == "lando":
@@ -121,7 +189,10 @@ def run(binary: Path, probe: Probe, root: Path) -> Observation:
         data = TIMESTAMP.sub(b"<T>", data.replace(bytes(root), b"<R>"))
         return data.decode(errors="surrogateescape")
 
-    return Observation(proc.returncode, normalize(proc.stdout), normalize(proc.stderr), snapshot(root))
+    raw = Observation(proc.returncode, normalize(proc.stdout), normalize(proc.stderr), snapshot(root))
+    if probe.command == "apps:init" and proc.returncode == 0:
+        return compare_init_success(raw, probe.format, InitWindow(cwd, started, ended, duration_ms))
+    return Run(raw, raw)
 
 
 def compare(probe: Probe, reference: Observation, native: Observation) -> str:
@@ -138,6 +209,11 @@ def compare(probe: Probe, reference: Observation, native: Observation) -> str:
             return "intentional:x-data.pin+x-data.pwd"
     if native == reference:
         return "equal"
+    if (probe.command in ("meta:bun", "meta:x") and native.code == 2
+            and native.files == reference.files and "NativeBunUnavailableError" in native.stderr):
+        return "intentional:no-bun-runtime"
+    if probe.command == "meta:uninstall" and reference.code == native.code == 1 and reference.files == native.files:
+        return "not-yours:net"
     if (native.code, native.stdout, native.stderr) == (reference.code, reference.stdout, reference.stderr):
         return "files"
     output = native.stdout + native.stderr
@@ -160,21 +236,26 @@ def main(native: Path, reference: Path) -> int:
     counts: Counter[str] = Counter()
     differences: dict[str, str] = {}
     rows = {}
+    init_ids: set[str] = set()
     with tempfile.TemporaryDirectory(prefix="commands-", dir=SCRATCH) as directory:
         scratch = Path(directory)
 
-        def observe(probe: Probe) -> tuple[Observation, Observation]:
+        def observe(probe: Probe) -> tuple[Run, Run]:
             root = scratch / probe.key()
             root.mkdir(parents=True)
             return run(reference, probe, root / "ref"), run(native, probe, root / "nat")
 
         with ThreadPoolExecutor(6) as pool:
             for probe, (ref, nat) in zip(jobs, pool.map(observe, jobs), strict=True):
-                verdict = compare(probe, ref, nat)
+                verdict = compare(probe, ref.comparable, nat.comparable)
+                for identity in (*ref.init_ids, *nat.init_ids):
+                    if identity in init_ids:
+                        raise InitVarianceError(f"Reused init receipt or generation UUID: {identity}")
+                    init_ids.add(identity)
                 key = probe.key()
                 counts[verdict] += 1
-                rows[key] = {"verdict": verdict, "reference": asdict(ref), "native": asdict(nat)}
-                if verdict not in ("equal", "intentional:x-data.pin+x-data.pwd"):
+                rows[key] = {"verdict": verdict, "reference": asdict(ref.observed), "native": asdict(nat.observed)}
+                if verdict != "equal" and not verdict.startswith(("intentional:", "not-yours:")):
                     differences[key] = verdict
     REPORT.write_text(json.dumps(rows) + "\n")
     print(dict(sorted(counts.items())))

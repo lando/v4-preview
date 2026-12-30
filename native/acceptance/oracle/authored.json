@@ -1118,6 +1118,144 @@
     ]
   },
   {
+    "label": "invalid range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Landofile \\\"lando:\\\" is not a valid semver range: \\\"banana\\\". Use npm semver syntax such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"remediation\":\"Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"filePath\":\"<ROOT>/app/.lando.yml\",\"sourcePath\":[\"lando\"],\"sourceFile\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "invalid range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "text"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "Landofile \"lando:\" is not a valid semver range: \"banana\". Use npm semver syntax such as \">=4.1 <5\", \"^4\", or \"4.x\".\n  ↳ Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \">=4.1 <5\", \"^4\", or \"4.x\".\ncode: LandofileParseError\ncommandId: app:config:validate\nfilePath: <ROOT>/app/.lando.yml\nsourcePath: lando\nsourceFile: <ROOT>/app/.lando.yml\nlayer: canonical\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "empty range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Landofile \\\"lando:\\\" is not a valid semver range: \\\"\\\". Use npm semver syntax such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"remediation\":\"Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"filePath\":\"<ROOT>/app/.lando.yml\",\"sourcePath\":[\"lando\"],\"sourceFile\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "empty range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "text"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "Landofile \"lando:\" is not a valid semver range: \"\". Use npm semver syntax such as \">=4.1 <5\", \"^4\", or \"4.x\".\n  ↳ Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \">=4.1 <5\", \"^4\", or \"4.x\".\ncode: LandofileParseError\ncommandId: app:config:validate\nfilePath: <ROOT>/app/.lando.yml\nsourcePath: lando\nsourceFile: <ROOT>/app/.lando.yml\nlayer: canonical\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "unquoted range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"The resulting config failed validation for <ROOT>/app/.lando.yml.\",\"remediation\":\"Fix the reported issue(s), then retry the write. The file was left unchanged.\",\"issues\":[{\"path\":[\"lando\"],\"kind\":\"type\",\"message\":\"Expected a quoted version range such as \\\"^4\\\"\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"lando\"]}}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "unquoted range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "text"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "The resulting config failed validation for <ROOT>/app/.lando.yml.\n  ↳ Fix the reported issue(s), then retry the write. The file was left unchanged.\ncode: LandofileWriteValidationError\ncommandId: app:config:validate\nfile: <ROOT>/app/.lando.yml\nissues: \n<ROOT>/app/.lando.yml: lando: Expected a quoted version range such as \"^4\"\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
     "label": "numeric selector 0",
     "args": [
       "app:config",
@@ -3125,6 +3263,372 @@
     ],
     "code": 1,
     "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"The resulting config failed validation for <ROOT>/app/.lando.yml.\",\"remediation\":\"Fix the reported issue(s), then retry the write. The file was left unchanged.\",\"issues\":[{\"path\":[\"services\",\"web\",\"type\"],\"kind\":\"type\",\"message\":\"Expected string\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"services\",\"web\",\"type\"]},\"line\":4,\"column\":5}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "missing set value",
+    "args": [
+      "app:config",
+      "set",
+      "name",
+      "--local",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"`app config set` requires a <key.path> and a <value>.\",\"remediation\":\"Usage: `lando app config set --local <key.path> <value>`.\",\"issues\":[{\"path\":[],\"message\":\"Missing key path or value.\"}],\"file\":\"\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "missing unset key",
+    "args": [
+      "app:config:unset",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:unset\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"`app config unset` requires a <key.path>.\",\"remediation\":\"Usage: `lando app config unset <key.path>`.\",\"issues\":[{\"path\":[],\"message\":\"Missing key path or value.\"}],\"file\":\"\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "missing editor",
+    "args": [
+      "app:config:edit",
+      "--format=json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:edit\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"No editor is configured.\",\"remediation\":\"Set `$VISUAL` or `$EDITOR`, or pass `--editor <bin>`.\",\"issues\":[{\"path\":[],\"message\":\"Neither $VISUAL nor $EDITOR is set.\"}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "trust outside a project",
+    "args": [
+      "app:trust"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "No project Landofile was found.\n  ↳ Run this command from a directory inside the project.\ncode: LandofileNotFoundError\ncommandId: app:trust\ncwd: <ROOT>/app\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-managed",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:explain\",\"ok\":true,\"result\":{\"landofilePath\":\"<ROOT>/app/.lando.yml\",\"form\":\"declarative\",\"recipe\":{\"id\":\"astro\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-astro\",\"recipeId\":\"astro\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\"}},\"comparison\":{\"status\":\"matched\",\"snapshotVersion\":\"0.1.0\"},\"bounds\":{\"_tag\":\"complete\"},\"services\":[],\"options\":[{\"name\":\"database\",\"value\":\"none\",\"default\":\"none\",\"status\":\"accepted-by-value\",\"references\":[{\"path\":\"variants[0].config.services.database.type\",\"expression\":\"{{ recipe.database }}\"},{\"path\":\"variants[0].when\",\"expression\":\"{{ ne(recipe.database, \\\"none\\\") }}\"}],\"takenOver\":[]},{\"name\":\"node\",\"value\":\"lts\",\"default\":\"lts\",\"status\":\"accepted-by-value\",\"references\":[{\"path\":\"services.web.type\",\"expression\":\"node:{{recipe.node}}\"}],\"takenOver\":[]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-managed",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "Landofile: <ROOT>/app/.lando.yml\nRecipe: astro 0.1.0\nProducer: bundled @lando/recipe-astro\nDigest: sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\nComparison: matched against snapshot 0.1.0\n\ndatabase: \"none\"\n  default: \"none\"\n  status: accepted-by-value\n  references: variants[0].config.services.database.type = {{ recipe.database }}\n  references: variants[0].when = {{ ne(recipe.database, \"none\") }}\n\nnode: \"lts\"\n  default: \"lts\"\n  status: accepted-by-value\n  references: services.web.type = node:{{recipe.node}}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-takeover",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:explain\",\"ok\":true,\"result\":{\"landofilePath\":\"<ROOT>/app/.lando.yml\",\"form\":\"declarative\",\"recipe\":{\"id\":\"astro\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-astro\",\"recipeId\":\"astro\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\"}},\"comparison\":{\"status\":\"matched\",\"snapshotVersion\":\"0.1.0\"},\"bounds\":{\"_tag\":\"complete\"},\"services\":[],\"options\":[{\"name\":\"database\",\"value\":\"none\",\"default\":\"none\",\"status\":\"accepted-by-value\",\"references\":[{\"path\":\"variants[0].config.services.database.type\",\"expression\":\"{{ recipe.database }}\"},{\"path\":\"variants[0].when\",\"expression\":\"{{ ne(recipe.database, \\\"none\\\") }}\"}],\"takenOver\":[]},{\"name\":\"node\",\"value\":\"lts\",\"default\":\"lts\",\"status\":\"accepted-by-value\",\"references\":[],\"takenOver\":[{\"path\":\"services.web.type\",\"generatedExpression\":\"node:{{ recipe.node }}\",\"currentValue\":\"node:lts\"}]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-takeover",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "Landofile: <ROOT>/app/.lando.yml\nRecipe: astro 0.1.0\nProducer: bundled @lando/recipe-astro\nDigest: sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\nComparison: matched against snapshot 0.1.0\n\ndatabase: \"none\"\n  default: \"none\"\n  status: accepted-by-value\n  references: variants[0].config.services.database.type = {{ recipe.database }}\n  references: variants[0].when = {{ ne(recipe.database, \"none\") }}\n\nnode: \"lts\"\n  default: \"lts\"\n  status: accepted-by-value\n  references: none\n  taken over: services.web.type was node:{{ recipe.node }}, now \"node:lts\"\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-service-rename",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:explain\",\"ok\":true,\"result\":{\"landofilePath\":\"<ROOT>/app/.lando.yml\",\"form\":\"declarative\",\"recipe\":{\"id\":\"astro\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-astro\",\"recipeId\":\"astro\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\"}},\"comparison\":{\"status\":\"matched\",\"snapshotVersion\":\"0.1.0\"},\"bounds\":{\"_tag\":\"complete\"},\"services\":[{\"generated\":\"web\",\"current\":\"frontend\"}],\"options\":[{\"name\":\"database\",\"value\":\"none\",\"default\":\"none\",\"status\":\"accepted-by-value\",\"references\":[{\"path\":\"variants[0].config.services.database.type\",\"expression\":\"{{ recipe.database }}\"},{\"path\":\"variants[0].when\",\"expression\":\"{{ ne(recipe.database, \\\"none\\\") }}\"}],\"takenOver\":[]},{\"name\":\"node\",\"value\":\"lts\",\"default\":\"lts\",\"status\":\"accepted-by-value\",\"references\":[{\"path\":\"services.frontend.type\",\"expression\":\"node:{{ recipe.node }}\"}],\"takenOver\":[]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-service-rename",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "Landofile: <ROOT>/app/.lando.yml\nRecipe: astro 0.1.0\nProducer: bundled @lando/recipe-astro\nDigest: sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\nComparison: matched against snapshot 0.1.0\nService: web is now frontend\n\ndatabase: \"none\"\n  default: \"none\"\n  status: accepted-by-value\n  references: variants[0].config.services.database.type = {{ recipe.database }}\n  references: variants[0].when = {{ ne(recipe.database, \"none\") }}\n\nnode: \"lts\"\n  default: \"lts\"\n  status: accepted-by-value\n  references: services.frontend.type = node:{{ recipe.node }}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-includes-blocked",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:explain\",\"ok\":true,\"result\":{\"landofilePath\":\"<ROOT>/app/.lando.yml\",\"form\":\"declarative\",\"recipe\":{\"id\":\"astro\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-astro\",\"recipeId\":\"astro\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\"}},\"comparison\":{\"status\":\"blocked\",\"reason\":\"includes-present\",\"detail\":\"This Landofile pulls in `includes:`, whose content is never followed for comparison.\",\"remediation\":\"Comparison never follows includes. Inline the included values, or read the included files yourself.\"},\"bounds\":{\"_tag\":\"complete\"},\"services\":[],\"options\":[{\"name\":\"database\",\"value\":\"none\",\"references\":[{\"path\":\"variants[0].config.services.database.type\",\"expression\":\"{{ recipe.database }}\"},{\"path\":\"variants[0].when\",\"expression\":\"{{ ne(recipe.database, \\\"none\\\") }}\"}],\"takenOver\":[]},{\"name\":\"node\",\"value\":\"lts\",\"references\":[{\"path\":\"services.web.type\",\"expression\":\"node:{{ recipe.node }}\"}],\"takenOver\":[]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-includes-blocked",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "Landofile: <ROOT>/app/.lando.yml\nRecipe: astro 0.1.0\nProducer: bundled @lando/recipe-astro\nDigest: sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\nComparison: blocked (includes-present)\n  This Landofile pulls in `includes:`, whose content is never followed for comparison.\n  Comparison never follows includes. Inline the included values, or read the included files yourself.\n\ndatabase: \"none\"\n  references: variants[0].config.services.database.type = {{ recipe.database }}\n  references: variants[0].when = {{ ne(recipe.database, \"none\") }}\n\nnode: \"lts\"\n  references: services.web.type = node:{{ recipe.node }}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-identity-mismatch",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:explain\",\"ok\":true,\"result\":{\"landofilePath\":\"<ROOT>/app/.lando.yml\",\"form\":\"declarative\",\"recipe\":{\"id\":\"astro\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-astro\",\"recipeId\":\"astro\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b2976ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\"}},\"comparison\":{\"status\":\"blocked\",\"reason\":\"identity-mismatch\",\"detail\":\"The Landofile records 0.1.0, but the installed recipe publishes 0.1.0.\",\"remediation\":\"The installed recipe is a different version than the one recorded. Run `lando app:config:migrate` to move the file forward.\"},\"bounds\":{\"_tag\":\"complete\"},\"services\":[],\"options\":[{\"name\":\"database\",\"value\":\"none\",\"references\":[{\"path\":\"variants[0].config.services.database.type\",\"expression\":\"{{ recipe.database }}\"},{\"path\":\"variants[0].when\",\"expression\":\"{{ ne(recipe.database, \\\"none\\\") }}\"}],\"takenOver\":[]},{\"name\":\"node\",\"value\":\"lts\",\"references\":[{\"path\":\"services.web.type\",\"expression\":\"node:{{ recipe.node }}\"}],\"takenOver\":[]}]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-identity-mismatch",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "Landofile: <ROOT>/app/.lando.yml\nRecipe: astro 0.1.0\nProducer: bundled @lando/recipe-astro\nDigest: sha256:b2976ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\nComparison: blocked (identity-mismatch)\n  The Landofile records 0.1.0, but the installed recipe publishes 0.1.0.\n  The installed recipe is a different version than the one recorded. Run `lando app:config:migrate` to move the file forward.\n\ndatabase: \"none\"\n  references: variants[0].config.services.database.type = {{ recipe.database }}\n  references: variants[0].when = {{ ne(recipe.database, \"none\") }}\n\nnode: \"lts\"\n  references: services.web.type = node:{{ recipe.node }}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-programmatic",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "json"
+    ],
+    "code": 0,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:explain\",\"ok\":true,\"result\":{\"landofilePath\":\"<ROOT>/app/.lando.ts\",\"form\":\"programmatic\",\"comparison\":{\"status\":\"blocked\",\"reason\":\"programmatic-landofile\",\"detail\":\"A programmatic Landofile is opaque to provenance comparison and is never executed for it.\",\"remediation\":\"Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly.\"},\"bounds\":{\"_tag\":\"complete\"},\"services\":[],\"options\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "recipe-programmatic",
+    "args": [
+      "app:config:explain",
+      "--format",
+      "text"
+    ],
+    "code": 0,
+    "out": "Landofile: <ROOT>/app/.lando.ts\nRecipe: none recorded\nComparison: blocked (programmatic-landofile)\n  A programmatic Landofile is opaque to provenance comparison and is never executed for it.\n  Provenance comparison never executes a programmatic Landofile. Inspect the recipe values in that file directly.\nOptions: none recorded\n",
     "err": "",
     "files": [
       [

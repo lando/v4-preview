@@ -25,6 +25,7 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, acquire.Sources } fails 
         "npm" => acquire.Sources.exact_npm(acquire.ExactNpm {
             store: input.store.clone(), name: std.sys.Env.var("NAME") ?? "@scope/tool",
             registry: input.url.clone(), version: args[3].clone(), integrity: pin()?,
+            bearer: std.sys.Env.var("BEARER"),
             offline: input.offline, control: input.control,
         })?,
         _ => return 2,
