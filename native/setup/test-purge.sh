@@ -31,6 +31,15 @@ cleanup() {
     done
 }
 trap cleanup EXIT
+for link in runtime runtime/storage; do
+    home=$root/dangling
+    mkdir -p "$home/app" "$home/fake" "$home/$data/$(dirname "$link")"
+    printf '#!/bin/sh\nexit 1\n' >"$home/fake/sudo"
+    chmod 0700 "$home/fake/sudo"
+    ln -s "$root/missing" "$home/$data/$link"
+    run "$home" uninstall --purge --yes >"$home/result"
+    [[ ! -e $home/$data && ! -e $root/missing ]]
+done
 start "$other"
 pid=$(<"$other/$data/runtime/run/podman.pid")
 records=plugin-state/@lando/provider-lando

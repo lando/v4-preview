@@ -217,7 +217,12 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
         let rel = std.text.strip_prefix(path, "${paths.roots.user_data_root}/") ?? fail unsafe
         let top = std.text.splitn(rel, "/", 2)
         if path == paths.runtime_dir || path == paths.runtime_storage_dir {
-            if (try std.sys.Fs.stat(path)) is .Err(error) && error.kind == .NotFound {
+            // Only a missing target permits unlink. Keep relative components
+            // literal: collapsing ".." across a symlink changes the target.
+            let link = std.sys.Fs.read_link(path) ?? fail unsafe
+            let parent = std.path.parent(path) ?? fail unsafe
+            let target = if std.path.is_abs(link) { link } else { "$parent/$link" }
+            if (install_stat(target) ?? fail unsafe).is_none() {
                 if path == paths.runtime_dir { files.dangling_runtime = true }
                 "runtime-service"
             }
