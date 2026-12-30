@@ -102,8 +102,8 @@ priv struct SelectedPlan {
 }
 
 priv fn selected_plan(activating: bool) -> Option<SelectedPlan>
-    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore,
-        std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
+    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, engineapi.UnixConnector,
+        std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
     let .Some((pin, roots, document)) = selected_source() else { return .None }
     let project = desired_project(roots, document, [])?
     if activating {

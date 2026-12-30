@@ -91,3 +91,30 @@ test "an environment file outside the root grants the physical destination, not 
         assert grant.first == trust.exposure_digest(.Str(physical))
     }
 }
+
+test "container command secrets need approval and unreadable plan data is refused" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, state.StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-command-secret")?
+        defer { dir.close_quiet() }
+        let app = dir.join("app")?
+        std.sys.Fs.make_dir_all(app)?
+        std.sys.write_text(dir.join("app/.lando.yml")?, "name: proof\nservices:\n  web:\n    image: nginx\ntooling:\n  deploy:\n    service: web\n    cmd: echo hi\n")?
+        let root = trust.observe_project_root(app)?
+        let readable = r#"{"environmentSites":[],"sites":[{"id":"deploy","path":["tooling","deploy","cmd"],"source":{"layer":"default","path":["tooling","deploy","cmd"]},"template":"echo","expression":"secret.TOKEN","captures":{"token":{"_tag":"SecretRef","reference":"TOKEN"}}}]}"#
+        for (stored, asked, refused) in [(readable, 1u64, 0u64), (r#"{"sites":"broken"}"#, 0u64, 1u64)] {
+            let .Some(input) = loaded_project(app) else { assert false; return }
+            input.plan.extensions.insert("@lando/core/invocation-authority", std.json.Value.parse(stored)?)
+            let facts = trust.observe_project(root, input)?
+            let grants = 0u64
+            let unreadable = 0u64
+            for found in trust.discover_project(input, facts, .Review) {
+                match found {
+                    .Grant(grant) => if grant.item.kind == "secret-reference" { grants += 1 },
+                    .Unreviewable { item, .. } => if item.kind == "plan-exposure" { unreadable += 1 },
+                }
+            }
+            assert grants == asked
+            assert unreadable == refused
+        }
+    }
+}
