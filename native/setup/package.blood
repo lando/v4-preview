@@ -1,6 +1,5 @@
 Package {
     name: "setup"
-    entry: "setup.main"
     caps: [.Fs, .Env, .Process, .Clock, .Net]
     deps: [
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process] }
