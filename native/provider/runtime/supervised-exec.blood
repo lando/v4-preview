@@ -12,8 +12,8 @@ fn run_supervised(client: Client, service: plan.ServicePlan, container: str, arg
     let current = "$root/engines/lando-container-helper"
     let digest = file_digest(current) ?? fail Failure.Io { operation: "helper.read", path: current.clone() }
     let nonce = std.sys.Random.bytes(16) ?? fail Failure.Io { operation: "exec.nonce", path: "/dev/urandom" }
-    let command = ["$CONTAINER_HELPER_TARGET/$digest/lando-container-helper".clone(), "exec-run".clone(), "--nonce".clone(),
-        std.enc.hex_str(nonce), "--umask-if-zero".clone(), "0022".clone(), "--".clone()]
+    let command = ["$CONTAINER_HELPER_TARGET/$digest/lando-container-helper", "exec-run", "--nonce",
+        std.enc.hex_str(nonce), "--umask-if-zero", "0022", "--"]
     let words = Vec.new<str>()
     for word in command { words.push(word.clone()) }
     for word in argv { words.push(word.clone()) }
