@@ -24,6 +24,57 @@ priv fn present(entries: Vec<std.sys.DirEntry>, name: str) -> bool {
     false
 }
 
+priv fn utf8_seq(lead: u8) -> u64 {
+    if lead < 128 { 1 }
+    else if lead >= 194 && lead < 224 { 2 }
+    else if lead >= 224 && lead < 240 { 3 }
+    else if lead >= 240 && lead < 245 { 4 }
+    else { 0 }
+}
+
+priv fn utf8_cont(b: u8) -> bool { b >= 128 && b < 192 }
+
+pub fn utf8_lossy(bytes: Vec<u8>) -> str {
+    let out = std.text.Builder.new()
+    let i = 0u64
+    while i < bytes.len() {
+        let b = bytes[i]
+        let n = utf8_seq(b)
+        if n == 1 {
+            out.push_byte(b)
+            i += 1
+            continue
+        }
+        if n == 0 || i + n > bytes.len() {
+            out.push_str("\u{fffd}")
+            i += 1
+            continue
+        }
+        let ok = true
+        for j in 1..n {
+            if !utf8_cont(bytes[i+j]) { ok = false }
+        }
+        if !ok {
+            out.push_str("\u{fffd}")
+            i += 1
+            continue
+        }
+        let slice = bytes[i..i+n]
+        let .Ok(text) = try std.bytes.to_str(slice) else {
+            out.push_str("\u{fffd}")
+            i += 1
+            continue
+        }
+        out.push_str(text)
+        i += n
+    }
+    out.finish()
+}
+
+priv fn read_landofile_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    utf8_lossy(std.sys.Fs.read(path)?)
+}
+
 pub fn discover(start: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = start.clone()
     loop (n: u64 = 0) {
@@ -60,11 +111,7 @@ pub fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } f
         if !yaml_found { continue }
         files.push(path.clone())
         layers.push(layer.clone())
-        let text = try { std.sys.Fs.read_text(path)? } catch {
-            std.Malformed { .. } => fail Error.syntax(path, "Invalid encoding.", "Use UTF-8."),
-            _ => ?,
-        }
-        contents.push(text)
+        contents.push(read_landofile_text(path)?)
     }
     if files.is_empty() {
         fail Error.syntax(root, "No eligible Landofile layer found at $root.", "Specify a directory containing a Landofile.")
