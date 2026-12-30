@@ -3,8 +3,10 @@ Package {
     version: "0.1.0"
     entry: "router_driver.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio, .Tty]
+    ffi: Ffi {}
     deps: [
         Dep { name: "plan", caps: [] }
         Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
     ]
 }
