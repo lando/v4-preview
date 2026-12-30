@@ -56,3 +56,17 @@ pub fn json_map(values: Map<str, std.json.Value>) -> std.json.Value {
     }
     json_object(fields)
 }
+
+pub fn json_field(raw: std.json.Value, key: str) -> Option<std.json.Value> {
+    match raw {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == key { return .Some(vs[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}

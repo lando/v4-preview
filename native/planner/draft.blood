@@ -125,6 +125,8 @@ pub struct ServiceDraft {
     pub resolved_webroot: Option<str> = .None,
     pub resolved_document_root: Option<str> = .None,
     pub planned_port: Option<u64> = .None,
+    pub generated_certificate_port: Option<u64> = .None,
+    pub certs: Option<plan.CertificatePlan> = .None,
     pub app_mount_target: Option<str> = .None,
     pub app_mount_read_only: Option<bool> = .None,
     pub app_mount_excludes: Vec<str> = [],

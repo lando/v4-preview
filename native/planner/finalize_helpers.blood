@@ -4,6 +4,7 @@ pub struct RouteInfo {
     pub hostname: str,
     pub index: u64,
     pub authored: bool,
+    pub hostnames: Vec<str> = [],
 }
 
 struct ProjectResult {
@@ -132,8 +133,15 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project_user: Option<p
     let principal = pair.0.clone()
     let target = pair.1.clone()
     let store = home_store_name(ctx.data_slug.clone(), draft.name.clone(), .Some(principal.clone()))
+    let initialization: Option<plan.VolumeRootInitialization> = match project_user.clone() {
+        .Some(user) => .Some(.User { value: plan.VolumeRootInitializationUser {
+            user: .Some(user.name.clone()), mode: 493, mount_parents: .None,
+        } }),
+        .None => .None,
+    }
     let mount: plan.MountPlan = .Volume { value: plan.VolumeMountPlan {
-        store: store.clone(), target: target.clone(), read_only: false, origin: .Some(.Derived),
+        store: store.clone(), target: target.clone(), read_only: false,
+        initialization, origin: .Some(.Derived),
     } }
     HomeResult {
         home: .Persisted { value: plan.ServiceHomePlanPersisted {
