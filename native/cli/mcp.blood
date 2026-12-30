@@ -130,7 +130,8 @@ fn mcp(inv: Invocation) -> support.Response
     needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Poll, HostSignals } {
     let spec = load_spec("meta:mcp") ?? return unsupported(inv)
     let input = parse_command(spec, inv.rest)
-    if !input.positionals.is_empty() { return argument_error("meta:mcp", "mcp", input.positionals[0], inv) }
+    if command_flags("meta:mcp", input, inv) is .Some(error) { return error }
+    if input.positionals.get_view(0) is .Some(arg) { return unexpected_argument("meta:mcp", "mcp", arg, inv) }
     if refused_output("meta:mcp", spec, inv) is .Some(refusal) { return refusal }
     let listing = is_set(input, "list")
     if !listing {
