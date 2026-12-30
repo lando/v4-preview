@@ -79,6 +79,10 @@ priv fn review_request(paths: state.Paths, root: trust.ProjectRoot, operation: t
 
 priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let path = root.path()
+    try { landofile.recover_project(path, paths.roots.user_data_root)? } catch {
+        error => return app_load_failure("app:trust", inv, path, error),
+    }
     let request = match review_request(paths, root, .Review, .Replace) {
         .Ok(request) => request,
         .Err(refusal) => return render_trust_refusal(refusal, inv),

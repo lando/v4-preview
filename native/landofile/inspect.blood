@@ -7,9 +7,9 @@ pub struct AuthoredLayer {
     pub includes: bool = false,
 }
 
-pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
     let file = std.path.join(root, ".lando.yml")
-    let content = read_landofile_text(file)?
+    let content = read_checked_canonical_text(root)?
     let doc = config.document()
     let parsed = try { config.parse(mut doc, file, "canonical", content)? } catch {
         config.Diagnostic { tag, file, layer, line, column, path, message, remediation } =>
@@ -18,8 +18,22 @@ pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs } fai
     from_config(doc, parsed)
 }
 
+pub fn inspect_recipe_yaml(root: str) -> std.json.Value
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
+    let file = std.path.join(root, ".lando.yml")
+    let content = read_checked_canonical_text(root)?
+    let doc = config.document()
+    let parsed = parsed_root(mut doc, file, "canonical", content, Scope { root: root.clone() })?
+    if lando3_layer(doc, parsed) {
+        fail Error { tag: "Lando3LandofileDetected", file: file.clone(),
+            message: "$file is written for Lando 3. Convert it before using this app with Lando 4.",
+            remediation: "Run `lando app:config:translate --from lando3 --write`. Leave out --write to preview the result first." }
+    }
+    from_config(doc, parsed)
+}
+
 pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
-    needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { Error, std.sys.IoError } {
     let inputs = read_layers(root)?
     let doc = config.document()
     let output: Vec<AuthoredLayer> = []
@@ -41,7 +55,8 @@ pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
             if !composition.includes.is_empty() { includes = true }
             let sites = Sites {}
             let problems: Vec<Error> = []
-            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut sites, mut problems)?
+            let files = FileEvaluation { root: .Some(root.clone()) }
+            let _ = eval_sites(mut doc, overlay, Scope { root: root.clone() }, [], Map.new<u64, Written>(), mut sites, mut problems, mut files)?
             for error in problems {
                 if error.remediation.starts_with("Write {{ env.") { fail error.clone() }
             }

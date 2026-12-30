@@ -4,6 +4,7 @@ extern service HostSignals {
     fn install() -> u32 = "lando_install_signals"
     fn take() -> u32 = "lando_take_signal"
     fn cancel_fd() -> i32 = "lando_cancel_fd"
+    fn prompt_input() -> i32 = "lando_prompt_input_v1"
 }
 
 fn signal_name(code: u32) -> str {

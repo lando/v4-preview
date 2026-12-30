@@ -8,7 +8,11 @@ pub fn list(request: Request) -> ListResult
     let paths = installation()?
     let records = all_records(paths)?
     let apps = Vec.new<ListedApp>()
-    if records.is_empty() { return ListResult { apps } }
+    // The first global start can leave running services before it has a plan.
+    if !(records.any { record => record.id == "global" }) {
+        let provider = host_provider()
+        if list_unrecorded_global(paths, request, provider)? is .Some(global) { apps.push(global) }
+    }
     for record in records {
         let root = record_root(record)
         let status = match try connect_engine(provider_runtime.EngineSelection {
@@ -29,5 +33,36 @@ pub fn list(request: Request) -> ListResult
             services, status,
         })
     }
+    apps.sort_by { a, b => std.text.cmp(a.app_id, b.app_id) }
     ListResult { apps }
+}
+
+fn list_unrecorded_global(paths: state.Paths, request: Request, provider: str) -> Option<ListedApp>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
+    if provider == "lando" && !(std.sys.Fs.exists(paths.provider_socket_path) ?? false) { return .None }
+    let engine = match try connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: request.version.clone(), placement: .Desired { provider: provider.clone() },
+    }, request.cancel) {
+        .Ok(value) => value,
+        .Err(.ProviderNotInstalled { .. } | .ConnectUnavailable { .. } | .ManagedNotInstalled { .. }) => return .None,
+        .Err(error) => fail error,
+    }
+    let root = global_app_root(paths)
+    let target = provider_runtime.ObserveTarget {
+        app: "global", app_root: .Some(root.clone()), data_root: .Some(paths.roots.user_data_root.clone()),
+    }
+    let runs = provider_runtime.observe(engine, target, request.cancel) catch { error => fail provider_failure(error, "list") }
+    let services = Vec.new<str>()
+    let active = false
+    for run in runs {
+        if run.service.is_empty() { continue }
+        if !services.contains(run.service) { services.push(run.service.clone()) }
+        if run.running { active = true }
+    }
+    if services.is_empty() { return .None }
+    services.sort_by { a, b => std.text.cmp(a, b) }
+    .Some(ListedApp {
+        app_id: "global", app_name: "global", app_root: root, provider_id: provider.clone(),
+        services, status: if active { "active" } else { "stopped" },
+    })
 }
