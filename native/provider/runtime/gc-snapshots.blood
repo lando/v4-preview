@@ -1,0 +1,91 @@
+namespace provider_runtime
+
+@derive(Eq)
+pub struct SnapshotImage {
+    pub id: str
+    pub app: str
+    pub provider: str
+    pub digest: str
+    pub size: u64
+    pub created: i64
+    priv tag: str
+    priv labels: str
+    priv engine: str
+    priv store: str
+}
+
+priv fn snapshot_name(id: str) -> Option<str> {
+    if id.is_empty() || id.len() > 128 { return .None }
+    let bytes = Vec.new<u8>()
+    for c in std.bytes.of_str(std.text.ascii_lower_str(id)) {
+        if c < 32 || c > 126 { return .None }
+        bytes.push(if c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 46 || c == 95 { c } else { 45u8 })
+    }
+    .Some("localhost/lando-volume-snapshot:${std.text.from_utf8(bytes) ?? return .None}")
+}
+
+priv fn snapshot_candidate(engine: CheckedEngine, store: str, row: std.json.Value) -> Option<SnapshotImage> {
+    let provider = if engine.client.managed.is_some() { "lando" } else { "podman" }
+    let labels = row.get_view("Labels") ?? return .None
+    let id = jstr(labels, "dev.lando.snapshot-id") ?? return .None
+    let tag = snapshot_name(id) ?? return .None
+    let tags = row.get_view("RepoTags") ?? return .None
+    let names = std.json.decode<Vec<str>>(tags.encode()) ?? return .None
+    let app = jstr(labels, APP_LABEL) ?? return .None
+    let root = jstr(labels, APP_ROOT_LABEL) ?? return .None
+    let raw = jstr(row, "Id") ?? return .None
+    let digest = std.text.strip_prefix(raw, "sha256:") ?? raw.clone()
+    let created = jint(row, "Created") ?? return .None
+    let size = jint(row, "Size") ?? return .None
+    if names != [tag.clone()] || digest.len() != 64 || !std.enc.is_lower_hex(digest) || size < 0 || created <= 0 ||
+        app.is_empty() || !std.path.is_abs(root) || std.path.normalize(root) != root || root.contains("\0") ||
+        (jstr(labels, STORE_LABEL) ?? "").is_empty() || jstr(labels, PROVIDER_LABEL) != .Some(provider.clone()) ||
+        (jstr(labels, DATA_ROOT_LABEL) ?? engine.client.runtime.data_root.clone()) != engine.client.runtime.data_root ||
+        labels.get_view(VOLUME_OWNER_LABEL).is_some() || labels.get_view(VOLUME_SELECTOR_LABEL).is_some() ||
+        jstr(labels, "dev.lando.volume-snapshot") != .Some("TRUE") ||
+        jstr(labels, "dev.lando.snapshot-store") != .Some(store.clone()) { return .None }
+    .Some(SnapshotImage { id, app, provider, digest, size: size.to_u64(), created, tag, store: store.clone(),
+        engine: engine.identity.fingerprint.clone(), labels: canonical_json_value(labels) })
+}
+
+pub fn snapshot_images(engine: CheckedEngine, store: str, token: CancelToken) -> Vec<SnapshotImage>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, std.sys.Clock } fails { Failure } {
+    let images = Vec.new<SnapshotImage>()
+    let cutoff = std.sys.Clock.wall().ns / 1_000_000_000 - 3600
+    let rows = scoped_rows(engine, .Image, token)?
+    for row in rows {
+        let image = snapshot_candidate(engine, store, row) ?? continue
+        if image.created > cutoff { continue }
+        if (images.any { seen => seen.id == image.id || seen.digest == image.digest || seen.tag == image.tag }) {
+            fail invalid_record("gc.snapshot.duplicate")
+        }
+        images.push(image)
+    }
+    images
+}
+
+// A listed tag is mutable. Verify its single image, labels and users again,
+// then remove only the immutable digest, never the tag or its parents.
+pub fn remove_snapshot_image(engine: CheckedEngine, image: SnapshotImage, token: CancelToken)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, std.sys.Clock } fails { Failure } {
+    let invalid = invalid_record("gc.snapshot.changed")
+    if !snapshot_images(engine, image.store, token)?.contains(image) { fail invalid }
+    let filters = json_object([("ancestor", json_string_array([image.digest.clone()]))])
+    let path = engineapi.path_with_query("/containers/json", [("all", "true"), ("filters", filters)])
+    if !inventory_rows(engine, token, path)?.is_empty() { fail invalid }
+    let control = control_of(token)
+    let url = "/images/${image.digest}"
+    let inspected = get(engine_client(engine, token)?, "$url/json", control, "gc.snapshot.inspect")?
+    if inspected.status != 200 { fail invalid }
+    let found = parse_or_fail(inspected, "gc.snapshot.inspect")?
+    let config = found.get_view("Config") ?? fail invalid
+    let labels = config.get_view("Labels") ?? fail invalid
+    let tags = found.get_view("RepoTags") ?? fail invalid
+    let raw = jstr(found, "Id") ?? fail invalid
+    if (std.text.strip_prefix(raw, "sha256:") ?? raw.clone()) != image.digest ||
+        canonical_json_value(labels) != image.labels || (std.json.decode<Vec<str>>(tags.encode()) ?? fail invalid) != [image.tag.clone()] {
+        fail invalid
+    }
+    let deleted = delete(engine_client(engine, token)?, "$url?noprune=true", control, "gc.snapshot.remove")?
+    if deleted.status != 200 && deleted.status != 204 { fail invalid }
+}
