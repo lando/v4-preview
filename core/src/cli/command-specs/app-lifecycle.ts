@@ -17,7 +17,7 @@ import {
   StopAppResult,
   StreamFrame,
 } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Context, Effect, Option, Schema } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import {
   type AppCacheRefreshResult,
@@ -98,17 +98,28 @@ const validateStartInput = (input: unknown): CommandInputValidationError | undef
     : undefined;
 };
 
+/** Tests substitute a successful start without a provider. */
+export class StartCommandOverride extends Context.Service<
+  StartCommandOverride,
+  Effect.Effect<typeof StartAppResult.Type>
+>()("@lando/core/cli/StartCommandOverride") {}
+
 const runStartCommand = (input: unknown) => {
   const options = startOptionsFromInput(input);
-  return withRestorePointOffer(
-    input,
-    Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
-    {
-      verb: "start",
-      ...(options.services === undefined ? {} : { services: options.services }),
-      ...(options.park === true ? { park: true } : {}),
-    },
-  );
+  const started = Effect.gen(function* () {
+    const override = yield* Effect.serviceOption(StartCommandOverride);
+    if (Option.isSome(override)) return yield* override.value;
+    return yield* withRestorePointOffer(
+      input,
+      Effect.andThen(refreshAppCache({ capabilities: "live", purpose: "create" }), startApp(options)),
+      {
+        verb: "start",
+        ...(options.services === undefined ? {} : { services: options.services }),
+        ...(options.park === true ? { park: true } : {}),
+      },
+    );
+  });
+  return started.pipe(Effect.tap(() => maybePublishConfigUpgradeNotice(input).pipe(Effect.ignore)));
 };
 
 export const startSpec = {
@@ -124,9 +135,7 @@ export const startSpec = {
   run: Effect.fnUntraced(function* (input: unknown) {
     if (isPreview(input))
       return yield* previewAppChanges({ operation: "start", ...startOptionsFromInput(input) });
-    const result = yield* runStartCommand(input);
-    yield* maybePublishConfigUpgradeNotice(input).pipe(Effect.ignore);
-    return result;
+    return yield* runStartCommand(input);
   }),
   prepareExecution: prepareWebStart(runStartCommand),
   render: (result) =>

@@ -3,7 +3,7 @@ import { quoteYamlScalar, yamlMappingKeyText } from "@lando/sdk/yaml";
 const indent = (depth: number): string => "  ".repeat(depth);
 
 const emitValue = (value: unknown, depth: number): string => {
-  if (value === null) return "null";
+  if (value === null || value === undefined) return "null";
   if (typeof value === "boolean" || typeof value === "number") return String(value);
   if (typeof value === "string") return quoteYamlScalar(value);
   if (Array.isArray(value)) {
@@ -49,14 +49,19 @@ const nest = (tree: unknown, segments: readonly string[], value: unknown): unkno
 export const yamlSnippetForServiceChanges = (
   services: ReadonlyArray<{
     readonly name: string;
-    readonly changes: ReadonlyArray<{ readonly path: string; readonly value?: unknown }>;
+    readonly changes: ReadonlyArray<{
+      readonly path: string;
+      readonly op?: "set" | "unset" | "append";
+      readonly value?: unknown;
+    }>;
   }>,
 ): string => {
   let tree: unknown = {};
   for (const { name, changes } of services) {
     for (const change of changes) {
       const segments = ["services", name, ...change.path.split(".").filter((segment) => segment.length > 0)];
-      tree = nest(tree, segments, change.value);
+      const value = change.op === "unset" ? null : change.op === "append" ? [change.value] : change.value;
+      tree = nest(tree, segments, value);
     }
   }
   return emitValue(tree, 0).trimEnd();

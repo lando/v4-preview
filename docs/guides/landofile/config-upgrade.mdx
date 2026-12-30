@@ -77,7 +77,7 @@ configUpgrades: [
 ],
 ```
 
-`appliesTo` is optional. Paths in `changes` are relative to each matched service. `op` is `set`, `unset`, or `append`. Two upgrades that write different values at the same service path are both listed as `conflicting`. Identical writes are listed once.
+`appliesTo` is optional. Paths in `changes` are relative to each matched service. `op` is `set`, `unset`, or `append`. Two upgrades that write different values at the same service path are both listed as `conflicting`. A later upgrade is dropped only when every one of its changes is already covered.
 
 <Guide>
   <Scenario id="list-empty" render>

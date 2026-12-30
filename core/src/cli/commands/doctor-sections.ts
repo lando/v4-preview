@@ -222,7 +222,7 @@ export const doctorSections = (input: {
     runtimeSection({
       id: "config-upgrades",
       when: (candidate) => candidate.app === true,
-      run: configUpgradeFindings().pipe(Effect.provide(LandofileServiceLayer.layerDefault)),
+      run: configUpgradeFindings(redact).pipe(Effect.provide(LandofileServiceLayer.layerDefault)),
     }),
   ];
 };

@@ -12,6 +12,8 @@ import {
   fixtureUpgrade,
   fixtureUpgradeConflict,
   fixtureUpgradeDuplicate,
+  fixtureUpgradePartial,
+  fixtureUpgradePartialConflict,
 } from "./fixture.ts";
 
 const landofile = (document: object) => literalTestLandofile(document as LandofileShape).document;
@@ -107,6 +109,30 @@ describe("evaluateConfigUpgrades", () => {
     expect(evaluated.map(({ listing }) => listing.id)).toEqual([FIXTURE_UPGRADE_ID]);
   });
 
+  test("keeps a later upgrade when only some of its changes are already covered", () => {
+    const evaluated = evaluateConfigUpgrades(
+      twoPhp,
+      [fixtureUpgradePartial, fixtureUpgrade],
+      EMPTY_CONFIG_UPGRADE_RECEIPTS,
+    );
+    expect(evaluated.map(({ listing }) => ({ id: listing.id, status: listing.status }))).toEqual([
+      { id: FIXTURE_UPGRADE_ID, status: "pending" },
+      { id: fixtureUpgradePartial.id, status: "pending" },
+    ]);
+  });
+
+  test("marks overlapping entries conflicting when any change disagrees, even if another matches", () => {
+    const evaluated = evaluateConfigUpgrades(
+      twoPhp,
+      [fixtureUpgradePartialConflict, fixtureUpgradePartial],
+      EMPTY_CONFIG_UPGRADE_RECEIPTS,
+    );
+    expect(evaluated.map(({ listing }) => ({ id: listing.id, status: listing.status }))).toEqual([
+      { id: fixtureUpgradePartial.id, status: "conflicting" },
+      { id: fixtureUpgradePartialConflict.id, status: "conflicting" },
+    ]);
+  });
+
   test("marks two entries that target the same path with different values as conflicting", () => {
     const evaluated = evaluateConfigUpgrades(
       twoPhp,
@@ -172,4 +198,30 @@ test("yamlSnippetForServiceChanges emits a services overlay of the changed keys"
       '      LANDO_FIXTURE_UPGRADE: "1"',
     ].join("\n"),
   );
+});
+
+test("yamlSnippetForServiceChanges renders unset as null and append as a list entry", () => {
+  expect(
+    yamlSnippetForServiceChanges([
+      {
+        name: "web",
+        changes: [
+          { path: "environment.GONE", op: "unset" },
+          { path: "volumes", op: "append", value: "data:/data" },
+        ],
+      },
+    ]),
+  ).toBe(
+    [
+      "services:",
+      "  web:",
+      "    environment:",
+      "      GONE: null",
+      "    volumes:",
+      '      - "data:/data"',
+    ].join("\n"),
+  );
+  expect(
+    yamlSnippetForServiceChanges([{ name: "web", changes: [{ path: "environment.GONE" }] }]),
+  ).not.toContain("undefined");
 });

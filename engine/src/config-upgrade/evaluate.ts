@@ -32,9 +32,10 @@ export const evaluateConfigUpgrades = (
 
   const owners = new Map<string, { readonly id: string; readonly value: string }>();
   const conflicting = new Set<string>();
-  const duplicateOf = new Map<string, string>();
+  const duplicateOf = new Set<string>();
 
   for (const { upgrade, services } of matched) {
+    let uncovered = false;
     for (const { name } of services) {
       for (const change of upgrade.changes) {
         const key = changeKey(name, change.path);
@@ -42,16 +43,16 @@ export const evaluateConfigUpgrades = (
         const owner = owners.get(key);
         if (owner === undefined) {
           owners.set(key, { id: upgrade.id, value });
+          uncovered = true;
           continue;
         }
-        if (owner.value === value) {
-          if (!duplicateOf.has(upgrade.id)) duplicateOf.set(upgrade.id, owner.id);
-          continue;
-        }
+        if (owner.value === value) continue;
         conflicting.add(owner.id);
         conflicting.add(upgrade.id);
+        uncovered = true;
       }
     }
+    if (!uncovered) duplicateOf.add(upgrade.id);
   }
 
   const listings: EvaluatedUpgrade[] = [];

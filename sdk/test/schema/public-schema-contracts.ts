@@ -100,6 +100,7 @@ type JsonSchemaNode = JsonObject & {
   readonly type?: string;
   readonly format?: string;
   readonly pattern?: string;
+  readonly examples?: ReadonlyArray<unknown>;
   readonly properties?: Record<string, JsonSchemaNode>;
   readonly required?: ReadonlyArray<string>;
   readonly items?: JsonSchemaNode;
@@ -150,6 +151,7 @@ const materializeJsonSchemaFixture = (root: JsonSchemaNode, node: JsonSchemaNode
   const resolved = resolveRef(root, node);
   if (resolved.const !== undefined) return resolved.const;
   if (resolved.default !== undefined) return resolved.default;
+  if (Array.isArray(resolved.examples) && resolved.examples.length > 0) return resolved.examples[0];
   if (Array.isArray(resolved.enum)) return resolved.enum[0];
   if (Array.isArray(resolved.anyOf)) return materializeJsonSchemaFixture(root, resolved.anyOf[0] ?? {}, key);
   if (Array.isArray(resolved.oneOf)) return materializeJsonSchemaFixture(root, resolved.oneOf[0] ?? {}, key);
@@ -226,6 +228,24 @@ const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
   WorkspacePlacement: { mode: "auto", candidates: [] },
   WorkspaceReceipt: { requestId: "r1", workspaceId: "w1", method: "create", delivery: "unknown", next: [] },
   WorkspaceStatus: { workspaceId: "ws_1", next: [] },
+  ConfigUpgrade: {
+    id: "plugin.change",
+    reason: "documented value",
+    changes: [{ op: "set", path: "environment.FOO", value: "1" }],
+    rebuild: false,
+  },
+  ConfigUpgradeCommandResult: {
+    upgrades: [
+      {
+        id: "plugin.change",
+        reason: "documented value",
+        rebuild: false,
+        services: ["web"],
+        status: "pending",
+        command: "lando app:config:upgrade plugin.change",
+      },
+    ],
+  },
 };
 
 export const publicSchemaHappyPathFixture = (schemaName: JsonSchemaName): unknown => {

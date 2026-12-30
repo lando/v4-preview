@@ -38,6 +38,7 @@ export const loadEvaluatedConfigUpgrades = Effect.fn("ConfigUpgrade.evaluate")(f
   const receipts = yield* readConfigUpgradeReceipts(root);
   return {
     root,
+    landofile: loaded.document,
     entries,
     receipts,
     evaluated: evaluateConfigUpgrades(loaded.document, entries, receipts),
@@ -103,6 +104,7 @@ export const appConfigUpgrade = Effect.fn("AppConfig.upgrade")(function* (option
     services,
     dryRun: options.dryRun === true,
     local: options.local === true,
+    landofile: loaded.landofile,
   });
   const result: ConfigUpgradeApplyResult = {
     id: options.id,

@@ -169,6 +169,38 @@ services:
     });
   });
 
+  test("does not write --local when the canonical file already has the value", async () => {
+    await Bun.write(
+      join(root, ".lando.yml"),
+      `name: fixture-upgrade
+services:
+  web:
+    type: php:8.3
+    environment:
+      LANDO_FIXTURE_UPGRADE: "1"
+`,
+    );
+    const result = await applyDirect({ local: true, services: ["web"] });
+    expect(result.changed).toBe(false);
+    expect(await Bun.file(join(root, ".lando.local.yml")).exists()).toBe(false);
+  });
+
+  test("does not write --local when a lower layer already has the value", async () => {
+    await Bun.write(
+      join(root, ".lando.base.yml"),
+      `name: fixture-upgrade
+services:
+  web:
+    type: php:8.3
+    environment:
+      LANDO_FIXTURE_UPGRADE: "1"
+`,
+    );
+    const result = await applyDirect({ local: true, services: ["web"] });
+    expect(result.changed).toBe(false);
+    expect(await Bun.file(join(root, ".lando.local.yml")).exists()).toBe(false);
+  });
+
   test("refuses when a higher layer would shadow the change", async () => {
     await Bun.write(
       join(root, ".lando.local.yml"),

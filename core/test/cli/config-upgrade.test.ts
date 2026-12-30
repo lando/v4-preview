@@ -5,18 +5,28 @@ import { join } from "node:path";
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { deriveToolInputSchema, validateToolInput } from "@lando/mcp/registry";
 import { makeLandoPaths } from "@lando/paths";
-import { CommandInputValidationError, McpToolInputError } from "@lando/sdk/errors";
+import { createBufferedRendererIO } from "@lando/renderer/io";
+import {
+  CommandInputValidationError,
+  ConfigUpgradeWriteDeniedError,
+  McpToolInputError,
+} from "@lando/sdk/errors";
 import { PluginManifest } from "@lando/sdk/schema";
 import { PathsService, Renderer } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Context, Effect, Schema } from "effect";
-import { validateAppConfigUpgradeInput } from "../../src/cli/command-specs/app-config.ts";
+import { Context, Effect, Layer, Result, Schema } from "effect";
+import {
+  appConfigUpgradeSpec,
+  validateAppConfigUpgradeInput,
+} from "../../src/cli/command-specs/app-config.ts";
+import { StartCommandOverride, startSpec } from "../../src/cli/command-specs/app-lifecycle.ts";
 import { renderConfigUpgradeResult } from "../../src/cli/commands/app-config-upgrade.ts";
 import { maybePublishConfigUpgradeNotice } from "../../src/cli/commands/config-upgrade-notice.ts";
 import { configUpgradeFindings } from "../../src/cli/commands/doctor-config-upgrades.ts";
 import { mcpRegistryFromBuiltIns } from "../../src/cli/commands/meta/mcp.ts";
-import { CliInvocation } from "../../src/runtime/invocation-context.ts";
+import { DEFAULT_CLI_OUTPUT_SELECTION } from "../../src/cli/invocation-selections.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { recordingRenderer } from "./run-output-fixture.ts";
@@ -76,6 +86,8 @@ const graph = PluginContributionGraph.of({
   hostContext: Context.empty(),
 });
 
+const startedApp = { app: "fixture-upgrade", servicesStarted: [] };
+
 const withUpgradeRuntime = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   options: {
@@ -83,9 +95,10 @@ const withUpgradeRuntime = <A, E, R>(
     readonly renderer: ReturnType<typeof recordingRenderer>["renderer"];
     readonly isTTY?: boolean;
     readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly start?: Effect.Effect<typeof startedApp>;
   },
-) =>
-  effect.pipe(
+) => {
+  const provided = effect.pipe(
     Effect.provideService(Renderer, options.renderer),
     Effect.provideService(CliInvocation, {
       io: {
@@ -102,7 +115,13 @@ const withUpgradeRuntime = <A, E, R>(
     Effect.provide(options.state.layer),
     Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, ".state") })),
     Effect.provideService(PluginContributionGraph, graph),
+  );
+  return (
+    options.start === undefined
+      ? provided
+      : provided.pipe(Effect.provideService(StartCommandOverride, options.start))
   ) as Effect.Effect<A, E>;
+};
 
 const warned = (transcript: ReturnType<typeof recordingRenderer>["transcript"]) =>
   transcript.some((entry) => entry.channel === "message" && String(entry.chunk).includes(FIXTURE_ID));
@@ -210,10 +229,13 @@ test("JSON, YAML, CI, non-TTY, and MCP do not print or consume the one display",
 test("doctor reports pending upgrades as warnings with the apply command", async () => {
   const recorded = recordingRenderer({ isTTY: true });
   const result = await Effect.runPromise(
-    withUpgradeRuntime(configUpgradeFindings(), {
-      state: makeTestStateStore(),
-      renderer: recorded.renderer,
-    }),
+    withUpgradeRuntime(
+      configUpgradeFindings((value) => value),
+      {
+        state: makeTestStateStore(),
+        renderer: recorded.renderer,
+      },
+    ),
   );
   expect(result.checks).toEqual(
     expect.arrayContaining([
@@ -225,6 +247,71 @@ test("doctor reports pending upgrades as warnings with the apply command", async
       }),
     ]),
   );
+});
+
+test("startSpec.run publishes the notice after a successful start", async () => {
+  const state = makeTestStateStore();
+  const first = recordingRenderer({ isTTY: true });
+  await Effect.runPromise(
+    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }), {
+      state,
+      renderer: first.renderer,
+      start: Effect.succeed(startedApp),
+    }),
+  );
+  expect(warned(first.transcript)).toBe(true);
+
+  const second = recordingRenderer({ isTTY: true });
+  await Effect.runPromise(
+    withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }), {
+      state,
+      renderer: second.renderer,
+      start: Effect.succeed(startedApp),
+    }),
+  );
+  expect(warned(second.transcript)).toBe(false);
+});
+
+test("startSpec --web publishes the notice after a successful start", async () => {
+  const state = makeTestStateStore();
+  const recorded = recordingRenderer({ isTTY: true });
+  const prepared = await startSpec.prepareExecution?.({
+    input: { argv: [], flags: { web: true }, args: {}, hostIo: "cli" },
+    context: {
+      ...processInvocationContext(),
+      cwd: root,
+      io: createBufferedRendererIO({ isTTY: true }),
+    },
+    selections: DEFAULT_CLI_OUTPUT_SELECTION,
+    makeRuntime: () => Layer.empty,
+  });
+  expect(prepared !== undefined && Result.isSuccess(prepared)).toBe(true);
+  if (prepared === undefined || Result.isFailure(prepared) || prepared.success.operation === undefined) {
+    throw new Error("expected --web prepareExecution to return an operation");
+  }
+  await Effect.runPromise(
+    withUpgradeRuntime(prepared.success.operation, {
+      state,
+      renderer: recorded.renderer,
+      start: Effect.succeed(startedApp),
+    }),
+  );
+  expect(warned(recorded.transcript)).toBe(true);
+});
+
+test("MCP apply with an id is refused", async () => {
+  const recorded = recordingRenderer({ isTTY: true });
+  const outcome = await Effect.runPromise(
+    withUpgradeRuntime(
+      appConfigUpgradeSpec.run({ args: { id: FIXTURE_ID }, flags: {} }).pipe(Effect.result),
+      {
+        state: makeTestStateStore(),
+        renderer: recorded.renderer,
+      },
+    ),
+  );
+  expect(Result.isFailure(outcome)).toBe(true);
+  if (Result.isFailure(outcome)) expect(outcome.failure).toBeInstanceOf(ConfigUpgradeWriteDeniedError);
 });
 
 test("MCP lists app:config:upgrade without write flags", () => {

@@ -37,6 +37,22 @@ export const fixtureUpgradeDuplicate: ConfigUpgrade = {
   rebuild: true,
 };
 
+export const fixtureUpgradePartial: ConfigUpgrade = {
+  id: "fixture.example-env-extra",
+  reason: "The same env key plus a second unmatched path.",
+  appliesTo: fixtureAppliesTo,
+  changes: [...fixtureUpgrade.changes, { op: "set", path: "environment.LANDO_FIXTURE_EXTRA", value: "1" }],
+  rebuild: true,
+};
+
+export const fixtureUpgradePartialConflict: ConfigUpgrade = {
+  id: "fixture.example-env-split",
+  reason: "Shares one path and conflicts on another.",
+  appliesTo: fixtureAppliesTo,
+  changes: [...fixtureUpgrade.changes, { op: "set", path: "environment.LANDO_FIXTURE_EXTRA", value: "2" }],
+  rebuild: false,
+};
+
 export const fixturePluginManifest = Schema.decodeSync(PluginManifest)({
   name: "@lando/fixture-upgrade",
   version: "1.0.0",

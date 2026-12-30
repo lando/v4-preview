@@ -2,11 +2,17 @@ import { Schema } from "effect";
 import { LandofileSourceValue } from "./landofile-source.ts";
 
 export const ConfigUpgradeId = Schema.String.pipe(
-  Schema.check(Schema.isMinLength(1)),
+  Schema.check(Schema.isMinLength(3)),
   Schema.check(Schema.isMaxLength(128)),
+  Schema.check(
+    Schema.isPattern(/^[a-z][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*$/u, {
+      message: "Config upgrade ids must be namespaced, for example plugin-id.change.",
+    }),
+  ),
 ).annotate({
   identifier: "ConfigUpgradeId",
   description: "Namespaced plugin contribution id, for example service-lando.php-trixie.",
+  examples: ["plugin.change"],
 });
 export type ConfigUpgradeId = typeof ConfigUpgradeId.Type;
 
