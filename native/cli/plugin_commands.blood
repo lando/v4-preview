@@ -4,7 +4,7 @@ priv enum PlanOutput { Images, Contributions, Full }
 
 priv struct PluginOptions {
     scope: sdk.PluginScope = .User
-    trust: bool = false
+    digest: Option<str> = .None
     words: Vec<str> = []
     argv: Vec<str> = []
     output: PlanOutput = .Images
@@ -28,8 +28,9 @@ priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.Plu
             opts.files.push(grant)
             continue
         }
-        if word == "--trust" && !opts.trust && (id == "meta:plugin:add" || id == "meta:plugin:link") {
-            opts.trust = true
+        if id == "meta:plugin:trust" && word.starts_with("--digest=") && opts.digest.is_none() {
+            if word.len() != 73 { fail .Arguments }
+            opts.digest = .Some(word[9..].clone())
         } else if word.starts_with("--scope=") && !scoped &&
             (id == "meta:plugin:add" || id == "meta:plugin:remove" || id == "meta:plugin:trust") {
             scoped = true
@@ -53,8 +54,9 @@ priv fn local_package(raw: str) -> str needs { std.sys.Fs } fails { sdk.PluginEr
 }
 
 priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> str
-    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, std.sys.Env, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
     let words = opts.words
+    if opts.digest.is_some() && (words.len() != 1 || words == ["list"]) { fail .Arguments }
     if id == "meta:plugin:list" && words.is_empty() || id == "meta:plugin:trust" && words == ["list"] {
         let rows = selected_plugins(roots)?.list()
         if id == "meta:plugin:trust" { rows.retain { row => row.trusted } }
@@ -70,7 +72,7 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
     if id == "meta:plugin:add" && words.len() == 1 || id == "meta:plugin:link" && words.len() <= 1 {
         let path = local_package(words.get(0) ?? ".")?
         return std.json.encode(sdk.install_plugin(roots, sdk.Install {
-            path, scope: opts.scope, link: id == "meta:plugin:link", trust: opts.trust,
+            path, scope: opts.scope, link: id == "meta:plugin:link",
         })?)
     }
     let action: sdk.PluginEdit = if id == "meta:plugin:trust" && words.len() == 2 && words[0] == "revoke" {
@@ -79,7 +81,7 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
         match id {
             "meta:plugin:remove" => .Remove,
             "meta:plugin:unlink" => .Unlink,
-            "meta:plugin:trust" => .Grant,
+            "meta:plugin:trust" => .Grant(opts.digest.clone() ?? fail .Arguments),
             _ => fail .Arguments,
         }
     } else { fail .Arguments }
@@ -98,12 +100,12 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
         } else { "Review declared requests. Approve a supported operation with --allow-request=ID." },
         .Remote => "Network installation is unavailable. Supply a local directory or tarball.",
         .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
-        .ConcurrentChange => "The registry changed. Check plugin:list before retrying.",
+        .ConcurrentChange => "The registration or its bytes changed. Review plugin:list before retrying.",
         .Missing => "Check the name and scope with plugin:list.",
         .AlreadyInstalled => "Remove or unlink the existing registration first.",
         .WrongKind => "Use plugin:unlink for a link or plugin:remove for a copy.",
-        .Scope => "Check the scope and roots. Link and install-time trust require user scope.",
-        .Untrusted => "Review plugin:list, then run plugin:trust NAME with the matching scope.",
+        .Scope => "Check the scope and roots. Links require user scope.",
+        .Untrusted => "Review plugin:list, then run plugin:trust NAME --digest=SHA256 with the matching scope.",
         .Collision => "Remove the conflicting contribution or choose a different name.",
         .Arguments => "Check command help and the argument size limit.",
         .Engine => "Use a Linux x64 build with the supervised plugin worker.",

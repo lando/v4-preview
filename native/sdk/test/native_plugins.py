@@ -52,6 +52,15 @@ class Shell:
         reply = json.loads(self.run("--format=json", *args, status=2))
         assert not reply["ok"] and reply["error"]["_tag"] == tag, (args, reply)
 
+    def approve(self, name: str, scope: str = "user") -> None:
+        rows = json.loads(self.run("plugin:list"))
+        current = next(row for row in rows if row["name"] == name and row["scope"] == scope)
+        self.run("plugin:trust", name, f"--scope={scope}", f"--digest={current['digest']}")
+
+    def install(self, path: str | Path, *, link: bool = False) -> None:
+        row = json.loads(self.run("plugin:link" if link else "plugin:add", path))
+        self.approve(row["name"])
+
 
 def lifecycle(cli: Shell) -> None:
     assert json.loads(cli.run("plugin:list")) == []
@@ -64,11 +73,12 @@ def lifecycle(cli: Shell) -> None:
     assert not cli.registry.exists()
     cli.run("plugin:add", EXAMPLE)
     assert cli.registry.stat().st_mode & 0o777 == 0o600
-    cli.refuse("PluginAlreadyInstalledError", "plugin:add", EXAMPLE, "--trust")
+    cli.refuse("PluginAlreadyInstalledError", "plugin:add", EXAMPLE)
+    cli.refuse("PluginArgumentsError", "plugin:trust", OWNER)
     cli.refuse("PluginUntrustedError", COMMAND, "--trust-project")
     cli.refuse("PluginDocumentError", "plugin:plan")
     assert COMMAND not in cli.run(*COMPLETION)
-    cli.run("plugin:trust", OWNER)
+    cli.approve(OWNER)
     assert COMMAND in cli.run("help", "--all")
     assert COMMAND in cli.run("help", COMMAND)
     assert COMMAND in cli.run(*COMPLETION).splitlines()
@@ -99,13 +109,13 @@ def lifecycle(cli: Shell) -> None:
 
 def scopes(cli: Shell) -> None:
     cli.run("plugin:add", EXAMPLE, "--scope=system")
-    cli.run("plugin:trust", OWNER, "--scope=system")
-    cli.run("plugin:add", EXAMPLE, "--trust")
-    cli.refuse("PluginScopeError", "plugin:add", EXAMPLE, "--scope=app", "--trust")
+    cli.approve(OWNER, "system")
+    cli.install(EXAMPLE)
+    cli.refuse("PluginArgumentsError", "plugin:add", EXAMPLE, "--scope=app", "--trust")
     cli.run("plugin:add", EXAMPLE, "--scope=app")
     assert json.loads(cli.run("plugin:list"))[0]["scope"] == "app"
     cli.refuse("PluginUntrustedError", COMMAND)
-    cli.run("plugin:trust", OWNER, "--scope=app")
+    cli.approve(OWNER, "app")
     cli.run(COMMAND)
     app = cli.cwd / ".lando/plugins/registry-v2.json"
     original = app.read_bytes()
@@ -115,7 +125,7 @@ def scopes(cli: Shell) -> None:
     app.unlink()
     cli.run("plugin:add", EXAMPLE, "--scope=app")
     cli.refuse("PluginUntrustedError", COMMAND)
-    cli.run("plugin:trust", OWNER, "--scope=app")
+    cli.approve(OWNER, "app")
     cli.env["LANDO_CONFIG__DISABLE_PLUGINS"] = json.dumps([OWNER])
     assert json.loads(cli.run("plugin:list")) == []
     cli.refuse("UnknownCommandError", COMMAND)
@@ -141,10 +151,10 @@ def archive(cli: Shell) -> None:
                     entry.linkname = "../escape"
                 tar.addfile(entry, io.BytesIO())
         if bad:
-            cli.refuse("PluginArchiveError", "plugin:add", path, "--trust")
+            cli.refuse("PluginArchiveError", "plugin:add", path)
             assert not cli.registry.exists()
         else:
-            cli.run("plugin:add", path, "--trust")
+            cli.install(path)
             path.unlink()
             cli.run(COMMAND)
             cli.run("plugin:remove", OWNER)
@@ -154,14 +164,16 @@ def checkout(cli: Shell) -> None:
     root = shutil.copytree(EXAMPLE, cli.cwd / "checkout")
     entry = root / "index.js"
     manifest = root / "plugin.json"
-    cli.run("plugin:link", "checkout", "--trust")
+    cli.install("checkout", link=True)
     first = json.loads(cli.run("plugin:list"))[0]
     assert first["trusted"] and first["linked"]
     cli.refuse("PluginWrongKindError", "plugin:remove", OWNER)
     entry.write_text('() => ({kind:"result", text:"changed", result:42})')
     cli.refuse("PluginUntrustedError", COMMAND)
     cli.refuse("PluginDocumentError", "plugin:plan")
-    cli.run("plugin:trust", OWNER)
+    cli.refuse("PluginConcurrentChangeError", "plugin:trust", OWNER, f"--digest={first['digest']}")
+    cli.refuse("PluginUntrustedError", COMMAND)
+    cli.approve(OWNER)
     assert cli.run(COMMAND) == "changed\n"
     manifest.write_text(manifest.read_text() + "\n")
     cli.refuse("PluginUntrustedError", COMMAND)
@@ -171,7 +183,7 @@ def checkout(cli: Shell) -> None:
     cli.run("plugin:unlink", OWNER)
     assert entry.is_symlink() and not cli.registry.exists()
     entry.unlink()
-    cli.run("plugin:link", SDK / "template", "--trust")
+    cli.install(SDK / "template", link=True)
     cli.run("plugin:unlink", "my-plugin")
 
 
@@ -191,7 +203,7 @@ def worker(cli: Shell) -> None:
         entry.write_text(source)
         cli.refuse("PluginExecutionError", "plugin:test", root)
     entry.write_text("() => { for (;;) {} }")
-    cli.run("plugin:link", root, "--trust")
+    cli.install(root, link=True)
     cli.run(COMMAND, "--help")
     start = time.monotonic()
     cli.refuse("PluginLimitError", COMMAND)
@@ -202,7 +214,7 @@ def worker(cli: Shell) -> None:
 
 def automation(cli: Shell) -> None:
     source = SDK / "automation"
-    cli.run("plugin:add", source, "--trust")
+    cli.install(source)
     report = ("garden:report", "--allow-request=project", "--allow-request=release")
     cli.refuse("PluginCapabilityError", "garden:version", "--allow-request=nginx")
     cli.refuse("PluginCapabilityError", report[0])
@@ -234,7 +246,7 @@ def resolver(cli: Shell) -> None:
     cli.run("plugin:link", root)
     inspect = ("plugin:plan", "--contributions", "--allow-file=release-web:release.txt")
     cli.refuse("PluginUntrustedError", *inspect)
-    cli.run("plugin:trust", "@garden/release")
+    cli.approve("@garden/release")
     cli.refuse("PluginCapabilityError", *inspect[:2])
     cli.refuse("PluginCapabilityError", *inspect[:2], "--allow-file=other:release.txt")
     release = cli.cwd / "release.txt"
@@ -257,7 +269,7 @@ def resolver(cli: Shell) -> None:
     ):
         (root / "index.js").write_text(f"() => ({result})")
         cli.refuse("PluginUntrustedError", *inspect)
-        cli.run("plugin:trust", "@garden/release")
+        cli.approve("@garden/release")
         cli.refuse(tag, *inspect)
     cli.run("plugin:unlink", "@garden/release")
 

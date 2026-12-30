@@ -26,9 +26,10 @@ priv fn plugin_project(roots: sdk.PluginRoots, path: str, limit: u64) -> Option<
 @derive(std.Json)
 priv struct ProjectInfo { name: str, services: Vec<str> }
 
-priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { InstalledRegistry } {
+priv layer ProjectFiles(roots: view sdk.PluginRoots, grants: view Vec<str>): sdk.ResolverFiles needs { InstalledRegistry, std.sys.Fs, std.sys.Env } {
     fn read(owner: sdk.RequestOwner, file: sdk.ProjectRead) -> Option<sdk.ResolverFile> fails { sdk.PluginError } {
         if !grants.contains("${owner.command}:${file.path}") { fail .Capability }
+        recheck_owner(owner)?
         let .Some(text) = plugin_project(roots, file.path, file.maxBytes)? else { return .None }
         .Some(sdk.ResolverFile { text: ui.redactor([]).text(text), sha256: std.enc.hex_str(std.crypto.sha256(text)) })
     }
@@ -47,8 +48,9 @@ priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { 
         uid: "$uid", gid: "$gid" }
 }
 
-priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { InstalledRegistry, sdk.ServiceExec } {
+priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { InstalledRegistry, sdk.ServiceExec, std.sys.Fs, std.sys.Env } {
     fn perform(owner: sdk.RequestOwner, action: sdk.HostAction) -> std.json.Value fails { sdk.PluginError } {
+        recheck_owner(owner)?
         match action {
             .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots, file.path, file.maxBytes)? ?? fail .Document)),
             .AppInfo => {
@@ -96,7 +98,7 @@ priv fn credential_references(mut doc: config.Document, root: u64) {
 }
 
 fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins, opts: PluginOptions) -> str
-    needs { InstalledRegistry, sdk.PluginWorker, std.sys.Clock } fails { sdk.PluginError } {
+    needs { InstalledRegistry, sdk.PluginWorker, std.sys.Clock, std.sys.Fs, std.sys.Env } fails { sdk.PluginError } {
     let yaml = plugin_project(roots, "", 1048576)? ?? fail .Document
     let doc = config.document()
     let raw = config.parse(mut doc, ".lando.yml", "raw", yaml) ?? fail .Document
@@ -197,8 +199,14 @@ extern service SdkEvaluator {
     fn execute(source: [u8], input: [u8], mut out: [u8]) -> u64 = "lando_sdk_evaluate_v1"
 }
 
-layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator } {
-    fn execute(source: str, input: str) -> str fails { sdk.PluginError } {
+priv fn recheck_owner(owner: sdk.RequestOwner) needs { InstalledRegistry, std.sys.Env, std.sys.Fs } fails { sdk.PluginError } {
+    let roots = plugin_roots()?
+    provide { PluginStorage } { selected_plugins(roots)?.recheck(owner)? }
+}
+
+layer SupervisedWorker: sdk.PluginWorker needs { SdkEvaluator, InstalledRegistry, std.sys.Fs, std.sys.Env } {
+    fn execute(owner: sdk.RequestOwner, source: str, input: str) -> str fails { sdk.PluginError } {
+        if owner.installed() { recheck_owner(owner)? }
         if SdkEvaluator.available() != 1 { fail .Engine }
         let output = std.bytes.Bytes.zeroed(65534)
         let size = SdkEvaluator.execute(source, input, mut output.slice_mut(0, output.len()))

@@ -66,6 +66,7 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs
         for grant in grants {
             if applies(grant, key) && grant.digest == key.digest && grant.link == key.link { trusted = true }
         }
+        package.registration = .Some(key.clone())
         let info = PluginInfo { name: name.clone(), version: package.manifest.version.clone(),
             scope: key.scope, digest: key.digest, linked: !key.link.is_empty(), trusted,
             commands: [], services: [], conflicts: [] }
@@ -100,7 +101,17 @@ pub fn Plugins.families(plugins: Plugins) -> Vec<TypeDef> fails { PluginError } 
 }
 
 pub service PluginWorker {
-    fn execute(source: str, input: str) -> str fails { PluginError };
+    fn execute(owner: RequestOwner, source: str, input: str) -> str fails { PluginError };
+}
+
+pub fn Plugins.recheck(plugins: Plugins, owner: RequestOwner) fails { PluginError } {
+    let .Some(expected) = owner.registration else { fail .Untrusted }
+    for row in plugins.selected {
+        if !row.info.trusted || row.info.name != owner.name || row.info.digest != owner.digest { continue }
+        let actual = row.package.registration ?? fail .Untrusted
+        if applies(actual, expected) && actual.link == expected.link { return }
+    }
+    fail .Untrusted
 }
 
 pub fn Plugins.command(plugins: Plugins, id: str) -> Option<PluginCommand> fails { PluginError } {

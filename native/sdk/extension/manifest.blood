@@ -43,6 +43,7 @@ priv struct PackageSnapshot {
     manifest: Manifest
     source: str
     digest: str
+    registration: Option<Consent> = .None
 }
 
 priv fn distinct_keys(value: std.json.Cursor, depth: u64) -> bool fails { std.json.Bad } {

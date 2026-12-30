@@ -105,14 +105,13 @@ pub struct Install {
     pub path: str
     pub scope: PluginScope = .User
     pub link: bool = false
-    pub trust: bool = false
 }
 
 @derive(std.Json)
 pub struct PluginIdentity { pub name: str, pub scope: str, pub digest: str }
 
 pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity needs { PluginStore } fails { PluginError } {
-    if request.scope != .User && (request.trust || request.link) { fail .Scope }
+    if request.scope != .User && request.link { fail .Scope }
     let files = PluginStore.capture(request.path, request.link)?
     let package = snapshot(files)?
     let name = package.manifest.name
@@ -131,14 +130,12 @@ pub fn install_plugin(roots: PluginRoots, request: Install) -> PluginIdentity ne
         forget(mut user, key)
         if count != user.store.grants.len() { commit_store(user)? }
     }
-    if request.trust { revision.store.grants.push(key) }
     revision.store.packages.push(row)
     commit_store(revision)?
     PluginIdentity { name, scope: scope_name(request.scope), digest: package.digest }
 }
 
-@derive(Copy)
-pub enum PluginEdit { Remove, Unlink, Grant, Revoke }
+pub enum PluginEdit { Remove, Unlink, Grant(str), Revoke }
 
 pub struct Edit {
     pub name: str
@@ -151,7 +148,11 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails {
     let index = revision.store.packages.find_index { row => row.name == edit.name } ?? fail .Missing
     let row = revision.store.packages[index].clone()
     let digest = match edit.action {
-        .Grant => capture_record(row)?.digest,
+        .Grant(reviewed) => {
+            let current = capture_record(row)?.digest
+            if reviewed != current { fail .ConcurrentChange }
+            current
+        },
         .Revoke => "",
         .Remove | .Unlink => {
             if (edit.action is .Unlink) != !row.link.is_empty() { fail .WrongKind }
@@ -162,7 +163,7 @@ pub fn edit_plugin(roots: PluginRoots, edit: Edit) needs { PluginStore } fails {
     let key = consent_for(revision, edit.scope, row, digest)
     let user = if edit.scope == .User { revision.clone() } else { load_store(roots, .User)? }
     forget(mut user, key)
-    if edit.action is .Grant { user.store.grants.push(key) }
+    if edit.action is .Grant(_) { user.store.grants.push(key) }
     // For external scopes revoke first. An interruption can leave an untrusted
     // registration, never a grant for a removed registration.
     if user.before != "" || !user.store.grants.is_empty() { commit_store(user)? }

@@ -19,7 +19,20 @@ pub struct DeclaredRequest {
 
 pub enum HostAction { Exec(ServiceArgv), Read(ProjectRead), AppInfo }
 
-pub struct RequestOwner { pub name: str, pub digest: str, pub command: str, pub subscriber: bool = false }
+pub struct RequestOwner {
+    pub name: str
+    pub digest: str
+    pub command: str
+    pub subscriber: bool = false
+    priv registration: Option<Consent> = .None
+}
+
+pub fn RequestOwner.installed(owner: RequestOwner) -> bool { owner.registration.is_some() }
+
+priv fn request_owner(package: PackageSnapshot, command: str) -> RequestOwner {
+    RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(),
+        command: command.clone(), registration: package.registration.clone() }
+}
 
 @derive(std.Json)
 pub struct ServiceOutput { pub exitCode: i64, pub stdout: str, pub stderr: str }
@@ -98,19 +111,18 @@ priv fn public_text(text: str) -> bool {
     true
 }
 
-priv fn checked_worker(source: str, input: str) -> str needs { PluginWorker } fails { PluginError } {
+priv fn checked_worker(owner: RequestOwner, source: str, input: str) -> str needs { PluginWorker } fails { PluginError } {
     if input.len() > 65536 { fail .Arguments }
-    let wire = PluginWorker.execute(source, input)?
+    let wire = PluginWorker.execute(owner, source, input)?
     if wire.len() > 65534 || !(distinct_keys(std.json.Cursor.new(wire), 0) ?? false) { fail .Execution }
     wire
 }
 
 priv fn run_steps(package: PackageSnapshot, move input: StepInput, move allowed: Vec<str>) -> StepOutcome
     needs { PluginWorker, PluginBroker } fails { PluginError } {
-    let owner = RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(),
-        command: input.command.clone() }
+    let owner = request_owner(package, input.command)
     for step in 0..8 {
-        let wire = checked_worker(package.source, std.json.encode(input))?
+        let wire = checked_worker(owner, package.source, std.json.encode(input))?
         let kind = std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution
         match kind {
             "result" => {

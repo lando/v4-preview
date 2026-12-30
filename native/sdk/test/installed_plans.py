@@ -16,7 +16,7 @@ from .native_plugins import SDK, Shell
 def mail(cli: Shell) -> None:
     """The SMTP primary must not steal the HTTP route from the UI."""
     shutil.copy(SDK / "mail/.lando.yml", cli.cwd)
-    cli.run("plugin:add", SDK / "mail", "--trust")
+    cli.install(SDK / "mail")
     plan = json.loads(cli.run("plugin:plan", "--full"))
     service = plan["services"]["mail"]
     assert service["artifact"] == {"kind": "ref", "ref": "docker.io/axllent/mailpit:v1.30.1"}
@@ -51,7 +51,7 @@ def inherited(cli: Shell) -> None:
         "  web: {type: edge, image: 'alpine:3', home: false, ports: ['17000:7000']}\n"
         "  peer: {type: compose, image: 'alpine:3'}\n"
     )
-    cli.run("plugin:add", root, "--trust")
+    cli.install(root)
     plan = json.loads(cli.run("plugin:plan", "--full"))
     web = plan["services"]["web"]
     assert web["type"] == "compose" and web["serviceTypeId"] == "edge"
@@ -72,7 +72,7 @@ def postgres(cli: Shell) -> None:
     """Late HTTP publication keeps the parent's TCP identity and private credentials."""
     app = cli.cwd / ".lando.yml"
     shutil.copy(SDK / "endpoint-postgres/.lando.yml", app)
-    cli.run("plugin:add", SDK / "endpoint-postgres", "--trust")
+    cli.install(SDK / "endpoint-postgres")
     plan = json.loads(cli.run("plugin:plan", "--full"))
     web = plan["services"]["web"]
     assert web["type"] == "postgres" and web["serviceTypeId"] == "endpoint-postgres"
@@ -100,7 +100,7 @@ def worker_plan(cli: Shell) -> None:
     """A declared project read must reach the admitted plan, not just inspection."""
     shutil.copy(SDK / "resolver/.lando.yml", cli.cwd)
     (cli.cwd / "release.txt").write_text("v4.1\n")
-    cli.run("plugin:add", SDK / "resolver", "--trust")
+    cli.install(SDK / "resolver")
     cli.refuse("PluginCapabilityError", "plugin:plan", "--full")
     plan = json.loads(cli.run("plugin:plan", "--full", "--allow-file=release-web:release.txt"))
     assert plan["services"]["web"]["environment"]["RELEASE"] == "v4.1"

@@ -84,14 +84,14 @@ if Path("cli/recipes.blood").is_file():
 catalog = json.loads(Path("catalog.json").read_text())
 # Native plugin commands use the same catalog and collision checks as core.
 native_plugins = {
-    "add": ("PATH [--trust] [--scope=user|system|app]", "Install a native plugin from a directory or tarball."),
-    "link": ("[PATH] [--trust]", "Use a local plugin checkout without copying it."),
+    "add": ("PATH [--scope=user|system|app]", "Install a native plugin from a directory or tarball."),
+    "link": ("[PATH]", "Use a local plugin checkout without copying it."),
     "unlink": ("NAME", "Stop using a linked plugin checkout."),
     "list": ("", "List the selected plugin versions, digests and trust status."),
     "plan": ("[--full|--contributions] [--allow-file=TYPE:PATH]", "Resolve the current app with trusted plugin service types."),
     "remove": ("NAME [--scope=user|system|app]", "Remove a plugin and revoke its grant."),
     "test": ("[PATH] [-- ARGS...]", "Test a local plugin without installing it."),
-    "trust": ("NAME|list|revoke NAME [--scope=user|system|app]", "Manage content-bound native plugin grants."),
+    "trust": ("NAME --digest=SHA256|list|revoke NAME [--scope=user|system|app]", "Manage content-bound native plugin grants."),
 } if Path("cli/installed_registry.blood").is_file() else {}
 for verb in native_plugins:
     canonical, alias = f"meta:plugin:{verb}", f"plugin:{verb}"

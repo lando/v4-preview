@@ -156,7 +156,7 @@ pub fn Plugins.app_edits(plugins: Plugins, id: str, facts: EditFacts) -> Vec<Plu
 
 priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: ServiceInput) -> TypeResolution
     needs { PluginWorker, ResolverFiles } fails { PluginError } {
-    let owner = RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(), command: def.id.clone() }
+    let owner = request_owner(package, def.id)
     let files: Vec<FileInput> = []
     for file in def.projectFiles {
         let .Some(reply) = ResolverFiles.read(owner, file)? else {
@@ -168,7 +168,7 @@ priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: Service
     }
     let step = ResolveStep { name: input.name.clone(), appName: input.appName.clone(), dataName: input.dataName.clone(),
         service: input.service.clone(), host: input.host.clone(), projectFiles: files }
-    let wire = checked_worker(package.source, std.json.encode(step))?
+    let wire = checked_worker(owner, package.source, std.json.encode(step))?
     let resolution = std.json.decode<TypeResolution>(wire) ?? fail .Execution
     validate_resolution(resolution, package.manifest.serviceFeatures)?
     resolution
