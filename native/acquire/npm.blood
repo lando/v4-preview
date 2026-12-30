@@ -115,7 +115,9 @@ priv fn npm(input: ExactNpm) -> Snapshot
     defer cleanup(e.stage)
     let tree = std.path.join(std.path.join(e.stage, "entry"), "tree")
     std.sys.Fs.make_dir_all(tree) ?? fail .Cache
-    extract(bytes, tree)?
+    let path = std.path.join(e.stage, "package.tgz")
+    create(path, bytes.view_of(), 0o600)?
+    extract(path, e.stage, tree)?
     let package = Index { path: index, frame: std.json.encode(NpmFrame { version: 1, data }), integrity: input.integrity.clone() }
     publish(e, dist.tarball, .Some(package))?
 }

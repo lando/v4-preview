@@ -230,10 +230,7 @@ priv fn acquire_input(input: Input, kind: Kind) -> Snapshot
         .Err(.Checksum) => fail .ChecksumMismatch,
         .Err(error) => fail .FetchFailed(error),
     }
-    if kind == .Archive {
-        let data = std.sys.Fs.read_regular_bounded_nofollow(blob.path, LIMIT) ?? fail .ExtractFailed
-        extract(data, tree)?
-    }
+    if kind == .Archive { extract(blob.path, e.stage, tree)? }
     publish(e, input.url, .None)?
 }
 
