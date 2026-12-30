@@ -385,7 +385,7 @@ pub fn env_from_names(names: Vec<str>) -> Scope needs { std.sys.Env } {
     Scope { env }
 }
 
-pub fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
+priv fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
     let doc = config.document()
     let roots: Vec<u64> = []
     let names: Vec<str> = []
