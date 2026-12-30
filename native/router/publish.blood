@@ -58,7 +58,7 @@ pub fn read_route_snapshot(paths: RoutePaths, owner: Owner, domain: str) -> Resu
     })
 }
 
-fn ensure_dashboard_file(held: std.sys.Fs.Lock, paths: RoutePaths, domain: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+fn ensure_dashboard_file(held: state.LockHandle, paths: RoutePaths, domain: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let content = render_traefik_dashboard_config(domain)
     let file = dashboard_config_file(proxy_paths(paths))
     match read_optional(file.clone())? {
@@ -91,7 +91,7 @@ pub fn render_traefik_fallback_config() -> str {
     ]))]))
 }
 
-fn ensure_fallback_file(held: std.sys.Fs.Lock, paths: RoutePaths) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+fn ensure_fallback_file(held: state.LockHandle, paths: RoutePaths) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let content = render_traefik_fallback_config()
     let file = fallback_config_file(proxy_paths(paths))
     match read_optional(file.clone())? {
@@ -102,7 +102,7 @@ fn ensure_fallback_file(held: std.sys.Fs.Lock, paths: RoutePaths) -> Result<(), 
     replace_locked(held, file, content, 420)
 }
 
-fn remove_app_certificates(held: std.sys.Fs.Lock, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
+fn remove_app_certificates(held: state.LockHandle, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
     let files = app_certificate_files(proxy_paths(paths), owner)
     let _ = remove_locked(held, files.0)?
     let _ = remove_locked(held, files.1)?
@@ -173,7 +173,7 @@ pub fn prepare_tls_files(
 }
 
 fn publish_routes(
-    held: std.sys.Fs.Lock,
+    held: state.LockHandle,
     paths: RoutePaths,
     owner: Owner,
     domain: str,
@@ -232,7 +232,7 @@ pub fn replace_routes(
     let routes = intent.routes.clone()
     let advertised = AdvertisedPorts { http: PreparedIngress.http(ingress), https: PreparedIngress.https(ingress) }
     let lock = acquire_route_lock(paths.clone())?
-    defer std.sys.Fs.Lock.release(lock)
+    defer lock.release()
     let p = proxy_paths(paths.clone())
     let file = route_file(p, owner.clone())
     match read_optional(file.clone())? {
@@ -362,10 +362,10 @@ pub fn apply_routes(
     replace_routes(RouteIntent { owner: owner.clone(), routes: routes.clone() }, prepared_ingress(advertised.http, advertised.https), paths, caroot)
 }
 
-pub fn withdraw_routes(paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawal, RouteError> needs { std.sys.Fs, std.os.Libc } {
+pub fn withdraw_routes(paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawal, RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
     let recorded = RouteOwner.owner(owner)
     let lock = acquire_route_lock(paths.clone())?
-    defer std.sys.Fs.Lock.release(lock)
+    defer lock.release()
     let p = proxy_paths(paths.clone())
     let persisted_domain = match read_optional(default_domain_file(p))? { .Some(v) => v, .None => "" }
     let domain = normalize_default_domain(persisted_domain)
@@ -382,7 +382,7 @@ pub fn withdraw_routes(paths: RoutePaths, owner: RouteOwner) -> Result<Withdrawa
 }
 
 /// Withdraw an owner's route definition and leaf pair. Another owner's files are untouched.
-pub fn withdraw_owner_routes(paths: RoutePaths, owner: RouteOwner) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+pub fn withdraw_owner_routes(paths: RoutePaths, owner: RouteOwner) -> Result<(), RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
     match withdraw_routes(paths, owner) {
         .Ok(_) => .Ok(()),
         .Err(e) => .Err(e),
@@ -406,7 +406,7 @@ pub fn is_route_acknowledged(paths: RoutePaths, owner: Owner, digest: str) -> Re
     }
 }
 
-fn acknowledge_route(held: std.sys.Fs.Lock, paths: RoutePaths, owner: Owner, digest: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
+fn acknowledge_route(held: state.LockHandle, paths: RoutePaths, owner: Owner, digest: str) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     if digest.is_empty() { return .Ok(()) }
     let file = route_reload_ack_file(paths.clone(), owner)
     ensure_parent(file.clone())?

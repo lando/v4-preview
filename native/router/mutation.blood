@@ -4,17 +4,27 @@ fn store_io(error: state.StoreError) -> RouteError {
     RouteError.Io { message: error.message.clone() }
 }
 
-fn acquire_route_lock(paths: RoutePaths) -> Result<std.sys.Fs.Lock, RouteError> needs { std.sys.Fs, std.os.Libc } {
+fn acquire_route_lock(paths: RoutePaths) -> Result<state.LockHandle, RouteError> needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
     let lock_dir = std.path.parent(paths.lock_path) ?? "/"
     match ensure_directory(lock_dir, 493) {
         .Ok(_) => {},
         .Err(e) => return .Err(route_io(e.message)),
     }
-    let lock = try { std.sys.Fs.lock_path(paths.lock_path, .Exclusive)? } catch { _ => return .Err(route_io("Unable to acquire the router mutation lock.")) }
-    .Ok(lock)
+    let owner = state.LockOwner {
+        pid: std.sys.Process.pid(),
+        token: "router",
+        created_at_ms: (std.sys.Clock.wall().ns / 1000000).to_u64(),
+        resource: "the router configuration",
+        command: "routes",
+    }
+    match state.lock_acquire(paths.lock_path.clone(), owner, 600000) {
+        .Ok(lock) => .Ok(lock),
+        .Err(.Timeout { .. }) => .Err(route_io("Timed out waiting for the router mutation lock.")),
+        .Err(.Io { message }) => .Err(route_io(message)),
+    }
 }
 
-fn replace_locked(_held: std.sys.Fs.Lock, path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Fs } {
+fn replace_locked(_held: state.LockHandle, path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Fs } {
     let parent = std.path.parent(path) ?? "/"
     match try std.sys.Fs.make_dir_all(parent.clone()) {
         .Ok(_) => {},
@@ -26,7 +36,7 @@ fn replace_locked(_held: std.sys.Fs.Lock, path: str, content: str, mode: u32) ->
     }
 }
 
-fn remove_locked(_held: std.sys.Fs.Lock, path: str) -> Result<state.Removal, RouteError> needs { std.sys.Fs } {
+fn remove_locked(_held: state.LockHandle, path: str) -> Result<state.Removal, RouteError> needs { std.sys.Fs } {
     match state.remove_file(path) {
         .Ok(result) => .Ok(result),
         .Err(e) => .Err(store_io(e)),
@@ -37,13 +47,13 @@ fn withdrawal_obligation_file(paths: RoutePaths, owner: Owner) -> str {
     "${paths.global_app_root}/proxy-traefik/pending-withdrawals/${owner.owner_key}.json"
 }
 
-fn persist_withdrawal_obligation(held: std.sys.Fs.Lock, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
+fn persist_withdrawal_obligation(held: state.LockHandle, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
     let file = withdrawal_obligation_file(paths, owner.clone())
     let body = "{\"id\":${json_quote(owner.id)},\"ownerKey\":${json_quote(owner.owner_key)}}\n"
     replace_locked(held, file, body, 384)
 }
 
-fn clear_withdrawal_obligation(held: std.sys.Fs.Lock, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
+fn clear_withdrawal_obligation(held: state.LockHandle, paths: RoutePaths, owner: Owner) -> Result<(), RouteError> needs { std.sys.Fs } {
     let _ = remove_locked(held, withdrawal_obligation_file(paths, owner))?
     .Ok(())
 }

@@ -119,7 +119,7 @@ pub fn accepts_owner_graph(snapshot: str, owner: Owner, routes: Vec<plan.RoutePl
 }
 
 fn fetch_failure(error: fetch.Failure) -> RouteError {
-    RouteError.Acceptance { classification: "probe-failed" }
+    RouteError.Acceptance { classification: "probe-failed:${std.text.show(error)}" }
 }
 
 fn http_exchange(url: str, move trust: fetch.Trust) -> Result<(u16, str), RouteError>
@@ -139,7 +139,7 @@ fn http_exchange(url: str, move trust: fetch.Trust) -> Result<(u16, str), RouteE
         .None
     }) {
         .Ok(_) => .Ok((status, body)),
-        .Err(e) => .Err(fetch_failure(e)),
+        .Err(e) => .Err(RouteError.Acceptance { classification: "probe-failed:${url}:${std.text.show(e)}" }),
     }
 }
 
@@ -164,41 +164,64 @@ fn live_advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> nee
 }
 
 /// Live Traefik graph plus HTTP and TLS probes through `fetch.stream`.
-pub layer TraefikProof: RouteProof needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots } {
+pub layer TraefikProof: RouteProof needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots, std.sys.Clock } {
     fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> {
         live_advertised(paths)
     }
     fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError> {
         let domain = if expected.domain.is_empty() { "lndo.site" } else { expected.domain.clone() }
-        let trust = fetch.Trust { trust_host: false, allow_private_hosts: ["127.0.0.1", "localhost"] }
-        let raw = http_exchange("http://traefik.${domain}:${advertised.http}/api/rawdata", trust.clone())?
-        if raw.0 != 200 { return .Err(RouteError.Acceptance { classification: "graph-mismatch" }) }
-        if !accepts_owner_graph(raw.1, RouteOwner.owner(expected.owner.clone()), expected.routes.clone()) {
-            return .Err(RouteError.Acceptance { classification: "graph-mismatch" })
+        let trust = fetch.Trust { trust_host: false, allow_private_hosts: ["127.0.0.1", "localhost"], proxy: .Some(fetch.Proxy {}) }
+        let deadline = std.perf.now_ns() + 30_000_000_000
+        let last = "graph-mismatch"
+        let owner = RouteOwner.owner(expected.owner.clone())
+        let routes = expected.routes.clone()
+        loop {
+            let raw = match http_exchange("http://traefik.${domain}:${advertised.http}/api/rawdata", trust.clone()) {
+                .Ok(v) => v,
+                .Err(e) => {
+                    last = match e { RouteError.Acceptance { classification } => classification.clone(), _ => "probe-failed" }
+                    if std.perf.now_ns() >= deadline { return .Err(RouteError.Acceptance { classification: last }) }
+                    continue
+                },
+            }
+            if raw.0 == 200 && accepts_owner_graph(raw.1, owner, routes) {
+                if expected.https_identities.is_empty() {
+                    return .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https })
+                }
+                if expected.issuer_file.is_empty() {
+                    return .Err(RouteError.Acceptance { classification: "tls-not-current" })
+                }
+                let tls_trust = fetch.Trust {
+                    trust_host: false,
+                    ca_certs: [expected.issuer_file.clone()],
+                    allow_private_hosts: ["127.0.0.1", "localhost"],
+                    proxy: .Some(fetch.Proxy {}),
+                }
+                let names = Vec.new<str>()
+                for host in expected.https_identities {
+                    let sample = proof_hostname(host)
+                    if !names.contains(sample.clone()) { names.push(sample) }
+                }
+                for host in expected.default_names {
+                    if host == expected.domain && host.contains(".") { continue }
+                    let sample = proof_hostname(host)
+                    if !names.contains(sample.clone()) { names.push(sample) }
+                }
+                let tls_ok = true
+                for name in names {
+                    match http_exchange("https://${name}:${advertised.https}/", tls_trust.clone()) {
+                        .Ok(probed) => if probed.0 == 0 { tls_ok = false },
+                        .Err(_) => { tls_ok = false },
+                    }
+                    if !tls_ok { break }
+                }
+                if tls_ok { return .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https }) }
+                last = "tls-not-current"
+            } else {
+                last = "graph-mismatch"
+            }
+            if std.perf.now_ns() >= deadline { return .Err(RouteError.Acceptance { classification: last }) }
+            std.sys.Clock.sleep(std.time.millis(50))
         }
-        if !expected.https_identities.is_empty() {
-            if expected.issuer_file.is_empty() {
-                return .Err(RouteError.Acceptance { classification: "tls-not-current" })
-            }
-            let tls_trust = fetch.Trust {
-                trust_host: false,
-                ca_certs: [expected.issuer_file.clone()],
-                allow_private_hosts: ["127.0.0.1", "localhost"],
-            }
-            let names = Vec.new<str>()
-            for host in expected.https_identities {
-                let sample = proof_hostname(host)
-                if !names.contains(sample.clone()) { names.push(sample) }
-            }
-            for host in expected.default_names {
-                let sample = proof_hostname(host)
-                if !names.contains(sample.clone()) { names.push(sample) }
-            }
-            for name in names {
-                let probed = http_exchange("https://${name}:${advertised.https}/", tls_trust.clone())?
-                if probed.0 == 0 { return .Err(RouteError.Acceptance { classification: "tls-not-current" }) }
-            }
-        }
-        .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https })
     }
 }

@@ -44,13 +44,22 @@ fn publish_plan(global_root: str, caroot: str, text: str) -> u8
             0
         },
         .Err(e) => {
-            let _ = write_out("{\"ok\":false}\n")
+            let tag = match e {
+                router.RouteError.Acceptance { classification } => classification.clone(),
+                router.RouteError.Io { message } => message.clone(),
+                router.RouteError.Certificate { message, remediation: _ } => message.clone(),
+                router.RouteError.RootUnavailable { message, remediation: _ } => message.clone(),
+                router.RouteError.UncoverableHttps { hostnames } => hostnames.clone(),
+                router.RouteError.UnattributableRouteFile { app } => app.clone(),
+                router.RouteError.InvalidBackendRoot { app } => app.clone(),
+            }
+            let _ = write_out("{\"ok\":false,\"error\":${std.json.encode(tag)}}\n")
             1
         },
     }
 }
 
-fn withdraw_plan(global_root: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc } {
+fn withdraw_plan(global_root: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc } {
     let envelope = match try std.json.Value.parse(text) {
         .Ok(v) => v,
         .Err(_) => return 1,

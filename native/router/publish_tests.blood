@@ -208,6 +208,14 @@ test "stale CAROOT lock file does not block setup" {
     }
 }
 
+test "acquisition state advertises fallback ports from the recorded JSON" {
+    let text = "{\"httpPort\":8008,\"httpsPort\":4444,\"mode\":\"fallback\"}"
+    let state = parse_acquisition_state(text)
+    let .Some(parsed) = state else { assert false; return }
+    assert parsed.http_port == Option.Some(8008)
+    assert parsed.https_port == Option.Some(4444)
+}
+
 test "live graph comparison requires every owner router and no leftover slug" {
     let owner = owned(test_owner("alpha", "/srv/alpha"))
     let routes = Vec.new<plan.RoutePlan>()
