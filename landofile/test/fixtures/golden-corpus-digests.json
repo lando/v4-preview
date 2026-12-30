@@ -427,6 +427,10 @@
       "digest": "c2089eedcf7a576ef5f485c26c900a192af356fb02703b4b6d2f0ac9c01a82d1"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-reserved-workspace",
+      "digest": "e49efe9be02afde4041b7ed66bc85d434acb3233414cfa986a15897b95da3557"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-script-names",
       "digest": "73a32af6a646f9952a3099689e2624c4f7b8f247649d5841a9e2844a31fff7c5"
     },

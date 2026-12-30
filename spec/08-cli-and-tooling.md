@@ -30,7 +30,7 @@ Canonical ids use one colon-form token, `<namespace>:<segments…>`. Multi-segme
 | `apps` | Installation-wide discovery and multi-app operations (§8.2) | `apps:list`, `apps:init` |
 | `meta` | Lando configuration, plugins, setup, and distribution | `meta:config`, `meta:plugin:add` |
 
-Plugins MAY contribute to core namespaces or a plugin-owned topic; a plugin-owned topic SHOULD match manifest `cspace:`. `app`, `apps`, `meta`, and top-level `plugin` are reserved. Plugin management lives under `meta:plugin:*`, and plugin topics MUST NOT shadow core namespaces.
+Plugins MAY contribute to core namespaces or a plugin-owned topic subject to the manifest's reserved command namespaces (§9.4); a plugin-owned topic SHOULD match manifest `cspace:`. Plugin management lives under `meta:plugin:*`, and plugin topics MUST NOT shadow core namespaces.
 
 Canonical ids determine lifecycle names `cli-<canonical-id>-<phase>`, generated docs, and `command` cache keys (§3.5, §11.4, §12.1). The parser requires colon form except for §8.4.1 compatibility forms. Native routing reserves a bare namespace head only when a registered canonical id or colon-qualified alias owns it; an otherwise valid `app:<tool>` remains eligible for app-command-cache routing.
 
