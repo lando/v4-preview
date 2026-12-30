@@ -228,10 +228,11 @@ fn lint(inv: Invocation) -> support.Response needs { EnvironmentNames, std.sys.F
     let .Ok(.Found(root)) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else { return unsupported(inv) }
     if !view_path(root) || ui.redactor([]).text(root) != root { return unsupported(inv) }
     let .Ok(entries) = try std.sys.Fs.list(root) else { return unsupported(inv) }
+    let data = std.sys.Fs.resolve(paths.roots.user_data_root) ?? paths.roots.user_data_root.clone()
     // Adjacent files can add scripts, dotenv data, includes or additional layers.
     for entry in entries {
         if entry.name != ".lando.yml" && entry.name != "README.md" && entry.name != "LICENSE" {
-            return unsupported(inv)
+            if !lint_lock_only(std.path.join(root, entry.name), data) { return unsupported(inv) }
         }
     }
     let path = std.path.join(root, ".lando.yml")
