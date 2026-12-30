@@ -5,6 +5,7 @@ pub struct DatabaseVolume {
     priv topology: plan.AppPlanBase,
     priv target: RetainedStore,
     priv volume: OwnedVolume,
+    priv engine: EngineIdentity,
     pub image_identity: str,
 }
 
@@ -20,7 +21,7 @@ fn volume_publication_path(paths: state.Paths, key: str) -> str {
     state.join_for(paths.host, [paths.roots.user_data_root.clone(), "volume-publication", "${sha256_hex(key)}.json"])
 }
 
-priv fn reprove_database_volume(database: DatabaseVolume) -> ()
+fn reprove_database_volume(database: DatabaseVolume) -> ()
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let current = locate_retained_volume(database.check, database.topology, database.target.store)?
     if !(current is .Some(volume) && owned_volume_generation(volume) == database.generation()) ||
@@ -31,7 +32,7 @@ priv fn reprove_database_volume(database: DatabaseVolume) -> ()
 
 pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan,
     service: str, token: CancelToken, before_stop: (OwnedContainer, bool) -> Result<T, Failure>,
-    use: (DatabaseVolume, T) -> Result<(), Failure>)
+    use: (DatabaseVolume, T) -> Result<(), Failure>, after_resume: (OwnedContainer) -> Result<(), Failure>)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
         std.sys.Process, state.StateHost } fails { Failure } {
     let topology = record.topology()
@@ -72,17 +73,27 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
         if old.Running { stop_container(client, id, control)? }
         let result = try {
             let database = DatabaseVolume { check: check.clone(), topology: topology.clone(), target: target.clone(),
-                volume, image_identity: container.Image.clone() }
+                volume, engine: engine.identity(), image_identity: container.Image.clone() }
             reprove_database_volume(database)?
             use(database, observed)?
         }
         if old.Running {
+            // A failed writer may have crossed the on-volume commit point.
+            match try std.sys.Fs.lstat(marker) {
+                .Err(error) => if !(error.kind is .NotFound) { fail unsettled_database() },
+                .Ok(_) => fail unsettled_database(),
+            }
             let resume_control = engineapi.Control { deadline_ms: 30000 }
             start_container(client, id, resume_control)?
             wait_ready(client, topology, service_plan, id, resume_control)?
+            after_resume(owned)?
         }
         result?
     } })?
+}
+
+priv fn unsettled_database() -> Failure {
+    .Refused { message: "The database publication is unsettled. Its server was left stopped; recover the volume before opening it." }
 }
 
 const EXPORT_DATABASE_VOLUME: str = r####"set -eu
@@ -125,7 +136,7 @@ priv fn archive_attach(client: Client, id: str, control: engineapi.Control, emit
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "attach"]),
         [("stream", "true"), ("stdout", "true"), ("stderr", "true")])
-    let req = engineapi.Request { method: .Post, path: "${prefix(client.runtime)}$path", control, upgrade: true }
+    let req = engineapi.Request { method: .Post, path: "${prefix(client)}$path", control, upgrade: true }
     let channel = match try engineapi.open_duplex(mutation_endpoint(client)?, req) {
         .Ok(open) => open,
         .Err(error) => fail transport("volume.archive.attach", error),

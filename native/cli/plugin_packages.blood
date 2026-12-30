@@ -26,11 +26,11 @@ priv fn source_refusal(id: str, inv: Invocation, error: acquire.Failure) -> supp
     }
     let message = "Could not acquire the plugin."
     let reason = std.text.show(error).replace("Failure.", "")
-    if inv.format == "text" { return support.failure("$message $reason: $remedy", 2) }
+    if inv.format == "text" { return support.failure("$message $reason: $remedy", 1) }
     let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
         error: ui.TaggedError { tag: "PluginSourceError", message, reason: .Some(reason), remediation: remedy },
     }) }
-    support.Response { text: ui.json_envelope(doc), status: 2 }
+    support.Response { text: ui.json_envelope(doc), status: 1 }
 }
 
 @derive(std.Json)

@@ -23,6 +23,11 @@ fn plan_changes(plan: SetupPlan) -> Vec<str> {
 
 pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<SetupPlan, Failure>
     needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    plan_setup_with_manager(installation, options, [])
+}
+
+pub fn plan_setup_with_manager(installation: state.Paths, options: SetupOptions, offers: Vec<ManagerOffer>) -> Result<SetupPlan, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     if options.provider != "lando" {
         return .Err(config_failure(
             "Native setup implements only the lando managed provider; requested provider is ${options.provider}.",
@@ -68,7 +73,8 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     }
     let base_pair = match resolve_runtime_base(installation.clone()) {
         .Ok(value) => value,
-        .Err(failure) => return .Err(failure),
+        .Err(failure) => if offers.any({ offer => offer.kind is .Linger { .. } }) { ("", "") }
+            else { return .Err(failure) },
     }
     let base = base_pair.0.clone()
     let private_dir = base_pair.1.clone()
@@ -158,6 +164,7 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     let host_path = host_value("PATH")
     let installed = installed_bundle_matches(paths, plan.bundle)
     if installed {
+        ensure_nft(paths, plan.platform)?
         let generation_ok = adopt_healthy_generation(paths.clone())?
         if generation_ok {
             let healthy_pid = inspect_healthy(paths.clone(), plan.private_runtime_dir.clone(), host_path.clone(), uid, RUNTIME_VERSION.clone())
@@ -184,7 +191,8 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
         let published = publish_candidate(bundle, paths.clone())?
         mut_published = .Some(published)
     }
-    match write_containers_conf(paths.clone()) {
+    let helpers: Result<(), Failure> = if installed { .Ok(()) } else { ensure_nft(paths, plan.platform) }
+    match helpers.and_then({ move _ => write_containers_conf(paths.clone()) }) {
         .Ok(_) => {},
         .Err(failure) => {
             if mut_published is .Some(published) {
@@ -257,12 +265,6 @@ pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let plan = approved.plan.clone()
-    let nft_found = for directory in host_value("PATH").split(":") {
-        if !directory.starts_with("/") { continue }
-        if (try std.sys.Fs.stat(std.path.join(directory, "nft"))) is .Ok(info) &&
-            info.kind is .File && (info.mode & 73u16) != 0 { break true }
-    } else { false }
-    if !nft_found { return .Err(.UnportedSetup { features: ["managed nftables helper provisioning (no executable nft on PATH)"] }) }
     match state.with_provider_launch_lock(plan.paths.clone(), { => record_setup(plan) }) {
         .Ok(result) => result,
         .Err(error) => .Err(lock_failure(error)),

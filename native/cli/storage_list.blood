@@ -1,0 +1,142 @@
+namespace lando
+
+priv struct ListedMount {
+    service: str,
+    target: str,
+    subpath: bool,
+    home: bool,
+    shadow: bool,
+    database: str,
+}
+
+priv fn database_family(service: plan.ServicePlan, target: str) -> str {
+    let .Some(.Connection(db)) = service.database else { return "" }
+    match db.family {
+        .Postgres if target == "/var/lib/postgresql/data" => "postgres",
+        .Mysql if target == "/var/lib/mysql" => "mysql",
+        .Mariadb if target == "/var/lib/mysql" => "mariadb",
+        .Mongodb if target == "/data/db" => "mongodb",
+        .Mssql if target == "/var/opt/mssql" => "mssql",
+        _ => "",
+    }
+}
+
+priv fn listed_mounts(topology: plan.AppPlanBase, store: str) -> Vec<ListedMount> {
+    let mounts: Vec<ListedMount> = []
+    let seen = Set.new<str>()
+    for name in topology.services.keys_view() {
+        let .Some(service) = topology.services.lookup(name.clone()) else { continue }
+        for entry in service.mounts {
+            let .Volume(mount) = entry else { continue }
+            if mount.store != store { continue }
+            if !seen.insert("${service.name}\0${mount.target}") { continue }
+            mounts.push(ListedMount { service: service.name.clone(), target: mount.target.clone(),
+                subpath: mount.subpath.is_some(), shadow: mount.origin is .Some(.Derived),
+                home: service.home is .Some(.Persisted(home)) && home.store == store,
+                database: database_family(service, mount.target) })
+        }
+    }
+    mounts
+}
+
+priv fn planned_storage(topology: plan.AppPlanBase, reason: str, id: str, inv: Invocation) -> support.Response {
+    let out = std.json.Writer.new()
+    let rows: Vec<Vec<str>> = []
+    out.begin_object()
+    out.field_str("app", topology.name)
+    out.key("stores")
+    out.begin_array()
+    for store in topology.stores {
+        let mounts = listed_mounts(topology, store.name)
+        let cache = store.kind is .Some(.Cache)
+        let global = store.scope == .Global
+        let role = if cache { "cache" }
+            else if mounts.get_cloned(0) is .Some(first) {
+                if first.home { "home" } else if first.shadow { "shadow" } else { "data" }
+            } else { "data" }
+        let database = if mounts.find({ mount => !mount.database.is_empty() }) is .Some(mount) { mount.database.clone() } else { "" }
+        let contents = if !database.is_empty() { "$database data" } else { match role {
+            "cache" => "shared cache", "home" => "home directory", "shadow" => "shadow volume", _ => "data",
+        } }
+        let shown = "${store.name} (unknown)"
+        out.begin_object()
+        out.field_str("store", store.name)
+        out.field_str("scope", match store.scope { .Service => "service", .App => "app", .Global => "global" })
+        if !database.is_empty() { out.field_str("databaseFamily", database) }
+        out.field_str("role", role)
+        out.key("mounts")
+        out.begin_array()
+        if mounts.is_empty() { rows.push(["-", "-", contents.clone(), "kept (unmounted)", shown.clone()]) }
+        for mount in mounts {
+            let peers = mounts.any { peer => peer.service != mount.service }
+            let subpath = mounts.any { peer => peer.service == mount.service && peer.subpath }
+            let home = mounts.any { peer => peer.service == mount.service && peer.home }
+            let reset = if cache { "cache" } else if global { "global" } else if subpath { "subpath" }
+                else if home { "home" } else if peers { "shared" } else { "replaced" }
+            let path = !cache && !global && !mount.subpath
+            let disposition = match reset {
+                "replaced" => "replaced",
+                "shared" => if path { "kept (shared; name every service or use --path)" } else { "kept (shared; name every service)" },
+                _ => "kept ($reset${if path { "; --path replaces it" } else { "" }})",
+            }
+            out.begin_object()
+            out.field_str("service", mount.service)
+            out.field_str("target", mount.target)
+            out.field_str("serviceReset", reset)
+            out.field("pathReset", path)
+            out.end_object()
+            rows.push([ui.escape_diagnostic(mount.service), ui.escape_diagnostic(mount.target), contents.clone(), disposition, shown.clone()])
+        }
+        out.end_array()
+        out.field_str("presence", "unknown")
+        out.end_object()
+    }
+    out.end_array()
+    out.key("unused")
+    out.begin_object()
+    out.field("observed", false)
+    out.field_str("reason", reason)
+    out.end_object()
+    out.end_object()
+    let cols = [ui.Column { label: label.clone() } for label in ["SERVICE", "PATH", "CONTENTS", "RESET", "VOLUME"]]
+    let table = ui.plain_block(ui.table(cols, rows, "SERVICE  PATH  CONTENTS  RESET  VOLUME"))
+    let safe = ui.redactor([]).value(json_value(out.finish())) ?? return not_implemented(id, inv)
+    safe_config_result(id, inv, safe, ui.redactor([]).text("$table\n\nUnused volumes:\n  $reason"))
+}
+
+fn storage_list(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if refused_output(id, spec, inv) is .Some(error) { return error }
+    if !inv.rest.is_empty() { return not_implemented(id, inv) }
+    let .Some(root) = inv.project_root else { return not_implemented(id, inv) }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let .Ok(.None) = try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) else { return not_implemented(id, inv) }
+    let loaded = landofile.inspect_without_environment(root)
+    let .Ready(scoped) = loaded.outcome else { return not_implemented(id, inv) }
+    if !uses_only_authored_layers(scoped, loaded.authored_sources) { return not_implemented(id, inv) }
+    let .Ok(document) = planner.project_document(scoped) else { return not_implemented(id, inv) }
+    let .Ok(host) = try ops.host_facts() else { return not_implemented(id, inv) }
+    let owner = planner.app_identity_key("owner", root)
+    let .Ok(.None) = state.read_app_data_identity(paths, owner) else { return not_implemented(id, inv) }
+    let config = planner.PlanConfig { data_root: paths.roots.user_data_root.clone(), data_name: document.name.clone(),
+        host_provider: std.sys.Env.var("LANDO_PROVIDER") ?? "lando", resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
+        files: ops.project_files(root, document) }
+    let .Ok(topology) = try planner.plan_app(scoped, host, config) else { return not_implemented(id, inv) }
+    if topology.provider != "lando" { return not_implemented(id, inv) }
+    for name in topology.services.keys_view() {
+        let .Some(service) = topology.services.lookup(name.clone()) else { return not_implemented(id, inv) }
+        if service.extensions.contains("@lando/core/dependency-environment") ||
+            (service.provenance is .Some(provenance) && (provenance.contains("clonedBy") || provenance.contains("derivedFrom"))) {
+            return not_implemented(id, inv)
+        }
+    }
+    let reason = if setup.prove_managed_idle(paths) { "The container runtime is idle." }
+        else if (try std.sys.Fs.lstat("${paths.runtime_bin_dir}/podman")) is .Err(error) && error.kind is .NotFound {
+            "The managed runtime bundle is not installed."
+        } else { return not_implemented(id, inv) }
+    planned_storage(topology, reason, id, inv)
+}

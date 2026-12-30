@@ -34,14 +34,14 @@ def preflight(cli: Shell) -> None:
     cli.allow("sequence", "write")
     command = ("sequence:run", "--allow-request=write", "--allow-request=read", "--format=json")
     # Without preflight the first exec would try to open the absent engine.
-    refused = json.loads(cli.run(*command, status=2))["error"]
+    refused = json.loads(cli.run(*command, status=1))["error"]
     assert refused["_tag"] == "PluginCapabilityError" and refused["effectsStarted"] == 0, refused
     receipt = cli.run("plugin:trust", "sequence", f"--app={cli.cwd}",
                       f"--digest={row['digest']}", f"--effects={read['digest']}")
     assert json.loads(receipt)["disclosure"] == "file-contents"
     cli.refuse("PluginDocumentError", *command[:-1])
     (cli.cwd / "report").write_text("ready")
-    oversized = json.loads(cli.run(*command, "a" * 33000, status=2))["error"]
+    oversized = json.loads(cli.run(*command, "a" * 33000, status=1))["error"]
     assert oversized["_tag"] == "PluginLimitError" and oversized["effectsStarted"] == 0, oversized
 
 

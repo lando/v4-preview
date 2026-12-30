@@ -547,9 +547,10 @@ pub fn render_text(report: Report, options: RenderOptions) -> str {
     }
     if !report.skipped.is_empty() {
         lines.push("Skipped:")
+        let safe = ui.redactor([])
         for skip in report.skipped {
             let label = skip.check ?? skip.section
-            lines.push("$label: SKIPPED")
+            lines.push(safe.text("$label: SKIPPED"))
             if skip.check is .Some(_) { lines.push("section: ${skip.section}") }
             lines.push("reason: ${skip.reason}")
         }

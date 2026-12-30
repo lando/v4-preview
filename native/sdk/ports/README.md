@@ -8,8 +8,8 @@ python3 -B -m sdk.test.ports dist/lando
 ```
 
 The check uses new homes and app directories. It tests the listener
-configuration, template scopes and errors, and notification policy on a
-refused start. A broken second observer must neither erase the first
+configuration, template scopes and errors, and notification routing for
+failed lifecycle operations. A broken second observer must neither erase the first
 observer's event nor change the refusal.
 
 ## Try a package
@@ -27,8 +27,10 @@ names below go in `x-lando-plugins`. Review the files before granting access.
 * **`@outside/notify-lando`**: install [notify](notify). Run
   `LANDO_NOTIFY_THRESHOLD_MS=0 lando start --format=ndjson` in a disposable
   app. Look for `notify.desktop` before the result. The event requests a
-  notification. It doesn't prove the desktop displayed one. The native CLI
-  forwards streamed start outcomes, not every command the policy recognizes.
+  notification. It doesn't prove the desktop displayed one. For restart,
+  stop and destroy, use `--renderer=json` and read the notification from
+  stderr. Start and rebuild also support that route for single-document
+  output. Installation commands don't select app observers.
 * **`@outside/template-mustache`**: build the package as shown below.
   [The renderer](mustache/render.js) uses the supplied Landofile context
   for `scope: "landofile"` and only `vars` for other scopes. This is an

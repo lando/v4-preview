@@ -92,6 +92,21 @@ def literal(text):
         raise SystemExit("Unsafe catalog string delimiter")
     return 'r#"' + text + '"#'
 
+if Path("setup/nft.blood").is_file():
+    nft = json.loads(Path("../plugins/provider-lando/nft-versions.json").read_text())
+    with open("setup/nft-pins.blood", "w") as out:
+        print("namespace setup", file=out)
+        print("const NFT_VERSION: str = " + literal(nft["toolVersion"]), file=out)
+        print("fn nft_packages(platform: str) -> Vec<NftPackage> { match platform {", file=out)
+        for platform, packages in nft["packages"].items():
+            print(f"    {literal(platform)} => [", file=out)
+            for entry in packages:
+                print("        NftPackage { " + ", ".join([
+                    "url: " + literal(entry["url"]), "sha256: " + literal(entry["sha256"]),
+                    "size: " + str(entry["sizeBytes"]), "filename: " + literal(entry["filename"]),
+                ]) + " },", file=out)
+            print("    ],", file=out)
+        print("    _ => [],\n} }", file=out)
 
 with open("cli/catalog.blood", "w") as out:
     print("namespace lando\n", file=out)
@@ -188,6 +203,11 @@ def write_handlers():
         ("meta:completion", "completion_script(inv)"),
         ("meta:shellenv", "shellenv(inv)"),
         ("app:cache:refresh", "refresh_app_cache(inv)"),
+        ("app:checkpoint:list", "checkpoint_command(id, inv)"),
+        ("app:checkpoint:create", "checkpoint_command(id, inv)"),
+        ("app:storage:list", "storage_list(id, inv)"),
+        ("github-actions:list", "workflow_list(id, inv)"),
+        ("schedule:list", "schedule_list(id, inv)"),
         ("meta:setup", "run_setup(inv)"),
         ("meta:config", "meta_config(id, inv)"),
         ("meta:global:config", "global_config(id, inv)"),

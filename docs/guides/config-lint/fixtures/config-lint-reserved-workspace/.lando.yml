@@ -1,0 +1,9 @@
+# lando-lint: expect-invalid app:config:lint landofile.tooling@tooling.workspace landofile.tooling@tooling.workspace:create
+name: config-lint-reserved-workspace
+tooling:
+  workspace:
+    service: ":host"
+    cmd: echo workspace
+  workspace:create:
+    service: ":host"
+    cmd: echo workspace:create

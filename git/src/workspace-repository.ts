@@ -1,4 +1,4 @@
-import { mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
@@ -17,11 +17,17 @@ import {
   optionalStat,
   pathBytes,
 } from "./inert-git.ts";
-import { hiddenFolderPath, publishFolder } from "./placement.ts";
+import { type OwnedDirectory, openOwnedDirectory } from "./owned-directory.ts";
+import { hiddenFolderPath } from "./placement.ts";
+import {
+  type PrivateBuild,
+  discardPrivateBuild,
+  openPrivateBuild,
+  placePrivateBuild,
+} from "./private-build.ts";
 import { isLiteralGitRef } from "./ref.ts";
 import { worktreeSelectors } from "./repository-config.ts";
 import { GitRepositoryError, repositoryError } from "./repository-error.ts";
-import { removeGitFolder } from "./staging.ts";
 import { readRemotes, seedRefs, workspaceConfig } from "./workspace-seed.ts";
 import {
   type GitWorktreePin,
@@ -46,6 +52,19 @@ const writeGit = (...args: Parameters<typeof gitFs>) => Effect.uninterruptible(g
 
 const gitPath = (path: string) => path.split(sep).join("/");
 
+const requireFullHistory = Effect.fnUntraced(function* (git: Git) {
+  if ((yield* gitOutput(git, ["rev-parse", "--is-shallow-repository"])).trim() !== "false")
+    return yield* new GitRepositoryError({
+      reason: "incomplete-history",
+      message: "The project is a shallow clone, so it does not hold its whole history.",
+      remediation: "Run `git fetch --unshallow` in the project, then retry.",
+    });
+});
+
+/** Refuse a shallow clone, which does not hold the whole history a workspace needs. */
+export const requireCompleteHistory = (host: InertGitHost, pin: GitWorktreePin) =>
+  Effect.scoped(Effect.flatMap(pinnedGit(host, pin), ({ refs }) => requireFullHistory(refs)));
+
 const workspacePathConflict = (message: string, target: string) =>
   new GitRepositoryError({
     reason: "path-conflict",
@@ -59,12 +78,18 @@ const contains = (folder: string, path: string) => {
   return !(inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside));
 };
 
-const resolveDestination = Effect.fnUntraced(function* ({ pin, config }: PinnedGit, path: string) {
+const resolveWorkspaceLocation = Effect.fnUntraced(function* (path: string) {
   const input = resolve(path);
-  const target = join(
-    yield* gitFs(() => realpath(dirname(input)), "The workspace's parent folder is unavailable."),
-    basename(input),
+  const name = basename(input);
+  const parent = yield* gitFs(
+    () => realpath(dirname(input)),
+    "The workspace's parent folder is unavailable.",
   );
+  return { parent, name, target: join(parent, name) };
+});
+
+const resolveDestination = Effect.fnUntraced(function* ({ pin, config }: PinnedGit, path: string) {
+  const { target } = yield* resolveWorkspaceLocation(path);
   const { root, commonDir } = pin;
   const hasMainCheckout = basename(commonDir) === ".git" && config.get("core.bare") !== "true";
   // Containers of an app can write everything in its checkout.
@@ -110,14 +135,25 @@ const lostFiles = Effect.fnUntraced(function* (git: Git, folder: string, scratch
   return lost;
 });
 
+const appendExclude = (file: string, lines: readonly string[]) =>
+  writeGit(async () => {
+    const copied = (await optionalStat(file)) !== undefined;
+    // The copy of a read-only file is read-only too.
+    if (copied) await chmod(file, 0o644);
+    const existing = copied ? await readFile(file, "utf8") : "";
+    const separator = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    await writeFile(file, `${separator}${lines.join("\n")}\n`, { flag: "a", mode: 0o644 });
+  }, "Could not write the workspace's Git metadata.");
+
 /**
  * Create a workspace: an ordinary Git repository with its own history, config and files. Nothing links it to
  * the project afterwards, so its containers cannot reach the project's repository, and moving or deleting
  * the project does not break it.
  *
- * It is built in a hidden folder beside `path` and appears at `path` in one step, complete or not at all.
+ * It is built in a private session folder and appears at `path` in one step, complete or not at all. When
+ * that move cannot work, it is built in a hidden folder beside `path`.
  */
-export const createWorkspaceRepository = (
+export const createWorkspaceRepository = Effect.fnUntraced(function* <E = never, R = never>(
   options: WorkspaceLocation & {
     readonly host: InertGitHost;
     readonly source: GitWorktreePin;
@@ -125,43 +161,70 @@ export const createWorkspaceRepository = (
     readonly commit: string;
     /** The `objects` of a quarantined bundle, when the project itself does not hold the commit. */
     readonly received?: string;
+    /** Extra patterns for the new repository's `info/exclude`, after the project's own lines. */
+    readonly exclude?: readonly string[];
+    /** Runs in the unfinished folder after its files are verified, before it is published. */
+    readonly prepare?: (folder: string) => Effect.Effect<void, E, R>;
   },
-) =>
-  Effect.scoped(
+) {
+  return yield* Effect.scoped(
     Effect.gen(function* () {
       const { host, branch, commit, token } = options;
       if (!isLiteralGitRef(branch) || branch.startsWith("refs/") || branch === "HEAD")
         return yield* repositoryError("ref-conflict", "Choose a valid branch name.");
       const repo = yield* pinnedGit(host, options.source);
       const path = yield* resolveDestination(repo, options.path);
-      if ((yield* gitOutput(repo.refs, ["rev-parse", "--is-shallow-repository"])).trim() !== "false")
-        return yield* new GitRepositoryError({
-          reason: "incomplete-history",
-          message: "The project is a shallow clone, so it does not hold its whole history.",
-          remediation: "Run `git fetch --unshallow` in the project, then retry.",
-        });
-      const folder = unfinishedFolder({ path, token });
-      const gitDir = join(folder, ".git");
-      const selectors = {
-        GIT_DIR: gitDir,
-        GIT_WORK_TREE: folder,
-        ...(yield* personalSettings(host, repo, join(repo.directory, "personal"))),
-      };
-      const fresh = repo.git(selectors);
+      yield* requireFullHistory(repo.refs);
+      const hidden = unfinishedFolder({ path, token });
+      const destinationName = basename(path);
       const received = options.received === undefined ? [] : [JSON.stringify(gitPath(options.received))];
       const borrowed = (...objects: readonly string[]) => ({
         GIT_ALTERNATE_OBJECT_DIRECTORIES: objects.join(delimiter),
       });
       const source = repo.git({ ...worktreeSelectors(repo.pin), ...borrowed(...received) });
-      const packer = repo.git({
-        ...selectors,
-        ...borrowed(alternateObjects(repo.pin.commonDir), ...received),
-      });
       const remotes = yield* readRemotes(repo);
-      const discard = gitFs(() => removeGitFolder(folder), "Could not remove an unfinished workspace.");
-      yield* discard;
+      const handles: OwnedDirectory[] = [];
+      yield* Effect.addFinalizer(() =>
+        Effect.forEach(handles, (directory) => directory.close, { discard: true }).pipe(Effect.ignore),
+      );
+      const destinationParent = yield* openOwnedDirectory(dirname(path));
+      handles.push(destinationParent);
+      let build: PrivateBuild | undefined;
       yield* Effect.gen(function* () {
-        yield* writeGit(() => mkdir(folder, { mode: 0o755 }), "Could not create the workspace folder.");
+        const selected = yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const opened = yield* openPrivateBuild({
+              destinationParent,
+              hidden,
+              session: repo.directory,
+              handles,
+              mode: 0o755,
+              errors: {
+                destinationFailure: (error) => error,
+                buildFolderNotDirectory: () =>
+                  repositoryError(
+                    "path-conflict",
+                    "The unfinished workspace folder is not its own real directory.",
+                    [hidden],
+                  ),
+              },
+            });
+            build = opened;
+            return opened;
+          }),
+        );
+        const folder = selected.path;
+        const gitDir = join(folder, ".git");
+        const selectors = {
+          GIT_DIR: gitDir,
+          GIT_WORK_TREE: folder,
+          ...(yield* personalSettings(host, repo, join(repo.directory, "personal"))),
+        };
+        const fresh = repo.git(selectors);
+        const packer = repo.git({
+          ...selectors,
+          ...borrowed(alternateObjects(repo.pin.commonDir), ...received),
+        });
         yield* gitOutput(repo.git(), [
           "init",
           "--quiet",
@@ -203,6 +266,8 @@ export const createWorkspaceRepository = (
         }, "Could not write the workspace's Git metadata.");
         for (const name of ["exclude", "attributes"])
           yield* copyRegular(join(repo.pin.commonDir, "info", name), join(gitDir, "info", name));
+        if ((options.exclude ?? []).length !== 0)
+          yield* appendExclude(join(gitDir, "info", "exclude"), options.exclude ?? []);
         // Only the new repository's own objects are in reach here.
         yield* gitOutput(fresh, ["read-tree", "--reset", "-u", commit]);
         const lost = yield* lostFiles(fresh, folder, join(repo.directory, "rewritten"));
@@ -212,17 +277,52 @@ export const createWorkspaceRepository = (
             "The disk cannot hold these files the way Git recorded them.",
             lost.map(displayGitPath),
           );
-        yield* Effect.uninterruptible(publishFolder(folder, path, "workspace"));
+        if (options.prepare !== undefined) yield* options.prepare(folder);
+        // Git writes into a folder beside the destination by path, so files can land elsewhere when it is swapped.
+        if (selected.beside && (yield* gitOutput(fresh, ["ls-files", "--deleted", "-z"])) !== "")
+          return yield* repositoryError(
+            "unstable",
+            "Files are missing from the new workspace because its build folder changed.",
+            [folder],
+          );
+        yield* Effect.uninterruptible(
+          placePrivateBuild({
+            build: selected,
+            destinationParent,
+            destinationName,
+            errors: {
+              movedFolderChanged: () =>
+                repositoryError("unstable", "The workspace folder changed while it was being built.", [path]),
+              destinationExists: () =>
+                repositoryError("path-conflict", "The workspace folder already exists.", [path]),
+              crossDevice: () =>
+                repositoryError(
+                  "git-failed",
+                  "Could not move the workspace into place because the destination is on another file system.",
+                  [folder],
+                ),
+              filesOpen: () =>
+                repositoryError(
+                  "git-failed",
+                  "Windows could not move the workspace into place because another program has its files open.",
+                  [folder],
+                ),
+            },
+          }),
+        );
       }).pipe(
         Effect.onError(() =>
-          discard.pipe(
-            Effect.catch(() => Effect.logWarning("Could not remove an unfinished workspace.", { folder })),
+          discardPrivateBuild(build).pipe(
+            Effect.catch(() =>
+              Effect.logWarning("Could not remove an unfinished workspace.", { folder: hidden }),
+            ),
           ),
         ),
       );
       return (yield* openGitWorktree(host, path)).pin;
     }),
   );
+});
 
 /** What is at a workspace's path: the workspace this token created, nothing, or something else. */
 export const findWorkspaceRepository = (host: InertGitHost, { path, token }: WorkspaceLocation) =>
@@ -242,4 +342,19 @@ export const findWorkspaceRepository = (host: InertGitHost, { path, token }: Wor
 
 /** Remove what an interrupted creation left beside `path`. A finished workspace is never touched. */
 export const discardUnfinishedWorkspace = (location: WorkspaceLocation) =>
-  gitFs(() => removeGitFolder(unfinishedFolder(location)), "Could not remove an unfinished workspace.");
+  Effect.scoped(
+    Effect.gen(function* () {
+      if (
+        (yield* gitFs(
+          () => optionalStat(dirname(resolve(location.path))),
+          "Could not inspect the workspace's parent folder.",
+        )) === undefined
+      )
+        return;
+      const resolved = yield* resolveWorkspaceLocation(location.path);
+      const hidden = unfinishedFolder({ path: resolved.target, token: location.token });
+      const parent = yield* openOwnedDirectory(resolved.parent);
+      yield* Effect.addFinalizer(() => parent.close);
+      yield* parent.remove(basename(hidden));
+    }),
+  );

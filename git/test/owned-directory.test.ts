@@ -1,9 +1,11 @@
-import { expect, spyOn } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
+import { TestClock } from "effect/testing";
 import { openOwnedDirectory } from "../src/owned-directory.ts";
+import { retryHeldOpen } from "../src/placement.ts";
 import { worktreeFixture as fixture } from "./worktree-fixture.ts";
 
 fixture("creates a folder only once and opens the existing folder again", async ({ parent }) => {
@@ -92,3 +94,21 @@ fixture(
   },
   ["linux"],
 );
+
+test("returns the last attempt's own result after retrying held moves", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      let calls = 0;
+      const attempt = Effect.suspend(() => {
+        calls += 1;
+        return Effect.succeed(calls <= 7 ? ("held" as const) : ("cross-device" as const));
+      });
+      const fiber = yield* Effect.forkChild(retryHeldOpen(attempt));
+      for (const delay of [50, 100, 200, 400, 800, 1600, 3200]) {
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust(`${delay} millis`);
+      }
+      expect(yield* Fiber.join(fiber)).toBe("cross-device");
+      expect(calls).toBe(8);
+    }).pipe(Effect.provide(TestClock.layer())),
+  ));

@@ -1,0 +1,39 @@
+namespace provider_runtime
+
+fn incompatible_docker_api() -> Failure {
+    .State { operation: "docker-api", message: "Cannot negotiate a Docker Engine API version in the supported range 1.43–1.44.",
+        remediation: "Use a compatible Docker Engine or set DOCKER_API_VERSION to a supported version, then run `lando doctor --provider=docker`." }
+}
+
+fn checked_client(move runtime: Runtime) -> Client fails { Failure } {
+    let docker_api = if runtime.dialect is .Docker {
+        provider.docker_api_pin(runtime.docker_api_version) catch { _ => fail incompatible_docker_api() }
+    } else { provider.DockerApi.Auto }
+    Client { runtime, docker_api }
+}
+
+fn checked_get(mut client: Client, path: str, control: engineapi.Control, operation: str)
+    -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let started = std.perf.now_ns()
+    let response = get(client, path, control, operation)?
+    if client.runtime.dialect is .Podman || !(client.docker_api is .Auto) { return response }
+    if response.status >= 200 && response.status < 300 {
+        client.docker_api = .V143
+        return response
+    }
+    if response.status != 400 { return response }
+    let minimum = response.headers.lookup("min-api-version") ?? ""
+    let maximum = response.headers.lookup("api-version") ?? ""
+    let retry = provider.retry_docker(body_text(response), minimum, maximum) catch {
+        _ => fail incompatible_docker_api(),
+    }
+    if !retry { return response }
+    let remaining = control.deadline_ms
+    if remaining != 0 {
+        let elapsed = (std.perf.now_ns() - started) / 1_000_000
+        if elapsed >= remaining { fail transport(operation, .Timeout) }
+        remaining -= elapsed
+    }
+    client.docker_api = .V144
+    get(client, path, engineapi.Control { cancel_fd: control.cancel_fd, deadline_ms: remaining }, operation)?
+}

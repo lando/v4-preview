@@ -15,6 +15,7 @@ priv fn clean(text: str) -> str {
 }
 
 pub struct Block { priv lines: Vec<str> }
+pub fn plain_block(block: Block) -> str { std.text.join(block.lines, "\n") }
 pub struct Section { pub title: str, pub blocks: Vec<Block> = [] }
 @derive(Copy)
 pub enum Next { Info, Logs, Exec }

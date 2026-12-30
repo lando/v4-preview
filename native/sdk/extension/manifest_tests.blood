@@ -6,7 +6,7 @@ priv layer FixtureStore(files: view PluginFiles, trusted: bool, effects: bool): 
         let row = Record { name: "demo", files: .Some(files.to_owned()) }
         std.json.encode(Store { packages: [row] })
     }
-    fn replace_revoked(plugin: PluginRegistration, before: str, after: str) fails { PluginError } { fail .Storage }
+    fn publish(change: Publication, before: str, after: str) fails { PluginError } { fail .Storage }
     fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError } { fail .Storage }
     fn approved(plugin: PluginRegistration, grant: Approval) -> bool {
         if grant is .Effects { .. } { return effects }

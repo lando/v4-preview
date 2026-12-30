@@ -24,6 +24,7 @@ pub struct Invocation {
     pub value: str = "",
     pub renderer_flag: bool = false,
     pub diagnostic_columns: u64 = 0,
+    pub project_root: Option<str> = .None,
 }
 
 // Only consume a space-separated field list if unambiguous. A single key

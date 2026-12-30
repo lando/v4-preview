@@ -91,7 +91,10 @@ fn purge_inventory(paths: state.Paths, records: Vec<plan.AppliedAppPlan>) -> Opt
     let cancel_fd = HostSignals.cancel_fd()
     let token = provider_runtime.CancelToken { cancel_fd, deadline_ms: 5000 }
     let engine = provider_runtime.managed_engine(paths, token) ?? return .None
-    .Some(provider_runtime.managed_inventory(engine, records, token) ?? return .None)
+    for record in records {
+        if record.engine_identity is .Some(id) && id.fingerprint != engine.identity().fingerprint { return .None }
+    }
+    .Some(provider_runtime.managed_inventory(engine, token) ?? return .None)
 }
 
 fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: UninstallStep, profiles: Vec<InstalledProfile>) -> PurgeFiles
@@ -110,9 +113,6 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
         if step.id is "local-ca:trust" | "git-global-ignore" { protected.push(step.target.clone()) }
         if step.id == "shell-entries" && step.status == "manual" {
             fail purge_block(step.id, "Cannot safely remove shell profile entries. Review the profiles before purging.")
-        }
-        if step.id == "git-global-ignore" && (step.status == "owned" || !std.path.is_abs(step.target)) {
-            fail purge_block(step.id, "Native purge cannot safely edit or locate the global Git ignore file.")
         }
         if step.id == "socket-proxy-helper:socket-proxy-helper" && step.status == "owned" {
             fail purge_block(step.id, "Removing this installation's socket proxy helper requires privileged host cleanup.")
@@ -145,9 +145,15 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
     if !apps.is_empty() {
         report.steps[0].target = "${apps.len()} app${if apps.len() == 1 { "" } else { "s" }}: ${std.text.join(apps, ", ")}"
     }
-    for item in files.items {
+    let private_claims = "${state.setup_plugin_state_dir(paths)}/resource-ownership/"
+    for i in 0..files.items.len() {
+        let item = files.items[i].clone()
         if item.step == "claims" {
-            if !matches_claim(paths, files.records, item.path) &&
+            if item.path.starts_with(private_claims) {
+                let key = item.path[private_claims.len()..item.path.len()-5].clone()
+                if !files.live || !provider_runtime.private_receipt(paths, key) { fail claims }
+                files.items[i].step = "private-claim"
+            } else if !matches_claim(paths, files.records, item.path) &&
                 !(files.shared.any { shared => matches_claim(paths, shared.records, item.path) }) { fail claims }
         }
         if item.info.kind == .File && item.info.nlink > 1 {
@@ -199,11 +205,7 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
                 PurgeInspection { status: "inspected", counts }
             } else { PurgeInspection { status: "uninspected", reason: .Some(reason.clone()) } } })
         report.engines = .Some(engines)
-        let inventory = observed ?? fail purge_block("running-apps", reason)
-        if !inventory.owned || inventory.counts.pod != 0 {
-            fail purge_block("running-apps", "Managed storage contains containers, pods or volumes without a matching applied app.")
-        }
-        files.inventory = .Some(inventory)
+        files.inventory = .Some(observed ?? fail purge_block("running-apps", reason))
     } else {
         report.engines = .Some(engines)
         if !files.dangling_runtime && purge_path_status(paths.runtime_dir) == "owned" {

@@ -2,6 +2,7 @@ namespace sdk
 
 @derive(Show)
 pub enum PluginError {
+    AbsentManifest(str),
     MissingNativeManifest(str),
     Malformed { line: u64, column: u64 },
     InvalidField(ManifestField),
@@ -192,9 +193,16 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
         for id in cmd.requests { if !requests.contains(id) || !ids.insert(id.clone()) { fail .InvalidField(.Requests) } }
         let flags = Set.new<str>()
         for name in cmd.flags {
-            if !token(name) || name == "allow-request" || !flags.insert(name.clone()) { fail .InvalidField(.Flags) }
+            if !token(name) || reserved_flag(name) || !flags.insert(name.clone()) { fail .InvalidField(.Flags) }
         }
     }
     let digest = std.enc.hex_str(std.crypto.sha256(std.json.encode(files)))
     PackageSnapshot { manifest: item, source: files.source.clone(), digest }
+}
+
+// Global controls are consumed before dispatch, but not after plugin:test's separator.
+priv fn reserved_flag(name: str) -> bool {
+    name is "allow-request" | "help" | "version" | "format" | "json" | "jq" | "renderer" | "color" |
+        "log-level" | "debug" | "trace" | "verbose" | "trust-project" | "no-deprecation-warnings" |
+        "expand" | "no-expand" | "collapse" | "no-collapse" | "tail" | "no-tail"
 }

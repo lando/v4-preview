@@ -93,7 +93,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
             }
             let ok = outcome is .Success(_)
             let text = if inv.format == "json" { support.envelope(inv.command, ok, result) } else { result }
-            return .Some(support.Response { text, status: if ok { 0 } else { 2 } })
+            return .Some(support.Response { text, status: if ok { 0 } else { 1 } })
         }
         if target is "plugin:add" | "plugin:update" | "plugin:remove" {
             return .Some(package_request(target, inv, opts)?)
@@ -165,10 +165,10 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
     if inv.format == "json" {
         text = ui.json_envelope(ui.Envelope { command: target.clone(), outcome: result })
     } else {
-        if !ok { return .Some(support.failure(text, 2)) }
+        if !ok { return .Some(support.failure(text, 1)) }
         return .Some(support.line(text))
     }
-    .Some(support.Response { text, status: if ok { 0 } else { 2 } })
+    .Some(support.Response { text, status: if ok { 0 } else { 1 } })
 }
 
 fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
@@ -182,7 +182,8 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
     let author = id == "meta:plugin:build" || id == "meta:plugin:link" || id == "meta:plugin:test"
     let target = if author {
         if indirect || inv.help { return .None }
-        if id != "meta:plugin:test" && command_flags(id, inv) is .Some(error) { return .Some(error) }
+        if id != "meta:plugin:test" && load_spec(id) is .Some(spec) &&
+            command_flags(id, parse_command(spec, inv.rest), inv) is .Some(error) { return .Some(error) }
         id[5..].clone()
     } else if id.starts_with("plugin:") && !page_data(id).is_empty() {
         if indirect || inv.help { return .None }
@@ -196,6 +197,9 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
         .Ok(reply) => reply,
         .Err(error) => {
             if target == "--all" { return .None }
+            if error is .AbsentManifest(root) && target is "plugin:build" | "plugin:link" | "plugin:test" {
+                return .Some(absent_manifest(id, inv, root))
+            }
             .Some(plugin_failure(diagnostic_token(if author { id } else { target }), inv, error))
         },
     }

@@ -28,15 +28,15 @@ pub fn inspect_app_volumes(paths: state.Paths, cwd: str, version: str) -> Volume
         return .Unverified("The native planner could not resolve the current Landofile.")
     }
     let provider = if record is .Some(applied) { applied.provider.clone() } else { desired.provider.clone() }
-    if provider != PROVIDER_ID || desired.provider != provider {
+    if desired.provider != provider {
         return .Unverified("Volume inventory for this provider placement is unavailable.")
     }
-    if setup.prove_managed_idle(paths) { return .Idle }
+    if provider == PROVIDER_ID && setup.prove_managed_idle(paths) { return .Idle }
     let .Ok(engine) = try connect_engine(provider_runtime.EngineSelection {
         paths: paths.clone(), core_version: version.clone(),
         placement: if record is .Some(applied) { .Recorded { plan: applied.clone() } } else { .Desired { provider: provider.clone() } },
     }, .{ deadline_ms: 1500 }) else {
-        return .Unverified("The managed runtime could not be verified.")
+        return .Unverified("The selected runtime could not be verified.")
     }
     let .Ok(inventory) = try provider_runtime.inspect_unused_volumes(engine, desired, .{ deadline_ms: 1500 }) else {
         return .Unverified("The engine did not return a complete volume inventory.")

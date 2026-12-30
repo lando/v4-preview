@@ -20,80 +20,6 @@ fn purge_block(step: str, detail: str) -> PurgeRefusal {
     PurgeRefusal { step: step.clone(), detail: detail.clone() }
 }
 
-fn purge_overlap(a: str, b: str) -> bool {
-    a == "/" || b == "/" || a == b || a.starts_with("$b/") || b.starts_with("$a/")
-}
-
-// Check before opening in-use.lck: creating a lock through a root symlink
-// would already write into the other installation.
-fn purge_location(paths: state.Paths) -> Option<PurgeRefusal> needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
-    if !(paths.host is .Linux) { return .Some(purge_block("runtime-service", "Native purge requires a managed Linux installation.")) }
-    let env = state.Env.from_process()
-    let home = state.resolve_host_home(env)
-    let defaults = state.platform_defaults(paths.host, state.Env.from([("HOME", home.clone())]))
-    let roots = paths.roots
-    let unsafe = purge_block("user-data-root", "Cannot prove separate, user-owned Lando roots. Check the installation paths and permissions.")
-    if !std.path.is_abs(home) || home == "/" || (std.sys.Fs.resolve(home) ?? return .Some(unsafe)) != home ||
-        state.own_dir(home) is .Err(_) || roots.user_data_root != defaults.user_data_root ||
-        roots.user_cache_root != defaults.user_cache_root || roots.user_conf_root != defaults.user_conf_root ||
-        purge_overlap(roots.user_data_root, roots.user_cache_root) || purge_overlap(roots.user_data_root, roots.user_conf_root) ||
-        purge_overlap(roots.user_cache_root, roots.user_conf_root) { return .Some(unsafe) }
-    let targets: Vec<str> = [roots.user_data_root.clone(), roots.user_cache_root.clone(), roots.user_conf_root.clone()]
-    if (try purge_mounts(targets, home)) is .Err(reason) { return .Some(reason.clone()) }
-    for root in targets {
-        if !root.starts_with("$home/") || std.path.normalize(root) != root || root.contains("\n") { return .Some(unsafe) }
-        let path = root.clone()
-        while path != home {
-            match try install_stat(path) {
-                .Ok(.None) => (),
-                .Ok(.Some(info)) => if info.kind != .Dir || (info.mode & 0o700) != 0o700 ||
-                    state.own_dir(path) is .Err(_) { return .Some(unsafe) },
-                .Err(_) => return .Some(unsafe),
-            }
-            path = std.path.parent(path) ?? return .Some(unsafe)
-        }
-    }
-    // Even an otherwise refused uninstall can write these two paths. Check
-    // them before the lock truncates its sentinel or a report replaces a file.
-    let data = roots.user_data_root
-    let sentinel = "$data/in-use.lck"
-    let report = "$data/uninstall/report.json"
-    let config = env.get_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"
-    let protected: Vec<str> = [default_profile(env), ca_directory(paths.host, env) ?? return .Some(unsafe),
-        excludes_path(env, home, config) ?? return .Some(purge_block("git-global-ignore", "Cannot locate the global Git ignore file."))]
-    if (try read_install(paths.install_record_file)) is .Ok(.Some(record)) {
-        protected.push(record.data.executable.path.clone())
-        for profile in record.data.shellProfiles { protected.push(profile.path.clone()) }
-    }
-    if (try purge_protected([sentinel.clone(), "$data/uninstall"], protected)) is .Err(reason) { return .Some(reason.clone()) }
-    if (try install_stat(sentinel)) is .Ok(.Some(info)) && info.len != 0 && state.peek_lock(sentinel).is_none() {
-        return .Some(purge_block("user-data-root", "Cannot verify the installation lock file."))
-    }
-    if (try install_stat("$data/uninstall")) is .Ok(.Some(dir)) {
-        if dir.kind != .Dir || state.own_dir("$data/uninstall") is .Err(_) { return .Some(unsafe) }
-        if (install_stat(report) ?? return .Some(unsafe)) is .Some(info) {
-            if info.kind != .File || info.nlink != 1 || (info.mode & 0o022) != 0 { return .Some(unsafe) }
-            let raw = std.sys.Fs.read_regular_bounded_nofollow(report, 4_194_304) ?? return .Some(unsafe)
-            let doc = std.json.Value.parse_bytes(raw.view_of()) ?? return .Some(unsafe)
-            if (doc.get("status") ?? return .Some(unsafe)).as_str() != .Some("failed") ||
-                !(doc.get("steps") ?? return .Some(unsafe)).is_array() { return .Some(unsafe) }
-        }
-    }
-    .None
-}
-
-fn purge_protected(targets: Vec<str>, protected: Vec<str>) needs { std.sys.Fs } fails { PurgeRefusal } {
-    let error = purge_block("user-data-root", "A protected host path overlaps a purge target or could not be resolved.")
-    for path in protected {
-        if !std.path.is_abs(path) || path.contains("\0") { fail error }
-        if std.path.normalize(path) != path { fail error }
-        let .Ok(real) = state.canonical_missing_app_root(path) else { fail error }
-        for root in targets {
-            if purge_overlap(root, path) || purge_overlap(root, real) { fail error }
-        }
-    }
-}
-
 // A bind mount can have the same device number as its parent.
 fn purge_mounts(targets: Vec<str>, home: str = "") needs { std.sys.Fs } fails { PurgeRefusal } {
     let error = purge_block("user-data-root", "A purge target contains a mount or the mount table cannot be verified.")
@@ -123,6 +49,10 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
         let top = std.text.splitn(rel, "/", 3)
         if dir && (rel is "logs" | "tool-downloads" | "sources" | "build-results-owned") { return "caches" }
         if !dir && rel == "artifact-build-results.bin" { return "caches" }
+        if !dir && rel.starts_with("build-results-owned/root-") && rel.ends_with(".bin") &&
+            install_digest(rel["build-results-owned/root-".len()..rel.len()-4]) { return "caches" }
+        if dir && rel == "tool-downloads/mkcert" || !dir && top.len() == 3 && top[0] == "tool-downloads" &&
+            top[1] == "mkcert" && top[2].starts_with("mkcert-v") && !top[2].contains("/") { return "caches" }
         if top[0] == "apps" && (dir && top.len() <= 2 || !dir && top.len() == 3 &&
             (top[2] is "commands.bin" | "plan.bin")) { return "caches" }
         if rel == "tool-downloads/container-helper" && dir || rel.starts_with("tool-downloads/container-helper/") { return "caches" }
@@ -152,6 +82,7 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     if !dir && (rel is ".purge-caches.json" | ".purge-runtime-service.json") { return "checkpoint" }
     if (rel is "install" | "bin") && dir { return "retirement" }
     if (rel is "install/record.json" | "bin/lando") && !dir { return "install" }
+    if (rel is "bin/mkcert" | "bin/mkcert.sha256" | "bin/.mkcert.version") && !dir { return "retirement" }
     if rel == "bin/mutagen" || rel == "bin/mutagen-agents" {
         fail purge_block(if rel == "bin/mutagen-agents" { "mutagen-agents" } else { "mutagen-binary" }, "Cannot verify that Mutagen is stopped and all file-sync sessions are safe.")
     }
@@ -163,7 +94,7 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     if rel == "runtime" || rel.starts_with("runtime/") {
         if rel == "runtime/run/podman.sock" || rel == "runtime/run/podman.pid" { return "service" }
         if dir && (rel is "runtime" | "runtime/bin/licenses" | "runtime/config/containers" | "runtime/lib" | "runtime/lib/nft") ||
-            !dir && (rel == "runtime/lib/nft/nft" || rel.starts_with("runtime/lib/nft/lib") && rel.contains(".so.")) ||
+            !dir && rel.starts_with("runtime/lib/nft/") && setup.managed_nft_payload_name(rel[16..]) ||
             rel.starts_with("runtime/bin/licenses/") ||
             !dir && (rel is "runtime/config/containers.conf" | "runtime/config/registries.conf" | "runtime/config/containers/policy.json") ||
             !dir && rel.starts_with("runtime/bin/") && (rel[12..] is ".runtime-installed-version" | "systemd-run" | "nft" | ".nft.version" |
@@ -196,8 +127,11 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     }
     if dir && (rel is "providers" | "plugin-state" | "setup" | "uninstall" | "operation-locks") { return "user-data-root" }
     if rel == "operation-locks/source-cache-${std.enc.hex_str(std.crypto.sha256("$cache/sources"))}.lck" && !dir { return "user-data-root" }
-    if !dir && (rel is "uninstall/report.json" | "setup/readiness.json") { return "user-data-root" }
+    if !dir && (rel is "uninstall/report.json" | "setup/readiness.json" | "host-changes/receipts" |
+        "host-changes/receipts.lck") { return "user-data-root" }
     if rel.starts_with("operation-locks/app-") && rel.ends_with(".lck") && !dir { return "sentinel" }
+    if !dir && rel.starts_with("operation-locks/") && rel.ends_with(".lck") &&
+        install_digest(rel["operation-locks/".len()..rel.len()-4]) { return "sentinel" }
     for prefix in ["operation-locks/host-proxy-worker-", "operation-locks/agent-relay-worker-"] {
         let name = std.text.strip_prefix(rel, prefix) ?? continue
         if !dir && install_digest(std.text.strip_suffix(name, ".lck") ?? fail reject) { return "sentinel" }
@@ -217,8 +151,12 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
     let private = !files.private_dir.is_empty() && (path == files.private_dir || path.starts_with("${files.private_dir}/"))
     let step = if private {
         let rel = std.text.strip_prefix(path, "${files.private_dir}/") ?? ""
+        // Live port forwarders own transient sockets and pipes. The retirement
+        // snapshot below must find these directories empty or gone.
+        let forwarder = rel == "libpod/tmp/rp" || rel.starts_with("libpod/tmp/rootlessport")
+        if dir && forwarder && !files.inspect_layers && files.resume.is_none() { return }
         if dir && !rel.starts_with("crun/") && !rel.starts_with("libpod/tmp/persist/") &&
-            !(rel is "" | "crun" | "netns" | "libpod" | "libpod/tmp" | "libpod/tmp/events" |
+            !(rel is "" | "crun" | "netns" | "libpod" | "libpod/tmp" | "libpod/tmp/rp" | "libpod/tmp/events" |
             "libpod/tmp/persist" | "libpod/tmp/exits") { fail unsafe }
         if !dir && !rel.starts_with("crun/") && !rel.starts_with("netns/netns-") && !rel.starts_with("libpod/tmp/exits/") &&
             !(rel is "libpod/tmp/alive" | "libpod/tmp/alive.lck" | "libpod/tmp/pause.pid" |
@@ -285,6 +223,10 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
     } else if info.kind != .File && info.kind != .Symlink && !agent && !worker { fail unsafe }
     if path == state.setup_state_path(paths) && !setup.purge_setup_matches(paths) {
         fail purge_block("managed-provider-runtime", "The provider setup record does not prove this Linux runtime's placement.")
+    }
+    if (path == std.path.join(paths.bin_dir, "mkcert") || path == std.path.join(paths.bin_dir, ".mkcert.version") ||
+        path == std.path.join(paths.bin_dir, "mkcert.sha256")) && !setup.managed_mkcert_matches(paths, setup.arch_name()) {
+        fail purge_block("user-data-root", "The installed mkcert binary or its ownership markers do not match the published pin.")
     }
     if path.starts_with("${paths.roots.user_data_root}/operation-locks/") {
         if dir || (info.mode & 0o077) != 0 { fail unsafe }

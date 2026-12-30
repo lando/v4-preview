@@ -29,6 +29,25 @@ pub fn lstat_host(path: str) -> Option<HostStat> needs { std.os.Libc } {
     })
 }
 
+fn ancestry_refusal(path: str, uid: u64, gid: u64) -> Option<PermissionRefusal> needs { std.os.Libc } {
+    let current = path.clone()
+    loop {
+        let parent = std.path.parent(current) ?? break
+        if parent == "/" || parent == current { break }
+        current = parent.clone()
+        let .Some(stat) = lstat_host(current) else { continue }
+        let reason: Option<str> = if stat.uid != 0 && stat.uid != uid { .Some("foreign-owner") }
+            else if stat.kind == "symlink" { .Some("symlink") }
+            else if stat.kind != "dir" { .Some("not-directory") }
+            else if stat.mode & 0o1000 != 0 { .None }
+            else { write_access_reason(stat.mode, stat.gid, gid) }
+        if reason is .Some(value) {
+            return .Some(PermissionRefusal { reason: value, path: current.clone(), mode: .Some(format_mode(stat.mode)) })
+        }
+    }
+    .None
+}
+
 pub fn read_text_optional(path: str) -> Option<str> needs { std.sys.Fs } {
     let value: Option<str> = try {
         .Some(std.sys.Fs.read_text(path.clone())?)

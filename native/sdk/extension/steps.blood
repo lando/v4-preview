@@ -141,16 +141,16 @@ priv fn execute_command(package: PackageSnapshot, cmd: PluginCommand, call: Comm
     for arg in call.args {
         if !positional && arg == "--" { positional = true; continue }
         if positional || !arg.starts_with("--") { input.args.push(arg.clone()); continue }
-        let end = arg.find("=") ?? arg.len()
+        let end = arg.find("=") ?? fail .Arguments
         let name = arg[2..end].clone()
-        if name == "allow-request" && end < arg.len() && package.registration.is_some() {
+        if name == "allow-request" && package.registration.is_some() {
             let id = arg[end+1..].clone()
             if !cmd.requests.contains(id) || allowed.contains(id) { fail .Arguments }
             allowed.push(id)
             continue
         }
         if !cmd.flags.contains(name) || input.flags.contains(name) { fail .Arguments }
-        input.flags.insert(name, if end < arg.len() { arg[end+1..].clone() } else { "true" })
+        input.flags.insert(name, arg[end+1..].clone())
     }
     if package.registration.is_some() && allowed.len() != cmd.requests.len() { fail .Capability }
     let owner = request_owner(package, input.command)

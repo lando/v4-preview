@@ -1,9 +1,45 @@
 """Compare shipping bundled help and field lists with the pinned compiled CLI."""
 import argparse
+import hashlib
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 
-from compare import execute
-from compare_metadata import COMMANDS, verify_reference
+from command_inputs import generate
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fixtures import environment
+
+COMMANDS = (
+    "profile:list", "profile:show", "db:import", "db:export", "db:snapshot", "db:snapshots",
+    "db:snapshots:prune", "db:restore", "db:reset", "db:creds:apply", "db:seed", "schedule:list",
+    "schedule:run", "github-actions:list", "github-actions:plan",
+)
+
+
+def verify_reference(source: Path, baseline: Path) -> None:
+    # Pinned source digest from the trusted reference build at 48d4e9187.
+    dist = source / "core/dist"
+    receipt = (dist / "lando.source-digest").read_text().splitlines()
+    if len(receipt) != 2 or receipt[0] != "5bf683e5abd7255b3ddf99f22a9fb049af075d9f2c1d6ae1a9d5df525af47d88":
+        raise ValueError("Unexpected reference source digest")
+    for path in (baseline, dist / "lando"):
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != receipt[1]:
+                raise ValueError("Reference binary differs from the build receipt")
+    if generate(source) != Path(__file__).with_name("inputs.blood").read_text():
+        raise ValueError("Stale SDK input descriptors")
+
+
+def execute(binary: Path, args: str) -> tuple[int, bytes, bytes]:
+    with tempfile.TemporaryDirectory() as tmp:
+        env = environment(tmp)
+        result = subprocess.run([binary, *args.split()], cwd=tmp, env=env, capture_output=True,
+                                timeout=15, input=b"")
+        if (Path(env["LANDO_USER_CONF_ROOT"]) / "plugin-trust.yml").exists():
+            raise AssertionError(f"Unexpected store change during {args}")
+        return result.returncode, result.stdout, result.stderr
 
 
 def compare(reference, candidate):
@@ -22,10 +58,10 @@ def compare(reference, candidate):
     for command in COMMANDS:
         for form in forms:
             args = form.format(command)
-            expected = execute(reference, args, None, True)
+            expected = execute(reference, args)
             if expected[0] or not expected[1] or expected[2]:
                 raise AssertionError(("reference", args, expected[0]))
-            actual = execute(candidate, args, None, False)
+            actual = execute(candidate, args)
             if actual != expected:
                 raise AssertionError(("candidate", args, actual[0]))
     print(len(COMMANDS) * len(forms), "compiled bundled metadata comparisons passed")
@@ -35,8 +71,8 @@ def compare(reference, candidate):
         for fmt in ("table", "ndjson"):
             for form, code in (("{} --help", 0), ("help {}", 2)):
                 args = f"{form.format(command)} --format={fmt}"
-                expected = execute(reference, args, None, True)
-                if expected[0] != code or execute(candidate, args, None, False) != expected:
+                expected = execute(reference, args)
+                if expected[0] != code or execute(candidate, args) != expected:
                     raise AssertionError(("help format", args))
     print("30 direct text results and 30 indirect format errors matched")
 
@@ -52,8 +88,8 @@ def compare(reference, candidate):
         ("db:export --help --format=bogus --format=table", 2),
     )
     for args, code in controls:
-        expected = execute(reference, args, None, True)
-        if expected[0] != code or execute(candidate, args, None, False) != expected:
+        expected = execute(reference, args)
+        if expected[0] != code or execute(candidate, args) != expected:
             raise AssertionError(("format precedence", args))
     print(len(controls), "format precedence controls matched")
 
@@ -73,20 +109,20 @@ def compare(reference, candidate):
     for command in COMMANDS:
         for fmt, form in structured:
             args = form.format(command)
-            status, out, err = execute(reference, args, None, True)
+            status, out, err = execute(reference, args)
             field = b'"implementation":"validated"' if fmt == "json" else b"    implementation: validated\n"
             if status or err or out.count(field) != 1:
                 raise AssertionError(("reference status", args, status))
             expected = out.replace(field, field.replace(b"validated", b"discovered"))
-            if execute(candidate, args, None, False) != (0, expected, b""):
+            if execute(candidate, args) != (0, expected, b""):
                 raise AssertionError(("discovered projection", args))
     print(len(COMMANDS) * len(structured), "compiled projections matched apart from implementation status")
 
     for flag, good in (("format", "text"), ("renderer", "plain"), ("color", "never")):
         for first, last in (("wrong", good), (good, "wrong")):
             args = f"--{flag} {first} db:export --help --{flag} {last}"
-            expected = execute(reference, args, None, True)
-            if expected[0] != 2 or execute(candidate, args, None, False) != expected:
+            expected = execute(reference, args)
+            if expected[0] != 2 or execute(candidate, args) != expected:
                 raise AssertionError(("invalid control", args))
     print("6 invalid duplicate controls matched")
 
@@ -106,12 +142,12 @@ def compare(reference, candidate):
         "help db:export --format=table -- extra",
     )
     for args in refused:
-        if execute(candidate, args, None, False)[0] != 2:
+        if execute(candidate, args)[0] != 2:
             raise AssertionError(("expected refusal", args))
     print(len(refused), "native refusals passed")
     for flag in ("--format=key=", "--renderer=key=", "--color=key=", "--jq ", "--json="):
         args = f"db:export --help {flag}PRIVATE"
-        status, out, err = execute(candidate, args, None, False)
+        status, out, err = execute(candidate, args)
         if status != 2 or b"PRIVATE" in out + err:
             raise AssertionError(("unsafe diagnostic", flag))
     print("5 native diagnostic non-disclosure checks passed")
