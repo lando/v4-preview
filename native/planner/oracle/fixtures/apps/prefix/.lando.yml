@@ -1,0 +1,10 @@
+name: prefix
+services:
+  web:
+    type: node:22
+    port: 3000
+    routes:
+      - hostname: a.lndo.site
+      - hostname: a.lndo.site
+        pathPrefix: /api
+      - hostname: "*.b.lndo.site"

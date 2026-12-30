@@ -1,0 +1,15 @@
+name: tooling
+services:
+  web:
+    type: node:22
+    port: 3000
+tooling:
+  hi:
+    service: web
+    description: Say hi
+    cmd: echo hi
+  both:
+    cmds: [echo a, echo b]
+    service: web
+    user: root
+    dir: /tmp

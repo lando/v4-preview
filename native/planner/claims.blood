@@ -1,0 +1,238 @@
+namespace planner
+
+fn string_list(items: Vec<str>, key: str) -> bool {
+    for item in items {
+        if item == key { return true }
+    }
+    false
+}
+
+fn core_service_fields(reference: str) -> Vec<str> {
+    let fields = Vec.new<str>()
+    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts"] {
+        fields.push(key.clone())
+    }
+    let base = match lookup_type(builtin_types(), reference) {
+        .Some(pair) => pair.0.base,
+        .None => "lando",
+    }
+    if base == "lando" { fields.push("environment") }
+    fields
+}
+
+fn allowed_service_field(reference: str, key: str) -> bool {
+    if string_list(core_service_fields(reference), key) { return true }
+    string_list(family_claims(reference), key)
+}
+
+fn check_object_keys(value: std.json.Value, path: [str], allowed: Vec<str>) -> std.Result<(), Issue> {
+    let .Object { keys, .. } = value else { return .Ok(()) }
+    let ks = keys.view_of()
+    for i in 0..ks.len() {
+        if !string_list(allowed, ks[i]) {
+            let next = append_str_path(path.clone(), ks[i])
+            return .Err(unsupported_setting(next))
+        }
+    }
+    .Ok(())
+}
+
+fn append_str_path(path: [str], part: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for item in path { out.push(item.clone()) }
+    out.push(part.clone())
+    out
+}
+
+fn append_index_path(path: [str], index: u64) -> Vec<str> {
+    let out = Vec.new<str>()
+    for item in path { out.push(item.clone()) }
+    out.push("${index}")
+    out
+}
+
+fn check_route(value: std.json.Value, path: [str], index: u64) -> std.Result<(), Issue> {
+    let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        let key = ks[i]
+        if !string_list(["hostname", "scheme", "pathPrefix"], key) {
+            return .Err(unsupported_setting(append_str_path(path, key)))
+        }
+        if key == "pathPrefix" {
+            return .Err(unsupported_setting(append_str_path(path, key)))
+        }
+        if key == "scheme" {
+            match vs[i] {
+                .Str { value } => if value != "http" && value != "https" {
+                    return .Err(unsupported_setting(append_str_path(path, key)))
+                },
+                _ => return .Err(unsupported_setting(append_str_path(path, key))),
+            }
+        }
+        if key == "hostname" {
+            match vs[i] {
+                .Str { value } => if value.starts_with("*.") {
+                    return .Err(unsupported_setting(append_str_path(path, key)))
+                },
+                _ => return .Err(unsupported_setting(append_str_path(path, key))),
+            }
+        }
+    }
+    if index > 0 { return .Err(unsupported_setting(append_index_path(path, index))) }
+    .Ok(())
+}
+
+fn check_routes(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .List { items } = value else { return .Err(unsupported_setting(path)) }
+    let xs = items.view_of()
+    for i in 0..xs.len() {
+        match check_route(xs[i].clone(), append_index_path(path.clone(), i), i) {
+            .Ok(_) => {},
+            .Err(issue) => return .Err(issue),
+        }
+    }
+    .Ok(())
+}
+
+fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        let key = ks[i]
+        if key != "artifact" && key != "app" {
+            return .Err(unsupported_setting(append_str_path(path, key)))
+        }
+        let .List { items } = vs[i] else { return .Err(unsupported_setting(append_str_path(path, key))) }
+        let xs = items.view_of()
+        for j in 0..xs.len() {
+            if xs[j] is .Str { value: _ } { continue }
+            let entry_path = append_index_path(append_str_path(path, key), j)
+            match check_object_keys(xs[j].clone(), entry_path.clone(), ["run", "user"]) {
+                .Ok(_) => {},
+                .Err(issue) => return .Err(issue),
+            }
+        }
+    }
+    .Ok(())
+}
+
+fn check_mounts(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    let .List { items } = value else { return .Err(unsupported_setting(path)) }
+    let xs = items.view_of()
+    for i in 0..xs.len() {
+        let entry_path = append_index_path(path.clone(), i)
+        let .Object { keys, values } = xs[i] else { return .Err(unsupported_setting(entry_path)) }
+        let ks = keys.view_of()
+        let vs = values.view_of()
+        let kind = ""
+        for k in 0..ks.len() {
+            if ks[k] != "type" && ks[k] != "target" && ks[k] != "readOnly" {
+                return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
+            }
+            if ks[k] == "type" {
+                if vs[k] is .Str { value: text } { kind = text.clone() }
+            }
+        }
+        if kind != "tmpfs" {
+            return .Err(unsupported_setting(append_str_path(entry_path, "type")))
+        }
+    }
+    .Ok(())
+}
+
+fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    match value {
+        .Bool { .. } => .Ok(()),
+        .Object { .. } => check_object_keys(value, path, ["target", "readOnly"]),
+        _ => .Err(unsupported_setting(path)),
+    }
+}
+
+pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
+    let .Some(raw) = request.raw_document.clone() else { return .Ok(()) }
+    let .Object { keys, values } = raw else { return .Ok(()) }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        let key = ks[i]
+        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "recipe" || key == "tooling" {
+            continue
+        }
+        return .Err(unsupported_setting([key.clone()]))
+    }
+    for i in 0..ks.len() {
+        if ks[i] != "services" { continue }
+        let .Object { keys: skeys, values: svals } = vs[i] else { return .Err(unsupported_setting(["services"])) }
+        let sks = skeys.view_of()
+        let svs = svals.view_of()
+        for j in 0..sks.len() {
+            let name = sks[j].clone()
+            let .Object { keys: fkeys, values: fvals } = svs[j] else { return .Err(unsupported_setting(["services", name])) }
+            let fks = fkeys.view_of()
+            let fvs = fvals.view_of()
+            let raw_ref = match raw_field(svs[j].clone(), "type") {
+                .Some(.Str { value }) => value,
+                _ => {
+                    match request.document.services.lookup(name.clone()) {
+                        .Some(config) => service_reference(config),
+                        .None => "lando",
+                    }
+                },
+            }
+            for k in 0..fks.len() {
+                let field = fks[k].clone()
+                if !allowed_service_field(raw_ref, field.clone()) {
+                    return .Err(unsupported_setting(["services", name.clone(), field]))
+                }
+                let path = ["services", name.clone(), field.clone()]
+                if field == "routes" {
+                    match check_routes(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                } else if field == "build" {
+                    match check_build(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                } else if field == "mounts" {
+                    match check_mounts(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                } else if field == "appMount" {
+                    match check_app_mount(fvs[k].clone(), path) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
+                } else if field == "projectUser" {
+                    match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }
+                } else if field == "scanner" {
+                    match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }
+                } else if field == "environment" {
+                    match fvs[k] {
+                        .Object { keys: ekeys, values: evals } => {
+                            let eks = ekeys.view_of()
+                            let evs = evals.view_of()
+                            for e in 0..eks.len() {
+                                match evs[e] {
+                                    .Str { .. } => {},
+                                    .Bool { .. } => {},
+                                    .Number { .. } => {},
+                                    _ => return .Err(unsupported_setting(append_str_path(path, eks[e]))),
+                                }
+                            }
+                        },
+                        _ => return .Err(unsupported_setting(path)),
+                    }
+                } else if field == "depends_on" {
+                    match fvs[k] {
+                        .List { items } => {
+                            let xs = items.view_of()
+                            let dependency_path = path.clone()
+                            for d in 0..xs.len() {
+                                match check_object_keys(xs[d].clone(), append_index_path(dependency_path, d), ["service", "condition", "required"]) {
+                                    .Ok(_) => {},
+                                    .Err(issue) => return .Err(issue),
+                                }
+                            }
+                        },
+                        _ => return .Err(unsupported_setting(path)),
+                    }
+                }
+            }
+        }
+    }
+    .Ok(())
+}

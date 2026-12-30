@@ -1,0 +1,8 @@
+name: events
+services:
+  web:
+    type: node:22
+    port: 3000
+events:
+  post-start:
+    - echo hello

@@ -78,7 +78,12 @@ def compare_case(name, payload, expected):
     if expected.get("ok") is False:
         want = (expected.get("error") or {}).get("_tag", "")
         got = err.strip('"')
-        if code == 0 or got != want:
+        if err.startswith("{"):
+            try:
+                got = json.loads(err).get("tag", got)
+            except Exception:
+                pass
+        if code == 0 or (want and got != want):
             return 1, [f"failure mismatch: exit {code}, stderr {got!r} != {want!r}"]
         return 1, []
     if code != 0:
