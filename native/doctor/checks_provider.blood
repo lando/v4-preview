@@ -454,7 +454,7 @@ pub fn managed_runtime_current_check(facts: ManagedRuntimeCurrentFacts) -> Optio
         let health = if facts.native_health_scheduling == "scheduled" {
             ""
         } else {
-            " Native healthchecks are not scheduled until it runs 0.1.8 or newer, so their health reads `unknown`."
+            " Native healthchecks are not scheduled until it runs 0.1.9 or newer, so their health reads `unknown`."
         }
         let description = "Run `lando setup` to update the Lando runtime."
         let finding = warn_check("managed-runtime-current", context, [manual(description)])
@@ -464,7 +464,7 @@ pub fn managed_runtime_current_check(facts: ManagedRuntimeCurrentFacts) -> Optio
             "managed-runtime-current",
         ))
     }
-    if facts.native_health_scheduling == "scheduled" {
+    if facts.native_health_scheduling is "scheduled" | "next-launch" {
         let status = if facts.scheduling_by_service {
             "The Lando runtime $installed is current, and its service schedules native healthchecks."
         } else {
@@ -479,7 +479,7 @@ pub fn managed_runtime_current_check(facts: ManagedRuntimeCurrentFacts) -> Optio
         return .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-current"))
     }
     let finding = pass_check("managed-runtime-current", context)
-    let status = "The Lando runtime $installed is current for this Lando build. Native healthchecks need runtime 0.1.8 or newer, which this build does not install, so their health reads `unknown`."
+    let status = "The Lando runtime $installed is current for this Lando build. Native healthchecks need runtime 0.1.9 or newer, which this build does not install, so their health reads `unknown`."
     .Some(with_contributor(with_runtime_status(finding, status), "managed-runtime-current"))
 }
 

@@ -398,7 +398,8 @@ fn split_words(text: str) -> Vec<str> {
     words
 }
 
-pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCgroupFacts needs { std.sys.Fs, std.os.Libc } {
+pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCgroupFacts
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let family = host_platform_family(host)
     let (uid, _) = read_uid_gid()
     let systemd_run: Option<str> = .None
@@ -469,6 +470,17 @@ pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths
         }
     } else { "shared" }
     let service_cgroup: Option<str> = if cgroup_path is .Some(path) && !path.is_empty() { .Some(path.clone()) } else { .None }
+    let missing = 0u64
+    let unreadable = placement == "delegated"
+    if placement == "delegated" && managed_runtime(paths) is .Observed(engine) {
+        if (try provider_runtime.running_container_pids(engine, .{ deadline_ms: 1500 })) is .Ok(pids) {
+            unreadable = false
+            for pid in pids {
+                if read_text_optional("/proc/$pid/cgroup") is .Some(text) &&
+                    (text.lines().any { line => line == "0::${service_cgroup ?? ""}" }) { missing += 1 }
+            }
+        }
+    }
     ManagedRuntimeCgroupFacts {
         provider_id: provider_id.clone(),
         platform_family: family,
@@ -476,15 +488,16 @@ pub fn observe_managed_runtime_cgroups(provider_id: str, host: state.Host, paths
         pid_present: true,
         service_cgroup,
         service_placement: placement.clone(),
-        containers_without_cgroup: 0,
-        containers_unreadable: placement == "delegated",
+        containers_without_cgroup: missing,
+        containers_unreadable: unreadable,
         systemd_eligible: eligible,
         systemd_run,
         eligibility_reason: reason,
     }
 }
 
-pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCurrentFacts needs { std.sys.Fs } {
+pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths: state.Paths) -> ManagedRuntimeCurrentFacts
+    needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let marker = join_path(paths.runtime_bin_dir.clone(), ".runtime-installed-version")
     let installed: Option<str> = match read_text_optional(marker) {
         .Some(text) => {
@@ -493,16 +506,30 @@ pub fn observe_managed_runtime_current(provider_id: str, host: state.Host, paths
         },
         .None => .None,
     }
-    ManagedRuntimeCurrentFacts {
+    let facts = ManagedRuntimeCurrentFacts {
         provider_id: provider_id.clone(),
         platform_family: host_platform_family(host),
         has_user_data_root: !paths.roots.user_data_root.is_empty(),
-        installed_version: installed,
+        installed_version: installed.clone(),
         pinned_version: "0.1.9",
         native_health_scheduling: "unavailable",
         scheduling_by_service: false,
         scheduling_reason: "unsupported-version",
     }
+    if installed is .Some(version) && !version_less(version, "0.1.9") {
+        facts.native_health_scheduling = "next-launch"
+        if managed_runtime(paths) is .Observed(engine) &&
+            (try provider_runtime.managed_scheduler(engine)) is .Ok((.Some(launch_version), ack)) &&
+            !version_less(launch_version, "0.1.9") {
+            facts.native_health_scheduling = if ack { "scheduled" } else { "unacknowledged" }
+            facts.scheduling_by_service = ack
+            if !ack {
+                facts.scheduling_reason = "unacknowledged"
+                facts.scheduling_remediation = "Run `lando poweroff`, then rerun the command: the runtime service relaunches with native healthcheck scheduling."
+            }
+        }
+    }
+    facts
 }
 
 pub fn observe_wsl_mountinfo() -> Option<str> needs { std.sys.Fs } {
