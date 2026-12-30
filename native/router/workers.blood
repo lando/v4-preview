@@ -4,6 +4,19 @@ pub struct StartedWorkers {
     priv app: state.AppRef
     priv provider: str
     priv facts: overlays.Facts
+    priv acquired: Vec<(WorkerSite, str)> = []
+}
+
+/// Release only sessions acquired by this activation, in reverse start order.
+pub fn StartedWorkers.rollback(started: StartedWorkers)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector,
+        std.sys.Net, std.sys.Poll, state.StateHost } fails { WorkerError } {
+    let failure: Option<WorkerError> = .None
+    for i in 0..started.acquired.len() {
+        let item = started.acquired[started.acquired.len() - 1 - i]
+        if (try stop_one(item.0, .Stop, .Some(item.1.clone()))) is .Err(error) { failure = .Some(error) }
+    }
+    if failure is .Some(error) { fail error }
 }
 
 pub layer RunningOverlays(started: view StartedWorkers): overlays.Host {
@@ -46,7 +59,6 @@ pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<Co
         let .Published { helper_digest, transport: .Local } = config.proxy else { fail WorkerError.Delivery }
         if !(helper is .Some(h) && h.digest == helper_digest) { fail WorkerError.Delivery }
     }
-    let acquired: Vec<(WorkerSite, str)> = []
     let result: Result<(), WorkerError> = try {
         for feature in [overlays.Feature.Gpg, .Ssh, .Proxy] {
             let site = WorkerSite { app: owner.clone(), data: config.data_root.clone(), feature }
@@ -61,7 +73,7 @@ pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<Co
                 provider: app.provider.clone(), upstream: path, helper: if feature == .Proxy { helper.clone() } else { .None },
                 mount: if feature == .Proxy { .Some(proxy_mount(app.topology())) } else { .None },
             }
-            if start_one(site, spec)? is .Some(id) { acquired.push((site.clone(), id)) }
+            if start_one(site, spec)? is .Some(id) { started.acquired.push((site.clone(), id)) }
             match feature {
                 .Gpg => export_keyring(site)?,
                 .Ssh => {},
@@ -70,12 +82,8 @@ pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<Co
         }
     }
     if result is .Err(error) {
-        let failure = error.clone()
-        while !acquired.is_empty() {
-            let item = acquired.pop() ?? break
-            if (try stop_one(item.0, .Stop, .Some(item.1))) is .Err(cleanup) { failure = cleanup }
-        }
-        fail failure
+        started.rollback()?
+        fail error
     }
     started
 }

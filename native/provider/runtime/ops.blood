@@ -310,6 +310,7 @@ pub struct ServiceObservation {
     pub stop_signal: Option<str> = .None,
     pub stop_timeout: Option<i64> = .None,
     pub mounts: Vec<ObservedMount> = [],
+    pub integrations: Integrations = Integrations {},
     pub publications: Vec<ObservedPublication> = [],
 }
 
@@ -413,6 +414,7 @@ fn observation_from_inspect(inspect: ContainerInspect, fallback_service: str) ->
         stop_signal: match inspect.Config { .Some(config) => stop_signal_of(config), .None => .None },
         stop_timeout: match inspect.Config { .Some(config) => config.StopTimeout, .None => .None },
         mounts: mounts_of(inspect),
+        integrations: observed_integrations(inspect),
         publications: publications_of(inspect),
     }
 }
@@ -755,6 +757,7 @@ pub fn restart_running(engine: CheckedEngine, locked: state.AppMutation, provide
 
 pub fn inspect_service(engine: CheckedEngine, record: plan.AppliedAppPlan, service_name: str, token: CancelToken)
     -> Option<ServiceObservation> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    verify_record_placement(engine, record)?
     let client = engine_client(engine, token)?
     inspect_base(client, record.topology(), service_name, control_of(token))?
 }

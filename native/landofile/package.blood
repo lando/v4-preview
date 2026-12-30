@@ -1,6 +1,9 @@
 Package {
     name: "landofile"
     version: "0.1.0"
-    caps: [.Fs, .Env]
-    deps: [Dep { name: "config", caps: [] }]
+    caps: [.Fs, .Env, .Clock, .Process]
+    deps: [
+        Dep { name: "config", caps: [] }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+    ]
 }

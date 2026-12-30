@@ -50,6 +50,30 @@ fn is_session_mount(service: plan.ServicePlan, target: str) -> bool {
     is_proxy_mount(target) && host_proxy_contract(service).is_some()
 }
 
+@derive(Copy)
+pub struct Integrations {
+    pub ssh: bool = false
+    pub gpg: bool = false
+    pub proxy: bool = false
+}
+
+fn observed_integrations(inspect: ContainerInspect) -> Integrations {
+    let .Some(config) = inspect.Config else { return Integrations {} }
+    let .Some(labels) = config.Labels else { return Integrations {} }
+    Integrations {
+        ssh: labels.lookup(SSH_AGENT_OVERLAY_LABEL) == .Some("true"),
+        gpg: labels.lookup(GPG_AGENT_OVERLAY_LABEL) == .Some("true"),
+        proxy: labels.contains(HOST_PROXY_CONTRACT_LABEL),
+    }
+}
+
+/// Applied plans can omit session mounts, so also consult the container labels.
+pub fn Integrations.internal(active: Integrations, service: plan.ServicePlan, target: str) -> bool {
+    if target == SSH_AGENT_DIRECTORY || target == "/etc/ssh/ssh_known_hosts" { return active.ssh || ssh_overlay(service) }
+    if target == GPG_AGENT_DIRECTORY || target == GPG_KEYRING_TARGET { return active.gpg || gpg_overlay(service) }
+    is_proxy_mount(target) && (active.proxy || host_proxy_contract(service).is_some())
+}
+
 fn helper_source(service: plan.ServicePlan) -> Option<str> {
     for mount in service.mounts {
         if mount is .Bind { value } && value.target == CONTAINER_HELPER_TARGET && value.origin is .Some(.Integration) {

@@ -63,7 +63,7 @@ struct AppEnvelope {
     plan: AppRequest,
 }
 
-fn load_app(root: str) -> landofile.LoadScoped needs { std.sys.Fs, std.sys.Env } fails { planner.Issue } {
+fn load_app(root: str) -> landofile.LoadScoped needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { planner.Issue } {
     match landofile.load(.OnDisk { root: root.clone() }).outcome {
         .Ready(loaded) => loaded,
         .Invalid { issues } => fail planner.Issue {
@@ -74,7 +74,7 @@ fn load_app(root: str) -> landofile.LoadScoped needs { std.sys.Fs, std.sys.Env }
     }
 }
 
-fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env } fails { planner.Issue } {
+fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env, state.StateHost } fails { planner.Issue } {
     let loaded = load_app(if request.loadRoot.is_empty() { request.appRoot } else { request.loadRoot })?
     loaded.root = request.appRoot.clone()
     if request.document is .Some(document) { loaded.document = document.clone() }
@@ -97,7 +97,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         planner.checkDocument(input)?
         let app = try std.json.decode<AppEnvelope>(input)
         if app is .Ok(envelope) {
-            let planned = try { plan_request(envelope.plan.clone())? } catch {
+            let planned = try { provide { state.StateHost } { plan_request(envelope.plan.clone())? } } catch {
                 planner.Issue { tag, path, message, remediation } => {
                     let code = if tag == "Unsupported" { 2u8 } else { 1u8 }
                     std.sys.Stdio.eprintln(std.json.encode(planner.Issue { tag, path, message, remediation }))
