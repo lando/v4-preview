@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+[[ $(uname -s) == Linux ]] || exit 0
+
+home=$(mktemp -d /tmp/opencode/bl-setup.XXXXXXXX)
+caller=$PWD/dist/setupcaller
+run() {
+    env -i HOME="$home" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+        XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_LOCK_TIMEOUT_MS=100 LANDO_TELEMETRY=0 "$@"
+}
+socket="$home/.local/share/lando/runtime/run/podman.sock"
+api() {
+    curl -qfsS --max-time 120 --unix-socket "$socket" "$@"
+}
+
+holder=
+cleanup() {
+    if [[ -n $holder ]]; then
+        kill "$holder" 2>/dev/null || :
+        wait "$holder" 2>/dev/null || :
+    fi
+    if [[ -S $socket ]]; then
+        api -X DELETE 'http://localhost/v1.41/containers/shutdown-blocker?force=true' >/dev/null || :
+        run "$caller" shutdown
+    fi
+}
+trap cleanup EXIT
+
+coproc HELD {
+    exec env -i HOME="$home" PATH=/usr/bin:/bin LANDO_LOCK_TIMEOUT_MS=100 "$caller" hold-lock
+}
+holder=$HELD_PID
+read -r -t 5 -u "${HELD[0]}" signal
+[[ $signal == locked ]]
+status=0
+answer=$(run "$caller" shutdown) || status=$?
+printf 'Shutdown while launch lock is held (exit %s): %s\n' "$status" "$answer"
+[[ $status == 1 && $answer == RuntimeShutdownLockError\ * ]]
+printf '\n' >&"${HELD[1]}"
+wait "$holder"
+holder=
+[[ $(run "$caller" shutdown) == idle ]]
+
+if [[ ${1:-} == --live ]]; then
+    run "${2:?pass the reference lando executable}" setup --provider=lando \
+        --skip-install-ca --skip-proxy --skip-shell-integration --no-interactive --yes
+    api -X POST 'http://localhost/v1.41/images/create?fromImage=docker.io%2Flibrary%2Fbusybox&tag=1.37' >/dev/null
+    api --json '{"Image":"docker.io/library/busybox:1.37","Cmd":["sleep","600"],"HostConfig":{"NetworkMode":"none"}}' \
+        'http://localhost/v1.41/containers/create?name=shutdown-blocker' >/dev/null
+    api -X POST 'http://localhost/v1.41/containers/shutdown-blocker/start'
+    status=0
+    answer=$(run "$caller" shutdown) || status=$?
+    printf 'Shutdown while container is running (exit %s): %s\n' "$status" "$answer"
+    [[ $status == 1 && $answer == RuntimeShutdownBusyError\ *shutdown-blocker* ]]
+    api 'http://localhost/v1.41/containers/shutdown-blocker/json' |
+        python3 -c 'import json, sys; assert json.load(sys.stdin)["State"]["Running"]'
+    api -X POST 'http://localhost/v1.41/containers/shutdown-blocker/stop?t=1'
+    [[ $(run "$caller" shutdown) == stopped && ! -S $socket ]]
+    printf 'Shutdown after container stops: stopped\n'
+fi

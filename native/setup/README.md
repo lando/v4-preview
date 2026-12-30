@@ -23,10 +23,12 @@ below is finished.
 - `ensure_ready(ManagedTarget) -> Result<ReadyRuntime, Failure>` adopts or
   relaunches an installed runtime without downloading and without replacing a
   live runtime while it has running or paused containers.
-- `shutdown(ManagedTarget) -> Result<ShutdownResult, Failure>` takes the launch
-  lock, reads the container inventory, terminates the exact owned service,
-  removes its launch metadata, and cleans the rootless pause process only when
-  the runtime is quiescent.
+- `setup.shutdown(ManagedTarget) -> Result<ShutdownResult, Failure>` is the last
+  call in poweroff, after lifecycle has stopped apps and decided that background
+  teardown is allowed. It must acquire the launch lock. It will not terminate the
+  managed service if its container inventory cannot be read or lists a container
+  not known to be stopped. `Failure.ShutdownBusy` names the blockers. External
+  engines are not stopped.
 
 `ManagedTarget` is opaque and carries its path-bound kind: Linux, WSL, macOS
 machine, Windows machine, or external. Only the Linux managed runtime and
@@ -59,8 +61,7 @@ observes the service cgroup placement (`delegated` or `shared`) and records it
 in the launch record. Setup writes the reference `setup-state.json` and
 `readiness.json` shapes. Shutdown verifies the owned PID, reads the container
 inventory before termination, waits for exit, removes socket/pid metadata, and
-terminates only its own rootless pause process when no container is running or
-paused.
+terminates only its own rootless pause process after proving quiescence.
 
 ## Not ported yet
 

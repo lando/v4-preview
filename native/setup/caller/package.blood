@@ -1,0 +1,10 @@
+Package {
+    name: "setupcaller"
+    entry: "setupcaller.main"
+    caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "setup", caps: [.Fs, .Env, .Clock, .Process, .Net, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+    ]
+}

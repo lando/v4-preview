@@ -307,11 +307,19 @@ pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
     }
 }
 
-fn shutdown_locked(paths: state.Paths, private_dir: str, uid: u64) -> Result<ShutdownResult, Failure>
+fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
+    let uid = current_uid()?
+    let private_dir = match private_dir_from_launch_record(paths.clone()) {
+        .Some(value) => value,
+        .None => match resolve_runtime_base(paths.clone()) {
+            .Ok(pair) => pair.1.clone(),
+            .Err(_) => "",
+        },
+    }
     let before = receipt_generation_before_shutdown(paths.clone())
-    let result = teardown_runtime(paths.clone(), private_dir, uid)
+    let result = teardown_runtime(paths.clone(), private_dir, uid)?
     if result.quiescent && before is .Some(generation) {
         let _ = quiesce_runtime(paths.clone(), generation)
     }
@@ -324,17 +332,12 @@ pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {
         .Linux => {
-            let uid = current_uid()?
-            let private_dir = match private_dir_from_launch_record(paths.clone()) {
-                .Some(value) => value,
-                .None => match resolve_runtime_base(paths.clone()) {
-                    .Ok(pair) => pair.1.clone(),
-                    .Err(_) => "",
-                },
-            }
-            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone(), private_dir.clone(), uid) }) {
+            match state.with_provider_launch_lock(paths.clone(), { => shutdown_locked(paths.clone()) }) {
                 .Ok(result) => result,
-                .Err(_) => .Ok(teardown_runtime(paths, private_dir, uid)),
+                .Err(error) => .Err(Failure.ShutdownLock {
+                    message: "The managed runtime was not stopped. ${error.message()}",
+                    remediation: error.remediation(),
+                }),
             }
         },
         .External => .Ok(ShutdownResult {
