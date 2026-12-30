@@ -20,7 +20,7 @@ key=$(sha256sum sdk/runtime/build-product.sh)
 if [[ ! -f $engine/enabled.h || ! -f $engine/libquickjs.a || $(<"$engine/enabled.h") != "/* $key */" ]]; then
     tar --no-same-owner -xzf vendor/quickjs.tar.gz -C "$stage"
     src=$stage/quickjs-$rev
-    cmp "$src/LICENSE" ../prototypes/blood/plugin/QUICKJS-LICENSE
+    echo "598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d  $src/LICENSE" | sha256sum --check --status
     python3 - "$src/quickjs.c" <<'PY'
 from pathlib import Path
 import re
