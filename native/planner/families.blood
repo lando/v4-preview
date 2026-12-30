@@ -8,7 +8,9 @@ pub fn builtin_families() -> Vec<Family> {
      python_family(), ruby_family(), go_family(), dotnet_family(), tomcat_family(), desktop_family(),
      postgres_family(), mongodb_family(), mariadb_family(), mysql_family(), redis_family(), valkey_family(),
      memcached_family(), mssql_family(), elasticsearch_family(), opensearch_family(), meilisearch_family(),
-     rabbitmq_family(), solr_family(), minio_family()]
+     rabbitmq_family(), solr_family(), minio_family(),
+     adminer_family(), mailpit_family(), mailhog_family(), phpmyadmin_family(), varnish_family(), localstack_family(),
+     xhgui_family()]
 }
 
 pub fn family_for(reference: str) -> Option<Family> {

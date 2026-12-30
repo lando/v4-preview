@@ -113,7 +113,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
         family: .Mssql, creds, port: planned,
     } })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "mssql",
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
@@ -125,7 +125,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
-fn mssql_claims() -> Vec<str> { ["creds".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn mssql_claims() -> Vec<str> { ["creds", "extraArgs", "healthcheck", "readiness", "home"] }
 pub fn mssql_family() -> Family {
     Family { id: "mssql", base: "lando", claims: mssql_claims, resolve: mssql_family_resolve }
 }

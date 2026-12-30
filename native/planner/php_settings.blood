@@ -19,37 +19,6 @@ fn php_canonical_path(path: str) -> str {
     out
 }
 
-fn php_path_resolve(base: str, value: str) -> str {
-    if value.starts_with("/") { return php_canonical_path(value.clone()) }
-    if value.is_empty() || value == "." { return php_canonical_path(base.clone()) }
-    php_canonical_path("${base}/${value}")
-}
-
-fn php_mount_target_covers(mount_target: str, target: str) -> bool {
-    let mount = php_canonical_path(mount_target.clone())
-    let file = php_canonical_path(target.clone())
-    if mount == file { return true }
-    if mount == "/" { return true }
-    file.starts_with("${mount}/")
-}
-
-fn php_authored_mount_targets(raw_mounts: Vec<std.json.Value>) -> Vec<str> {
-    let out = Vec.new<str>()
-    for raw in raw_mounts {
-        if php_json_field(raw.clone(), "target") is .Some(value) {
-            if php_json_text(value.clone()) is .Some(text) { out.push(text.clone()) }
-        }
-    }
-    out
-}
-
-fn php_mount_conflict(targets: Vec<str>, file: str) -> Option<str> {
-    for target in targets {
-        if php_mount_target_covers(target.clone(), file) { return .Some(target.clone()) }
-    }
-    .None
-}
-
 fn php_app_mount_target(config: ServiceConfig) -> str {
     match config.app_mount.clone() {
         .Some(.Bool { value: false }) => "/app",
@@ -65,11 +34,6 @@ fn php_app_mount_target(config: ServiceConfig) -> str {
         },
         _ => "/app",
     }
-}
-
-fn php_app_mount_disabled(config: ServiceConfig) -> bool {
-    if config.app_mount is .Some(.Bool { value: false }) { return true }
-    false
 }
 
 fn php_upload_dir_safe(value: str) -> bool {

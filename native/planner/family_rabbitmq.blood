@@ -62,13 +62,6 @@ fn rabbitmq_distribution_port(name: str, environment: Map<str, std.json.Value>, 
     .Ok(distribution.to_u64())
 }
 
-fn rabbitmq_default_value(environment: Map<str, std.json.Value>, key: str, fallback: str) -> plan.EnvironmentValue {
-    match environment.lookup(key) {
-        .Some(raw) => json_env_value(raw) ?? .String { value: fallback.clone() },
-        .None => .String { value: fallback.clone() },
-    }
-}
-
 fn apply_rabbitmq_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => RABBITMQ_DEFAULT_PORT }
     let environment = draft.config.environment.clone()

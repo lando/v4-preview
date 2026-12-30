@@ -14,7 +14,8 @@ pub struct AppFeature {
 pub fn declare_no_endpoints(_ctx: PlannerContext, mut _drafts: Vec<ServiceDraft>) {}
 
 pub fn builtin_app_features() -> Vec<AppFeature> {
-    [nginx_php_fpm_wire_feature(), php_db_client_feature()]
+    [mailpit_wire_feature(), php_db_client_feature(), adminer_wire_feature(), phpmyadmin_wire_feature(),
+     nginx_php_fpm_wire_feature(), xhgui_wire_feature()]
 }
 
 pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {

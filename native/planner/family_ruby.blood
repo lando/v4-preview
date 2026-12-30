@@ -1,6 +1,5 @@
 namespace planner
 
-const RUBY_FEATURE_PRIORITY: u64 = 600
 const RUBY_EXTENSION: str = "lando-service-ruby"
 
 fn ruby_claims() -> Vec<str> {

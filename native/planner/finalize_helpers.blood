@@ -99,9 +99,9 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
         .Some(inputs) => fields.push(("buildKeyInputs", json_map(inputs))),
         .None => {},
     }
-    if step.acquisitions.len() > 0 {
+    if step.acquisitions is .Some(acquisitions) {
         let items = Vec.new<std.json.Value>()
-        for acquisition in step.acquisitions.clone() {
+        for acquisition in acquisitions {
             match acquisition {
                 .File { value } => items.push(json_object([
                     ("kind", json_str("file")),
@@ -236,5 +236,10 @@ fn runs_authored(authored: Option<plan.CommandSpec>, planned: Option<plan.Comman
 
 fn has_command_supervision(draft: ServiceDraft) -> bool {
     draft.base == "lando" && draft.init &&
-        (runs_authored(draft.authored_command, draft.command) || runs_authored(draft.authored_entrypoint, draft.entrypoint))
+        (runs_authored(draft.authored_command, draft.command) || draft.clone_of is .Some(clone) && !clone.companion)
+}
+
+fn canonical_sqlite_path(path: str) -> str {
+    let kept = path.split("/").filter { segment => !segment.is_empty() && segment != "." }
+    std.text.join(kept, "/")
 }

@@ -45,7 +45,7 @@ fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         draft.command = .Some(.Argv { value: argv })
     } else if (server_config || config.port is .Some(_)) && process_owned {
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "MongoDB".clone(), port: port_value(port), setting: "--port ${port}".clone(),
+            daemon: "MongoDB", port: port_value(port), setting: "--port ${port}".clone(),
         } })
     }
     if config.command is .Some(_) { draft.command = draft.authored_command.clone() }
@@ -55,7 +55,7 @@ fn apply_mongodb_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.data_version = .Some(mongodb_data_version())
     draft.healthcheck = .Some(tcp_healthcheck(port, 30.0, 10.0, 5.0, 5, .None))
     draft.readiness = .Some(tcp_healthcheck(port, 30.0, 10.0, 5.0, 5,
-        .Some(["bash".clone(), "-ec".clone(), mongodb_readiness_script()])))
+        .Some(["bash", "-ec", mongodb_readiness_script()])))
     draft.readiness_source = .Some(.Contributed)
     add_tooling_task(mut draft, ToolingTaskSpec {
         name: "mongosh",
@@ -104,7 +104,7 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
         family: .Mongodb, creds, port: planned,
     } })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "mongodb",
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
@@ -115,7 +115,7 @@ fn mongodb_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     .Ok(())
 }
 
-fn mongodb_claims() -> Vec<str> { ["creds".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn mongodb_claims() -> Vec<str> { ["creds", "configFiles", "extraArgs", "healthcheck", "readiness", "home"] }
 pub fn mongodb_family() -> Family {
     Family { id: "mongodb", base: "lando", claims: mongodb_claims, resolve: mongodb_family_resolve }
 }

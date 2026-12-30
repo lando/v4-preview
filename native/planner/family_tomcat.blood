@@ -1,6 +1,5 @@
 namespace planner
 
-const TOMCAT_EXTENSION: str = "service-lando.tomcat"
 const TOMCAT_DEFAULT_MAJOR: str = "11"
 
 fn tomcat_claims() -> Vec<str> {
@@ -28,7 +27,7 @@ fn apply_tomcat_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let .Some(port) = draft.planned_port else { return }
     let owns = tomcat_owns_image_config(draft.config.clone(), major.clone())
     let server_path = tomcat_server_xml_path()
-    let lando_server_xml = owns && !lang_author_mounts_over(draft.config.clone(), server_path.clone())
+    let lando_server_xml = owns && !authored_mount_over(draft.config, server_path)
     let (_, daemon) = tomcat_listener()
     let stock = tomcat_image(major.clone())
     let image = match draft.config.image.clone() { .Some(value) => value, .None => stock }
@@ -37,18 +36,8 @@ fn apply_tomcat_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if owns {
         let root = draft.resolved_webroot.clone() ?? "/app"
         let server_content = tomcat_server_xml(major.clone()).replace("{{HTTP_PORT}}", "${port_number(port)}")
-        if !lang_author_mounts_over(draft.config.clone(), server_path.clone()) {
-            add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-                target: server_path.clone(), content: server_content, mode: 292, origin: .Some(.Service),
-            } })
-        }
-        let root_path = tomcat_root_context_path()
-        if !lang_author_mounts_over(draft.config.clone(), root_path.clone()) {
-            let content = "<Context docBase=\"${root}\"><Resources cachingAllowed=\"false\"/></Context>\n"
-            add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-                target: root_path, content, mode: 292, origin: .Some(.Service),
-            } })
-        }
+        let _ = add_inline_file(mut draft, server_path, server_content)
+        let _ = add_inline_file(mut draft, tomcat_root_context_path(), "<Context docBase=\"${root}\"><Resources cachingAllowed=\"false\"/></Context>\n")
     }
     if !lando_server_xml {
         draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
@@ -83,7 +72,7 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
         .Err(issue) => return .Err(issue),
     }
     let owns = tomcat_owns_image_config(draft.config.clone(), major.clone())
-    if owns && !lang_author_mounts_over(draft.config.clone(), tomcat_server_xml_path()) {
+    if owns && !authored_mount_over(draft.config, tomcat_server_xml_path()) {
         match lang_validate_reserved(draft.name.clone(), tomcat_listener().1, port_number(port), [(tomcat_reserved_port(), tomcat_reserved_use())]) {
             .Ok(_) => {},
             .Err(issue) => return .Err(issue),
@@ -97,7 +86,7 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     draft.service_type_id = reference.clone()
     draft.base = "lando"
     draft.planned_port = .Some(port)
-    draft.generated_certificate_port = .Some(port)
+    default_certificate(mut draft)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = webroot.clone()

@@ -103,6 +103,7 @@ fn authored_project_user(draft: ServiceDraft, value: str) -> std.Result<plan.Ser
 // The one in-container account whose files belong to the host user, or why
 // this service has none.
 fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<ProjectUser, Issue> {
+    if draft.clone_of is .Some(clone) { return .Ok(clone.project.clone()) }
     let explicit = draft.config.project_user is .Some(_)
     let candidate: Option<plan.ServiceProjectUser> = .None
     if draft.config.project_user is .Some(.Str { value }) {
@@ -152,7 +153,7 @@ fn process_user(draft: ServiceDraft, project: Option<plan.ServiceProjectUser>) -
     if draft.user is .Some(user) {
         if !user.is_empty() { return .User { value: plan.ServiceProcessUserUser { user: user.clone() } } }
     }
-    if project is .Some(user) && runs_authored(draft.authored_command, draft.command) {
+    if project is .Some(user) && (draft.clone_of is .Some(_) || runs_authored(draft.authored_command, draft.command)) {
         let numeric = is_numeric(user.name)
         return .ProjectUser { value: plan.ServiceProcessUserProjectUser {
             user: if numeric { "${user.uid}:${user.gid}" } else { user.name.clone() },
@@ -205,12 +206,15 @@ fn resolve_home(ctx: PlannerContext, draft: ServiceDraft, project: Option<plan.S
         }
         return .Ok(.Authored { value: plan.ServiceHomePlanAuthored { target, mount: kind } })
     }
-    let store = home_store_name(ctx.data_slug, draft.name, principal)
+    let store = home_store_name(ctx.data_slug, store_owner(draft), principal)
     mounts.push(.Volume { value: plan.VolumeMountPlan {
         store: store.clone(), target: target.clone(), read_only: false, origin: .Some(.Derived),
     } })
     .Ok(.Persisted { value: plan.ServiceHomePlanPersisted { target, store, user: principal } })
 }
+
+// Clones use the volumes of the service they copy.
+fn store_owner(draft: ServiceDraft) -> str { if draft.clone_of is .Some(clone) { clone.parent.clone() } else { draft.name.clone() } }
 
 struct OwnedTree {
     target: str,
@@ -297,6 +301,7 @@ fn nested_mount_parents(target: str, mounts: Vec<plan.MountPlan>) -> Option<Vec<
 // writes wins, then the first claim on the target, then a mount-exclude shadow
 // opens to whichever account the container runs as.
 fn initialize_volume_roots(draft: ServiceDraft, project: Option<plan.ServiceProjectUser>, home: plan.ServiceHomePlan, mounts: Vec<plan.MountPlan>) -> std.Result<Vec<plan.MountPlan>, Issue> {
+    if draft.clone_of is .Some(clone) && clone.companion { return .Ok(mounts.clone()) }
     let volumes: Vec<str> = []
     for mount in mounts { if mount is .Volume { .. } { volumes.push(mount_target(mount)) } }
     let trees = draft.data_trees.filter(|tree| volumes.contains(tree.target))
@@ -344,14 +349,14 @@ fn initialize_volume_roots(draft: ServiceDraft, project: Option<plan.ServiceProj
 // A cold start of any one consumer must open a shared cache to every writer.
 pub fn share_each_writer_stores(mut services: Map<str, plan.ServicePlan>) {
     let shared: Vec<str> = []
-    for (_, service) in services {
+    for service in services.values_view() {
         for mount in service.mounts {
             if mount is .Volume { value } && value.initialization is .Some(.EachWriter { .. }) { shared.push(value.store.clone()) }
         }
     }
-    let names = services.keys_view().map(|name| name.clone())
-    for name in names {
+    for name in services.keys() {
         let .Some(service) = services.lookup(name) else { continue }
+        if service.provenance is .Some(facts) { if facts.contains("clonedBy") { continue } }
         for i in 0..service.mounts.len() {
             let .Volume { value } = service.mounts[i].clone() else { continue }
             if value.read_only || value.subpath is .Some(_) || !shared.contains(value.store) { continue }

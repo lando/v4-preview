@@ -189,4 +189,4 @@ pub fn minio_family() -> Family {
 }
 
 
-fn minio_claims() -> Vec<str> { [] }
+fn minio_claims() -> Vec<str> { ["bucket", "consolePort"] }

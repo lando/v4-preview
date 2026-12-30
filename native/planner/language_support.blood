@@ -180,14 +180,6 @@ fn lang_normalize_posix(path: str) -> str {
     if out.is_empty() { "." } else { out }
 }
 
-fn lang_trim_slashes(text: str) -> str {
-    let start = 0u64
-    let end = text.len()
-    while start < end && text.byte(start) == 47 { start += 1 }
-    while end > start && text.byte(end - 1) == 47 { end -= 1 }
-    text[start..end].clone()
-}
-
 // The document root a service serves: a path below the app mount, or an
 // absolute container path.
 fn resolve_webroot(name: str, label: str, authored: Option<str>, config: ServiceConfig) -> std.Result<str, Issue> {
@@ -280,42 +272,60 @@ fn lang_validate_catalog_fields(service_name: str, config: ServiceConfig) -> std
 }
 
 fn lang_mount_covers(outer: str, inner: str) -> bool {
-    let normalized_outer = lang_normalize_posix(outer.clone())
-    let normalized_inner = lang_normalize_posix(inner)
-    if normalized_outer == "/" { return normalized_inner.starts_with("/") }
-    normalized_inner == normalized_outer || normalized_inner.starts_with("${normalized_outer}/")
+    let parent = lang_normalize_posix(outer)
+    let target = lang_normalize_posix(inner)
+    parent == "/" || target == parent || below(parent, target)
 }
 
-fn lang_author_mounts_over(config: ServiceConfig, target: str) -> bool {
-    match config.app_mount.clone() {
-        .Some(.Object { keys, values }) => {
-            let ks = keys.view_of()
-            let vs = values.view_of()
-            for i in 0..ks.len() {
-                if ks[i] == "target" {
-                    if vs[i] is .Str { value: text } {
-                        if lang_mount_covers(text, target) { return true }
-                    }
-                }
-            }
-        },
-        _ => {},
+// Every container path a Landofile mounts something at, the app aside.
+// The container path of a `mounts` or `volumes` entry.
+fn volume_target(entry: std.json.Value) -> Option<str> {
+    let .Str { value } = entry else { return object_str(entry, "target") }
+    let parts = value.split(":")
+    .Some(parts[if parts.len() > 1 { 1 } else { 0 }].clone())
+}
+
+fn authored_mount_targets(config: ServiceConfig) -> Vec<str> {
+    let targets: Vec<str> = []
+    for entry in config.mounts { if volume_target(entry) is .Some(target) { targets.push(target) } }
+    for entry in config.volumes {
+        let target = volume_target(entry)
+        if target is .Some(target) { targets.push(target) }
     }
-    for raw in config.mounts.clone() {
-        match raw {
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                for i in 0..ks.len() {
-                    if ks[i] == "target" {
-                        if vs[i] is .Str { value: text } {
-                            if lang_mount_covers(text, target) { return true }
-                        }
-                    }
-                }
-            },
-            _ => {},
+    for entry in config.storage {
+        let target: Option<str> = if entry is .Str { value } { .Some(value.clone()) } else { object_str(entry, "target") }
+        if target is .Some(path) { targets.push(path) }
+    }
+    targets
+}
+
+fn authored_mount_over(config: ServiceConfig, target: str) -> bool {
+    let app: Option<str> = match config.app_mount.clone() { .Some(mount) => object_str(mount, "target"), .None => .None }
+    app is .Some(path) && lang_mount_covers(path, target) ||
+        authored_mount_targets(config).any { mounted => lang_mount_covers(mounted, target) }
+}
+
+// Refuses a mount that would replace a file Lando mounts, or a directory holding it.
+fn mount_target_free(config: ServiceConfig, path: Vec<str>, target: str, holds: str, suggestion: str) -> std.Result<(), Issue> {
+    for mounted in authored_mount_targets(config) {
+        if lang_mount_covers(mounted, target) {
+            return .Err(validation_issue(path, "An authored mount at ${mounted} would replace ${target}, where Lando ${holds}.", suggestion))
         }
     }
-    false
+    .Ok(())
+}
+
+// Adds a read-only file, unless the Landofile mounts that path or a parent of it.
+fn add_inline_file(mut draft: ServiceDraft, target: str, content: str) -> bool {
+    if authored_mount_over(draft.config, target) { return false }
+    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+        target: target.clone(), content: content.clone(), mode: 292, origin: .Some(.Service),
+    } })
+    true
+}
+
+// A generated certificate, unless the Landofile decides `tls.cert` itself.
+fn default_certificate(mut draft: ServiceDraft) {
+    let tls = draft.config.tls ?? json_object([])
+    if json_field(tls, "cert") is .None { draft.config.tls = .Some(json_replace_field(tls, "cert", json_bool(true))) }
 }

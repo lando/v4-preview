@@ -106,7 +106,7 @@ fn route_captures(ctx: PlannerContext, template: landofile.Template, document: D
     let captures = Map.new<str, std.json.Value>()
     for piece in template.pieces {
         if piece is .Code(expr) && route_read(expr) is .Some((service, _)) {
-            let routes = if document.services.lookup(service) is .Some(config) { config.routes.clone() } else { [] }
+            let routes = if document.services.lookup(service) is .Some(config) { config.routes ?? [] } else { [] }
             captures.insert(json_str_array(["route", service.clone()]).encode(), if routes.is_empty() { json_null() } else {
                 json_array(routes.map { route => json_array([
                     json_str(evaluate_route_template(route.hostname.clone(), ctx)),
@@ -179,7 +179,7 @@ pub fn evaluate_command_text(document: Document, pending: Vec<landofile.Site>, d
         if !is_command_path(site.destination) || is_invocation_site(site) || drafts.is_empty() { continue }
         let words = path_words(site.destination)
         let .Some(text) = string_at(out, site.destination) else { continue }
-        let value = eval_env_template(text, drafts[0].clone(), facts.clone(), recipe.clone(), words.clone())?
+        let value = eval_env_template(text, drafts[0], facts, recipe, words)?
         if !(value is .String { .. }) && !words.contains("env") { return .Err(unsupported_setting(words)) }
         let next = env_value_to_json(value)
         if words[0] == "events" { out.events = .Some(replace_at(out.events ?? json_null(), site.destination[1..], next)) }

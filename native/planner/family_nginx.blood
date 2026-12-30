@@ -196,13 +196,6 @@ fn nginx_command(config: ServiceConfig, webroot: str, listen: u64, fpm: u64) -> 
     }
 }
 
-fn nginx_add_inline(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft, target: str, content: str) {
-    if php_authored_mount_over(ctx, config, target.clone()) { return }
-    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-        target: target.clone(), content: content.clone(), mode: 292, origin: .Some(.Service),
-    } })
-}
-
 fn nginx_add_log_sources(generated: bool, mut draft: ServiceDraft) {
     if generated {
         draft.log_sources.push(.Console { value: plan.LogSourceConsole {
@@ -248,9 +241,8 @@ fn apply_nginx_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     }
     let generated = nginx_generated_launcher(config.clone())
     if generated {
-        nginx_add_inline(ctx.clone(), config.clone(), mut draft, NGINX_DEFAULT_CONF_PATH.clone(), NGINX_DEFAULT_CONF_CONTENT.clone())
-        nginx_add_inline(ctx.clone(), config.clone(), mut draft, "${NGINX_ERROR_ALIAS}/403.html".clone(), error_page("403"))
-        nginx_add_inline(ctx.clone(), config.clone(), mut draft, "${NGINX_ERROR_ALIAS}/404.html".clone(), error_page("404"))
+        let _ = add_inline_file(mut draft, NGINX_DEFAULT_CONF_PATH, NGINX_DEFAULT_CONF_CONTENT)
+        for status in ["403", "404"] { let _ = add_inline_file(mut draft, "${NGINX_ERROR_ALIAS}/${status}.html", error_page(status)) }
         draft.launcher_project_user = true
         draft.command = .Some(.Argv { value: nginx_command(config.clone(), webroot.clone(), port_u, NGINX_FPM_PORT) })
     } else {

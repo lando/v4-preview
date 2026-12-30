@@ -71,7 +71,7 @@ pub struct BuildStepSpec {
     pub advisory: Option<AdvisorySpec> = .None,
     pub nested_command: bool = false,
     pub build_key_inputs: Option<Map<str, std.json.Value>> = .None,
-    pub acquisitions: Vec<plan.ServiceBuildAcquisition> = [],
+    pub acquisitions: Option<Vec<plan.ServiceBuildAcquisition>> = .None,
     pub depends_on: Vec<str> = [],
 }
 
@@ -172,6 +172,10 @@ pub struct ServiceDraft {
     pub dotenv: Option<plan.ServiceDotenvPlan> = .None,
     pub used_fields: Vec<str> = [],
     pub custom_image: bool = false,
+    // Edges a feature needs, after the ones the Landofile writes.
+    pub depends_on: Vec<plan.DependencyPlan> = [],
+    // Set on a service that copies another one's container setup.
+    pub clone_of: Option<CloneOf> = .None,
     // Lando's own launcher keeps the image's service account able to run it.
     pub launcher_project_user: bool = false,
     // Where the CA trust step goes: after the service's own steps, before app features add theirs.
@@ -276,7 +280,7 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
-        "dotenv", "endpoints", "scanner", "readiness", "healthcheck",
+        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite",
     ] {
         use_field(mut draft, field)
     }
@@ -288,10 +292,6 @@ pub fn env_text(mut draft: ServiceDraft, key: str, value: str) {
 
 pub fn env_set(mut draft: ServiceDraft, key: str, value: plan.EnvironmentValue) {
     draft.environment.insert(key.clone(), value.clone())
-}
-
-pub fn env_get(draft: ServiceDraft, key: str) -> Option<plan.EnvironmentValue> {
-    draft.environment.lookup(key)
 }
 
 pub fn extension_set(mut draft: ServiceDraft, key: str, value: std.json.Value) {
@@ -360,12 +360,6 @@ pub fn planner_context(app_name: str, loaded: landofile.LoadScoped, move host: H
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
         files: config.files, capabilities: config.capabilities,
     }
-}
-
-pub fn sorted_env_keys(keys: Vec<str>) -> Vec<str> {
-    let out = keys.clone()
-    out.sort()
-    out
 }
 
 pub fn command_from_value(value: Option<std.json.Value>, port: u64) -> Option<plan.CommandSpec> {

@@ -1,9 +1,6 @@
 namespace planner
 
-const PYTHON_FEATURE_ID: str = "service-lando.python"
-const PYTHON_FEATURE_PRIORITY: u64 = 600
 const PYTHON_EXTENSION: str = "lando-service-python"
-const PYTHON_DEFAULT_PORT: u64 = 8000
 
 fn python_claims() -> Vec<str> {
     ["framework"]

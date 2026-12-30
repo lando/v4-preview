@@ -78,11 +78,6 @@ fn probe_fields_of(existing: Option<plan.HealthcheckPlan>) -> ProbeFields {
     }
 }
 
-fn probe_command_from(value: Option<std.json.Value>, port: u64) -> Option<plan.CommandSpec> {
-    let .Some(raw) = value else { return .None }
-    command_from_value(.Some(raw.clone()), port)
-}
-
 fn probe_number(raw: std.json.Value) -> f64 {
     match raw {
         .Number { value } => std.num.parse_f64(value.text.clone()) ?? 0.0,

@@ -26,8 +26,7 @@ fn redirect_log_files(mut draft: ServiceDraft) {
     }
 }
 
-pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Option<RouteInfo>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
-    apply_generated_certificate(ctx.clone(), mut draft, route.clone())
+pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, routes: Vec<plan.RoutePlan>, local_ca: bool, resolved_at: plan.ResolvedAt) -> std.Result<plan.ServicePlan, Issue> {
     match apply_authored_probes(mut draft) {
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
@@ -36,8 +35,21 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         env_text(mut draft, "LANDO_HOST_IP", "host.lando.internal")
         add_host_alias(mut draft, "host.lando.internal", "host-gateway")
     }
-    drop_launcher_identity(mut draft)
+    if draft.config.sqlite is .Some(sqlite) {
+        let path: Vec<str> = ["services", draft.name.clone(), "sqlite"]
+        if draft.database is .Some(_) {
+            return .Err(validation_issue(path, "SQLite cannot coexist with database connections or non-SQL credentials.",
+                "Move sqlite to a separate app service without published credentials."))
+        }
+        if draft.app_mount is .None {
+            return .Err(validation_issue(path, "SQLite requires an app mount on the service.",
+                "Enable an app mount on this service, or move sqlite to a service that mounts the app."))
+        }
+        draft.database = .Some(.Sqlite { value: plan.SqliteTargetConfig { path: canonical_sqlite_path(sqlite.path) } })
+    }
     let mounts = declared_mounts(ctx, draft)?
+    // An authored mount at the app's path takes the place of the app mount.
+    if !has_app_mount(mounts) { draft.app_mount = .None }
     let volumes: Vec<str> = []
     for mount in mounts { if mount is .Volume { .. } { volumes.push(mount_target(mount)) } }
     draft.data_trees = draft.data_trees.filter { tree => volumes.contains(tree.target) }
@@ -58,7 +70,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         }
     }
     let filled_route_keys = Vec.new<str>()
-    if route is .Some(info) && info.hostname is .Some(hostname) {
+    if public_hostname(routes, store_owner(draft)) is .Some(hostname) {
         for key in draft.route_hostname_env_keys.clone() {
             if plan_env_get(draft.environment.clone(), key.clone()) is .None {
                 env_text(mut draft, key, hostname)
@@ -77,7 +89,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     if draft.base == "lando" { redirect_log_files(mut draft) }
     let steps: Vec<BuildStepSpec> = []
     for i in 0..draft.build_steps.len() + 1 {
-        if local_ca && draft.base == "lando" && i == draft.trust_step_index {
+        if local_ca && draft.base == "lando" && draft.clone_of is .None && i == draft.trust_step_index {
             steps.push(feature_build_step_advisory("app", local_ca_trust_command(), draft.name.clone()))
         }
         if i < draft.build_steps.len() { steps.push(draft.build_steps[i].clone()) }
@@ -94,6 +106,11 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
             .None => {},
         }
         data_tree_values.push(json_object(fields))
+    }
+    if draft.config.healthcheck is .Some(probe) {
+        let start_interval = object_field(probe, "start_interval")
+        if start_interval is .None { start_interval = object_field(probe, "startIntervalSeconds") }
+        if start_interval is .Some(interval) { extension_set(mut draft, "compose", json_object([("healthcheck", json_object([("start_interval", interval)]))])) }
     }
     let feature_ids = Vec.new<str>()
     for feature in draft.features.clone() { feature_ids.push(feature.id.clone()) }
@@ -115,9 +132,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         extension_set(mut draft, "@lando/core/command-supervision", json_str("service-run"))
     }
     let route_refs = Vec.new<plan.RouteRef>()
-    if route is .Some(info) {
-        for index in info.indexes.clone() { route_refs.push(plan.RouteRef { index }) }
-    }
+    for i in 0..routes.len() { if routes[i].service == draft.name { route_refs.push(plan.RouteRef { index: i }) } }
     let endpoints = Vec.new<plan.EndpointPlan>()
     for spec in draft.endpoints.clone() { endpoints.push(endpoint_plan(spec)) }
     for port_raw in draft.config.ports.clone() {
@@ -178,6 +193,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     }
     let depends_on = Vec.new<plan.DependencyPlan>()
     for edge in draft.config.depends_on.clone() { depends_on.push(dependency_plan(edge)) }
+    for edge in draft.depends_on { depends_on.push(edge.clone()) }
     let planned_port = draft.planned_port
     let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
     let metadata = plan.PlanMetadata { resolved_at, source, runtime: .V4 }

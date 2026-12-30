@@ -164,10 +164,6 @@ pub fn feature_app_mount(ctx: PlannerContext, mut draft: ServiceDraft) {
     }
 }
 
-pub fn feature_certs(_ctx: PlannerContext, mut draft: ServiceDraft) {
-    extension_set(mut draft, "@lando/core/certs", json_str("none"))
-}
-
 pub fn feature_security(_ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.trust_step_index = draft.build_steps.len()
 }

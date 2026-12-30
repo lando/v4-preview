@@ -79,7 +79,7 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Solr".clone(), port: port_value(port), setting: "-p ${port}".clone(),
+            daemon: "Solr", port: port_value(port), setting: "-p ${port}".clone(),
         } })
     } else if cores.len() == 0 {
         draft.command = .Some(.Argv { value: ["solr-foreground", "-p", "${port}".clone()] })
@@ -91,7 +91,7 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
         draft.command = .Some(.Argv { value: argv })
     }
     add_store(mut draft, StoreSpec {
-        name: service_store_name(ctx.data_slug.clone(), draft.name.clone(), "solr-data".clone()),
+        name: service_store_name(ctx.data_slug.clone(), draft.name.clone(), "solr-data"),
         target: SOLR_DATA.clone(), scope: .Service, kind: .Data, origin: plan.MountOrigin.Service,
     })
     add_data_tree(mut draft, DataTreeSpec {
@@ -148,7 +148,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "http", port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, SOLR_FEATURE_ID.clone(), apply_solr_feature)
@@ -156,7 +156,7 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
-fn solr_claims() -> Vec<str> { ["cores".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn solr_claims() -> Vec<str> { ["cores", "configFiles", "extraArgs", "healthcheck", "readiness", "home"] }
 pub fn solr_family() -> Family {
     Family { id: "solr", base: "lando", claims: solr_claims, resolve: solr_family_resolve }
 }

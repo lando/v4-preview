@@ -26,7 +26,7 @@ fn apply_node_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     let .Some(version) = node_selected_version(draft.plan_type.clone()) else { return }
     let stock_artifact = node_artifact(version)
     let image = draft.config.image.clone()
-    let effective = match image.clone() { .Some(value) => value, .None => stock_artifact }
+    let effective = match image { .Some(value) => value, .None => stock_artifact }
     draft.artifact = .Some(ref_artifact(effective))
     let stock = !draft.custom_image
     let target = lang_app_mount_target(draft.config)
@@ -63,18 +63,14 @@ fn app_mount_disabled_for_node(config: ServiceConfig) -> bool {
     false
 }
 
-fn apply_node_package_cache_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+fn apply_node_package_cache_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     add_store(mut draft, StoreSpec {
         name: cache_store_name(NODE_CACHE_KEY), target: NODE_CACHE_TARGET.clone(),
         scope: .Global, kind: .Cache, key: .Some(NODE_CACHE_KEY.clone()),
         origin: .Service,
     })
     add_data_tree(mut draft, DataTreeSpec { target: NODE_CACHE_TARGET.clone(), owner: "each-writer" })
-    if php_authored_mount_over(ctx, draft.config, NODE_PRELOAD_TARGET) { return }
-    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-        target: NODE_PRELOAD_TARGET.clone(), content: node_cache_preload(),
-        mode: 292, origin: .Some(.Service),
-    } })
+    if !add_inline_file(mut draft, NODE_PRELOAD_TARGET, node_cache_preload()) { return }
     // The preload goes ahead of whatever options the author set.
     let options: Vec<plan.EnvironmentValue> = [.String { value: NODE_PRELOAD_OPTION.clone() }]
     if draft.config.environment.lookup("NODE_OPTIONS") is .Some(raw) && json_env_value(raw) is .Some(authored) {

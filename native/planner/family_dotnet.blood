@@ -1,6 +1,5 @@
 namespace planner
 
-const DOTNET_EXTENSION: str = "service-lando.dotnet"
 const DOTNET_DEFAULT_VERSION: str = "10.0"
 const DOTNET_NUGET_STORE: str = "lando-cache-nuget"
 const DOTNET_NUGET_TARGET: str = "/root/.nuget/packages"
@@ -69,7 +68,7 @@ fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     draft.service_type_id = reference.clone()
     draft.base = "lando"
     draft.planned_port = .Some(port)
-    draft.generated_certificate_port = .Some(port)
+    default_certificate(mut draft)
     draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     prepare_authored_process(port_number(port), mut draft)?

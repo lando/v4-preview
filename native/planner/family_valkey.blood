@@ -10,7 +10,7 @@ fn apply_valkey_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Valkey".clone(), port: port_value(port), setting: "--port ${port}".clone(),
+            daemon: "Valkey", port: port_value(port), setting: "--port ${port}".clone(),
         } })
     } else {
         draft.command = .Some(.Argv { value: [
@@ -54,7 +54,7 @@ fn valkey_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     draft.artifact = .Some(ref_artifact(ref_value))
     draft.key_value_endpoint = .Some(plan.KeyValueEndpoint { scheme: .Redis, port: planned })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, VALKEY_FEATURE_ID.clone(), apply_valkey_feature)
@@ -62,7 +62,7 @@ fn valkey_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     .Ok(())
 }
 
-fn valkey_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn valkey_claims() -> Vec<str> { ["creds", "persist", "extraArgs", "healthcheck", "readiness", "home"] }
 pub fn valkey_family() -> Family {
     Family { id: "valkey", base: "lando", claims: valkey_claims, resolve: valkey_family_resolve }
 }

@@ -80,7 +80,7 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, ELASTICSEARCH_FEATURE_ID.clone(), apply_elasticsearch_feature)
@@ -88,7 +88,7 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
     .Ok(())
 }
 
-fn elasticsearch_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn elasticsearch_claims() -> Vec<str> { ["extraArgs", "healthcheck", "readiness", "home"] }
 pub fn elasticsearch_family() -> Family {
     Family { id: "elasticsearch", base: "lando", claims: elasticsearch_claims, resolve: elasticsearch_family_resolve }
 }

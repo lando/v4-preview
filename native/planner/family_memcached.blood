@@ -9,7 +9,7 @@ fn apply_memcached_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Memcached".clone(), port: port_value(port), setting: "-p ${port}".clone(),
+            daemon: "Memcached", port: port_value(port), setting: "-p ${port}".clone(),
         } })
     } else {
         draft.command = .Some(.Argv { value: ["memcached", "-p", "${port}".clone()] })
@@ -47,7 +47,7 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, MEMCACHED_FEATURE_ID.clone(), apply_memcached_feature)
@@ -55,7 +55,7 @@ fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dra
     .Ok(())
 }
 
-fn memcached_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn memcached_claims() -> Vec<str> { ["extraArgs", "healthcheck", "readiness", "home"] }
 pub fn memcached_family() -> Family {
     Family { id: "memcached", base: "lando", claims: memcached_claims, resolve: memcached_family_resolve }
 }

@@ -81,7 +81,7 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
     }
     draft.artifact = .Some(ref_artifact(ref_value))
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "http", port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, OPENSEARCH_FEATURE_ID.clone(), apply_opensearch_feature)
@@ -89,7 +89,7 @@ fn opensearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut dr
     .Ok(())
 }
 
-fn opensearch_claims() -> Vec<str> { ["extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn opensearch_claims() -> Vec<str> { ["extraArgs", "healthcheck", "readiness", "home"] }
 pub fn opensearch_family() -> Family {
     Family { id: "opensearch", base: "lando", claims: opensearch_claims, resolve: opensearch_family_resolve }
 }

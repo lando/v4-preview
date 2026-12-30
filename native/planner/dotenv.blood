@@ -84,27 +84,27 @@ fn dotenv_sort_values(values: Map<str, str>) -> Map<str, str> {
 }
 
 pub fn resolve_dotenv_plan(name: str, file: Option<str>, seed: Option<str>, values: Map<str, str>) -> std.Result<plan.ServiceDotenvPlan, Issue> {
-    let path = ["services".clone(), name.clone(), "dotenv".clone()]
-    let raw_file = match file { .Some(value) => value, .None => ".env".clone() }
+    let path = ["services", name.clone(), "dotenv"]
+    let raw_file = match file { .Some(value) => value, .None => ".env" }
     match dotenv_path_issue("file", raw_file.clone()) {
-        .Some(message) => return .Err(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "file".clone()], message, "Choose another file, such as .env.")),
+        .Some(message) => return .Err(validation_issue(["services", name.clone(), "dotenv", "file"], message, "Choose another file, such as .env.")),
         .None => {},
     }
     let canonical = canonical_dotenv_file_path(raw_file)
     if dotenv_landofile_basename(dotenv_basename(canonical.clone())) {
-        return .Err(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "file".clone()],
+        return .Err(validation_issue(["services", name.clone(), "dotenv", "file"],
             "dotenv.file cannot be a Landofile.", "Choose another file, such as .env."))
     }
     let resolved_seed: Option<str> = .None
     match seed {
         .Some(raw) => {
             match dotenv_path_issue("seed", raw.clone()) {
-                .Some(message) => return .Err(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "seed".clone()], message, "Choose the file Lando copies into the dotenv file, such as .env.example.")),
+                .Some(message) => return .Err(validation_issue(["services", name.clone(), "dotenv", "seed"], message, "Choose the file Lando copies into the dotenv file, such as .env.example.")),
                 .None => {},
             }
             let canonical_seed = canonical_dotenv_file_path(raw)
             if canonical_seed == canonical {
-                return .Err(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "seed".clone()],
+                return .Err(validation_issue(["services", name.clone(), "dotenv", "seed"],
                     "dotenv.seed cannot be the dotenv file itself.",
                     "Choose the file Lando copies into the dotenv file, such as .env.example."))
             }
@@ -114,18 +114,18 @@ pub fn resolve_dotenv_plan(name: str, file: Option<str>, seed: Option<str>, valu
     }
     for key in values.keys_view() {
         if key == "__proto__" {
-            return .Err(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "values".clone(), key.clone()],
+            return .Err(validation_issue(["services", name.clone(), "dotenv", "values", key.clone()],
                 "The key \"__proto__\" is reserved and cannot be used in a dotenv map. Choose another name.",
                 "Choose another name."))
         }
         if !dotenv_name_ok(key.clone()) {
-            return .Err(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "values".clone(), key.clone()],
+            return .Err(validation_issue(["services", name.clone(), "dotenv", "values", key.clone()],
                 "Dotenv names must be POSIX environment-variable names ([A-Za-z_][A-Za-z0-9_]*).",
                 "Rename the dotenv value."))
         }
         let .Some(value) = values.lookup(key.clone()) else { continue }
         if dotenv_has_control(value.clone()) {
-            return .Err(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "values".clone(), key.clone()],
+            return .Err(validation_issue(["services", name.clone(), "dotenv", "values", key.clone()],
                 "services.${name}.dotenv.values.${key} contains a control character Lando cannot write to a dotenv file.".clone(),
                 "Remove the control character; a dotenv value is a single line and Lando refuses to write the rest."))
         }
@@ -138,9 +138,9 @@ pub fn merge_dotenv_plans(declared: Vec<(str, plan.ServiceDotenvPlan)>, app_root
     for pair in declared.clone() {
         let joined = if app_root.ends_with("/") { "${app_root}${pair.1.file}".clone() } else { "${app_root}/${pair.1.file}".clone() }
         let lower = std.text.ascii_lower_str(joined)
-        for source in sources.clone() {
+        for source in sources {
             if std.text.ascii_lower_str(source.clone()) == lower {
-                return .Err(validation_issue(["services".clone(), pair.0.clone(), "dotenv".clone(), "file".clone()],
+                return .Err(validation_issue(["services", pair.0.clone(), "dotenv", "file"],
                     "services.${pair.0}.dotenv.file cannot be a Landofile Lando loads (${pair.1.file}).".clone(),
                     "Choose another file, such as .env."))
             }
@@ -157,7 +157,7 @@ pub fn merge_dotenv_plans(declared: Vec<(str, plan.ServiceDotenvPlan)>, app_root
         let dotenv = pair.1.clone()
         match folded.lookup(std.text.ascii_lower_str(dotenv.file.clone())) {
             .Some(seen) => if seen.0 != dotenv.file {
-                issues.push(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "file".clone()],
+                issues.push(validation_issue(["services", name.clone(), "dotenv", "file"],
                     "Services ${seen.1} and ${name} declare dotenv files that differ only by letter case (${seen.0} and ${dotenv.file}); a case-insensitive filesystem treats them as one file.".clone(),
                     "Use one spelling for the dotenv file on every service that declares it."))
             },
@@ -183,8 +183,8 @@ pub fn merge_dotenv_plans(declared: Vec<(str, plan.ServiceDotenvPlan)>, app_root
                 }
                 match (merged.seed.clone(), dotenv.seed.clone()) {
                     (.Some(left), .Some(right)) => if left != right {
-                        let first = seeds_from.lookup(dotenv.file.clone()) ?? "one service".clone()
-                        issues.push(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "seed".clone()],
+                        let first = seeds_from.lookup(dotenv.file.clone()) ?? "one service"
+                        issues.push(validation_issue(["services", name.clone(), "dotenv", "seed"],
                             "Services ${first} and ${name} declare different seed files for ${dotenv.file}.".clone(),
                             "Use one seed for ${dotenv.file} on every service that declares it.".clone()))
                     },
@@ -199,8 +199,8 @@ pub fn merge_dotenv_plans(declared: Vec<(str, plan.ServiceDotenvPlan)>, app_root
                     let .Some(value) = dotenv.values.lookup(key.clone()) else { continue }
                     match merged.values.lookup(key.clone()) {
                         .Some(existing_value) => if existing_value != value {
-                            let first = seen_keys.lookup(key.clone()) ?? "one service".clone()
-                            issues.push(validation_issue(["services".clone(), name.clone(), "dotenv".clone(), "values".clone(), key.clone()],
+                            let first = seen_keys.lookup(key.clone()) ?? "one service"
+                            issues.push(validation_issue(["services", name.clone(), "dotenv", "values", key.clone()],
                                 "Services ${first} and ${name} both keep ${key} in ${dotenv.file} but disagree on its value.".clone(),
                                 "Give ${key} the same value on every service that declares ${dotenv.file}, or point one service at a different file.".clone()))
                         },

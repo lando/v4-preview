@@ -55,7 +55,7 @@ fn apply_desktop_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     add_build_step(mut draft, BuildStepSpec {
         id: "service-lando.desktop:viewer", phase: "build",
         command: .Argv { value: desktop_viewer_command() }, user: .Some("root"),
-        acquisitions: [desktop_viewer_acquisition()],
+        acquisitions: .Some([desktop_viewer_acquisition()]),
         build_key_inputs: .Some(inputs),
     })
     add_build_step(mut draft, BuildStepSpec {

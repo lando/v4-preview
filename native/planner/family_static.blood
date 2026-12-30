@@ -2,7 +2,7 @@ namespace planner
 
 const STATIC_DEFAULT_IMAGE: str = "nginx:1.30-alpine"
 
-fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+fn apply_static_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
     let .Some(port) = draft.planned_port else { return }
     let config = draft.config.clone()
     let doc_root = draft.resolved_webroot ?? ""
@@ -10,10 +10,10 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     draft.user = config.user.clone()
     draft.entrypoint = draft.authored_entrypoint.clone()
     for status in ["403", "404"] {
-        nginx_add_inline(ctx, config, mut draft, "${NGINX_ERROR_ALIAS}/${status}.html", error_page(status))
+        let _ = add_inline_file(mut draft, "${NGINX_ERROR_ALIAS}/${status}.html", error_page(status))
     }
     if nginx_generated_launcher(config) {
-        nginx_add_inline(ctx, config, mut draft, NGINX_DEFAULT_CONF_PATH.clone(), NGINX_DEFAULT_CONF_CONTENT.clone())
+        let _ = add_inline_file(mut draft, NGINX_DEFAULT_CONF_PATH, NGINX_DEFAULT_CONF_CONTENT)
     }
     if draft.authored_command is .Some(command) {
         draft.command = .Some(command.clone())

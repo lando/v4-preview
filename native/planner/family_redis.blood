@@ -37,7 +37,7 @@ fn apply_redis_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.command is .Some(_) {
         draft.command = draft.authored_command.clone()
         draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
-            daemon: "Redis".clone(), port: port_value(port), setting: "--port ${port}".clone(),
+            daemon: "Redis", port: port_value(port), setting: "--port ${port}".clone(),
         } })
     } else {
         let argv = Vec.new<str>()
@@ -144,7 +144,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
         draft.config.home = .Some(.Bool { value: false })
     }
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     prepare_authored_process(port, mut draft)?
     register_data_features(mut draft, REDIS_FEATURE_ID.clone(), apply_redis_feature)
@@ -152,7 +152,7 @@ fn redis_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
     .Ok(())
 }
 
-fn redis_claims() -> Vec<str> { ["creds".clone(), "persist".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn redis_claims() -> Vec<str> { ["creds", "persist", "extraArgs", "healthcheck", "readiness", "home"] }
 pub fn redis_family() -> Family {
     Family { id: "redis", base: "lando", claims: redis_claims, resolve: redis_family_resolve }
 }

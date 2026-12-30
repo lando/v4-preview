@@ -34,6 +34,8 @@ pub struct RouteConfig {
     pub scheme: str = "",
     @std.Json(rename: "pathPrefix")
     pub path_prefix: str = "",
+    // A listener's name or container port.
+    pub endpoint: Option<std.json.Value> = .None,
 }
 
 @derive(std.Json)
@@ -60,7 +62,18 @@ pub struct ConfigFilesConfig {
 }
 
 @derive(std.Json)
+pub struct SqliteConfig {
+    pub path: str,
+}
+
+@derive(std.Json)
 pub struct ServiceConfig {
+    pub from: Option<str> = .None,
+    pub schedule: Vec<ScheduleJob> = [],
+    pub sqlite: Option<SqliteConfig> = .None,
+    pub hosts: Option<std.json.Value> = .None,
+    @std.Json(rename: "mailFrom")
+    pub mail_from: Option<std.json.Value> = .None,
     pub r#type: Option<str> = .None,
     pub image: Option<str> = .None,
     pub command: Option<std.json.Value> = .None,
@@ -73,7 +86,8 @@ pub struct ServiceConfig {
     pub via: Option<str> = .None,
     pub backend: Option<str> = .None,
     pub framework: Option<str> = .None,
-    pub routes: Vec<RouteConfig> = [],
+    // Absent means the default address; an empty list means none.
+    pub routes: Option<Vec<RouteConfig>> = .None,
     pub depends_on: Vec<DependencyConfig> = [],
     pub environment: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
     pub build: Option<std.json.Value> = .None,
@@ -156,7 +170,7 @@ pub fn typed_document(loaded: landofile.LoadScoped) -> std.Result<Document, Issu
         .Ok(document) => {
             for name in document.services.keys() {
                 let .Some(config) = document.services.lookup(name) else { continue }
-                if config.r#type is .Some(_) { continue }
+                if config.r#type is .Some(_) || config.from is .Some(_) { continue }
                 config.r#type = .Some(inferred_type(name, config))
                 document.services.insert(name.clone(), move config)
             }
@@ -170,11 +184,6 @@ pub fn typed_document(loaded: landofile.LoadScoped) -> std.Result<Document, Issu
     }
 }
 
-pub fn string_value(value: Option<std.json.Value>, fallback: str) -> str {
-    let .Some(raw) = value else { return fallback.clone() }
-    raw_string(raw) ?? fallback.clone()
-}
-
 pub fn raw_string(raw: std.json.Value) -> Option<str> {
     match raw {
         .Str { value } => .Some(value.clone()),
@@ -182,12 +191,6 @@ pub fn raw_string(raw: std.json.Value) -> Option<str> {
         .Number { value } => .Some(value.text.clone()),
         _ => .None,
     }
-}
-
-pub fn document_service_names(document: Document) -> Vec<str> {
-    let names = Vec.new<str>()
-    for name in document.services.keys_view() { names.push(name.clone()) }
-    names
 }
 
 pub fn primary_service_name(document: Document) -> str {

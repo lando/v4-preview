@@ -377,7 +377,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
         family: .Postgres, creds, port: planned,
     } })
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "tcp".clone(), port: planned, name: name.clone(), primary: true,
+        protocol: "tcp", port: planned, name: name.clone(), primary: true,
     })
     if catalog_database_source(draft.config.clone(), reference_type.type_id.clone(), "postgres",
         reference_type.pinned_image.clone(), reference_type.default_image.clone(), ref_value) is .Some(source) {
@@ -388,7 +388,7 @@ fn postgres_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
     .Ok(())
 }
 
-fn postgres_claims() -> Vec<str> { ["creds".clone(), "conf".clone(), "configFiles".clone(), "extraArgs".clone(), "healthcheck".clone(), "readiness".clone(), "home".clone()] }
+fn postgres_claims() -> Vec<str> { ["creds", "conf", "configFiles", "extraArgs", "healthcheck", "readiness", "home"] }
 pub fn postgres_family() -> Family {
     Family { id: "postgres", base: "lando", claims: postgres_claims, resolve: postgres_family_resolve }
 }

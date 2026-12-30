@@ -138,6 +138,7 @@ pub fn effective_tooling_value(tooling: AppTooling, origins: AuthoredOrigins, do
     }
     let services = Vec.new<(str, std.json.Value)>()
     for draft in drafts {
+        if draft.clone_of is .Some(clone) && clone.companion { continue }
         let fields = Vec.new<(str, std.json.Value)>()
         fields.push(("serviceTypeId", json_str(draft.service_type_id)))
         if !draft.launchers.is_empty() {
