@@ -115,7 +115,12 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     // Preparing pulls and builds images, which can read a folder outside the project.
     ActivationHooks.before_apply(session.desired)?
     session.recheck_approval()?
-    let (secrets, missing) = resolve_secret_environment(session.desired, session.selection(how)?, how == .Restart)?
+    let readers = secret_readers(session.desired, session.selection(how)?)
+    let vault = open_secrets(readers)
+    // A rebuild replaces every container, and a service without one gets one. Otherwise
+    // only the images tell which containers are kept, and a kept one asks no store.
+    let secrets: Option<provider_runtime.SecretEnvironment> =
+        if how == .Rebuild || !readers.any({ reader => before.contains(reader.name) }) { .Some(vault.resolve(readers)?) } else { .None }
     let urls = prepare_route_url_bindings(session.desired, session.paths, serves_routes)?
     let base = prepare_certificates(session.desired.clone(), session.paths)?
     let config = session.overlay_config(engine, helper)?
@@ -126,7 +131,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     }
     let result = provide { router.RunningOverlays(started) } {
         try session.activate_projected(base, how, engine, lock, move applied, move before, serves_routes,
-            ResolvedValues { urls, secrets, missing })
+            ResolvedValues { urls, secrets, vault, readers })
     }
     if !(result is .Ok(.Done(_)) | .Ok(.Broke(StartFailure { error: .GpgHome { .. }, .. }))) {
         if (try started.rollback()) is .Err(error) { fail worker_failure(error) }
@@ -138,7 +143,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
     lock: state.AppMutation, move applied: Option<plan.AppliedAppPlan>,
     move before: Map<str, provider_runtime.ServiceObservation>, serves_routes: bool, move values: ResolvedValues) -> Attempt
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, overlays.Host, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+        std.os.Libc, overlays.Host, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress, SecretOutput }
     fails { Failure } {
     let selection = session.selection(how)?
     let facts = overlays.observe(base) catch { error => fail worker_failure(.Overlay(error)) }
@@ -155,12 +160,13 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
             session.recheck_approval()?
             ActivationHooks.before_apply(desired)?
             let urls = values.urls.clone()
-            let prepared = session.prepare_projected(desired, engine, lock, selection, urls, values.secrets.clone())?
-            // A restart keeps a container that still fits, and only a new one reads its secrets again.
-            if values.missing is .Some(failure) {
-                let creates = provider_runtime.creates_unresolved_secret_reader(prepared, session.cancel) catch { error => fail provider_failure(error, "apply") }
-                if creates { fail failure.clone() }
+            let prepared = session.prepare_projected(desired, engine, lock, selection, urls)?
+            let delivered = values.secrets.clone() ?? {
+                let created = prepared.created_secret_readers(session.cancel) catch { error => fail provider_failure(error, "apply") }
+                let vault = values.vault.clone()
+                vault.resolve(values.readers.filter { reader => created.contains(reader.name) })?
             }
+            prepared.deliver(move delivered)
             let (checked, bound) = provider_runtime.bind_retained_images(prepared, open) catch {
                 error => fail provider_failure(error, "volume.version"),
             }
@@ -180,8 +186,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
 }
 
 priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan, engine: provider_runtime.CheckedEngine,
-    lock: state.AppMutation, selection: Vec<str>, urls: PreparedRouteUrls, move secrets: provider_runtime.SecretEnvironment)
-    -> provider_runtime.PreparedApply
+    lock: state.AppMutation, selection: Vec<str>, urls: PreparedRouteUrls) -> provider_runtime.PreparedApply
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
         engineapi.UnixConnector, state.StateHost, provider_runtime.ImageProgress } fails { Failure } {
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
@@ -194,7 +199,7 @@ priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan,
         }
     } else { .None }
     let executable = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
-    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access, urls.bindings, move secrets) {
+    match try provider_runtime.prepare(engine, lock, executable, selection, session.cancel, move access, urls.bindings) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }
@@ -203,9 +208,10 @@ priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan,
 /// What the plan leaves open until the app starts: public URLs and secrets.
 struct ResolvedValues {
     urls: PreparedRouteUrls,
-    secrets: provider_runtime.SecretEnvironment,
-    /// What a restart could not get and needs only if it creates a container.
-    missing: Option<Failure>,
+    /// `None` until the images tell which of `readers` get a new container.
+    secrets: Option<provider_runtime.SecretEnvironment>,
+    vault: SecretSession,
+    readers: Vec<plan.ServicePlan>,
 }
 
 struct Change {

@@ -1146,8 +1146,7 @@ fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
 /// Get everything `desired` needs before anything of the app changes: images are
 /// pulled or built here. `selection` limits this and the apply to those services.
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
-    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>(),
-    move environment: SecretEnvironment = SecretEnvironment {})
+    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
         std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
     let client = engine_client(engine, token)?
@@ -1216,7 +1215,7 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
         ImageProgress.image(name, .Ready)
     }
     PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images,
-        secrets: environment }
+        secrets: SecretEnvironment {} }
 }
 
 pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
