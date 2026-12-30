@@ -30,28 +30,28 @@ fn disconnect_container(client: Client, network: str, container: str, control: e
 
 fn connect_container(client: Client, network: str, container: str, aliases: Vec<str>,
     control: engineapi.Control) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Poll } {
-    let alias_items = Vec.new<str>()
-    for alias in aliases { alias_items.push(q(alias)) }
+    (try ensure_network_connection(client, network, container, aliases, control)).is_ok()
+}
+
+fn ensure_network_connection(client: Client, network: str, container: str, aliases: Vec<str>,
+    control: engineapi.Control) needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let body = json_object([
         ("Container", q(container)),
-        ("EndpointConfig", json_object([("Aliases", json_array(alias_items))])),
+        ("EndpointConfig", json_object([("Aliases", json_string_array(aliases))])),
     ])
     let path = engineapi.build_path(["networks", network.clone(), "connect"])
-    let response = match try post_json(client, path, body, control, "network.connect") {
-        .Ok(value) => value,
-        .Err(_) => return false,
-    }
+    let response = post_json(client, path, body, control, "network.connect")?
     if response.status == 200 || response.status == 201 || response.status == 204 || response.status == 409 {
-        return true
+        return
     }
     if response.status == 403 {
         let text = std.text.ascii_lower_str(body_text(response))
         if text.contains("already exists") || text.contains("already connected") ||
-            text.contains("endpoint") || text.contains("same name") {
-            return true
+            (text.contains("endpoint") && text.contains("exists")) || text.contains("same name") {
+            return
         }
     }
-    false
+    fail Failure.Http { operation: "network.connect", status: response.status }
 }
 
 // Disconnects only containers labelled as the global app from an app network
@@ -65,7 +65,7 @@ fn disconnect_global_app_containers(client: Client, plan: plan.AppPlanBase, netw
         [("all", "true"), ("filters", filters)])
     let listing = get(client, path, control, "container.list")?
     if listing.status != 200 {
-        fail Failure.Http { operation: "container.list", status: listing.status, body: body_text(listing) }
+        fail Failure.Http { operation: "container.list", status: listing.status }
     }
     let rows = match try std.json.decode<Vec<ListRow>>(body_text(listing)) {
         .Ok(value) => value,
@@ -138,7 +138,7 @@ fn inspect_network(client: Client, reference: str, control: engineapi.Control)
     let response = get(client, engineapi.build_path(["networks", reference.clone()]), control, "network.inspect")?
     if response.status == 404 { return .None }
     if response.status != 200 {
-        fail Failure.Http { operation: "network.inspect", status: response.status, body: body_text(response) }
+        fail Failure.Http { operation: "network.inspect", status: response.status }
     }
     let value = parse_or_fail(response, "network.inspect")?
     let id = jstr(value, "Id") ?? jstr(value, "ID") ?? jstr(value, "id") ?? reference.clone()

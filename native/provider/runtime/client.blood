@@ -6,7 +6,8 @@ pub enum Dialect { Podman, Docker }
 @derive(Show)
 pub enum Failure {
     Transport { operation: str, reason: engineapi.Failure },
-    Http { operation: str, status: u64, body: str },
+    Http { operation: str, status: u64 },
+    ImageTransfer { operation: str },
     Refused { message: str },
     MissingService { service: str },
     Io { operation: str, path: str },
@@ -283,47 +284,6 @@ pub fn volume_labels_owned(plan: plan.AppPlanBase, store: plan.DataStorePlan, la
     if labels.store != .Some(store.name.clone()) { return false }
     if labels.app != .Some(data_id(plan)) { return false }
     true
-}
-
-// Prepares the bind source directory for the in-container helper: one content
-// addressed binary plus role hard links, command shims and the login hook.
-pub fn helper_directory(source_bin: str, cache_root: str)
-    -> Option<str> needs { std.sys.Fs } fails { Failure } {
-    let bytes = match try std.sys.Fs.read(source_bin) {
-        .Ok(value) => value,
-        .Err(_) => fail Failure.Io { operation: "helper.read", path: source_bin.clone() },
-    }
-    let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
-    let dir = "${cache_root}/container-helper/linux-x64/${digest}"
-    let target = "${dir}/lando-container-helper"
-    if !(std.sys.Fs.exists(target) ?? false) {
-        std.sys.Fs.make_dir_all("${dir}/engines") ?? fail Failure.Io { operation: "helper.mkdir", path: dir.clone() }
-        std.sys.Fs.make_dir_all("${dir}/shims") ?? fail Failure.Io { operation: "helper.mkdir", path: dir.clone() }
-        std.sys.Fs.make_dir_all("${dir}/profile") ?? fail Failure.Io { operation: "helper.mkdir", path: dir.clone() }
-        std.sys.Fs.copy_file(source_bin, target) ?? fail Failure.Io { operation: "helper.copy", path: target.clone() }
-        let roles = ["lando-container-helper", "lando-service-run", "lando-scheduler", "lando-park",
-            "lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"]
-        for role in roles {
-            let link = "${dir}/engines/$role"
-            std.sys.Fs.link_os(std.path.OsPath.from_str(target), std.path.OsPath.from_str(link)) ??
-                fail Failure.Io { operation: "helper.link", path: link.clone() }
-        }
-        let commands = ["lando-create-project", "lando-drupal-scaffold", "lando-drupal-cms-scaffold", "lando-drupal-contrib-sync"]
-        for name in commands {
-            let shim = "${dir}/shims/$name"
-            let body = "#!/bin/sh\n# Lando scaffold engine shim: execute the current helper for this architecture.\nexec /run/lando/helper/engines/$name \"$@\"\n"
-            std.sys.Fs.write(shim, bytes_vec(body)) ??
-                fail Failure.Io { operation: "helper.shim", path: shim.clone() }
-        }
-        let hook = "${dir}/profile/zz-lando-service-path.sh"
-        std.sys.Fs.write(hook, bytes_vec("# Lando helper profile hook\n")) ??
-            fail Failure.Io { operation: "helper.profile", path: hook.clone() }
-    }
-    .Some(dir)
-}
-
-fn bytes_vec(text: str) -> Vec<u8> {
-    std.bytes.of_str(text)
 }
 
 pub fn host_path_exists(path: str) -> bool needs { std.sys.Fs } {
