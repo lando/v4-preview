@@ -40,7 +40,8 @@ test "compiled metadata resolves by exact owner and contribution kind" {
             }
         }
     }
-    assert commands == 15 && contributions == 143
+    assert commands == 15 && contributions == 144
+    assert contribution_owner(snapshot, "snapshotParticipants", "sql")? == "@lando/sql"
     assert (try describe_bundled(snapshot, "sql")).is_err()
     assert (try contribution_owner(snapshot, "commands", "traefik")).is_err()
     assert (try namespace_commands(snapshot, "unknown")).is_err()

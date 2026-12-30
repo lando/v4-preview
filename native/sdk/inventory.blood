@@ -133,6 +133,7 @@ pub fn builtins() -> Vec<Builtin> {
                 CommandInfo { id: r#"db:seed"#, summary: r#"Seed a fresh database from a dump, snapshot, or running app."#, policy: r#"unspecified"#, mcp_eligible: false },
             ]
             groups: [
+                Group { kind: r#"snapshotParticipants"#, ids: [r#"sql"#] },
             ]
         },
         Builtin {
