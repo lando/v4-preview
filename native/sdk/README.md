@@ -8,6 +8,30 @@ one self-contained `index.js` expression. Lando doesn't install dependencies,
 import modules or run package scripts. Use the Linux x64 build with the
 worker enabled for these examples.
 
+## Target API 3
+
+The native manifest and worker protocol are frozen together at `api: 3`.
+Check `lando plugin:schema` on the oldest host you support. Its
+`properties.api.const` must be `3`; check `properties` for optional
+contributions you use, too. Your package's `version` is a release number,
+not a range of Lando versions. Lando checks the manifest before running
+your code. There's no handshake, version guessing or automatic downgrade.
+
+An API 3 host must keep accepting earlier API 3 releases, including the
+[archived garden package](test/garden-1.0.0.tgz). That doesn't grant them
+trust. The same capture, review, activation, effect and service checks
+apply to old and new releases. New fields must be optional for existing
+packages. Ignore unfamiliar input fields in your worker. Don't send extra
+reply or manifest fields: older hosts reject them. Changing a field's
+meaning, making a new field required or changing the reply format requires
+a new API revision.
+
+The supported window is API 3 only. A native manifest for API 1, 2 or a
+future revision fails with `PluginUnsupportedApiError`. An update refused
+at this point leaves the installed copy in place. A TypeScript package
+with just `package.json` isn't a native release. Port it rather than
+changing the version number.
+
 ## Port a TypeScript plugin
 
 Native Lando doesn't load `package.json` entry points. Start with
@@ -295,9 +319,11 @@ name, list it in `disablePlugins` in your user configuration.
 
 ## Choose a service example
 
-For a service with computed listeners, a whole-file renderer and a command
-observer, see [the three outside ports](ports/README.md). Their comparison
-test checks the full plan and sends real mail through the installed service.
+The [outside ports](ports/README.md) show how to declare an HTTP route and
+service-owned storage, wire PHP senders to an SMTP receiver, contribute
+a read-only doctor check, render explicit template input and observe a
+lifecycle command. The mail comparison checks the full plan and sends
+real mail through the installed service.
 
 Copy the example's `.lando.yml` into the demo, install its directory and
 repeat review and activation for the package it selects. Unselected

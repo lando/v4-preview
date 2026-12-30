@@ -30,6 +30,11 @@ def disposable_home() -> Path:
     return home
 
 
+def app_name(root: Path, prefix: str) -> str:
+    """Leave room for the host proxy socket under the engine's data root."""
+    return prefix + root.name[-8:].replace("_", "x")
+
+
 class App:
     def __init__(self, binary: Path, directory: Path, document: str) -> None:
         self.binary = binary
@@ -68,7 +73,8 @@ class App:
 
 def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
     """Accept any reviewed single-type mail package with seed, mail:messages and mail:flush."""
-    app = App(binary, root / "mail", f"name: {root.name}\nservices:\n{WEB}")
+    name = app_name(root, "m")
+    app = App(binary, root / "mail", f"name: {name}\nservices:\n{WEB}")
     seed = app.directory / "bin/seed"
     seed.parent.mkdir()
     seed.write_text(
@@ -87,7 +93,7 @@ def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
         service_type, = inventory["services"]
         selection = f'x-lando-plugins: ["{owner}"]\nx-lando-post-start: ["{owner}#seed"]\n'
         (app.directory / ".lando.yml").write_text(
-            f'name: {root.name}\n{selection}services:\n{WEB}  mail: {{type: "{service_type}"}}\n'
+            f'name: {name}\n{selection}services:\n{WEB}  mail: {{type: "{service_type}"}}\n'
         )
         app.run("start", error="PluginUntrustedError")
         app.run("start", "--trust-project", error="PluginUntrustedError")
@@ -108,7 +114,7 @@ def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
         app.run("start")
         assert app.messages() == 1
 
-        other = App(binary, root / "plain", f"name: {root.name}plain\nservices:\n{WEB}")
+        other = App(binary, root / "plain", f"name: {app_name(root, 'p')}\nservices:\n{WEB}")
         started = json.loads(other.run("start", "--format=json").splitlines()[-1])["envelope"]["result"]
         assert [service["name"] for service in started["servicesStarted"]] == ["web"]
         other.run("mail:flush", error="UnknownCommandError")
@@ -131,7 +137,7 @@ def bounded_command(binary: Path, root: Path) -> None:
     owner = "@outside/inputs"
     (root / "outside").mkdir()
     web = WEB + "    environment: {APP_PASSWORD: private-canary}\n    volumes: ['../outside:/outside:ro']\n"
-    app = App(binary, root / "inputs", f'name: {root.name}inputs\nx-lando-plugins: ["{owner}"]\nservices:\n{web}')
+    app = App(binary, root / "inputs", f'name: {app_name(root, "i")}\nx-lando-plugins: ["{owner}"]\nservices:\n{web}')
     package = root / "commands"
     package.mkdir()
     requests = {
