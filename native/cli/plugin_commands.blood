@@ -20,26 +20,26 @@ priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.Plu
     let passthrough = false
     for word in rest {
         if passthrough { opts.argv.push(word.clone()); continue }
-        if word == "--" && id == "meta:plugin:test" { passthrough = true; continue }
-        if id == "meta:plugin:plan" && (word == "--contributions" || word == "--full") && opts.output is .Images {
+        if word == "--" && id == "plugin:test" { passthrough = true; continue }
+        if id == "plugin:plan" && (word == "--contributions" || word == "--full") && opts.output is .Images {
             opts.output = if word == "--full" { .Full } else { .Contributions }
             continue
         }
-        if id == "meta:plugin:plan" && word.starts_with("--allow-file=") {
+        if id == "plugin:plan" && word.starts_with("--allow-file=") {
             let grant = word[13..].clone()
             if !grant.contains(":") || opts.files.contains(grant) { fail .Arguments }
             opts.files.push(grant)
             continue
         }
-        if id == "meta:plugin:trust" && word.starts_with("--app=") && opts.app.is_none() {
+        if id == "plugin:trust" && word.starts_with("--app=") && opts.app.is_none() {
             opts.app = .Some(word[6..].clone())
-        } else if id == "meta:plugin:trust" && word.starts_with("--effects=") && opts.effects.is_none() {
+        } else if id == "plugin:trust" && word.starts_with("--effects=") && opts.effects.is_none() {
             opts.effects = .Some(word[10..].clone())
-        } else if id == "meta:plugin:trust" && word.starts_with("--digest=") && opts.digest.is_none() {
+        } else if id == "plugin:trust" && word.starts_with("--digest=") && opts.digest.is_none() {
             if word.len() != 73 { fail .Arguments }
             opts.digest = .Some(word[9..].clone())
         } else if word.starts_with("--scope=") && !scoped &&
-            (id == "meta:plugin:add" || id == "meta:plugin:remove" || id == "meta:plugin:trust") {
+            (id == "plugin:add" || id == "plugin:remove" || id == "plugin:trust") {
             scoped = true
             opts.scope = match word {
                 "--scope=user" => .User,
@@ -65,30 +65,30 @@ priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> s
     let words = opts.words
     if opts.effects.is_some() && opts.app.is_none() || opts.app.is_some() && opts.digest.is_none() { fail .Arguments }
     if opts.digest.is_some() && (words.len() != 1 || words == ["list"]) { fail .Arguments }
-    if id == "meta:plugin:list" && words.is_empty() || id == "meta:plugin:trust" && words == ["list"] {
+    if id == "plugin:list" && words.is_empty() || id == "plugin:trust" && words == ["list"] {
         let rows = selected_plugins(roots, .Inventory)?.list()
-        if id == "meta:plugin:trust" { rows.retain { row => row.trusted } }
+        if id == "plugin:trust" { rows.retain { row => row.trusted } }
         return std.json.encode(rows)
     }
-    if id == "meta:plugin:plan" && words.is_empty() {
+    if id == "plugin:plan" && words.is_empty() {
         return plugin_plan(desired_project(roots, opts.files)?, opts)?
     }
-    if id == "meta:plugin:test" && words.len() <= 1 {
+    if id == "plugin:test" && words.len() <= 1 {
         return std.json.encode(sdk.test_plugin(local_package(words.get(0) ?? ".")?, opts.argv)?)
     }
-    if id == "meta:plugin:add" && words.len() == 1 || id == "meta:plugin:link" && words.len() <= 1 {
+    if id == "plugin:add" && words.len() == 1 || id == "plugin:link" && words.len() <= 1 {
         let path = local_package(words.get(0) ?? ".")?
         return std.json.encode(sdk.install_plugin(roots, sdk.Install {
-            path, scope: opts.scope, link: id == "meta:plugin:link",
+            path, scope: opts.scope, link: id == "plugin:link",
         })?)
     }
-    let action: sdk.PluginEdit = if id == "meta:plugin:trust" && words.len() == 2 && words[0] == "revoke" {
+    let action: sdk.PluginEdit = if id == "plugin:trust" && words.len() == 2 && words[0] == "revoke" {
         .Revoke
     } else if words.len() == 1 {
         match id {
-            "meta:plugin:remove" => .Remove,
-            "meta:plugin:unlink" => .Unlink,
-            "meta:plugin:trust" => {
+            "plugin:remove" => .Remove,
+            "plugin:unlink" => .Unlink,
+            "plugin:trust" => {
                 let approval: sdk.Approval = match opts.app {
                     .None => .Review,
                     .Some(app) => match opts.effects {
@@ -137,11 +137,11 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
 
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
     needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, std.sys.Clock } fails { sdk.PluginError } {
-    if target.starts_with("meta:plugin:") {
+    if target.starts_with("plugin:") && !page_data(target).is_empty() {
         let opts = plugin_options(target, inv.rest)?
         let roots = plugin_roots()?
-        if target == "meta:plugin:plan" || opts.app.is_some() { roots = project_roots(roots)? }
-        if target == "meta:plugin:list" && (try project_roots(roots.clone())) is .Ok(project) { roots = project }
+        if target == "plugin:plan" || opts.app.is_some() { roots = project_roots(roots)? }
+        if target == "plugin:list" && (try project_roots(roots.clone())) is .Ok(project) { roots = project }
         let result = manage_plugin(target, roots, opts)?
         return .Some(support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result }))
     }
@@ -195,7 +195,7 @@ fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
     let token = if indirect { inv.rest[0].clone() } else { inv.command.clone() }
     if !token.contains(":") && !(indirect && token == "--all" && inv.format == "text") { return .None }
     let id = canonical(token)
-    let target = if id.starts_with("meta:plugin:") && !page_data(id).is_empty() {
+    let target = if id.starts_with("plugin:") && !page_data(id).is_empty() {
         if indirect || inv.help { return .None }
         if inv.json_list { return .Some(unsupported(inv)) }
         id

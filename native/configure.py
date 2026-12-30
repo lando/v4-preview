@@ -95,15 +95,15 @@ native_plugins = {
     "test": ("[PATH] [-- ARGS...]", "Test a local plugin without installing it."),
     "trust": ("NAME --digest=SHA256|list|revoke NAME [--scope=user|system|app]", "Manage content-bound native plugin grants."),
 } if Path("cli/installed_registry.blood").is_file() else {}
-for verb in native_plugins:
-    canonical, alias = f"meta:plugin:{verb}", f"plugin:{verb}"
-    if any(alias in row or canonical in row for row in catalog["commands"] if row[0] != canonical):
-        raise SystemExit(f"Native plugin command collides with the reference catalog: {alias}")
-    row = next((row for row in catalog["commands"] if row[0] == canonical), None)
-    if row is None:
-        catalog["commands"].append([canonical, alias])
-    elif alias not in row:
-        row.append(alias)
+# Native packages are not npm plugins. Give them their own command IDs;
+# never route a catalogued meta command to the native registry.
+native_ids = {f"plugin:{verb}" for verb in native_plugins}
+for row in catalog["commands"]:
+    for token in native_ids.intersection(row):
+        if row[0] != f"meta:{token}":
+            raise SystemExit(f"Native plugin command collides with the reference catalog: {token}")
+        row.remove(token)
+catalog["commands"].extend([token] for token in sorted(native_ids))
 aliases = {alias for row in catalog["commands"] for alias in row[1:]}
 commands = "\n".join(" ".join(row) for row in catalog["commands"])
 
@@ -128,8 +128,8 @@ with open("cli/catalog.blood", "w") as out:
         diagnostics = []
         for verb, (args, summary) in native_plugins.items():
             token = f"plugin:{verb}"
-            pages[f"meta:{token}"] = dict(usage=f"lando {token} {args}".strip(), sections=[],
-                                           summary=summary, destructive="", footer=[])
+            pages[token] = dict(usage=f"lando {token} {args}".strip(), sections=[],
+                                summary=summary, destructive="", footer=[])
             diagnostics.append(dict(term=token, summary=summary, aside=""))
         plugin = pages["plugin"]
         pages["plugin"] = {**plugin, "sections": [dict(title="NATIVE PLUGINS", intro="", rows=diagnostics)]}
@@ -148,13 +148,11 @@ with open("cli/catalog.blood", "w") as out:
             raise SystemExit("Unsafe control character in command metadata")
         print(f'    if id == {literal(command_id)} {{ return {literal(data)} }}', file=out)
     print('    ""\n}', file=out)
-    spellings = []
-    for verb in native_plugins:
-        for spelling in (f"plugin:{verb}", f"meta:plugin:{verb}"):
-            spellings.append((spelling, f"meta:plugin:{verb}"))
+    spellings = [(token, token) for token in native_ids]
     for command_id, spec in (catalog.get("commandsMeta") or {}).items():
         for spelling in spec.get("spellings") or [command_id]:
-            spellings.append((spelling, command_id))
+            if spelling not in native_ids:
+                spellings.append((spelling, command_id))
     if Path("cli/fold.blood").is_file():
         spellings.append(("experimental:config:fold", "experimental:config:fold"))
     spellings.sort()
@@ -176,12 +174,10 @@ RESERVED = {
 
 # The product owns direct help for compiled commands. A standalone fixture
 # with its own dispatcher can register the same IDs for isolated comparisons.
-plugin_ids = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys() - {
-    f"meta:plugin:{verb}" for verb in native_plugins
-}
+plugin_ids = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys() - native_ids
 occupied = aliases | catalog["builtins"].keys() | catalog["pages"].keys() | RESERVED
-occupied.update(f"meta:plugin:{verb}" for verb in native_plugins)
-RESERVED.update(f"meta:plugin:{verb}" for verb in native_plugins)
+occupied.update(native_ids)
+RESERVED.update(native_ids)
 if Path("cli/help.blood").is_file():
     RESERVED.update(plugin_ids)
 
