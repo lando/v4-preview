@@ -122,7 +122,7 @@ def descriptions(rows, reference):
         {"boundary": False}, {"files": (".lando.yml",), "content": "name: synthetic-private\n"},
         {"files": (".lando.yml", ".lando.ts")}, {"files": (".lando.ts",)}, {"link": ".lando.yml"}, {"link": ".lando.ts"},
         {"name": "global"}, {"name": "secret-token"}, {"name": "true"}, {"name": "null"},
-        {"overrides": {"UNRECOGNIZED": "synthetic-private"}}, {"flags": ("--unknown=synthetic-private",)},
+        {"overrides": {"LANDO_CONFIG__ROUTER__HTTP_PORT": "invalid"}}, {"flags": ("--unknown=synthetic-private",)},
     ]
     refusals.extend({"parent_layer": f".lando{layer}.{ext}"}
                     for layer in ("", ".user", ".local", ".base", ".dist", ".upstream") for ext in ("yml", "ts"))
@@ -139,7 +139,7 @@ def descriptions(rows, reference):
     for recipe in ("node-ts", "wordpress"):
         description(rows[recipe], "json", reference, files=(".lando.yml",))
         description(rows[recipe], "json", None, eligible=False, boundary=False)
-        description(rows[recipe], "json", None, eligible=False, overrides={"LOG_LEVEL": "synthetic-private"})
+        description(rows[recipe], "json", reference, overrides={"LOG_LEVEL": "synthetic-private"})
     # Exercise name expansion in both the Landofile and a second output.
     for name in ("...Alpha", "Beta...", " ---MiXed--- ", "...MiXed_-.  words___", "yes-no", "a" * 40):
         description(rows["node-postgres"], "json", reference, name=name)
