@@ -13,62 +13,14 @@ pub struct DataType {
     pub default_image: Option<str>,
 }
 
-fn sorted_versions(versions: Vec<str>) -> str {
-    let list = versions.clone()
-    list.sort()
-    let out = ""
-    for i in 0..list.len() {
-        if i > 0 { out.push(", ") }
-        out.push(list[i].clone())
-    }
-    out
-}
-
-pub fn data_resolve_type(name: str, reference: str) -> std.Result<DataType, Issue> {
-    let path = Vec.new<str>()
-    path.push("services"); path.push(name.clone()); path.push("type")
-    let last_colon = reference.rfind(":") ?? 0u64
-    let type_id = reference.clone()
-    if !data_type_known(type_id.clone()) {
-        if last_colon == 0 {
-            return .Err(validation_issue(path,
-                "Unsupported service type ${reference} for service ${name}.",
-                "Choose a registered service type."))
-        }
-        type_id = reference[0..last_colon].clone()
-        if !data_type_known(type_id.clone()) {
-            return .Err(validation_issue(path,
-                "Unsupported service type ${reference} for service ${name}.",
-                "Choose a registered service type."))
-        }
-    }
-    let declared = data_type_versions(type_id.clone())
-    let version: Option<str> = .None
-    if last_colon > 0 && declared is .Some(_) {
-        version = .Some(reference[last_colon + 1..].clone())
-    }
-    let pinned: Option<str> = .None
-    if version is .Some(value) {
-        let .Some(versions) = declared.clone() else {
-            return .Err(validation_issue(path,
-                "Service ${name} requests version ${value} of service type ${type_id}, but that ServiceType does not publish any supported versions. Use the bare type ${type_id} or choose a ServiceType with shipped version metadata.",
-                "Use the bare type ${type_id} or choose a ServiceType with shipped version metadata."))
-        }
-        if !versions.contains(value.clone()) {
-            let supported = sorted_versions(versions)
-            return .Err(validation_issue(path,
-                "Service ${name} requests unsupported version ${value} of service type ${type_id}. Supported versions: ${supported}.",
-                "Choose a supported version: ${supported}."))
-        }
-        match data_type_artifact(type_id.clone(), value.clone()) {
-            .Some(artifact) => pinned = .Some(artifact),
-            .None => return .Err(validation_issue(path,
-                "Service type ${type_id} declares supported version ${value} but does not publish an artifact for supported version ${value}. Fix the ServiceType metadata before using this version.",
-                "Fix the ServiceType metadata before using this version.")),
-        }
-    }
-    let default_image: Option<str> = if pinned is .None { data_type_default_artifact(type_id.clone()) } else { .None }
-    .Ok(DataType { type_id, version, pinned_image: pinned, default_image })
+// A registered type and the version it asks for.
+fn data_type_of(reference: str) -> DataType {
+    let colon = reference.rfind(":") ?? 0
+    let type_id = if colon == 0 || data_type_known(reference) { reference.clone() } else { reference[..colon].clone() }
+    let version: Option<str> = if colon > 0 && data_type_versions(type_id) is .Some(_) { .Some(reference[colon + 1..].clone()) } else { .None }
+    let pinned: Option<str> = if version is .Some(value) { data_type_artifact(type_id, value) } else { .None }
+    let default_image: Option<str> = if pinned is .None { data_type_default_artifact(type_id) } else { .None }
+    DataType { type_id, version, pinned_image: pinned, default_image }
 }
 
 pub fn data_artifact(reference: DataType, authored_image: Option<str>) -> Option<str> {

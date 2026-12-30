@@ -154,6 +154,17 @@ layer CommandCacheDirectories: cache.CacheDirectories needs { CompletionSymbols,
     fn slot_safe(directory: str) -> bool { CompletionSymbols.cache_slot_safe(directory) == 1 }
 }
 
+fn redacted_issue(redact: ui.Redactor, issue: planner.Issue) -> planner.Issue {
+    let out = issue.clone()
+    out.message = redact.text(issue.message)
+    out.remediation = redact.text(issue.remediation)
+    for finding in mut out.findings {
+        finding.message = redact.text(finding.message)
+        finding.suggestion = redact.text(finding.suggestion)
+    }
+    out
+}
+
 fn refresh_app_cache(inv: Invocation) -> support.Response
     needs { CompletionSymbols, state.StateHost, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process } {
     let id = "app:cache:refresh"
@@ -168,6 +179,7 @@ fn refresh_app_cache(inv: Invocation) -> support.Response
     let report = loaded_cache_app(start, paths)
     let .Ready(document) = report.outcome else {
         let root = match config_app_root(id, inv, paths) { .Ok(root) => root, .Err(error) => return error }
+        if unread_values(id, inv, root, report.issues) is .Some(response) { return response }
         if report.issues.get_view(0) is .Some(issue) { return app_load_failure(id, inv, root, as_load_error(issue)) }
         return cache_refusal(id, inv, "The Landofile could not be loaded for cache refresh.")
     }
@@ -196,10 +208,10 @@ fn refresh_app_cache(inv: Invocation) -> support.Response
     let now = std.sys.Clock.wall()
     let topology = match cache_plan(app, paths, data_name, now, facts) {
         .Ok(planned) => planned,
-        .Err(issue) => return cli_failure(id, inv, cli_report(id, ui.Failure {
+        .Err(issue) => return if !issue.findings.is_empty() { ops_failure(id, ops.plan_failure(id, app.document, redacted_issue(redact, issue)), "", inv) } else { cli_failure(id, inv, cli_report(id, ui.Failure {
             code: if issue.tag == "Unsupported" { "NativeUnsupportedError" } else { issue.tag.clone() },
             body: redact.text(issue.message), remediation: redact.text(issue.remediation),
-        }), if issue.tag == "Unsupported" { 2 } else { 1 }),
+        }), if issue.tag == "Unsupported" { 2 } else { 1 }) },
     }
     let names = [name.clone() for name in topology.services.keys_view()]
     names.sort()

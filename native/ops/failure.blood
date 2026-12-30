@@ -9,7 +9,11 @@ pub enum Failure {
         tag: str, message: str, remediation: str, file: str,
         validation: Vec<landofile.Issue> = [],
         location: Option<landofile.Issue> = .None,
+        /// The app feature that found nothing to work with.
+        feature: Option<str> = .None,
     },
+    /// Several places the Landofile could not be read at, each a `Landofile` failure.
+    LandofileLoad { file: str, problems: Vec<Failure> },
     Plan { message: str, remediation: str },
     Expression { expression: str, path: Vec<str>, file: str, origin: Option<landofile.Origin>, message: str, remediation: str },
     /// The project asks for something on this computer that the user has not allowed.
@@ -84,6 +88,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .NotPorted { .. } => "NativeUnsupportedError",
         .LandofileNotFound { .. } => "LandofileNotFoundError",
         .Landofile { tag, .. } => tag.clone(),
+        .LandofileLoad { .. } => "LandofileLoadError",
         .Plan { .. } => "LandofileValidationError",
         .Expression { .. } => "ConfigExpressionError",
         .HostApproval { .. } => "HostApprovalRequiredError",
@@ -148,6 +153,7 @@ pub fn Failure.message(failure: Failure) -> str {
         .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } | .Scratch { message, .. } |
         .ScratchNotFound { message, .. } | .ScratchSourceUnresolved { message, .. } => message.clone(),
         .ScratchIdInvalid { .. } => "A scratch app id or name is required.",
+        .LandofileLoad { problems, .. } => "Landofile loading failed with ${problems.len()} problems.",
         .Global { error } => error.message.clone(),
         .HooksSkipped { reason } => "Landofile events cannot run ($reason), and this destroy removes data.",
         .NoAppliedDatabasePlan { .. } => "No applied database plan is available for this app.",
@@ -180,6 +186,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .LandofileNotFound { cwd, stopped_at, marker } => if marker {
             "Run `lando init` in $cwd, or move/remove the .lando.stop at $stopped_at to search above it."
         } else { "Run `lando init` in $cwd to create an app." },
+        .LandofileLoad { .. } => "Fix each listed failure, then rerun the command.",
         .GpgHome { .. } => "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
         .Web(error) => error.remediation.clone(),
         .RouteUrl { remediation, .. } | .Expression { remediation, .. } | .EnvironmentValue { remediation, .. } => remediation.clone(),
@@ -242,6 +249,21 @@ fn list_value(items: Vec<str>) -> std.json.Value {
     std.json.Value.List(values.items)
 }
 
+/// What is wrong in the Landofile, value by value.
+pub fn Failure.issues(failure: Failure) -> Vec<std.json.Value> {
+    if failure is .Landofile { validation, .. } { validation.map { issue => issue.validation_json() } } else { [] }
+}
+
+fn Failure.load_problem(failure: Failure) -> std.json.Value {
+    let row = std.json.object()
+    for (key, value) in failure.fields() { row.push(key, value) }
+    row.push("issues", std.json.Value.List(failure.issues().items))
+    row.push("_tag", text_value(failure.tag()))
+    row.push("message", text_value(failure.message()))
+    row.push("remediation", text_value(failure.remediation()))
+    row.finish()
+}
+
 pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
     let out = Vec.new<(str, std.json.Value)>()
     match failure {
@@ -300,7 +322,13 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             out.push(("source", text_value(source)))
             out.push(("attempts", list_value([])))
         },
-        .Landofile { tag, file, location, .. } => {
+        .LandofileLoad { file, problems } => {
+            out.push(("file", text_value(file)))
+            let rows = Vec.new<std.json.Value>()
+            for problem in problems { rows.push(problem.load_problem()) }
+            out.push(("failures", std.json.Value.List(rows.items)))
+        },
+        .Landofile { tag, message, remediation, file, location, feature, .. } => {
             if tag == "Lando3LandofileDetected" {
                 out.push(("appRoot", text_value(std.path.parent(file) ?? "")))
                 out.push(("sourceFile", text_value(file)))
@@ -310,6 +338,18 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
                 out.push(("line", std.json.Value.from_u64(issue.line)))
                 if issue.column != 0 { out.push(("column", std.json.Value.from_u64(issue.column))) }
             } else if !file.is_empty() { out.push(("file", text_value(file))) }
+            if feature is .Some(id) {
+                let context = std.json.object()
+                context.push("_tag", text_value("SelectorMatchedNothing"))
+                context.push("feature", text_value(id))
+                out.push(("context", context.finish()))
+                let cause = std.json.object()
+                cause.push("feature", text_value(id))
+                cause.push("_tag", text_value("SelectorMatchedNothing"))
+                cause.push("message", text_value(message))
+                cause.push("remediation", text_value(remediation))
+                out.push(("cause", cause.finish()))
+            }
         },
         .HostApproval { refusal, .. } => out.push(("appRoot", text_value(refusal.app_root))),
         .AgentUnavailable { tag, reason, socket, .. } => {

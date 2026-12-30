@@ -160,8 +160,8 @@ fn global_config(id: str, inv: Invocation) -> support.Response
     paths.push("userLandofile", .Str(overlay.clone()))
     let path_value = paths.finish()
     let doc = try { read_global(path_value, verb == "validate")? } catch {
-        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } =>
-            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction }),
+        landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction, rule } =>
+            return landofile_failure(id, inv, landofile.Error { tag, message, remediation, path, file, layer, line, column, expression, transaction, rule }),
         std.sys.IoError { .. } => return not_implemented(id, inv),
     }
     if doc.issues.get_view(0) is .Some(issue) { return landofile_failure(id, inv, issue) }

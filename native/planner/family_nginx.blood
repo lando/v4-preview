@@ -253,10 +253,6 @@ fn apply_nginx_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 }
 
 fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(config.clone())
-    if reference != "nginx" {
-        return .Err(unsupported_issue("service type", "Install the plugin that provides ${reference}."))
-    }
     let backend = nginx_backend(config.clone())
     if backend.contains("\n") || backend.contains("\r") {
         return .Err(nginx_issue(draft.name.clone(), ["backend"],

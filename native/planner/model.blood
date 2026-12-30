@@ -109,6 +109,14 @@ pub struct Plan {
     pub services: Vec<PlannedService>,
 }
 
+// One thing wrong with one service. The app is refused for all of them at once.
+@derive(Show, std.Json)
+pub struct ServiceFinding {
+    pub path: Vec<str>,
+    pub message: str,
+    pub suggestion: str = "",
+}
+
 @derive(Show, std.Json)
 pub struct Issue {
     pub tag: str,
@@ -116,6 +124,9 @@ pub struct Issue {
     pub message: str,
     pub remediation: str,
     pub expression: Option<str> = .None,
+    pub findings: Vec<ServiceFinding> = [],
+    // The app feature that found nothing to work with.
+    pub feature: Option<str> = .None,
 }
 
 fn invalid(path: Vec<str>, message: str, remediation: str) -> Issue {

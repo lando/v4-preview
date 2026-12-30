@@ -123,82 +123,106 @@ struct LintFinding {
     reason: str,
     message: str,
     suggestion: str,
-    mark: config.Mark,
+    // Where its key is written. A finding about the whole app has no place.
+    mark: Option<config.Mark>,
     first_item: bool = false,
+    rule: str = "landofile.validation",
+    scopes: Vec<str> = ["fragment", "effective"],
+    // What the Landofile wrote, when it is not `path` itself.
+    authored: Option<Vec<str>> = .None,
 }
 
-priv fn finding_path(mut out: std.json.Writer, finding: LintFinding) {
+priv fn path_field(mut out: std.json.Writer, path: Vec<str>, first_item: bool) {
     out.key("path")
     out.begin_array()
-    for part in finding.path { out.value(part) }
-    if finding.first_item { out.value(0u64) }
+    for part in path { out.value(part) }
+    if first_item { out.value(0u64) }
     out.end_array()
 }
 
 priv fn finding_source(mut out: std.json.Writer, file: str, finding: LintFinding) {
+    if finding.mark.is_none() { return }
     out.key("source")
     out.begin_object()
     out.field_str("file", file)
     out.field_str("layer", "canonical")
-    finding_path(mut out, finding)
+    path_field(mut out, finding.authored ?? finding.path, finding.first_item)
     out.end_object()
+}
+
+// How far the check got before a problem stopped it.
+enum LintStop {
+    /// No Landofile came out of the files.
+    Fragment,
+    /// The services with a problem were left out of it.
+    Entry,
+    /// The services do not resolve.
+    Resolve,
+    /// Everything ran.
+    Plan,
+}
+
+priv fn write_skip(mut out: std.json.Writer, stage: str, reason: str, message: str, file: str, cause: Option<LintFinding>) {
+    out.begin_object()
+    out.field_str("stage", stage)
+    out.field_str("reason", reason)
+    if cause is .Some(finding) {
+        if reason == "unavailable" { path_field(mut out, ["services", finding.path[1].clone()], false) }
+        finding_source(mut out, file, finding)
+    }
+    out.field_str("message", message)
+    out.end_object()
+}
+
+priv fn write_lint_skips(mut out: std.json.Writer, file: str, findings: Vec<LintFinding>, stop: LintStop) {
+    if stop is .Plan { return }
+    out.key("skipped")
+    out.begin_array()
+    if stop is .Entry {
+        let named: Vec<str> = []
+        for finding in findings {
+            if !finding.scopes.contains("fragment") || named.contains(finding.path[1]) { continue }
+            named.push(finding.path[1].clone())
+            write_skip(mut out, "resolve", "unavailable", "Effective or resolve checks that depend on this entry could not run.", file, .Some(finding.clone()))
+        }
+        write_skip(mut out, "planning", "diagnostic-document", "Final planning did not run on a diagnostic Landofile.", file, .None)
+    } else {
+        if stop is .Fragment {
+            write_skip(mut out, "resolve", "earlier-errors", "Resolve checks and final planning did not run because no effective Landofile was available.", file, .Some(findings[0].clone()))
+        }
+        write_skip(mut out, "planning", "earlier-errors", "Final planning did not run because earlier checks reported errors.", file, .None)
+    }
+    out.end_array()
 }
 
 priv fn write_lint_findings(mut out: std.json.Writer, file: str, findings: Vec<LintFinding>) {
     out.key("violations")
     out.begin_array()
-    let scopes: Vec<str> = ["fragment", "effective"]
     for finding in findings {
         out.begin_object()
-        out.field_str("rule", "landofile.validation")
-        out.field_str("reason", finding.reason)
+        out.field_str("rule", finding.rule)
+        if !finding.reason.is_empty() { out.field_str("reason", finding.reason) }
         out.field_str("severity", "error")
-        finding_path(mut out, finding)
+        path_field(mut out, finding.path, finding.first_item)
         out.field_str("message", finding.message)
-        out.field_str("suggestion", finding.suggestion)
-        out.field("line", finding.mark.line)
-        out.field("column", finding.mark.column)
-        out.field("scopes", scopes)
+        if !finding.suggestion.is_empty() { out.field_str("suggestion", finding.suggestion) }
+        if finding.mark is .Some(mark) {
+            out.field("line", mark.line)
+            out.field("column", mark.column)
+        }
+        out.field("scopes", finding.scopes)
         finding_source(mut out, file, finding)
         out.end_object()
     }
     out.end_array()
-    out.key("skipped")
-    out.begin_array()
-    out.begin_object()
-    out.field_str("stage", "resolve")
-    let first = findings[0]
-    if first.first_item {
-        out.field_str("reason", "unavailable")
-        let service: Vec<str> = ["services", first.path[1].clone()]
-        out.field("path", service)
-        finding_source(mut out, file, first)
-        out.field_str("message", "Effective or resolve checks that depend on this entry could not run.")
-    } else {
-        out.field_str("reason", "earlier-errors")
-        finding_source(mut out, file, first)
-        out.field_str("message", "Resolve checks and final planning did not run because no effective Landofile was available.")
-    }
-    out.end_object()
-    out.begin_object()
-    out.field_str("stage", "planning")
-    if first.first_item {
-        out.field_str("reason", "diagnostic-document")
-        out.field_str("message", "Final planning did not run on a diagnostic Landofile.")
-    } else {
-        out.field_str("reason", "earlier-errors")
-        out.field_str("message", "Final planning did not run because earlier checks reported errors.")
-    }
-    out.end_object()
-    out.end_array()
 }
 
-enum LintOutcome { Clean, Load(config.Diagnostic), Journal(landofile.Error), Validation(Vec<LintFinding>) }
+enum LintOutcome { Clean, Load(config.Diagnostic), Journal(landofile.Error), Validation { findings: Vec<LintFinding>, stop: LintStop } }
 
 // `renderConfigLintResult` in core/src/cli/commands/app-config-lint.ts, plain layout.
 priv fn lint_text(file: str, violations: std.json.Value, skipped: std.json.Value) -> Option<str> {
     let .List(rows) = violations else { return .None }
-    let .List(skips) = skipped else { return .None }
+    let skips = match skipped { .List(items) => items.clone(), _ => std.buf.new<std.json.Value>() }
     let safe = ui.redactor([])
     let noun = if rows.len() == 1 { "finding" } else { "findings" }
     let lines: Vec<str> = ["${ui.escape_diagnostic(safe.text(file))}: ${rows.len()} config lint $noun."]
@@ -206,14 +230,16 @@ priv fn lint_text(file: str, violations: std.json.Value, skipped: std.json.Value
         let row = rows[i]
         let source = row.get("source") ?? .Null
         let effective = ui.issue_path(row.get("path") ?? .Null)?
-        let authored = ui.issue_path(source.get("path") ?? .Null)?
+        let authored = if source is .Null { "" } else { ui.issue_path(source.get("path") ?? .Null)? }
         let place = if effective.is_empty() { "(root)" } else { effective.clone() }
         lines.push("  ${ui.escape_diagnostic(place)}: ${lint_part(row, "severity")} [${lint_part(row, "rule")}] ${lint_part(row, "message")}")
         let at = lint_part(source, "file")
         for key in ["line", "column"] { if row.get_view(key) is .Some(.Number(number)) { at.push(":${number.text}") } }
         if !authored.is_empty() && authored != effective { at.push(", authored as ${ui.escape_diagnostic(authored)}") }
         let scopes = std.json.decode<Vec<str>>((row.get("scopes") ?? .Null).encode()) ?? return .None
-        lines.push("    at $at (${lint_part(source, "layer")} layer; ${std.text.join(scopes, " and ")})")
+        let scope = std.text.join(scopes, " and ")
+        lines.push(if source is .Null { "    scopes: $scope" } else { "    at $at (${lint_part(source, "layer")} layer; $scope)" })
+        if row.get_view("suggestion").is_none() { continue }
         let prefix = "    fix: "
         for line in lint_string(row, "suggestion").split("\n") {
             lines.push("$prefix${ui.escape_diagnostic(line)}")
@@ -268,9 +294,10 @@ fn lint_result(inv: Invocation, app: str, path: str, issue: LintOutcome) -> supp
         output.field("violations", row)
         output.field("skipped", skip)
         status = 1
-    } else if issue is .Validation(findings) {
+    } else if issue is .Validation { findings, stop } {
         if findings.is_empty() { return unsupported(inv) }
         write_lint_findings(mut output, path, findings)
+        write_lint_skips(mut output, path, findings, stop)
         status = 1
     } else {
         output.field("violations", Vec.new<str>())
@@ -317,6 +344,7 @@ fn lint(inv: Invocation) -> support.Response
     }
     let app = lint_field(doc, item, "name")
     if doc.nodes.len() > 1024 { return unsupported(inv) }
+    if service_lint(doc, item, app, paths, root) is .Some(outcome) { return lint_result(inv, app, path, outcome) }
     if !lint_static(doc, item, app) {
         if doc.get(item, "services") is .Some(group) {
             let services = doc.nodes[group]
@@ -335,6 +363,6 @@ fn lint(inv: Invocation) -> support.Response
     let project = landofile.LoadScoped {
         root: root.clone(), entry_file: path.clone(), document: landofile.from_config(doc, decoded),
     }
-    if !ops.inspect_static_project(paths, project) { return unsupported(inv) }
+    if !(ops.inspect_plan(paths, project) is .Planned(_)) { return unsupported(inv) }
     lint_result(inv, app, path, .Clean)
 }

@@ -103,6 +103,7 @@ priv fn locate(err: Error, node: config.Node, path: Vec<PathPart>) -> Error {
         line: if err.line == 0 { node.line } else { err.line },
         column: if err.column == 0 { node.column } else { err.column },
         expression: err.expression.clone(),
+        rule: err.rule.clone(),
     }
 }
 
@@ -151,6 +152,7 @@ priv fn shell_error(node: config.Node, path: Vec<PathPart>, name: str, operator:
         layer: node.layer.clone(),
         line: node.line,
         column: node.column,
+        rule: "unsupported-expression",
     }
 }
 
@@ -174,8 +176,8 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
     let node = doc.nodes[id].clone()
     if !has_opener(node.text) { return id }
     let tpl = try { parse_template(node.text)? } catch {
-        Error { tag, message, remediation, path: err_path, file, layer, line, column, expression, transaction } => {
-            issues.push(locate(Error { tag, message, remediation, path: err_path, file, layer, line, column, expression, transaction }, node, path))
+        Error { tag, message, remediation, path: err_path, file, layer, line, column, expression, transaction, rule } => {
+            issues.push(locate(Error { tag, message, remediation, path: err_path, file, layer, line, column, expression, transaction, rule }, node, path))
             return id
         },
     }
@@ -243,9 +245,11 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
     }
     for head in heads {
         if !known_scope(head) {
-            issues.push(locate(Error.expression(node.file, format_path(path), node.text,
+            let unknown = Error.expression(node.file, format_path(path), node.text,
                 "Expression references unknown scope \"$head\".",
-                "Check the scope name. Common scopes are env, app, recipe, and services."), node, path))
+                "Check the scope name. Common scopes are env, app, recipe, and services.")
+            unknown.tag = "LandofileValidationError"
+            issues.push(locate(unknown, node, path))
             return id
         }
         if !admitted_head(tpl, head, path) {

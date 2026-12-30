@@ -46,7 +46,7 @@ fn apply_elasticsearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let reference_type = data_type_of(reference)
     let port = draft.config.port ?? ELASTICSEARCH_DEFAULT_PORT
     let transport = match search_transport_port(name.clone(), draft.config.environment.clone(), ELASTICSEARCH_DEFAULT_TRANSPORT) {
         .Ok(value) => value, .Err(issue) => return .Err(issue),

@@ -128,7 +128,7 @@ fn validate_authored(paths: state.Paths, root: str, layers: Vec<landofile.Author
     }
     let report = landofile.inspect_without_environment(root)
     if report.validation_issues.is_empty() {
-        if report.outcome is .Ready(project) && ops.inspect_static_project(paths, project) {
+        if report.outcome is .Ready(project) && ops.inspect_plan(paths, project) is .Planned(_) {
             let file = ui.redactor([]).text(project.entry_file)
             return SectionResult { findings: [at("app-config", pass_check("app-config-lint", [kv("file", file)]))] }
         }

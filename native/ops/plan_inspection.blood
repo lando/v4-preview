@@ -1,12 +1,26 @@
 namespace ops
 
-pub fn inspect_static_project(paths: state.Paths, project: landofile.LoadScoped) -> bool
+/// What planning says of a project that reads nothing of the host.
+pub enum PlanInspection {
+    Planned(plan.AppPlanBase),
+    /// `by_service` when the services themselves are wrong, so no plan was tried.
+    Refused { issues: Vec<landofile.Issue>, by_service: bool },
+    Unsupported,
+}
+
+pub fn inspect_plan(paths: state.Paths, project: landofile.LoadScoped) -> PlanInspection
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Env, state.StateHost } {
-    if !project.pending.is_empty() || (project.dependencies.any { dependency =>
-        dependency is .HostEnvironment { .. } || dependency is .Include { .. }
-    }) { return false }
-    let .Ok(document) = planner.project_document(project) else { return false }
-    let .Ok(host) = try host_facts() else { return false }
+    if project.dependencies.any({ dependency => dependency is .HostEnvironment { .. } || dependency is .Include { .. } }) { return .Unsupported }
+    let .Ok(document) = planner.project_document(project) else { return .Unsupported }
+    let .Ok(host) = try host_facts() else { return .Unsupported }
     let config = plan_config(paths, project.root, host, document)
-    (try planner.plan_app(project, host, config)).is_ok()
+    match try planner.plan_app(project, host, config) {
+        // What an expression comes to can earn a finding that no plan gives.
+        .Ok(topology) => if project.pending.is_empty() { .Planned(topology) } else { .Unsupported },
+        .Err(issue) => {
+            let .Landofile { validation, message, .. } = plan_failure("app:config:lint", project, issue) else { return .Unsupported }
+            // The services' problems are listed under one heading. One of the plan speaks for itself.
+            .Refused { issues: validation.clone(), by_service: message != validation[0].message }
+        },
+    }
 }

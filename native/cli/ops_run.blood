@@ -405,9 +405,8 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
         for failure in failures { body.push("\n${std.text.join(failure.services, ", ")}: ${failure.message} ${failure.remediation}") }
     }
     let fields = error.fields()
-    let issues: Option<Vec<std.json.Value>> = if error is .Landofile { validation, .. } && !validation.is_empty() {
-        .Some(validation.map { issue => issue.validation_json() })
-    } else { .None }
+    let found = error.issues()
+    let issues: Option<Vec<std.json.Value>> = if found.is_empty() { .None } else { .Some(found) }
     let (refused, declined): (Option<trust.HostApprovalRequired>, bool) = match error {
         .HostApproval { refusal, declined } => (.Some(refusal.clone()), declined),
         .Scratch { approval, declined, .. } => (approval.clone(), declined),
@@ -463,6 +462,9 @@ fn failure_with_cleanup(id: str, error: ops.Failure, cleanup: Option<ops.Failure
             },
             _ => {},
         }
+    }
+    if error is .LandofileLoad { problems, .. } {
+        extra.push(ui.Detail { key: "failures", value: std.text.join([load_problem_text(problem) for problem in problems], "\n") })
     }
     extra = with_cause_details(in_report_order(extra), nested)
     if refused is .Some(refusal) && !declined {
@@ -603,8 +605,16 @@ fn approval_items(items: Vec<trust.ApprovalItem>) -> std.json.Value {
 }
 
 /// The reference's report names these first, in this order.
+fn load_problem_text(problem: ops.Failure) -> str {
+    let lines = [problem.message()].to_vec()
+    for field in problem.fields() { if field.0 == "file" { lines.push("  at ${field.1.as_str() ?? ""}") } }
+    if ui.issue_block(ui.StructuredDetails { issues: .Some(problem.issues()) }) is .Some(block) { lines.push("  ${block.replace("\n", "\n  ")}") }
+    lines.push("  ↳ ${problem.remediation()}")
+    std.text.join(lines, "\n")
+}
+
 fn in_report_order(details: Vec<ui.Detail>) -> Vec<ui.Detail> {
-    let first = ["appId", "providerId", "cause", "kind", "appRoot", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
+    let first = ["appId", "providerId", "cause", "kind", "feature", "appRoot", "operation", "service", "flag", "exitCode", "storeId"].to_vec()
     let out = Vec.new<ui.Detail>()
     for key in first { for detail in details { if detail.key == key { out.push(detail.clone()) } } }
     for detail in details { if !first.contains(detail.key) { out.push(detail.clone()) } }

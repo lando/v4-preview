@@ -15,14 +15,6 @@ fn apply_lando_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
 }
 
 fn lando_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    match draft.config.image {
-        .Some(image) => {
-            if image.is_empty() {
-                return .Err(validation_issue(["type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block)."))
-            }
-        },
-        .None => if !has_build_context(draft.config) { return .Err(validation_issue(["type"], "The raw type: lando base has no default artifact.", "Set \"image:\" or \"build:\" (Compose build block).")) },
-    }
     draft.plan_type = "lando"
     draft.service_type_id = "lando"
     draft.base = "lando"

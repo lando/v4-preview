@@ -23,7 +23,7 @@ fn apply_memcached_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
 fn memcached_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let reference_type = data_type_of(reference)
     let port = draft.config.port ?? MEMCACHED_DEFAULT_PORT
     draft.plan_type = "memcached"
     draft.service_type_id = reference_type.type_id.clone()

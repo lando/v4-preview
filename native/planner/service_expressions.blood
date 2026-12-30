@@ -312,30 +312,48 @@ fn without_settings(document: std.json.Value, sites: Vec<landofile.Site>) -> std
 
 // Fills in what services read of each other. A setting can decide what its own
 // service publishes, so a service's facts are read once its settings are in.
+// One that reads a service which is wrong is left out: it may be right.
 fn settle_service_settings(ctx: PlannerContext, resolved: std.json.Value, document: Document, pending: Vec<landofile.Site>,
-    order: Vec<Vec<str>>, resolve: (Document) -> std.Result<Vec<ServiceDraft>, Issue>) -> std.Result<std.json.Value, Issue> {
+    order: Vec<str>, resolve: (Document) -> Seeds) -> std.Result<std.json.Value, Issue> {
     let waiting = pending.filter { site => is_service_site(site) }
     let out = resolved.clone()
     let scope = app_scope(resolved, ctx.slug)
-    for group in order {
-        let sites = waiting.filter { site => group.contains(path_words(site.destination)[1]) }
+    let known = Seeds { drafts: [], failed: Map.new<str, Issue>() }
+    let stale = true
+    let settled: Vec<str> = []
+    let unread: Vec<str> = []
+    let stopped = false
+    for name in order {
+        let sites = waiting.filter { site => path_words(site.destination)[1] == name }
         if sites.is_empty() { continue }
-        let drafts = resolve(typed_document(ctx.source, without_settings(out, waiting))?)?
-        scope.facts = build_service_facts(drafts)
+        let reads: Vec<str> = []
+        for site in sites { fact_reads(site, mut reads) }
+        // A worker listens where the service it copies does.
+        let parent = if document.services.lookup(name) is .Some(config) { config.from ?? name.clone() } else { name.clone() }
+        if parent != name { reads.push(parent.clone()) }
+        if stale || reads.any({ read => settled.contains(read) }) {
+            known = resolve(typed_document(ctx.source, without_settings(out, waiting))?)
+            scope.facts = build_service_facts(known.drafts)
+            stale = false
+            settled = []
+        }
+        if reads.any({ read => known.failed.contains(read) || unread.contains(read) }) { unread.push(name.clone()) }
+        if unread.contains(name) || known.failed.contains(name) { stopped = true; continue }
+        scope.service = name.clone()
+        scope.port = .None
+        if known.drafts.find({ draft => draft.name == parent }) is .Some(owner) {
+            check_own_port(sites, owner)?
+            if owner.planned_port is .Some(port) { scope.port = .Some(port_number(port).to_i64()) }
+        }
         for site in sites {
-            let path = path_words(site.destination)
-            scope.service = path[1].clone()
-            // A worker listens where the service it copies does.
-            let parent = if document.services.lookup(scope.service) is .Some(config) { config.from ?? scope.service } else { "" }
-            scope.port = .None
-            if drafts.find({ draft => draft.name == parent }) is .Some(owner) {
-                check_own_port([site.clone()], owner)?
-                if owner.planned_port is .Some(port) { scope.port = .Some(port_number(port).to_i64()) }
-            }
-            if value_at(out, site.destination) is .None { return .Err(unsupported_setting(path)) }
+            if value_at(out, site.destination) is .None { return .Err(unsupported_setting(path_words(site.destination))) }
             out = replace_at(out, site.destination, read_setting(scope, site)?)
         }
-        waiting = waiting.filter { site => !group.contains(path_words(site.destination)[1]) }
+        settled.push(name.clone())
+        waiting = waiting.filter { site => path_words(site.destination)[1] != name }
     }
-    .Ok(out)
+    if !stopped { return .Ok(out) }
+    let failed = resolve(typed_document(ctx.source, without_settings(out, waiting))?).failed
+    for name in unread { failed.remove(name) }
+    .Err(seed_issue(failed, order) ?? unsupported_setting(["services"]))
 }

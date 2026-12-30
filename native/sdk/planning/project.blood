@@ -62,16 +62,10 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move hos
     planner.validate_claims(loaded.document, document, installed)?
     let names = document.services.keys_view().to_vec()
     let tasks = plugins.post_start(names)?
-    for name in names {
-        let service = document.services.get_view(name) ?? fail .Document
-        if service.from.is_none() && planner.selected_family(planner.service_reference(service), installed).is_none() {
-            fail .Document
-        }
-    }
     let views = Map.new<str, sdk.ContributionView>()
     for name in names {
         let service = document.services.get_view(name) ?? fail .Document
-        if service.from.is_some() { continue }
+        if service.from.is_some() || planner.type_finding(name, planner.service_reference(service), installed).is_some() { continue }
         let input = sdk.ServiceInput { name: name.clone(), appName: document.name.clone(),
             dataName: if config.data_name.is_empty() { document.name.clone() } else { config.data_name.clone() },
             reference: planner.service_reference(service), port: service.port,

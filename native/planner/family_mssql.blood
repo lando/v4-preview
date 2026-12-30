@@ -80,7 +80,7 @@ fn mssql_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
             remediation: "Use an amd64 host or a provider with architecture emulation.",
         })
     }
-    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let reference_type = data_type_of(reference)
     let port = draft.config.port ?? MSSQL_DEFAULT_PORT
     match assert_port_variable(name.clone(), draft.config.environment.clone(), "MSSQL_TCP_PORT", port,
         "SQL Server", [(135u64, "MSDTC RPC endpoint mapper"), (1431u64, "internal loopback connection"), (1434u64, "dedicated admin connection")]) {

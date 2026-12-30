@@ -53,8 +53,8 @@ fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -
 
 fn is_named_variable(authored: Vec<landofile.PathPart>) -> bool { authored.len() == 4 && authored[2] is .Key("environment") && authored[3] is .Key(_) }
 
-// The services in the order they settle: each group reads only earlier ones.
-fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<landofile.Site>) -> std.Result<Vec<Vec<str>>, Issue> {
+// The services in the order they settle: each reads only earlier ones.
+fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<landofile.Site>) -> std.Result<Vec<str>, Issue> {
     let reads = Map.new<str, Vec<str>>()
     for site in pending {
         let .Key(root) = site.destination[0] else { continue }
@@ -82,22 +82,16 @@ fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<lan
         }
         reads.insert(words[1].clone(), found)
     }
-    let order: Vec<Vec<str>> = []
-    let settled = Set.new<str>()
+    let order: Vec<str> = []
     let waiting = document.services.keys()
     while !waiting.is_empty() {
-        let blocked = waiting.filter { name => (reads.lookup(name) ?? []).any { read => document.services.contains(read) && !settled.contains(read) } }
-        if blocked.len() == waiting.len() {
-            return .Err(Issue {
-                tag: "ConfigExpressionError", path: ["services"],
-                message: "Service connection reference cycle involving ${std.text.join(blocked, ", ")}.",
-                remediation: "Break the service connection reference cycle.",
-            })
-        }
-        let ready = waiting.filter { name => !blocked.contains(name) }
-        for name in ready { settled.insert(name.clone()) }
-        order.push(ready)
-        waiting = blocked
+        let ready = waiting.find_index { name => !(reads.lookup(name) ?? []).any { read => waiting.contains(read) } } ?? return .Err(Issue {
+            tag: "ConfigExpressionError", path: ["services"],
+            message: "Service connection reference cycle involving ${std.text.join(waiting, ", ")}.",
+            remediation: "Break the service connection reference cycle.",
+        })
+        order.push(waiting[ready].clone())
+        waiting = waiting.filter { name => name != order[order.len() - 1] }
     }
     .Ok(order)
 }

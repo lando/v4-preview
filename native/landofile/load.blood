@@ -297,8 +297,8 @@ priv fn load_report(root: str, drafts: Vec<CandidateFile>, searched: InputSnapsh
             .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
         }
     } catch {
-        Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } => {
-            let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression, transaction })
+        Error { tag, message, remediation, path, file, layer, line, column, expression, transaction, rule } => {
+            let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression, transaction, rule })
             LoadReport { issues: [issue.clone()], outcome: .Invalid { issues: [issue] } }
         },
         std.sys.IoError { .. } => LoadReport {

@@ -27,22 +27,6 @@ fn php_issue(name: str, tail: [str], message: str, remedy: str) -> Issue {
     validation_issue(path, message, remedy)
 }
 
-fn php_version_supported(version: str) -> bool {
-    for row in php_versions() {
-        if row.version == version { return true }
-    }
-    false
-}
-
-fn php_versions_text() -> str {
-    let out = ""
-    for row in php_versions() {
-        if !out.is_empty() { out.push(", ") }
-        out.push("php:"); out.push(row.version.clone())
-    }
-    out
-}
-
 fn php_image_for(version: str, via: str) -> str {
     for row in php_versions() {
         if row.version == version {

@@ -102,8 +102,6 @@ fn apply_apache_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 }
 
 fn apache_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    let reference = service_reference(config)
-    if reference != "apache" { return .Err(unsupported_issue("service type ${reference}", "Use type: apache.")) }
     let owned = apache_owns_launcher(config)
     if !owned && config.allow_override is .Some(_) { return .Err(unread_setting(draft.name, "allowOverride", "php")) }
     let port = require_port(draft.name, (config.port ?? 80u64).to_i64())?

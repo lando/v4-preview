@@ -32,20 +32,6 @@ fn apply_go_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn go_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
-    if !reference.starts_with("go:") {
-        return .Err(unsupported_issue("type", "Use a supported Go service type: go:1.26 or go:1.27."))
-    }
-    let version = reference["go:".len()..reference.len()].clone()
-    let supported = go_versions().contains(version)
-    if !supported {
-        let path = Vec.new<str>()
-        path.push("services"); path.push(draft.name.clone()); path.push("type")
-        return .Err(Issue {
-            tag: "Unsupported", path,
-            message: "Unsupported service type ${reference}.",
-            remediation: "Use a supported Go service type: go:1.26 or go:1.27.",
-        })
-    }
     if draft.config.framework is .Some(raw) {
         let path = Vec.new<str>()
         path.push("services"); path.push(draft.name.clone()); path.push("framework")

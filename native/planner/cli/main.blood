@@ -104,9 +104,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         let app = try std.json.decode<AppEnvelope>(input)
         if app is .Ok(envelope) {
             let planned = try { provide { state.StateHost } { plan_request(envelope.plan.clone())? } } catch {
-                planner.Issue { tag, path, message, remediation } => {
+                planner.Issue { tag, path, message, remediation, expression, findings, feature } => {
                     let code = if tag == "Unsupported" { 2u8 } else { 1u8 }
-                    std.sys.Stdio.eprintln(std.json.encode(planner.Issue { tag, path, message, remediation }))
+                    std.sys.Stdio.eprintln(std.json.encode(planner.Issue { tag, path, message, remediation, expression, findings, feature }))
                     return code
                 },
             }

@@ -44,3 +44,11 @@ pub fn apply_app_features(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) ->
     }
     .Ok(())
 }
+
+// An app feature whose selector matched no service.
+fn feature_issue(feature: str, message: str, remediation: str) -> Issue {
+    let issue = validation_issue(["appFeatures"], message, remediation)
+    issue.findings = [finding_of(issue)]
+    issue.feature = .Some(feature.clone())
+    issue
+}

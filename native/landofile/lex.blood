@@ -63,6 +63,10 @@ fn json_escape(source: str, at: u64, width: u64) -> Option<str> {
     .Some(text.clone())
 }
 
+fn expression_error(message: str) -> Error {
+    Error.syntax("", message, "Fix the {{ }} expression, or write {{{{ to keep {{ as text.")
+}
+
 fn skip_space(mut c: Cursor) {
     while c.index < c.source.len() {
         let next = std.text.decode_char(c.source, c.index)
@@ -90,7 +94,10 @@ pub fn Cursor.next_token(mut c: Cursor) -> Token fails { Error } {
             c.advance(1)
             while c.at() is .Some(p) && digit(p) { c.advance(1) }
         }
-        return Token { kind: .Number, text: c.slice(start, c.index), line, column }
+        let text = c.slice(start, c.index)
+        let finite = (try std.num.parse_f64(text)) is .Ok(number) && number.is_finite()
+        if !finite { fail expression_error("Expression number exceeds the finite range.") }
+        return Token { kind: .Number, text, line, column }
     }
     if b == '"' || b == '\'' {
         let quote = b
@@ -103,11 +110,8 @@ pub fn Cursor.next_token(mut c: Cursor) -> Token fails { Error } {
             }
             if ch == '\\' {
                 c.advance(1)
-                let .Some(esc) = c.at() else {
-                    fail Error.syntax("", "Unterminated string literal in expression.", "Close the string.")
-                }
-                let width = if esc == 'u' { 5u64 } else { 1u64 }
-                let written: Option<str> = if esc == '\'' && quote == '\'' { .Some("'") } else { json_escape(c.source, c.index, width) }
+                let width = if c.at() == .Some('u') { 5u64 } else { 1u64 }
+                let written: Option<str> = if c.at() == .Some('\'') && quote == '\'' { .Some("'") } else { json_escape(c.source, c.index, width) }
                 text.push(written ?? fail Error.syntax("", "Invalid escape in expression string.",
                     "Write \\\\ for a literal backslash, or use a supported JSON escape."))
                 c.advance(width)
@@ -117,7 +121,7 @@ pub fn Cursor.next_token(mut c: Cursor) -> Token fails { Error } {
             text.push(c.source[c.index..c.index + next])
             c.advance(next)
         }
-        fail Error.syntax("", "Unterminated string literal in expression.", "Close the string.")
+        fail expression_error("Unterminated string literal in expression.")
     }
     if c.starts("??") {
         fail Error.syntax("", "The ?? operator is not supported in Landofile expressions.",
@@ -129,11 +133,10 @@ pub fn Cursor.next_token(mut c: Cursor) -> Token fails { Error } {
             return Token { kind: .Symbol, text: sym.clone(), line, column }
         }
     }
-    let one = c.source[c.index..c.index+1].clone()
+    let one = c.source[c.index..c.index + std.text.decode_char(c.source, c.index).len].clone()
     if "<>!?:|.,()[]{}".contains(one) {
         c.advance(1)
         return Token { kind: .Symbol, text: one, line, column }
     }
-    fail Error.syntax("", "Unexpected token \"$one\" in expression.",
-        "Fix the {{ }} expression, or write {{{{ to keep {{ as text.")
+    fail expression_error("Unexpected token \"$one\" in expression.")
 }

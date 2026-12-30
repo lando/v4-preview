@@ -25,7 +25,7 @@ fn apply_meilisearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn meilisearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let reference_type = data_type_of(reference)
     let port = draft.config.port ?? MEILISEARCH_DEFAULT_PORT
     match assert_bind_variable(name.clone(), draft.config.environment.clone(), "MEILI_HTTP_ADDR", port) {
         .Some(issue) => return .Err(issue), .None => {},
