@@ -95,7 +95,7 @@ const withUpgradeRuntime = <A, E, R>(
     readonly renderer: ReturnType<typeof recordingRenderer>["renderer"];
     readonly isTTY?: boolean;
     readonly env?: Readonly<Record<string, string | undefined>>;
-    readonly start?: Effect.Effect<typeof startedApp>;
+    readonly start?: Effect.Effect<typeof startedApp, unknown>;
   },
 ) => {
   const provided = effect.pipe(
@@ -119,7 +119,12 @@ const withUpgradeRuntime = <A, E, R>(
   return (
     options.start === undefined
       ? provided
-      : provided.pipe(Effect.provideService(StartCommandOverride, options.start))
+      : provided.pipe(
+          Effect.provideService(
+            StartCommandOverride,
+            options.start as unknown as Effect.Effect<typeof startedApp>,
+          ),
+        )
   ) as Effect.Effect<A, E>;
 };
 
@@ -256,7 +261,7 @@ test("a failed start does not mark the notice as shown", async () => {
     withUpgradeRuntime(startSpec.run({ hostIo: "cli", flags: {} }).pipe(Effect.result), {
       state,
       renderer: failed.renderer,
-      start: Effect.fail(new Error("start failed")) as Effect.Effect<typeof startedApp>,
+      start: Effect.fail(new Error("start failed")),
     }),
   );
   expect(Result.isFailure(outcome)).toBe(true);
