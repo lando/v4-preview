@@ -23,6 +23,13 @@ WEB: Final = """  web:
 """
 
 
+def disposable_home() -> Path:
+    home = Path.home().resolve(strict=True)
+    if home.parts[-5:] != (".local", "opt", "bl", "e", "sdk") or not __debug__:
+        sys.exit("Run only in the disposable SDK engine home with assertions enabled.")
+    return home
+
+
 class App:
     def __init__(self, binary: Path, directory: Path, document: str) -> None:
         self.binary = binary
@@ -32,11 +39,11 @@ class App:
 
     def run(self, *args: str | Path, error: str = "") -> str:
         command = [self.binary, *args]
-        if error:
+        if error and "--format=json" not in args:
             command.append("--format=json")
         result = subprocess.run(
             command, cwd=self.directory, capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, timeout=120 if "start" in args else 6,
+            stdin=subprocess.DEVNULL, timeout=120 if args[0] in {"start", "stop", "destroy", "info"} else 6,
         )
         assert "private-canary" not in result.stdout + result.stderr
         if error:
@@ -167,10 +174,8 @@ def bounded_command(binary: Path, root: Path) -> None:
 
 
 if __name__ == "__main__":
-    home = Path.home().resolve(strict=True)
-    if home.parent != Path("/tmp/opencode") or not home.name.startswith("bl-eng-"):
-        sys.exit("Run only in a disposable managed engine home.")
-    if len(sys.argv) not in (2, 4) or not __debug__:
+    home = disposable_home()
+    if len(sys.argv) not in (2, 4):
         sys.exit("Usage: python3 -B -m sdk.test.live BINARY [MAIL_PACKAGE REVIEWED_PLUGIN_DIGEST]")
     binary = Path(sys.argv[1]).resolve(strict=True)
     release = (Path(sys.argv[2]).resolve(strict=True), sys.argv[3]) if len(sys.argv) == 4 else None

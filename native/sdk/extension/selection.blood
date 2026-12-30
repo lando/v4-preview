@@ -79,6 +79,19 @@ pub fn observe_selected(roots: PluginRoots, name: str) -> PluginRegistration nee
     registration(candidate.root, candidate.scope, candidate.row, release.package.digest)
 }
 
+priv fn selected_release(row: Record, pin: Option<str>, mode: PluginDiscovery) -> SelectedRelease
+    needs { PluginStore } fails { PluginError } {
+    if mode is .Inventory { return release_for(row, pin)? }
+    release_for(row, pin) catch {
+        PluginError.Manifest => fail .Selected { name: row.name.clone(), reason: .Manifest },
+        PluginError.InvalidField(_) => fail .Selected { name: row.name.clone(), reason: .Manifest },
+        PluginError.Malformed { .. } => fail .Selected { name: row.name.clone(), reason: .Manifest },
+        PluginError.AbsentManifest(_) => fail .Selected { name: row.name.clone(), reason: .Manifest },
+        PluginError.Storage => fail .Selected { name: row.name.clone(), reason: .Storage },
+        _ => ?,
+    }
+}
+
 pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>, mode: PluginDiscovery) -> Plugins needs { PluginStore } fails { PluginError } {
     if mode is .Project && roots.selected.is_empty() {
         if !roots.tasks.is_empty() { fail .Document }
@@ -105,7 +118,7 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>, mode: PluginDisc
     let target = roots.execution_target()
     for name in candidates.keys_view() {
         let .Some(candidate) = candidates.get_view(name) else { fail .Storage }
-        let release = release_for(candidate.row, roots.pins.lookup(name))?
+        let release = selected_release(candidate.row, roots.pins.lookup(name), mode)?
         let package = release.package
         let key = registration(candidate.root, candidate.scope, candidate.row, package.digest)
         let trusted = PluginStore.approved(key, .Review)?

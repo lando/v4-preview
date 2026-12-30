@@ -67,6 +67,7 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     let observer: Option<str> = .None
+    let info_error: Option<sdk.PluginError> = .None
     let activating = !previews && id is "app:start" | "app:restart" | "app:rebuild"
     if activating || previews {
         if (try ops.recover_activation(request, id)) is .Err(error) {
@@ -77,27 +78,17 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             return ops_failure(id, error, notice, inv)
         }
     }
-    if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
-        match try desired_project(roots, document, []) {
-            .Ok(project) => {
-                if activating {
-                    for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
-                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
-                }
-                if project.observes_terminal && (activating || id is "app:stop" | "app:destroy") {
-                    observer = .Some(project.activation.clone())
-                }
-                if activating || observer.is_some() {
-                    PluginBudget.pause_for_lifecycle()
-                }
-                match try plugin_trust_input(document, project) {
-                    .Ok(planned) => { request.planned = .Some((pin.clone(), planned.clone())) },
-                    .Err(_) if id is "app:stop" | "app:destroy" => {},
-                    .Err(error) => return plugin_failure(id, inv, error),
-                }
+    if id != "apps:list" {
+        match try selected_plan(activating) {
+            .Ok(.None) => {},
+            .Ok(.Some(project)) => {
+                request.planned = .Some(project.input.clone())
+                if activating || id is "app:stop" | "app:destroy" { observer = project.observer.clone() }
+                if activating || observer.is_some() { PluginBudget.pause_for_lifecycle() }
             },
             // A revoked or broken plugin must not keep an app from being stopped.
             .Err(_) if id is "app:stop" | "app:destroy" => {},
+            .Err(error) if id == "app:info" => { info_error = .Some(error.clone()) },
             .Err(error) => return plugin_failure(id, inv, error),
         }
     }
@@ -132,9 +123,16 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         return result
     }
     match id {
-        "app:info" => match try ops.info(request, input.values("service")) {
-            .Ok(result) => completed(id, std.json.encode(result), info_text(result), [], inv),
-            .Err(error) => ops_failure(id, error, "", inv),
+        "app:info" => {
+            let services = input.values("service")
+            let result = if info_error is .Some(refusal) {
+                match try ops.applied_info(request, services) {
+                    .Ok(.Some(found)) => found,
+                    .Ok(.None) => return plugin_failure(id, inv, refusal),
+                    .Err(error) => return ops_failure(id, error, "", inv),
+                }
+            } else { ops.info(request, services) catch { error => return ops_failure(id, error, "", inv) } }
+            completed(id, std.json.encode(result), info_text(result), [], inv)
         },
         "app:exec" => executed(id, request, input, inv),
         "db:export" => exported_database(request, input, inv),

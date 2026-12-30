@@ -188,8 +188,15 @@ With no terminal, `start` refuses unapproved service changes. After inspecting
 the entire plan and its host access, `lando start --trust-project` accepts
 that project review and starts the app. It never approves a package or effect.
 On update, repeat package review, app activation, effect grants and service
-review, even if the action's digest is unchanged. Stop the app before
-revoking and removing the package if you no longer need it.
+review, even if the action's digest is unchanged.
+
+You can revoke a package while its app is running. If the package loses
+approval, goes missing or breaks, `lando info` can still show the recorded
+services on the provider that started them. Without a desired plan,
+`fileSync.planned` is absent and `pendingChange: false` doesn't mean the
+two plans match. With no recorded app, `info` reports the planning error.
+`lando stop` and `lando destroy --keep-data --yes` still work. Neither
+`start` nor `exec` can use the old plan to bypass a broken selection.
 
 To use another scope, pass `--scope=app` or `--scope=system` to `plugin:add`,
 `plugin:update`, each `plugin:trust` and `plugin:remove`. The app copy wins over the user

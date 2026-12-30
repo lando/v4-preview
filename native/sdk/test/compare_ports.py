@@ -15,7 +15,7 @@ import sys
 import tempfile
 from typing import Final, TypeAlias
 
-from .live import App
+from .live import App, disposable_home
 from .native_plugins import SDK, Shell
 from .ports import bundle_mustache
 
@@ -155,10 +155,8 @@ def compare(root: Path, bun: Path, packages: tuple[Path, ...]) -> None:
 
 
 if __name__ == "__main__":
-    home = Path.home().resolve(strict=True)
-    if home.parent != Path("/tmp/opencode") or not home.name.startswith("bl-eng-"):
-        sys.exit("Run only in a disposable managed engine home.")
-    if len(sys.argv) != 4 or not __debug__:
+    home = disposable_home()
+    if len(sys.argv) != 4:
         sys.exit("Usage: python3 -B -m sdk.test.compare_ports NATIVE REFERENCE BUN")
     base = Path(tempfile.mkdtemp(prefix="ports", dir=home / "apps"))
     print(base, flush=True)

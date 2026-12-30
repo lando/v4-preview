@@ -67,9 +67,10 @@ leaves the plans and event streams there for inspection. It needs Bun for
 the TypeScript oracles and `curl` for loopback SMTP and HTTP.
 
 ```sh
-engine=/tmp/opencode/bl-eng-sdk
+umask 022
+engine="$HOME/.local/opt/bl/e/sdk"
 ref="$HOME/projects/core4-worktrees/ts-oracle-main/core/dist/lando"
-sh /tmp/opencode/bl-env.sh "$engine" python3 -B -m sdk.test.compare_ports \
+sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" python3 -B -m sdk.test.compare_ports \
   dist/lando "$ref" "$(command -v bun)"
 ```
 

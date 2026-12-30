@@ -58,8 +58,9 @@ fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants:
     let plugins = selected_plugins(roots, .Project)?
     let items = plugins.list()
     for name in roots.selected {
-        let index = items.find_index { row => row.name == name } ?? fail .Document
-        if !items[index].active { fail .Untrusted }
+        if roots.disabled.contains(name) { fail .Document }
+        let index = items.find_index { row => row.name == name } ?? fail .Selected { name: name.clone(), reason: .Missing }
+        if !items[index].active { fail .Selected { name: name.clone(), reason: .Untrusted } }
     }
     let .Ok(document) = planner.project_document(source) else { fail .Document }
     let host = resolver_host()?

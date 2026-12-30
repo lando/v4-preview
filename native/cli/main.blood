@@ -123,6 +123,9 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         return ops_command(key, inv)
     }
     if route(key, args) is .Some(status) { return status }
+    // Exec needs the current project, never an applied-only fallback. Keep
+    // execution itself disabled until the streaming path redacts output.
+    if id == "app:exec" && (try selected_plan(false)) is .Err(error) { return plugin_failure(id, inv, error) }
     if !id.is_empty() { return not_implemented(id, inv) }
     unknown(token, inv)
 }
