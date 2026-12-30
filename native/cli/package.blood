@@ -8,6 +8,7 @@ Package {
     }
     deps: [
         Dep { name: "acquire", caps: [], allow_ffi: true }
+        Dep { name: "cache", caps: [] }
         Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
         Dep { name: "landofile", caps: [.Env, .Fs, .Stdio, .Clock, .Process], allow_ffi: true }

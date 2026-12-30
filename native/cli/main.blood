@@ -75,7 +75,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     if !id.is_empty() && !inv.rest.contains("--preview") {
         if command_flags(id, inv) is .Some(error) { return error }
     }
-    if id is "meta:sources:gc" | "meta:uninstall" {
+    if id is "meta:sources:gc" | "meta:uninstall" | "apps:gc" | "meta:snapshots:gc" {
         return maintenance(id, inv)
     }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }

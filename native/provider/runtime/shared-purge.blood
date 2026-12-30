@@ -21,7 +21,7 @@ struct ScopedResource {
 
 // Attachments change as the lifecycle removes containers. They are a
 // deletion precondition, not part of the network's stable identity.
-struct ScopedInspection { item: ScopedResource, attached: bool }
+struct ScopedInspection { item: ScopedResource, attached: bool, labels: Labels }
 
 pub struct SweepReceipt {
     pub removed: Vec<str> = []
@@ -105,7 +105,7 @@ fn inspect_scoped(client: Client, kind: ResourceKind, id: str, control: engineap
         if !users.is_object() { fail invalid }
         attached = users.len() > 0
     }
-    .Some(ScopedInspection { item, attached })
+    .Some(ScopedInspection { item, attached, labels: labels_from_map(labels) })
 }
 
 // Applied-plan destroy uses the same approval as the residual sweep. In
@@ -142,12 +142,19 @@ fn coherent_resource(kind: ResourceKind, name: str, labels: Map<str, str>) -> bo
 
 pub fn open_shared(move runtime: Runtime, token: CancelToken) -> ScopedSweep
     needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
-    let peer = engineapi.unix_peer(runtime.socket, control_of(token)) ?? fail invalid_record("uninstall.socket")
-    let engine = open_engine(move runtime, .None, token)?
-    engine.client.shared_peer = .Some(peer)
+    let engine = shared_engine(move runtime, token)?
     let sweep = inspect_shared(engine, token)?
     sweep.engine.client.purge_scope = .Some(sweep.resources.clone())
     sweep
+}
+
+pub fn shared_engine(move runtime: Runtime, token: CancelToken) -> CheckedEngine
+    needs { std.sys.Fs, std.sys.Net, engineapi.UnixConnector, std.sys.Poll } fails { Failure } {
+    let peer = engineapi.unix_peer(runtime.socket, control_of(token)) ?? fail invalid_record("uninstall.socket")
+    let engine = open_engine(move runtime, .None, token)?
+    if engine.client.managed.is_some() { fail invalid_record("uninstall.shared") }
+    engine.client.shared_peer = .Some(peer)
+    engine
 }
 
 fn inspect_shared(engine: CheckedEngine, token: CancelToken) -> ScopedSweep

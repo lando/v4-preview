@@ -453,14 +453,14 @@ fn AppSession.destroy_locked(session: AppSession, lock: state.AppMutation, optio
 }
 
 @derive(Copy)
-enum DestroyScope { App { had_record: bool, keep_data: bool }, Purge }
+enum DestroyScope { App { had_record: bool, keep_data: bool }, Missing { volumes: bool, caches: bool }, Purge }
 
 fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutation, record: plan.AppliedAppPlan,
     cancel: provider_runtime.CancelToken, scope: DestroyScope) -> Completed<DestroyResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
     let paths = lock.installation()
     let down = stop_containers(engine, lock, record, cancel)?
-    if scope is .App { .. } {
+    if !(scope is .Purge) {
         if (try router.stop_workers(lock.app, paths.roots.user_data_root, .Retire)) is .Err(error) { fail worker_failure(error) }
     }
     let runs = observe_app(engine, record.id, record_root(record), cancel)?
@@ -472,6 +472,11 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
         .App { had_record, keep_data } => {
             target.stores = removable_stores(record)
             (had_record, keep_data)
+        },
+        .Missing { volumes, caches } => {
+            target.stores = [store.clone() for store in record.stores if !(store.scope is .Global) &&
+                (if store.kind is .Some(.Cache) { caches } else { volumes })]
+            (true, !volumes && !caches)
         },
         .Purge => (true, false),
     }

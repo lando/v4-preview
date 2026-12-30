@@ -1,5 +1,42 @@
 namespace ops
 
+pub struct MissingCleanup {
+    pub engine: provider_runtime.CheckedEngine
+    pub holdings: Vec<provider_runtime.AppHolding>
+    pub record: plan.AppliedAppPlan
+    pub proof: str
+    pub volumes: bool
+    pub caches: bool
+}
+
+pub fn missing_root(paths: state.Paths, root: str) -> bool needs { std.sys.Fs } {
+    if !std.path.is_abs(root) || root == "/" || root.contains("\0") || std.path.normalize(root) != root ||
+        root == paths.global_app_root || root == paths.scratch_dir || root.starts_with("${paths.scratch_dir}/") { return false }
+    if !((try std.sys.Fs.lstat(root)) is .Err(error) && error.kind == .NotFound) { return false }
+    state.canonical_missing_app_root(root) is .Ok(canonical) && canonical == root
+}
+
+// Never load a project, start a provider or widen the confirmed set while
+// waiting for the app lock. An unobserved owner keeps all its resources.
+pub fn destroy_missing(lock: state.AppMutation, request: MissingCleanup, cancel: provider_runtime.CancelToken) -> bool
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
+    let paths = lock.installation()
+    let record = request.record
+    let records = provider_runtime.purge_records(paths, record.provider) ?? return false
+    if !(records.any { row => row.id == record.id && plan.encode_applied(row) == plan.encode_applied(record) }) { return false }
+    let inventory = provider_runtime.gc_ownership(paths, record.provider) ?? return false
+    if !(inventory.any { row => row.root == record.root && row.proof == request.proof }) { return false }
+    let engine = request.engine.clone().for_gc(request.holdings, record, cancel) ?? return false
+    if !missing_root(paths, record.root) { return false }
+    let scope = DestroyScope.Missing { volumes: request.volumes, caches: request.caches }
+    if (try destroy_record(engine, lock, record, cancel, scope)).is_err() { return false }
+    let remaining = provider_runtime.gc_holdings(engine, cancel) ?? return false
+    for item in remaining {
+        if item.root == record.root && (item.volume.is_none() || (if item.cache { request.caches } else { request.volumes })) { return false }
+    }
+    true
+}
+
 // Uninstall already holds exclusive in-use. Do not take a second shared
 // lock, evaluate project files or call ensure_ready during teardown.
 pub fn purge_applied(paths: state.Paths, engine: provider_runtime.CheckedEngine, records: Vec<plan.AppliedAppPlan>,

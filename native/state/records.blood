@@ -84,6 +84,11 @@ pub fn app_data_identity_bucket(paths: Paths, owner_key: str) -> Bucket {
     make_bucket(path, "app-data-identity/${owner_key}.json".clone(), 2, .Json, .None, true, .Fail, .Fail, false)
 }
 
+pub fn accelerated_start_bucket(paths: Paths, key: str) -> Bucket {
+    let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "accelerated-starts", "$key.json"])
+    make_bucket(path, "accelerated-starts/$key.json", 3, .Json, .Some(0o600), true, .Fail, .Fail, false)
+}
+
 pub fn volume_initialization_bucket(paths: Paths, coordination_key: str) -> Bucket {
     let digest = sha256_hex(std.bytes.of_str(coordination_key))
     let path = join_for(.Linux, [paths.roots.user_data_root.clone(), "volume-initialization", "${digest}.json"])
