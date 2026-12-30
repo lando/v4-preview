@@ -11,6 +11,7 @@ pub enum Failure {
         location: Option<landofile.Issue> = .None,
     },
     Plan { message: str, remediation: str },
+    Expression { expression: str, path: Vec<str>, file: str, origin: Option<landofile.Origin>, message: str, remediation: str },
     /// The project asks for something on this computer that the user has not allowed.
     /// `declined` when the user just read the list and said no.
     HostApproval { refusal: trust.HostApprovalRequired, declined: bool = false },
@@ -63,6 +64,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .LandofileNotFound { .. } => "LandofileNotFoundError",
         .Landofile { tag, .. } => tag.clone(),
         .Plan { .. } => "LandofileValidationError",
+        .Expression { .. } => "ConfigExpressionError",
         .HostApproval { .. } => "HostApprovalRequiredError",
         .AgentUnavailable { tag, .. } => tag.clone(),
         .GpgHome { .. } => "GpgAgentTransportError",
@@ -102,7 +104,7 @@ pub fn Failure.message(failure: Failure) -> str {
         },
         .GpgHome { service } => "Unable to prepare the GPG home for service $service.",
         .Web(error) => error.message.clone(),
-        .RouteUrl { message, .. } => message.clone(),
+        .RouteUrl { message, .. } | .Expression { message, .. } => message.clone(),
         .AgentUnavailable { message, .. } | .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
         .EngineUnreachable { message, .. } |
@@ -141,7 +143,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         } else { "Run `lando init` in $cwd to create an app." },
         .GpgHome { .. } => "Install gpg in the service image, ensure the service user can write GNUPGHOME, and retry start.",
         .Web(error) => error.remediation.clone(),
-        .RouteUrl { remediation, .. } => remediation.clone(),
+        .RouteUrl { remediation, .. } | .Expression { remediation, .. } => remediation.clone(),
         .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
         .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
@@ -240,10 +242,24 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
         },
         .GpgHome { .. } => out.push(("stage", text_value("worker"))),
         .Web(error) => return error.fields(),
+        .Expression { expression, path, file, origin, .. } => {
+            out.push(("expression", text_value(expression)))
+            out.push(("path", list_value(path)))
+            out.push(("filePath", text_value(file)))
+            if origin is .Some(found) {
+                let source = std.json.object()
+                source.push("file", text_value(found.file))
+                source.push("layer", text_value(landofile.layer_name(found.layer)))
+                source.push("path", std.json.Value.List([match part {
+                    .Key(key) => text_value(key), .Index(i) => std.json.Value.from_u64(i),
+                } for part in found.authored_path].items))
+                out.push(("source", source.finish()))
+            }
+        },
         .RouteUrl { service, reason, consumers, .. } => {
-            out.push(("reason", text_value(reason)))
             out.push(("service", text_value(service)))
             if !consumers.is_empty() { out.push(("consumers", list_value(consumers))) }
+            out.push(("reason", text_value(reason)))
         },
         .State { path, .. } => if !path.is_empty() { out.push(("path", text_value(path))) },
         .AppState { reason, detail, .. } => {

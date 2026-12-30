@@ -349,7 +349,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
                 let names = Vec.new<str>()
                 for i in 0..items.len() { if items[i] is .Str(name) { names.push(name.clone()) } }
                 if field.0 == "steps" { steps = names }
-                else if field.0 == "installOptions" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
+                else if field.0 == "path" { extra.push(ui.Detail { key: "path", value: std.text.join(names, ".") }) }
+                else if field.0 == "installOptions" || field.0 == "consumers" { extra.push(ui.Detail { key: field.0.clone(), value: std.text.join(names, ", ") }) }
             },
             _ => {},
         }
