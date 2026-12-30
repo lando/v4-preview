@@ -1,0 +1,168 @@
+namespace planner
+
+struct AdminerTarget {
+    name: str,
+    driver: str,
+    label: str,
+    host: str,
+    user: str,
+    database: str,
+    password: Option<plan.EnvironmentValue>,
+    mount: Option<str>,
+}
+
+fn adminer_app_mount_target(config: ServiceConfig) -> Option<str> {
+    match config.app_mount.clone() {
+        .Some(.Bool { value: false }) => .None,
+        .Some(.Object { keys, values }) => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "target" {
+                    if vs[i] is .Str { value: text } {
+                        return .Some(tool_canonical_container_target(text.clone()))
+                    }
+                }
+            }
+            .Some("/app".clone())
+        },
+        _ => .Some("/app".clone()),
+    }
+}
+
+fn adminer_sqlite_target(draft: ServiceDraft) -> Option<AdminerTarget> {
+    let .Some(.Object { keys, values }) = draft.config.sqlite.clone() else { return .None }
+    let mount = adminer_app_mount_target(draft.config.clone())
+    let .Some(mount) = mount else { return .None }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        if ks[i] == "path" {
+            if vs[i] is .Str { value: raw_path } {
+                let path = tool_canonical_sqlite_path(raw_path.clone())
+                if path.is_empty() { return .None }
+                let database = "${mount}/${path}".clone()
+                let label = "${draft.name} (SQLite: ${database})".clone()
+                return .Some(AdminerTarget {
+                    name: draft.name.clone(), driver: "sqlite".clone(), label,
+                    host: "".clone(), user: "".clone(), database: database.clone(),
+                    password: .None, mount: .Some(mount.clone()),
+                })
+            }
+        }
+    }
+    .None
+}
+
+fn adminer_connection_target(draft: ServiceDraft) -> Option<AdminerTarget> {
+    let .Some(.Connection { value }) = draft.database.clone() else { return .None }
+    let driver = match value.family {
+        .Postgres => "pgsql".clone(),
+        .Mysql => "server".clone(),
+        .Mariadb => "server".clone(),
+        .Mongodb => return .None,
+        .Mssql => return .None,
+    }
+    let engine = match value.family {
+        .Postgres => "PostgreSQL".clone(),
+        .Mysql => "MySQL".clone(),
+        .Mariadb => "MariaDB".clone(),
+        .Mongodb => return .None,
+        .Mssql => return .None,
+    }
+    .Some(AdminerTarget {
+        name: draft.name.clone(), driver, label: "${draft.name} (${engine})".clone(),
+        host: "${draft.name}:${port_number(value.port)}".clone(),
+        user: value.creds.user.clone(), database: value.creds.database.clone(),
+        password: .Some(value.creds.password.clone()), mount: .None,
+    })
+}
+
+fn adminer_discover(draft: ServiceDraft) -> Option<AdminerTarget> {
+    match adminer_sqlite_target(draft.clone()) {
+        .Some(target) => .Some(target),
+        .None => adminer_connection_target(draft),
+    }
+}
+
+fn adminer_target_sort(left: AdminerTarget, right: AdminerTarget) -> std.Ordering {
+    if left.name < right.name { .Less } else if left.name > right.name { .Greater } else { .Equal }
+}
+
+fn adminer_servers_json(targets: Vec<AdminerTarget>) -> str {
+    let out = "{".clone()
+    for i in 0..targets.len() {
+        let target = targets[i].clone()
+        if i > 0 { out = "${out},".clone() }
+        let password_env = "LANDO_ADMINER_${i}_PASSWORD".clone()
+        out = "${out}${tool_json_quote(target.name.clone())}:{\"driver\":${tool_json_quote(target.driver.clone())},\"label\":${tool_json_quote(target.label.clone())},\"host\":${tool_json_quote(target.host.clone())},\"user\":${tool_json_quote(target.user.clone())},\"database\":${tool_json_quote(target.database.clone())},\"passwordEnv\":${tool_json_quote(password_env)}}".clone()
+    }
+    "${out}}".clone()
+}
+
+fn apply_adminer_wire(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let has_adminer = false
+    for draft in drafts.clone() {
+        if draft.plan_type == "adminer" { has_adminer = true }
+    }
+    if !has_adminer { return .Ok(()) }
+    let targets = Vec.new<AdminerTarget>()
+    for draft in drafts.clone() {
+        match adminer_discover(draft) {
+            .Some(target) => targets.push(target),
+            .None => {},
+        }
+    }
+    targets.sort_by { left, right => adminer_target_sort(left, right) }
+    if targets.len() == 0 {
+        return .Err(validation_issue(["services".clone()],
+            "Adminer found no browsable database in this app.".clone(),
+            "Add a postgres, mysql, or mariadb service, or declare sqlite.path on an app service.".clone()))
+    }
+    let servers = adminer_servers_json(targets.clone())
+    let mounts = Vec.new<str>()
+    let seen = Set.new<str>()
+    for target in targets.clone() {
+        match target.mount {
+            .Some(mount) => if !seen.contains(mount.clone()) {
+                let _ = seen.insert(mount.clone())
+                mounts.push(mount.clone())
+            },
+            .None => {},
+        }
+    }
+    for i in 0..drafts.len() {
+        if drafts[i].plan_type != "adminer" { continue }
+        let draft = drafts[i].clone()
+        env_text(mut draft, "LANDO_ADMINER_SERVERS", servers.clone())
+        for j in 0..targets.len() {
+            match targets[j].password.clone() {
+                .Some(password) => env_set(mut draft, "LANDO_ADMINER_${j}_PASSWORD", password),
+                .None => {},
+            }
+        }
+        if mounts.len() > 0 {
+            let first = mounts[0].clone()
+            draft.app_mount = .Some(AppMountSpec {
+                source: ctx.app_root.clone(), target: first.clone(),
+                read_only: false, excludes: [], includes: [],
+            })
+            for k in 1..mounts.len() {
+                add_mount(mut draft, .Bind { value: plan.BindMountPlan {
+                    source: ctx.app_root.clone(), target: mounts[k].clone(), read_only: false,
+                    realization: .Passthrough, origin: .Some(.Service),
+                } })
+            }
+        }
+        drafts[i] = draft
+    }
+    .Ok(())
+}
+
+pub fn adminer_wire_feature() -> AppFeature {
+    AppFeature {
+        id: "service-lando.adminer.wire".clone(),
+        declare_endpoints: noop_app_declare_endpoints,
+        apply: apply_adminer_wire,
+    }
+}

@@ -11,8 +11,11 @@ pub struct AppFeature {
     pub apply: fn(PlannerContext, mut Vec<ServiceDraft>) -> std.Result<(), Issue>,
 }
 
+pub fn noop_app_declare_endpoints(_ctx: PlannerContext, mut _drafts: Vec<ServiceDraft>) {
+}
+
 pub fn builtin_app_features() -> Vec<AppFeature> {
-    []
+    [adminer_wire_feature()]
 }
 
 pub fn declare_app_endpoints(ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
