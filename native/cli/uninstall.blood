@@ -1,7 +1,7 @@
 namespace lando
 
 priv fn uninstall_steps(paths: state.Paths, profiles: Vec<InstalledProfile>, purge: bool) -> Vec<UninstallStep>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, fetch.Native, state.StateHost } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, fetch.Native, state.StateHost } {
     let env = state.Env.from_process()
     let data = paths.roots.user_data_root
     let cache = paths.roots.user_cache_root

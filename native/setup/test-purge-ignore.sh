@@ -7,8 +7,8 @@ mkdir "$root/fake"
 printf '#!/bin/sh\nexit 1\n' >"$root/fake/sudo"
 chmod 700 "$root/fake/sudo"
 hash() { sha256sum | cut -d' ' -f1; }
-for kind in empty separator surrounded edited foreign symlink parent-link config-link readonly; do
-    home=$root/$kind
+for kind in empty separator surrounded edited foreign symlink parent-link config-link readonly unsafe-ancestor; do
+    home=$root/$kind/home
     data=$home/.local/share/lando
     mkdir -p "$data" "$home/rules" "$home/.config/git"
     printf 'personal\n' >"$home/.config/git/ignore"
@@ -37,6 +37,7 @@ for kind in empty separator surrounded edited foreign symlink parent-link config
         parent-link) mv "$home/rules" "$home/target"; ln -s target "$home/rules" ;;
         config-link) mv "$home/.gitconfig" "$home/source"; ln -s source "$home/.gitconfig" ;;
         readonly) chmod 400 "$file" ;;
+        unsafe-ancestor) chmod 777 "$root/$kind" ;;
     esac
     if [[ $outcome != completed ]]; then cp "$file" "$root/expected"; fi
     before=$(stat -Lc '%d:%i' "$file")

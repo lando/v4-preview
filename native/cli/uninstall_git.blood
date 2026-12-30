@@ -82,7 +82,7 @@ fn excludes_path(env: state.Env, home: str, config: str) -> Option<str>
 // Included global files can steer the write even when they do not supply the
 // winning value. Ask for names only: unrelated Git values may be credentials.
 priv fn safe_git_sources(env: state.Env, home: str, path: str) -> bool
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
     let config = env.get_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
     let text = git_config(env, home, ["config", "--null", "--show-scope", "--show-origin", "--includes",
         "--list", "--name-only"]) ?? return false
@@ -108,8 +108,9 @@ priv fn safe_git_sources(env: state.Env, home: str, path: str) -> bool
     true
 }
 
-fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, state.StateHost } {
-    if !path.starts_with("$base/") || std.path.normalize(path) != path || path.contains("/.git/") { return .None }
+fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
+    if !path.starts_with("$base/") || std.path.normalize(path) != path || path.contains("/.git/") ||
+        !safe_install_ancestry(base) { return .None }
     let parent = std.path.parent(path) ?? return .None
     while parent.starts_with(base) {
         match try install_stat(parent) {
@@ -142,7 +143,7 @@ fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, state
 }
 
 priv fn inspect_ignore(paths: state.Paths, env: state.Env, mut step: UninstallStep) -> Option<IgnoreBlock>
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
     let home = state.resolve_host_home(env)
     let config = env.get_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
     let path = excludes_path(env, home, config) ?? return .None
@@ -159,7 +160,7 @@ priv fn inspect_ignore(paths: state.Paths, env: state.Env, mut step: UninstallSt
 }
 
 fn uninstall_git(paths: state.Paths, env: state.Env, purge: bool) -> UninstallStep
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, state.StateHost } {
     let step = UninstallStep { id: "git-global-ignore", label: "global Git ignore rules", destructive: false,
         target: "Git global excludes file", detail: "Could not verify the global Git ignore file. Review it manually." }
     let block = inspect_ignore(paths, env, mut step) ?? return step
