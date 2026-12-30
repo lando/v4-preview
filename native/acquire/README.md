@@ -19,6 +19,7 @@ pub struct Input {
 pub service Sources {
     fn file(input: Input) -> Snapshot fails { Failure }
     fn archive(input: Input) -> Snapshot fails { Failure }
+    fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }
     fn release(move snapshot: Snapshot)
 }
 ```
@@ -44,3 +45,14 @@ resident. Absolute names, colon components, hard links, special files and
 cyclic or escaping links are refused. Run `python3 -B -m acquire.interop`
 from `native` with Bun dependencies installed to exercise both cache
 directions and reference GC with a held and a released native lease.
+
+`ExactNpm { store, name, version }` defaults to `https://registry.npmjs.org/`.
+Supply `registry` for a different HTTPS registry. The index key includes
+the registry URL, package name and exact version. Native checks the first
+supported SHA SRI token at position zero, or the legacy SHA-1 `shasum`
+when that token is unusable. `integrity: .Some(Integrity { algorithm:
+.Sha512, hex, file: .Some("bin/tool") })` also pins a regular file below
+`package/`; omit `file` to pin the tarball. SHA-224/256/384/512 authored
+pins are checked on cold and warm opens. Limits are 32 MiB for metadata
+and pinned files and 256 MiB for compressed npm packages. This operation
+does not read `.npmrc`, use host credentials or resolve ranges or tags.

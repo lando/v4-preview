@@ -145,8 +145,7 @@ priv fn unpack(tar: [u8], root: str) needs { std.sys.Fs } fails { Failure } {
     // tree_digest checks every installed link after extraction, and on reuse.
 }
 
-priv fn extract(path: str, root: str) needs { std.sys.Fs } fails { Failure } {
-    let data = std.sys.Fs.read_regular_bounded_nofollow(path, LIMIT) ?? fail .ExtractFailed
+priv fn extract(data: std.bytes.Bytes, root: str) needs { std.sys.Fs } fails { Failure } {
     if data.len() >= 2 && data.byte(0) == 0x1f && data.byte(1) == 0x8b {
         let tar = std.compress.gzip.decompress(data.view_of(), LIMIT) ?? fail .ExtractFailed
         unpack(tar, root)?

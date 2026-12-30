@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from acquire.test import archive
+from acquire.test_npm import registry, sri
 from fetch.test import HERE, PeerCase
 
 ORACLE = """
@@ -30,6 +31,23 @@ const report = await Effect.runPromise(store.gc({
 }));
 const row = report.entries.find(entry => entry.id === sha256 && entry.kind === kind);
 console.log(JSON.stringify({ digest: snapshot.treeDigest, leased: row.leased, outcome: row.outcome }));
+"""
+
+NPM_ORACLE = """
+import { Effect } from "effect";
+import { makeTestSourceStore, withTestSession } from "./source-acquisition/src/testing.ts";
+const [root, registry, integrity, hex, input] = process.argv.slice(1);
+const dist = {tarball: registry + "/pkg.tgz", integrity};
+const npmRegistry = {
+  registryFor: () => registry,
+  packument: async () => ({versions: {"1.0.0": {dist}}}),
+  tarball: async () => Bun.file(input).bytes()
+};
+const {store} = await makeTestSourceStore({root, npmRegistry});
+const pin = {name: "@scope/tool", version: "1.0.0", integrity: {algorithm: "sha384", hex}};
+const snapshot = await Effect.runPromise(withTestSession(store,
+  session => session.acquireExactNpm(pin, {network: input !== undefined})));
+console.log(snapshot.treeDigest);
 """
 
 
@@ -77,6 +95,27 @@ class Interop(PeerCase):
         # JS sorts UTF-16 code units: U+10000 precedes U+E000.
         self.exchange("archive", archive({"bin/tool": b"abc", "other": "bin/tool",
                                           "\U00010000": b"first", "\ue000": b"second"}))
+
+    def test_npm_registry_index(self) -> None:
+        data = archive({"package/bin/tool": b"abc"})
+        payload = self.root / "package.tgz"
+        payload.write_bytes(data)
+        pin = hashlib.sha384(data).hexdigest()
+        with self.peer() as peer:
+            registry(peer, data, integrity=sri(data))
+            for first in ("native", "ts"):
+                cache = Path(tempfile.mkdtemp(dir=self.root))
+                args = [self.client, cache, "npm", peer.url, "1.0.0"]
+                env = {"HEX": pin, "ALGORITHM": "sha384", "LANDO_TLS_CA_CERTS": json.dumps([str(self.root / "root.pem")])}
+                reference = ["bun", "-e", NPM_ORACLE, cache / "sources", peer.url, sri(data), pin]
+                if first == "native":
+                    native = subprocess.check_output(args, env=env, timeout=10)
+                    ts = subprocess.check_output(reference, cwd=HERE.parent, timeout=10)
+                else:
+                    ts = subprocess.check_output([*reference, payload], cwd=HERE.parent, timeout=10)
+                    native = subprocess.check_output(args, env={**env, "OFFLINE": "1"}, timeout=10)
+                self.assertEqual(native, ts)
+            self.assertEqual(len(peer.requests), 2)
 
 
 if __name__ == "__main__":

@@ -231,3 +231,21 @@ void lando_fetch_hash_free(psa_hash_operation_t *op) {
     leave();
     free(op);
 }
+
+int lando_fetch_checksum(uint32_t bits, const unsigned char *bytes, size_t len,
+                         unsigned char *dst, size_t cap) {
+    psa_algorithm_t alg;
+    switch (bits) {
+        case 160: alg = PSA_ALG_SHA_1; break; /* legacy npm dist.shasum */
+        case 224: alg = PSA_ALG_SHA_224; break;
+        case 256: alg = PSA_ALG_SHA_256; break;
+        case 384: alg = PSA_ALG_SHA_384; break;
+        case 512: alg = PSA_ALG_SHA_512; break;
+        default: return -1;
+    }
+    size_t written;
+    enter();
+    int failed = psa_crypto_init() || psa_hash_compute(alg, bytes, len, dst, cap, &written) || written != cap;
+    leave();
+    return failed;
+}

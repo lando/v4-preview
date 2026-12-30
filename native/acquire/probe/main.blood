@@ -1,5 +1,14 @@
 namespace acquire_probe
 
+priv fn pin() -> Option<acquire.Integrity> needs { std.sys.Env } fails { acquire.Failure } {
+    let .Some(hex) = std.sys.Env.var("HEX") else { return .None }
+    let algorithm: acquire.Algorithm = match std.sys.Env.var("ALGORITHM") ?? "sha512" {
+        "sha224" => .Sha224, "sha256" => .Sha256, "sha384" => .Sha384, "sha512" => .Sha512,
+        _ => fail .InvalidLocator,
+    }
+    .Some(acquire.Integrity { algorithm, hex, file: std.sys.Env.var("FILE") })
+}
+
 priv fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, acquire.Sources } fails { acquire.Failure } {
     let args = std.os.args()
     if args.len() != 4 { return 2 }
@@ -9,6 +18,11 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, acquire.Sources } fails 
     let snapshot = match args[1] {
         "file" => acquire.Sources.file(input)?,
         "archive" => acquire.Sources.archive(input)?,
+        "npm" => acquire.Sources.exact_npm(acquire.ExactNpm {
+            store: input.store.clone(), name: std.sys.Env.var("NAME") ?? "@scope/tool",
+            registry: input.url.clone(), version: args[3].clone(), integrity: pin()?,
+            offline: input.offline, control: input.control,
+        })?,
         _ => return 2,
     }
     defer acquire.Sources.release(move snapshot)

@@ -1,0 +1,132 @@
+namespace acquire
+
+priv struct NpmPublication { path: str, frame: NpmFrame, integrity: Option<Integrity> }
+
+priv fn exact_version(version: str) -> bool {
+    let at = 0u64
+    for i in 0..3 {
+        if i > 0 {
+            if at == version.len() || version.byte(at) != '.' { return false }
+            at += 1
+        }
+        let start = at
+        while at < version.len() && std.text.is_ascii_digit(version.byte(at)) { at += 1 }
+        if start == at { return false }
+    }
+    let markers: Vec<u8> = ['-', '+']
+    for marker in markers {
+        if at < version.len() && version.byte(at) == marker {
+            at += 1
+            let start = at
+            while at < version.len() {
+                let b = version.byte(at)
+                if !std.text.is_ascii_alnum(b) && b != '.' && b != '-' { break }
+                at += 1
+            }
+            if at == start { return false }
+        }
+    }
+    at == version.len()
+}
+
+priv fn coordinate(input: ExactNpm) -> str fails { Failure } {
+    if !exact_version(input.version) || input.name.is_empty() { fail .InvalidLocator }
+    let scoped = input.name.starts_with("@")
+    let parts = std.text.split(std.text.strip_prefix(input.name, "@") ?? input.name.clone(), "/")
+    if parts.len() != (if scoped { 2u64 } else { 1u64 }) { fail .InvalidLocator }
+    for part in parts {
+        if part.is_empty() || part.starts_with(".") { fail .InvalidLocator }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if !std.text.is_ascii_alnum(b) && !(b is '-' | '_' | '.' | '~') { fail .InvalidLocator }
+        }
+    }
+    let url = std.url.parse(input.registry) ?? fail .InvalidLocator
+    if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() ||
+        url.query is .Some(_) || url.fragment is .Some(_) { fail .InvalidLocator }
+    let path = if url.path.is_empty() { "/" } else { url.path.clone() }
+    "${url.origin()}$path"
+}
+
+priv fn npm_get(input: ExactNpm, url: str, metadata: bool) -> std.bytes.Bytes
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    let parsed = std.url.parse(url) ?? fail .InvalidLocator
+    if parsed.scheme != "https" || !parsed.userinfo.is_empty() { fail .InvalidLocator }
+    let max = if metadata { 33_554_432u64 } else { 268_435_456u64 }
+    let headers = Vec.new<fetch.Header>()
+    if metadata { headers.push(fetch.Header { name: "Accept", value: "application/vnd.npm.install-v1+json" }) }
+    let req = fetch.Request { url: url.clone(), control: input.control, trust: input.trust.clone(), headers }
+    let body = std.bytes.Bytes.new()
+    let result = try fetch.stream(req) { response, bytes =>
+        if response.status != 200 { return .Some(fetch.Failure.Status(response.status)) }
+        if bytes.len() > max - body.len() { return .Some(fetch.Failure.TooLarge) }
+        body.push_bytes(bytes)
+        .None
+    }
+    if result is .Err(e) { fail .FetchFailed(e) }
+    body
+}
+
+priv fn resolve_dist(input: ExactNpm, registry: str) -> Dist
+    needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots }
+    fails { Failure } {
+    let url = if registry.ends_with("/") { registry.clone() } else { "$registry/" }
+    std.url.encode_component(mut url, input.name)
+    let bytes = npm_get(input, url, true)?
+    let doc = std.json.Cursor.new(bytes.view_of())
+    let versions = doc.field("versions") ?? fail .VersionNotFound
+    let version = versions.field(input.version) ?? fail .VersionNotFound
+    let dist = version.field("dist") ?? fail .VersionNotFound
+    std.json.Cursor.decode<Dist>(dist) ?? fail .VersionNotFound
+}
+
+priv fn indexed(input: ExactNpm, registry: str, path: str) -> Snapshot
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? fail .OfflineMiss
+    let frame = std.json.decode_bytes<NpmFrame>(raw.view_of()) ?? fail .OfflineMiss
+    let data = frame.data
+    if frame.version != 1 || data.name != input.name || data.version != input.version ||
+        data.registry != registry { fail .OfflineMiss }
+    let e = prepare(Input { store: input.store.clone(), url: registry.clone(), sha256: data.sha256.clone() }, .Archive)?
+    std.sys.Fs.create_dir_mode(e.stage, 0o700) ?? fail .Cache
+    defer cleanup(e.stage)
+    let lock = lock_store(e.lock)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let .Some(digest) = cached(e) else { fail .OfflineMiss }
+    verify_tarball(data, input.integrity)?
+    verify_package_file(std.path.join(e.target, "tree"), input.integrity)?
+    register(e, digest)?
+}
+
+priv fn npm(input: ExactNpm) -> Snapshot
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
+        std.sys.Poll, std.sys.Env, std.sys.Dns, std.sys.TlsRoots } fails { Failure } {
+    let registry = coordinate(input)?
+    let key = sha("$registry\0${input.name}\0${input.version}")?
+    let root = sources_root(input.store)?
+    let index = std.path.join(root, "npm-$key")
+    match try indexed(input, registry, index) {
+        .Ok(snapshot) => return snapshot,
+        .Err(.OfflineMiss) => if input.offline { fail .OfflineMiss },
+        .Err(e) => fail e,
+    }
+    let dist = resolve_dist(input, registry)?
+    if (dist.integrity ?? "").trim().is_empty() && (dist.shasum ?? "").trim().is_empty() { fail .IntegrityMissing }
+    let bytes = npm_get(input, dist.tarball, false)?
+    verify_dist(dist, bytes)?
+    let hashes = TarballDigests { sha224: checksum_hex(.Sha224, bytes)?,
+        sha384: checksum_hex(.Sha384, bytes)?, sha512: checksum_hex(.Sha512, bytes)? }
+    let data = NpmRecord { name: input.name.clone(), version: input.version.clone(), registry,
+        sha256: sha(bytes.view_of())?, tarballDigests: .Some(hashes),
+        integrity: dist.integrity.clone(), shasum: dist.shasum.clone() }
+    verify_tarball(data, input.integrity)?
+    let e = prepare(Input { store: input.store.clone(), url: dist.tarball.clone(), sha256: data.sha256.clone() }, .Archive)?
+    std.sys.Fs.create_dir_mode(e.stage, 0o700) ?? fail .Cache
+    defer cleanup(e.stage)
+    let tree = std.path.join(std.path.join(e.stage, "entry"), "tree")
+    std.sys.Fs.make_dir_all(tree) ?? fail .Cache
+    extract(bytes, tree)?
+    let package = NpmPublication { path: index, frame: NpmFrame { version: 1, data }, integrity: input.integrity.clone() }
+    publish(e, dist.tarball, .Some(package))?
+}

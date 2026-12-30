@@ -22,6 +22,7 @@ class Peer(socketserver.ThreadingTCPServer):
         self.proxy = proxy
         self.requests: list[tuple[str, http.client.HTTPMessage, bytes]] = []
         self.payload: bytes | None = None
+        self.routes: dict[str, bytes] = {}
         self.sni: list[str | None] = []
         self.alpn: list[str | None] = []
         self.stall = threading.Event()
@@ -62,8 +63,8 @@ class Handler(socketserver.BaseRequestHandler):
                     "/down": "http://localhost/", "/local": peer.url,
                     "/creds": f"https://user:{SECRET}@localhost/",
                 }
-                if peer.payload is not None:
-                    payload = peer.payload
+                payload = peer.routes.get(path, peer.payload)
+                if payload is not None:
                     conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
                     conn.sendall(payload)
                 elif path in redirects:
