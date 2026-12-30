@@ -86,19 +86,43 @@ describe("workspace recovery contracts", () => {
     expect(Schema.decodeUnknownSync(WorkspaceUncertainError)(wire, strict).context?.receipt).toEqual(receipt);
   });
 
-  test("a new stop supersedes a request, while a stop with --request resumes it", () => {
-    const stop = { id: "apps:workspace:stop", on: "client", reason: "release-held-claim" };
-    const fresh = { ...stop, args: { workspace: workspaceId }, flags: {} };
-    const retry = { ...stop, args: {}, flags: { request: "req_stop" }, reason: "resume-same-machine" };
+  test("a new stop or start supersedes a request, while a stop or start with --request resumes it", () => {
+    const supersede = (id: "apps:workspace:stop" | "apps:workspace:start", reason: string) => ({
+      kind: "supersede" as const,
+      id,
+      args: { workspace: workspaceId },
+      flags: {},
+      on: "client" as const,
+      reason,
+    });
+    const fresh = supersede("apps:workspace:stop", "release-held-claim");
+    const { kind: _kind, ...withoutKind } = fresh;
+    const retry = {
+      ...supersede("apps:workspace:stop", "resume-same-machine"),
+      args: {},
+      flags: { request: "req_stop" },
+    };
     const decode = Schema.decodeUnknownResult(WorkspaceAction);
-    expect(Result.isSuccess(decode({ ...fresh, kind: "supersede" }, strict))).toBe(true);
-    expect(Result.isSuccess(decode({ ...retry, kind: "resume" }, strict))).toBe(true);
-    for (const invalid of [
+    for (const valid of [
       fresh,
+      supersede("apps:workspace:start", "finish-partial"),
+      { ...retry, kind: "resume" },
+      {
+        ...supersede("apps:workspace:start", "finish-partial"),
+        args: {},
+        flags: { request: "req_start" },
+        kind: "resume",
+      },
+    ]) {
+      expect(Result.isSuccess(decode(valid, strict))).toBe(true);
+    }
+    for (const invalid of [
+      withoutKind,
       { ...fresh, kind: "inspect" },
       { ...fresh, kind: "resume" },
       { ...retry, kind: "supersede" },
       { ...retry, kind: "resume", id: "apps:workspace:status" },
+      { ...fresh, id: "apps:workspace:remove" },
     ]) {
       expect(Result.isFailure(decode(invalid, strict))).toBe(true);
     }
