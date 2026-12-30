@@ -11,6 +11,19 @@ priv struct ScratchEntry {
     createdAt: str,
 }
 
+/// The Err is the reason of the store: "decode" when the file holds something else.
+fn read_scratch_registry(paths: state.Paths) -> Result<Vec<ScratchEntry>, str>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    match state.scratch_registry_bucket(paths).read() {
+        .Ok(.None) => .Ok([]),
+        .Ok(.Some(value)) => match try std.json.decode<Vec<ScratchEntry>>(state.encode_json(value)) {
+            .Ok(entries) => .Ok(entries),
+            .Err(_) => .Err("decode"),
+        },
+        .Err(error) => .Err(error.reason.clone()),
+    }
+}
+
 fn scratch_list(id: str, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
@@ -20,10 +33,7 @@ fn scratch_list(id: str, inv: Invocation) -> support.Response
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
-    let .Ok(saved) = state.scratch_registry_bucket(paths).read() else { return unsupported(inv) }
-    let records: Vec<ScratchEntry> = if saved is .Some(value) {
-        std.json.decode<Vec<ScratchEntry>>(state.encode_json(value)) ?? return unsupported(inv)
-    } else { [] }
+    let .Ok(records) = read_scratch_registry(paths) else { return unsupported(inv) }
     let rows = std.buf.new<std.json.Value>()
     let lines: Vec<str> = ["ID\tSOURCE\tMODE\tCREATED\tSTATUS"]
     for entry in records {

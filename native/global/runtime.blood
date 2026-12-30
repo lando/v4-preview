@@ -9,6 +9,8 @@ pub struct EnsureRuntimeContext {
     /// The Lando that builds images. Another version builds its own.
     pub version: str,
     pub cancel: provider_runtime.CancelToken = provider_runtime.CancelToken {},
+    /// Fetch and build every image again and replace every container.
+    pub refresh: bool = false,
 }
 
 pub fn runtime_ensure_context(paths: state.Paths, env: state.Env, version: str) -> EnsureRuntimeContext
@@ -71,6 +73,7 @@ pub fn router_settings(ctx: EnsureRuntimeContext) -> router.PortLists needs { st
                 "httpFallbacks" => ports.http_fallbacks = .Some(port_settings(name, option.value)?),
                 "httpsFallbacks" => ports.https_fallbacks = .Some(port_settings(name, option.value)?),
                 "bindAddress" => ports.bind_address = .Some(option.value.as_str_value() ?? fail bad_setting(name)),
+                "portHelper" => if !(option.value is .Bool(_)) { fail bad_setting(name) },
                 "defaultDomain" => if option.value.as_str_value() != .Some(router.DEFAULT_ROUTER_DOMAIN) { fail unported("The global setting $name") },
                 _ => fail unported("The global setting $name"),
             }
@@ -103,7 +106,7 @@ fn bad_setting(name: str) -> GlobalError {
 pub fn unported(feature: str) -> GlobalError {
     GlobalError {
         tag: "NativeUnsupportedError", message: "$feature is not available for the global app in the native preview.",
-        remediation: "Use the complete Lando CLI.",
+        remediation: "This build cannot do this. If a setting asks for it, change or remove it, then retry.",
     }
 }
 
@@ -142,6 +145,7 @@ pub fn open_global_engine(ctx: EnsureRuntimeContext, helper: Option<str>, applie
     let runtime = provider_runtime.Runtime.new(.Podman, ctx.paths.provider_socket_path,
         ctx.paths.roots.user_data_root, ctx.paths.roots.user_cache_root, helper, .None)
     runtime.core_version = ctx.version.clone()
+    runtime.refresh = ctx.refresh
     let expected: Option<provider_runtime.EngineIdentity> = match applied {
         .Some(record) => match record.engine_identity {
             .Some(found) => .Some(provider_runtime.EngineIdentity { fingerprint: found.fingerprint.clone(), endpoint: found.endpoint.clone() }),
@@ -206,18 +210,40 @@ pub fn require_global_provider(ctx: EnsureRuntimeContext) needs { std.sys.Fs, st
     if provider != "lando" { fail unported("The provider $provider") }
 }
 
+fn decoded_plan(data: GlobalPlanData) -> plan.AppPlan fails { GlobalError } {
+    plan.decode(data.plan_json) catch {
+        _ => fail GlobalError {
+            tag: "GlobalAppError", message: "The global app plan could not be decoded.",
+            remediation: "Fix the global app configuration, then retry.", operation: "plan",
+        },
+    }
+}
+
+/// Whether the generated global Landofile exists.
+pub fn is_materialized(ctx: EnsureRuntimeContext) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists("${ctx.paths.global_app_root}/.lando.dist.yml") ?? false
+}
+
+/// What the global app's Landofile asks for now, without writing anything.
+pub fn planned_global(ctx: EnsureRuntimeContext) -> plan.AppPlan
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } fails { GlobalError } {
+    match build_global_plan(plan_input(ctx)) { .Ok(data) => decoded_plan(data)?, .Err(error) => fail error }
+}
+
+/// The policy and what each contributed service is under it.
+pub fn observed_policy(ctx: EnsureRuntimeContext) -> (i64, Vec<GlobalEntry>) needs { std.sys.Fs } fails { GlobalError } {
+    let policy = match read_policy("${ctx.paths.roots.user_conf_root}/${policy_name()}") { .Ok(value) => value, .Err(error) => fail error }
+    let resolved = resolve_global_services_with_source(policy, planner.Capabilities {}, ctx.paths.roots.user_data_root, ctx.home, "runtime")
+    (policy.revision, resolved.entries)
+}
+
 /// Bring the generated global Landofile up to date and plan it.
 pub fn load_global(ctx: EnsureRuntimeContext) -> LoadedGlobal
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } fails { GlobalError } {
     let input = plan_input(ctx)
     if install_global(input) is .Err(error) { fail error }
     let data = match build_global_plan(input) { .Ok(value) => value, .Err(error) => fail error }
-    let decoded = plan.decode(data.plan_json) catch {
-        _ => fail GlobalError {
-            tag: "GlobalAppError", message: "The global app plan could not be decoded.",
-            remediation: "Fix the global app configuration, then retry.", operation: "plan",
-        },
-    }
+    let decoded = decoded_plan(data)?
     LoadedGlobal { plan: decoded.clone(), project: trust.ProjectInput { document: data.scoped.clone(), plan: decoded, generated: data.generated.clone() }, remedies: missing_remedies(ctx) }
 }
 

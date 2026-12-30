@@ -241,7 +241,7 @@ of the reference's build, apply, and readiness task lines. On a bundle
 download failure, Native reports the actual retries and the terminal task
 result together after the last attempt.
 
-Native still refuses `apps:poweroff` with `NotImplementedError`. The reference
+At the time of this first-run capture, native refused `apps:poweroff`. The reference
 powered off the native app and its disposable engine after recording that
 refusal. Both managed sockets were gone at the end. This comparison does not
 exercise global Traefik or the managed SSH service.

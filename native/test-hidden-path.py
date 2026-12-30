@@ -18,7 +18,7 @@ AMBIGUOUS = ("denver", "greenvale", "myenvprod", "myenvsettings", "myenvarchive"
 ORDINARY = ("orchard", "ridgeview")
 CANARY = "OpaqueCanary368"
 MESSAGE = "This operation is unavailable in the native preview."
-REMEDY = "Use the complete Lando CLI."
+REMEDY = "This build cannot do this. Change or remove the options you passed, or use another command."
 MACHINE_REFUSAL = {
     "apiVersion": "v4",
     "command": "cli:native",

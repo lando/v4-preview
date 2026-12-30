@@ -54,7 +54,7 @@ fn lower_literal_builder(doc: config.Document, parsed: config.ParsedSource, inpu
                     let span = parsed.entry(at) ?? return .None
                     notes.push(TranslateDiagnostic {
                         kind: "needs-review", sourceId: input.file.clone(),
-                        keyPath: ["services", input.name.clone(), "ssl"], span: legacy_span(span),
+                        keyPath: [.Key("services"), .Key(input.name.clone()), .Key("ssl")], span: .Some(legacy_span(span)),
                         message: "Lando 3 published container port 443 for SSL. Certificates or ports: alone do not configure a TLS listener in Lando 4; HTTPS uses the routes of the service.",
                         remediation: "Add an address under services.<name>.routes, or configure a TLS listener explicitly before publishing its port.",
                     })

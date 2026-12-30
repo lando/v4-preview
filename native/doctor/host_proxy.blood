@@ -68,7 +68,14 @@ fn observe_host_proxy(paths: state.Paths, provider: str, idle: bool) -> SectionR
             .Unchecked { app, reason } => result.skipped.push(Skip {
                 section: "provider", check: .Some("host-proxy-transport:${ui.redactor([]).text(app)}"), reason: reason.clone(),
             }),
-            .Unix(facts) => result.findings.push(proxy_socket_check(facts, idle)),
+            .Unix(facts) => {
+                if idle {
+                    result.skipped.push(Skip { section: "provider",
+                        check: .Some("host-proxy-transport:${ui.redactor([]).text(facts.app)}"),
+                        reason: "Provider $provider is idle; host-proxy reachability was not probed." })
+                }
+                result.findings.push(proxy_socket_check(facts, idle))
+            },
         }
     }
     result

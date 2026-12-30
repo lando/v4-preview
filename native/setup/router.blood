@@ -193,11 +193,16 @@ fn offer_summary(offer: RouterOffer) -> str {
 
 fn approve_host_prompt(summary: str) -> bool needs { std.sys.Stdio } {
     if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(summary))).is_err() { return false }
-    if (try std.sys.Stdio.write_err_bytes(b"[y/N] ")).is_err() { return false }
+    if (try std.sys.Stdio.write_err_bytes(b"(y/N): ")).is_err() { return false }
     let input = std.bytes.Bytes.new()
     if (try std.sys.Stdio.read_in_max(mut input, 64)).is_err() { return false }
     let answer = (std.bytes.to_str(input) ?? "").trim().lower()
     answer == "y" || answer == "yes"
+}
+
+/// Ask, in the words `lando doctor --fix` uses, to make these changes.
+pub fn approve_doctor_changes(changes: Vec<str>) -> bool needs { std.sys.Stdio } {
+    approve_host_prompt("Doctor needs to change your system:\n  - ${std.text.join(changes, "\n  - ")}\nApprove these changes? ")
 }
 
 pub fn approve_setup_host_changes(trust: Option<TrustOffer>, router: Option<RouterOffer>, interaction: RouterInteraction,
@@ -361,6 +366,41 @@ pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, sess
         try socket_proxy.apply(confirmed)
     }
     match applied { .Ok(_) => .Ok(()), .Err(error) => .Err(.RouterChange(error)) }
+}
+
+pub enum RouterHelper {
+    NotOffered,
+    Declined { summary: str, reason: str, manual: str },
+    /// Administrator access was not given.
+    Refused(Failure),
+    Failed(Failure),
+    /// The helper forwards ports 80 and 443 to these.
+    Installed { http: u64, https: u64 },
+}
+
+/// Offer the port helper as `lando doctor --fix` does, and install it when approved.
+pub fn offer_router(offer: RouterOffer, terminal: bool) -> RouterHelper
+    needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
+    let details = offer.proposal.details()
+    let standard = offer.proposal.consent() is .Standard
+    if !standard && !terminal { return .NotOffered }
+    let agreed = terminal && if standard { approve_doctor_changes(["${details.summary} (recommended)"]) }
+        else { approve_host_prompt("${details.reason}\n${details.summary}? ") }
+    if !agreed {
+        return .Declined { summary: details.summary.clone(), reason: details.reason.clone(), manual: "`sudo ${std.text.join(offer.proposal.argv().map { arg => quote_trust_word(arg) }, " ")}`" }
+    }
+    let approved = socket_proxy.approve(offer.proposal, .Terminal) ?? return .Failed(.RouterChange(.NotApproved))
+    let owns_ticket = std.cell.Cell.new(false)
+    let session = match require_sudo(RouterInteraction { yes: false, terminal }, "${details.summary[..1].lower()}${details.summary[1..]}", owns_ticket) {
+        .Ok(session) => session.clone(),
+        .Err(error) => return .Refused(error.clone()),
+    }
+    defer close_setup_privilege(.Some(session.clone()), owns_ticket)
+    let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(session, owns_ticket) } { try socket_proxy.apply(approved) }
+    match applied {
+        .Ok(_) => .Installed { http: details.http_target.to_u64(), https: details.https_target.to_u64() },
+        .Err(error) => .Failed(.RouterChange(error)),
+    }
 }
 
 pub fn router_outcome(offer: Option<RouterOffer>, approval: Option<ApprovedRouterOffer>) -> Option<str> {

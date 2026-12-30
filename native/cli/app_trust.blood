@@ -18,7 +18,7 @@ priv fn planner_trust_refusal(document: landofile.LoadScoped, issue: planner.Iss
         app_root: document.root.clone(),
         items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone(), path }],
         message: if unsupported { "Native Lando does not support $setting yet, so it approved nothing." } else { issue.message.clone() },
-        remediation: if unsupported { "Use the reference Lando CLI to review this setting." } else { issue.remediation.clone() },
+        remediation: if unsupported { "Change or remove this setting, then retry." } else { issue.remediation.clone() },
     })
 }
 

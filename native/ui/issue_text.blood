@@ -1,6 +1,6 @@
 namespace ui
 
-priv fn issue_path(value: std.json.Value) -> Option<str> {
+pub fn issue_path(value: std.json.Value) -> Option<str> {
     let .List(parts) = value else { return .None }
     let text = ""
     for i in 0..parts.len() {

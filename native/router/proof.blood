@@ -16,6 +16,8 @@ pub struct ExpectedGraph {
 pub service RouteProof {
     fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError>;
     fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError>;
+    /// The routes Traefik serves now. None when that cannot be observed.
+    fn serving(paths: RoutePaths, owner: RouteOwner, routes: Vec<plan.RoutePlan>) -> Option<Vec<ServedRoute>>;
 }
 
 /// Test double: advertised 80/443 and immediate acceptance. Not a production guess.
@@ -28,6 +30,7 @@ pub layer FileGraphProof: RouteProof needs {} {
         let _ = expected
         .Ok(AdvertisedPorts { http: advertised.http, https: advertised.https })
     }
+    fn serving(paths: RoutePaths, owner: RouteOwner, routes: Vec<plan.RoutePlan>) -> Option<Vec<ServedRoute>> { .None }
 }
 
 pub fn authorities_for(routes: Vec<plan.RoutePlan>, ports: AdvertisedPorts) -> Vec<(str, str, u64)> {
@@ -168,6 +171,9 @@ fn live_advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> nee
 pub layer TraefikProof: RouteProof needs { fetch.Native, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Dns, std.sys.TlsRoots, std.sys.Clock } {
     fn advertised(paths: RoutePaths) -> Result<AdvertisedPorts, RouteError> {
         live_advertised(paths)
+    }
+    fn serving(paths: RoutePaths, owner: RouteOwner, routes: Vec<plan.RoutePlan>) -> Option<Vec<ServedRoute>> {
+        ask_traefik(paths, RouteOwner.owner(owner), routes)
     }
     fn accept(expected: ExpectedGraph, advertised: AdvertisedPorts) -> Result<AdvertisedPorts, RouteError> {
         let domain = if expected.domain.is_empty() { "lndo.site" } else { expected.domain.clone() }

@@ -89,13 +89,12 @@ fn Site.project(site: Site) -> trust.ProjectInput needs { engineapi.UnixConnecto
 }
 
 /// The app the Landofile describes. Only its name matters here, for an app Lando
-/// knows nothing about, so a broken Landofile is no reason to fail.
+/// knows nothing about, so one that is broken or cannot be planned is no reason to fail.
 fn Site.planned(site: Site) -> Option<plan.AppPlan>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return .None }
     match try site.project() {
         .Ok(project) => .Some(project.plan.clone()),
-        .Err(error) if error is .NotPorted { .. } => fail error,
         .Err(_) => .None,
     }
 }
@@ -210,6 +209,52 @@ pub fn stop(request: Request) -> Completed<StopResult>
     done?
 }
 
+/// Stop one app that `poweroff_inventory` found, without reading its folder.
+pub fn stop_observed(paths: state.Paths, version: str, target: PoweroffTarget, cancel: provider_runtime.CancelToken) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
+    let site = Site { command: "apps:poweroff", root: target.appRoot.clone(), paths: paths.clone(), version: version.clone(), cancel, wanted: [] }
+    let done: Result<Completed<StopResult>, Failure> = .Err(.Cancelled)
+    site.locked({ => done = try site.stop_observed_target(target) })?
+    done?
+}
+
+fn Site.stop_observed_target(site: Site, target: PoweroffTarget) -> Completed<StopResult>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
+        router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
+    let record = provider_runtime.read_applied_plan(site.paths, target.providerId, target.appId) catch {
+        error => fail provider_failure(error, "list"),
+    }
+    if record is .Some(applied) && record_root(applied) != site.root {
+        fail .AppState { reason: "mismatch", detail: "applied-state",
+            message: "The applied app no longer belongs to ${site.root}.",
+            remediation: "Check which folder owns the app, then retry `lando poweroff`." }
+    }
+    let placement = match record {
+        .Some(applied) => provider_runtime.Placement.Recorded { plan: applied.clone() },
+        .None => provider_runtime.Placement.Desired { provider: target.providerId.clone() },
+    }
+    // Poweroff acts on recorded state only, so it says that the app's event steps did not run.
+    let hooks: Option<Hooks> = if record is .Some(applied) {
+        let reason = if missing_root(site.paths, site.root) { "no Landofile in ${site.root}" }
+            else { "poweroff stops recorded apps without reading the Landofile in ${site.root}" }
+        Option.Some(skipped_hooks(applied, reason, false))
+    } else { Option.None }
+    match reach_engine(site.engine_for(placement), site.cancel)? {
+        .Down(.Idle) => if record is .Some(applied) { site.stop_idle(applied, hooks, true)? }
+            else { Completed { value: nothing_stopped(target.appId) } },
+        .Down(observed) => fail runtime_failure(observed),
+        .Engine(engine) => {
+            if record is .Some(applied) {
+                return hold_app(site.paths, applied, { lock => try site.stop_running(engine, lock, applied, hooks) })?
+            }
+            let left = site.remains(engine, target.providerId)?.filter { app => app.app == target.appId && !app.services.is_empty() }
+            if left.is_empty() { return Completed { value: nothing_stopped(target.appId) } }
+            site.stop_unrecorded(engine, target.providerId, left)?
+        },
+    }
+}
+
 fn Site.stop_found(site: Site) -> Completed<StopResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
         router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
@@ -240,7 +285,7 @@ fn Site.stop_found(site: Site) -> Completed<StopResult>
             .Err(error) => fail error,
         }
         let record = site.record_of(provider, provider_runtime.AppRemains { app: found.1.clone() })
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let _ = withdraw_routes(record, site.paths)?
         return Completed { value: StopResult { app: record.name.clone(), outcome: "unchanged", services_stopped: [] } }
     }
@@ -265,7 +310,7 @@ fn Site.stop_idle(site: Site, record: plan.AppliedAppPlan, hooks: Option<Hooks>,
     let result = nothing_stopped(record.name)
     result.runtime_state = .Some("idle")
     if chosen_services(record.name, site.wanted, service_names(record.services))?.is_empty() {
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let _ = withdraw_routes(record, site.paths)?
         // An app that never ran has no state to report.
         if !applied { result.runtime_state = .None }
@@ -280,7 +325,7 @@ fn Site.stop_running(site: Site, engine: provider_runtime.CheckedEngine, lock: s
     let chosen = chosen_services(record.name, site.wanted, service_names(record.services))?
     let whole = chosen.is_empty()
     let down = stop_containers(engine, lock, if whole { record.clone() } else { only_services(record, chosen) }, whole, site.cancel)?
-    if whole { stop_app_workers(record, site.paths, .Stop)? }
+    if whole { stop_app_workers(record, site.paths)? }
     let kept: Option<Vec<str>> = .None
     let warnings = Vec.new<Warning>()
     let abandoned = provider_runtime.reclaim_abandoned_helpers(engine, site.paths, site.cancel)
@@ -333,7 +378,7 @@ fn Site.stop_unrecorded(site: Site, engine: provider_runtime.CheckedEngine, prov
     for app in left {
         let record = site.record_of(provider, app)
         let down = hold_app(site.paths, record, { lock => try stop_containers(engine, lock, record, true, site.cancel) })?
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let runs = observe_app(engine, record.id, site.root, site.cancel)?
         let (asked, endings) = shutdown_facts(record, down, runs)
         for stop in asked { stops.push(stop.clone()) }
@@ -443,10 +488,10 @@ fn Site.destroy_found(site: Site, options: DestroyOptions) -> Completed<DestroyR
     }
     // Lando never noted a container of this app, so only files a start prepared can be left.
     let record = site.record_of(provider, provider_runtime.AppRemains { app: name.clone() })
-    stop_app_workers(record, site.paths, .Retire)?
+    let warnings = retire_app_workers(.{ id: record.id.clone(), root: record.root.clone() }, site.paths)
     let result = nothing_destroyed(name)
     if remove_prepared_files(record, site.paths)? { result.outcome = "destroyed" }
-    Completed { value: result }
+    Completed { value: result, warnings }
 }
 
 fn Site.destroy_targets(site: Site, engine: provider_runtime.CheckedEngine, targets: Vec<plan.AppliedAppPlan>, had_record: bool, keep_data: bool, hooks: Option<Hooks>)
@@ -476,6 +521,16 @@ fn DestroyResult.plus(sum: DestroyResult, more: DestroyResult) -> DestroyResult 
     let endings = sum.shutdown_observations.clone() ?? []
     for ending in more.shutdown_observations ?? [] { endings.push(ending.clone()) }
     if !endings.is_empty() { out.shutdown_observations = .Some(endings) }
+    let stops = sum.containers.clone() ?? []
+    for stop in more.containers ?? [] { stops.push(stop.clone()) }
+    if !stops.is_empty() { out.containers = .Some(stops) }
+    let images = sum.built_images.clone() ?? BuiltImageRemoval {}
+    if more.built_images is .Some(next) {
+        images.removed += next.removed
+        images.released += next.released
+        for image in next.in_use { if !images.in_use.any({ seen => seen.r#ref == image.r#ref }) { images.in_use.push(image.clone()) } }
+    }
+    out.built_images = .Some(images)
     out
 }
 

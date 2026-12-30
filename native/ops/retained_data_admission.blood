@@ -94,7 +94,7 @@ fn admit_retained_versions(topology: plan.AppPlanBase, reads: Vec<provider_runti
             .Upgrade { from, to } => {
                 (.Mismatch { direction: .Upgrade, from: from.clone(), to: to.clone() },
                     "Service $name: no container was created or replaced. Moving recorded $label data from $from to $to requires a database upgrade.",
-                    "Select $label $from again, start the database and run `lando db:export dump.sql.gz --service $name`. Verify the dump and use the reference Lando CLI for the upgrade. No restore point was saved.")
+                    "Select $label $from again, start the database and run `lando db:export dump.sql.gz --service $name`. Verify the dump, then import it into a $to service with an empty volume. This build cannot upgrade the data in place. No restore point was saved.")
             },
             .Downgrade { from, to } => {
                 (.Mismatch { direction: .Downgrade, from: from.clone(), to: to.clone() },

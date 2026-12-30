@@ -6,11 +6,14 @@ pub struct GlobalWarning {
     pub code: str,
     pub message: str,
     pub remediation: str = "",
+    pub context: Vec<(str, str)> = [],
 }
 
 pub struct EnsuredServices {
     /// The selected services and what they depend on, in the order they start.
     pub services: Vec<provider_runtime.EnsuredService> = [],
+    /// Images that could not be refreshed, so an older local copy runs.
+    pub stale: Vec<provider_runtime.StaleImage> = [],
     pub warnings: Vec<GlobalWarning> = [],
 }
 
@@ -41,6 +44,49 @@ fn ensure_selected(ctx: EnsureRuntimeContext, lock: state.AppMutation, ports: ro
     let loaded = load_global(ctx)?
     let services = select_services(loaded, selection)?
     apply_global(ctx, lock, loaded, services, ports)?
+}
+
+/// Start `selected`, one group of services that need each other after another.
+/// A group that fails leaves the others running, and the error names both.
+pub fn apply_groups(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: LoadedGlobal, selected: Vec<str>, operation: str)
+    -> EnsuredServices
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
+        engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
+    fails { GlobalError } {
+    let ports = router_settings(ctx)?
+    let all = EnsuredServices {}
+    let first: Option<GlobalError> = .None
+    let failed = Vec.new<str>()
+    for group in service_groups(loaded.plan, selected) {
+        match try apply_global(ctx, lock, loaded, group, ports) {
+            .Ok(done) => {
+                for service in done.services { all.services.push(service.clone()) }
+                for image in done.stale { all.stale.push(image.clone()) }
+                for warning in done.warnings { all.warnings.push(warning.clone()) }
+            },
+            .Err(error) => {
+                if error.approval.is_some() || error.tag == "NativeUnsupportedError" { fail error }
+                if first.is_none() { first = .Some(error) }
+                for name in group { failed.push(name.clone()) }
+            },
+        }
+    }
+    let error = first ?? return all
+    if all.services.is_empty() { fail error }
+    let running = [service.name.clone() for service in all.services]
+    fail GlobalError {
+        tag: "GlobalAppError", operation: operation.clone(), remediation: error.remediation.clone(), cause_json: error_json(error),
+        message: "Global ${if failed.len() == 1 { "service" } else { "services" }} ${std.text.join(failed, ", ")} failed to $operation; ${std.text.join(running, ", ")} ${if running.len() == 1 { "is" } else { "are" }} running.",
+    }
+}
+
+/// Send the router behind the port helper just installed: it publishes the two
+/// ports the helper forwards to, and URLs carry 80 and 443.
+pub fn adopt_port_helper(ctx: EnsureRuntimeContext, http: u64, https: u64)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } fails { GlobalError } {
+    let lists = router_settings(ctx)?
+    let routes = router.route_paths(ctx.paths.global_app_root)
+    with_router(ctx.paths, { held => try router.record_port_helper(held, routes, lists, http, https) })?
 }
 
 /// Start `services` of a loaded plan. The router gets its host ports first, and
@@ -137,33 +183,32 @@ enum StartFailure {
 fn ensured(outcome: provider_runtime.EnsureOutcome) -> EnsuredServices {
     EnsuredServices {
         services: outcome.services.clone(),
-        warnings: [GlobalWarning {
-            code: "LANDO_IMAGE_REFRESH_FAILED",
-            message: "Lando could not refresh ${kept.image} for ${kept.service} and kept the local copy.",
-        } for kept in outcome.stale],
+        stale: [image.clone() for image in outcome.stale],
     }
 }
 
 fn ensure_error(failure: StartFailure) -> GlobalError {
     let found = match failure { .Engine(value) => value, .Other(error) => return error.clone() }
     let error = provider_error(found.error, "ensureRunning")
-    if found.not_ready is .Some(stopped) {
-        let name = stopped.service
-        error = GlobalError {
-            tag: "ServiceNotReadyError",
-            message: match stopped.exit_code {
-                .Some(code) => "Service $name stopped: its command exited with code $code.",
-                .None => if stopped.reason == "not-running" { "Service $name stopped: its command is no longer running." }
-                    else { "Service $name is not ready (${stopped.reason})." },
-            },
-            remediation: "Run `lando global:logs -s $name` to diagnose the service and fix it. Then retry `lando global:start`.",
-            provider_id: "lando", reason: stopped.reason.clone(), service: name.clone(), exit_code: stopped.exit_code,
-        }
-    }
+    if found.not_ready is .Some(stopped) { error = not_ready_error(stopped) }
     if !found.not_restored.is_empty() {
         error.message.push(" Lando could not put back what ran before for ${std.text.join(found.not_restored, ", ")}.")
     }
     error
+}
+
+pub fn not_ready_error(stopped: provider_runtime.NotReady) -> GlobalError {
+    let name = stopped.service
+    GlobalError {
+        tag: "ServiceNotReadyError",
+        message: match stopped.exit_code {
+            .Some(code) => "Service $name stopped: its command exited with code $code.",
+            .None => if stopped.reason == "not-running" { "Service $name stopped: its command is no longer running." }
+                else { "Service $name is not ready (${stopped.reason})." },
+        },
+        remediation: "Run `lando global:logs -s $name` to diagnose the service and fix it. Then retry `lando global:start`.",
+        provider_id: "lando", reason: stopped.reason.clone(), service: name.clone(), exit_code: stopped.exit_code,
+    }
 }
 
 // --- Router -------------------------------------------------------------------------
@@ -212,34 +257,42 @@ fn rejoin_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEn
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, state.StateHost } {
     let done = ensured(outcome)
     if !outcome.services.any({ service => service.name == ROUTER_SERVICE && !(service.change is .Kept) }) { return done }
-    let joined = state.with_router_network_lock(ctx.paths, { => try join_app_networks(ctx, engine, lock, loaded) })
-    let problem = match joined {
-        .Ok(.Ok(report)) => {
-            if report.failed.is_empty() { return done }
-            let one = report.failed.len() == 1
-            let reasons = std.text.join(["${entry.network}: ${entry.reason}" for entry in report.failed], "; ")
-            GlobalWarning {
-                code: "LANDO_ROUTER_APP_NETWORK_FAILED",
-                message: "The router could not update ${if one { "one app network" } else { "${report.failed.len()} app networks" }}, so public hostnames may not resolve, or may still resolve, from those apps' containers. $reasons",
-                remediation: "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.",
-            }
-        },
-        .Ok(.Err(error)) => network_warning(provider_error(error, "ensureRunning")),
-        .Err(error) => network_warning(coordination_error(error)),
-    }
-    done.warnings.push(problem)
+    let updated = try update_app_networks(ctx, engine, lock, loaded.plan.topology())
+    let warning = match updated { .Ok(found) => found, .Err(error) => Option.Some(network_warning(error)) }
+    if warning is .Some(problem) { done.warnings.push(problem) }
     done
 }
 
-fn network_warning(error: GlobalError) -> GlobalWarning {
+/// Put the running router on the network of every app and take it off those of
+/// apps that are gone. Returns the warning for networks that refused.
+pub fn update_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, global: plan.AppPlanBase) -> Option<GlobalWarning>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, state.StateHost } fails { GlobalError } {
+    let joined = state.with_router_network_lock(ctx.paths, { => try join_app_networks(ctx, engine, lock, global) })
+    let report = match joined {
+        .Ok(.Ok(value)) => value,
+        .Ok(.Err(error)) => fail provider_error(error, "ensureRunning"),
+        .Err(error) => fail coordination_error(error),
+    }
+    if report.failed.is_empty() { return .None }
+    let one = report.failed.len() == 1
+    let reasons = std.text.join(["${entry.network}: ${entry.reason}" for entry in report.failed], "; ")
+    .Some(GlobalWarning {
+        code: "LANDO_ROUTER_APP_NETWORK_FAILED",
+        message: "The router could not update ${if one { "one app network" } else { "${report.failed.len()} app networks" }}, so public hostnames may not resolve, or may still resolve, from those apps' containers. $reasons",
+        remediation: "Run `lando doctor` to check the runtime provider, then start an app again to retry. If the same network keeps failing, run `lando destroy --keep-data` in the folder of the app that owns it, or `lando destroy --root <path> --keep-data` if that folder is gone.",
+        context: [("owner", "global"), ("networks", std.text.join([entry.network.clone() for entry in report.failed], ","))],
+    })
+}
+
+pub fn network_warning(error: GlobalError) -> GlobalWarning {
     GlobalWarning {
         code: "LANDO_ROUTER_APP_NETWORK_FAILED",
         message: "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers. ${error.message}",
-        remediation: error.remediation.clone(),
+        remediation: error.remediation.clone(), context: [("owner", "global")],
     }
 }
 
-fn join_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, loaded: LoadedGlobal)
+fn join_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, global: plan.AppPlanBase)
     -> provider_runtime.ReconcileReport
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
     fails { provider_runtime.Failure } {
@@ -253,5 +306,5 @@ fn join_app_networks(ctx: EnsureRuntimeContext, engine: provider_runtime.Checked
         }
     }
     // With no name to answer, the router has no reason to be on any app network.
-    provider_runtime.reconcile_app_networks(engine, lock, loaded.plan.topology(), ROUTER_SERVICE, if names.is_empty() { [] } else { apps }, names, ctx.cancel)?
+    provider_runtime.reconcile_app_networks(engine, lock, global, ROUTER_SERVICE, if names.is_empty() { [] } else { apps }, names, ctx.cancel)?
 }

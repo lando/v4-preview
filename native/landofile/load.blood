@@ -116,7 +116,15 @@ pub struct Layers {
 }
 
 pub fn managed_load_error(root: str, problem: state.ManagedFileError) -> Error {
+    let transaction: Option<Transaction> = .None
     let (message, remediation) = match problem {
+        .Filesystem(reason) => {
+            transaction = .Some(Transaction {
+                reason: "io", detail: if reason == "unknown" { "" } else { "Filesystem error: $reason." },
+            })
+            ("A filesystem operation failed during the managed-file transaction.",
+                "Review the listed files and backups, resolve any conflict, then retry the command.")
+        },
         .Pending(_) => ("A pending managed-file transaction must finish recovery before this read.",
             "An interrupted multi-file update is pending recovery. Run a mutating command such as `lando app:config` or `lando start` to complete recovery, then retry."),
         .Backup { source, backup } => ("Lando cannot remove $source because its backup $backup failed verification.",
@@ -126,7 +134,7 @@ pub fn managed_load_error(root: str, problem: state.ManagedFileError) -> Error {
         .Unsafe(path) | .Io(path) | .Permission(path) | .Journal(path) | .Locked(path) => ("Lando could not use the managed-file transaction at $path.",
             "Leave the journal in place, check its version and permissions, then retry."),
     }
-    Error { tag: "ManagedFileTransactionError", file: std.path.join(root, ".lando.yml"), layer: "canonical", message, remediation }
+    Error { tag: "ManagedFileTransactionError", file: std.path.join(root, ".lando.yml"), layer: "canonical", message, remediation, transaction }
 }
 
 pub fn recover_project(root: str, data_root: str)
@@ -281,8 +289,8 @@ priv fn load_report(root: str, searched: InputSnapshot, env: ProjectEnvironment)
             .Invalid { issues } => LoadReport { issues: issues.clone(), outcome: .Invalid { issues } },
         }
     } catch {
-        Error { tag, message, remediation, path, file, layer, line, column, expression } => {
-            let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression })
+        Error { tag, message, remediation, path, file, layer, line, column, expression, transaction } => {
+            let issue = Issue.from_error(Error { tag, message, remediation, path, file, layer, line, column, expression, transaction })
             LoadReport { issues: [issue.clone()], outcome: .Invalid { issues: [issue] } }
         },
         std.sys.IoError { .. } => LoadReport {

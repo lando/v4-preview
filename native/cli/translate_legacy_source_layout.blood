@@ -1,0 +1,218 @@
+namespace lando
+
+// One mapping entry or list item of an authored file, with the comments that belong to it.
+struct SourceEntry {
+    path: Vec<landofile.PathPart>,
+    value: u64,
+    start: u64,
+    end: u64,
+    column: u64 = 0,
+    parent: Option<u64> = .None,
+    notes: ui.YamlNotes = ui.YamlNotes {},
+}
+
+struct SourceLayout {
+    root: ui.YamlNotes = ui.YamlNotes {},
+    // In source order, each container directly before its first child.
+    entries: Vec<SourceEntry> = [],
+}
+
+@derive(Copy)
+priv struct OpaqueText { start: u64, end: u64 }
+
+priv struct LayoutScan {
+    doc: config.Document,
+    parsed: config.ParsedSource,
+    text: str,
+    layout: SourceLayout = SourceLayout {},
+    // Scalar text, where `#` starts no comment and a blank line separates nothing.
+    opaque: Vec<OpaqueText> = [],
+    at: u64 = 0,
+}
+
+priv fn LayoutScan.line_start(scan: LayoutScan, offset: u64) -> u64 {
+    let at = offset
+    while at > 0 && scan.text.byte(at - 1) != '\n' { at -= 1 }
+    at
+}
+
+priv fn LayoutScan.item_start(scan: LayoutScan, offset: u64) -> u64 {
+    let at = offset
+    while at > 0 && std.text.is_ascii_space(scan.text.byte(at - 1)) { at -= 1 }
+    if at > 0 && scan.text.byte(at - 1) == '-' { at - 1 } else { offset }
+}
+
+priv fn LayoutScan.walk(mut scan: LayoutScan, id: u64, path: Vec<landofile.PathPart>, parent: Option<u64>) -> bool {
+    let node = scan.doc.nodes[id]
+    let own = scan.parsed.value(id) ?? return false
+    if node.children.is_empty() || !node.directive.is_empty() {
+        let start = own.range.start.offset
+        let end = own.range.end.offset
+        if start < end && (scan.text.byte(start) is '|' | '>') {
+            let body = start
+            while body < end && scan.text.byte(body) != '\n' { body += 1 }
+            if scan.text[start..body].contains("+") { scan.opaque.push(OpaqueText { start: body + 1, end }); return true }
+            while end > body && std.text.is_ascii_space(scan.text.byte(end - 1)) { end -= 1 }
+            if end > body { scan.opaque.push(OpaqueText { start: body + 1, end }) }
+        } else { scan.opaque.push(OpaqueText { start, end }) }
+        return true
+    }
+    let flow = node.kind == .Array && scan.text.byte(own.range.start.offset) == '['
+    for i in 0..node.children.len() {
+        let child = node.children[i]
+        let value = scan.parsed.value(child) ?? return false
+        let start = value.range.start.offset
+        let step = path.clone()
+        if node.kind == .Object {
+            let key = scan.parsed.key(child) ?? return false
+            start = key.start.offset
+            scan.opaque.push(OpaqueText { start, end: key.end.offset })
+            step.push(.Key(node.keys[i].clone()))
+        } else {
+            if !flow { start = scan.item_start(start) }
+            step.push(.Index(i))
+        }
+        let index = scan.layout.entries.len()
+        scan.layout.entries.push(SourceEntry {
+            path: step.clone(), value: child, start, end: value.range.end.offset, column: start - scan.line_start(start), parent,
+        })
+        if !scan.walk(child, step, .Some(index)) { return false }
+    }
+    true
+}
+
+// Offsets are asked for in ascending order, so one pass over the scalars answers all of them.
+priv fn LayoutScan.is_opaque(mut scan: LayoutScan, offset: u64) -> bool {
+    while scan.at < scan.opaque.len() && scan.opaque[scan.at].end <= offset { scan.at += 1 }
+    scan.at < scan.opaque.len() && scan.opaque[scan.at].start <= offset
+}
+
+priv fn LayoutScan.above(mut scan: LayoutScan, index: u64, lines: Vec<str>) {
+    let target = index
+    // A list item's first key passes its comments to the item.
+    if scan.layout.entries[index].parent is .Some(parent) {
+        let steps = scan.layout.entries[parent].path
+        if parent + 1 == index && steps[steps.len() - 1] is .Index(_) { target = parent }
+    }
+    for line in lines { scan.layout.entries[target].notes.above.push(line.clone()) }
+}
+
+// A block ends where its last value does, so the innermost of the entries that end last is the closed one.
+priv fn LayoutScan.closed(scan: LayoutScan, previous: Option<u64>, start: u64, end: u64) -> Option<u64> {
+    let found: Option<u64> = .None
+    let latest = 0u64
+    let cur = previous
+    while cur is .Some(index) {
+        let entry = scan.layout.entries[index]
+        if entry.end > end { break }
+        if entry.end > start && entry.end > latest { found = .Some(index); latest = entry.end }
+        cur = entry.parent
+    }
+    found
+}
+
+priv fn LayoutScan.hash(mut scan: LayoutScan, start: u64, end: u64) -> Option<u64> {
+    for at in start..end {
+        if scan.text.byte(at) != '#' { continue }
+        if at > start {
+            let before = scan.text.byte(at - 1)
+            if !std.text.is_ascii_space(before) && !(before is ':' | ',' | '[' | ']' | '{' | '}') { continue }
+        }
+        if !scan.is_opaque(at) { return .Some(at) }
+    }
+    .None
+}
+
+priv fn comment_text(text: str) -> str {
+    let out = ""
+    for char in text.trim_end().chars() {
+        if (char < 32 && char != 9) || (char >= 127 && char < 160) { out.push(" ") } else { out.push_scalar(char) }
+    }
+    out
+}
+
+priv fn LayoutScan.read(mut scan: LayoutScan) {
+    let index = 0u64
+    let pending: Vec<str> = []
+    let start = 0u64
+    let count = scan.layout.entries.len()
+    while start < scan.text.len() {
+        let end = start
+        while end < scan.text.len() && scan.text.byte(end) != '\n' { end += 1 }
+        let next_row = end + 1
+        while end > start && scan.text.byte(end - 1) == '\r' { end -= 1 }
+        let row = start
+        start = next_row
+        let first = index
+        while index < count && scan.layout.entries[index].start < end { index += 1 }
+        let previous: Option<u64> = if index > 0 { .Some(index - 1) } else { .None }
+        let on_line = index > first
+        if on_line && !pending.is_empty() {
+            let document_end = 0u64
+            if first == 0 { for i in 0..pending.len() { if pending[i].is_empty() { document_end = i + 1 } } }
+            for i in 0..document_end { scan.layout.root.above.push(pending[i].clone()) }
+            scan.above(first, pending.slice(document_end, pending.len()))
+            pending = []
+        }
+        if scan.text[row..end].trim().is_empty() {
+            let blank = pending.len() > 0 && pending[pending.len() - 1].is_empty()
+            if !scan.is_opaque(row) && !blank && (first > 0 || !pending.is_empty()) { pending.push("") }
+            continue
+        }
+        let hash = scan.hash(row, end) ?? continue
+        let note = comment_text(scan.text[hash..end].clone())
+        if note.starts_with("# yaml-language-server:") { continue }
+        if !scan.text[row..hash].trim().is_empty() {
+            let owner: Option<u64> = .None
+            if on_line {
+                for i in first..index { if owner.is_none() && scan.layout.entries[i].end <= end { owner = .Some(i) } }
+            } else { owner = scan.closed(previous, row, end) }
+            if owner.is_none() { owner = previous }
+            if owner is .Some(i) {
+                if scan.layout.entries[i].notes.inline.is_some() { scan.layout.entries[i].notes.above.push(note) }
+                else { scan.layout.entries[i].notes.inline = .Some(note) }
+            } else { pending.push(note) }
+            continue
+        }
+        if previous is .Some(last) {
+            let entry = scan.layout.entries[last]
+            if entry.end > end && (index == count || scan.layout.entries[index].start >= entry.end) {
+                pending.push(note)
+                for line in pending { scan.layout.entries[last].notes.below.push(line.clone()) }
+                pending = []
+                continue
+            }
+            let indent = hash - row
+            let dedents = index == count || (scan.layout.entries[index].column < entry.column && indent > scan.layout.entries[index].column)
+            if dedents && !(pending.any { held => !held.is_empty() }) {
+                let holder: Option<u64> = previous
+                while holder is .Some(i) && scan.layout.entries[i].column >= indent { holder = scan.layout.entries[i].parent }
+                let inside = index < count && holder.is_none()
+                if index < count && holder is .Some(i) {
+                    let up = scan.layout.entries[index].parent
+                    while up is .Some(j) { if j == i { inside = true }; up = scan.layout.entries[j].parent }
+                }
+                if !inside {
+                    pending.push(note)
+                    for line in pending {
+                        if holder is .Some(i) { scan.layout.entries[i].notes.below.push(line.clone()) }
+                        else { scan.layout.root.below.push(line.clone()) }
+                    }
+                    pending = []
+                    continue
+                }
+            }
+        }
+        pending.push(note)
+    }
+    if pending.len() > 0 && pending[pending.len() - 1].is_empty() { pending.truncate(pending.len() - 1) }
+    for line in pending { scan.layout.root.below.push(line.clone()) }
+}
+
+// The comments, blank lines and key order of a Lando 3 file without merge keys or aliases.
+fn legacy_source_layout(doc: config.Document, parsed: config.ParsedSource, text: str) -> Option<SourceLayout> {
+    let scan = LayoutScan { doc: doc.clone(), parsed: parsed.clone(), text: text.clone() }
+    if !scan.walk(parsed.root, [], .None) { return .None }
+    scan.read()
+    .Some(scan.layout.clone())
+}

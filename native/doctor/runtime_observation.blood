@@ -72,12 +72,8 @@ fn observe_umask(paths: state.Paths, facts: ProviderFacts, version: str, ends: u
         let .Ok(.Some(record)) = try provider_runtime.read_applied_plan(paths, facts.id, item.app) else {
             return .NotPorted("The running service's applied plan could not be verified.")
         }
-        let .Ok(recorded_engine) = try ops.connect_engine(provider_runtime.EngineSelection {
-            paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan: record.clone() },
-        }, provider_runtime.CancelToken.before(ends)) else {
-            return .NotPorted("The running service's applied engine could not be verified.")
-        }
-        let .Ok(probe) = try provider_runtime.exec_command(recorded_engine, record, item.run.service,
+        // The exec refuses an engine other than the one the record names.
+        let .Ok(probe) = try provider_runtime.exec_command(engine, record, item.run.service,
             ["cat", "/proc/self/status"], .{}, provider_runtime.CancelToken.before(ends)) else { return .Absent }
         if probe.exit_code != 0 { return .Absent }
         let .Some(mask) = proc_umask(probe.stdout) else { return .Absent }

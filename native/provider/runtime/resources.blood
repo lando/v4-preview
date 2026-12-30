@@ -131,8 +131,9 @@ fn volume_path(client: Client, name: str) -> str {
     engineapi.build_path(["volumes", name.clone()])
 }
 
-fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePlan, control: engineapi.Control)
-    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
+/// Whether the volume is there. One that is not this app's is refused.
+fn has_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePlan, control: engineapi.Control)
+    -> bool needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let inspect = get(client, volume_path(client, store.name), control, "volume.inspect")?
     if inspect.status == 200 {
         let found = parse_or_fail(inspect, "volume.inspect")?
@@ -141,11 +142,17 @@ fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePl
         if !volume_labels_owned(plan, store, labels_from_map(actual)) {
             fail Failure.Refused { message: "Volume ${store.name} is not verifiably owned by this app; refusing to reuse it.".clone() }
         }
-        return
+        return true
     }
     if inspect.status != 404 {
         fail Failure.Http { operation: "volume.inspect", status: inspect.status, body: std.Redacted.new(body_text(inspect)) }
     }
+    false
+}
+
+fn ensure_volume(client: Client, plan: plan.AppPlanBase, store: plan.DataStorePlan, control: engineapi.Control)
+    -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Fs } fails { Failure } {
+    if has_volume(client, plan, store, control)? { return }
     let instance = make_uuid()?
     let labels = volume_creation_labels(plan, store, instance)
     let body = json_object([
@@ -270,13 +277,22 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
     }
 }
 
+/// Where the image a service runs came from.
+@derive(Copy, Eq)
+pub enum ImageOrigin { Built, Reused, Referenced }
+
 struct RealizedImage {
+    origin: ImageOrigin = .Referenced,
     reference: str,
     artifact: plan.ArtifactRef,
     id: Option<str> = .None,
     config: Option<ImageConfig> = .None,
     context_digest: Option<str> = .None,
     stale: Option<StaleImage> = .None,
+}
+
+fn RealizedImage.used(image: RealizedImage) -> ServiceImage {
+    ServiceImage { reference: image.artifact.r#ref.clone(), digest: image.artifact.digest.clone(), origin: image.origin }
 }
 
 /// A refresh that kept the local copy because the registry did not answer.
@@ -286,92 +302,138 @@ pub struct StaleImage {
     pub error: Failure,
 }
 
+fn image_base(artifact: plan.ArtifactRef) -> str {
+    if artifact.digest is .Some(digest) && !artifact.r#ref.contains("@") { "${artifact.r#ref}@${digest}" } else { artifact.r#ref.clone() }
+}
+
+/// Whether getting this image asks a registry, which can answer with another one.
+fn asks_registry(client: Client, service: plan.ServicePlan, artifact: plan.ArtifactRef, present: bool) -> bool {
+    artifact.origin.is_none() && !(service.pull_policy is .Some(.Never)) &&
+        (!present || service.pull_policy is .Some(.Always) || client.runtime.refresh)
+}
+
+fn found_image(base: str, artifact: plan.ArtifactRef, observed: ImageInspect) -> RealizedImage {
+    let source = artifact.clone()
+    if source.origin.is_none() && source.digest.is_none() { source.digest = repo_digest(observed, artifact.r#ref) }
+    RealizedImage { reference: base.clone(), artifact: source, id: .Some(observed.Id.clone()), config: observed.Config.clone() }
+}
+
 fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.ArtifactRef, control: engineapi.Control)
     -> RealizedImage needs { ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let base = if artifact.digest is .Some(digest) && !artifact.r#ref.contains("@") {
-        "${artifact.r#ref}@${digest}"
-    } else {
-        artifact.r#ref.clone()
-    }
+    let base = image_base(artifact)
     let image = inspect_image(client, base, control)?
-    let always = service.pull_policy is .Some(.Always)
     let stale: Option<StaleImage> = .None
-    if artifact.origin.is_none() && !(service.pull_policy is .Some(.Never)) &&
-        (image.is_none() || always || client.runtime.refresh) {
+    if asks_registry(client, service, artifact, image.is_some()) {
         ImageProgress.image(service.name, .Pulling)
         let pulled = try pull_image(client, base, control)
         if pulled is .Err(error) {
-            if image.is_none() || always || (error is .Transport { reason, .. } && (reason is .Cancelled || reason is .Timeout)) { fail error }
+            let final = image.is_none() || service.pull_policy is .Some(.Always)
+            if final || (error is .Transport { reason, .. } && (reason is .Cancelled || reason is .Timeout)) { fail error }
             stale = .Some(StaleImage { service: service.name.clone(), image: artifact.r#ref.clone(), error: error.clone() })
         }
         image = inspect_image(client, base, control)?
     }
     let observed = image ?? fail Failure.Refused { message: "Image ${base} is not present locally.".clone() }
-    let source = artifact.clone()
-    if source.origin.is_none() && source.digest.is_none() {
-        source.digest = repo_digest(observed, artifact.r#ref)
+    let found = found_image(base, artifact, observed)
+    found.stale = stale
+    found
+}
+
+/// The steps that make an image out of the one the service names.
+fn image_steps(service: plan.ServicePlan) -> Vec<BuildStep> fails { Failure } {
+    features_of(service)?.buildSteps.filter { step => step.phase != "app" }
+}
+
+/// What this installation labels and names its built images with.
+fn build_store(paths: state.Paths) -> str needs { std.sys.Fs } fails { Failure } {
+    match state.canonical_missing_app_root(paths.roots.user_cache_root) {
+        .Ok(path) => sha256_hex(path)[0..8].clone(),
+        .Err(error) => fail Failure.State {
+            operation: "artifact.cache-root", message: error.message(), remediation: error.remediation(),
+        },
     }
-    RealizedImage { reference: base, artifact: source, id: .Some(observed.Id), config: observed.Config, stale }
+}
+
+/// An image Lando builds, and how a later command finds it again.
+struct ArtifactBuild {
+    tag: str,
+    store: str,
+    built: RealizedImage,
+    receipt: ArtifactBuildReceipt,
+}
+
+fn artifact_build(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
+    context: Option<BuildContext>, source: Option<RealizedImage>) -> ArtifactBuild needs { std.sys.Fs } fails { Failure } {
+    let input = if context is .Some(snapshot) { context_build_identity(snapshot) } else {
+        let local = source ?? fail invalid_record("artifact.source")
+        artifact_json(.Some(.Ref { value: local.artifact.clone() }))
+    }
+    let store = build_store(records.paths)?
+    let key_text = artifact_build_key(client.runtime.core_version, plan, service, input)?
+    let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
+    ArtifactBuild {
+        tag: tag.clone(), store: store.clone(),
+        built: RealizedImage {
+            origin: .Built, reference: tag.clone(),
+            artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
+            context_digest: if context is .Some(snapshot) { .Some(snapshot.digest.clone()) } else { .None },
+            stale: if source is .Some(local) { local.stale.clone() } else { .None },
+        },
+        receipt: ArtifactBuildReceipt {
+            owner: records.owner.clone(), providerId: service.provider.clone(), service: service.name.clone(),
+            buildKey: key_text.clone(), artifactRef: tag.clone(),
+            sourceArtifactRef: if source is .Some(local) { .Some(local.artifact.r#ref.clone()) } else { .None },
+            sourceArtifactDigest: if source is .Some(local) { local.artifact.digest.clone() } else { .None },
+            durationMs: 0.0, completedAt: "",
+            transcriptPath: transcript_path(records, "artifact", service.name, key_text),
+        },
+    }
+}
+
+/// The result of an earlier run of the same build, if the engine still has it.
+fn reusable_build(client: Client, records: BuildRecords, service: plan.ServicePlan, build: ArtifactBuild, from_context: bool,
+    control: engineapi.Control) -> Option<RealizedImage>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } fails { Failure } {
+    let local = inspect_image(client, build.tag, control)? ?? return .None
+    let owned = local.Config.clone().and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
+    if owned != .Some(build.store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
+    if !(from_context || build.receipt.sourceArtifactDigest.is_some()) || client.runtime.refresh ||
+        service.pull_policy is .Some(.Build) || artifact_record(records, build.receipt)?.is_none() { return .None }
+    let built = build.built.clone()
+    built.origin = .Reused
+    built.config = local.Config
+    .Some(built)
 }
 
 fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
     context: Option<BuildContext>, control: engineapi.Control, mut secrets: Option<trust.BuildSecretAccess>)
     -> RealizedImage needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
         std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
-    let features = features_of(service)?
-    let build_steps = features.buildSteps.filter { step => step.phase != "app" }
+    let build_steps = image_steps(service)?
     let source: Option<RealizedImage> = .None
-    let input = if context is .Some(snapshot) {
+    if context.is_some() {
         if !build_steps.is_empty() {
             fail Failure.Unsupported { feature: "Dockerfile builds combined with artifact build steps" }
         }
-        context_build_identity(snapshot)
     } else {
         let .Some(.Ref { value }) = service.artifact else {
             fail Failure.InvalidPlan { message: "Service ${service.name} has no prepared image artifact.".clone() }
         }
         let local = local_image(client, service, value, control)?
         if build_steps.is_empty() || local.artifact.origin is .Some(.Build) { return local }
-        source = .Some(local.clone())
-        artifact_json(.Some(.Ref { value: local.artifact }))
+        source = .Some(local)
     }
-    let lock = acquire_build_lock(records)?
+    let lock = acquire_build_lock(records.paths)?
     defer lock.release()
     let started_at = std.sys.Clock.now()
-    let cache_root = match state.canonical_missing_app_root(records.paths.roots.user_cache_root) {
-        .Ok(path) => path,
-        .Err(error) => fail Failure.State {
-            operation: "artifact.cache-root", message: error.message(), remediation: error.remediation(),
-        },
-    }
-    let store = sha256_hex(cache_root)[0..8]
-    let key_text = artifact_build_key(client.runtime.core_version, plan, service, input)?
-    let tag = "lando-build-${store}-${component(service.provider, 64)}-${component(service.name, 128)}-${key_text[0..24]}"
-    let built = RealizedImage {
-        reference: tag.clone(),
-        artifact: plan.ArtifactRef { r#ref: tag.clone(), origin: .Some(.Build) },
-        context_digest: if context is .Some(snapshot) { .Some(snapshot.digest.clone()) } else { .None },
-        stale: if source is .Some(local) { local.stale.clone() } else { .None },
-    }
-    let receipt = ArtifactBuildReceipt {
-        owner: records.owner.clone(), providerId: service.provider.clone(), service: service.name.clone(),
-        buildKey: key_text.clone(), artifactRef: tag.clone(),
-        sourceArtifactRef: if source is .Some(local) { .Some(local.artifact.r#ref.clone()) } else { .None },
-        sourceArtifactDigest: if source is .Some(local) { local.artifact.digest.clone() } else { .None },
-        durationMs: 0.0, completedAt: "",
-        transcriptPath: transcript_path(records, "artifact", service.name, key_text),
-    }
-    if inspect_image(client, tag, control)? is .Some(local) {
-        let owned = local.Config.clone().and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
-        if owned != .Some(store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
-        if (context.is_some() || receipt.sourceArtifactDigest.is_some()) && !client.runtime.refresh &&
-            !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
-            built.config = local.Config
-            return built
-        }
+    let build = artifact_build(client, records, plan, service, context, source)?
+    let tag = build.tag.clone()
+    if reusable_build(client, records, service, build, context.is_some(), control)? is .Some(found) {
+        keep_build(records, build.receipt)?
+        return found
     }
     ImageProgress.image(service.name, .Building)
-    let labels = "{\"${BUILD_STORE_LABEL}\":\"${store}\"}"
+    let labels = "{\"${BUILD_STORE_LABEL}\":\"${build.store}\"}"
     let query: Vec<(str, str)> = [("t", tag.clone()), ("labels", labels), ("forcerm", "true")]
     let payload = if context is .Some(snapshot) {
         query.push(("dockerfile", snapshot.dockerfile.clone()))
@@ -427,10 +489,14 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
     let .Some(observed) = inspect_image(client, tag, control)? else {
         fail Failure.Refused { message: "Image build for ${service.name} produced no ${tag}.".clone() }
     }
+    let built = build.built.clone()
     built.config = observed.Config
+    let receipt = build.receipt.clone()
     receipt.durationMs = (std.sys.Clock.now() - started_at).to_f64() / 1000000.0
     receipt.completedAt = std.time.format_rfc3339(std.sys.Clock.wall())
     write_artifact_build(records, receipt)?
+    // What this build replaced may be the last use of an older image. A failure leaves it for the next build.
+    let _ = try sweep_built_images(client, records.paths, control)
     built
 }
 
