@@ -1,0 +1,39 @@
+namespace plan
+
+priv fn fixture(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("plan/fixtures/$name.json")?.trim()
+}
+
+test "codec round-trips the reference plan and its observable ordering" {
+    provide { std.sys.SystemFs } {
+        for name in ["hugo", "lamp", "symfony", "django", "mean", "drupal-contrib"] {
+            let original = fixture(name)?
+            let planned = decode(original)?
+            let actual = std.json.Value.parse(encode(planned))?.encode()
+            assert actual == std.json.Value.parse(original)?.encode()
+        }
+    }
+}
+
+test "decode identifies the field that refuses a mount type, missing field, or wrong type" {
+    let samples = [
+        (r#"{"type":"not-a-mount"}"#, "[\"type\"]", Problem.UnknownDiscriminator),
+        (r#"{"type":"bind","target":"/app","readOnly":false,"realization":"passthrough"}"#, "[\"source\"]", Problem.Missing),
+        (r#"{"type":"bind","source":123,"target":"/app","readOnly":false,"realization":"passthrough"}"#, "[\"source\"]", Problem.WrongType),
+    ]
+    for sample in samples {
+        let result = try decode_wire<MountPlan>(sample.0)
+        assert result.is_err()
+        if result is .Err(e) {
+            assert e.problem == sample.2
+            assert e.path == "$$${sample.1}"
+        }
+    }
+}
+
+test "live epoch timestamps encode as the oracle UTC strings including milliseconds" {
+    let live = decode_wire<PlanMetadata>(r#"{"resolvedAt":{"epochMilliseconds":-1},"source":"app","runtime":4}"#)?
+    let w = std.json.Writer.new()
+    Wire.write(live, mut w)
+    assert std.json.Writer.finish(move w) == r#"{"resolvedAt":"1969-12-31T23:59:59.999Z","source":"app","runtime":4}"#
+}
