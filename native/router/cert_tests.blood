@@ -1,15 +1,8 @@
 namespace router
 
-priv fn run_openssl_test(dir: str, root: str, cert: str) -> (bool, str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let _ = write_secret_file("${dir}/verify-root.pem", root, 420)
-    let _ = write_secret_file("${dir}/verify-cert.pem", cert, 420)
-    let program = match openssl_bin() { .Ok(p) => p, .Err(_) => return (false, "no openssl") }
-    let result = run_openssl(program, ["verify", "-CAfile", "verify-root.pem", "-no-CApath", "-no-CAstore", "verify-cert.pem"], dir)
-    (result.ok, result.stderr)
-}
 
 test "setup creates a shared root once and never replaces an existing one" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
         let dir = create_temp_dir("router-cert-root-")?
         defer remove_temp_dir(dir)
         let first = ensure_root(dir.path, "tester", "host")?
@@ -21,7 +14,7 @@ test "setup creates a shared root once and never replaces an existing one" {
 }
 
 test "issued leaves cover names, usages and lifetime and verify against the shared root" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
         let dir = create_temp_dir("router-cert-issue-")?
         defer remove_temp_dir(dir)
         let root = ensure_root(dir.path, "tester", "host")?
@@ -50,13 +43,12 @@ test "issued leaves cover names, usages and lifetime and verify against the shar
         let root2 = ensure_root(dir2.path, "tester", "host")?
         assert !certificate_pair_is_current(material.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root2.clone()))
         // Issuance itself rejects nothing; the checked result verifies.
-        let check = run_openssl_test(dir.path, root.clone(), material.certificate.clone())
-        assert check.0
+        assert CertificateCrypto.verify(material.certificate.clone(), root.clone())
     }
 }
 
 test "prepare reuses a current pair without issuance and reissues expired or wrong-name pairs" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
         let dir = create_temp_dir("router-cert-prepare-")?
         defer remove_temp_dir(dir)
         let root = ensure_root(dir.path, "tester", "host")?
@@ -111,43 +103,17 @@ test "service leaf paths follow the readable stem plus name digest" {
     assert container.0 == "/etc/lando/certs/leaf/Web%2EService.crt"
 }
 
-priv fn issue_dated_leaf(caroot: str, spec: CertificateSpec, start: str, end: str) -> Result<(CertificateMaterial, str), CaError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let root = current_root(caroot)?
-    let program = openssl_bin()?
-    let names = requested_names(spec)
-    let temp = create_temp_dir("router-cert-dated-")?
-    defer remove_temp_dir(temp)
-    let dir = temp.path
-    let _ = ensure_directory("${dir}/newcerts", 448)?
-    let _ = match try std.sys.write_text("${dir}/index.txt", "") {
-        .Ok(_) => true,
-        .Err(_) => false,
-    }
-    let _ = write_secret_file("${dir}/serial", "01\n", 384)?
-    let config = openssl_ca_config(caroot, dir, names)
-    let _ = write_secret_file("${dir}/ca.cnf", config, 384)?
-    let req = run_openssl(program.clone(), ["req", "-new", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "csr.pem", "-subj", "/O=mkcert development certificate/OU=test"], dir)
-    if !req.ok { return .Err(ca_error("request failed", "retry")) }
-    let sign = run_openssl(program, ["ca", "-batch", "-notext", "-config", "ca.cnf", "-startdate", start.clone(), "-enddate", end.clone(), "-extensions", "leaf_ext", "-in", "csr.pem", "-out", "cert.pem"], dir)
-    if !sign.ok { return .Err(ca_error("sign failed: ${sign.stderr.trim()}", "retry")) }
-    let certificate = try { std.sys.Fs.read_text("${dir}/cert.pem")? } catch {
-        std.sys.IoError { .. } => return .Err(ca_error("read failed", "retry")),
-        std.Malformed { .. } => return .Err(ca_error("read failed", "retry")),
-    }
-    let private_key = try { std.sys.Fs.read_text("${dir}/key.pem")? } catch {
-        std.sys.IoError { .. } => return .Err(ca_error("read failed", "retry")),
-        std.Malformed { .. } => return .Err(ca_error("read failed", "retry")),
-    }
-    .Ok((CertificateMaterial { certificate: certificate, private_key: private_key }, root.certificate))
-}
-
 test "genuinely expired pair is reissued while a current pair is reused" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
         let dir = create_temp_dir("router-cert-expired-")?
         defer remove_temp_dir(dir)
         let root = ensure_root(dir.path, "tester", "host")?
         let spec = CertificateSpec { cn: "old.demo.lndo.site", sans: ["old.demo.lndo.site"] }
-        let expired = issue_dated_leaf(dir.path, spec.clone(), "240101000000Z", "240201000000Z")?
+        let root_key = std.sys.Fs.read_text("${dir.path}/rootCA-key.pem")?
+        let start_ms = (std.time.parse_rfc3339("2024-01-01T00:00:00Z") ?? std.time.Timestamp { ns: 0 }).ns / 1000000
+        let end_ms = (std.time.parse_rfc3339("2024-02-01T00:00:00Z") ?? std.time.Timestamp { ns: 0 }).ns / 1000000
+        let issued_old = CertificateCrypto.issue_leaf(root.clone(), root_key, spec.clone(), "test@host", start_ms, end_ms)?
+        let expired = (issued_old, root.clone())
         let now = std.sys.Clock.wall().ns / 1000000
         let names = requested_names(spec.clone())
         assert !certificate_pair_is_current(expired.0.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))

@@ -17,14 +17,14 @@ pub const TRAEFIK_CONTAINER_CERTIFICATE_DIR: str = "/etc/traefik/dynamic/certs"
 pub const TRAEFIK_HTTP_PORT: u64 = 80
 pub const TRAEFIK_HTTPS_PORT: u64 = 443
 
-pub struct Owner { pub id: str, pub ownerKey: str }
+pub struct Owner { pub id: str, pub owner_key: str }
 
-pub struct TlsFiles { pub certFile: str, pub keyFile: str }
+pub struct TlsFiles { pub cert_file: str, pub key_file: str }
 
 pub struct BackendTransport {
     pub name: str
-    pub caId: str
-    pub serverName: str
+    pub ca_id: str
+    pub server_name: str
     pub root: str
 }
 
@@ -130,7 +130,7 @@ pub fn entrypoints_for(scheme: str) -> Vec<str> {
 }
 
 pub fn route_namespace(owner: Owner) -> str {
-    "route-${owner.ownerKey}-${encode_uri_component(owner.id)}-"
+    "route-${owner.owner_key}-${encode_uri_component(owner.id)}-"
 }
 
 pub fn encode_uri_component(value: str) -> str {
@@ -242,7 +242,7 @@ pub fn plan_backend_transports(routes: Vec<plan.RoutePlan>, owner: Owner, root: 
                 let name = backend_transport_name(ns, t.ca_id, t.server_name, root_pem)
                 if names.lookup(name.clone()).is_none() {
                     names.insert(name.clone(), true)
-                    transports.push(BackendTransport { name: name.clone(), caId: t.ca_id.clone(), serverName: t.server_name.clone(), root: root_pem.clone() })
+                    transports.push(BackendTransport { name: name.clone(), ca_id: t.ca_id.clone(), server_name: t.server_name.clone(), root: root_pem.clone() })
                 }
                 references.push(.Some(name))
             },
@@ -319,7 +319,7 @@ pub fn render_traefik_dynamic_config(routes: Vec<plan.RoutePlan>, owner: Owner, 
         let entries = Vec.new<(str, Yaml)>()
         for t in plan.transports {
             entries.push((t.name.clone(), .Map([
-                ("serverName", .Str(t.serverName.clone())),
+                ("serverName", .Str(t.server_name.clone())),
                 ("rootCAs", .List([.Str(t.root.clone())])),
                 ("insecureSkipVerify", .Bool(false)),
             ])))
@@ -329,7 +329,7 @@ pub fn render_traefik_dynamic_config(routes: Vec<plan.RoutePlan>, owner: Owner, 
     let doc = Vec.new<(str, Yaml)>()
     doc.push(("http", .Map(http)))
     if tls is .Some(files) {
-        doc.push(("tls", .Map([("certificates", .List([.Map([("certFile", .Str(files.certFile.clone())), ("keyFile", .Str(files.keyFile.clone()))])]))])))
+        doc.push(("tls", .Map([("certificates", .List([.Map([("certFile", .Str(files.cert_file.clone())), ("keyFile", .Str(files.key_file.clone()))])]))])))
     }
     "${render_route_file_metadata(owner.id)}\n${render_dynamic_yaml(.Map(doc))}"
 }
@@ -342,7 +342,7 @@ fn map_strings(values: Vec<str>) -> Vec<Yaml> {
 
 pub fn render_traefik_default_tls_config(files: TlsFiles) -> str {
     render_dynamic_yaml(.Map([("tls", .Map([("stores", .Map([("default", .Map([("defaultCertificate", .Map([
-        ("certFile", .Str(files.certFile.clone())), ("keyFile", .Str(files.keyFile.clone())),
+        ("certFile", .Str(files.cert_file.clone())), ("keyFile", .Str(files.key_file.clone())),
     ]))]))]))]))]))
 }
 

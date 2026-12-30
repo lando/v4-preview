@@ -1,0 +1,57 @@
+namespace router
+
+pub struct CertificateSpec {
+    pub cn: str
+    pub sans: Vec<str>
+}
+
+pub struct CertificateMaterial {
+    pub certificate: str
+    pub private_key: str
+}
+
+pub struct RootSubject {
+    pub common_name: str
+    pub organizational_unit: str
+}
+
+pub struct RootMaterial {
+    pub certificate: str
+    pub private_key: str
+}
+
+@derive(Eq, Show)
+pub struct CertInfo {
+    pub not_before_ms: i64
+    pub not_after_ms: i64
+    pub san_dns: Vec<str>
+    pub san_ip: Vec<str>
+    pub subject_cn: str
+}
+
+@derive(Eq, Show)
+pub struct CaError {
+    pub message: str
+    pub remediation: str
+}
+
+/// The only cryptographic surface the router owns. One layer implements it for the
+/// host TLS library; tests and the development build use OpenSslCli.
+pub service CertificateCrypto {
+    fn inspect(certificate: str) -> Result<CertInfo, CaError>;
+    fn key_matches(certificate: str, private_key: str) -> bool;
+    fn verify(certificate: str, root: str) -> bool;
+    fn issue_leaf(
+        root_certificate: str,
+        root_private_key: str,
+        spec: CertificateSpec,
+        organizational_unit: str,
+        not_before_ms: i64,
+        not_after_ms: i64,
+    ) -> Result<CertificateMaterial, CaError>;
+    fn create_root(
+        subject: RootSubject,
+        not_before_ms: i64,
+        not_after_ms: i64,
+    ) -> Result<RootMaterial, CaError>;
+}

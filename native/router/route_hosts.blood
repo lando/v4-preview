@@ -126,13 +126,13 @@ pub fn default_certificate_names(domain: str) -> (str, str) {
 // Traefik dynamic directory paths
 // ---------------------------------------------------------------------------
 
-pub struct ProxyPaths { pub globalAppRoot: str }
+pub struct ProxyPaths { pub global_app_root: str }
 
-pub fn dynamic_config_dir(paths: ProxyPaths) -> str { "${paths.globalAppRoot}/proxy-traefik/dynamic" }
-pub fn watcher_diagnostic_file(paths: ProxyPaths) -> str { "${paths.globalAppRoot}/proxy-traefik/watcher-diagnostic.json" }
+pub fn dynamic_config_dir(paths: ProxyPaths) -> str { "${paths.global_app_root}/proxy-traefik/dynamic" }
+pub fn watcher_diagnostic_file(paths: ProxyPaths) -> str { "${paths.global_app_root}/proxy-traefik/watcher-diagnostic.json" }
 pub fn fallback_config_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/fallback.yml" }
 pub fn dashboard_config_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/dashboard.yml" }
-pub fn route_file(paths: ProxyPaths, owner: Owner) -> str { "${dynamic_config_dir(paths)}/${ROUTE_FILE_PREFIX}${owner.ownerKey}${ROUTE_FILE_SUFFIX}" }
+pub fn route_file(paths: ProxyPaths, owner: Owner) -> str { "${dynamic_config_dir(paths)}/${ROUTE_FILE_PREFIX}${owner.owner_key}${ROUTE_FILE_SUFFIX}" }
 pub fn routing_state_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/.lando-routing-state" }
 pub fn acquisition_state_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/.lando-port-acquisition.json" }
 pub fn default_domain_file(paths: ProxyPaths) -> str { "${dynamic_config_dir(paths)}/.lando-default-domain" }
@@ -149,7 +149,7 @@ pub fn default_issuer_file(paths: ProxyPaths, domain: str) -> str {
 }
 
 pub fn app_certificate_files(paths: ProxyPaths, owner: Owner) -> (str, str) {
-    ("${certificate_dir(paths)}/${owner.ownerKey}.crt", "${certificate_dir(paths)}/${owner.ownerKey}.key")
+    ("${certificate_dir(paths)}/${owner.owner_key}.crt", "${certificate_dir(paths)}/${owner.owner_key}.key")
 }
 
 pub struct PreparedTls {
@@ -179,7 +179,7 @@ pub fn route_config_with_tls(
     tls: Option<PreparedTls>,
 ) -> str {
     let tls_files: Option<TlsFiles> = if tls is .Some(t) {
-        Option.Some(TlsFiles { certFile: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${owner.ownerKey}.crt", keyFile: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${owner.ownerKey}.key" })
+        Option.Some(TlsFiles { cert_file: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${owner.owner_key}.crt", key_file: "${TRAEFIK_CONTAINER_CERTIFICATE_DIR}/${owner.owner_key}.key" })
     } else { Option.None }
     let base = render_traefik_dynamic_config(routes, owner, tls_files, backend)
     if tls is .Some(t) { return "${base}# lando-certificate-generation: ${t.generation}\n" }

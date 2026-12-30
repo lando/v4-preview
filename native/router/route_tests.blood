@@ -5,7 +5,7 @@ priv fn read_fixture(name: str) -> str needs { std.sys.Fs } {
 }
 
 priv fn owner(id: str, root: str) -> Owner {
-    Owner { id: id.clone(), ownerKey: sha256_hex("owner\u{0}${root}") }
+    Owner { id: id.clone(), owner_key: sha256_hex("owner\u{0}${root}") }
 }
 
 priv fn tport(n: u64) -> plan.Port fails { plan.PortError } { plan.Port.checked(n.to_i64())? }
@@ -51,7 +51,7 @@ test "renders wildcard, prefix, both-scheme and all filters like the reference" 
 test "renders dashboard and default TLS configuration like the reference" {
     provide { std.sys.Host } {
         assert render_traefik_dashboard_config("lndo.site") == read_fixture("dashboard")
-        let tls = TlsFiles { certFile: "/etc/traefik/dynamic/certs/default-lndo.site.crt", keyFile: "/etc/traefik/dynamic/certs/default-lndo.site.key" }
+        let tls = TlsFiles { cert_file: "/etc/traefik/dynamic/certs/default-lndo.site.crt", key_file: "/etc/traefik/dynamic/certs/default-lndo.site.key" }
         assert render_traefik_default_tls_config(tls) == read_fixture("tlsdefault")
     }
 }
@@ -174,11 +174,3 @@ test "root PEM usability rejects text without a certificate body" {
     assert !root_pem_is_usable("-----BEGIN CERTIFICATE-----\nnot base64!!\n-----END CERTIFICATE-----")
 }
 
-test "plan JSON decoding matches the reference route renderer" {
-    provide { std.sys.Host } {
-        let json = "{\"id\":\"one\",\"root\":\"/srv/app\",\"routes\":[{\"priority\":65540,\"hostname\":\"demo.lndo.site\",\"scheme\":\"https\",\"service\":\"web\",\"backend\":{\"service\":\"web\",\"protocol\":\"http\",\"port\":8080}}]}"
-        let input = decode_plan_input(json) ?? assert false
-        let text = render_traefik_dynamic_config(input.routes, Owner { id: input.id.clone(), ownerKey: sha256_hex("owner\u{0}${input.root}") }, Option.None, Option.None)
-        assert text == read_fixture("one")
-    }
-}

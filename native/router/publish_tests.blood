@@ -15,7 +15,7 @@ fn write_state(root_file: str, cert: str, key: str) -> Result<(), RouteError> ne
 }
 
 test "apply writes route file, certificates and TLS config, reuses current material, and withdraws only its owner" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
         let dir = create_temp_dir("router-publish-")?
         defer remove_temp_dir(dir)
         let data_root = "${dir.path}/data"
@@ -23,8 +23,8 @@ test "apply writes route file, certificates and TLS config, reuses current mater
         let root_pem = ensure_root(ca.clone(), "tester", "host")?
         let paths = route_paths("${data_root}/global")
         let p = proxy_paths(paths.clone())
-        let owner_a = Owner { id: "alpha", ownerKey: "aa".repeat(32) }
-        let owner_b = Owner { id: "beta", ownerKey: "bb".repeat(32) }
+        let owner_a = Owner { id: "alpha", owner_key: "aa".repeat(32) }
+        let owner_b = Owner { id: "beta", owner_key: "bb".repeat(32) }
         let applied = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner_a.clone())?
         let now = std.sys.Clock.wall().ns / 1000000
         assert applied.app == "alpha" && applied.applied_routes.len() == 1
@@ -73,14 +73,14 @@ test "apply writes route file, certificates and TLS config, reuses current mater
 }
 
 test "wrong-name certificate pair is reissued on apply" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
         let dir = create_temp_dir("router-publish-reissue-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
-        let _ = ensure_root(ca.clone(), "tester", "host")?
+        let root_pem = ensure_root(ca.clone(), "tester", "host")?
         let paths = route_paths("${dir.path}/data/global")
         let p = proxy_paths(paths.clone())
-        let owner = Owner { id: "alpha", ownerKey: "cc".repeat(32) }
+        let owner = Owner { id: "alpha", owner_key: "cc".repeat(32) }
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let certs = app_certificate_files(p.clone(), owner.clone())
         let now = std.sys.Clock.wall().ns / 1000000
@@ -90,32 +90,20 @@ test "wrong-name certificate pair is reissued on apply" {
         let _ = apply_routes(paths.clone(), Option.Some(ca), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let replaced = std.sys.Fs.read_text(certs.0.clone())?
         let replaced_key = std.sys.Fs.read_text(certs.1.clone())?
-        assert certificate_pair_is_current2(replaced.clone(), replaced_key, ["app.alpha.lndo.site"], now)
+        assert certificate_pair_is_current(CertificateMaterial { certificate: replaced.clone(), private_key: replaced_key }, ["app.alpha.lndo.site"], now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root_pem.clone()))
         assert replaced != other.0.certificate
     }
 }
 
-fn certificate_pair_is_current2(cert: str, key: str, names: Vec<str>, now: i64) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc } {
-    let temp_result = create_temp_dir("router-verify2-")
-    let dir = match temp_result { .Ok(v) => v, .Err(_) => return false }
-    defer remove_temp_dir(dir)
-    let _ = write_secret_file("${dir.path}/cert.pem", cert, 420)
-    let _ = write_secret_file("${dir.path}/key.pem", key, 384)
-    let program = match openssl_bin() { .Ok(p) => p, .Err(_) => return false }
-    let cert_pub = run_openssl(program.clone(), ["x509", "-in", "cert.pem", "-noout", "-pubkey"], dir.path)
-    let key_pub = run_openssl(program, ["pkey", "-in", "key.pem", "-pubout"], dir.path)
-    cert_pub.ok && key_pub.ok && cert_pub.stdout.trim() == key_pub.stdout.trim()
-}
-
 test "uncoverable HTTPS hostname and unattributable route file fail before writing" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSslCli } {
         let dir = create_temp_dir("router-publish-refuse-")?
         defer remove_temp_dir(dir)
         let ca = "${dir.path}/caroot"
         let _ = ensure_root(ca.clone(), "tester", "host")?
         let paths = route_paths("${dir.path}/data/global")
         let p = proxy_paths(paths.clone())
-        let owner = Owner { id: "alpha", ownerKey: "dd".repeat(32) }
+        let owner = Owner { id: "alpha", owner_key: "dd".repeat(32) }
         let bad = plan.RoutePlan {
             priority: Option.Some(65540), hostname: "*.localhost", scheme: .Https, service: "web", endpoint: Option.None,
             path_prefix: Option.None, filters: Option.None,

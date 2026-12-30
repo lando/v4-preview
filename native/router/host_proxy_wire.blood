@@ -57,14 +57,14 @@ fn read_http_request(client: std.os.Fd) -> Option<HttpRequest> needs { std.sys.N
             let head_text = try { std.bytes.to_str(view[0..header_at])? } catch {
                 std.Malformed { .. } => return Option.None,
             }
-            let mut_len = 0u64
+            let content_length = 0u64
             for line in head_text.split("\r\n") {
                 let colon = line.find(":") ?? continue
                 if lower_ascii(line[0..colon].trim()) == "content-length" {
-                    mut_len = parse_u64_option(line[colon + 1..].trim()) ?? 0
+                    content_length = parse_u64_option(line[colon + 1..].trim()) ?? 0
                 }
             }
-            needed = header_at + 4 + mut_len
+            needed = header_at + 4 + content_length
             if view.len() >= needed { complete = true; break }
         }
         i += 1
@@ -91,7 +91,10 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
         .Err(e) => return .Err(e),
     }
     let socket_path = "${dir.directory}/${HOST_PROXY_SOCKET_NAME}"
-    delete_quiet(socket_path.clone())
+    match remove_if_present(socket_path.clone()) {
+        .Ok(_) => {},
+        .Err(e) => return .Err(hp_error(e.message)),
+    }
     let listener = match try std.sys.Unix.listen_with_mode(socket_path.clone(), 16, SOCKET_MODE) {
         .Ok(v) => v,
         .Err(_) => return .Err(hp_error("Unable to listen on the host-proxy socket.")),
@@ -102,7 +105,6 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
         .Err(_) => false,
     }
     let lfd = std.os.from_raw(raw)
-    defer delete_quiet(socket_path.clone())
     defer std.sys.Fs.close_quiet(move lfd)
     let handled = 0u64
     while handled < max_requests {
@@ -120,7 +122,7 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
         let req = request ?? HttpRequest { method: "", path: "", headers: [], body: "" }
         let path = request_pathname(req.path)
         let action = evaluate_request(req, options)
-        let mut_shutdown = false
+        let stop_serving = false
         let response: HttpResponse = match action {
             .Error { failure } => {
                 let status = failure.status
@@ -138,7 +140,7 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
                 HttpResponse { status: 200, content_type: "application/json", body: body, close: false }
             },
             .Shutdown => {
-                mut_shutdown = true
+                stop_serving = true
                 HttpResponse { status: 202, content_type: "application/json", body: "", close: false }
             },
             .Configure { body } => {
@@ -175,7 +177,7 @@ pub fn serve_host_proxy(run_dir: str, options: HostProxyOptions, max_requests: u
         let _ = write_response_to_fd(client, response)
         std.sys.Net.close_quiet(move client)
         handled += 1
-        if mut_shutdown { break }
+        if stop_serving { break }
     }
     .Ok(handled)
 }

@@ -1,0 +1,12 @@
+Package {
+    name: "helper-payload"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
+    ffi: Ffi {
+        symbols: ["lando_router_helper_payload_len", "lando_router_helper_payload_copy"]
+        common: Link { c_sources: ["payload.c"] }
+    }
+    deps: [
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio], allow_ffi: true }
+    ]
+}
