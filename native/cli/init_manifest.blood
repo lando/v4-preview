@@ -7,7 +7,10 @@ struct InitFileSource { src: str, dest: str, content: str, when: str = "" }
 struct InitNotice { text: str, when: str = "" }
 
 @derive(std.Json)
-struct InitPrompt { name: str, type: str, validate: std.json.Value = .Null, constraints: Vec<InitConstraint> = [] }
+struct InitPrompt {
+    name: str, type: str, message: str, validate: std.json.Value = .Null,
+    constraints: Vec<InitConstraint> = [],
+}
 
 @derive(std.Json)
 struct InitConstraint { when: str, exclude: Vec<std.json.Value>, message: str }

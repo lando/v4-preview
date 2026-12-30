@@ -18,8 +18,15 @@ pub struct RouterInteraction {
 pub struct ApprovedRouterOffer {
     priv offer: RouterOffer,
     priv approved: socket_proxy.ApprovedProposal,
-    priv sudo: str,
 }
+
+pub struct SetupHostApproval {
+    pub trust: Option<ApprovedTrustOffer>,
+    pub router: Option<ApprovedRouterOffer>,
+    pub session: Option<SudoSession>,
+}
+
+pub struct SudoSession { priv program: str }
 
 @derive(Copy)
 pub enum RouterElevation { Cached, Required, WillPrompt, Unavailable }
@@ -169,29 +176,50 @@ fn offer_summary(offer: RouterOffer) -> str {
     "${info.summary}\n${info.reason}\nAccount: ${info.account}\nTargets: 127.0.0.1:80 -> 127.0.0.1:${info.http_target}, 127.0.0.1:443 -> 127.0.0.1:${info.https_target}\nFiles: ${std.text.join(info.paths, ", ")}\n"
 }
 
-fn approve_host_prompt(summary: str, yes: bool) -> bool needs { std.sys.Stdio } {
+fn approve_host_prompt(summary: str) -> bool needs { std.sys.Stdio } {
     if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(summary))).is_err() { return false }
-    if yes { return true }
-    if (try std.sys.Stdio.write_err_bytes(b"Apply this host change? [y/N] ")).is_err() { return false }
+    if (try std.sys.Stdio.write_err_bytes(b"[y/N] ")).is_err() { return false }
     let input = std.bytes.Bytes.new()
     if (try std.sys.Stdio.read_in_max(mut input, 64)).is_err() { return false }
     let answer = (std.bytes.to_str(input) ?? "").trim().lower()
     answer == "y" || answer == "yes"
 }
 
-pub fn approve_router(offer: RouterOffer, interaction: RouterInteraction) -> Result<Option<ApprovedRouterOffer>, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    let decision: socket_proxy.Decision = match consent_status(offer, interaction) {
-        "approved" => if approve_host_prompt(offer_summary(offer), true) { .YesFlag } else { return .Err(.RouterChange(.NotApproved)) },
-        "ask" => if approve_host_prompt(offer_summary(offer), false) { .Terminal } else { return .Ok(.None) },
-        _ => return .Ok(.None),
-    }
-    let approved = socket_proxy.approve(offer.proposal, decision) ?? return .Err(.RouterChange(.NotApproved))
-    let sudo = require_sudo(interaction, "--skip-proxy")?
-    .Ok(.Some(ApprovedRouterOffer { offer: offer.clone(), approved, sudo }))
+pub fn approve_setup_host_changes(trust: Option<TrustOffer>, router: Option<RouterOffer>, interaction: RouterInteraction)
+    -> Result<SetupHostApproval, Failure> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if trust.is_some() || router.is_some() { let _ = host_elevation(interaction) }
+    let standard = Vec.new<str>()
+    if trust.is_some() { standard.push(TRUST_SUMMARY.clone()) }
+    if router is .Some(offer) && offer.proposal.consent() is .Standard { standard.push(offer.proposal.details().summary.clone()) }
+    let approved_standard = interaction.yes || (interaction.terminal && !standard.is_empty() &&
+        approve_host_prompt("Setup needs to change your system:\n  - ${std.text.join(standard, " (recommended)\n  - ")} (recommended)\nRun `lando setup --dry-run` to see the exact commands.\nApprove these changes? "))
+    let approved_trust: Option<ApprovedTrustOffer> = if trust is .Some(offer) && approved_standard {
+        .Some(ApprovedTrustOffer { offer: offer.clone() })
+    } else { .None }
+    let approved_router: Option<ApprovedRouterOffer> = if router is .Some(offer) {
+        let decision: socket_proxy.Decision = match offer.proposal.consent() {
+            .Standard if interaction.yes => .YesFlag,
+            .Standard if approved_standard => .Terminal,
+            .InteractiveOnly => if consent_status(offer, interaction) == "ask" &&
+                approve_host_prompt("${offer.proposal.details().reason}\n${offer.proposal.details().summary}? ") {
+                .Terminal
+            } else { .Decline },
+            .Standard => .Decline,
+        }
+        if decision is .Decline { .None } else {
+            let approved = socket_proxy.approve(offer.proposal, decision) ?? return .Err(.RouterChange(.NotApproved))
+            .Some(ApprovedRouterOffer { offer: offer.clone(), approved })
+        }
+    } else { .None }
+    let session: Option<SudoSession> = if approved_trust.is_some() || approved_router.is_some() {
+        .Some(require_sudo(interaction, if approved_trust.is_some() { "--skip-install-ca" } else { "--skip-proxy" })?)
+    } else { .None }
+    .Ok(SetupHostApproval {
+        trust: approved_trust, router: approved_router, session,
+    })
 }
 
-fn require_sudo(interaction: RouterInteraction, opt_out: str) -> Result<str, Failure>
+fn require_sudo(interaction: RouterInteraction, opt_out: str) -> Result<SudoSession, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let .Some(sudo) = sudo_path() else {
         return .Err(unavailable("Administrator access is unavailable: sudo is not installed.",
@@ -202,14 +230,20 @@ fn require_sudo(interaction: RouterInteraction, opt_out: str) -> Result<str, Fai
         return .Err(unavailable("Administrator access is required for the approved host change.",
             "Authorize sudo in a terminal or run `lando setup $opt_out`."))
     }
-    .Ok(sudo)
+    .Ok(SudoSession { program: sudo })
 }
 
-layer SudoSocketRunner(program: str): socket_proxy.Runner needs { std.sys.Process, std.sys.Env } {
+fn checked_sudo_args(session: SudoSession, command: Vec<str>) -> Option<Vec<str>> needs { std.sys.Process, std.sys.Env } {
+    if !sudo_ok(session.program, ["-n", "-v"], 2_000_000_000) { return .None }
+    let args: Vec<str> = ["-n", "--"]
+    for arg in command { args.push(arg.clone()) }
+    .Some(args)
+}
+
+layer SudoSocketRunner(session: SudoSession): socket_proxy.Runner needs { std.sys.Process, std.sys.Env } {
     fn install(command: socket_proxy.CheckedCommand) fails { socket_proxy.Failure } {
-        let args: Vec<str> = ["-n", "--"]
-        for arg in command.argv() { args.push(arg.clone()) }
-        let output = run_capture(program, args, 30_000_000_000) ?? fail .InstallFailed
+        let args = checked_sudo_args(session, command.argv()) ?? fail .InstallFailed
+        let output = run_capture(session.program, args, 30_000_000_000) ?? fail .InstallFailed
         match output.status {
             .Code { code: 0 } => {},
             .Code { code: 3 | 5 } => fail .Changed,
@@ -218,12 +252,12 @@ layer SudoSocketRunner(program: str): socket_proxy.Runner needs { std.sys.Proces
     }
 }
 
-pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, terminal: bool) -> Result<(), Failure>
+pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, session: SudoSession, terminal: bool) -> Result<(), Failure>
     needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
     let offer = approval.offer
     let cold = offer.proposal.cold()
     let launch = runtime.launched_engine()
-    let result: Result<(), socket_proxy.Failure> = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(approval.sudo) } {
+    let result: Result<(), socket_proxy.Failure> = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(session) } {
         if cold {
             if launch is .Some(witness) { try socket_proxy.apply_after_launch(approval.approved, witness) }
             else { .Err(socket_proxy.Failure.Changed) }
@@ -240,9 +274,9 @@ pub fn install_router(approval: ApprovedRouterOffer, runtime: ReadyRuntime, term
         return .Err(.RouterChange(.Changed))
     }
     let changed = RouterOffer { paths: offer.paths.clone(), request: offer.request.clone(), proposal }
-    if !approve_host_prompt(offer_summary(changed), false) { return .Err(.RouterChange(.Changed)) }
+    if !approve_host_prompt("${offer_summary(changed)}Apply this host change? ") { return .Err(.RouterChange(.Changed)) }
     let confirmed = socket_proxy.approve(changed.proposal, .Terminal) ?? return .Err(.RouterChange(.Changed))
-    let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(approval.sudo) } {
+    let applied = provide { socket_proxy.LinuxHost(offer.paths), SudoSocketRunner(session) } {
         try socket_proxy.apply(confirmed)
     }
     match applied { .Ok(_) => .Ok(()), .Err(error) => .Err(.RouterChange(error)) }

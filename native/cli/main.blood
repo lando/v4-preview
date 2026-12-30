@@ -125,7 +125,18 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
     }
     let host = ui.host()
     let inv = parse(args, host)
-    if provide { templates.Publication, state.StateHost } { run_bundled_init(inv) } is .Some(status) { return status }
+    if provide { templates.Publication, state.StateHost, HostSignals } { run_bundled_init(inv) } is .Some(status) {
+        let caught = provide { HostSignals } { HostSignals.take() }
+        if caught == 0 { return status }
+        let response = interrupted(signal_name(caught), inv)
+        if response.silent {
+            let _ = init_failure(inv, InitDiagnostic { tag: "CommandInterruptedError",
+                message: "Command interrupted.", remediation: "Run the command again when ready.",
+                fields: [("signal", signal_name(caught))] })
+            return response.status
+        }
+        return ui.committer().commit([ui.line(.Stdout, response.text)], response.status)
+    }
     let bundled_create = templates.owned_bundled_create(args)
     if bundled_create is .Some(request) {
         if provide { EnvironmentNames } { bundled_create_environment() } {

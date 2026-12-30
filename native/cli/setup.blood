@@ -120,18 +120,11 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         let text = "lando setup --dry-run: provider $provider_id ($source). Nothing was changed.\n$summary\nThe network trust probe was skipped."
         return setup_result(inv, text, payload, [])
     }
-    let trust_approval: Option<setup.ApprovedTrustOffer> = if trust_offer is .Some(trust) {
-        match setup.approve_trust(trust, interaction) {
-            .Ok(value) => value,
-            .Err(error) => return setup_failure(inv, error, 1),
-        }
-    } else { .None }
-    let approved: Option<setup.ApprovedRouterOffer> = if offer is .Some(helper) {
-        match setup.approve_router(helper, interaction) {
-            .Ok(value) => value,
-            .Err(error) => return setup_failure(inv, error, 1),
-        }
-    } else { .None }
+    let approvals = match setup.approve_setup_host_changes(trust_offer, offer, interaction) {
+        .Ok(value) => value,
+        .Err(error) => return setup_failure(inv, error, 1),
+    }
+    let approved = approvals.router
     let profile: Option<setup.ShellProfile> = if skip_shell { .None } else { setup.shell_profile(env) }
     let body = if profile is .Some(target) {
         match profile_body(target.syntax, paths) {
@@ -149,14 +142,14 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         .Err(.UnportedSetup { features }) => return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2),
         .Err(error) => return setup_failure(inv, error, 1),
     }
-    let trust_result: Option<bool> = if trust_approval is .Some(change) {
-        match setup.install_trust(change, runtime) {
+    let trust_result: Option<setup.TrustResult> = if approvals.trust is .Some(change) && approvals.session is .Some(session) {
+        match setup.install_trust(change, runtime, session) {
             .Ok(applied) => .Some(applied),
             .Err(error) => return setup_failure(inv, error, 1),
         }
     } else { .None }
-    if approved is .Some(change) {
-        if setup.install_router(change, runtime, interaction.terminal) is .Err(error) {
+    if approved is .Some(change) && approvals.session is .Some(session) {
+        if setup.install_router(change, runtime, session, interaction.terminal) is .Err(error) {
             return setup_failure(inv, error, 1)
         }
     }

@@ -312,13 +312,16 @@ priv fn layer_digest(content: str) -> str {
     "sha256:${std.enc.hex_str(std.crypto.sha256(content))}"
 }
 
-priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, file: str, move sources: Vec<AuthoredSource>, move deps: Vec<Dependency>) -> Document fails { Error } {
+priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, file: str, move sources: Vec<AuthoredSource>, move deps: Vec<Dependency>) -> Document
+    needs { std.sys.Fs } fails { Error } {
     let scope = recipe_from_arena(doc, root)
     scope.env = env.env.clone()
     let pending: Vec<Site> = []
     let issues: Vec<Error> = []
+    let files = FileEvaluation { root: if env.root.is_empty() { .None } else { .Some(env.root.clone()) } }
     let written = written_values(doc)
-    let evaluated = eval_sites(mut doc, root, scope, [], written, mut pending, mut issues)?
+    let evaluated = eval_sites(mut doc, root, scope, [], written, mut pending, mut issues, mut files)?
+    for dependency in files.dependencies { deps.push(dependency.clone()) }
     if issues.len() > 0 {
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }

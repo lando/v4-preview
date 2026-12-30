@@ -10,9 +10,9 @@ Package {
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "overlays", caps: [] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
-        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio] }
+        Dep { name: "landofile", caps: [.Fs, .Env, .Stdio, .Clock, .Process], allow_ffi: true }
         Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
-        Dep { name: "planner", caps: [.Fs, .Env] }
+        Dep { name: "planner", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }

@@ -33,6 +33,12 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     require_supported_host(command, mutates)?
     let paths = installation()?
     let root = app_root(request.cwd)?
+    if mutates {
+        try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+            error => fail .Landofile { tag: error.tag.clone(), message: error.message.clone(),
+                remediation: error.remediation.clone(), file: error.file.clone() },
+        }
+    }
     let pin = match trust.observe_project_root(root) {
         .Ok(value) => value,
         .Err(refusal) => fail trust_failure(refusal),
