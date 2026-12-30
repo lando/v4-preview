@@ -1,0 +1,11 @@
+{
+  "api": 3,
+  "name": "my-plugin",
+  "version": "1.0.0",
+  "capabilities": [],
+  "serviceTypes": [
+    { "id": "myweb", "base": "l337", "artifacts": { "default": "httpd:alpine" }, "port": 80, "resolution": {} }
+  ],
+  "commands": [{ "id": "myweb:hello", "summary": "Say hello." }],
+  "entry": "index.js"
+}

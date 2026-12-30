@@ -11,6 +11,8 @@ struct Site {
     version: str,
     cancel: provider_runtime.CancelToken,
     wanted: Vec<str>,
+    /// The plan made with the app's plugins, if it uses any and they answered.
+    planned: Option<(trust.ProjectRoot, trust.ProjectInput)> = .None,
 }
 
 /// Whether the app's own event steps ran, or why they did not.
@@ -32,7 +34,7 @@ fn open_site(request: Request, command: str) -> Site needs { std.sys.Env, std.sy
         },
     }
     Site { command: command.clone(), root, missing, paths, version: request.version.clone(),
-        cancel: request.cancel, wanted: request.services.clone() }
+        cancel: request.cancel, wanted: request.services.clone(), planned: request.planned.clone() }
 }
 
 fn Site.name(site: Site) -> str { std.path.file_name(site.root) ?? site.root.clone() }
@@ -41,7 +43,7 @@ fn Site.name(site: Site) -> str { std.path.file_name(site.root) ?? site.root.clo
 /// command can change what this one finds.
 fn Site.locked(site: Site, act: () -> ())
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    with_app_lock(site.paths, state.AppRef { id: site.root.clone(), root: site.root.clone(), kind: "user", name: "" }, { _ => act() })?
+    mutate_app(site.paths, state.AppRef { id: site.root.clone(), root: site.root.clone(), kind: "user", name: "" }, { _ => act() })?
 }
 
 fn Site.engine_for(site: Site, placement: provider_runtime.Placement) -> provider_runtime.EngineSelection {
@@ -79,12 +81,19 @@ fn Site.noted(site: Site) -> Option<(str, str)>
     .None
 }
 
+/// What the Landofile describes now.
+fn Site.project(site: Site) -> trust.ProjectInput needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
+    let pin = observe_root(site.root)?
+    if site.planned is .Some((observed, input)) && fits_project(pin, site.paths, observed, input) { return input.clone() }
+    load_project(site.command, pin, site.paths)?
+}
+
 /// The app the Landofile describes. Only its name matters here, for an app Lando
 /// knows nothing about, so a broken Landofile is no reason to fail.
 fn Site.planned(site: Site) -> Option<plan.AppPlan>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return .None }
-    match try load_project(site.command, observe_root(site.root)?, site.paths) {
+    match try site.project() {
         .Ok(project) => .Some(project.plan.clone()),
         .Err(error) if error is .NotPorted { .. } => fail error,
         .Err(_) => .None,
@@ -139,7 +148,7 @@ fn Site.hooks(site: Site, record: plan.AppliedAppPlan) -> Hooks
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return skipped_hooks(record, "no Landofile in ${site.root}", false) }
     let unreadable = "the Landofile in ${site.root} could not be loaded"
-    let project = match try load_project(site.command, observe_root(site.root)?, site.paths) {
+    let project = match try site.project() {
         .Ok(value) => value,
         .Err(error) => {
             // This command cannot run event steps, so it must not pass over some it could not read.

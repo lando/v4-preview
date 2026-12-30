@@ -8,6 +8,8 @@ namespace ops
 /// say it in its own words.
 pub enum ProjectRefusal {
     Unread(landofile.Outcome),
+    /// Only the app's plugins can plan it.
+    NeedsPlugins { document: landofile.LoadScoped },
     Unplanned { document: landofile.LoadScoped, issue: planner.Issue },
     /// Lando could not tell who the user is or what the computer offers.
     Host { document: landofile.LoadScoped, failure: Failure },
@@ -25,6 +27,9 @@ pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.Projec
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { ProjectRefusal } {
     let outcome = landofile.load(.OnDisk { root: root.path() }).outcome
     let document = match outcome { .Ready(value) => value.clone(), other => fail .Unread(other.clone()) }
+    for setting in ["x-lando-plugins", "x-lando-post-start"] {
+        if landofile.object_get(document.document, setting).is_some() { fail .NeedsPlugins { document } }
+    }
     let settings = match planner.project_document(document) {
         .Ok(value) => value,
         .Err(issue) => fail .Unplanned { document, issue },
@@ -43,7 +48,7 @@ pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.Projec
     trust.ProjectInput { document, plan: planned }
 }
 
-fn first_event_step(settings: planner.Document) -> Option<Vec<str>> {
+pub fn first_event_step(settings: planner.Document) -> Option<Vec<str>> {
     let .Some(.Object { keys, values }) = settings.events else { return .None }
     for at in 0..keys.view_of().len() {
         let .List { items } = values.view_of()[at] else { continue }

@@ -28,23 +28,44 @@ fn AppSession.record(session: AppSession) -> plan.AppliedAppPlan {
     }
 }
 
+/// Recover before a caller loads selected service definitions. The guarded
+/// Landofile read still rejects a transaction begun after recovery.
+pub fn recover_activation(request: Request, command: str)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    require_supported_host(command, true)?
+    let paths = installation()?
+    let root = app_root(request.cwd, paths)?
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => fail .Landofile { tag: error.tag.clone(), message: error.message.clone(),
+            remediation: error.remediation.clone(), file: error.file.clone() },
+    }
+}
+
 fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     require_supported_host(command, mutates)?
     let paths = installation()?
     let root = app_root(request.cwd, paths)?
-    if mutates {
-        try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
-            error => fail .Landofile { tag: error.tag.clone(), message: error.message.clone(),
-                remediation: error.remediation.clone(), file: error.file.clone() },
-        }
-    }
     let pin = observe_root(root)?
-    let project = load_project(command, pin, paths)?
+    let project = match request.planned {
+        .None => load_project(command, pin, paths)?,
+        .Some((observed, input)) => {
+            if !fits_project(pin, paths, observed, input) { fail .NotPorted { command: command.clone(), feature: "An incompatible project plan" } }
+            input.clone()
+        },
+    }
     let desired = project.plan.clone()
     let applied = applied_at(command, paths, desired)?
     AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone(),
         wanted: request.services.clone() }
+}
+
+/// Whether a plan made with the app's plugins is of the project in this folder.
+fn fits_project(pin: trust.ProjectRoot, paths: state.Paths, observed: trust.ProjectRoot, input: trust.ProjectInput) -> bool {
+    let root = pin.path()
+    let value = input.plan
+    pin == observed && input.document.root == root && value.root == root && value.events.is_empty() &&
+        value.identity is .Some(identity) && identity.app_root == root && identity.data_root == .Some(paths.roots.user_data_root.clone())
 }
 
 fn app_root(cwd: str, paths: state.Paths) -> str needs { std.sys.Fs } fails { Failure } {
@@ -71,6 +92,7 @@ fn load_project(command: str, root: trust.ProjectRoot, paths: state.Paths) -> tr
         .Unread(.Blocked { gaps }) => blocked_landofile(command, root.path(), gaps),
         .Unread(.Invalid { issues }) => invalid_landofile(root.path(), issues),
         .Unread(.Ready(_)) => invalid_landofile(root.path(), []),
+        .NeedsPlugins { .. } => Failure.Plan { message: "This app requires a selected plugin plan.", remediation: "Review the app with `lando plugin:plan --full`." },
         .Unplanned { issue, .. } => plan_failure(command, issue),
         .Host { failure, .. } => failure.clone(),
     } }
@@ -156,10 +178,10 @@ fn AppSession.engine_selection(session: AppSession, readiness: provider_runtime.
 /// taken fails here; what `act` found is the caller's to keep.
 fn AppSession.mutate(session: AppSession, act: (state.AppMutation) -> ())
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
-    with_app_lock(session.paths, state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }, act)?
+    mutate_app(session.paths, state.AppRef { id: session.desired.id.clone(), root: session.root.clone(), kind: "user", name: session.desired.name.clone() }, act)?
 }
 
-fn with_app_lock(paths: state.Paths, app: state.AppRef, act: (state.AppMutation) -> ())
+fn mutate_app(paths: state.Paths, app: state.AppRef, act: (state.AppMutation) -> ())
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     match state.with_in_use(paths, .Shared, { => state.with_app_mutation(paths, app, act) }) {
         .Ok(.Ok(_)) => {},

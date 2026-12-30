@@ -1,0 +1,26 @@
+{
+  "api": 3,
+  "name": "@outside/mailpit",
+  "version": "1.0.0",
+  "capabilities": [],
+  "entry": "index.js",
+  "serviceTypes": [
+    {
+      "id": "outside-mailpit",
+      "base": "lando",
+      "artifacts": { "default": "docker.io/axllent/mailpit:v1.30.1" },
+      "identity": { "defaultUser": "root", "homes": { "root": "/root" } },
+      "port": 1025,
+      "environmentInputs": ["MP_SMTP_BIND_ADDR", "MP_UI_BIND_ADDR"],
+      "worker": true
+    }
+  ],
+  "serviceFeatures": [
+    {
+      "id": "outside.mailpit",
+      "defaults": {
+        "healthcheck": { "argv": ["/mailpit", "readyz"], "startPeriodSeconds": 15 }
+      }
+    }
+  ]
+}
