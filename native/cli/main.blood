@@ -176,9 +176,11 @@ fn execute_invocation(args: Vec<str>, host: ui.Host, inv: Invocation) -> u8 need
     router.CertificateCrypto, router.RouteProof,
 } {
     let id = canonical(inv.command)
-    if inv.error.is_empty() && inv.json_list && !inv.help && !inv.version && !id.is_empty() && id != "meta:version" {
+    let effectful_metadata = id is "apps:init" | "apps:create" | "app:cache:refresh" | "app:trust" |
+        "app:config:validate" | "app:config:set" | "app:config:unset" | "app:config:edit" | "meta:plugin:run"
+    if effectful_metadata && inv.error.is_empty() && inv.json_list && !inv.help && !inv.version {
         let response = if inv.has_jq { version_conflict(inv) }
-            else { present(.Keys(if id == "app:config" { view_keys() } else { schema_keys(id) }), inv) }
+            else { present(.Keys(schema_keys(id)), inv) }
         return ui.committer().commit([ui.line(if response.stderr { .Stderr } else { .Stdout }, response.text)], response.status)
     }
     if run_bundled_init(inv) is .Some(status) { return status }
