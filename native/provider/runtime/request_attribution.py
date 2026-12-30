@@ -12,7 +12,7 @@ from typing import NamedTuple
 from urllib.parse import parse_qs
 
 from request_trace import (
-    ENGINE_ID, UUID, VOLUME_INSTANCE, WRITE_METHODS, Json, Request, Symbols, decoded_body, normalize, route,
+    ENGINE_ID, UUID, VOLUME_INSTANCE, WRITE_METHODS, Json, Request, Symbols, container_id, decoded_body, normalize, route,
 )
 
 
@@ -50,6 +50,7 @@ class PhaseAttribution:
 
     def __init__(self) -> None:
         self._names: dict[str, str] = {}
+        self._generations = (Counter[str](), Counter[str]())
         self._networks: dict[str, str] = {}
         self._created = (set[str](), set[str]())
         self._volumes: tuple[dict[str, dict[str, Json]], dict[str, dict[str, Json]]] = ({}, {})
@@ -58,7 +59,7 @@ class PhaseAttribution:
     def _canonical_address(self, request: Request, known: set[str]) -> Request:
         parts = route(request["path"])
         area = resource(request)
-        if (len(area) == 3 and area[0] == "containers" and area[2] == "start"
+        if (len(area) == 3 and area[0] == "containers" and area[2] in ("start", "exec")
                 and request["method"] == "POST" and area[1] in known):
             # Only the target segment changes, so any query or body difference stays visible.
             raw = request["path"].rsplit("/", 2)
@@ -115,7 +116,8 @@ class PhaseAttribution:
                     names = parse_qs(request["query"]).get("name", [])
                     if len(names) == 1 and names[0] and not ENGINE_ID.fullmatch(names[0]):
                         self._created[side].add(names[0])
-                        self._names[names[0]] = sha256(f"/{names[0]}".encode()).hexdigest()
+                        self._generations[side][names[0]] += 1
+                        self._names[names[0]] = container_id(names[0], self._generations[side][names[0]])
                 if method == "POST" and path == ["networks", "create"]:
                     body = decoded_body(request, {})
                     if isinstance(body, dict) and isinstance(name := body.get("Name", body.get("name")), str):
