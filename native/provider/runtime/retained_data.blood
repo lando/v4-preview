@@ -4,6 +4,8 @@ pub enum RetainedDataEvidence {
     Empty,
     ServerChecksVersion,
     Records { contents: Vec<Option<str>>, planned: Option<str> },
+    /// A running container holds the volume, so its files cannot be read safely.
+    InUse,
     Unknown(str),
 }
 
@@ -170,7 +172,7 @@ priv fn probe_retained_volume(check: RetainedCheck, topology: plan.AppPlanBase, 
     }
     if target.applied_mount { return .Empty }
     let volume = locate_retained_volume(check, topology, target.store)? ?? return .Empty
-    if awake_on_volume(check, volume)? { return .Unknown("the database volume is in use") }
+    if awake_on_volume(check, volume)? { return .InUse }
     let files: Vec<str> = if target.contract is .Some(contract) {
         let paths = version_relative_paths(contract) ?? return .Unknown("its version record could not be read")
         for file in paths {

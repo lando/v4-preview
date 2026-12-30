@@ -16,14 +16,14 @@ enum Attempt {
 }
 
 pub fn start(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     activate(request, .Start, ask)?
 }
 
 pub fn restart(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     activate(request, .Restart, ask)?
@@ -32,7 +32,7 @@ pub fn restart(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) 
 /// Build everything again from fresh images and replace every container. The
 /// user must have agreed, because files kept only in a container are lost.
 pub fn rebuild(request: Request, confirmed: bool, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<RebuildResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     if !confirmed { fail StartFailure { error: .Confirmation { command: "app:rebuild", steps: [REBUILD_STEP.clone()] } } }
@@ -46,7 +46,7 @@ pub fn rebuild(request: Request, confirmed: bool, ask: (str, Vec<trust.ApprovalI
 }
 
 fn activate(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { StartFailure } {
     match try attempt(request, how, ask) {
@@ -59,11 +59,12 @@ fn activate(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem
 /// Everything that can refuse runs before the first change: the plan, the
 /// user's approval, the helper, the engine, which is started if needed, the global services and the local CA.
 fn attempt(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Attempt
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     let command = how.command()
     let session = open_session(request, command, true)?
+    ActivationHooks.before_apply(session.desired)?
     session.require_approval(command, request.consent, ask)?
     let _ = session.selection(how)?
     session.refresh = how == .Rebuild
@@ -103,7 +104,7 @@ fn AppSession.selection(session: AppSession, how: Activation) -> Vec<str> fails 
 
 fn AppSession.activate_locked(session: AppSession, how: Activation, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, serves_routes: bool, helper: router.ContainerHelperArtifact) -> Attempt
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
         std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     // Another command may have changed the app while this one waited for the lock.
@@ -112,6 +113,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
     if applied is .Some(record) { refuse_unported_changes(how.command(), record, session.desired)? }
     let before = observe_app(engine, session.desired.id, desired_root(session.desired), session.cancel)?
     // Preparing pulls and builds images, which can read a folder outside the project.
+    ActivationHooks.before_apply(session.desired)?
     session.recheck_approval()?
     let base = prepare_certificates(session.desired.clone(), session.paths)?
     let config = session.overlay_config(engine, helper)?
@@ -132,7 +134,7 @@ fn AppSession.activate_locked(session: AppSession, how: Activation, engine: prov
 priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, how: Activation, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, move applied: Option<plan.AppliedAppPlan>,
     move before: Map<str, provider_runtime.ServiceObservation>, serves_routes: bool) -> Attempt
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, overlays.Host, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     let selection = session.selection(how)?
@@ -145,10 +147,12 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
     let done: Result<Attempt, Failure> = .Err(.Cancelled)
     provider_runtime.with_retained_data(engine, lock, retained, session.cancel, { reads =>
         done = try {
-            admit_retained_versions(record.topology(), reads.filter { read => read.evidence is .Unknown(_) })?
+            let open = reads.filter { read => !(read.evidence is .InUse && serves_its_data(record, before.lookup(read.service), read.service)) }
+            admit_retained_versions(record.topology(), open.filter { read => read.evidence is .Unknown(_) | .InUse })?
             session.recheck_approval()?
+            ActivationHooks.before_apply(desired)?
             let prepared = session.prepare_projected(desired, engine, lock, selection)?
-            let (checked, bound) = provider_runtime.bind_retained_images(prepared, reads) catch {
+            let (checked, bound) = provider_runtime.bind_retained_images(prepared, open) catch {
                 error => fail provider_failure(error, "volume.version"),
             }
             admit_retained_versions(record.topology(), bound)?
@@ -199,10 +203,11 @@ struct Change {
 }
 
 fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runtime.PreparedApply) -> Completed<StartResult>
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
         std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
     fails { Failure } {
     let record = change.record
+    ActivationHooks.before_apply(session.desired)?
     session.recheck_approval()?
     // A rebuild replaces each running container only once its new image is there.
     let whole = change.selection.is_empty()
@@ -210,6 +215,7 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         let old = change.previous ?? record
         let _ = stop_containers(change.engine, change.lock, if whole { old } else { only_services(old, change.selection) }, session.cancel)?
         // Stopping takes long enough for a mount or a file to be swapped.
+        ActivationHooks.before_apply(session.desired)?
         session.recheck_approval()?
     }
     let outcome = match try provider_runtime.apply(change.lock, prepared, session.cancel) {
@@ -228,6 +234,8 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
         if !whole && !change.selection.contains(name) { continue }
         started.push(started_service(record, service, change.before.lookup(name), after.lookup(name), outcome, view, change.how))
     }
+    ActivationHooks.after_start(session.desired, AppliedSession { engine: change.engine.clone(),
+        provider: record.provider.clone(), lock: change.lock.clone(), cancel: session.cancel })?
     let down = Vec.new<str>()
     if !whole && change.how == .Start {
         for name in record.services.keys_view() { if !up.contains(name) && !change.selection.contains(name) { down.push(name.clone()) } }

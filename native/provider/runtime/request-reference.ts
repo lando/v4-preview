@@ -12,11 +12,14 @@ import { withBuildProvider } from "../../../engine/src/services/build-orchestrat
 import { makeRuntimeProvider as makeDocker } from "../../../plugins/provider-docker/src/index.ts";
 import { makeRuntimeProvider as makePodman } from "../../../plugins/provider-lando/src/index.ts";
 
-const [input, socket, dialect] = Bun.argv.slice(2);
+const [input, socket, dialect, operation = "apply"] = Bun.argv.slice(2);
 if (!input || !socket?.startsWith("/") || (dialect !== "docker" && dialect !== "podman")) {
   throw new TypeError("Expected a plan, a disposable Unix socket and a dialect");
 }
 if (!statSync(socket).isSocket()) throw new TypeError("The recording endpoint must be a Unix socket");
+if (!["apply", "restart", "stop", "destroy", "keep-data"].includes(operation)) {
+  throw new TypeError("Expected apply, restart, stop, destroy, or keep-data");
+}
 
 const plan = Schema.decodeUnknownSync(Schema.toCodecJson(AppPlan))(await Bun.file(input).json());
 const result = await Effect.runPromise(
@@ -45,10 +48,19 @@ const result = await Effect.runPromise(
             const provider = yield* dialect === "docker"
               ? makeDocker({ ...options, dockerHost: socket })
               : makePodman({ ...options, socketPath: socket });
+            const target = { app: plan.id };
+            if (operation === "stop") return yield* provider.bringDown(target, { containers: "stop" });
+            if (operation === "destroy" || operation === "keep-data") {
+              return yield* provider.bringDown(target, {
+                containers: "remove",
+                volumes: operation === "destroy",
+              });
+            }
             return yield* withBuildProvider(
               Effect.gen(function* () {
                 const build = yield* BuildOrchestrator;
                 const built = yield* build.build(plan);
+                if (operation === "restart") yield* provider.bringDown(target, { containers: "stop" });
                 const applied = yield* provider.apply(built.plan, { complete: true, reconcile: false });
                 yield* build.buildApp(built.plan);
                 return applied;

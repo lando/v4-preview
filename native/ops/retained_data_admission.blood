@@ -34,6 +34,7 @@ priv fn retained_verdict(contract: Option<plan.ServiceDataVersion>, found: provi
     match found {
         .Empty | .ServerChecksVersion => .Compatible,
         .Unknown(reason) => .Unknown(reason.clone()),
+        .InUse => .Unknown("the database volume is in use"),
         .Records { contents, planned } => {
             let version = contract ?? return .Unknown("this service type records no version in its data")
             let series = version.series.clone() ?? return .Unknown("this service type records no version in its data")

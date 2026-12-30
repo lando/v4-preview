@@ -286,3 +286,24 @@ test "without a runtime nothing runs, and only noted resources need one" {
         assert session.holds_resources()
     }
 }
+
+test "only a database's own data volume needs a known version" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+        let (_, desired) = planned("stored-data", DATABASE_APP)?
+        let (Option.Some(web), Option.Some(db)) = (desired.services.lookup("web"), desired.services.lookup("db")) else { assert false; return }
+        assert database_stores(desired.stores, web).is_empty()
+        let stores = database_stores(desired.stores, db)
+        assert stores.len() == 1 && mounts_store(db, stores[0]) && !mounts_store(web, stores[0])
+        let left = provider_runtime.ServiceObservation { service: "db", container_id: "1", container_name: "db", status: "exited", running: false }
+        left.image = "docker.io/library/${image_of(db)}"
+        assert wrote_with(left, db)
+        let record = plan.applied_record(desired.clone(), .None)
+        assert !serves_its_data(record, .Some(left.clone()), "db")
+        left.running = true
+        assert !serves_its_data(record, .Some(left.clone()), "db")
+        left.mounts = [provider_runtime.ObservedMount { kind: "volume", target: "/var/lib/mysql", source: .Some(stores[0].clone()), read_only: .Some(false) }]
+        assert serves_its_data(record, .Some(left.clone()), "db")
+        left.image = "docker.io/library/postgres:16"
+        assert !wrote_with(left, db) && !serves_its_data(record, .Some(left.clone()), "db")
+    }
+}

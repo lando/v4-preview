@@ -9,6 +9,14 @@ sources, public header, and upstream `LICENSE-MIT`. `build.sh` installs
 that notice on every host. The standalone curl provider remains available
 in its own workspace.
 
+# QuickJS
+
+`quickjs.tar.gz` is the same upstream archive as the native worker prototype:
+https://codeload.github.com/bellard/quickjs/tar.gz/f0fd61a8dcbd85ab6cacd6fb48bef919c0bb6930
+SHA-256 `d7a3db3e6713b6a379b1a4b982d849fef71138f808c184633a2ed5d8250c2890`.
+The Linux x64 build checks this pin, inserts the dispatch fuel check, links
+the engine statically without quickjs-libc and ships the upstream MIT license.
+
 # Mbed TLS 4.1.2 LTS
 
 `mbedtls-4.1.2.tar.bz2` is the upstream [release archive](https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/mbedtls-4.1.2.tar.bz2),
