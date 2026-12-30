@@ -58,6 +58,7 @@ pub enum Failure {
 pub service Sources {
     fn file(input: Input) -> Snapshot fails { Failure }
     fn archive(input: Input) -> Snapshot fails { Failure }
+    fn archive_retrying(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure }
     fn exact_npm(input: ExactNpm) -> Snapshot fails { Failure }
     fn git(input: Git) -> Snapshot fails { Failure }
     fn release(move snapshot: Snapshot)
