@@ -1,16 +1,16 @@
 # Compare outside plugins with their TypeScript owners
 
-Run the three packages against a Linux x64 native build with the worker
+Run the five packages against a Linux x64 native build with the worker
 enabled. From `native/`, check the installed packages without an engine:
 
 ```sh
 python3 -B -m sdk.test.ports dist/lando
 ```
 
-The check uses new homes and app directories. It tests the listener
-configuration, template scopes and errors, and notification routing for
-failed lifecycle operations. A broken second observer must neither erase the first
-observer's event nor change the refusal.
+The check uses new homes and app directories. It tests listener configuration,
+routing and storage plans, doctor findings, template scopes and errors, and
+notifications for failed lifecycle operations. A broken second observer
+must neither erase the first observer's event nor change the refusal.
 
 ## Try a package
 
@@ -28,6 +28,20 @@ names below go in `x-lando-plugins`. Review the files before granting access.
   for the receiver and each selected sender. The native planner adds the
   dependency, `LANDO_MAIL_HOST`, `LANDO_MAIL_PORT` and a pinned `msmtp`
   install as root. Exclude senders whose PHP base image can't be verified.
+* **`@outside/meilisearch`**: install [meilisearch](meilisearch) and set
+  `search` to `type: outside-meilisearch:1`. In `lando plugin:plan --full`,
+  look for the HTTP route to `search` on 7700, `/health` probe and writable
+  `/meili_data` volume. Changing `port` changes both the probe and route.
+  If you set `MEILI_HTTP_ADDR`, grant the resolver access to that key.
+  The address must be a wildcard on the same port. The example tests
+  planning, not live route publication. The native preview masks the
+  default master key `lando` even inside unrelated names and paths.
+* **`@outside/lando3`**: install [lando3](lando3). Run
+  `lando doctor --section=provider --format=json` and compare
+  `@outside/lando3:lando3-shadow` with the built-in `lando3-shadow`.
+  Both checks use the same PATH observation. A different executable
+  produces `potential-shadow` with manual advice, not a finding about its
+  version. Only the built-in sees the paths. Neither runs the candidate.
 * **`@outside/notify-lando`**: install [notify](notify). Run
   `LANDO_NOTIFY_THRESHOLD_MS=0 lando start --format=ndjson` in a disposable
   app. Look for `notify.desktop` before the result. The event requests a

@@ -1,6 +1,7 @@
 namespace doctor
 
 pub struct ProviderSectionResult {
+    pub executable: ExecutableLocationFacts
     pub provider: Option<Provider> = .None
     pub findings: Vec<Finding> = []
     pub skipped: Vec<Skip> = []
@@ -854,7 +855,7 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
         for finding in host_proxy.findings { findings.push(finding.clone()) }
         for skip in host_proxy.skipped { skipped.push(skip.clone()) }
     }
-    ProviderSectionResult { provider: .Some(result.provider), findings, skipped }
+    ProviderSectionResult { provider: .Some(result.provider), findings, skipped, executable: shadow_facts }
 }
 
 fn basename_of(path: str) -> str {

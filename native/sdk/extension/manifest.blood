@@ -42,6 +42,7 @@ priv struct Manifest {
     version: str
     capabilities: Vec<str>
     commands: Vec<PluginCommand> = []
+    doctorChecks: Vec<str> = []
     commandTerminal: bool = false
     postStart: Vec<ContainerTask> = []
     requests: Vec<DeclaredRequest> = []
@@ -154,13 +155,17 @@ priv fn snapshot(files: PluginFiles) -> PackageSnapshot fails { PluginError } {
     }
     if item.api != plugin_api() { fail .UnsupportedApi }
     if !item.capabilities.is_empty() { fail .Capability }
-    let count = item.commands.len() + item.serviceTypes.len() + item.postStart.len() +
+    let count = item.commands.len() + item.doctorChecks.len() + item.serviceTypes.len() + item.postStart.len() +
         item.serviceFeatures.len() + item.appFeatures.len() + (if item.commandTerminal { 1 } else { 0 })
     if !valid_plugin_name(item.name) || !valid_plugin_version(item.version) {
         fail .InvalidField(.Identity)
     }
     if count == 0 || count > 64 { fail .InvalidField(.Contributions) }
-    let worker = !item.commands.is_empty() || item.commandTerminal
+    let worker = !item.commands.is_empty() || item.commandTerminal || !item.doctorChecks.is_empty()
+    let checks = Set.new<str>()
+    for id in item.doctorChecks {
+        if id.len() > 128 || !token(id) || !checks.insert(id.clone()) { fail .Manifest }
+    }
     let tasks = Set.new<str>()
     for task in item.postStart {
         if !token(task.id) || !tasks.insert(task.id.clone()) { fail .Manifest }

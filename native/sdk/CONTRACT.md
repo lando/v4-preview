@@ -133,6 +133,25 @@ keys, with string, `{name,services}` or `{exitCode,stdout,stderr}` values
 respectively. Each calls one local command in JSON format without installing
 or granting the package. Neither falls back to real inputs.
 
+### Provider diagnostics
+
+`doctorChecks` lists distinct local IDs, each a lowercase token of at most
+128 bytes. Like commands, checks require `entry: "index.js"`. When `doctor`
+collects the provider section inside an app, the host invokes each active
+check with `{kind:"doctor",check,executable:{runningAsLando,candidate,same?}}`.
+`candidate` is `missing`, `ambiguous`, `found` or `skipped`. `same` compares
+the resolved paths only when both are known. The host observes `lando` on
+PATH once. The worker gets no paths, environment, command output or broker.
+
+Return `{status,runtimeStatus,advice?}`. Status is `pass`, `warn` or
+`fail`; the host maps it to `info`, `warn` or `error` severity. Use a
+lowercase token of at most 128 bytes for `runtimeStatus` and up to 2000
+bytes of printable text for `advice`. The host redacts advice and displays
+it as a manual solution, never a command. It supplies the contributor and
+namespaces the check as `PACKAGE:ID` before counting, filtering and paging.
+A valid failure counts toward the exit status. An invalid reply or worker
+failure skips that check, not the rest of the section.
+
 ### Terminal observers
 
 `commandTerminal: true` requires `entry`. The worker receives
@@ -287,7 +306,7 @@ Coverage below is vocabulary, not a claim of implementation parity.
 | schedule | App defaults and commands | Scheduler lowering and daemon operation |
 | sql | Commands, service argv | Snapshot participants, database movement |
 | notify-lando | Validated terminal events on app lifecycle commands | Installation commands and desktop delivery |
-| lando3 | No translator | Translation and doctor checks |
+| lando3 | Read-only executable shadow check | Translation, resource inspection and executable location |
 | lando4 | No translator | Translation |
 | template-mustache | Whole-file render command with explicit context | Engine selection before YAML loading |
 | proxy-traefik | No router or global services | Native route publication and TLS |

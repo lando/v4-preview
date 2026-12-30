@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 
+from .doctor_checks import shadow
 from .native_plugins import SDK, Shell
 
 
@@ -199,7 +200,7 @@ def notify(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (mailpit, php_mail, invalid_mail_endpoint, mustache, notify, meilisearch):
+    for check in (mailpit, php_mail, invalid_mail_endpoint, mustache, notify, meilisearch, shadow):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Outside package {check.__name__} passed")
