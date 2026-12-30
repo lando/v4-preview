@@ -330,6 +330,8 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()
+    let remediation = error.remediation()
+    if error is .Global { .. } { fields = with_cause(fields, mut message, mut remediation) }
     for field in fields {
         if field.0 == "app" && error is .Web(_) | .NoAppliedDatabasePlan { .. } { continue }
         match field.1 {
@@ -362,7 +364,7 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     }
     let cache = match try ops.installation() { .Ok(paths) => paths.roots.user_cache_root, .Err(_) => "" }
     let reply = text_failure(inv, ui.Report {
-        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation: error.remediation(), extra,
+        primary: ui.Failure { code: error.tag(), body: message.clone(), remediation, extra,
             structured: ui.StructuredDetails { issues } },
         command_id: id.clone(), steps,
         logs_dir: if cache.is_empty() { "Unavailable" } else { "$cache/logs" }, cache_dir: if cache.is_empty() { "Unavailable" } else { cache },
@@ -371,7 +373,25 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     reply
 }
 
-/// What a failed start left behind and what to do next.
+/// One report for a global app error and what caused it. The cause's own fields win.
+priv fn with_cause(fields: Vec<(str, std.json.Value)>, mut message: str, mut remediation: str) -> Vec<(str, std.json.Value)> {
+    let .Some(found) = fields.find({ field => field.0 == "cause" }) else { return fields.clone() }
+    let .Object { keys, values } = found.1 else { return fields.clone() }
+    let out = Vec.new<(str, std.json.Value)>()
+    for i in 0..keys.len() {
+        let text = values[i].as_str() ?? ""
+        match keys[i] {
+            "_tag" => out.push(("cause", values[i].clone())),
+            "message" => if !text.is_empty() && text != message { message.push("\n$text") },
+            "remediation" => if !text.is_empty() && text != remediation { remediation.push(" $text") },
+            "cause" => {},
+            key => out.push((key.clone(), values[i].clone())),
+        }
+    }
+    for field in fields { if !out.any({ seen => seen.0 == field.0 }) { out.push((field.0.clone(), field.1.clone())) } }
+    out
+}
+
 /// The same command again. Only a known service gets this far, so its name needs no quoting.
 fn rerun_command(verb: str, input: CommandInput) -> str {
     let out = "lando $verb"
@@ -380,6 +400,7 @@ fn rerun_command(verb: str, input: CommandInput) -> str {
     out
 }
 
+/// What a failed start left behind and what to do next.
 fn incomplete_notice(label: str, rerun: str, failure: ops.StartFailure) -> str {
     let retry = "fix the reported error, then run `$rerun`."
     let names_other = failure.error is .ServiceNotFound { .. }
