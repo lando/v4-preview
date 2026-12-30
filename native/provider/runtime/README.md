@@ -63,7 +63,7 @@ pub struct RemoveReport { pub containers: u64, pub networks: u64, pub volumes: u
 pub struct OwnedContainer { /* opaque native id */ }
 pub struct OwnedNetwork { /* opaque native id */ }
 pub struct OwnedVolume { /* name + generation */ }
-pub struct PreparedApply { /* preflighted plan */ }
+pub struct PreparedApply { /* preflighted plan, captured build contexts and reviewed secret access */ }
 pub struct ApplyOutcome {
     pub services: Vec<str>
     pub created: Vec<str>
@@ -73,7 +73,7 @@ pub struct ApplyOutcome {
 pub struct VerifiedAppliedTarget { /* applied topology under the lock */ }
 
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan,
-    token: CancelToken) -> PreparedApply fails { Failure }
+    token: CancelToken, move secrets: Option<trust.BuildSecretAccess>) -> PreparedApply fails { Failure }
 pub fn apply(engine: CheckedEngine, locked: state.AppMutation, prepared: PreparedApply,
     token: CancelToken) -> ApplyOutcome fails { Failure }
 pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan,

@@ -32,7 +32,7 @@ priv fn export_keyring(site: WorkerSite)
 /// Called under the app mutation lock. A volume comes from the already-ready
 /// global service; only a local socket needs an app-owned relay.
 pub fn start_workers(app: plan.AppPlan, config: OverlayConfig, helper: Option<ContainerHelperArtifact>) -> StartedWorkers
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, std.sys.Unix,
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, std.sys.Unix, engineapi.UnixConnector,
         std.sys.Net, std.sys.Poll, state.StateHost } fails { WorkerError } {
     let found = match try discover_overlays(app, config) {
         .Ok(value) => value, .Err(error) => fail .Overlay(error),

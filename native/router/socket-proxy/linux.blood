@@ -1,7 +1,7 @@
 namespace socket_proxy
 
 fn observe_engine(paths: state.Paths) -> Engine
-    needs { std.sys.Unix, std.sys.Net, std.sys.Fs } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let engine = provider_runtime.observe_managed_engine(paths) ?? fail .NotObserved
     provider_observation(engine)
 }
@@ -16,7 +16,7 @@ fn provider_observation(engine: provider_runtime.ManagedEngineObservation) -> En
 }
 
 fn observe_optional_engine(paths: state.Paths) -> Option<Engine>
-    needs { std.sys.Unix, std.sys.Net, std.sys.Fs } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     match try std.sys.Fs.lstat(paths.provider_socket_path) {
         .Err(error) if error.kind is .NotFound => .None,
         .Ok(info) if info.kind is .Other => .Some(observe_engine(paths)?),
@@ -112,7 +112,7 @@ fn preferred_state(port: u16, unit: str, path: str) -> PortState
 }
 
 pub layer LinuxHost(installation: state.Paths): Host
-    needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } {
     fn inspect(request: Request) -> Snapshot fails { Failure } {
         let canonical = canonical_root(installation.roots.user_data_root)?
         if canonical != request.root || effective_account()? != request.user { fail .Changed }

@@ -55,50 +55,25 @@ fn deadline_after(ms: u64) -> u64 {
     std.perf.now_ns() + span * 1_000_000
 }
 
-fn connect_failure(error: std.sys.IoError) -> Failure {
-    match error.kind {
-        .NotFound => .SocketMissing,
-        .Denied => .SocketAccessDenied,
-        .NotPermitted => .SocketAccessDenied,
-        .Other { code } => if code == std.os.ECONNREFUSED { .ConnectionRefused } else { .Io },
-        _ => .Io,
-    }
-}
-
-fn connected_peer(fd: std.os.Fd) -> Peer needs { std.sys.Unix } fails { Failure } {
-    let credentials = std.sys.Unix.peer(fd) ?? fail .PeerChanged
-    let pid = credentials.pid() ?? fail .PeerChanged
-    if pid <= 0 { fail .PeerChanged }
-    Peer { pid, uid: credentials.uid() }
-}
-
-pub fn unix_peer(path: str) -> Peer needs { std.sys.Unix, std.sys.Net } fails { Failure } {
-    let fd = match try std.sys.Unix.connect(path) {
-        .Ok(value) => value,
-        .Err(error) => fail connect_failure(error),
-    }
+pub fn unix_peer(path: str, control: Control) -> Peer
+    needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let fd = open_unix(path, control.cancel_fd, deadline_after(control.deadline_ms))?
     defer std.sys.Net.close_quiet(move fd)
-    connected_peer(fd)?
+    UnixConnector.peer(fd)?
 }
 
 fn open(endpoint: Endpoint, control: Control)
-    -> Connection needs { std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
+    -> Connection needs { UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let path = match endpoint {
         .Unix { path } | .VerifiedUnix { path, .. } => path,
     }
-    let fd = match try std.sys.Unix.connect(path) {
-        .Ok(value) => value,
-        .Err(error) => fail connect_failure(error),
-    }
+    let deadline_ns = deadline_after(control.deadline_ms)
+    let fd = open_unix(path, control.cancel_fd, deadline_ns)?
     if endpoint is .VerifiedUnix { peer, .. } {
-        if (try connected_peer(fd)) != .Ok(peer) {
+        if (try UnixConnector.peer(fd)) != .Ok(peer) {
             std.sys.Net.close_quiet(move fd)
             fail .PeerChanged
         }
-    }
-    std.sys.Net.set_nonblocking(fd, true) ?? {
-        std.sys.Net.close_quiet(move fd)
-        fail .Io
     }
     let poll = std.sys.Poll.open() ?? {
         std.sys.Net.close_quiet(move fd)
@@ -124,7 +99,7 @@ fn open(endpoint: Endpoint, control: Control)
     }
     Connection {
         fd, poll, events, buf: std.bytes.Bytes.new(),
-        deadline_ns: deadline_after(control.deadline_ms),
+        deadline_ns,
         cancel_fd: control.cancel_fd,
     }
 }

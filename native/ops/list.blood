@@ -2,7 +2,7 @@ namespace ops
 
 /// Every app Lando started on this host, with whether any of it runs.
 pub fn list(request: Request) -> ListResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, state.StateHost }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost }
     fails { Failure } {
     require_supported_host("apps:list", false)?
     let paths = installation()?

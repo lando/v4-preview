@@ -35,7 +35,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
 
 fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs {
     WorktreeGit, EnvironmentNames, HostSignals, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
-    std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
+    std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc,
     helper_payload.HelperPayload, state.StateHost, router.CertificateCrypto, router.RouteProof,
     fetch.Native, fetch.CertificateCrypto, acquire.Sources } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
@@ -158,10 +158,13 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
         } else { Option.None }
     }
     let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost, DoctorHost, StartStateSymbols, provider.Transport, InstalledRegistry, SdkEvaluator } { run_special(inv) }
+    let special = provide { EnvironmentNames, CompletionSymbols, CompletionHost, StaticCacheSymbols, StaticCacheHost,
+        DoctorHost, StartStateSymbols, engineapi.UnixConnector.Live, NativeObservation, InstalledRegistry,
+        SdkEvaluator } { run_special(inv) }
     let response = special ?? installed ?? declared ?? provide { EnvironmentNames, HostSignals, WorktreeGit,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live, state.StateHost,
-        helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof } {
+        helper_payload.EmbeddedPayload, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.TraefikProof,
+        engineapi.UnixConnector.Live } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

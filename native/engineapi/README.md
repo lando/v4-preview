@@ -1,10 +1,10 @@
 # engineapi
 
 HTTP/1.1 client for local container engine endpoints (Docker API and Podman
-libpod API). The package uses Blood's `std.sys.Unix`, `std.sys.Net` and
-`std.sys.Poll` services directly, so the shipped executable links only libc; no
-libcurl and no vendored parser are needed. `Parse` logic is pure Blood, which
-also lets unit tests feed fragmented bytes without a socket.
+libpod API). The trusted entry point supplies `UnixConnector.Live`; the
+client uses Blood's `std.sys.Net` and `std.sys.Poll` for I/O. This path needs
+neither libcurl nor a vendored HTTP parser. Framing is pure Blood and can be
+tested with fragmented bytes without a socket.
 
 ## Operations
 
@@ -12,7 +12,10 @@ also lets unit tests feed fragmented bytes without a socket.
   headers and body.
 - `open_stream(endpoint, Request)` returns a `Stream` whose `next()` yields
   decoded body chunks (Content-Length, chunked transfer encoding, or
-  close-delimited). It handles interim 1xx responses and 101 upgrades.
+  close-delimited). It handles interim 1xx responses and refuses an
+  unsolicited protocol upgrade.
+- `open_bounded_stream` also enforces a response body byte budget, including
+  the declared size of a chunk before reading that chunk.
 - `open_stream_upload(endpoint, Request, next, length)` streams the request body
   from a `u64 -> Option<Vec<u8>>` source with either a known `Content-Length` or
   `Transfer-Encoding: chunked` (`length == .None`), then returns the response
@@ -41,8 +44,9 @@ also lets unit tests feed fragmented bytes without a socket.
   how the CLI turns SIGINT/SIGTERM into prompt cancellation of pulls, builds,
   log follows, exec attaches, and idle streams.
 
-A non-blocking socket that has no data ready waits in `std.sys.Poll`; no busy
-loop runs while a stream is idle.
+The deadline starts before connect and is not reset on success. When Linux
+reports a full Unix listen queue, the connector waits on the cancel descriptor
+before retrying. Once connected, idle I/O waits in `std.sys.Poll`.
 
 ## Request validation
 

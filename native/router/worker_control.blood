@@ -30,7 +30,7 @@ fn WorkerRecord.relay_identity(record: WorkerRecord) -> str
 }
 
 fn WorkerRecord.proxy_request(record: WorkerRecord, site: WorkerSite, shutdown: bool) -> str
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
     let w = record.input
     let path = site.endpoint()
     if owned_mode(path) != .Some(0xc000 | 0o666) { fail .UnsafeState }
@@ -55,7 +55,7 @@ fn WorkerRecord.proxy_request(record: WorkerRecord, site: WorkerSite, shutdown: 
 }
 
 fn WorkerRecord.verify(record: WorkerRecord, site: WorkerSite)
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } fails { WorkerError } {
     let text = if site.feature == .Proxy { record.proxy_request(site, false)? } else { record.relay_identity()? }
     let obj = std.json.Value.parse(text) ?? fail .Identity
     let expected = std.json.Value.parse(record.identity()) ?? fail .Identity
@@ -76,7 +76,7 @@ fn WorkerRecord.alive(record: WorkerRecord) -> bool needs { std.sys.Process } {
 }
 
 fn WorkerRecord.shutdown(record: WorkerRecord, site: WorkerSite)
-    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.os.Libc }
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.os.Libc }
     fails { WorkerError } {
     if !record.alive() { return }
     record.verify(site)?

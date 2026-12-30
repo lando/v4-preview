@@ -116,7 +116,7 @@ fn ready_from_launch(paths: state.Paths, bundle_version: str, podman: str, pid: 
 
 fn adopt_existing_setup(paths: state.Paths, pin: BundlePin, private_dir: str, uid: u64, host_path: str)
     -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } {
     write_containers_conf(paths.clone())?
     let podman = podman_version(paths.clone())
@@ -133,7 +133,7 @@ fn adopt_existing_setup(paths: state.Paths, pin: BundlePin, private_dir: str, ui
 }
 
 fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
     let paths = plan.paths.clone()
     let uid = current_uid()?
@@ -202,7 +202,7 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
 }
 
 fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     write_readiness(plan.paths, .Applying)?
     let outcome: Result<ReadyRuntime, Failure> = match ensure_mkcert(plan.paths, plan.arch) {
@@ -232,7 +232,7 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
 }
 
 pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let plan = approved.plan.clone()
     let nft_found = for directory in host_value("PATH").split(":") {
@@ -248,7 +248,7 @@ pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
 }
 
 fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
     if path_exists(paths.runtime_dir.clone()) {
         cleanup_stale_stages(paths.clone())
@@ -301,7 +301,7 @@ fn ensure_linux_locked(paths: state.Paths) -> Result<ReadyRuntime, Failure>
 }
 
 pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost } {
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {
@@ -343,7 +343,7 @@ pub fn ensure_ready(target: ManagedTarget) -> Result<ReadyRuntime, Failure>
 }
 
 fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let uid = current_uid()?
     let private_dir = match private_dir_from_launch_record(paths.clone()) {
@@ -362,7 +362,7 @@ fn shutdown_locked(paths: state.Paths) -> Result<ShutdownResult, Failure>
 }
 
 pub fn shutdown(target: ManagedTarget) -> Result<ShutdownResult, Failure>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.os.Libc, state.StateHost } {
     let paths = target.paths.clone()
     match ManagedTarget.kind(target.clone()) {
