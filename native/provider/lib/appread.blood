@@ -129,8 +129,13 @@ fn podman_version_supported(version: str) -> bool {
     false
 }
 
-fn scoped_engine(mut engine: Engine, deadline: u64) -> ScopedEngineEvidence needs { Transport } fails { Failure } {
-    if engine.backend == .Docker { return .DockerFingerprint(docker_fingerprint(mut engine, deadline)?) }
+priv struct ScopedEngineRead { identity: ScopedEngineEvidence, native_health: bool }
+
+fn scoped_engine(mut engine: Engine, deadline: u64) -> ScopedEngineRead needs { Transport } fails { Failure } {
+    if engine.backend == .Docker {
+        let identity = ScopedEngineEvidence.DockerFingerprint(docker_fingerprint(mut engine, deadline)?)
+        return ScopedEngineRead { identity, native_health: true }
+    }
     let body = read_until(mut engine, "/libpod/info", .InvalidInfo, deadline, .CompleteResponse)?
     if !scoped_json(body) { fail .InvalidInfo }
     let doc = std.json.decode<std.json.Value>(body) ?? fail .InvalidInfo
@@ -152,7 +157,8 @@ fn scoped_engine(mut engine: Engine, deadline: u64) -> ScopedEngineEvidence need
     }
     // Matching endpoint observations are weak evidence only. This tuple is
     // deliberately private and cannot satisfy a recorded fingerprint binding.
-    .PodmanTuple(hostname, graph_root)
+    let manager = host.get("cgroupManager") ?? std.json.Value.Null
+    ScopedEngineRead { identity: .PodmanTuple(hostname, graph_root), native_health: (manager.as_str() ?? "") == "systemd" }
 }
 
 fn scope_matches(backend: Backend, labels: Map<str, str>, scope: AppScope, service: str) -> bool {
@@ -172,13 +178,7 @@ fn scope_matches(backend: Backend, labels: Map<str, str>, scope: AppScope, servi
         (labels.get("dev.lando.service") ?? "") == service
 }
 
-fn observe_scoped(mut engine: Engine, scope: AppScope, target: Option<AppTarget>, deadline: u64)
-    -> AppObservation needs { Transport } fails { Failure } {
-    let expected = scoped_engine(mut engine, deadline)?
-    let source: AppReadSource = if scope.binding is .RecordedFingerprint(recorded) {
-        if expected != .DockerFingerprint(recorded.clone()) { fail .EngineIdentityUnverified }
-        .MatchedFingerprint
-    } else { .SelectedEndpoint }
+fn scoped_list(mut engine: Engine, scope: AppScope, deadline: u64) -> Vec<Row> needs { Transport } fails { Failure } {
     let body = read_until(mut engine, list_route(.Some(scope.app.clone())), .InvalidList, deadline, .CompleteResponse)?
     if !scoped_json(body) { fail .InvalidList }
     // Validate every listed row before decode_rows can omit unlabelled rows.
@@ -194,6 +194,18 @@ fn observe_scoped(mut engine: Engine, scope: AppScope, target: Option<AppTarget>
         services.insert(service, true)
     }
 
+    listed
+}
+
+fn observe_scoped(mut engine: Engine, scope: AppScope, target: Option<AppTarget>, deadline: u64)
+    -> AppObservation needs { Transport } fails { Failure } {
+    let expected = scoped_engine(mut engine, deadline)?.identity
+    let source: AppReadSource = if scope.binding is .RecordedFingerprint(recorded) {
+        if expected != .DockerFingerprint(recorded.clone()) { fail .EngineIdentityUnverified }
+        .MatchedFingerprint
+    } else { .SelectedEndpoint }
+    let listed = scoped_list(mut engine, scope, deadline)?
+
     let rows = project_rows(engine.backend, listed)
     let observation = if target is .Some(item) {
         inspect_scoped(mut engine, scope, item, rows, deadline)?
@@ -205,7 +217,7 @@ fn observe_scoped(mut engine: Engine, scope: AppScope, target: Option<AppTarget>
         }
         AppReadResult.Listed(visible)
     }
-    if scoped_engine(mut engine, deadline)? != expected { fail .EngineIdentityUnverified }
+    if scoped_engine(mut engine, deadline)?.identity != expected { fail .EngineIdentityUnverified }
     AppObservation { source, result: observation }
 }
 
@@ -251,17 +263,128 @@ pub fn observe_podman_app(engine: Engine, scope: AppScope, target: Option<AppTar
 
 fn observe_app(engine: Engine, scope: AppScope, target: Option<AppTarget>, remaining_ms: u64)
     -> AppObservation needs { Transport } fails { Failure } {
-    if !scoped_name(scope.app) || !canonical_root(scope.project_root) {
-        fail .InvalidSelector
-    }
-    if scope.binding is .RecordedFingerprint(recorded) && !full_id(recorded) { fail .InvalidSelector }
-    if scope.data_root is .Some(root) && !canonical_root(root) { fail .InvalidSelector }
+    validate_scope(scope)?
     if target is .Some(item) && (!scoped_name(item.service) || !full_id(item.container_id)) { fail .InvalidSelector }
     let deadline = read_deadline(remaining_ms)?
     let session = engine.clone()
     let result = try observe_scoped(mut session, scope, target, deadline)
     check_budget(deadline, engine.cancel_fd)?
     match result { .Ok(value) => value, .Err(error) => fail error }
+}
+
+fn validate_scope(scope: AppScope) fails { Failure } {
+    if !scoped_name(scope.app) || !canonical_root(scope.project_root) {
+        fail .InvalidSelector
+    }
+    if scope.binding is .RecordedFingerprint(recorded) && !full_id(recorded) { fail .InvalidSelector }
+    if scope.data_root is .Some(root) && !canonical_root(root) { fail .InvalidSelector }
+}
+
+@derive(std.Json)
+priv struct NamedInspection {
+    Id: str
+    Name: str
+    Config: Config
+    State: State = State {}
+}
+
+priv fn inspect_selected(mut engine: Engine, scope: AppScope, row: Row, name: str, service: str, native_health: bool, deadline: u64)
+    -> Option<AppInspection> needs { Transport } fails { Failure } {
+    let body = match try read_until(mut engine, "/containers/${row.Id}/json", .InvalidInspect, deadline, .CompleteResponse) {
+        .Ok(data) => data,
+        .Err(.Http(404)) => return .None,
+        .Err(error) => fail error,
+    }
+    if !scoped_json(body) { fail .InvalidInspect }
+    let doc = std.json.decode<NamedInspection>(body) ?? fail .InvalidInspect
+    if doc.Id != row.Id || doc.Name != name || !scope_matches(engine.backend, doc.Config.Labels, scope, service) {
+        fail .IdentityMismatch
+    }
+    let run = run_status(doc.State)
+    let result = AppInspection { service: service.clone(), status: run.clone() }
+    if run == "running" {
+        if (doc.Config.Labels.get("dev.lando.parked") ?? "") == "true" { result.parked = .Some(true) }
+        if native_health && doc.State.Health is .Some(check) {
+            let health = std.text.ascii_lower_str(check.Status.trim())
+            if health == "healthy" || health == "starting" || health == "unhealthy" { result.health = .Some(health) }
+        }
+    } else if run == "exited" {
+        if doc.State.ExitCode.as_f64() is .Some(code) {
+            if code >= -9007199254740991.0 && code <= 9007199254740991.0 && code.to_i64().to_f64() == code {
+                result.exitCode = .Some(code.to_i64())
+            }
+        }
+        if doc.State.OOMKilled { result.oomKilled = .Some(true) }
+    }
+    .Some(result)
+}
+
+priv fn canonical_words(name: str) -> bool {
+    if name.is_empty() || name.starts_with("-") || name.ends_with("-") || name.contains("--") { return false }
+    for c in name.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+    }
+    true
+}
+
+priv fn hex_suffix(name: str, size: u64) -> bool {
+    if name.len() != size { return false }
+    for c in name.chars() { if !(c >= 'a' && c <= 'f' || c >= '0' && c <= '9') { return false } }
+    true
+}
+
+pub fn canonical_selected_service(app: str, service: str) -> bool {
+    if app.len() + service.len() + 8 > 63 || !canonical_words(app) || !canonical_words(service) ||
+        app == "global" || app.starts_with("global-") && hex_suffix(app[7..].clone(), 16) { return false }
+    if app.starts_with("scratch-") {
+        let parts = app.split("-")
+        if parts.len() >= 3 && hex_suffix(parts[parts.len() - 1], 6) { return false }
+    }
+    true
+}
+
+// Inspect only independently selected plan services on this admitted endpoint.
+// An unlisted or vanished service has no verified inspection evidence.
+pub fn observe_selected_services(engine: Engine, scope: AppScope, services: Vec<str>, remaining_ms: u64)
+    -> Vec<AppInspection> needs { Transport } fails { Failure } {
+    validate_scope(scope)?
+    if engine.backend == .Lando || !(scope.binding is .ObserveSelected) || services.is_empty() || services.len() > 256 {
+        fail .InvalidSelector
+    }
+    let names = Map.new<str, str>()
+    for service in services {
+        if !canonical_selected_service(scope.app, service) || names.get_view(service).is_some() { fail .InvalidSelector }
+        names.insert(service.clone(), "/lando-${scope.app}--$service")
+    }
+    let deadline = read_deadline(remaining_ms)?
+    let session = engine.clone()
+    let expected = scoped_engine(mut session, deadline)?
+    let listed = scoped_list(mut session, scope, deadline)?
+    let selected = Map.new<str, Row>()
+    for row in listed {
+        let service = row.Labels.get("dev.lando.service") ?? fail .IdentityMismatch
+        for target in services {
+            let canonical = names.get(target) ?? fail .InvalidSelector
+            if row.Names.contains(canonical) != (target == service) { fail .IdentityMismatch }
+        }
+        if names.get_view(service).is_some() { selected.insert(service, row.clone()) }
+    }
+    let observations = Vec.new<AppInspection>()
+    for service in services {
+        if (try selected.get(service)) is .Ok(row) {
+            let name = names.get(service) ?? fail .InvalidSelector
+            if inspect_selected(mut session, scope, row, name, service, expected.native_health, deadline)? is .Some(info) {
+                observations.push(info)
+            }
+        }
+    }
+    let current = scoped_engine(mut session, deadline)?
+    if current.identity != expected.identity { fail .EngineIdentityUnverified }
+    if !current.native_health {
+        for observation in mut observations { observation.health = .None }
+    }
+    check_budget(deadline, engine.cancel_fd)?
+    observations
 }
 
 test "scoped labels honor the canonical data root and optional owner key" {

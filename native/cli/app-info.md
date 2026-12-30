@@ -58,7 +58,29 @@ only. Service metadata comes from the current authored project, and
 runtime status comes from the selected endpoint. The result exposes
 neither receipt content nor applied-state ownership.
 
-The comparison uses upstream `60e23e3d291560c759132309bcd944f490513622`
+## Selected services
+
+`lando app:info --format=json --service web` inspects an explicitly selected,
+declared service in the type-only Node 22 scope with a verified absent data
+root. Repeat `--service` or `-s` to select more services. Rows are deduplicated
+and reported in declaration order. Selectors outside the static plan are
+unsupported. Upstream can also resolve leftovers from an owning provider.
+
+The reader checks the selected engine, reads the scoped list, inspects only
+selected canonical names by their matching full IDs, and rechecks the engine.
+The inspect must confirm the full ID, canonical name and app scope. One
+invocation budget bounds the entire read. The API uses the existing scoped
+GET routes and retains only projected state fields. It does not read logs,
+project runtime environment values or establish an applied binding.
+
+A missing list row or full-ID inspect 404 leaves the row unknown. A stale list
+state never supplies the selected status. Health verdicts and parked evidence
+apply only while running. Podman health also requires systemd scheduling
+in both engine observations. A safe integer exit code and positive OOM flag
+apply only after exit. Health timestamps, readiness, routes, mounts and file
+sync are outside this projection.
+
+The unselected comparison uses upstream `60e23e3d291560c759132309bcd944f490513622`
 with frozen Bun dependencies and generated CLI modules. Build the reference
 with `bun build --compile core/bin/lando.ts --outfile <reference>`.
 Run `python3 -B native/test-app-info-parity.py <native> <reference>`.
@@ -81,3 +103,11 @@ Pass `--stock-writer <executable>` with the compiled pinned upstream
 v28 records. The additional cases compare the same existing public
 metadata and listed status fields, assert zero requests for invalid
 records and test byte-identical receipt replacement during the read.
+
+Run `python3 -B native/test-app-info-selected.py <native> <reference>` using
+the TypeScript source from Blood base
+`0e7b81b36630b5a6c2adfda8ccf68e84a3d2da86` for the selected-service comparison.
+It checks stale list state, authoritative status, health and parked evidence,
+safe exit facts, exact request order, identity refusals and output redaction.
+Pass the same `--stock-writer` to verify that an authentic v28 receipt does not
+admit a selected request.
