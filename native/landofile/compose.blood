@@ -212,6 +212,18 @@ priv struct Composition {
     files: Vec<FileInput> = [],
 }
 
+priv fn validate_range_syntax(doc: config.Document, root: u64) fails { Error } {
+    let .Some(id) = doc.get(root, "lando") else { return }
+    let value = doc.nodes[id]
+    if value.kind != .String || config.strict_range(value.text) != .Reject { return }
+    fail Error {
+        tag: "LandofileParseError",
+        message: "Landofile \"lando:\" is not a valid semver range: \"${value.text}\". Use npm semver syntax such as \">=4.1 <5\", \"^4\", or \"4.x\".",
+        remediation: config.range_remediation(value.file),
+        path: "lando", file: value.file.clone(), layer: value.layer.clone(),
+    }
+}
+
 priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64, mut composition: Composition) -> u64 needs { std.sys.Fs } fails { Error } {
     if depth > 32 {
         fail Error.unsupported(file, "includes", "Landofile includes exceed the maximum depth of 32.")
@@ -224,6 +236,7 @@ priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: st
             file: file.clone(),
         }
     }
+    validate_range_syntax(doc, root)?
     let includes = doc.get(root, "includes")
     let variants = doc.get(root, "variants")
     if variants is .Some(id) { check_variants(doc, id, file)? }
@@ -325,6 +338,7 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }
     let named = ensure_name(mut doc, evaluated, folder)
+    validate_range_syntax(doc, named)?
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, named, mut report)
     if report.issues.len() > 0 {

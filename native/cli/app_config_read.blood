@@ -193,10 +193,12 @@ fn app_config_validate(id: str, inv: Invocation) -> support.Response
             safe_config_result(command, inv, result.finish(), "$file: valid.")
         },
         .Invalid { issues } => {
-            let previous = authored(id, inv)
-            if previous.status == 1 { return previous }
             let details = if report.validation_issues.is_empty() { issues } else { report.validation_issues }
             let .Some(issue) = details.get_view(0) else { return not_implemented(id, inv) }
+            if landofile.format_path(issue.path) != "lando" {
+                let previous = authored(id, inv)
+                if previous.status == 1 { return previous }
+            }
             app_load_failure(command, inv, root, as_load_error(issue))
         },
         .Blocked { .. } => not_implemented(id, inv),

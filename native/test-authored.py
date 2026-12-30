@@ -168,6 +168,9 @@ def acceptance_cases():
                         (VALID, ["get", "variants"]), (VALID, ["--trust-project"])]):
         yield f"invocation {index}", files, ["app:config", "-j", *args]
     yield "invalid schedule", schedule("99 6 1 1 5"), ["app:config:validate", "--format=json"]
+    for label, value in (("invalid range", '"banana"'), ("empty range", '""'), ("unquoted range", "4")):
+        for fmt in ("json", "text"):
+            yield label, {".lando.yml": f"name: demo\nlando: {value}\n"}, ["app:config:validate", "--format", fmt]
     for index, (files, args) in enumerate(numeric_refusals()):
         yield f"numeric selector {index}", files, args
     for label, files, args, _ in cases():

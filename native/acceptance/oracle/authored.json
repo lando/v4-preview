@@ -1118,6 +1118,144 @@
     ]
   },
   {
+    "label": "invalid range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Landofile \\\"lando:\\\" is not a valid semver range: \\\"banana\\\". Use npm semver syntax such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"remediation\":\"Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"filePath\":\"<ROOT>/app/.lando.yml\",\"sourcePath\":[\"lando\"],\"sourceFile\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "invalid range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "text"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "Landofile \"lando:\" is not a valid semver range: \"banana\". Use npm semver syntax such as \">=4.1 <5\", \"^4\", or \"4.x\".\n  ↳ Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \">=4.1 <5\", \"^4\", or \"4.x\".\ncode: LandofileParseError\ncommandId: app:config:validate\nfilePath: <ROOT>/app/.lando.yml\nsourcePath: lando\nsourceFile: <ROOT>/app/.lando.yml\nlayer: canonical\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "empty range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileParseError\",\"message\":\"Landofile \\\"lando:\\\" is not a valid semver range: \\\"\\\". Use npm semver syntax such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"remediation\":\"Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \\\">=4.1 <5\\\", \\\"^4\\\", or \\\"4.x\\\".\",\"filePath\":\"<ROOT>/app/.lando.yml\",\"sourcePath\":[\"lando\"],\"sourceFile\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "empty range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "text"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "Landofile \"lando:\" is not a valid semver range: \"\". Use npm semver syntax such as \">=4.1 <5\", \"^4\", or \"4.x\".\n  ↳ Edit the lando: field in <ROOT>/app/.lando.yml to a valid npm semver range such as \">=4.1 <5\", \"^4\", or \"4.x\".\ncode: LandofileParseError\ncommandId: app:config:validate\nfilePath: <ROOT>/app/.lando.yml\nsourcePath: lando\nsourceFile: <ROOT>/app/.lando.yml\nlayer: canonical\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "unquoted range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "json"
+    ],
+    "code": 1,
+    "out": "{\"apiVersion\":\"v4\",\"command\":\"app:config:validate\",\"ok\":false,\"error\":{\"_tag\":\"LandofileWriteValidationError\",\"message\":\"The resulting config failed validation for <ROOT>/app/.lando.yml.\",\"remediation\":\"Fix the reported issue(s), then retry the write. The file was left unchanged.\",\"issues\":[{\"path\":[\"lando\"],\"kind\":\"type\",\"message\":\"Expected a quoted version range such as \\\"^4\\\"\",\"source\":{\"file\":\"<ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"lando\"]}}],\"file\":\"<ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "err": "",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
+    "label": "unquoted range",
+    "args": [
+      "app:config:validate",
+      "--format",
+      "text"
+    ],
+    "code": 1,
+    "out": "",
+    "err": "The resulting config failed validation for <ROOT>/app/.lando.yml.\n  ↳ Fix the reported issue(s), then retry the write. The file was left unchanged.\ncode: LandofileWriteValidationError\ncommandId: app:config:validate\nfile: <ROOT>/app/.lando.yml\nissues: \n<ROOT>/app/.lando.yml: lando: Expected a quoted version range such as \"^4\"\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
+    "files": [
+      [
+        "data",
+        493,
+        null
+      ],
+      [
+        "data/in-use.lck",
+        384,
+        ""
+      ]
+    ]
+  },
+  {
     "label": "numeric selector 0",
     "args": [
       "app:config",

@@ -2,6 +2,9 @@ namespace lando
 
 fn app_load_failure(id: str, inv: Invocation, root: str, error: landofile.Error) -> support.Response
     needs { std.sys.Fs, std.sys.Env } {
+    if error.tag == "LandofileParseError" && error.path == "lando" && error.line == 0 {
+        return range_parse_failure(id, inv, error)
+    }
     if error.tag == "LandofileTypeScriptUnsupportedError" && !inv.trust_project {
         let issue = std.json.object()
         issue.push("kind", .Str("typescript"))
@@ -34,6 +37,39 @@ fn app_load_failure(id: str, inv: Invocation, root: str, error: landofile.Error)
     landofile_failure(id, inv, error)
 }
 
+priv fn range_parse_failure(id: str, inv: Invocation, error: landofile.Error) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
+    let details: Vec<ui.Detail> = [
+        ui.Detail { key: "filePath", value: error.file.clone() },
+        ui.Detail { key: "sourcePath", value: "lando" },
+        ui.Detail { key: "sourceFile", value: error.file.clone() },
+        ui.Detail { key: "layer", value: error.layer.clone() },
+    ]
+    if inv.format != "json" && inv.format != "yaml" {
+        return cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(), extra: details,
+        }), 1)
+    }
+    let value = std.json.object()
+    value.push("_tag", .Str(error.tag.clone()))
+    value.push("message", .Str(error.message.clone()))
+    value.push("remediation", .Str(error.remediation.clone()))
+    for field in details {
+        if field.key == "sourcePath" {
+            let path = std.buf.new<std.json.Value>()
+            path.push(.Str("lando"))
+            value.push(field.key.clone(), .List(path))
+        } else { value.push(field.key.clone(), .Str(field.value.clone())) }
+    }
+    let .Ok(safe) = try ui.redactor([]).value(value.finish()) else { return not_implemented(id, inv) }
+    if inv.format == "json" { return support.Response { text: support.envelope(id, false, safe.encode()), status: 1 } }
+    let .Ok(yaml) = try ui.yaml_document(safe) else { return not_implemented(id, inv) }
+    let text = "apiVersion: v4\ncommand: $id\nok: false\nerror:\n"
+    for line in yaml.lines() { text.push("  $line\n") }
+    text.push("warnings: []\ndeprecations: []")
+    support.Response { text, status: 1 }
+}
+
 priv fn app_validation_issue(id: str, inv: Invocation, err: landofile.Error) -> support.Response
     needs { std.sys.Fs, std.sys.Env } {
     let validate = canonical(inv.command) == "app:config:validate"
@@ -61,14 +97,16 @@ priv fn app_validation_issue(id: str, inv: Invocation, err: landofile.Error) -> 
     if shell { issue.push("rule", .Str("unsupported-expression")) }
     issue.push("path", path_value.clone())
     if !shell { issue.push("kind", .Str(if err.message.starts_with("Expected ") { "type" } else { "value" })) }
-    issue.push("message", .Str(err.message.clone()))
+    let range_type = err.path == "lando" && err.message == "Expected string"
+    let message_for_issue = if range_type { "Expected a quoted version range such as \"^4\"" } else { err.message.clone() }
+    issue.push("message", .Str(message_for_issue.clone()))
     if shell { issue.push("suggestion", .Str(err.remediation.clone())) }
     let source = std.json.object()
     source.push("file", .Str(err.file.clone()))
     source.push("layer", .Str(err.layer.clone()))
     source.push("path", path_value)
     issue.push("source", source.finish())
-    if !shell && err.line != 0 {
+    if !shell && !range_type && err.line != 0 {
         let read: Option<std.bytes.Bytes> = try std.sys.Fs.read_regular_bounded_nofollow(err.file, 1048576)
         let column = err.column
         if read is .Some(bytes) {
@@ -84,10 +122,12 @@ priv fn app_validation_issue(id: str, inv: Invocation, err: landofile.Error) -> 
         else if shell { "${err.path}: ${err.message}" } else { "Landofile has invalid values (1 issue)." }
     let remediation = if validate { "Fix the reported issue(s), then retry the write. The file was left unchanged." } else { err.remediation.clone() }
     let code = if validate { "LandofileWriteValidationError" } else { "LandofileValidationError" }
+    let extra: Vec<ui.Detail> = [ui.Detail { key: "file", value: err.file.clone() }]
+    if range_type { extra.push(ui.Detail { key: "issues", value: "\n${err.file}: lando: $message_for_issue" }) }
     cli_failure(id, inv, cli_report(id, ui.Failure {
         code, body: message, remediation,
         structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
-        extra: [ui.Detail { key: "file", value: err.file.clone() }],
+        extra,
     }), 1)
 }
 
