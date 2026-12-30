@@ -1,5 +1,3 @@
-import type { BigIntStats } from "node:fs";
-import { realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect, Exit } from "effect";
@@ -7,14 +5,14 @@ import { completeCommit } from "./commits.ts";
 import { openWorktreeView } from "./git-view.ts";
 import { incompleteSource } from "./incomplete-history.ts";
 import { type InertGitHost, gitFs, gitOutput, optionalStat } from "./inert-git.ts";
-import {
-  type DirectoryIdentity,
-  type OwnedDirectory,
-  directoryIdentityOf,
-  openOwnedDirectory,
-  sameDirectoryIdentity,
-} from "./owned-directory.ts";
+import { type OwnedDirectory, openOwnedDirectory } from "./owned-directory.ts";
 import { hiddenFolderFor } from "./placement.ts";
+import {
+  type PrivateBuild,
+  openPrivateBuild,
+  placePrivateBuild,
+  rollbackPrivateBuild,
+} from "./private-build.ts";
 import { createWorktreeBranch } from "./ref-mutation.ts";
 import { GitRepositoryError, repositoryError } from "./repository-error.ts";
 import { requireBranchAvailable, resolveWorktreeBranch } from "./worktree-branch.ts";
@@ -61,8 +59,6 @@ const creationPinError = (error: GitRepositoryError) => {
 };
 
 const outsideProjectAdvice = "Choose a worktree path outside the project.";
-const sameFolder = (info: BigIntStats | undefined, identity: DirectoryIdentity) =>
-  info !== undefined && sameDirectoryIdentity(directoryIdentityOf(info), identity);
 
 const invalidDestination = (path: string, message: string, remediation?: string) =>
   worktreeProblem(path, {
@@ -84,8 +80,8 @@ const requirePinnedRepository = Effect.fnUntraced(function* (
   });
 });
 
-const destinationFailure = (path: string, error: unknown, remediation?: string) =>
-  error instanceof GitRepositoryError ? invalidDestination(path, error.message, remediation) : error;
+const destinationFailure = (path: string, error: GitRepositoryError, remediation?: string) =>
+  invalidDestination(path, error.message, remediation);
 
 // Open the nearest existing parent safely, then create the missing chain through its handles.
 const openDestinationParent = Effect.fnUntraced(function* (
@@ -205,14 +201,12 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
         repository.records.map((record) => record.path),
         commonDir,
       );
-      let buildName = basename(hidden);
       const destinationName = basename(path);
       const handles: OwnedDirectory[] = [];
       const createdParents: { readonly parent: OwnedDirectory; readonly name: string }[] = [];
-      let cleanupDestinationParent: OwnedDirectory | undefined;
-      let cleanupFoldersParent: OwnedDirectory | undefined;
+      let destinationParent: OwnedDirectory | undefined;
+      let build: PrivateBuild | undefined;
       let moved = false;
-      let builtIdentity: DirectoryIdentity | undefined;
       let removedDestination:
         | { readonly parent: OwnedDirectory; readonly name: string; readonly mode: number }
         | undefined;
@@ -229,19 +223,10 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
             yield* removeWorktreeAdmin(createdAdmin).pipe(Effect.ignore);
             yield* createdAdmin.close;
           }
-          if (moved && cleanupDestinationParent !== undefined && builtIdentity !== undefined) {
-            const info = yield* cleanupDestinationParent.stat(destinationName).pipe(Effect.result);
-            if (
-              info._tag === "Success" &&
-              info.success !== undefined &&
-              sameDirectoryIdentity(directoryIdentityOf(info.success), builtIdentity)
-            )
-              yield* cleanupDestinationParent.remove(destinationName).pipe(Effect.ignore);
-          } else if (cleanupFoldersParent !== undefined && builtIdentity !== undefined) {
-            const info = yield* cleanupFoldersParent.stat(buildName).pipe(Effect.result);
-            if (info._tag === "Success" && sameFolder(info.success, builtIdentity))
-              yield* cleanupFoldersParent.remove(buildName).pipe(Effect.ignore);
-          }
+          if (build !== undefined && destinationParent !== undefined)
+            yield* rollbackPrivateBuild({ build, destinationParent, destinationName, moved }).pipe(
+              Effect.ignore,
+            );
           if (removedDestination !== undefined) yield* recreateEmpty(removedDestination);
           for (const directory of [...createdParents].reverse())
             yield* directory.parent.removeEmpty(directory.name).pipe(Effect.ignore);
@@ -250,55 +235,34 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
       );
 
       return yield* Effect.gen(function* () {
-        const { destinationParent, buildParent, buildDirectory, beside } = yield* Effect.uninterruptible(
+        const opened = yield* Effect.uninterruptible(
           Effect.gen(function* () {
-            const destinationParent = yield* openDestinationParent(path, handles, createdParents);
-            cleanupDestinationParent = destinationParent;
-            const fail = (e: unknown) => Effect.fail(destinationFailure(path, e, outsideProjectAdvice));
-            const buildParentPath = dirname(hidden);
-            const foldersParent = samePath(buildParentPath, destinationParent.path)
-              ? destinationParent
-              : yield* openOwnedDirectory(buildParentPath);
-            if (foldersParent !== destinationParent) handles.push(foldersParent);
-            cleanupFoldersParent = foldersParent;
-            const existing = yield* foldersParent.stat(buildName).pipe(Effect.catch(fail));
-            if (existing !== undefined) {
-              if (!existing.isDirectory() || existing.isSymbolicLink())
-                return yield* invalidDestination(
-                  path,
-                  "The worktree's build folder is not its own real directory.",
-                  outsideProjectAdvice,
-                );
-              yield* foldersParent.remove(buildName).pipe(Effect.catch(fail));
-            }
-            let buildParent = foldersParent;
-            if (process.platform !== "win32") {
-              const session = yield* openOwnedDirectory(
-                yield* gitFs(() => realpath(repo.directory), "Could not open the private build folder."),
-              );
-              handles.push(session);
-              handles.push(yield* session.makeDirectory("probe", 0o777));
-              const tried = yield* session.move("probe", foldersParent, buildName).pipe(Effect.catch(fail));
-              if (tried === "moved") {
-                yield* foldersParent.removeEmpty(buildName).pipe(Effect.catch(fail));
-                const mirror = yield* session.makeDirectory("access", 0o777);
-                handles.push(mirror);
-                if (yield* mirror.inheritAccess(destinationParent))
-                  [buildParent, buildName] = [mirror, "checkout"];
-              }
-            }
-            const beside = buildParent === foldersParent;
-            const made = buildParent.makeDirectory(buildName, 0o777);
-            const buildDirectory = yield* beside ? made.pipe(Effect.catch(fail)) : made;
-            handles.push(buildDirectory);
-            builtIdentity = buildDirectory.identity;
-            cleanupFoldersParent = buildParent;
-            return { destinationParent, buildParent, buildDirectory, beside };
+            const parent = yield* openDestinationParent(path, handles, createdParents);
+            destinationParent = parent;
+            const privateBuild = yield* openPrivateBuild({
+              destinationParent: parent,
+              hidden,
+              session: repo.directory,
+              handles,
+              mode: 0o777,
+              errors: {
+                destinationFailure: (error) => destinationFailure(path, error, outsideProjectAdvice),
+                buildFolderNotDirectory: () =>
+                  invalidDestination(
+                    path,
+                    "The worktree's build folder is not its own real directory.",
+                    outsideProjectAdvice,
+                  ),
+              },
+            });
+            build = privateBuild;
+            return { destinationParent: parent, build: privateBuild };
           }),
         );
+        const { destinationParent: parent, build: active } = opened;
+        const { directory: buildDirectory, beside } = active;
 
-        const buildPath = join(buildParent.path, buildName);
-        const view = yield* openWorktreeView(host, repo, { head, workTree: buildPath });
+        const view = yield* openWorktreeView(host, repo, { head, workTree: active.path });
         yield* gitOutput(view.git, ["read-tree", "-m", "-u", head]).pipe(
           Effect.catchTag("GitRepositoryError", (failure) =>
             Effect.gen(function* () {
@@ -344,39 +308,38 @@ export const gitAddWorktree = Effect.fnUntraced(function* <E = never>(
 
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
-            removedDestination = yield* prepareDestination(path, destinationParent, destinationName);
-            const buildInfo = yield* buildParent.stat(buildName);
-            if (!sameFolder(buildInfo, buildDirectory.identity))
-              return yield* worktreeProblem(path, {
-                reason: "changed",
-                message: "The selected path is not the same linked Git worktree.",
-                remediation: "List worktrees again and inspect the selected checkout before retrying.",
-              });
-            if ((yield* destinationParent.stat(destinationName)) !== undefined)
-              return yield* invalidDestination(path, "The worktree destination is no longer empty.");
-            const result = yield* buildParent.move(buildName, destinationParent, destinationName);
-            if (result === "cross-device")
-              return yield* invalidDestination(
-                path,
-                "The worktree destination is on a different file system from its build folder.",
-                outsideProjectAdvice,
-              );
-            if (result === "files-open")
-              return yield* repositoryError(
-                "git-failed",
-                "Windows could not move the worktree into place because another program has its files open.",
-                [hidden],
-              );
-            moved = true;
-            const placed = yield* destinationParent.stat(destinationName);
-            if (!sameFolder(placed, buildDirectory.identity))
-              return yield* worktreeProblem(path, {
-                reason: "changed",
-                message: "The selected path is not the same linked Git worktree.",
-                remediation: "List worktrees again and inspect the selected checkout before retrying.",
-              });
-            if (removedDestination !== undefined) yield* buildDirectory.setMode(removedDestination.mode);
-            yield* buildDirectory.close;
+            removedDestination = yield* prepareDestination(path, parent, destinationName);
+            yield* placePrivateBuild({
+              build: active,
+              destinationParent: parent,
+              destinationName,
+              ...(removedDestination === undefined ? {} : { mode: removedDestination.mode }),
+              onMoved: () => {
+                moved = true;
+              },
+              errors: {
+                movedFolderChanged: () =>
+                  worktreeProblem(path, {
+                    reason: "changed",
+                    message: "The selected path is not the same linked Git worktree.",
+                    remediation: "List worktrees again and inspect the selected checkout before retrying.",
+                  }),
+                destinationExists: () =>
+                  invalidDestination(path, "The worktree destination is no longer empty."),
+                crossDevice: () =>
+                  invalidDestination(
+                    path,
+                    "The worktree destination is on a different file system from its build folder.",
+                    outsideProjectAdvice,
+                  ),
+                filesOpen: () =>
+                  repositoryError(
+                    "git-failed",
+                    "Windows could not move the worktree into place because another program has its files open.",
+                    [hidden],
+                  ),
+              },
+            });
           }),
         );
         yield* publishWorktreeGitdir(admin, path);
