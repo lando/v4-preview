@@ -1,0 +1,14 @@
+{
+  "revision": "60e23e3d291560c759132309bcd944f490513622",
+  "tree": "4bd81f68d90aff087a87411cceba6f803452a494",
+  "platform": "linux-x64",
+  "bun": "1.5.0",
+  "bun_revision": "9749a871a",
+  "bun_sha256": "323303f7f3d43ff465f76d452a6a3a4a95c1493f76a4441b3f819f9a4e197f63",
+  "lock_sha256": "4af4dd9c9782ebc34cdcc7515f3110e5b1b26510f48f5aff83195ddc1d14432c",
+  "source_receipt": "09cc6d570bacb5b77111055d7a9c4f7eecab0e83917a582b606861f2aacf234a",
+  "capture_executable_sha256": "465f339db03e5a445091ffcc93bb262410513dbf18ddcf81b4c68db854655127",
+  "capture_executable_bytes": 278194704,
+  "embedded_helper": "compile-only upstream test stubs",
+  "compiled_cases": 18
+}

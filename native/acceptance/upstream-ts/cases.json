@@ -1,0 +1,228 @@
+[
+  {
+    "id": "version",
+    "argv": [
+      "--version"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": []
+  },
+  {
+    "id": "help",
+    "argv": [
+      "--help"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": [
+      "cache",
+      "data"
+    ]
+  },
+  {
+    "id": "invalid",
+    "argv": [
+      "oracle:no-such-command",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 2,
+    "may_write": [
+      "cache",
+      "data"
+    ]
+  },
+  {
+    "id": "invocation-summary",
+    "argv": [
+      "app:config",
+      "--summary"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": [
+      "data"
+    ]
+  },
+  {
+    "id": "host-approval",
+    "argv": [
+      "app:start",
+      "--dry-run",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n    volumes: ['../shared:/mnt/shared:ro']\n",
+    "environment": {},
+    "status": 1,
+    "may_write": []
+  },
+  {
+    "id": "named-env-unset",
+    "argv": [
+      "app:start",
+      "--dry-run",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n    environment: {ORACLE_VALUE: \"{{ env.ORACLE_NAMED }}\"}\n",
+    "environment": {},
+    "status": 1,
+    "may_write": []
+  },
+  {
+    "id": "named-env-set",
+    "argv": [
+      "app:start",
+      "--dry-run",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n    environment: {ORACLE_VALUE: \"{{ env.ORACLE_NAMED }}\"}\n",
+    "environment": {
+      "ORACLE_NAMED": "OracleCanaryValue"
+    },
+    "status": 1,
+    "may_write": []
+  },
+  {
+    "id": "secret-plan",
+    "argv": [
+      "app:start",
+      "--dry-run",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n    environment: {ORACLE_VALUE: \"{{ secret.ORACLE_NAMED }}\"}\n",
+    "environment": {},
+    "status": 1,
+    "may_write": []
+  },
+  {
+    "id": "invalid-trust-flag",
+    "argv": [
+      "app:trust",
+      "--list",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 2,
+    "may_write": []
+  },
+  {
+    "id": "engine-info",
+    "argv": [
+      "app:info",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 1,
+    "may_write": [
+      "cache",
+      "data"
+    ]
+  },
+  {
+    "id": "checkpoints-list",
+    "argv": [
+      "app:checkpoint:list",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": [
+      "data"
+    ]
+  },
+  {
+    "id": "worktree-help",
+    "argv": [
+      "app:worktree:create",
+      "--help"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": []
+  },
+  {
+    "id": "destroy-preview",
+    "argv": [
+      "app:destroy",
+      "--dry-run",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": []
+  },
+  {
+    "id": "cleanup-help",
+    "argv": [
+      "apps:gc",
+      "--help"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": []
+  },
+  {
+    "id": "secret-store-reference",
+    "argv": [
+      "app:start",
+      "--dry-run",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n    environment: {ORACLE_VALUE: '${secret:ORACLE_NAMED}'}\n",
+    "environment": {},
+    "status": 1,
+    "may_write": []
+  },
+  {
+    "id": "secret-store-present",
+    "argv": [
+      "app:start",
+      "--dry-run",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n    environment: {ORACLE_VALUE: '${secret:ORACLE_NAMED}'}\n",
+    "environment": {
+      "LANDO_SECRET_ORACLE_NAMED": "OracleCanaryValue"
+    },
+    "status": 1,
+    "may_write": []
+  },
+  {
+    "id": "trust-list",
+    "argv": [
+      "app:trust",
+      "list",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 0,
+    "may_write": [
+      "data"
+    ]
+  },
+  {
+    "id": "worktrees-list",
+    "argv": [
+      "app:worktree:list",
+      "--format=json"
+    ],
+    "landofile": "name: oracle\nservices:\n  web:\n    type: node:22\n",
+    "environment": {},
+    "status": 1,
+    "may_write": [
+      "data"
+    ]
+  }
+]

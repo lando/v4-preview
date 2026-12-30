@@ -1,0 +1,92 @@
+{
+  "version": {
+    "status": 0,
+    "stdout": "4.0.0-dev+60e23e3d2\n",
+    "stderr": ""
+  },
+  "help": {
+    "status": 0,
+    "stdout": "Lando  4.0.0-dev+60e23e3d2  linux-x64\n\nUSAGE\n  lando <command> [flags]\n\nCOMMON\n  start    Start the current Lando app. (app:start)\n  stop     Stop the current Lando app. (app:stop)\n  restart  Restart the current app (stop + start). (app:restart)\n  rebuild  Rebuild artifacts and restart the current app. (app:rebuild)\n  destroy  Destroy the current Lando app and its data volumes, including databases. (app:destroy)\n  info     Print provider-neutral runtime info for the current app. (app:info)\n  check    Re-run the URL checks for the running app. (app:check)\n  logs     Stream logs from the current app. (app:logs)\n  exec     Run a command in a Lando service. (app:exec)\n  ssh      Open an interactive shell in a Lando service (alias of `exec --tty --interactive` with bash when present, otherwise sh). (app:ssh)\n  init     Generate a new Lando app. (apps:init)\n  list     List Lando apps applied across discovered providers on this host. (apps:list)\n  setup    Run host setup (provider, CA, router, shell integration). (meta:setup)\n  doctor   Run diagnostics for app config, host/provider setup, and plugin-contributed checks. (meta:doctor)\n\nTHIS APP\n  app:npm  Run npm inside the web service.\n  app:npx  Run npx inside the web service.\n\nMORE\n  lando help app             Config, remotes, share, includes\n  lando help apps            Poweroff and scratch apps\n  lando help meta            Config, setup, updates, and diagnostics\n  lando help plugin          Install and author plugins\n  lando help global          Host-level global app\n  lando help recipes         Bundled recipes\n  lando help scratch         Short-lived scratch apps.\n  lando help agent           Project-local agent skill packs for this app.\n  lando help checkpoint      Capture, inspect, and restore checkpoints of app data.\n  lando help snapshots       Inspect and clean up provider snapshot data.\n  lando help sources         Inspect and clean up the remote source cache.\n  lando help storage         Inspect, reset, and prune this app's data volumes.\n  lando help templates       Inspect project templates.\n  lando help worktree        Manage isolated Lando apps in linked Git worktrees.\n  lando help db              Bundled database import, export, snapshot, restore, and reset commands.\n  lando help github-actions  Offline GitHub Actions workflow inspection and planning for Lando.\n  lando help profile         The opinionated `lando` service base.\n  lando help schedule        Bundled per-service scheduled jobs for Lando.\n  lando help --all           Every command and alias\n  lando <command> --help\n",
+    "stderr": ""
+  },
+  "invalid": {
+    "status": 2,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"cli:unknown-command\",\"ok\":false,\"error\":{\"_tag\":\"UnknownCommandError\",\"message\":\"Unknown command \\\"oracle:no-such-command\\\".\",\"remediation\":\"Run `lando help --all` to list commands.\",\"commandToken\":\"oracle:no-such-command\",\"suggestions\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "invocation-summary": {
+    "status": 0,
+    "stdout": "app\toracle\nservices\tweb\nlayers\t.lando.yml\n",
+    "stderr": ""
+  },
+  "host-approval": {
+    "status": 1,
+    "stdout": "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"app:start\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`.\",\"appRoot\":\"<FIXTURE_ROOT>/app\",\"items\":[{\"kind\":\"bind-mount\",\"file\":\"<FIXTURE_ROOT>/app/.lando.yml\",\"path\":[\"services\",\"web\",\"volumes\",0],\"detail\":[\"Let service web read <FIXTURE_ROOT>/shared\",\"  The service sees it as /mnt/shared.\"],\"outside\":[{\"path\":\"<FIXTURE_ROOT>/shared\",\"leadsTo\":{\"kind\":\"path\",\"target\":\"<FIXTURE_ROOT>/shared\"}}]}]},\"warnings\":[],\"deprecations\":[]}}\n",
+    "stderr": ""
+  },
+  "named-env-unset": {
+    "status": 1,
+    "stdout": "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"app:start\",\"ok\":false,\"error\":{\"_tag\":\"ConfigExpressionError\",\"message\":\"env.ORACLE_NAMED is not set.\",\"remediation\":\"Set ORACLE_NAMED, or give a default, such as default(env.ORACLE_NAMED, '0').\",\"expression\":\"{{ env.ORACLE_NAMED }}\",\"path\":[\"services\",\"web\",\"environment\",\"ORACLE_VALUE\"],\"filePath\":\"<FIXTURE_ROOT>/app/.lando.yml\",\"missingValue\":\"env.ORACLE_NAMED\",\"source\":{\"file\":\"<FIXTURE_ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"services\",\"web\",\"environment\",\"ORACLE_VALUE\"]}},\"warnings\":[],\"deprecations\":[]}}\n",
+    "stderr": ""
+  },
+  "named-env-set": {
+    "status": 1,
+    "stdout": "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"app:start\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`.\",\"appRoot\":\"<FIXTURE_ROOT>/app\",\"items\":[{\"kind\":\"environment\",\"file\":\"<FIXTURE_ROOT>/app/.lando.yml\",\"path\":[\"services\",\"web\",\"environment\",\"ORACLE_VALUE\"],\"detail\":[\"Read ORACLE_NAMED from your environment\"]}]},\"warnings\":[],\"deprecations\":[]}}\n",
+    "stderr": ""
+  },
+  "secret-plan": {
+    "status": 1,
+    "stdout": "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"app:start\",\"ok\":false,\"error\":{\"_tag\":\"LandofileValidationError\",\"message\":\"services.web.environment.ORACLE_VALUE: Expression references unknown scope \\\"secret\\\".\",\"remediation\":\"Did you mean \\\"secrets\\\"?\",\"issues\":[{\"path\":[\"services\",\"web\",\"environment\",\"ORACLE_VALUE\"],\"message\":\"Expression references unknown scope \\\"secret\\\".\",\"suggestion\":\"Did you mean \\\"secrets\\\"?\",\"source\":{\"file\":\"<FIXTURE_ROOT>/app/.lando.yml\",\"layer\":\"canonical\",\"path\":[\"services\",\"web\",\"environment\",\"ORACLE_VALUE\"]}}],\"file\":\"<FIXTURE_ROOT>/app/.lando.yml\"},\"warnings\":[],\"deprecations\":[]}}\n",
+    "stderr": ""
+  },
+  "invalid-trust-flag": {
+    "status": 2,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:trust\",\"ok\":false,\"error\":{\"_tag\":\"UnknownCliFlagError\",\"message\":\"Nonexistent flag: --list\",\"remediation\":\"Remove the unknown flag or run the command with --help to inspect supported flags.\",\"flag\":\"--list\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "engine-info": {
+    "status": 1,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:info\",\"ok\":false,\"error\":{\"_tag\":\"ProviderUnavailableError\",\"message\":\"The Podman socket \\\"<FIXTURE_ROOT>/no-engine.sock\\\" is not reachable.\",\"remediation\":\"Ensure your user-installed Podman is running (e.g. `systemctl --user start podman.socket` on Linux). Verify the socket path or `DOCKER_HOST` env. Run `lando doctor` for a full diagnostic.\",\"providerId\":\"podman\",\"operation\":\"capabilities\",\"cause\":{\"providerId\":\"podman\",\"operation\":\"podman-api\",\"details\":{\"method\":\"GET\",\"path\":\"/libpod/info\"},\"cause\":{\"kind\":\"connect\",\"operation\":\"podman-api\",\"details\":{\"method\":\"GET\",\"path\":\"/libpod/info\"},\"_tag\":\"ContainerTransportError\",\"message\":\"Failed to connect to the container runtime socket.\",\"remediation\":\"Run `lando doctor` to check the container runtime, then retry the command.\"},\"_tag\":\"ProviderUnavailableError\",\"message\":\"Failed to connect to the container runtime socket.\",\"remediation\":\"Run `lando doctor --provider=podman` to inspect the Podman socket, then retry the failing command.\"}},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "checkpoints-list": {
+    "status": 0,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:checkpoint:list\",\"ok\":true,\"result\":{\"checkpoints\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "worktree-help": {
+    "status": 0,
+    "stdout": "Create or adopt a Git worktree as an isolated Lando app.\n\nUSAGE\n  lando worktree:create [flags] <NAME>\n\nALIASES\n  app:worktree:create\n\nFLAGS\n  --adopt                    Configure an existing linked Git worktree at --path.\n  --branch <value>           Git branch to check out or create.\n  --copy-local               Copy the source app's local YAML overrides.\n  --from-checkpoint <value>  Seed the worktree from this source app checkpoint.\n  --from-ref <value>         Starting Git ref for a new branch (default: HEAD).\n  --path <value>             Worktree directory (default: a sibling of the current checkout).\n  --profile <value>          Service profile to select (repeatable).\n  --seed-data                Seed the worktree from the source app's data.\n  --start                    Start the worktree app.\n\nARGUMENTS\n  name  Worktree name. [required]\n\nGlobal flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    "stderr": ""
+  },
+  "destroy-preview": {
+    "status": 0,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:destroy\",\"ok\":true,\"result\":{\"dryRun\":true,\"root\":\"<FIXTURE_ROOT>/app\",\"target\":{\"kind\":\"app\"},\"actions\":{\"containers\":\"remove\",\"networks\":\"remove\",\"routes\":\"withdraw\",\"dataVolumes\":\"remove\",\"snapshots\":\"keep\",\"checkpoints\":\"keep\",\"cacheVolumes\":\"keep\",\"builtImages\":\"keep\",\"snapshotScope\":\"all-providers\"},\"inventory\":{\"providers\":[{\"providerId\":\"lando\",\"recorded\":[],\"runtime\":{\"state\":\"unknown\"}},{\"providerId\":\"docker\",\"recorded\":[],\"runtime\":{\"state\":\"unknown\"}},{\"providerId\":\"podman\",\"recorded\":[],\"runtime\":{\"state\":\"unknown\"}}],\"snapshots\":0,\"checkpoints\":0},\"deferredChecks\":[\"ownership\",\"in-use\",\"file-sync\",\"lifecycle-hooks\"]},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "cleanup-help": {
+    "status": 0,
+    "stdout": "Report or clean up apps whose folders no longer exist and leftovers of deleted Lando data roots.\n\nDestructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.\n\nUSAGE\n  lando apps:gc [flags]\n\nFLAGS\n  --approve <value>   With --prune, remove the selected folder's listed backups, orphaned data-root resources or private runtime storage by token (repeatable). Omit --yes to skip general cleanup. Exit 1 if a token matches nothing.\n  --provider <value>  Inspect and clean up only this provider.\n  --prune             Confirm once, then clean up the reported missing app roots, orphaned data-root leftovers, and verified private runtime storage.\n  --purge             Delete data volumes and file-sync copies, plus listed checkpoints and snapshots unless --provider is set.\n  --purge-caches      Delete cache volumes and built images.\n  --volumes           Delete data volumes and file-sync copies of app files.\n  --yes, -y           Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.\n\nGlobal flags (--format (text, json, yaml), --json [fields], --jq, --renderer, --color, --verbose, --log-level, --debug, --trace) work anywhere before `--`.\n",
+    "stderr": ""
+  },
+  "secret-store-reference": {
+    "status": 1,
+    "stdout": "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"app:start\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`.\",\"appRoot\":\"<FIXTURE_ROOT>/app\",\"items\":[{\"kind\":\"secret-reference\",\"file\":\"<FIXTURE_ROOT>/app/.lando.yml\",\"path\":[\"services\",\"web\",\"environment\",\"ORACLE_VALUE\"],\"detail\":[\"Read the secret ORACLE_NAMED\"]}]},\"warnings\":[],\"deprecations\":[]}}\n",
+    "stderr": ""
+  },
+  "secret-store-present": {
+    "status": 1,
+    "stdout": "{\"_tag\":\"result\",\"envelope\":{\"apiVersion\":\"v4\",\"command\":\"app:start\",\"ok\":false,\"error\":{\"_tag\":\"HostApprovalRequiredError\",\"message\":\"This project needs your approval to use your computer.\",\"remediation\":\"Review the listed items, then run `lando app:trust`.\",\"appRoot\":\"<FIXTURE_ROOT>/app\",\"items\":[{\"kind\":\"secret-reference\",\"file\":\"<FIXTURE_ROOT>/app/.lando.yml\",\"path\":[\"services\",\"web\",\"environment\",\"ORACLE_VALUE\"],\"detail\":[\"Read the secret ORACLE_NAMED\"]}]},\"warnings\":[],\"deprecations\":[]}}\n",
+    "stderr": ""
+  },
+  "trust-list": {
+    "status": 0,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:trust\",\"ok\":true,\"result\":{\"action\":\"list\",\"roots\":[]},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  },
+  "worktrees-list": {
+    "status": 1,
+    "stdout": "{\"apiVersion\":\"v4\",\"command\":\"app:worktree:list\",\"ok\":false,\"error\":{\"_tag\":\"AppWorktreeError\",\"message\":\"Could not locate this checkout's Git common directory.\",\"remediation\":\"Run the command inside a local Git worktree with its repository available.\",\"reason\":\"not-a-repository\",\"path\":\"<FIXTURE_ROOT>/app\"},\"warnings\":[],\"deprecations\":[]}\n",
+    "stderr": ""
+  }
+}
