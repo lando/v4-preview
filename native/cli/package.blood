@@ -24,5 +24,7 @@ Package {
         Dep { name: "configcli", caps: [.Fs, .Env, .Stdio] }
         Dep { name: "state", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "trust", caps: [.Fs, .Env, .Clock, .Process], allow_ffi: true }
+        Dep { name: "plan", caps: [] }
     ]
 }

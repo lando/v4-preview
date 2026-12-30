@@ -213,6 +213,10 @@ fn collect_exposures(input: ProjectInput, source: state.Json, facts: ObservedFac
                 "Could not verify the host agent socket and forwarding settings."))
         }
     }
+    let inherited_proxy = for variable in ["http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"] {
+        if facts.names.contains(variable) { break true }
+    } else { false }
+    if !inherited_proxy { return }
     for name in input.plan.services.keys_view() {
         let addresses: Vec<Vec<str>> = [["services", name.clone(), "outboundProxy", "inherit"],
             ["serviceDefaults", "outboundProxy", "inherit"]]

@@ -84,8 +84,10 @@ fn script_approvals(facts: ObservedFacts, operation: Operation) -> Vec<Discovere
         match item {
             .Ready(script) => if select_script(operation, script.relative) {
                 let file = std.path.join(facts.root.path(), ".lando/scripts/${script.relative}")
+                let name = script_name(script.relative)
+                let action = if name.is_empty() { "Run this script" } else { "Run this script when you use `lando $name`" }
                 out.push(.Grant(script_grant(script.relative, script.physical, script.bytes,
-                    ApprovalItem { kind: "script", file, detail: ["Run this project script", "  A change to it asks again."] })))
+                    ApprovalItem { kind: "script", file, detail: [action, "  A change to it asks again."] })))
             },
             .Unreviewable { relative, file, reason } => if select_script(operation, relative) {
                 out.push(unreviewable(ApprovalItem { kind: "script", file: file.clone() }, reason))

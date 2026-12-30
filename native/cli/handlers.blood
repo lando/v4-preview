@@ -13,6 +13,7 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "app:config" { return .Some(authored(id, inv)) }
     if id == "app:config:validate" { return .Some(authored(id, inv)) }
     if id == "app:config:lint" { return .Some(lint(inv)) }
+    if id == "app:trust" { return .Some(app_trust(inv)) }
     if id == "experimental:config:fold" { return .Some(fold(inv)) }
     .None
 }

@@ -159,6 +159,9 @@ fn event_lando(code: CodeSources, step: state.Json, id: str, item: ApprovalItem,
                 return .None
             }
             if event_task(code, name, item, mut out) { return .Some(paths) }
+            if code.tasks.get(name).is_none() {
+                out.push(unreviewable(item, "Could not verify whether an installed command owns this name."))
+            }
             return .None
         }
         if id.contains(":") { return .Some(paths) }
@@ -205,7 +208,9 @@ fn event_task(code: CodeSources, name: str, item: ApprovalItem, mut out: Vec<Dis
         for approval in script_approvals(code.facts, .Script { relative }) { out.push(approval.clone()) }
         return true
     }
-    out.push(unreviewable(item, "Could not verify the event's tooling or installed command."))
+    if code.facts.script_inventory_failure.is_some() {
+        out.push(unreviewable(item, "Could not determine whether the event reaches a project script."))
+    }
     false
 }
 

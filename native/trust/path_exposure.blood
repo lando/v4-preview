@@ -1,8 +1,9 @@
 namespace trust
 
 enum PathExposure {
-    Path,
-    Bind { target: str, read_only: bool, excludes: Vec<str> },
+    EnvironmentFile { service: Option<str> },
+    BuildContext { service: str },
+    Bind { service: str, target: str, read_only: bool, excludes: Vec<str> },
     Secret { service: str, destination: state.Json, uid: i64, gid: i64, mode: i64 },
 }
 
@@ -14,11 +15,7 @@ struct PathUse {
 }
 
 fn absolute(source: str, base: str) -> str {
-    if std.path.is_abs(source) { source.clone() } else { std.path.join(base, source) }
-}
-
-fn path_use(source: str, scope: str, item: ApprovalItem, root: str) -> PathUse {
-    PathUse { source: absolute(source, root), scope: scope.clone(), item: item.clone(), digest: .Path }
+    std.path.normalize(if std.path.is_abs(source) { source.clone() } else { std.path.join(base, source) })
 }
 
 fn env_files(input: ProjectInput, value: state.Json, path: Vec<state.Json>, mut out: Vec<PathUse>) {
@@ -28,7 +25,9 @@ fn env_files(input: ProjectInput, value: state.Json, path: Vec<state.Json>, mut 
             if rows[i] is .Str(source) {
                 let at = path.clone()
                 at.push(.Num(std.text.show(i)))
-                out.push(path_use(source, scope, item_at(input, "env-file", at), input.plan.root))
+                let service: Option<str> = if path.len() > 2 { path[1].as_str_value() } else { .None }
+                out.push(PathUse { source: absolute(source, input.plan.root), scope: scope.clone(),
+                    item: item_at(input, "env-file", at), digest: .EnvironmentFile { service } })
             }
         }
     }
@@ -55,6 +54,54 @@ fn bind_item(input: ProjectInput, authored: state.Json, name: str, target: str) 
     item_at(input, "bind-mount", key_path(["services", name.clone(), "mounts"]))
 }
 
+struct AuthoredBind {
+    source: str
+    target: str
+    read_only: bool
+    excludes: Vec<str> = []
+}
+
+fn authored_bind(value: state.Json) -> Option<AuthoredBind> {
+    if value is .Str(text) {
+        let pieces = text.split(":")
+        if pieces.len() < 2 || pieces.len() > 3 { return .None }
+        let source = pieces[0]
+        if !(source.starts_with("/") || source.starts_with("./") || source.starts_with("../") ||
+            source == "." || source == ".." || source.starts_with("~/")) { return .None }
+        let read_only = pieces.len() == 3 && pieces[2].split(",").contains("ro")
+        return .Some(AuthoredBind { source: source.clone(), target: pieces[1].clone(), read_only })
+    }
+    let kind = string_at(value, "type") ?? "bind"
+    if kind != "bind" { return .None }
+    let source = string_at(value, "source") ?? return .None
+    let target = string_at(value, "target") ?? return .None
+    let read_only = value.get("readOnly") == .Some(.Bool(true))
+    let excludes: Vec<str> = []
+    for entry in array(value.get("excludes")) {
+        if entry is .Str(text) { excludes.push(text.clone()) }
+    }
+    .Some(AuthoredBind { source, target, read_only, excludes })
+}
+
+fn review_authored_binds(input: ProjectInput, service: plan.ServicePlan, authored: state.Json, mut out: Vec<PathUse>) {
+    let volumes = array(authored.get("volumes"))
+    for i in 0..volumes.len() {
+        let .Some(bind) = authored_bind(volumes[i]) else { continue }
+        let source = absolute(bind.source, input.plan.root)
+        let represented = for mount in service.mounts {
+            if mount is .Bind { value } && value.origin == .Some(.Authored) &&
+                absolute(value.source, input.plan.root) == source && value.target == bind.target &&
+                value.read_only == bind.read_only && (value.excludes.clone() ?? []) == bind.excludes { break true }
+        } else { false }
+        if represented { continue }
+        let at = key_path(["services", service.name.clone(), "volumes"])
+        at.push(.Num(std.text.show(i)))
+        out.push(PathUse { source, scope: "bind:${service.name}:${bind.target}", item: item_at(input, "bind-mount", at),
+            digest: .Bind { service: service.name.clone(), target: bind.target, read_only: bind.read_only, excludes: bind.excludes },
+        })
+    }
+}
+
 fn path_uses(input: ProjectInput) -> Vec<PathUse> {
     let out: Vec<PathUse> = []
     let source = tree(input) ?? return out
@@ -71,10 +118,12 @@ fn path_uses(input: ProjectInput) -> Vec<PathUse> {
         if authored.get("build") is .Some(build) {
             let context = build.as_str_value().unwrap_or(string_at(build, "context") ?? "")
             if !context.is_empty() {
-                out.push(path_use(context, "build-context:$name", item_at(input, "build-context",
-                    key_path(["services", name.clone(), "build", "context"])), root))
+                out.push(PathUse { source: absolute(context, root), scope: "build-context:$name",
+                    item: item_at(input, "build-context", key_path(["services", name.clone(), "build", "context"])),
+                    digest: .BuildContext { service: name.clone() } })
             }
         }
+        review_authored_binds(input, service, authored, mut out)
         for mount in service.mounts {
             if mount is .Bind { value } {
                 let item = bind_item(input, authored, name, value.target)
@@ -83,7 +132,7 @@ fn path_uses(input: ProjectInput) -> Vec<PathUse> {
                 if value.origin == .Some(.Authored) || (value.role.is_none() && inside(root, source_path)) {
                     out.push(PathUse {
                         source: source_path.clone(), scope: "bind:$name:${value.target}", item: item.clone(),
-                        digest: .Bind { target: value.target.clone(), read_only: value.read_only, excludes: value.excludes.clone() ?? [] },
+                        digest: .Bind { service: name.clone(), target: value.target.clone(), read_only: value.read_only, excludes: value.excludes.clone() ?? [] },
                     })
                 }
                 for include in value.includes ?? [] {
@@ -94,7 +143,7 @@ fn path_uses(input: ProjectInput) -> Vec<PathUse> {
                         authored.get_path(["appMount", "readOnly"]) == .Some(.Bool(true)))
                     out.push(PathUse {
                         source: subset, scope: "bind:$name:$target", item: item.clone(),
-                        digest: .Bind { target, read_only, excludes },
+                        digest: .Bind { service: name.clone(), target, read_only, excludes },
                     })
                 }
             }
@@ -123,6 +172,51 @@ fn path_uses(input: ProjectInput) -> Vec<PathUse> {
     out
 }
 
+fn shown(text: str) -> str {
+    let punctuation = std.bytes.of_str("_./\\:@%+=,~-")
+    let bare = for b in std.bytes.of_str(text) {
+        if !(b >= 65 && b <= 90 || b >= 97 && b <= 122 || b >= 48 && b <= 57 || punctuation.contains(b)) { break false }
+    } else { true }
+    if bare && !text.is_empty() { text.clone() } else { std.json.encode(text).replace("`", "\\u0060") }
+}
+
+fn outside_lines(use: PathUse, physical: str) -> Vec<str> {
+    let place = shown(physical)
+    let lines: Vec<str> = match use.digest {
+        .EnvironmentFile { service } => {
+            let subject = if service is .Some(name) { "service ${shown(name)}" } else { "every service of the app" }
+            ["Let $subject read $place", "  Its values become environment variables in the container."]
+        },
+        .BuildContext { service } => ["Build the image of service ${shown(service)} from $place",
+            "  The image can get every file in that folder."],
+        .Bind { service, target, read_only, excludes } => {
+            let access = if read_only { "read" } else { "read and change" }
+            let lines: Vec<str> = ["Let service ${shown(service)} $access $place", "  The service sees it as ${shown(target)}."]
+            if !excludes.is_empty() { lines.push("  Not included: ${std.text.join(excludes.map { path => shown(path) }, ", ")}.") }
+            let file = std.path.file_name(physical) ?? ""
+            if file == "docker_engine" || (file.ends_with(".sock") &&
+                (file.starts_with("docker") || file.starts_with("podman") || file.starts_with("containerd"))) {
+                lines.push("  This socket controls a container engine.")
+                lines.push("  It gives the service almost full control of this computer, even read-only.")
+            } else if file.ends_with(".sock") {
+                lines.push("  This is a socket, so the service can talk to the program behind it.")
+            }
+            lines
+        },
+        .Secret { service, destination, .. } => {
+            let lines: Vec<str> = ["Let service ${shown(service)} read $place"]
+            let address = array(.Some(destination.clone()))
+            if address.len() == 2 && address[1] is .Str(name) {
+                let when = if address[0] == .Str("build") { " while its image is built" } else { "" }
+                lines.push("  The service sees it as ${shown(name)}$when.")
+            }
+            lines
+        },
+    }
+    if use.source != physical { lines.push("  The project calls it ${shown(use.source)}, which leads there.") }
+    lines
+}
+
 fn path_approval(use: PathUse, facts: ObservedFacts) -> Option<DiscoveredApproval> {
     if templated(use.source) {
         return .Some(unreviewable(use.item, "Could not resolve the authored host path."))
@@ -133,14 +227,16 @@ fn path_approval(use: PathUse, facts: ObservedFacts) -> Option<DiscoveredApprova
     }
     if inside(facts.root.path(), physical) { return .None }
     let item = use.item.clone()
+    item.detail = outside_lines(use, physical)
     item.outside = .Some(.List([.Obj([
         put("path", use.source),
         state.Field { key: "leadsTo", value: .Obj([put("kind", "path"), put("target", physical)]) },
     ])]))
     let scope = use.scope.clone()
     match use.digest {
-        .Path => .Some(.Grant(ProjectGrant { scope, item, first: exposure_digest(.Str(physical)) })),
-        .Bind { target, read_only, excludes } => {
+        .EnvironmentFile { .. } | .BuildContext { .. } =>
+            .Some(.Grant(ProjectGrant { scope, item, first: exposure_digest(.Str(physical)) })),
+        .Bind { target, read_only, excludes, .. } => {
             let read = exposure_digest(.List([.Str("read"), .Str(target.clone()), .Str(physical.clone()), .List(key_path(excludes))]))
             let write: Vec<Digest> = if read_only { [] } else { [
                 exposure_digest(.List([.Str("write"), .Str(target.clone()), .Str(physical), .List(key_path(excludes))]))
