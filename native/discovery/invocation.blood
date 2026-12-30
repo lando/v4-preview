@@ -99,13 +99,25 @@ priv struct StaticObservation {
     paths: Roots, source: Authored, record: Record, body: str, services: Vec<StaticService>
 }
 
-priv fn static_observation(version: str, reader: bool) -> Option<StaticObservation> needs { Startup, std.sys.Fs, std.sys.Env } {
-    if version.trim().is_empty() || !safe_text(version) { return .None }
+priv struct InvocationRoots {
+    frame: support.EnvironmentNames, opt_out: support.TelemetryOptOut, paths: Roots
+}
+
+priv fn invocation_roots() -> Option<InvocationRoots> needs { Startup, std.sys.Env } {
     let .Some(frame) = startup_frame() else { return .None }
     let .Ok(value) = try std.sys.Env.var_strict("LANDO_CONFIG__TELEMETRY__ENABLED") else { return .None }
     let opt_out = support.telemetry_opt_out(frame, value)
     if !(opt_out is .Explicit) { return .None }
     let .Some(paths) = startup_roots(frame, opt_out) else { return .None }
+    .Some(InvocationRoots { frame, opt_out, paths })
+}
+
+priv fn static_observation(version: str, reader: bool, invocation: InvocationRoots)
+    -> Option<StaticObservation> needs { Startup, std.sys.Fs, std.sys.Env } {
+    if version.trim().is_empty() || !safe_text(version) { return .None }
+    let frame = invocation.frame
+    let opt_out = invocation.opt_out
+    let paths = invocation.paths
     if reader && Startup.directory(paths.cache, 0) != 1 { return .None }
     let .Some(system) = system_plugins_with_opt_out(paths, opt_out) else { return .None }
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .None }
@@ -165,7 +177,7 @@ priv fn static_observation(version: str, reader: bool) -> Option<StaticObservati
     let .Some(now) = read_authored(root) else { return .None }
     if now != source { return .None }
     let services: Vec<StaticService> = if reader { [] } else { static_service_results(config_data, manifest) }
-    .Some(StaticObservation { paths, source, record, body, services })
+    .Some(StaticObservation { paths: paths.clone(), source, record, body, services })
 }
 
 priv fn generation_key(observation: StaticObservation) -> str {
@@ -176,8 +188,8 @@ priv fn generation_key(observation: StaticObservation) -> str {
     "${root_hash[0..12]}-$generation"
 }
 
-priv fn acquire_index(version: str) -> Option<Index> needs { Startup, std.sys.Fs, std.sys.Env } {
-    let .Some(observation) = static_observation(version, true) else { return .None }
+priv fn acquire_index(version: str, invocation: InvocationRoots) -> Option<Index> needs { Startup, std.sys.Fs, std.sys.Env } {
+    let .Some(observation) = static_observation(version, true, invocation) else { return .None }
     let key = generation_key(observation)
     let cache = observation.paths.cache
     let root = observation.record.root
@@ -197,7 +209,8 @@ pub struct StaticRefresh { app: str, tasks: u64, path: str, services: Vec<Static
 
 pub fn refresh_invocation(version: str) -> Option<StaticRefresh>
     needs { Startup, StaticCacheWriter, std.sys.Env, std.sys.Fs } {
-    let .Some(observation) = static_observation(version, false) else { return .None }
+    let .Some(invocation) = invocation_roots() else { return .None }
+    let .Some(observation) = static_observation(version, false, invocation) else { return .None }
     let root = observation.record.root
     let cache = observation.paths.cache
     let key = generation_key(observation)
@@ -224,7 +237,22 @@ pub fn invocation_completion(args: Vec<str>, version: str) -> u8 needs { Startup
         pos.len() > 6 || i == 0 || pos != "$i" || i > args.len()-4 {
         return complete_readonly(args, version, .None)
     }
-    let view = acquire_index(version)
-    let index = view ?? Index { status: "unproven" }
+    let index = invocation_index(version)
     output(answer(args.slice(5, 4+i), at(args, 4+i), index))
+}
+
+priv fn invocation_index(version: str) -> Index needs { Startup, std.sys.Env, std.sys.Fs } {
+    let fallback = Index { status: "unproven" }
+    let .Some(invocation) = invocation_roots() else { return fallback }
+    let .Some(current) = acquire_index(version, invocation) else {
+        // A cache miss cannot distinguish a known outside cwd from an app
+        // with no usable index. Recover only this protocol distinction from
+        // the established marker and stop-file metadata predicates.
+        // Never use the resulting path to read cache or authored payloads.
+        match try find_app(".", invocation.paths.data) {
+            .Ok(.None) => return Index { status: "outside" },
+            _ => return fallback,
+        }
+    }
+    current
 }
