@@ -346,7 +346,7 @@ fn Site.keep_routes(site: Site, record: plan.AppliedAppPlan, up: Vec<str>) -> Ve
         return []
     }
     if global_services_up(site.paths, site.version, site.cancel)?.contains(TRAEFIK) {
-        publish_routes(kept, site.paths)?
+        let _ = publish_routes(kept, site.paths)?
         return []
     }
     [routes_warning(record.id)]

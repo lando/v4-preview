@@ -205,9 +205,9 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     fails { Failure } {
     let record = change.record
     session.recheck_approval()?
-    // A rebuild replaces each running container only once its new image is there.
     let whole = change.selection.is_empty()
-    if change.how == .Restart {
+    // Every image is there and judged by now, so the app is down no longer than it must be.
+    if change.how != .Start {
         let old = change.previous ?? record
         let _ = stop_containers(change.engine, change.lock, if whole { old } else { only_services(old, change.selection) }, whole, session.cancel)?
         // Stopping takes long enough for a mount or a file to be swapped.
@@ -220,9 +220,12 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     let after = observe_app(change.engine, record.id, record_root(record), session.cancel)?
     let up = services_up(record, after)
     let served = if whole { record.clone() } else { only_routes(record, up) }
-    if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
-    else if change.serves_routes { publish_routes(served, session.paths)? }
-    let view = view_router(session.paths, record_owner(record), change.serves_routes)?
+    let view = if !served.routes.is_empty() && change.serves_routes {
+        RouterView.Receipt { served: publish_routes(served, session.paths)? }
+    } else {
+        if served.routes.is_empty() { let _ = withdraw_routes(record, session.paths)? }
+        view_router(session.paths, record_owner(record), change.serves_routes)?
+    }
     let started = Vec.new<StartedService>()
     for name in record.services.keys_view() {
         let service = record.services.lookup(name) ?? continue

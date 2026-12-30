@@ -89,6 +89,8 @@ pub struct ServedRoutes {
 
 pub enum Withdrawal {
     Withdrawn
+    /// The router held nothing of this owner, not even an unfinished withdrawal.
+    Absent
     Skipped { reason: str }
 }
 
