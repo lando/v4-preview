@@ -37,6 +37,20 @@ fn WorkerSite.bound(site: WorkerSite) -> str {
 }
 
 fn WorkerSite.endpoint(site: WorkerSite) -> str { "${site.bound()}/${site.socket_name()}" }
+/// A socket path this system cannot bind. Linux binds through the open
+/// directory. Elsewhere std first binds `.bs` and eight digits, then `/s`.
+fn WorkerSite.unbindable(site: WorkerSite, linux: bool) -> Option<WorkerError> {
+    if linux { return .None }
+    let name = site.socket_name().len()
+    let limit = if name < 13 { 103 - (13 - name) } else { 103u64 }
+    let bytes = site.endpoint().len()
+    if bytes <= limit { return .None }
+    let remediation = "Use a shorter app name or a shorter Lando data directory, then start the app again."
+    let message = "The ${site.label()} socket path is $bytes bytes, over the $limit-byte Unix socket limit."
+    .Some(if site.feature == .Proxy { .HostProxy { message, socket: site.endpoint(), remediation } }
+        else { .AgentRelay { gpg: site.feature == .Gpg, message, remediation } })
+}
+
 fn WorkerSite.keyring(site: WorkerSite) -> str { "${site.directory()}/keyring" }
 fn WorkerSite.mode(site: WorkerSite) -> u16 { if site.feature == .Proxy { 0o700 } else { 0o711 } }
 
@@ -241,4 +255,15 @@ pub fn revoke_agents(data_root: str, app_root: str)
         }
     }
     if failure is .Some(error) { fail error }
+}
+
+test "a socket path too long for the system is refused before a worker is replaced" {
+    let app = state.AppRef { id: "a", root: "/a", name: "a", kind: "user" }
+    // The data directory is followed by the 34 bytes of "/run/a-<12 digits>/container/sock".
+    let fits = "/${std.text.repeat("d", 94 - 1 - 34)}"
+    let (longest, longer) = (worker_site(fits, app, .Proxy), worker_site("${fits}d", app, .Proxy))
+    assert longest.endpoint().len() == 94
+    assert longest.unbindable(false).is_none() && longer.unbindable(true).is_none()
+    assert longer.unbindable(false) is .Some(.HostProxy { message, .. }) &&
+        message == "The host-proxy socket path is 95 bytes, over the 94-byte Unix socket limit."
 }

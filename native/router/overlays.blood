@@ -134,13 +134,18 @@ priv fn discover_overlays(app: plan.AppPlan, config: OverlayConfig, launch: bool
     found
 }
 
+/// What a start would find now, without starting a worker.
+pub fn start_facts(app: plan.AppPlan, config: OverlayConfig) -> overlays.Facts
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll }
+    fails { overlays.Error } {
+    let found = discover_overlays(app, config, false)?
+    if app.id != "global" && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) }) {
+        found.facts.proxy = published_proxy(config.site(app, .Proxy).directory(), config.proxy)?
+    }
+    found.facts
+}
+
 pub layer StartOverlays(config: view OverlayConfig): overlays.Host
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll } {
-    fn observe(app: plan.AppPlan) -> overlays.Facts fails { overlays.Error } {
-        let found = discover_overlays(app, config, false)?
-        if app.id != "global" && (app.services.values_view().any { s => overlays.eligible(s, .Proxy) }) {
-            found.facts.proxy = published_proxy(config.site(app, .Proxy).directory(), config.proxy)?
-        }
-        found.facts
-    }
+    fn observe(app: plan.AppPlan) -> overlays.Facts fails { overlays.Error } { start_facts(app, config)? }
 }

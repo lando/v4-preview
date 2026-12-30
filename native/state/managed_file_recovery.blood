@@ -23,7 +23,7 @@ fn read_stage(journal: ManagedJournal, stage: StagedFile) -> Option<ManagedFile>
         if file.mode != 0o600 { fail .Unsafe(path.clone()) }
         let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Unsafe(path.clone())
         defer std.sys.Fs.close_quiet(move fd)
-        if StateHost.consent_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 ||
+        if fd_owner(fd, path) != 0 ||
             (std.sys.Fs.stat_fd(fd) ?? fail .Unsafe(path.clone())) != file.stat {
             fail .Unsafe(path.clone())
         }

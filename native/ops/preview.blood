@@ -150,12 +150,12 @@ fn AppSession.forecast(session: AppSession, how: Activation, engine: provider_ru
     let base = certificates.desired
     let (directory, helper) = locate_helper(session.paths)?
     let config = session.overlay_config(engine, helper)?
-    let facts = match try observe_overlays(base, config) {
+    let facts = match try router.start_facts(base, config) {
         .Ok(value) => value,
         // The command starts the worker that publishes this.
         .Err(.Unavailable { feature: .Proxy, .. }) => {
             config.proxy = .Unsupported
-            observe_overlays(base, config) catch { error => fail worker_failure(.Overlay(error)) }
+            router.start_facts(base, config) catch { error => fail worker_failure(.Overlay(error)) }
         },
         .Err(error) => fail worker_failure(.Overlay(error)),
     }
@@ -185,12 +185,6 @@ fn AppSession.forecast(session: AppSession, how: Activation, engine: provider_ru
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
     }
-}
-
-fn observe_overlays(base: plan.AppPlan, config: router.OverlayConfig) -> overlays.Facts
-    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, engineapi.UnixConnector, std.os.Libc }
-    fails { overlays.Error } {
-    provide { router.StartOverlays(config) } { overlays.observe(base)? }
 }
 
 /// Databases whose stored version only the command reads: an earlier start does
