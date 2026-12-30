@@ -426,12 +426,9 @@ fn php_ini_render(name: str, raw: Option<std.json.Value>, artifact_source: str, 
     PhpIniRender { has_value: true, text: "${std.text.join(lines, "\n")}\n".clone(), issue: .None }
 }
 
-fn php_config_file(name: str, raw: Option<std.json.Value>, artifact_source: str) -> std.Result<Option<str>, Issue> {
+fn php_config_file(name: str, raw: Option<ConfigFilesConfig>, artifact_source: str) -> std.Result<Option<str>, Issue> {
     let .Some(config_files) = raw else { return .Ok(.None) }
-    let .Some(php_raw) = php_json_field(config_files.clone(), "php") else { return .Ok(.None) }
-    let .Str { value } = php_raw.clone() else {
-        return .Err(php_issue(name, ["configFiles".clone(), "php".clone()], "configFiles.php must be a path string.".clone(), "Set configFiles.php to a file path.".clone()))
-    }
+    let .Some(value) = config_files.php.clone() else { return .Ok(.None) }
     if artifact_source != "stock" {
         let message = if artifact_source == "context-build" {
             "This PHP service builds its own image, so Lando cannot tell which directory its PHP reads ini files from and cannot apply the configFiles.php file.".clone()
