@@ -205,8 +205,9 @@ test "yaml emits nested maps and sequences that reparse" {
 
 test "config get, set and unset round trip through config.yml" {
     provide { std.sys.SystemFs, StateHost } {
-        let root = "/tmp/opencode/platform/state-edit"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-edit")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         std.sys.Fs.make_dir_all("$root/conf")?
         let paths = paths_for(Roots {
             user_conf_root: "$root/conf", user_cache_root: "$root/cache",
@@ -230,6 +231,5 @@ test "config get, set and unset round trip through config.yml" {
         let .Ok(removed) = unset_config(paths.clone(), ["router", "httpPort"].to_vec()) else { assert false; return }
         assert removed.get_path(["router", "httpPort"].to_vec()).is_none()
         assert removed.get("defaultProvider") == .Some(Json.Str("docker"))
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }

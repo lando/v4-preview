@@ -224,8 +224,9 @@ fn acquire_build_lock(paths: state.Paths) -> state.LockHandle
 
 test "a destroy keeps each service's last image for a while, and the next start takes it back" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
-        let root = "/tmp/opencode/platform/released-builds"
-        let _ = try std.sys.Fs.remove_tree(root)
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("released-builds")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         std.sys.Fs.make_dir_all("$root/cache")?
         let paths = state.paths_for(state.Roots {
             user_conf_root: "$root/conf", user_cache_root: "$root/cache", user_data_root: "$root/data", system_plugin_root: "$root/system",

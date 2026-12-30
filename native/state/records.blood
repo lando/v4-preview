@@ -495,7 +495,7 @@ pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, 
 
 test "an unusable data root stops an exclusive hold but not a shared one" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "state-in-use")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-in-use")? }
         defer { dir.close_quiet() }
         std.sys.write_text(dir.join("data")?, "")?
         let paths = paths_for(Roots {
@@ -514,8 +514,9 @@ test "an unusable data root stops an exclusive hold but not a shared one" {
 
 test "app mutation locks exclude each other by canonical root" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let root = "/tmp/opencode/platform/state-app-lock"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-app-lock")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         std.sys.Fs.make_dir_all("$root/app")?
         std.sys.Fs.make_dir_all("$root/data")?
         let paths = paths_for(Roots {
@@ -527,7 +528,7 @@ test "app mutation locks exclude each other by canonical root" {
         let result: Result<str, LockError> = with_app_mutation(paths.clone(), app.clone(), { mutation => {
             entered = true
             assert mutation.installation().roots.user_data_root == "$root/data"
-            let key = app_mutation_key(app.clone(), "/tmp/opencode/platform/state-app-lock/app")
+            let key = app_mutation_key(app.clone(), "$root/app")
             assert key.starts_with("app-")
             key
         } })
@@ -536,25 +537,27 @@ test "app mutation locks exclude each other by canonical root" {
         assert result.len() > 4
         let locked: Result<u64, LockError> = with_app_mutation(paths, app, { _ => 1u64 })
         assert locked? == 1
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }
 
 test "router mutation lock uses the proxy plugin lock name" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-router-lock")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         let paths = paths_for(Roots {
-            user_conf_root: "/tmp/c", user_cache_root: "/tmp/k",
-            user_data_root: "/tmp/opencode/platform/state-router-lock", system_plugin_root: "/tmp/s",
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system",
         }, .Linux)
         let result: Result<u64, LockError> = with_router_mutation(paths, { mutation => mutation.installation().roots.user_data_root.len() })
         let result = result?
-        assert result == "/tmp/opencode/platform/state-router-lock".len()
+        assert result == "$root/data".len()
     }
 }
 
 test "app mutation lock paths match a reference trace" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let trace_root = "/tmp/opencode/platform/ref-trace"
+        let trace_root = "/srv/lando/ref-trace"
         let paths = paths_for(Roots {
             user_conf_root: "$trace_root/.config/lando".clone(),
             user_cache_root: "$trace_root/.cache/lando".clone(),
@@ -568,9 +571,9 @@ test "app mutation lock paths match a reference trace" {
             name: "",
         }
         let global_identity = app_mutation_identity(paths.clone(), global)?
-        assert global_identity.0 == "/tmp/opencode/platform/ref-trace/.local/share/lando/global"
-        assert global_identity.1 == "app-533452ba5051075057bb42dc79a4f4d8243839390e5033ab5899597bb37c7268"
-        assert global_identity.2 == "/tmp/opencode/platform/ref-trace/.local/share/lando/.lando-global-app-533452ba5051075057bb42dc79a4f4d8243839390e5033ab5899597bb37c7268/app-533452ba5051075057bb42dc79a4f4d8243839390e5033ab5899597bb37c7268.lck"
+        assert global_identity.0 == "/srv/lando/ref-trace/.local/share/lando/global"
+        assert global_identity.1 == "app-8dbb1bbb26615b92c38de85a718e06153d2bc51ed0b8852394aec87738c89cec"
+        assert global_identity.2 == "/srv/lando/ref-trace/.local/share/lando/.lando-global-app-8dbb1bbb26615b92c38de85a718e06153d2bc51ed0b8852394aec87738c89cec/app-8dbb1bbb26615b92c38de85a718e06153d2bc51ed0b8852394aec87738c89cec.lck"
 
         let policy = AppRef {
             id: "global-policy",
@@ -579,9 +582,9 @@ test "app mutation lock paths match a reference trace" {
             name: "",
         }
         let policy_identity = app_mutation_identity(paths.clone(), policy)?
-        assert policy_identity.0 == "/tmp/opencode/platform/ref-trace/.config/lando/global.config.yml"
-        assert policy_identity.1 == "app-4764304f2cafeccdd3d225ed37d604388d12165652d67cbeb6d801922ec7791a"
-        assert policy_identity.2 == "/tmp/opencode/platform/ref-trace/.config/lando/operation-locks/app-4764304f2cafeccdd3d225ed37d604388d12165652d67cbeb6d801922ec7791a.lck"
+        assert policy_identity.0 == "/srv/lando/ref-trace/.config/lando/global.config.yml"
+        assert policy_identity.1 == "app-7091decfcfa2634bdb56a192e64e9388651aa0cc4c57e8860e526b4f38687281"
+        assert policy_identity.2 == "/srv/lando/ref-trace/.config/lando/operation-locks/app-7091decfcfa2634bdb56a192e64e9388651aa0cc4c57e8860e526b4f38687281.lck"
 
         let user_paths = paths_for(Roots {
             user_conf_root: "$trace_root/.config/lando".clone(),
@@ -591,39 +594,40 @@ test "app mutation lock paths match a reference trace" {
         }, .Linux)
         let user = AppRef {
             id: "tracedemo",
-            root: "/tmp/opencode/platform/traceuser/app",
+            root: "/srv/lando/traceuser/app",
             kind: "user",
             name: "tracedemo",
         }
         let user_identity = app_mutation_identity(user_paths.clone(), user)?
-        assert user_identity.1 == "app-3dabb88841cf7dd8f5d5f74557eaa8a734ecbedf6b1e2108730d438837995cfe"
-        assert user_identity.2 == "$trace_root/.local/share/lando/operation-locks/app-3dabb88841cf7dd8f5d5f74557eaa8a734ecbedf6b1e2108730d438837995cfe.lck"
+        assert user_identity.1 == "app-a092076ce0f80df2d3ca1df7aadc24f532c811f2a26f7f98eb9354f8cb347dea"
+        assert user_identity.2 == "$trace_root/.local/share/lando/operation-locks/app-a092076ce0f80df2d3ca1df7aadc24f532c811f2a26f7f98eb9354f8cb347dea.lck"
 
         let scratch = AppRef {
             id: "scratch-one",
-            root: "/tmp/opencode/platform/traceuser/app",
+            root: "/srv/lando/traceuser/app",
             kind: "scratch",
             name: "",
         }
         let scratch_identity = app_mutation_identity(user_paths.clone(), scratch)?
-        assert scratch_identity.1 == "app-cd313a06cc86207e87c0243fb2e8ebd64a5b53c31445e0a416bb5b89bf21443e"
-        assert scratch_identity.2 == "/tmp/opencode/platform/ref-trace/.local/share/lando/operation-locks/app-cd313a06cc86207e87c0243fb2e8ebd64a5b53c31445e0a416bb5b89bf21443e.lck"
+        assert scratch_identity.1 == "app-82e6ed5c352781ed7c7f8e8ecc1e1f86ee9195e1b6821b87e61c835d4902b9c0"
+        assert scratch_identity.2 == "/srv/lando/ref-trace/.local/share/lando/operation-locks/app-82e6ed5c352781ed7c7f8e8ecc1e1f86ee9195e1b6821b87e61c835d4902b9c0.lck"
 
         let embedded_global = AppRef {
             id: "embedded-global",
-            root: "/tmp/opencode/platform/traceuser/app",
+            root: "/srv/lando/traceuser/app",
             kind: "global",
             name: "",
         }
         let embedded_identity = app_mutation_identity(user_paths, embedded_global)?
-        assert embedded_identity.2 == "/tmp/opencode/platform/ref-trace/.local/share/lando/operation-locks/${embedded_identity.1}.lck"
+        assert embedded_identity.2 == "/srv/lando/ref-trace/.local/share/lando/operation-locks/${embedded_identity.1}.lck"
     }
 }
 
 test "missing app roots resolve through the nearest parent and reject dangling links" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let root = "/tmp/opencode/platform/state-app-missing"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-app-missing")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         std.sys.Fs.make_dir_all("$root/real".clone())?
         std.sys.Fs.symlink("$root/real".clone(), "$root/alias".clone())?
         let direct = canonical_missing_app_root("$root/real/missing".clone())?
@@ -647,14 +651,14 @@ test "missing app roots resolve through the nearest parent and reject dangling l
         }, { _ => { entered = true; 1u64 } })
         assert result? == 1
         assert entered
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }
 
 test "same-process nested app mutation reuses the held key without deadlocking" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let root = "/tmp/opencode/platform/state-app-nested"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-app-nested")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         std.sys.Fs.make_dir_all("$root/app".clone())?
         let paths = paths_for(Roots {
             user_conf_root: "$root/conf", user_cache_root: "$root/cache",
@@ -674,6 +678,5 @@ test "same-process nested app mutation reuses the held key without deadlocking" 
         } })
         assert result? == 7
         assert inner_ran
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }

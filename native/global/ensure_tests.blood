@@ -71,9 +71,9 @@ test "a route keeps pointing at itself when an earlier one is left out" {
 
 test "the global app takes router settings and refuses settings it would ignore" {
     provide { std.sys.Host, state.StateHost } {
-        let dir = router.create_temp_dir("global-settings-")?
-        defer router.remove_temp_dir(dir)
-        let ctx = test_context(dir.path)
+        let dir = std.test.TempDir.with_prefix("global-settings")?
+        defer dir.close_quiet()
+        let ctx = test_context(dir.path())
         std.sys.Fs.make_dir_all(ctx.paths.roots.user_conf_root)?
         let file = "${ctx.paths.roots.user_conf_root}/config.yml"
         std.sys.write_text(file, "telemetry: false\nrouter:\n  httpPort: 18080\n  httpsPort: 18443\n  httpFallbacks: [18081]\n")?
@@ -93,9 +93,9 @@ test "the global app takes router settings and refuses settings it would ignore"
 
 test "Traefik publishes the ports on record" {
     provide { std.sys.Host, state.StateHost } {
-        let dir = router.create_temp_dir("global-ports-")?
-        defer router.remove_temp_dir(dir)
-        let data = "${dir.path}/data"
+        let dir = std.test.TempDir.with_prefix("global-ports")?
+        defer dir.close_quiet()
+        let data = "${dir.path()}/data"
         let folder = "$data/global/proxy-traefik/dynamic"
         std.sys.Fs.make_dir_all(folder)?
         std.sys.write_text("$folder/.lando-port-acquisition.json",
@@ -121,9 +121,9 @@ test "a refused router port is not asked for again" {
 
 test "a generated service needs no approval until the user's Landofile changes it" {
     provide { std.sys.Host, state.StateHost } {
-        let dir = router.create_temp_dir("global-approval-")?
-        defer router.remove_temp_dir(dir)
-        let ctx = test_context(dir.path)
+        let dir = std.test.TempDir.with_prefix("global-approval")?
+        defer dir.close_quiet()
+        let ctx = test_context(dir.path())
         require_global_approval(ctx, load_global(ctx)?)?
         let file = "${ctx.paths.global_app_root}/.lando.yml"
         std.sys.write_text(file, "services:\n  ssh-agent:\n    environment:\n      EXTRA: \"1\"\n")?

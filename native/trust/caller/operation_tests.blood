@@ -21,7 +21,7 @@ fn script_request(root: trust.ProjectRoot, input: trust.ProjectInput) -> Option<
 
 test "operation check returns reviewed script bytes and refuses a one-byte edit at use" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-use")?
+        let dir = std.test.TempDir.with_prefix("trust-use")?
         defer { dir.close_quiet() }
         let app = dir.join("app")?
         let scripts = dir.join("app/.lando/scripts")?
@@ -50,7 +50,7 @@ test "operation check returns reviewed script bytes and refuses a one-byte edit 
 
 test "a symlinked project script is unreviewable even if its target is a regular file" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-linked-script")?
+        let dir = std.test.TempDir.with_prefix("trust-linked-script")?
         defer { dir.close_quiet() }
         let app = dir.join("app")?
         std.sys.Fs.make_dir_all(dir.join("app/.lando/scripts")?)?
@@ -72,7 +72,7 @@ test "a symlinked project script is unreviewable even if its target is a regular
 
 test "an environment file outside the root grants the physical destination, not the file's bytes" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-env-file")?
+        let dir = std.test.TempDir.with_prefix("trust-env-file")?
         defer { dir.close_quiet() }
         let app = dir.join("app")?
         let physical = dir.join("shared.env")?
@@ -94,7 +94,7 @@ test "an environment file outside the root grants the physical destination, not 
 
 test "container command secrets need approval and unreadable plan data is refused" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-command-secret")?
+        let dir = std.test.TempDir.with_prefix("trust-command-secret")?
         defer { dir.close_quiet() }
         let app = dir.join("app")?
         std.sys.Fs.make_dir_all(app)?

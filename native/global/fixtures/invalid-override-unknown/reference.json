@@ -3,7 +3,7 @@
   "error": {
     "_tag": "LandofileValidationError",
     "message": "Landofile contains unsupported Compose-subset keys (1 issue).",
-    "file": "/tmp/opencode/global-fixtures/invalid-override-unknown/data/global/.lando.yml",
+    "file": "/srv/lando/invalid-override-unknown/data/global/.lando.yml",
     "issues": [
       {
         "path": [
@@ -15,7 +15,7 @@
         "message": "Expected no excess property",
         "suggestion": "Remove the unknown key \"nonsuch\"; it is not part of the canonical Landofile schema.",
         "source": {
-          "file": "/tmp/opencode/global-fixtures/invalid-override-unknown/data/global/.lando.yml",
+          "file": "/srv/lando/invalid-override-unknown/data/global/.lando.yml",
           "layer": "canonical",
           "path": [
             "services",

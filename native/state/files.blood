@@ -172,8 +172,9 @@ pub fn remove_file(dir: OwnedDir, name: str) -> Result<bool, StoreError> needs {
 
 test "owned directory publishes and removes plain files atomically" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/opencode/platform/state-files"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
+        let tmp = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-files")? }
+        defer tmp.close_quiet()
+        let root = tmp.path()
         let dir = ensure_owned_dir(root.clone(), 493)?
         let file = dir.clone()
         publish_file(file, "a.txt", std.bytes.of_str("one"), .Some(384))?
@@ -185,14 +186,14 @@ test "owned directory publishes and removes plain files atomically" {
             .Ok(_) => assert false,
             .Err(_) => {},
         }
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }
 
 test "created directories are never writable for others" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/lando-state-dirs-${std.sys.Process.pid()}-${std.perf.now_ns()}"
-        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("lando-state-dirs")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         make_dirs("$root/a/b")?
         make_dirs("$root/a/b")?
         for path in [root.clone(), "$root/a", "$root/a/b"] { assert std.sys.Fs.lstat(path)?.mode & 18u16 == 0 }

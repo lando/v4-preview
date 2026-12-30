@@ -27,15 +27,15 @@ fn write_state(root_file: str, cert: str, key: str) -> Result<(), RouteError> ne
 
 test "apply writes route file, certificates and TLS config, reuses current material, and withdraws only its owner" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
-        let dir = create_temp_dir("router-publish-")?
-        defer remove_temp_dir(dir)
-        let data_root = "${dir.path}/data"
-        let ca = "${dir.path}/caroot"
+        let dir = std.test.TempDir.with_prefix("router-publish")?
+        defer dir.close_quiet()
+        let data_root = "${dir.path()}/data"
+        let ca = "${dir.path()}/caroot"
         let root_pem = ensure_root(ca.clone(), "tester", "host")?
         let paths = route_paths("${data_root}/global")
         let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
-        let owner_a = test_owner("alpha", "${dir.path}/alpha")
-        let owner_b = test_owner("beta", "${dir.path}/beta")
+        let owner_a = test_owner("alpha", "${dir.path()}/alpha")
+        let owner_b = test_owner("beta", "${dir.path()}/beta")
         let applied = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner_a.clone())?
         let now = std.sys.Clock.wall().ns / 1000000
         assert applied.app == "alpha" && applied.applied_routes.len() == 1
@@ -83,13 +83,13 @@ test "apply writes route file, certificates and TLS config, reuses current mater
 
 test "wrong-name certificate pair is reissued on apply" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
-        let dir = create_temp_dir("router-publish-reissue-")?
-        defer remove_temp_dir(dir)
-        let ca = "${dir.path}/caroot"
+        let dir = std.test.TempDir.with_prefix("router-publish-reissue")?
+        defer dir.close_quiet()
+        let ca = "${dir.path()}/caroot"
         let root_pem = ensure_root(ca.clone(), "tester", "host")?
-        let paths = route_paths("${dir.path}/data/global")
+        let paths = route_paths("${dir.path()}/data/global")
         let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
-        let owner = test_owner("alpha", "${dir.path}/alpha")
+        let owner = test_owner("alpha", "${dir.path()}/alpha")
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let certs = app_certificate_files(p, owned(owner.clone()))
         let now = std.sys.Clock.wall().ns / 1000000
@@ -107,13 +107,13 @@ test "wrong-name certificate pair is reissued on apply" {
 
 test "uncoverable HTTPS hostname and unattributable route file fail before writing" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
-        let dir = create_temp_dir("router-publish-refuse-")?
-        defer remove_temp_dir(dir)
-        let ca = "${dir.path}/caroot"
+        let dir = std.test.TempDir.with_prefix("router-publish-refuse")?
+        defer dir.close_quiet()
+        let ca = "${dir.path()}/caroot"
         let _ = ensure_root(ca.clone(), "tester", "host")?
-        let paths = route_paths("${dir.path}/data/global")
+        let paths = route_paths("${dir.path()}/data/global")
         let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
-        let owner = test_owner("alpha", "${dir.path}/alpha")
+        let owner = test_owner("alpha", "${dir.path()}/alpha")
         let bad = plan.RoutePlan {
             priority: Option.Some(65540), hostname: "*.localhost", scheme: .Https, service: "web", endpoint: Option.None,
             path_prefix: Option.None, filters: Option.None,
@@ -132,13 +132,13 @@ test "uncoverable HTTPS hostname and unattributable route file fail before writi
 
 test "publication recovers after a crash at key, cert, owner YAML and withdrawal" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
-        let dir = create_temp_dir("router-publish-recover-")?
-        defer remove_temp_dir(dir)
-        let ca = "${dir.path}/caroot"
+        let dir = std.test.TempDir.with_prefix("router-publish-recover")?
+        defer dir.close_quiet()
+        let ca = "${dir.path()}/caroot"
         let root_pem = ensure_root(ca.clone(), "tester", "host")?
-        let paths = route_paths("${dir.path}/data/global")
+        let paths = route_paths("${dir.path()}/data/global")
         let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
-        let owner = test_owner("alpha", "${dir.path}/alpha")
+        let owner = test_owner("alpha", "${dir.path()}/alpha")
         let route = simple_route("app.alpha.lndo.site")?
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [route.clone()], owner.clone())?
         let certs = app_certificate_files(p.clone(), owned(owner.clone()))
@@ -178,13 +178,13 @@ test "publication recovers after a crash at key, cert, owner YAML and withdrawal
 
 test "warm apply repairs issuer-only drift without rewriting certificates" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto, FileGraphProof, state.StateHost } {
-        let dir = create_temp_dir("router-publish-issuer-")?
-        defer remove_temp_dir(dir)
-        let ca = "${dir.path}/caroot"
+        let dir = std.test.TempDir.with_prefix("router-publish-issuer")?
+        defer dir.close_quiet()
+        let ca = "${dir.path()}/caroot"
         let root_pem = ensure_root(ca.clone(), "tester", "host")?
-        let paths = route_paths("${dir.path}/data/global")
+        let paths = route_paths("${dir.path()}/data/global")
         let p = ProxyPaths { global_app_root: paths.global_app_root.clone() }
-        let owner = test_owner("alpha", "${dir.path}/alpha")
+        let owner = test_owner("alpha", "${dir.path()}/alpha")
         let _ = apply_routes(paths.clone(), Option.Some(ca.clone()), [simple_route("app.alpha.lndo.site")?], owner.clone())?
         let certs = app_certificate_files(p.clone(), owned(owner.clone()))
         let file = route_file(p.clone(), owned(owner.clone()))
@@ -211,9 +211,9 @@ test "route owner comes from recorded plan identity, not a caller path string" {
 
 test "stale CAROOT lock file does not block setup" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
-        let dir = create_temp_dir("router-caroot-lock-")?
-        defer remove_temp_dir(dir)
-        let ca = "${dir.path}/caroot"
+        let dir = std.test.TempDir.with_prefix("router-caroot-lock")?
+        defer dir.close_quiet()
+        let ca = "${dir.path()}/caroot"
         std.sys.Fs.make_dir_all(ca.clone())?
         std.sys.write_text("${ca}/.lando-root.lock", "stale")?
         let pem = ensure_root(ca, "tester", "host")?

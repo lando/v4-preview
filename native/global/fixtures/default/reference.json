@@ -65,7 +65,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/default/data/ssh",
+            "source": "/srv/lando/default/data/ssh",
             "target": "/ssh-auth",
             "readOnly": false
           }
@@ -207,11 +207,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/default/data/global",
+    "root": "/srv/lando/default/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/default/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/default/data",
-      "ownerKey": "56b9b1e3277fdd685f91e64e3acba035ddc918ea75311ab3bd7eff208bb7a568",
+      "appRoot": "/srv/lando/default/data/global",
+      "dataRoot": "/srv/lando/default/data",
+      "ownerKey": "35bfe1fd45217b82610acbc067e8a6cd95f62f2bbd4895a9fbe36f8110f69ae5",
       "dataName": "global"
     },
     "provider": "lando",
@@ -243,7 +243,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/default/data/certs/services/56b9b1e3277fdd685f91e64e3acba035ddc918ea75311ab3bd7eff208bb7a568/lando-local-ca.pem",
+            "source": "/srv/lando/default/data/certs/services/35bfe1fd45217b82610acbc067e8a6cd95f62f2bbd4895a9fbe36f8110f69ae5/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -299,7 +299,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:28:34.828Z",
-          "source": "/tmp/opencode/global-fixtures/default/data/global/.lando.yml",
+          "source": "/srv/lando/default/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -346,7 +346,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/default/data/ssh",
+            "source": "/srv/lando/default/data/ssh",
             "target": "/ssh-auth",
             "readOnly": false,
             "realization": "passthrough",
@@ -354,14 +354,14 @@
           },
           {
             "type": "volume",
-            "store": "lando-global-cf3de09928e9bcdc--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+            "store": "lando-global-789d6ea5b4a275a9--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
             "target": "/run/lando/ssh-agent",
             "readOnly": false,
             "origin": "authored"
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/default/data/certs/services/56b9b1e3277fdd685f91e64e3acba035ddc918ea75311ab3bd7eff208bb7a568/lando-local-ca.pem",
+            "source": "/srv/lando/default/data/certs/services/35bfe1fd45217b82610acbc067e8a6cd95f62f2bbd4895a9fbe36f8110f69ae5/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -400,7 +400,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:28:34.828Z",
-          "source": "/tmp/opencode/global-fixtures/default/data/global/.lando.yml",
+          "source": "/srv/lando/default/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -464,7 +464,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/default/data/global/proxy-traefik/dynamic",
+            "source": "/srv/lando/default/data/global/proxy-traefik/dynamic",
             "target": "/etc/traefik/dynamic",
             "readOnly": false,
             "realization": "passthrough",
@@ -473,7 +473,7 @@
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/default/data/certs/services/56b9b1e3277fdd685f91e64e3acba035ddc918ea75311ab3bd7eff208bb7a568/lando-local-ca.pem",
+            "source": "/srv/lando/default/data/certs/services/35bfe1fd45217b82610acbc067e8a6cd95f62f2bbd4895a9fbe36f8110f69ae5/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -547,7 +547,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:28:34.828Z",
-          "source": "/tmp/opencode/global-fixtures/default/data/global/.lando.yml",
+          "source": "/srv/lando/default/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -603,7 +603,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/default/data/certs/services/56b9b1e3277fdd685f91e64e3acba035ddc918ea75311ab3bd7eff208bb7a568/lando-local-ca.pem",
+            "source": "/srv/lando/default/data/certs/services/35bfe1fd45217b82610acbc067e8a6cd95f62f2bbd4895a9fbe36f8110f69ae5/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -650,7 +650,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:28:34.828Z",
-          "source": "/tmp/opencode/global-fixtures/default/data/global/.lando.yml",
+          "source": "/srv/lando/default/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -682,7 +682,7 @@
     "networking": {
       "perAppBridge": null,
       "sharedNetworkMembership": {
-        "name": "lando_bridge_cf3de09928e9bcdc",
+        "name": "lando_bridge_789d6ea5b4a275a9",
         "aliases": {
           "mailpit": [
             "mailpit.global.internal"
@@ -701,7 +701,7 @@
     },
     "stores": [
       {
-        "name": "lando-global-cf3de09928e9bcdc--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+        "name": "lando-global-789d6ea5b4a275a9--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
         "scope": "service",
         "kind": "data"
       }
@@ -730,7 +730,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:28:34.828Z",
-      "source": "/tmp/opencode/global-fixtures/default/data/global/.lando.yml",
+      "source": "/srv/lando/default/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

@@ -10,11 +10,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/all-disabled/data/global",
+    "root": "/srv/lando/all-disabled/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/all-disabled/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/all-disabled/data",
-      "ownerKey": "5dad023fbf68d1c44a8e959ee86ba3bac1aa9b495d90479b31c2c8431ca6f404",
+      "appRoot": "/srv/lando/all-disabled/data/global",
+      "dataRoot": "/srv/lando/all-disabled/data",
+      "ownerKey": "f16541241b38ca624cb75c44899ac5b8152246b5251e7536ed745694d0eeb55a",
       "dataName": "global"
     },
     "provider": "lando",
@@ -28,7 +28,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:29:21.361Z",
-      "source": "/tmp/opencode/global-fixtures/all-disabled/data/global/.lando.yml",
+      "source": "/srv/lando/all-disabled/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

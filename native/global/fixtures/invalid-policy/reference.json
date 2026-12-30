@@ -4,12 +4,12 @@
     "_tag": "GlobalAppError",
     "message": "Unable to read or update global service policy.",
     "operation": "policy",
-    "remediation": "Repair the policy document or permissions at /tmp/opencode/global-fixtures/invalid-policy/conf/global.config.yml, then retry.",
+    "remediation": "Repair the policy document or permissions at /srv/lando/invalid-policy/conf/global.config.yml, then retry.",
     "cause": {
       "_tag": "StateStoreError",
       "reason": "decode",
       "operation": "get",
-      "path": "/tmp/opencode/global-fixtures/invalid-policy/conf/global.config.yml",
+      "path": "/srv/lando/invalid-policy/conf/global.config.yml",
       "cause": {
         "_tag": "SchemaError",
         "message": "Expected number\n  at [\"revision\"]"

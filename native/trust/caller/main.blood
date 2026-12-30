@@ -127,7 +127,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Proc
 
 test "caller re-observes the source before writing and rejects an edited task" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-caller")?
+        let dir = std.test.TempDir.with_prefix("trust-caller")?
         defer { dir.close_quiet() }
         let root = dir.path()
         let file = dir.join(".lando.yml")?
