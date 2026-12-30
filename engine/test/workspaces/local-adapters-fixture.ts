@@ -27,6 +27,7 @@ import {
   RouterService,
   RuntimeProviderRegistry,
   SecretStore,
+  type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import {
   type AppPlanFixtureOverrides,
@@ -110,6 +111,12 @@ export type LocalFixtureOptions = {
   readonly beforeBringDown?: Effect.Effect<void, ProviderError>;
   readonly beforeRemoveRoutes?: Effect.Effect<void, ProxyError>;
   readonly onEvent?: (event: LandoEvent) => void;
+  readonly observeServices?: (
+    services: readonly ServiceRuntimeInfo[],
+  ) => Effect.Effect<readonly ServiceRuntimeInfo[], ProviderError>;
+  readonly inspectAppliedFileSync?: NonNullable<
+    import("@lando/sdk/services").RuntimeProviderShape["inspectAppliedFileSync"]
+  >;
 };
 
 const isStep = <S extends WorkspaceStep>(
@@ -146,6 +153,9 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       }),
     bringDown: (...args: Parameters<typeof testProvider.bringDown>) =>
       (options.beforeBringDown ?? Effect.void).pipe(Effect.andThen(testProvider.bringDown(...args))),
+    ...(options.inspectAppliedFileSync === undefined
+      ? {}
+      : { inspectAppliedFileSync: options.inspectAppliedFileSync }),
   } as const;
   const router = makeTestRouterService();
   const parent = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-local-")));
@@ -397,6 +407,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
           observeCalls += 1;
         }).pipe(
           Effect.andThen(provider.list({})),
+          Effect.flatMap((services) => options.observeServices?.(services) ?? Effect.succeed(services)),
           Effect.map((services) => [
             {
               providerId: provider.id,

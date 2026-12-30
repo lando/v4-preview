@@ -112,7 +112,7 @@ test.each(["unknown", "timed out"] as const)(
         const attempt = yield* Effect.forkScoped(Effect.result(dispatch));
         if (mode === "timed out") {
           yield* Deferred.await(waiting);
-          yield* TestClock.adjust("6 seconds");
+          yield* TestClock.adjust("30 seconds");
         }
         expect(yield* Fiber.join(attempt)).toMatchObject({
           _tag: "Failure",

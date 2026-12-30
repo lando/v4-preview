@@ -182,6 +182,8 @@ export const failWorkCause = <E extends WorkspaceActivationError>(
   observationFailure?: Cause.Cause<WorkspaceCapabilityError>,
 ) => reportWorkCause(withObservationFailure(cause, observationFailure), value);
 
+export const finalObservationDeadline = "30 seconds";
+
 export const finishQuiescedStop = Effect.fnUntraced(function* (
   context: {
     readonly bucket: TargetBucket;
@@ -198,7 +200,7 @@ export const finishQuiescedStop = Effect.fnUntraced(function* (
   const observed = yield* Effect.exit(
     Effect.scoped(context.lifecycle.observe(workspace)).pipe(
       Effect.map(quiesced),
-      Effect.timeoutOption("5 seconds"),
+      Effect.timeoutOption(finalObservationDeadline),
     ),
   );
   const pending = receipt(context.intent, { journal, warnings, access: "inspect" });

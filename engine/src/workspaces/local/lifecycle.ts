@@ -105,6 +105,18 @@ const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
     resolveMaintenanceStop: () => Effect.succeed({ outcome: "unknown" } as const),
     authorizeStart: (workspace) => provide(authorizeStart(workspace)),
     observe: workspaceObserver(host, inventory, (root) => provide(workspaceDrained(root))),
+    prepareSiblingHints: Effect.gen(function* () {
+      const snapshot = yield* inventory;
+      if (
+        snapshot.listError !== undefined ||
+        snapshot.dataRootError !== undefined ||
+        (snapshot.confirmedProviderIds.length === 0 && snapshot.idleProviderIds.length === 0)
+      )
+        return yield* unavailable();
+      return workspaceObserver(host, Effect.succeed(snapshot), (root, workspace) =>
+        workspace.held ? provide(workspaceDrained(root)) : Effect.succeed(false),
+      );
+    }),
     guardRemoval: () => failUnavailable(),
     authorizeUse: () => failUnavailable(),
   };

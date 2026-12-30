@@ -105,7 +105,7 @@ export const workspaceObserver =
   (
     host: InertGitHost,
     inventory: Effect.Effect<HostInventory, never, Scope.Scope>,
-    drained?: (root: AbsolutePath) => Effect.Effect<boolean>,
+    drained?: (root: AbsolutePath, workspace: TargetWorkspace) => Effect.Effect<boolean>,
   ) =>
   (workspace: TargetWorkspace) =>
     Effect.gen(function* (): Effect.fn.Return<WorkspaceObservation, never, Scope.Scope> {
@@ -115,7 +115,7 @@ export const workspaceObserver =
       if (root === undefined) return { runtime: "absent", drained: true };
       const runtime = workspaceRuntime(yield* inventory, root);
       return runtime === "stopped" || runtime === "absent"
-        ? { runtime, drained: yield* drained?.(root) ?? Effect.succeed(false) }
+        ? { runtime, drained: yield* drained?.(root, workspace) ?? Effect.succeed(false) }
         : { runtime };
     });
 

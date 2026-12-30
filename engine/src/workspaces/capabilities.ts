@@ -111,6 +111,8 @@ export type StepCommand<S extends WorkspaceStep> = {
 };
 
 type Result<A, E = WorkspaceCapabilityError> = Effect.Effect<A, E, Scope.Scope>;
+type ObserveWorkspace = (workspace: TargetWorkspace) => Result<WorkspaceObservation>;
+
 export type WorkspaceUseAuthorization = {
   /**
    * Re-read the exact direct or inherited approval record and digests that authorized this use.
@@ -191,7 +193,9 @@ export interface WorkspaceLifecycleCapability {
     },
   ) => Result<void>;
   /** Prove runtime state for this exact workspace identity, or return "unknown". */
-  readonly observe: (workspace: TargetWorkspace) => Result<WorkspaceObservation>;
+  readonly observe: ObserveWorkspace;
+  /** Prepare one read-only snapshot for sibling hints. Never use it to authorize a state change. */
+  readonly prepareSiblingHints?: Result<ObserveWorkspace>;
   /**
    * Checks exact-root ownership, stopped/drained state and Git/preservation guards. No deletion.
    * On the machine that holds the project, first bring the workspace's commits home as a fetch does,
