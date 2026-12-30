@@ -245,6 +245,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     let scanner_enabled = match draft.config.scanner { .Some(.Bool { value: false }) => false, _ => true }
     let scanner = plan.ScanPlan { enabled: scanner_enabled, path: "/", ok_codes: [], retries: 2, timeout_ms: 20000 }
     let init: Option<bool> = if draft.init { .Some(true) } else { .None }
+    plan.order_mounts(mut mounts)
     .Ok(plan.ServicePlan {
         name: draft.name.clone(),
         r#type: draft.plan_type.clone(),
@@ -265,7 +266,7 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
         home: .Some(home.home.clone()),
         working_directory: draft.working_directory.clone(),
         document_root: draft.document_root.clone(),
-        mounts: order_mounts(mounts),
+        mounts,
         endpoints,
         planned_port,
         routes: route_refs,

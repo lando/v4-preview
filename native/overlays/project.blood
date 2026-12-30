@@ -1,0 +1,100 @@
+namespace overlays
+
+pub enum Delivery { Directory(str), Volume(str) }
+pub struct KnownHosts { pub path: str, pub identity: str }
+pub struct Ssh { pub mount: Delivery, pub known_hosts: Option<KnownHosts> = .None }
+pub struct Gpg { pub mount: Delivery, pub keyring: str }
+pub enum Transport { Local, Bridge(str), Gateway(str) }
+pub struct Proxy {
+    pub shim_path: str
+    pub shim_digest: str
+    pub generation: str
+    pub transport: Transport = .Local
+}
+
+/// Session results only. Absence means that the integration is not being delivered.
+pub struct Facts {
+    pub ssh: Option<Ssh> = .None
+    pub gpg: Option<Gpg> = .None
+    pub proxy: Option<Proxy> = .None
+    pub debugger_host: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Feature { Ssh, Gpg, Proxy }
+
+@derive(Eq, Show)
+pub enum Error {
+    Collision { feature: Feature, service: str, target: str }
+    Unavailable { feature: Feature, reason: str }
+    ApprovalRequired(Feature)
+    DebuggerUnavailable(str)
+}
+
+pub service Host {
+    fn observe(app: plan.AppPlan) -> Facts fails { Error }
+}
+
+pub fn observe(app: plan.AppPlan) -> Facts needs { Host } fails { Error } {
+    Host.observe(app)?
+}
+
+pub const DEBUGGER_ALIAS: str = "debugger.lando.internal"
+
+priv fn field(s: plan.ServicePlan, key: str, name: str) -> Option<view std.json.Value> from { s } {
+    let .Some(ext) = s.extensions.get_view(key) else { return .None }
+    ext.get_view(name)
+}
+
+pub fn eligible(s: plan.ServicePlan, feature: Feature) -> bool {
+    match feature {
+        .Gpg => {
+            let .Some(forward) = field(s, "@lando/core/gpg-agent", "forward") else { return false }
+            return forward.as_bool() == .Some(true)
+        },
+        .Ssh => {
+            if field(s, "@lando/core/ssh-agent", "mode") is .Some(mode) {
+                if mode.as_str() is .Some("host") | .Some("sidecar") { return true }
+            }
+        },
+        .Proxy => {},
+    }
+    let .Some(ids) = field(s, "@lando/core/service-features", "featureIds") else { return false }
+    let wanted = if feature == .Ssh { "lando.ssh-agent" } else { "lando.host-proxy" }
+    let found = false
+    for i in 0..ids.len() {
+        let .Some(id) = ids.at_view(i) else { return false }
+        if feature == .Ssh && !id.is_str() { return false }
+        if id.as_str_view() is .Some(value) && value == wanted { found = true }
+    }
+    found
+}
+
+pub fn project(app: plan.AppPlan, facts: Facts) -> plan.AppPlan fails { Error } {
+    let out = app.clone()
+    if app.id != "global" {
+        if facts.gpg is .Some(gpg) {
+            out.services.for_each_mut { _, mut s =>
+                if eligible(s, .Gpg) { add_gpg(mut s, gpg)? }
+            }?
+        }
+        let has_ssh = app.services.values_view().any { s => eligible(s, .Ssh) }
+        if has_ssh {
+            out.services.for_each_mut { _, mut s =>
+                match facts.ssh {
+                    .Some(ssh) => if eligible(s, .Ssh) { add_ssh(mut s, ssh)? },
+                    .None => strip_ssh(mut s),
+                }
+            }?
+        }
+        if facts.proxy is .Some(proxy) { add_proxy(mut out, proxy)? }
+    }
+    if facts.debugger_host is .Some(host) {
+        out.services.for_each_mut { _, mut s =>
+            for alias in mut s.host_aliases {
+                if alias.hostname == DEBUGGER_ALIAS { alias.ip = host.clone() }
+            }
+        }
+    }
+    out
+}

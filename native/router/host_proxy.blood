@@ -1,12 +1,5 @@
 namespace router
 
-pub const HOST_PROXY_CONTRACT_LABEL: str = "dev.lando.host-proxy-contract"
-pub const HOST_PROXY_TRANSPORT_EXTENSION_KEY: str = "@lando/core/host-proxy-transport"
-pub const HOST_PROXY_CONTAINER_DIR: str = "/run/lando/host-proxy"
-pub const HOST_PROXY_CONTAINER_BRIDGE_SOCKET: str = "/run/lando/host-proxy.sock"
-pub const HOST_PROXY_CONTAINER_SOCKET: str = "/run/lando/host-proxy/sock"
-pub const HOST_PROXY_CONTAINER_LANDO: str = "/usr/local/bin/lando"
-pub const HOST_PROXY_COMMAND_TARGETS: [str; 3] = ["/usr/local/bin/lando", "/usr/local/bin/xdg-open", "/usr/local/bin/open"]
 pub const HOST_PROXY_CONTAINER_DIRECTORY_NAME: str = "container"
 pub const HOST_PROXY_SOCKET_NAME: str = "sock"
 pub const HOST_PROXY_CREDENTIALS_NAME: str = "credentials"

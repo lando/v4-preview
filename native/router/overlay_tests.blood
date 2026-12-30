@@ -1,0 +1,34 @@
+namespace router
+
+priv layer RecordedSessions: overlays.Host {
+    fn observe(_app: plan.AppPlan) -> overlays.Facts {
+        overlays.Facts {
+            ssh: .Some(overlays.Ssh { mount: .Volume("global-agent") }),
+            proxy: .Some(overlays.Proxy {
+                shim_path: "/data/run/demo-abc/lando", shim_digest: "abc123",
+                generation: "0123456789abcdef0123456789abcdef",
+            }),
+        }
+    }
+}
+
+test "activation projects SSH and the reference host-proxy contract without persisting session credentials" {
+    provide { std.sys.SystemFs, RecordedSessions } {
+        let app = plan.decode(std.sys.Fs.read_text("plan/fixtures/hugo.json")?)?
+        let web = app.services.get("web")?
+        web.environment.insert("LANDO_HOST_PROXY_TOKEN", .String("canary-old-token"))
+        web.environment.insert("LANDO_HOST_PROXY_SESSION", .String("canary-old-session"))
+        let original = web.mounts.len()
+        app.services.insert("web", move web)
+        let facts = overlays.observe(app)?
+        let projected = overlays.project(app, facts)?
+        let service = projected.services.get("web")?
+        let transport = service.extensions.get("@lando/core/host-proxy-transport")?
+        assert transport.get("contractDigest")?.as_str() == .Some("e136e37eb79fbe34")
+        assert service.environment.get("LANDO_HOST_PROXY_SOCKET")? is .String("/run/lando/host-proxy/sock")
+        assert service.environment.get("SSH_AUTH_SOCK")? is .String("/run/lando/ssh-agent/agent.sock")
+        assert service.mounts.len() == original + 5
+        assert !plan.encode(projected).contains("canary-old-")
+        assert app.services.get("web")?.mounts.len() == original
+    }
+}

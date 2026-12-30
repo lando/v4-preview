@@ -1,0 +1,76 @@
+namespace overlays
+
+pub const SSH_DIR: str = "/run/lando/ssh-agent"
+priv const KNOWN_HOSTS: str = "/etc/ssh/ssh_known_hosts"
+priv const GPG_DIR: str = "/run/lando/gpg-agent"
+priv const KEYRING: str = "/run/lando/gpg-agent-keys"
+
+priv fn bind(source: str, target: str) -> plan.BindMountPlan {
+    plan.BindMountPlan {
+        source: source.clone(), target: target.clone(), read_only: true,
+        realization: .Passthrough, origin: .Some(.Integration),
+    }
+}
+
+priv fn agent_mount(delivery: Delivery, target: str) -> plan.MountPlan {
+    match delivery {
+        .Directory(path) => .Bind(plan.BindMountPlan { create_host_path: .Some(false), ..bind(path, target) }),
+        .Volume(store) => .Volume(plan.VolumeMountPlan {
+            store: store.clone(), target: target.clone(), read_only: true, origin: .Some(.Integration),
+        }),
+    }
+}
+
+priv fn add_gpg(mut s: plan.ServicePlan, gpg: Gpg) fails { Error } {
+    s.environment.insert("GNUPGHOME", .String("/tmp/lando-gnupg"))
+    s.environment.insert("LANDO_GPG_AGENT_SOCKET", .String("$GPG_DIR/S.gpg-agent"))
+    s.environment.insert("LANDO_GPG_KEYRING", .String(KEYRING))
+    s.mounts.push(agent_mount(gpg.mount, GPG_DIR))
+    s.mounts.push(agent_mount(.Directory(gpg.keyring.clone()), KEYRING))
+    order_checked(mut s, .Gpg)?
+}
+
+priv fn add_ssh(mut s: plan.ServicePlan, ssh: Ssh) fails { Error } {
+    s.environment.insert("SSH_AUTH_SOCK", .String("$SSH_DIR/agent.sock"))
+    if ssh.known_hosts is .Some(file) && !covered(s.mounts, KNOWN_HOSTS, false) {
+        s.mounts.push(.Bind(plan.BindMountPlan {
+            source_identity: .Some(file.identity.clone()), create_host_path: .Some(false),
+            ..bind(file.path, KNOWN_HOSTS)
+        }))
+    }
+    s.mounts.push(agent_mount(ssh.mount, SSH_DIR))
+    order_checked(mut s, .Ssh)?
+}
+
+priv fn strip_ssh(mut s: plan.ServicePlan) {
+    if s.environment.get_view("SSH_AUTH_SOCK") is .Some(.String("/run/lando/ssh-agent/agent.sock")) {
+        let _ = s.environment.shift_remove("SSH_AUTH_SOCK")
+    }
+    s.mounts.retain { m =>
+        let target = plan.mount_target(m)
+        let origin = match m {
+            .Bind(b) => b.origin, .Volume(v) => v.origin, .Inline(i) => i.origin, .Tmpfs(t) => t.origin,
+        }
+        (target != SSH_DIR && target != KNOWN_HOSTS) || !(origin is .None | .Some(.Integration))
+    }
+}
+
+priv fn covered(mounts: [plan.MountPlan], target: str, command: bool) -> bool {
+    for mount in mounts {
+        if command && mount is .Tmpfs(_) { continue }
+        let parent = std.path.normalize(plan.mount_target(mount))
+        if parent == target { return !command }
+        if parent == "/" || target.starts_with("$parent/") { return true }
+    }
+    false
+}
+
+priv fn order_checked(mut s: plan.ServicePlan, feature: Feature) fails { Error } {
+    plan.order_mounts(mut s.mounts)
+    for i in 1..s.mounts.len() {
+        let target = plan.mount_target(s.mounts[i])
+        if target == plan.mount_target(s.mounts[i - 1]) {
+            fail .Collision { feature, service: s.name.clone(), target }
+        }
+    }
+}
