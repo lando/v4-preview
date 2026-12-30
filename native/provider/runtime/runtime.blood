@@ -1,17 +1,6 @@
 namespace provider_runtime
 
 @derive(std.Json)
-struct Acquisition {
-    kind: str = "file"
-    url: str = ""
-    sha256: str = ""
-    contextName: str = ""
-    path: str = ""
-    executable: bool = false
-    destination: str = ""
-}
-
-@derive(std.Json)
 struct BuildStep {
     id: str = ""
     phase: str = ""
@@ -19,7 +8,6 @@ struct BuildStep {
     user: Option<str> = .None
     dependsOn: Vec<str> = []
     advisory: Option<std.json.Value> = .None
-    acquisitions: Vec<Acquisition> = []
 }
 
 @derive(std.Json)
@@ -619,13 +607,6 @@ fn validate_build_step(service_name: str, step: BuildStep, index: u64) fails { F
                 feature: "Build step ${label} uses a provider command object in the artifact build phase.",
             },
         }
-        for acquisition in step.acquisitions {
-            if acquisition.kind != "file" {
-                fail Failure.Unsupported {
-                    feature: "Build step ${label} uses acquisition kind ${acquisition.kind}, which this provider does not support.",
-                }
-            }
-        }
         return
     }
     fail Failure.Unsupported {
@@ -848,7 +829,17 @@ fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
     let start_period = hc.start_period_seconds ?? 0.0
     let limit_seconds = start_period + (interval * retries.to_f64()) + hc.timeout_seconds + 5.0
     let limit_ns = (limit_seconds * 1000000000.0).to_u64()
+    // The engine checks once at the start, mostly too early, and then after a whole
+    // interval. Failures inside the start period are free, so Lando asks more often there.
+    let early_ns = (start_period * 1000000000.0).to_u64()
+    let pace_ns = ((hc.start_interval_seconds ?? (if interval < 1.0 { interval } else { 1.0 })) * 1000000000.0).to_u64()
+    let asked = started
     loop {
+        let now = std.perf.now_ns()
+        if client.runtime.dialect is .Podman && now < started + early_ns && now >= asked + pace_ns {
+            check_health_now(client, id, hc, control)?
+            asked = std.perf.now_ns()
+        }
         let inspect = inspect_container(client, id, control)?
         match inspect {
             .Some(found) => match found.State {
@@ -874,6 +865,15 @@ fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         }
         std.sys.Clock.sleep(std.time.millis(250))
     }
+}
+
+/// Have Podman run the container's own check once, which also updates its state.
+/// Only a cancelled command matters here: the state says how the check went.
+fn check_health_now(client: Client, id: str, check: plan.HealthcheckPlan, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let bounded = engineapi.Control { cancel_fd: control.cancel_fd, deadline_ms: ((check.timeout_seconds + 1.0) * 1000.0).to_u64() }
+    if (try get(client, engineapi.build_path(["libpod", "containers", id.clone(), "healthcheck"]), bounded, "container.healthcheck")) is
+        .Err(.Transport { operation, reason }) && reason is .Cancelled { fail .Transport { operation, reason } }
 }
 
 fn wait_completed(client: Client, service: plan.ServicePlan, id: str, control: engineapi.Control)
@@ -974,7 +974,7 @@ fn preflight(client: Client, plan: plan.AppPlanBase, pending: Vec<str>) needs { 
             .Some(value) => value,
             .None => fail Failure.MissingService { service: keys[i].clone() },
         }
-        let _features = features_of(service)?
+        let _steps = artifact_steps(service)?
         if client.runtime.helper_root is .Some(root) && helper_source(service).is_none() {
             append_helper_mounts(mut service, root)?
         }
@@ -990,11 +990,6 @@ fn preflight(client: Client, plan: plan.AppPlanBase, pending: Vec<str>) needs { 
         for step in build_features.buildSteps {
             validate_build_step(service.name, step.clone(), step_index)?
             step_index += 1
-            if step.phase != "app" {
-                for acquisition in step.acquisitions {
-                    let _bytes = load_acquisition(client, acquisition)?
-                }
-            }
         }
         // A later wave can need a file that an earlier one's build steps write.
         if waves[0].contains(service.name) { check_bind_sources(service, pending)? }
@@ -1057,6 +1052,8 @@ fn start_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, wav
         if found is .Some(current) {
             let owned = verify_container_owned(plan, service.name, current)?
             if change is .Replaced { reason } {
+                // Whatever the new container needs has to be there before the old one goes.
+                let _ = secrets.creation(prepared_service)?
                 report.replaced.push((service.name.clone(), reason.clone()))
                 if container_running(current) { stop_container(client, owned_container_id(owned), control)? }
                 remove_container_by_id(client, owned_container_id(owned), control)?
@@ -1157,7 +1154,7 @@ fn image_inputs(topology: plan.AppPlanBase, names: Vec<str>, secrets: Option<tru
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
     move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
-        std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+        std.sys.Env, std.sys.Process, state.StateHost, acquire.Sources, events.Sink } fails { Failure } {
     let client = engine_client(engine, token)?
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
@@ -1199,7 +1196,6 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
             },
         }
         images.insert(name.clone(), image)
-        ImageProgress.image(name, .Ready)
     }
     PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images,
         secrets: SecretEnvironment {} }
@@ -1220,14 +1216,15 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
         verify_record_placement(engine, record)?
     }
     let control = control_of(token)
-    prepared.require_secrets(client, control)?
+    prepared.require_delivered(client, control)?
     write_ownership(locked, plan, record_engine(engine, paths), previous)?
     let shared_network = ensure_networks(client, plan, control)?
     let scope = ApplyScope { selection: prepared.selection.clone(), previous, shared_network }
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
     match try {
-        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets, mut created_ids)?
+        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets,
+            prepared.record.services, mut created_ids)?
         let record = prepared.record.clone()
         record_route_urls(prepared, mut realized)
         record.services = realized

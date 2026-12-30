@@ -1,5 +1,6 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DestroyPreview } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
@@ -41,6 +42,8 @@ import {
   workspaceList,
   workspaceReceipt,
   workspaceRefuse,
+  workspaceStartApproval,
+  workspaceStartRedirected,
   workspaceStatus,
   workspaceSucceed,
   workspaceTrustProject,
@@ -528,6 +531,36 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "workspace-start-unknown-request",
+    reason: "A start retry with no matching stored request cannot select a workspace or start it.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const shop = yield* repository(context, "shop");
+        const { error } = yield* workspaceRefuse(context, shop, [
+          "workspace:start",
+          "--request",
+          "req_missing",
+        ]);
+        expect(error).toMatchObject({ _tag: "WorkspaceRequestError", reason: "unknown-request" });
+      }),
+  },
+  {
+    id: "workspace-start-approval",
+    reason: "A workspace can stop without approval, and a new start approves only its own checkout.",
+    tags: ["workspace", "git", "landofile"],
+    layer: "scenario",
+    run: workspaceStartApproval,
+  },
+  {
+    id: "workspace-start-redirected",
+    reason: "A workspace refuses to start if its Git metadata no longer matches the checkout pin.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceStartRedirected,
+  },
+  {
     id: "workspace-create-status-list-and-stop",
     reason:
       "A created workspace is a clean standalone Git checkout with no host-proxy, status and list report it live, and stopping its app from its folder shows stopped without status first",
@@ -575,6 +608,43 @@ export const cases: readonly GuideCase[] = [
         yield* succeed(context, folder, ["stop"]);
         const stopped = yield* workspaceList(context, shop);
         expect(stopped.workspaces).toMatchObject([{ name: "demo", state: "stopped", fresh: true }]);
+
+        const linked = join(context.testDir, `${name}-linked`);
+        git(context, shop, "worktree", "add", "--quiet", "-b", "linked", linked);
+        yield* write(join(linked, ".lando.user.ts"), "throw new Error('calling Landofile evaluated');\n");
+        const plugins = join(linked, ".lando", "plugins", "throw");
+        yield* Effect.promise(() => mkdir(plugins, { recursive: true }));
+        const plugin = { name: "@acme/lando-plugin-throw", version: "1.0.0" };
+        yield* write(
+          join(linked, ".lando", "plugins", "registry.json"),
+          JSON.stringify({ [plugin.name]: { ...plugin, path: plugins } }),
+        );
+        yield* write(
+          join(plugins, "package.json"),
+          JSON.stringify({
+            landoPlugin: {
+              ...plugin,
+              api: 4,
+              entry: "index.ts",
+              contributes: { commands: [{ id: "throw:run", summary: "Must not be loaded." }] },
+            },
+          }),
+        );
+        yield* write(join(plugins, "index.ts"), "throw new Error('calling plugin loaded');\n");
+        const start = ["workspace:start", "demo"];
+        const stop = ["workspace:stop", "demo"];
+        expect((yield* workspaceReceipt(context, shop, start)).workspace?.state).toBe("running");
+        expect((yield* workspaceReceipt(context, linked, stop)).workspace?.state).toBe("stopped");
+        expect((yield* workspaceReceipt(context, linked, start)).workspace?.state).toBe("running");
+        expect((yield* workspaceReceipt(context, folder, stop)).workspace?.state).toBe("stopped");
+        expect((yield* workspaceReceipt(context, folder, start)).workspace?.state).toBe("running");
+
+        const planted = join(folder, ".lando", "plugins");
+        yield* Effect.promise(() => mkdir(planted, { recursive: true }));
+        const refused = yield* workspaceRefuse(context, folder, start).pipe(
+          Effect.ensuring(Effect.promise(() => rm(planted, { recursive: true, force: true }))),
+        );
+        expect(refused.error).toMatchObject({ _tag: "WorkspaceSourceError", reason: "app-plugins" });
       }),
   },
   {

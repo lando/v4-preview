@@ -239,7 +239,8 @@ test "a destroy keeps each service's last image for a while, and the next start 
         let last = ArtifactBuildReceipt { buildKey: "new", artifactRef: "image-new", ..receipt.clone() }
         write_artifact_build(store, last)?
         write_artifact_build(store, ArtifactBuildReceipt { owner: "other", ..receipt.clone() })?
-        assert change_index(paths, .Dropped { owner: "mine", provider: "docker", keep: true })?.len() == 3
+        write_artifact_build(store, ArtifactBuildReceipt { service: "web", artifactRef: "nginx:1.30", artifactOrigin: "pull", ..receipt.clone() })?
+        assert change_index(paths, .Dropped { owner: "mine", provider: "docker", keep: true })?.len() == 4
         let rows = change_index(paths, .Dropped { owner: "mine", provider: "lando", keep: true })?
         assert rows.len() == 2 && rows[0].get("releasedAt").is_none() && json_string(rows[1], "artifactRef") == .Some("image-new") && rows[1].get("releasedAt").is_some()
         // Another app still has the same build on record, so this one may use it too.

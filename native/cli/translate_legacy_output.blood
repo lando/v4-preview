@@ -35,9 +35,9 @@ fn show_translation_preview(id: str, inv: Invocation, path: str, sources: Vec<la
     let content = if preview.targets.len() == 1 { preview.targets[0].content.clone() } else {
         std.text.join(["# ${target.path}\n${target.content.trim_end()}" for target in preview.targets], "\n\n")
     }
-    let fallback = if content.is_empty() { "# Already Lando 4, nothing to convert" } else { content.clone() }
     let diagnostics = legacy_diagnostics_text(preview.diagnostics)
-    if !diagnostics.is_empty() { fallback = "${fallback.trim_end()}\n$diagnostics" }
+    let fallback = if !content.is_empty() || !diagnostics.is_empty() { content.clone() } else { "# Already Lando 4, nothing to convert" }
+    if !diagnostics.is_empty() { fallback = if fallback.is_empty() { diagnostics } else { "${fallback.trim_end()}\n$diagnostics" } }
     if !preview.deletions.is_empty() {
         fallback = "${fallback.trim_end()}\n# deletions: ${std.text.join([entry.sourceId.clone() for entry in preview.deletions], ", ")}"
     }

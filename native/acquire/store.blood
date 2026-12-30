@@ -93,7 +93,7 @@ priv fn prepare(store: Store, kind: Kind, id: str) -> Entry
     }
 }
 
-priv fn lock_store(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Clock } fails { Failure } {
+priv fn lock_store(path: str) -> std.os.Fd needs { state.StateHost, std.sys.Fs, std.sys.Clock } fails { Failure } {
     let start = std.perf.now_ns()
     loop {
         if std.perf.now_ns() - start >= 30_000_000_000 { fail .Cache }
@@ -110,7 +110,7 @@ priv fn lock_store(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Clock } f
                 }
                 if named is .Some(st) && held.inode == st.inode && held.inode_hi == st.inode_hi && held.dev == st.dev {
                     if held.kind != .File || st.kind != .File || held.nlink != 1 ||
-                        (!(std.os.target() is .Windows) && (held.mode & 0o077) != 0) { fail .Cache }
+                        !state.private_file(fd, path, held) { fail .Cache }
                     return fd
                 }
             },
@@ -180,7 +180,7 @@ priv fn published(e: Entry, digest: str, index: Option<Index>) -> Snapshot
 }
 
 priv fn publish(e: Entry, source: str, index: Option<Index>) -> Snapshot
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, fetch.Native } fails { Failure } {
+    needs { state.StateHost, std.sys.Fs, std.sys.Clock, std.sys.Process, fetch.Native } fails { Failure } {
     let stage = std.path.join(e.stage, "entry")
     let tree = std.path.join(stage, "tree")
     let digest = tree_digest(tree, e.file)?
@@ -209,7 +209,7 @@ priv fn publish(e: Entry, source: str, index: Option<Index>) -> Snapshot
 priv fn cleanup(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? () }
 
 priv fn acquire_input(input: Input, kind: Kind, retry: bool, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader }
+    needs { state.StateHost, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader }
     fails { Failure } {
     let url = std.url.parse(input.url) ?? fail .InvalidLocator
     if url.scheme != "https" || url.host.is_empty() || !url.userinfo.is_empty() { fail .InvalidLocator }
@@ -240,11 +240,14 @@ priv fn acquire_input(input: Input, kind: Kind, retry: bool, history: view std.c
     publish(e, input.url, .None)?
 }
 
-pub layer Sources.Live: Sources needs {
+pub layer Sources.Live: Sources needs { state.StateHost,
     std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, fetch.Downloader,
     std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.TlsRoots
 } {
     fn file(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .File, false, std.cell.Cell.new(fetch.RetryHistory {}))? }
+    fn file_observed(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure } {
+        acquire_input(input, .File, false, history)?
+    }
     fn archive(input: Input) -> Snapshot fails { Failure } { acquire_input(input, .Archive, false, std.cell.Cell.new(fetch.RetryHistory {}))? }
     fn archive_retrying(input: Input, history: view std.cell.Cell<fetch.RetryHistory>) -> Snapshot fails { Failure } {
         acquire_input(input, .Archive, true, history)?

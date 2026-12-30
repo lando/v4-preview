@@ -49,7 +49,7 @@ fn update_tunnels(paths: state.Paths, change: TunnelChange) -> Vec<TunnelSession
                 .Forget(id) => if session.id == id { stale.push(id.clone()); continue },
                 .Reconcile(listed) => {
                     let current = listed.any { item => item.id == session.id }
-                    if !current && !(std.sys.Fs.exists("/proc/$owner") ?? true) {
+                    if !current && (try std.sys.Process.kill(owner, 0)) is .Err(error) && error.code == std.os.ESRCH {
                         stale.push(session.id.clone())
                         continue
                     }

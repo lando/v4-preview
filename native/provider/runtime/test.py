@@ -783,6 +783,7 @@ def main():
     probe = Path(build.name) / "provider_dev"
     subprocess.run([str(blood), "--frozen", "build", "provider_dev.main", "--release", "-o", str(probe)],
                    cwd=NATIVE, check=True)
+    subprocess.run([sys.executable, "-B", HERE / "test_build_inputs.py", probe], cwd=NATIVE, check=True)
     app_root = tempfile.mkdtemp(dir="/tmp")
     passed = failed = 0
 
@@ -1171,9 +1172,26 @@ def main():
             res = run_apply(probe, plan, engine)
             check("unresolved environment refuses apply before mutation",
                   res.returncode == 1 and "UNRESOLVED requires binding resolution" in res.stderr and
-                  all(method == "GET" or "/images/" in path for method, path, _ in engine.requests)
-                  and not any(path.is_file() for path in (Path(plan["identity"]["dataRoot"]) / "plugin-state").rglob("*")),
+                  all(method == "GET" for method, _, _ in engine.requests)
+                  and not [path for path in Path(plan["identity"]["dataRoot"]).rglob("*") if not path.is_dir()],
                   f"rc={res.returncode} err={res.stderr.strip()[:140]}")
+        finally:
+            engine.close()
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        engine = FakeEngine(plan, "helper")
+        try:
+            first = run_apply(probe, plan, engine)
+            offset = len(engine.requests)
+            plan["services"]["web"]["environment"]["UNRESOLVED"] = {
+                "_tag": "SecretRef", "reference": "secret://env/UNRESOLVED",
+            }
+            changed = run_apply(probe, plan, engine)
+            writes = [(method, path) for method, path, _ in engine.requests[offset:] if method != "GET"]
+            check("a replacement without its secret value leaves the running container",
+                  first.returncode == 0 and changed.returncode == 1 and writes == [] and engine.running,
+                  f"first={first.returncode} changed={changed.returncode} writes={writes} err={changed.stderr.strip()[:200]}")
         finally:
             engine.close()
 

@@ -144,7 +144,7 @@ fn activation_waves(topology: plan.AppPlanBase) -> Vec<Vec<str>> fails { Failure
 
 /// Run app build steps inside the started containers, as the user a command gets.
 fn run_app_steps(client: Client, topology: plan.AppPlanBase, started: Map<str, StartedService>, wave: Vec<str>,
-    records: BuildRecords, control: engineapi.Control)
+    recorded: Map<str, plan.ServicePlan>, records: BuildRecords, control: engineapi.Control)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
     let services = Vec.new<plan.ServicePlan>()
@@ -159,7 +159,8 @@ fn run_app_steps(client: Client, topology: plan.AppPlanBase, started: Map<str, S
         let (user, env) = app_step_identity(row.service, step.step.clone(), step.command.clone())
         let attempt = AppBuildAttempt {
             service: step.service.clone(), step: step.id.clone(), container: row.container.clone(),
-            key: app_build_key(client.runtime.core_version, row.service, step.id, app_build_command(step.step, step.command, env), user),
+            key: app_build_key(client.runtime.core_version, with_route_expressions(row.service, recorded.lookup(step.service)), step.id,
+                app_build_command(step.step, step.command, env), user),
         }
         if !client.runtime.refresh && app_build_cached(records, attempt)? { continue }
         let started_at = std.sys.Clock.now()
@@ -228,7 +229,7 @@ fn idle_jobs(client: Client, topology: plan.AppPlanBase, scope: ApplyScope, imag
 }
 
 fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
-    images: Map<str, RealizedImage>, secrets: SecretEnvironment, mut created_ids: Vec<str>)
+    images: Map<str, RealizedImage>, secrets: SecretEnvironment, recorded: Map<str, plan.ServicePlan>, mut created_ids: Vec<str>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
@@ -242,7 +243,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
     for wave in activation_waves(plan)? {
         start_services(client, plan, scope, wave, idle, control, images, secrets, mut created_ids, mut report, mut applied, mut started)?
         // A build step can use every service that started, so none runs before that.
-        run_app_steps(client, plan, started, wave, records, control)?
+        run_app_steps(client, plan, started, wave, recorded, records, control)?
         for name in wave { settle(client, plan, mut started, name, control)? }
     }
     let ordered = Map.new<str, plan.ServicePlan>()

@@ -19,7 +19,7 @@ fn purge_protected(targets: Vec<str>, protected: Vec<str>) needs { std.sys.Fs } 
 // Check before opening in-use.lck: creating a lock through a root symlink
 // would already write into the other installation.
 fn purge_location(paths: state.Paths) -> Option<PurgeRefusal> needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
-    if !(paths.host is .Linux) { return .Some(purge_block("runtime-service", "Native purge requires a managed Linux installation.")) }
+    if !(paths.host is .Linux | .Wsl) { return .Some(purge_block("runtime-service", "Native purge requires a managed Linux installation.")) }
     let env = state.Env.from_process()
     let home = state.resolve_host_home(env)
     let defaults = state.platform_defaults(paths.host, state.Env.from([("HOME", home.clone())]))

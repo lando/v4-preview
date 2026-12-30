@@ -27,7 +27,7 @@ priv fn invalid_publication(target: RetainedStore) -> Failure {
 fn finish_database_publication(check: RetainedCheck, engine: EngineIdentity, activation: RetainedActivation,
     target: RetainedStore, force: bool, own: OwnServers) -> PublicationOutcome
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
-        std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+        std.sys.Process, state.StateHost, events.Sink } fails { Failure } {
     let plan = activation.desired
     let activating = own == .Stop
     let site = UnfinishedPublication { service: target.service.clone(), store: target.store.name.clone(),
@@ -82,7 +82,7 @@ fn finish_database_publication(check: RetainedCheck, engine: EngineIdentity, act
             if !names.contains(holder.1) { names.push(holder.1.clone()) }
         }
         names.sort()
-        ImageProgress.note("Stopped ${std.text.join(names, " and ")} to finish an interrupted ${site.action}.")
+        events.info("Stopped ${std.text.join(names, " and ")} to finish an interrupted ${site.action}.")
     }
     let current = locate_retained_volume(check, plan, target.store) catch { error => fail site.failed(.Observation, error) }
     if !(current is .Some(current_volume) && owned_volume_generation(current_volume) == owned_volume_generation(volume)) ||

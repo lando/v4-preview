@@ -1,5 +1,9 @@
 namespace lando
 
+struct CatalogServiceInput { file: str, name: str, index: u64 }
+
+priv struct CatalogServiceTranslation { output: std.json.Value, notes: Vec<TranslateDiagnostic> }
+
 fn api4_text(node: config.Node) -> Option<str> {
     if node.kind != .String || !node.directive.is_empty() || node.text.contains("{{") || node.text.contains("$") {
         return .None
@@ -115,10 +119,5 @@ fn lower_literal_api4(doc: config.Document, parsed: config.ParsedSource, input: 
     if !landofile.object_has(output, "image") { return .None }
     let tls = landofile.object_put(landofile.json_object(), "cert", .Bool(true))
     output = landofile.object_put(output, "tls", tls)
-    notes.push(TranslateDiagnostic {
-        kind: "needs-review", sourceId: input.file.clone(), keyPath: [.Key("services"), .Key(input.name.clone())],
-        message: "Lando 4 won't automatically keep files in the ${input.name} service's home directory across rebuilds: it uses a custom image.",
-        remediation: "Back up any files you need from the Lando 3 home before switching. Set services.${input.name}.home.path in the converted Landofile to the user's absolute home path.",
-    })
-    .Some(CatalogServiceTranslation { output, notes, change: .None })
+    .Some(CatalogServiceTranslation { output, notes })
 }

@@ -79,6 +79,7 @@ pub enum Failure {
 pub struct RetryHistory {
     pub first: Option<Failure> = .None,
     pub second: Option<Failure> = .None,
+    pub mismatched_sha256: Option<[u8; 32]> = .None,
 }
 
 pub service Downloader {

@@ -21,6 +21,7 @@ static BOOL WINAPI on_control(DWORD event) {
     return _write(cancel_w, &byte, 1) == 1;
 }
 
+// Blood names the handles each child inherits, so what the caller left open goes no further.
 void lando_seal_descriptors(void) {}
 
 uint32_t lando_install_signals(void) {

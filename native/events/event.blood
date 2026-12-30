@@ -1,0 +1,384 @@
+namespace events
+
+// What a command tells its reader while it works. One variant per event of the
+// public stream; the wire name and the payload's key order come from the variant,
+// never from text assembled where it is emitted.
+
+@derive(Copy, Eq)
+pub enum AppKind { User, Global, Scratch }
+
+pub struct AppRef {
+    pub kind: AppKind,
+    pub id: str,
+    pub root: Option<str> = .None,
+}
+
+/// A resolved plan in its wire form. Only `plan_of` makes one, so an event
+/// cannot carry another document under the plan's name.
+pub struct PlanDocument { priv json: str }
+
+pub fn plan_of(value: plan.AppPlan) -> PlanDocument { PlanDocument { json: plan.encode(value) } }
+
+pub struct Child { pub id: str, pub label: str }
+
+@derive(Copy, Eq)
+pub enum TreeMode { List, Grid }
+
+@derive(Copy, Eq)
+pub enum Stream { Stdout, Stderr }
+
+@derive(Copy, Eq)
+pub enum Disposition { Cached, Skipped }
+
+@derive(Copy, Eq)
+pub enum TaskOutcome { Warn, Info }
+
+@derive(Copy, Eq)
+pub enum TreeOutcome { Failure, Interrupted }
+
+pub struct Warning {
+    pub body: str,
+    pub code: Option<str> = .None,
+    pub remediation: Option<str> = .None,
+    pub context: Vec<(str, str)> = [],
+}
+
+@derive(Copy, Eq)
+pub enum BuildPhase { Artifact, App }
+
+@derive(Copy, Eq)
+pub enum SkipReason { UpToDate, PhaseAborted }
+
+@derive(Copy, Eq)
+pub enum GlobalStartCause { GlobalStart, Poweroff, EnsureRunning, Setup }
+
+@derive(Copy, Eq)
+pub enum GlobalStopCause { GlobalStop, Poweroff }
+
+@derive(Copy, Eq)
+pub enum DestroyEvidence { Applied, Retained, Orphans, Inventory, Snapshots }
+
+pub enum Event {
+    TreeStart { parent: str, label: str, children: Vec<Child>, mode: Option<TreeMode> },
+    TaskStart { task: str, parent: Option<str>, label: str, transcript: Option<str> },
+    TaskDetail { task: str, stream: Stream, line: str },
+    TaskComplete { task: str, summary: Option<str>, disposition: Option<Disposition>, outcome: Option<TaskOutcome>, duration_ms: Option<u64> },
+    TaskFail { task: str, summary: Option<str>, exit_code: Option<i64>, remediation: Option<str>, duration_ms: Option<u64> },
+    TreeComplete { parent: str, summary: Option<str>, succeeded: u64, failed: u64, duration_ms: Option<u64>, outcome: Option<TreeOutcome> },
+
+    Info { body: str },
+    Warn { warning: Warning },
+    Error { body: str, remediation: Option<str> },
+
+    PreInit { app: AppRef },
+    PostInit { app: AppRef },
+    PreStart { app: AppRef, plan: PlanDocument, triggered_by: str, services: Option<Vec<str>> },
+    PostStart { app: AppRef, plan: PlanDocument, services: Option<Vec<str>> },
+    PreStop { app: AppRef },
+    PostStop { app: AppRef },
+    PreRestart { app: AppRef, plan: PlanDocument, triggered_by: str, services: Option<Vec<str>> },
+    PostRestart { app: AppRef, plan: PlanDocument, services: Option<Vec<str>> },
+    PreRebuild { app: AppRef },
+    PostRebuild { app: AppRef },
+    PreDestroy { app: AppRef, evidence: DestroyEvidence },
+    PostDestroy { app: AppRef, evidence: DestroyEvidence, destroyed: bool },
+
+    PreAppStart { app: AppRef, provider: str },
+    PostAppStart { app: AppRef, provider: str },
+    PreAppStop { app: AppRef, provider: str },
+    PostAppStop { app: AppRef, provider: str },
+    PreServiceStart { app: AppRef, service: str, provider: str },
+    PostServiceStart { app: AppRef, service: str, provider: str },
+    PreServiceStop { app: AppRef, service: Option<str>, provider: str },
+    PostServiceStop { app: AppRef, service: Option<str>, provider: str },
+    PreBuild { app: AppRef, service: Option<str>, provider: str },
+    PostBuild { app: AppRef, service: Option<str>, provider: str },
+    BuildStepSkip { scratch: bool, app: str, service: str, provider: str, phase: BuildPhase, build_key: str, cached: bool, reason: SkipReason },
+
+    PreGlobalStart { app: AppRef, plan: PlanDocument, cause: GlobalStartCause, ensuring: Vec<str>, cached: bool },
+    PostGlobalStart { app: AppRef, plan: PlanDocument, cached: bool },
+    PreGlobalStop { app: AppRef, cause: GlobalStopCause },
+    PostGlobalStop { app: AppRef },
+    PreGlobalRebuild { app: AppRef, plan: PlanDocument },
+    PostGlobalRebuild { app: AppRef, plan: PlanDocument, services: Vec<str> },
+
+    /// `reference` has no credentials.
+    ImagePull { reference: str, stream: Option<str>, current: Option<u64>, total: Option<u64> },
+
+    /// `origin` is scheme, host and port only: no userinfo, path or query.
+    PreHttpCall { origin: str, method: Option<str>, caller: Option<str>, on_behalf_of: Option<str> },
+    PostHttpCall { origin: str, method: Option<str>, status: Option<u64>, caller: Option<str>, on_behalf_of: Option<str>,
+        succeeded: bool, duration_ms: Option<u64>, failure_detail: Option<str> },
+}
+
+pub fn Event.tag(event: Event) -> str {
+    match event {
+        .TreeStart { .. } => "task.tree.start",
+        .TaskStart { .. } => "task.start",
+        .TaskDetail { .. } => "task.detail",
+        .TaskComplete { .. } => "task.complete",
+        .TaskFail { .. } => "task.fail",
+        .TreeComplete { .. } => "task.tree.complete",
+        .Info { .. } => "message.info",
+        .Warn { .. } => "message.warn",
+        .Error { .. } => "message.error",
+        .PreInit { .. } => "pre-init",
+        .PostInit { .. } => "post-init",
+        .PreStart { .. } => "pre-start",
+        .PostStart { .. } => "post-start",
+        .PreStop { .. } => "pre-stop",
+        .PostStop { .. } => "post-stop",
+        .PreRestart { .. } => "pre-restart",
+        .PostRestart { .. } => "post-restart",
+        .PreRebuild { .. } => "pre-rebuild",
+        .PostRebuild { .. } => "post-rebuild",
+        .PreDestroy { .. } => "pre-destroy",
+        .PostDestroy { .. } => "post-destroy",
+        .PreAppStart { .. } => "pre-app-start",
+        .PostAppStart { .. } => "post-app-start",
+        .PreAppStop { .. } => "pre-app-stop",
+        .PostAppStop { .. } => "post-app-stop",
+        .PreServiceStart { .. } => "pre-service-start",
+        .PostServiceStart { .. } => "post-service-start",
+        .PreServiceStop { .. } => "pre-service-stop",
+        .PostServiceStop { .. } => "post-service-stop",
+        .PreBuild { .. } => "pre-build",
+        .PostBuild { .. } => "post-build",
+        .BuildStepSkip { .. } => "build-step-skip",
+        .PreGlobalStart { .. } => "pre-global-start",
+        .PostGlobalStart { .. } => "post-global-start",
+        .PreGlobalStop { .. } => "pre-global-stop",
+        .PostGlobalStop { .. } => "post-global-stop",
+        .PreGlobalRebuild { .. } => "pre-global-rebuild",
+        .PostGlobalRebuild { .. } => "post-global-rebuild",
+        .ImagePull { .. } => "image-pull-progress",
+        .PreHttpCall { .. } => "pre-http-call",
+        .PostHttpCall { .. } => "post-http-call",
+    }
+}
+
+/// `2026-12-30T22:10:00.656Z`, the form every event timestamp has.
+pub fn timestamp(ms: i64) -> str {
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: (ms - ms % 1000) * 1_000_000 })
+    let fraction = "${1000 + ms % 1000}"
+    "${date[..19]}.${fraction[1..]}Z"
+}
+
+priv fn app_ref(mut out: std.json.Writer, key: str, app: AppRef) {
+    out.key(key)
+    out.begin_object()
+    out.field_str("kind", match app.kind { .User => "user", .Global => "global", .Scratch => "scratch" })
+    out.field_str("id", app.id)
+    out.field_opt("root", app.root)
+    out.end_object()
+}
+
+priv fn plan_field(mut out: std.json.Writer, document: PlanDocument) {
+    // `plan.encode` wrote it, so it is one JSON value.
+    out.field_raw("plan", document.json) catch { std.json.Bad { .. } => out.field_null("plan") }
+}
+
+priv fn runtime(mut out: std.json.Writer, tag: str, app: AppRef, service: Option<str>, provider: str) {
+    out.field_str("eventName", tag)
+    app_ref(mut out, "appRef", app)
+    out.field_opt("serviceName", service)
+    out.field_str("providerId", provider)
+}
+
+priv fn evidence_name(evidence: DestroyEvidence) -> str {
+    match evidence {
+        .Applied => "applied", .Retained => "retained", .Orphans => "orphans", .Inventory => "inventory", .Snapshots => "snapshots",
+    }
+}
+
+/// The public payload, keys in the order the reference writes them, stamped `at_ms`.
+pub fn Event.payload(event: Event, at_ms: i64) -> str {
+    let tag = event.tag()
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("_tag", tag)
+    match event {
+        .TreeStart { parent, label, children, mode } => {
+            out.field_str("parentId", parent)
+            out.field_str("label", label)
+            out.key("children")
+            out.begin_array()
+            for child in children {
+                out.begin_object()
+                out.field_str("id", child.id)
+                out.field_str("label", child.label)
+                out.end_object()
+            }
+            out.end_array()
+            if mode is .Some(value) { out.field_str("mode", if value == .List { "list" } else { "grid" }) }
+        },
+        .TaskStart { task, parent, label, transcript } => {
+            out.field_str("taskId", task)
+            out.field_opt("parentId", parent)
+            out.field_str("label", label)
+            out.field_opt("transcriptPath", transcript)
+        },
+        .TaskDetail { task, stream, line } => {
+            out.field_str("taskId", task)
+            out.field_str("stream", if stream == .Stdout { "stdout" } else { "stderr" })
+            out.field_str("line", line)
+        },
+        .TaskComplete { task, summary, disposition, outcome, duration_ms } => {
+            out.field_str("taskId", task)
+            out.field_opt("summary", summary)
+            if disposition is .Some(value) { out.field_str("disposition", if value == .Cached { "cached" } else { "skipped" }) }
+            if outcome is .Some(value) { out.field_str("outcome", if value == .Warn { "warn" } else { "info" }) }
+            out.field_opt("durationMs", duration_ms)
+        },
+        .TaskFail { task, summary, exit_code, remediation, duration_ms } => {
+            out.field_str("taskId", task)
+            out.field_opt("summary", summary)
+            out.field_opt("exitCode", exit_code)
+            out.field_opt("remediation", remediation)
+            out.field_opt("durationMs", duration_ms)
+        },
+        .TreeComplete { parent, summary, succeeded, failed, duration_ms, outcome } => {
+            out.field_str("parentId", parent)
+            out.field_opt("summary", summary)
+            out.field_u64("succeeded", succeeded)
+            out.field_u64("failed", failed)
+            out.field_opt("durationMs", duration_ms)
+            if outcome is .Some(value) { out.field_str("outcome", if value == .Failure { "failure" } else { "interrupted" }) }
+        },
+        .Info { body } => out.field_str("body", body),
+        .Warn { warning } => {
+            out.field_str("body", warning.body)
+            out.field_opt("code", warning.code)
+            out.field_opt("remediation", warning.remediation)
+            if !warning.context.is_empty() {
+                out.key("context")
+                out.begin_object()
+                for pair in warning.context { out.field_str(pair.0, pair.1) }
+                out.end_object()
+            }
+        },
+        .Error { body, remediation } => {
+            out.field_str("body", body)
+            out.field_opt("remediation", remediation)
+        },
+        .PreInit { app } | .PostInit { app } | .PreRebuild { app } | .PostRebuild { app } => app_ref(mut out, "app", app),
+        .PreStart { app, plan, triggered_by, services } => {
+            out.field_str("scope", "app")
+            app_ref(mut out, "app", app)
+            plan_field(mut out, plan)
+            out.field_str("triggeredBy", triggered_by)
+            out.field_opt("services", services)
+        },
+        .PostStart { app, plan, services } | .PostRestart { app, plan, services } => {
+            out.field_str("scope", "app")
+            app_ref(mut out, "app", app)
+            plan_field(mut out, plan)
+            out.field_opt("services", services)
+        },
+        .PreStop { app } | .PostStop { app } => {
+            out.field_str("scope", "app")
+            app_ref(mut out, "app", app)
+        },
+        .PreRestart { app, plan, triggered_by, services } => {
+            out.field_str("scope", "app")
+            app_ref(mut out, "app", app)
+            plan_field(mut out, plan)
+            out.field_str("triggeredBy", triggered_by)
+            out.field_opt("services", services)
+        },
+        .PreDestroy { app, evidence } => {
+            app_ref(mut out, "app", app)
+            out.field_str("evidence", evidence_name(evidence))
+        },
+        .PostDestroy { app, evidence, destroyed } => {
+            app_ref(mut out, "app", app)
+            out.field_str("evidence", evidence_name(evidence))
+            out.field_str("outcome", if destroyed { "destroyed" } else { "unchanged" })
+        },
+        .PreAppStart { app, provider } | .PostAppStart { app, provider } | .PreAppStop { app, provider } |
+        .PostAppStop { app, provider } => runtime(mut out, tag, app, .None, provider),
+        .PreServiceStart { app, service, provider } | .PostServiceStart { app, service, provider } =>
+            runtime(mut out, tag, app, .Some(service.clone()), provider),
+        .PreServiceStop { app, service, provider } | .PostServiceStop { app, service, provider } |
+        .PreBuild { app, service, provider } | .PostBuild { app, service, provider } =>
+            runtime(mut out, tag, app, service.clone(), provider),
+        .BuildStepSkip { scratch, app, service, provider, phase, build_key, cached, reason } => {
+            out.field_str("eventName", tag)
+            out.key("appRef")
+            out.begin_object()
+            out.field_str("kind", if scratch { "scratch" } else { "user" })
+            out.field_str("id", app)
+            out.end_object()
+            out.field_str("serviceName", service)
+            out.field_str("providerId", provider)
+            out.field_str("phase", if phase == .Artifact { "artifact" } else { "app" })
+            out.field_str("buildKey", build_key)
+            out.field_bool("cached", cached)
+            out.field_str("reason", if reason == .UpToDate { "up-to-date" } else { "phase-aborted" })
+        },
+        .PreGlobalStart { app, plan, cause, ensuring, cached } => {
+            out.field_str("scope", "global")
+            app_ref(mut out, "app", app)
+            plan_field(mut out, plan)
+            out.field_str("triggeredBy", match cause {
+                .GlobalStart => "meta:global:start", .Poweroff => "apps:poweroff", .EnsureRunning => "ensure-running", .Setup => "meta:setup",
+            })
+            out.field("ensuringServices", ensuring)
+            out.field_bool("cached", cached)
+        },
+        .PostGlobalStart { app, plan, cached } => {
+            out.field_str("scope", "global")
+            app_ref(mut out, "app", app)
+            plan_field(mut out, plan)
+            out.field_bool("cached", cached)
+        },
+        .PreGlobalStop { app, cause } => {
+            out.field_str("scope", "global")
+            app_ref(mut out, "app", app)
+            out.field_str("triggeredBy", if cause == .GlobalStop { "meta:global:stop" } else { "apps:poweroff" })
+        },
+        .PostGlobalStop { app } => {
+            out.field_str("scope", "global")
+            app_ref(mut out, "app", app)
+        },
+        .PreGlobalRebuild { app, plan } => {
+            out.field_str("scope", "global")
+            app_ref(mut out, "app", app)
+            plan_field(mut out, plan)
+        },
+        .PostGlobalRebuild { app, plan, services } => {
+            out.field_str("scope", "global")
+            app_ref(mut out, "app", app)
+            plan_field(mut out, plan)
+            out.field("services", services)
+        },
+        .ImagePull { reference, stream, current, total } => {
+            out.field_str("eventName", tag)
+            out.field_str("reference", reference)
+            out.field_opt("stream", stream)
+            out.field_opt("current", current)
+            out.field_opt("total", total)
+        },
+        .PreHttpCall { origin, method, caller, on_behalf_of } => {
+            out.field_str("eventName", tag)
+            out.field_str("urlOrigin", origin)
+            out.field_opt("method", method)
+            out.field_opt("callerId", caller)
+            out.field_opt("onBehalfOf", on_behalf_of)
+        },
+        .PostHttpCall { origin, method, status, caller, on_behalf_of, succeeded, duration_ms, failure_detail } => {
+            out.field_str("eventName", tag)
+            out.field_str("urlOrigin", origin)
+            out.field_opt("method", method)
+            out.field_opt("status", status)
+            out.field_opt("callerId", caller)
+            out.field_opt("onBehalfOf", on_behalf_of)
+            out.field_str("outcome", if succeeded { "success" } else { "failure" })
+            out.field_opt("durationMs", duration_ms)
+            out.field_opt("failureDetail", failure_detail)
+        },
+    }
+    out.field_str("timestamp", timestamp(at_ms))
+    out.end_object()
+    out.finish()
+}

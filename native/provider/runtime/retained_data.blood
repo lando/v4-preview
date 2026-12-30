@@ -185,7 +185,7 @@ fn volume_consumers(check: RetainedCheck, volume: OwnedVolume) -> Vec<str>
 priv fn probe_retained_volume(check: RetainedCheck, engine: EngineIdentity, activation: RetainedActivation,
     target: RetainedStore)
     -> RetainedDataEvidence needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs,
-        std.sys.Random, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
+        std.sys.Random, std.sys.Process, state.StateHost, events.Sink } fails { Failure } {
     let topology = activation.desired
     finish_database_publication(check, engine, activation, target, false, .Stop)?
     if target.applied_mount { return .Empty }
@@ -278,7 +278,7 @@ pub fn bind_retained_images(prepared: PreparedApply, reads: Vec<RetainedDataRead
 pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, activation: RetainedActivation,
     token: CancelToken, use: (Vec<RetainedDataRead>) -> ())
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process,
-        std.sys.Random, state.StateHost, ImageProgress }
+        std.sys.Random, state.StateHost, events.Sink }
     fails { Failure } {
     let topology = activation.desired
     let client = engine_client(engine, token)?

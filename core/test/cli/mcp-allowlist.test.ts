@@ -93,13 +93,16 @@ describe("MCP allowlist forbidden-id guard", () => {
     }
   });
 
-  test.each(["apps:workspace:create", "apps:workspace:list", "apps:workspace:status"])(
-    "%s is never allowed and stays out of MCP even when explicitly allowed",
-    (id) => {
-      const { ids } = computeEffectiveAllowlist({ defaults: [], allow: [id, "app:info"] });
-      expect([...ids]).toEqual(["app:info"]);
-    },
-  );
+  test.each([
+    "apps:workspace:create",
+    "apps:workspace:list",
+    "apps:workspace:start",
+    "apps:workspace:status",
+    "apps:workspace:stop",
+  ])("%s is never allowed and stays out of MCP even when explicitly allowed", (id) => {
+    const { ids } = computeEffectiveAllowlist({ defaults: [], allow: [id, "app:info"] });
+    expect([...ids]).toEqual(["app:info"]);
+  });
 
   test("does not flag read-only / lateral ids", () => {
     for (const id of ["app:info", "app:logs", "apps:list", "meta:version"]) {

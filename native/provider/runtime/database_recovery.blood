@@ -55,7 +55,7 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
     opens: (T, RetainedDataEvidence) -> bool, use: (DatabaseVolume, T) -> Result<(), Failure>,
     after_resume: (OwnedContainer) -> Result<(), Failure>)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
-        std.sys.Process, std.sys.Random, state.StateHost, ImageProgress } fails { Failure } {
+        std.sys.Process, std.sys.Random, state.StateHost, events.Sink } fails { Failure } {
     let topology = record.topology()
     require_locked_app(locked, topology)?
     verify_record_placement(engine, record)?
@@ -97,7 +97,7 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
                 .Ok(outcome) => replaced = outcome == .Finished,
                 .Err(.Publication(site)) => fail Failure.Publication(UnfinishedPublication { stopped: true, ..site.clone() }),
                 .Err(error) => {
-                    ImageProgress.note("$service is stopped. Run `lando start` to start it.")
+                    events.info("$service is stopped. Run `lando start` to start it.")
                     fail error
                 },
             }
@@ -114,7 +114,7 @@ pub fn with_quiet_database<T>(engine: CheckedEngine, locked: state.AppMutation, 
             },
         }
         if old.Running && result.is_err() && !may_restart {
-            ImageProgress.note("$service is stopped. Run `lando start` to start it.")
+            events.info("$service is stopped. Run `lando start` to start it.")
         } else if old.Running {
             // A failed writer may have crossed the on-volume commit point.
             match try std.sys.Fs.lstat(marker) {

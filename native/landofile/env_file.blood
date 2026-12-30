@@ -13,7 +13,7 @@ fn EnvReader.is_line_end(reader: EnvReader) -> bool {
 fn EnvReader.skip_blanks(mut reader: EnvReader) {
     while !reader.is_line_end() {
         let next = std.text.decode_char(reader.text, reader.at)
-        if !is_js_space(next.c) { return }
+        if !config.is_js_space(next.c) { return }
         reader.at += next.len
     }
 }

@@ -145,6 +145,7 @@ priv fn project(mut p: Projection, input: yaml.NodeId, path: str, depth: u64, me
                 node.text = p.tree.as_str(id) ?? ""
             } else {
                 scalar(p.tree, id, path, false, mut node)?
+                if p.mode == .Legacy && node.kind == .Object { node.kind = .Null; node.text = "null" }
             }
         },
         _ => fail unsupported(node, path, "Unsupported YAML node."),

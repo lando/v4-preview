@@ -1,0 +1,145 @@
+namespace provider_runtime
+
+fn build_failure(service: plan.ServicePlan, message: str, remediation: str) -> Failure {
+    .ArtifactBuild {
+        provider: service.provider.clone(), service: service.name.clone(),
+        message: message.clone(), remediation: remediation.clone(),
+    }
+}
+
+priv fn invalid_inputs(service: plan.ServicePlan) -> Failure {
+    build_failure(service, "Invalid artifact source acquisition plan.", "Check the service plugin's build inputs.")
+}
+
+priv fn input_target(input: plan.ServiceBuildAcquisition) -> (str, str) {
+    match input {
+        .File(file) => (file.context_name.clone(), file.path.clone()),
+        .Npm(npm) => (npm.context_name.clone(), npm.destination.clone()),
+        .Git(git) => (git.context_name.clone(), git.destination.clone()),
+    }
+}
+
+fn artifact_steps(service: plan.ServicePlan) -> Vec<plan.ServiceBuildStep> fails { Failure } {
+    let out = Vec.new<plan.ServiceBuildStep>()
+    let targets = Vec.new<(str, str)>()
+    for row in artifact_source_rows(service) {
+        let step = plan.decode_build_step(row.encode()) ?? fail invalid_inputs(service)
+        if step.phase != "build" { fail invalid_inputs(service) }
+        if step.user is .Some(user) && !plan.container_user(user) { fail invalid_inputs(service) }
+        // Authored scripts are ["sh", "-c", script]. Only raw shell text can start another Dockerfile instruction.
+        match step.command {
+            .Shell(text) => if !dockerfile_token(text) { fail invalid_inputs(service) },
+            .Argv(parts) => if parts.any({ part => part.contains("\0") }) { fail invalid_inputs(service) },
+        }
+        for input in step.acquisitions ?? [] {
+            if input is .Git(git) && !config.valid_git_locator(git.url) { fail invalid_inputs(service) }
+            let (name, path) = input_target(input)
+            for (other, dest) in targets {
+                if name == other || path == dest || path.starts_with("$dest/") || dest.starts_with("$path/") {
+                    fail Failure.InvalidPlan { message: "Conflicting derived build context name or destination." }
+                }
+            }
+            targets.push((name, path))
+        }
+        out.push(step)
+    }
+    out
+}
+
+priv fn dockerfile_token(value: str) -> bool {
+    let bytes: [u8] = value
+    for b in bytes { if b < 32 || b == 127 { return false } }
+    true
+}
+
+fn npm_integrity(pin: plan.ServiceBuildAcquisitionNpmIntegrity) -> acquire.Integrity {
+    match pin {
+        .Sha224(v) => acquire.Integrity { algorithm: .Sha224, hex: v.hex.clone(), file: v.file.clone() },
+        .Sha256(v) => acquire.Integrity { algorithm: .Sha256, hex: v.hex.clone(), file: v.file.clone() },
+        .Sha384(v) => acquire.Integrity { algorithm: .Sha384, hex: v.hex.clone(), file: v.file.clone() },
+        .Sha512(v) => acquire.Integrity { algorithm: .Sha512, hex: v.hex.clone(), file: v.file.clone() },
+    }
+}
+
+priv fn acquire_input(store: acquire.Store, input: plan.ServiceBuildAcquisition, control: fetch.Control,
+    history: view std.cell.Cell<fetch.RetryHistory>)
+    -> acquire.Snapshot needs { acquire.Sources } fails { acquire.Failure } {
+    match input {
+        .File(file) => acquire.Sources.file_observed(acquire.Input {
+            store: store.clone(), url: file.url.clone(), sha256: file.sha256.clone(), control,
+        }, history)?,
+        .Npm(npm) => acquire.Sources.exact_npm(acquire.ExactNpm {
+            store: store.clone(), name: npm.name.clone(), version: npm.version.clone(), control,
+            integrity: if npm.integrity is .Some(pin) { .Some(npm_integrity(pin)) } else { .None },
+        })?,
+        .Git(git) => {
+            if !git.url.starts_with("https://") { fail .GitHostAccessRequired }
+            acquire.Sources.git(acquire.Git {
+                store: store.clone(), url: git.url.clone(), reference: git.r#ref.clone() ?? "HEAD", control,
+            })?
+        },
+    }
+}
+
+priv fn select_user(mut text: str, mut active: str, user: str) {
+    if active != user {
+        text.push("USER $user\n")
+        active = user.clone()
+    }
+}
+
+fn derived_build(runtime: Runtime, service: plan.ServicePlan, base: RealizedImage, steps: Vec<plan.ServiceBuildStep>,
+    control: engineapi.Control, mut leases: Vec<acquire.Snapshot>) -> Vec<u8>
+    needs { std.sys.Fs, acquire.Sources } fails { Failure } {
+    let store = acquire.Store { user_cache_root: runtime.cache_root.clone(), user_data_root: runtime.data_root.clone() }
+    let request = fetch.Control { headers_ms: 120_000, cancel_fd: control.cancel_fd, deadline_ms: control.deadline_ms }
+    let tar = Tar.new()
+    let budget = InputBudget {}
+    let files = Vec.new<(str, plan.ServiceBuildAcquisitionFile)>()
+    if !dockerfile_token(base.reference) { fail invalid_inputs(service) }
+    let text = "FROM ${base.reference}\n"
+    let active = "root"
+    if service.user.is_some() || steps.any({ step => step.user.is_some() }) {
+        if base.config is .Some(cfg) && cfg.User is .Some(user) && !user.is_empty() { active = user.clone() }
+        if !plan.container_user(active) { fail invalid_inputs(service) }
+    }
+    let final_user = service.user ?? active.clone()
+    if !plan.container_user(final_user) { fail invalid_inputs(service) }
+    for step in steps {
+        if step.user is .Some(user) { select_user(mut text, mut active, user) }
+        else { select_user(mut text, mut active, final_user) }
+        for input in step.acquisitions ?? [] {
+            let history = std.cell.Cell.new(fetch.RetryHistory {})
+            let snapshot = acquire_input(store, input, request, history) catch {
+                reason => fail acquisition_failure(service, input, reason, history.get())
+            }
+            let path = snapshot.path.clone()
+            let digest = snapshot.tree_digest.clone()
+            leases.push_linear(move snapshot)
+            let (name, target) = input_target(input)
+            let copy: Vec<str> = match input {
+                .File(file) => {
+                    files.push((path, file.clone()))
+                    [".lando-files/$name", target.clone()]
+                },
+                .Git(_) | .Npm(_) => {
+                    let archive = ".lando-trees/$name/"
+                    pack_input_tree(mut tar, mut budget, archive, path, digest)?
+                    [archive, "$target/"]
+                },
+            }
+            text.push("COPY ${std.json.encode(copy)}\n")
+        }
+        match step.command {
+            .Shell(command) => text.push("RUN $command\n"),
+            .Argv(argv) => text.push("RUN ${std.json.encode(argv)}\n"),
+        }
+    }
+    select_user(mut text, mut active, final_user)
+    // The provider archives trees first, independently of COPY order.
+    for (path, file) in files {
+        pack_input_file(mut tar, mut budget, ".lando-files/${file.context_name}", path, file)?
+    }
+    tar.add("Dockerfile", text, 0o644)
+    tar.finish()
+}

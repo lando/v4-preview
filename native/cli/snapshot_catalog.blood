@@ -43,7 +43,7 @@ fn gc_record(path: str) -> (PurgeItem, str) needs { std.sys.Fs, state.StateHost 
     if info.kind != .File || info.nlink != 1 || (info.mode & 0o022) != 0 { fail error }
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail error
     defer std.sys.Fs.close_quiet(move fd)
-    if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { fail error }
+    if state.fd_owner(fd, path) != 0 { fail error }
     let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 16_777_216) ?? fail error
     let after = std.sys.Fs.stat_fd(fd) ?? fail error
     if !same_install_file(info, after) || info.changed.ns != after.changed.ns { fail error }
