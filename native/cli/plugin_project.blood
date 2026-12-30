@@ -83,3 +83,15 @@ priv fn project_source(move roots: sdk.PluginRoots) -> (sdk.PluginRoots, landofi
 priv fn plugin_document(roots: sdk.PluginRoots) -> std.json.Value fails { sdk.PluginError } {
     roots.document.clone() ?? fail .Document
 }
+
+// Ordinary projects use the lifecycle loader. It must reject a selection
+// that could not be loaded through the stricter plugin source boundary.
+priv fn selected_source() -> Option<(trust.ProjectRoot, sdk.PluginRoots, landofile.LoadScoped)>
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env } {
+    let base = plugin_roots() ?? return .None
+    let path = plugin_app_root(base) ?? return .None
+    let .Ok(pin) = trust.observe_project_root(path) else { return .None }
+    let (roots, document) = project_source(move base) ?? return .None
+    if roots.selected.is_empty() && roots.tasks.is_empty() { return .None }
+    .Some((pin, roots, document))
+}

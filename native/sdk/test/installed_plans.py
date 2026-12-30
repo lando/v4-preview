@@ -100,6 +100,12 @@ def mail(cli: Shell) -> None:
     """The SMTP primary must not steal the HTTP route from the UI."""
     shutil.copy(SDK / "mail/.lando.yml", cli.cwd)
     cli.install(SDK / "mail")
+    local = cli.cwd / ".lando.local.yml"
+    local.write_text("services:\n  mail:\n    volumes: ['../shared:/shared:ro']\n")
+    review = json.loads(cli.run("app:trust", "--format=json"))["result"]
+    assert [item["kind"] for item in review["items"]] == ["bind-mount"]
+    cli.run("app:trust", "revoke")
+    local.unlink()
     plan = json.loads(cli.run("plugin:plan", "--full"))
     service = plan["services"]["mail"]
     assert service["artifact"] == {"kind": "ref", "ref": "docker.io/axllent/mailpit:v1.30.1"}

@@ -66,12 +66,8 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
     }
     // Read again under the store's lock: the question can take any time.
     let saved = trust.approve_project(session.paths, intent, { =>
-        // Never invoke a guest under the approval lock. Hold the reviewed plan
-        // fixed and re-observe its sources; before_apply checks the registrations.
         if landofile.object_get(session.project.document.document, "x-lando-plugins").is_some() {
-            let .Ready(document) = landofile.load(.OnDisk { root: session.root.clone() }).outcome else { return .None }
-            if document.document != session.project.document.document { return .None }
-            let current = trust.ProjectInput { document, plan: session.desired.clone() }
+            let current = session.project.refresh() ?? return .None
             return (try approval_request(session.pin, current, mode)).ok()
         }
         match try load_project(command, session.root, session.paths) {
