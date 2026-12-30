@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Pass an idle, disposable Lando home provisioned with the managed Linux bundle.
+# Pass an idle engine home that `new-engine.sh NAME` made, which prints its path.
 lab=$(realpath -- "${1:?disposable engine home}")
 reference=$(realpath -- "${2:?reference binary}")
 native=$(realpath -- "${3:?native binary}")
-case "$lab" in /tmp/opencode/bl-eng-*) ;; *) exit 2 ;; esac
+[[ ${lab%/*} = "$HOME/.local/opt/bl/e" ]] || { echo 'Not an engine home made by new-engine.sh.' >&2; exit 2; }
 [[ -d "$lab/apps" && -x $reference && -x $native && ${reference##*/} = lando && ${native##*/} = lando ]] || exit 2
 data=$lab/.local/share/lando
 socket=$data/runtime/run/podman.sock
@@ -35,7 +35,9 @@ cleanup() {
     if [[ -n ${applied:-} && -f "$out/applied.json" ]]; then mv -- "$out/applied.json" "$applied"; fi
     if [[ -n ${route:-} && -f "$out/route.yml" ]]; then mv -- "$out/route.yml" "$route"; fi
     if [[ -n ${cert:-} && -f "$out/route.crt" ]]; then cp -- "$out/route.crt" "$cert"; fi
-    close_engine || printf 'Disposable runtime may still be active: %s\n' "$socket" >&2
+    if [[ -S $socket ]]; then
+        close_engine || printf 'Disposable runtime may still be active: %s\n' "$socket" >&2
+    fi
     cp -- "$out/config.original" "$conf"
     printf 'Captures: %s\n' "$out"
 }
@@ -63,17 +65,22 @@ touch healthy
 
 mismatches=0
 compare() {
-    local state=$1 binary name code
+    local state=$1 binary name code format
     shift
     for name in reference native; do
         binary=$reference
         [[ $name = reference ]] || binary=$native
-        code=0
-        run "$binary" doctor --app --format=json "$@" > "$out/$state-$name.json" || code=$?
-        printf '%s\n' "$code" > "$out/$state-$name.exit"
+        for format in json text; do
+            code=0
+            run "$binary" doctor --app --format="$format" "$@" \
+                > "$out/$state-$name.$format" 2> "$out/$state-$name.$format.stderr" || code=$?
+            printf '%s\n' "$code" > "$out/$state-$name.$format.exit"
+        done
     done
     if ! python3 -B - "$out" "$state" <<'PY'
 import json
+import difflib
+import re
 import sys
 from pathlib import Path
 
@@ -82,7 +89,7 @@ def load(name):
     report = json.loads((root / f"{state}-{name}.json").read_text())
     checks = report["result"]["checks"]
     return (
-        (root / f"{state}-{name}.exit").read_text().strip(),
+        (root / f"{state}-{name}.json.exit").read_text().strip(),
         {row["id"]: (row["status"], row["context"]) for row in checks},
         report["result"]["skipped"],
     )
@@ -97,14 +104,35 @@ print(f"{state}: exit {expected_code}/{actual_code}; checks {len(expected)}/{len
       f" {len(different)} different; skips equal={expected_skips == actual_skips}")
 for key, ref, native in different:
     print(f"  {key}: reference={ref!r} native={native!r}")
-sys.exit(bool(different) or expected_code != actual_code or expected_skips != actual_skips)
+for label, left, right in [
+    ("reference", expected_skips, actual_skips), ("native", actual_skips, expected_skips)
+]:
+    for skip in left:
+        if skip not in right:
+            print(f"  {label} skip: {skip['section']}/{skip.get('check', '')}: {skip['reason']}")
+
+def text(name, suffix):
+    value = (root / f"{state}-{name}.text{suffix}").read_text()
+    if not suffix:
+        return re.sub(r"^(version: [0-9]+\.[0-9]+\.[0-9]+-dev)\+[\w.-]+$", r"\1+BUILD", value, flags=re.M)
+    return re.sub(r"\((?:[0-9]+ms|[0-9]+(?:\.[0-9]+)?s)\)$", "(DURATION)", value, flags=re.M)
+
+text_equal = True
+for suffix in ("", ".stderr", ".exit"):
+    ref, native = text("reference", suffix), text("native", suffix)
+    if ref != native:
+        text_equal = False
+        print("".join(difflib.unified_diff(ref.splitlines(True), native.splitlines(True),
+            f"reference.text{suffix}", f"native.text{suffix}")), end="")
+print(f"  text stdout, stderr, and exit equal={text_equal}")
+sys.exit(bool(different) or expected_code != actual_code or expected_skips != actual_skips or not text_equal)
 PY
     then
         mismatches=$((mismatches + 1))
     fi
 }
 
-start() { run "$reference" start --format=json > "$out/start-$1.json"; }
+start_app() { run "$reference" start --format=json > "$out/start-$1.json"; }
 engine() {
     [[ -S $socket && ! -L $socket && -f "$data/runtime/run/podman.pid.launch.json" ]] || return 2
     env -i PATH=/usr/bin:/bin curl --silent --show-error --fail --max-time 25 \
@@ -112,12 +140,12 @@ engine() {
 }
 api() { engine "http://localhost/v6.0.0/$1" "${@:2}"; }
 
-start healthy
+start_app healthy
 compare healthy
 
 run "$reference" stop --format=json > "$out/app-stop.json"
 compare service-stopped
-start resumed
+start_app resumed
 
 container=$(api 'containers/json' | python3 -B -c \
     'import json,sys; print(next(r["Id"] for r in json.load(sys.stdin) if r["Labels"].get("dev.lando.app") == sys.argv[1] and r["Labels"].get("dev.lando.service") == "web"))' "$app")
@@ -144,7 +172,7 @@ mv -- "$out/route.yml" "$route"
 
 run "$reference" global:stop --service=traefik --format=json > "$out/router-stop.json"
 compare traefik-stopped
-start router-resumed
+start_app router-resumed
 
 cert="$dynamic/certs/$owner.crt"
 cp -- "$cert" "$out/route.crt"

@@ -122,12 +122,10 @@ priv fn app_validation_issue(id: str, inv: Invocation, err: landofile.Error) -> 
         else if shell { "${err.path}: ${err.message}" } else { "Landofile has invalid values (1 issue)." }
     let remediation = if validate { "Fix the reported issue(s), then retry the write. The file was left unchanged." } else { err.remediation.clone() }
     let code = if validate { "LandofileWriteValidationError" } else { "LandofileValidationError" }
-    let extra: Vec<ui.Detail> = [ui.Detail { key: "file", value: err.file.clone() }]
-    if range_type { extra.push(ui.Detail { key: "issues", value: "\n${err.file}: lando: $message_for_issue" }) }
     cli_failure(id, inv, cli_report(id, ui.Failure {
         code, body: message, remediation,
         structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
-        extra,
+        extra: [ui.Detail { key: "file", value: err.file.clone() }],
     }), 1)
 }
 

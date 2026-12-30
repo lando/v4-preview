@@ -884,7 +884,8 @@ pub fn socket_proxy_helper_check(facts: SocketProxyFacts) -> Option<Finding> {
 pub struct Lando3LeftoversFacts {
     pub app_context: bool = false
     pub provider_id: str = ""
-    pub resources_available: bool = false
+    pub project: str = ""
+    pub resources: Option<provider_runtime.LegacyInventory> = .None
 }
 
 pub fn lando3_leftovers_check(facts: Lando3LeftoversFacts) -> Finding {
@@ -903,11 +904,23 @@ pub fn lando3_leftovers_check(facts: Lando3LeftoversFacts) -> Finding {
         let finding = pass_check("lando3-leftovers", [kv("reason", "unsupported-provider")])
         return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
     }
-    if !facts.resources_available {
+    let .Some(resources) = facts.resources else {
         let finding = pass_check("lando3-leftovers", [kv("reason", "no-inspector")])
         return with_contributor(with_runtime_status(finding, "skipped"), "lando3-leftovers")
     }
-    let finding = pass_check("lando3-leftovers", [kv("reason", "none-found")])
+    let safe = ui.redactor([])
+    let context: Vec<(str, ContextValue)> = [kv("project", safe.text(facts.project)), kv("providerId", facts.provider_id),
+        kvs("volumes", resources.volumes.names.map { name => safe.text(name) }),
+        kvs("containers", resources.containers.names.map { name => safe.text(name) })]
+    if resources.volumes.truncated { context.push(kv("volumesTruncated", "true")) }
+    if resources.containers.truncated { context.push(kv("containersTruncated", "true")) }
+    if !resources.volumes.names.is_empty() || !resources.containers.names.is_empty() {
+        let finding = warn_check("lando3-leftovers", context, [manual(
+            "These look like Lando 3 resources for this app. Lando 4 did not change or remove them. Back up or confirm any data you need, then invoke the saved Lando 3 executable with `destroy` in this app.",
+        )])
+        return with_contributor(with_runtime_status(finding, "lando3-resources-found"), "lando3-leftovers")
+    }
+    let finding = pass_check("lando3-leftovers", context)
     with_contributor(with_runtime_status(finding, "none-found"), "lando3-leftovers")
 }
 

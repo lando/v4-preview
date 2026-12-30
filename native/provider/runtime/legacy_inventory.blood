@@ -1,0 +1,46 @@
+namespace provider_runtime
+
+pub struct LegacyNames {
+    pub names: Vec<str>
+    pub truncated: bool
+}
+
+pub struct LegacyInventory {
+    pub volumes: LegacyNames
+    pub containers: LegacyNames
+}
+
+fn cap_legacy_names(names: Set<str>) -> LegacyNames {
+    let sorted = Vec.new<str>()
+    for name in names.items_view() { sorted.push(name.clone()) }
+    sorted.sort()
+    let kept = Vec.new<str>()
+    let length = 0u64
+    for name in sorted {
+        if kept.len() == 32 || length + name.len() > 2000 { break }
+        length += name.len() + 1
+        kept.push(name.clone())
+    }
+    LegacyNames { names: kept, truncated: kept.len() < sorted.len() }
+}
+
+pub fn inspect_legacy_resources(engine: CheckedEngine, project: str, root: str, token: CancelToken) -> LegacyInventory
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let volumes = Set.new<str>()
+    let prefix = "${project}_"
+    for volume in scoped_rows(engine, .Volume, token)? {
+        let name = jstr(volume, "Name") ?? fail Failure.InvalidJson { operation: "volume.list" }
+        if name.starts_with(prefix) { volumes.insert(name.clone()) }
+    }
+    let containers = Set.new<str>()
+    let filters = json_object([("label", json_string_array(["io.lando.root=$root"]))])
+    for row in list_container_rows(engine_client(engine, token)?, filters, control_of(token))? {
+        let .Some(labels) = row.Labels else { continue }
+        if labels.lookup("io.lando.root") != .Some(root.clone()) { continue }
+        for raw in row.Names ?? [] {
+            let name = std.text.strip_prefix(raw, "/") ?? raw.clone()
+            if !name.is_empty() { containers.insert(name) }
+        }
+    }
+    LegacyInventory { volumes: cap_legacy_names(volumes), containers: cap_legacy_names(containers) }
+}

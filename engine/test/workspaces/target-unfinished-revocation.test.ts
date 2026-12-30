@@ -83,8 +83,10 @@ test.each(["active", "revoked"] as const)(
         },
       });
       if (failure._tag !== "WorkspaceUncertainError") return yield* failure;
-      expect(failure.context?.receipt.next.map(({ kind }) => kind).sort()).toEqual(
-        offerState === "active" ? ["inspect", "resume", "supersede"] : ["inspect", "supersede"],
+      expect(failure.context?.receipt.next.map(({ kind, id }) => `${kind}:${id}`).sort()).toEqual(
+        offerState === "active"
+          ? ["inspect:apps:workspace:status", "resume:apps:workspace:create", "supersede:apps:workspace:stop"]
+          : ["inspect:apps:workspace:status", "supersede:apps:workspace:stop"],
       );
     }).pipe(Effect.scoped, Effect.runPromise),
 );
@@ -149,12 +151,42 @@ test.each([
 );
 
 test.each([
-  { during: "runtime", change: "nothing", next: ["inspect", "resume", "supersede"] },
-  { during: "HEAD", change: "nothing", next: ["inspect", "resume", "supersede"] },
-  { during: "runtime", change: "revocation", next: ["inspect", "supersede"] },
-  { during: "HEAD", change: "revocation", next: ["inspect", "supersede"] },
-  { during: "runtime", change: "revocation and removal", next: ["inspect"] },
-  { during: "runtime", change: "claim release by a sibling sweep", next: ["inspect", "resume"] },
+  {
+    during: "runtime",
+    change: "nothing",
+    next: [
+      "inspect:apps:workspace:status",
+      "resume:apps:workspace:create",
+      "supersede:apps:workspace:start",
+      "supersede:apps:workspace:stop",
+    ],
+  },
+  {
+    during: "HEAD",
+    change: "nothing",
+    next: [
+      "inspect:apps:workspace:status",
+      "resume:apps:workspace:create",
+      "supersede:apps:workspace:start",
+      "supersede:apps:workspace:stop",
+    ],
+  },
+  {
+    during: "runtime",
+    change: "revocation",
+    next: ["inspect:apps:workspace:status", "supersede:apps:workspace:stop"],
+  },
+  {
+    during: "HEAD",
+    change: "revocation",
+    next: ["inspect:apps:workspace:status", "supersede:apps:workspace:stop"],
+  },
+  { during: "runtime", change: "revocation and removal", next: ["inspect:apps:workspace:status"] },
+  {
+    during: "runtime",
+    change: "claim release by a sibling sweep",
+    next: ["inspect:apps:workspace:status", "resume:apps:workspace:create", "supersede:apps:workspace:start"],
+  },
 ] as const)(
   "status offers only current recovery for a pending create after $change during $during observation",
   ({ during, change, next }) =>
@@ -210,6 +242,6 @@ test.each([
         workspace: { generation: 1, state: "partial", claim: { cpus: 2 }, pending: { requestId } },
         pending: { requestId, delivery: "unfinished", completed: ["checkout"] },
       });
-      expect(status.next.map(({ kind }) => kind).sort()).toEqual([...next]);
+      expect(status.next.map(({ kind, id }) => `${kind}:${id}`).sort()).toEqual([...next].sort());
     }).pipe(Effect.scoped, Effect.runPromise),
 );

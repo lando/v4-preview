@@ -20,6 +20,9 @@ pub struct AdditionalError {
     pub failure: Failure
 }
 
+@derive(Copy)
+pub enum ReportLayout { Full, Inline, Notice }
+
 pub struct Report {
     pub primary: Failure
     pub command_id: str
@@ -28,6 +31,7 @@ pub struct Report {
     pub logs_dir: str = "Unavailable"
     pub cache_dir: str = "Unavailable"
     pub usage: bool = false
+    pub layout: ReportLayout = .Full
     pub additional: Vec<AdditionalError> = []
     // The non-interactive confirmation path supplies its already bounded display steps.
     pub steps: Vec<str> = []
@@ -94,13 +98,14 @@ priv fn report_leading(text: str, columns: u64) -> str {
             rows.push(row.clone())
             continue
         }
-        let first = task_segments(row, columns, row.len() + 1) ?? [row.clone()]
         let width = std.num.min(std.num.max(row.len() - std.text.trim_start(row).len() + 4, 6u64), columns / 2)
         let hang = std.text.repeat(" ", width)
-        let front = first.get_cloned(0) ?? ""
-        rows.push(front.clone())
-        for part in task_segments(std.text.trim_start(row[front.len()..row.len()]), columns - width, row.len() + 1) ?? [] {
-            rows.push("$hang$part")
+        let start = field_value_cut(row, 0, columns)
+        rows.push(row[0..start].clone())
+        while start < row.len() {
+            let end = field_value_cut(row, start, columns - width)
+            rows.push("$hang${row[start..end]}")
+            start = end
         }
     }
     std.text.join(rows, "\n")
@@ -141,6 +146,16 @@ priv fn report_detail(mut out: str, line: str, dim: bool) {
 pub fn text_report(report: Report, style: ReportStyle) -> str {
     let primary = report.primary
     let out = report_text(primary.body)
+    match report.layout {
+        .Inline => return "$out ${report_text(primary.remediation)}",
+        .Notice => {
+            for field in primary.extra {
+                if leading(field.key) { out.push("\n${report_leading(field.value, style.columns)}") }
+            }
+            return "$out\n${report_text(primary.remediation)}"
+        },
+        .Full => {},
+    }
     explain(mut out, primary, report.steps, style)
     for other in report.additional {
         let failure = other.failure
@@ -152,6 +167,9 @@ pub fn text_report(report: Report, style: ReportStyle) -> str {
                 report_detail(mut out, "  ${report_text(field.key)}: ${multiline(field.value, "\n  ")}", style.dim)
             }
         }
+        if !(failure.extra.any { field => field.key == "issues" }) && issue_block(failure.structured) is .Some(issues) {
+            report_detail(mut out, "  issues: \n  ${multiline(issues, "\n  ")}", style.dim)
+        }
     }
     report_detail(mut out, "code: ${report_text(primary.code)}\ncommandId: ${report_text(report.command_id)}", style.dim)
     if !report.app_id.is_empty() { report_detail(mut out, "appId: ${report_text(report.app_id)}", style.dim) }
@@ -160,6 +178,9 @@ pub fn text_report(report: Report, style: ReportStyle) -> str {
         if leading(field.key) || field.value.is_empty() { continue }
         if field.key == "steps" && primary.code == "CommandConfirmationError" { continue }
         report_detail(mut out, "${report_text(field.key)}: ${report_text(field.value)}", style.dim)
+    }
+    if !(primary.extra.any { field => field.key == "issues" }) && issue_block(primary.structured) is .Some(issues) {
+        report_detail(mut out, "issues: \n$issues", style.dim)
     }
     if !report.usage {
         report_detail(mut out, "logsDir: ${report_text(report.logs_dir)}\ncacheDir: ${report_text(report.cache_dir)}", style.dim)
@@ -260,6 +281,18 @@ test "escape diagnostic controls without corrupting printable UTF-8" {
     let hidden = std.text.from_scalar(0xe0001)
     let rtl = std.text.from_scalar(0x202e)
     assert escape_diagnostic("é\t\r$rtl$hidden") == "é\\u0009\\u000d\\u202e\\u{e0001}"
+}
+
+test "plain reports show structured issues in source and diagnostic order" {
+    let first = std.json.Value.parse(r#"{"path":["services","web.api","ports",0],"message":"Expected a port","suggestion":"Set a port.","source":{"file":".lando.yml","path":["services","web.api","ports",0]},"line":4,"column":7}"#)?
+    let second = std.json.Value.parse(r#"{"path":["name"],"message":"Missing key","source":{"file":".lando.local.yml"}}"#)?
+    let report = Report { command_id: "app:config:validate",
+        primary: Failure { code: "LandofileWriteValidationError", body: "Invalid.", remediation: "Fix it.",
+            extra: [Detail { key: "file", value: ".lando.yml" }],
+            structured: StructuredDetails { issues: .Some([first, second]) },
+        },
+    }
+    assert plain_report(report).contains("file: .lando.yml\nissues: \n.lando.yml:4:7: services[\"web.api\"].ports[0]: Expected a port. Set a port.\n.lando.local.yml: name: Missing key\nlogsDir:")
 }
 
 test "structured logs filter before writing and encode one JSON line" {

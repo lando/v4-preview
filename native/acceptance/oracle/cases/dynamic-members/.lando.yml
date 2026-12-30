@@ -1,0 +1,11 @@
+name: dynamic-members
+primary: web
+services:
+  web: { type: node:22, port: 3000 }
+  db: { type: postgres, creds: { password: "${secret:DB}" } }
+  cache: { type: redis }
+tooling:
+  connect:
+    service: web
+    flags: { to: { default: db }, field: { default: user } }
+    cmd: "nc {{ flags.to }} {{ services[flags.to].port }} as {{ services[flags.to].creds[flags.field] }}"

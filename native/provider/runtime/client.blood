@@ -21,7 +21,8 @@ pub enum Failure {
     InvalidPlan { message: str },
     InvalidJson { operation: str },
     Unsupported { feature: str },
-    State { operation: str, message: str, remediation: str },
+    /// `detail` is the part of `message` that says what was wrong with the record, when known.
+    State { operation: str, message: str, remediation: str, detail: str = "" },
 }
 
 pub struct Runtime {
@@ -32,6 +33,7 @@ pub struct Runtime {
     pub helper_root: Option<str> = .None
     pub acquisition_root: Option<str> = .None
     pub core_version: str = "4.0.0-dev+native"
+    pub docker_api_version: str = ""
     /// Ignore what earlier runs built: get images again, build again and replace every container.
     pub refresh: bool = false
 }
@@ -48,6 +50,7 @@ pub fn Runtime.new(dialect: Dialect, socket: str, data_root: str, cache_root: st
 pub struct Client {
     pub runtime: Runtime
     priv managed: Option<ManagedEngine> = .None
+    priv docker_api: provider.DockerApi = .Auto
     priv shared_peer: Option<engineapi.Peer> = .None
     priv purge_scope: Option<Vec<ScopedResource>> = .None
     priv purge_volumes: Option<Map<str, str>> = .None
@@ -65,6 +68,13 @@ pub struct CancelToken {
 
 pub fn CancelToken.none() -> CancelToken {
     CancelToken { cancel_fd: -1, deadline_ms: 0 }
+}
+
+/// What is left until `end_ns` on the `std.perf` clock, so several calls share one limit.
+pub fn CancelToken.before(end_ns: u64) -> CancelToken {
+    let now = std.perf.now_ns()
+    let left = if end_ns > now { (end_ns - now) / 1_000_000 } else { 0u64 }
+    CancelToken { deadline_ms: if left == 0 { 1 } else { left } }
 }
 
 fn control_of(token: CancelToken) -> engineapi.Control {
@@ -89,10 +99,10 @@ fn mutation_endpoint(client: Client) -> engineapi.Endpoint needs { std.sys.Fs } 
     endpoint(client)
 }
 
-fn prefix(runtime: Runtime) -> str {
-    match runtime.dialect {
+fn prefix(client: Client) -> str {
+    match client.runtime.dialect {
         .Podman => "/v6.0.0",
-        .Docker => "/v1.44",
+        .Docker => if client.docker_api is .V144 { "/v1.44" } else { "/v1.43" },
     }
 }
 
@@ -101,7 +111,7 @@ fn send(client: Client, endpoint: engineapi.Endpoint, method: engineapi.Method, 
     -> engineapi.Response needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
     let version = if client.docker_gateway_priority && method is .Post && path.starts_with("/containers/create?") {
         "/v1.48"
-    } else { prefix(client.runtime) }
+    } else { prefix(client) }
     let req = engineapi.Request {
         method,
         path: "$version$path",

@@ -48,13 +48,19 @@ fn apply_mailpit_feature(_ctx: PlannerContext, mut draft: ServiceDraft) {
 
 fn apply_mailhog_feature(_ctx: PlannerContext, mut draft: ServiceDraft) { apply_tool_process(mut draft, MAILHOG_IMAGE) }
 
-fn resolve_mailpit(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    if draft.name.starts_with("-") || draft.name.starts_with(".") {
-        return .Err(validation_issue(["services", draft.name.clone()],
+pub fn check_mail_host(name: str) -> std.Result<(), Issue> {
+    if name.starts_with("-") || name.starts_with(".") {
+        return .Err(validation_issue(["services", name.clone()],
             "Mailpit service names must start with a letter, digit, or underscore and contain only letters, digits, underscores, dots, or hyphens.",
             "Rename the mailpit service so it starts with a letter, digit, or underscore and uses only letters, digits, underscores, dots, or hyphens."))
     }
+    .Ok(())
+}
+
+fn resolve_mailpit(_ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    check_mail_host(draft.name)?
     resolve_mail(mut draft)?
+    draft.php_mail_port = draft.planned_port
     draft.features.push(feature_spec("service-lando.mailpit", 600, apply_mailpit_feature))
     .Ok(())
 }
@@ -65,13 +71,9 @@ fn resolve_mailhog(_ctx: PlannerContext, _config: ServiceConfig, mut draft: Serv
     .Ok(())
 }
 
-fn mailpit_claims() -> Vec<str> { ["mailFrom"] }
+pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", resolve: resolve_mailpit } }
 
-fn mailhog_claims() -> Vec<str> { [] }
-
-pub fn mailpit_family() -> Family { Family { id: "mailpit", base: "lando", claims: mailpit_claims, resolve: resolve_mailpit } }
-
-pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", claims: mailhog_claims, resolve: resolve_mailhog } }
+pub fn mailhog_family() -> Family { Family { id: "mailhog", base: "lando", resolve: resolve_mailhog } }
 
 // The PHP services one Mailpit serves: the listed ones, or all of them.
 fn mail_senders(mail: ServiceDraft, php: Vec<str>) -> std.Result<Vec<str>, Issue> {
@@ -109,9 +111,9 @@ fn apply_mailpit_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> st
     let php: Vec<str> = []
     for draft in drafts { if uses_feature(draft, "service-lando.php") { php.push(draft.name.clone()) } }
     for mail in drafts.clone() {
-        if mail.plan_type != "mailpit" { continue }
+        let .Some(smtp) = mail.php_mail_port else { continue }
         let senders = mail_senders(mail, php)?
-        let port = draft_port_number(mail, MAIL_SMTP_PORT)
+        let port = port_number(smtp)
         for i in 0..drafts.len() {
             if !senders.contains(drafts[i].name) { continue }
             let draft = drafts[i].clone()

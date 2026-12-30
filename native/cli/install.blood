@@ -27,7 +27,8 @@ fn install_running(paths: state.Paths, input: CommandInput) -> InstallResult
         nextCommands: commands, status: if !changed { "unchanged" } else if target.live.is_some() { "updated" } else { "installed" } }
 }
 
-priv fn executable_error(paths: state.Paths, inv: Invocation, error: ReplacementFailure) -> support.Response {
+priv fn executable_error(paths: state.Paths, inv: Invocation, error: ReplacementFailure) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     match error {
         .Ownership(reason) => maintenance_error(inv, ui.TaggedError {
             tag: "InstallOwnershipError",
@@ -65,7 +66,7 @@ priv fn executable_error(paths: state.Paths, inv: Invocation, error: Replacement
 }
 
 fn executable_command(paths: state.Paths, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc, fetch.Native, fetch.Downloader,
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.os.Libc, fetch.Native, fetch.Downloader,
         state.StateHost, ReleaseChannel } {
     let id = canonical(inv.command)
     if !(std.os.target() is .Linux) || input.values("only") == ["plugins"] || !input.values("trust-git").is_empty() {
@@ -105,7 +106,8 @@ fn executable_command(paths: state.Paths, input: CommandInput, inv: Invocation) 
     }
 }
 
-priv fn update_result(paths: state.Paths, inv: Invocation, result: Result<CoreUpdate, ReplacementFailure>) -> support.Response {
+priv fn update_result(paths: state.Paths, inv: Invocation, result: Result<CoreUpdate, ReplacementFailure>) -> support.Response
+    needs { std.sys.Env, std.sys.Fs } {
     match result {
         .Err(error) => executable_error(paths, inv, error),
         .Ok(core) => {

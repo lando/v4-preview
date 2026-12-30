@@ -1,14 +1,21 @@
 namespace doctor
 
-fn snapshot_inventory(paths: state.Paths) -> Observation<OrphanedSnapshotsFacts>
+fn snapshot_inventory(paths: state.Paths, env: state.Env, ends: u64) -> Observation<OrphanedSnapshotsFacts>
     needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
-    let engine = match managed_runtime(paths) {
-        .Observed(engine) => move engine,
-        .Absent => return .Absent,
+    let (images, unavailable) = match managed_runtime(paths, ends) {
+        .Observed(engine) => {
+            let .Ok(images) = try provider_runtime.listed_snapshots(engine, provider_runtime.CancelToken.before(ends)) else {
+                return .NotPorted("The managed engine did not return its snapshot image inventory.")
+            }
+            (images, "podman")
+        },
+        .Absent => {
+            let endpoint = env.get_non_empty("DOCKER_HOST") ?? return .Absent
+            let .Ok(images) = try provider_runtime.listed_external_podman_snapshots(paths, endpoint, provider_runtime.CancelToken.before(ends))
+                else { return .Absent }
+            (images, "lando")
+        },
         .NotPorted(reason) => return .NotPorted(reason.clone()),
-    }
-    let .Ok(images) = try provider_runtime.listed_snapshots(engine, .{ deadline_ms: 1500 }) else {
-        return .NotPorted("The managed engine did not return its snapshot image inventory.")
     }
     if (images.any { image => image.tags is .Some(tags) && (tags.any { tag => tag.starts_with("localhost/lando-volume-snapshot:") }) }) {
         return .NotPorted("Snapshot images exist, but their catalog references could not be reconciled.")
@@ -18,21 +25,25 @@ fn snapshot_inventory(paths: state.Paths) -> Observation<OrphanedSnapshotsFacts>
     }
     if !(err.kind is .NotFound) { return .NotPorted("The snapshot catalog could not be read.") }
     .Observed(OrphanedSnapshotsFacts {
-        count: 0, size: "0 B", note: .Some("Skipped unavailable providers: podman. No stopped runtime was started."),
+        count: 0, size: "0 B", note: .Some("Skipped unavailable providers: $unavailable. No stopped runtime was started."),
         failed: .None, error: .None,
     })
 }
 
-fn observe_database_credentials(paths: state.Paths) -> SectionResult
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, state.StateHost,
+fn observe_database_credentials(paths: state.Paths, version: str, ends: u64) -> SectionResult
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost,
     engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     let section = "database-credentials"
     let result = SectionResult {}
     let .Ok(cwd) = try std.sys.Fs.resolve(".") else {
         return SectionResult { skipped: [unchecked(section, section, "The current project directory could not be resolved.")] }
     }
-    let .Ok(applied) = try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) else {
-        return SectionResult { skipped: [unchecked(section, section, "The applied plan could not be verified.")] }
+    let applied = match try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) {
+        .Ok(applied) => applied,
+        .Err(.State { message, .. }) => return SectionResult { skipped: [Skip {
+            section, reason: "failure: ${ui.redactor([]).text(message)}",
+        }] },
+        .Err(_) => return SectionResult { skipped: [unchecked(section, section, "The applied plan could not be verified.")] },
     }
     let .Some(applied) = applied else {
         return SectionResult { skipped: [Skip { section, reason: "No applied plan was found for the current app; no credentials were checked." }] }
@@ -51,13 +62,15 @@ fn observe_database_credentials(paths: state.Paths) -> SectionResult
         return SectionResult { skipped: [Skip { section,
             reason: "Provider ${applied.provider} holding the applied app is idle; no database logins were checked." }] }
     }
-    let .Observed(engine) = managed_runtime(paths) else {
+    let .Ok(engine) = try ops.connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan: applied.clone() },
+    }, provider_runtime.CancelToken.before(ends)) else {
         return SectionResult { skipped: [unchecked(section, section, "The applied provider could not be verified.")] }
     }
     for service in services {
         let name = ui.redactor([]).text(service)
         let check = "database-credentials:$name"
-        match try provider_runtime.inspect_service(engine, applied, service, .{ deadline_ms: 1500 }) {
+        match try provider_runtime.inspect_service(engine, applied, service, provider_runtime.CancelToken.before(ends)) {
             .Ok(.Some(run)) if run.status == "running" => result.skipped.push(unchecked(section, check, "Database login probes are not available.")),
             .Ok(_) => result.skipped.push(Skip { section: section.clone(), check: .Some(check), reason: "The service is not running; no credential check was attempted." }),
             .Err(_) => result.skipped.push(unchecked(section, check, "The database service's runtime state could not be verified.")),

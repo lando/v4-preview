@@ -83,7 +83,7 @@ fn open_logs_base(client: Client, plan: plan.AppPlanBase, service_name: str, fol
         engineapi.build_path(["containers", container.clone(), "logs"]), params)
     let req = engineapi.Request {
         method: .Get,
-        path: "${prefix(client.runtime)}$path",
+        path: "${prefix(client)}$path",
         control,
     }
     let stream = match try engineapi.open_stream(endpoint(client), req) {
@@ -631,7 +631,7 @@ fn dummy_follower(client: Client, control: engineapi.Control)
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "json"]), [("all", "true")])
     let req = engineapi.Request {
         method: .Get,
-        path: "${prefix(client.runtime)}$path",
+        path: "${prefix(client)}$path",
         control,
     }
     let stream = match try engineapi.open_stream(endpoint(client), req) {

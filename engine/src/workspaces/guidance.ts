@@ -20,7 +20,7 @@ const requestGuidance = {
   ],
   "invalid-state": [
     "This operation is not permitted in the current workspace state.",
-    "Run workspace:status. Resume an unfinished removal with workspace:remove --request using its original request ID. For other partial operations, resume the checkpoint or run workspace:stop.",
+    "Run workspace:status. Resume an unfinished removal with workspace:remove --request using its original request ID. Otherwise, resume the checkpoint, run workspace:start to finish a partial workspace that has a checkout, or run workspace:stop.",
   ],
   removed: [
     "The workspace was removed.",
@@ -168,6 +168,9 @@ export const remediationForReceipt = (
 
 export const uncertainRemediation = (value: WorkspaceReceipt) => {
   const warning = "Do not run this request on another machine.";
+  const finish = value.next.some(({ kind, id }) => kind === "supersede" && id === "apps:workspace:start");
+  if (finish && value.workspace !== undefined)
+    return `Run \`lando workspace:start ${value.workspace.name}\` to finish the partial workspace. ${warning}`;
   return remediationForReceipt(
     value,
     `Run workspace:status and use only the actions it offers. ${warning}`,

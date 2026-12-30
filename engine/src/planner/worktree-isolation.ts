@@ -10,6 +10,7 @@ import {
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { suffixScratchHostname } from "../scratch-app/hostnames.ts";
+import { WorkspaceId } from "../workspaces/intent.ts";
 import type { PlannerIssue } from "./resolved-validation.ts";
 
 export const WORKTREE_ISOLATION_KEY = "x-lando-worktree";
@@ -25,6 +26,7 @@ const WorktreeIsolation = Schema.Struct({
       transport: Schema.Literals(["tcp", "udp"]),
     }),
   ),
+  workspace: Schema.optionalKey(WorkspaceId),
 });
 export type WorktreeIsolation = typeof WorktreeIsolation.Type;
 

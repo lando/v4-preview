@@ -10,9 +10,12 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace = Path(tmp) / "native"
     shutil.copytree(ROOT, workspace, ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
     shutil.copy(ROOT.parent / ".bun-version", tmp)
-    skill_pack = Path("engine/src/operations/agent-skills-pack.ts")
-    (Path(tmp) / skill_pack.parent).mkdir(parents=True)
-    shutil.copy(ROOT.parent / skill_pack, Path(tmp) / skill_pack)
+    for source in (
+        Path("engine/src/operations/agent-skills-pack.ts"),
+        Path("plugins/provider-lando/nft-versions.json"),
+    ):
+        (Path(tmp) / source.parent).mkdir(parents=True)
+        shutil.copy(ROOT.parent / source, Path(tmp) / source)
 
     fixture = workspace / "fixture"
     fixture.mkdir()

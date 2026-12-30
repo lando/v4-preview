@@ -1,0 +1,111 @@
+namespace lando
+
+fn uses_only_authored_layers(scoped: landofile.LoadScoped, sources: Vec<landofile.AuthoredSource>) -> bool {
+    if !scoped.pending.is_empty() { return false }
+    for dep in scoped.dependencies {
+        match dep {
+            .LocalFile { path, digest } => {
+                if !(sources.any { source => source.file == path && source.digest == digest }) { return false }
+            },
+            .HostEnvironment(_) | .Include { .. } => return false,
+        }
+    }
+    true
+}
+
+fn checkpoint_command(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if refused_output(id, spec, inv) is .Some(error) { return error }
+    if !parse_command(spec, inv.rest).positionals.is_empty() { return not_implemented(id, inv) }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return not_implemented(id, inv) }
+    let .Ok(discovered) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
+        return not_implemented(id, inv)
+    }
+    let root = if discovered is .Found(root) { root.clone() } else { cwd }
+    let owner = planner.app_identity_key("owner", root)
+    let locked = state.with_app_mutation(paths, state.AppRef { id: owner.clone(), kind: "user", root: root.clone() }, { _ => {
+        if id == "app:checkpoint:create" { return checkpoint_create_preflight(id, inv, paths, root, owner) }
+        let .Ok(records) = try gc_entries("${paths.checkpoints_dir}/$owner") else { return not_implemented(id, inv) }
+        // Populated inventories need manifest decoding, recovery pin filtering
+        // and restore diagnostics. Never represent those records as an empty list.
+        if !records.is_empty() { return not_implemented(id, inv) }
+        safe_config_result(id, inv, json_value(r#"{"checkpoints":[]}"#), "No checkpoints for this app.\n")
+    } })
+    match locked {
+        .Ok(reply) => reply,
+        .Err(error) => in_use_failure(id, inv, error),
+    }
+}
+
+priv fn checkpoint_create_preflight(id: str, inv: Invocation, paths: state.Paths, root: str, owner: str) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let provision = std.path.join(paths.roots.user_data_root, "worktree-provision/$owner.json")
+    if (try install_stat(provision)) is .Ok(.None) &&
+        (try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact)) is .Ok(.None) {
+        let tag = "AppCheckpointConflictError"
+        let message = "No applied app owns the stores at this root."
+        let remediation = "Run `lando start` in the app before capturing or restoring its stores."
+        if is_machine(inv) {
+            return predispatch_error(id, inv, move ui.TaggedError { tag, message, remediation, reason: .Some("app-not-applied") }, 1)
+        }
+        return text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation,
+            extra: [ui.Detail { key: "reason", value: "app-not-applied" }] }), 1)
+    }
+    not_implemented(id, inv)
+}
+
+fn schedule_list(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if refused_output(id, spec, inv) is .Some(error) { return error }
+    let input = parse_command(spec, inv.rest)
+    if !input.positionals.is_empty() { return not_implemented(id, inv) }
+    let .Some(root) = inv.project_root else { return not_implemented(id, inv) }
+    let report = landofile.inspect_without_environment(root)
+    let .Ready(scoped) = report.outcome else { return not_implemented(id, inv) }
+    if !uses_only_authored_layers(scoped, report.authored_sources) { return not_implemented(id, inv) }
+    let services = scoped.document.get("services") ?? .Null
+    let filter = first_value(input, "service")
+    for name in landofile.object_keys(services) {
+        if filter.is_some() && filter != .Some(name.clone()) { continue }
+        let service = services.get(name) ?? .Null
+        if (try service.get("schedule")) is .Ok(schedule) && schedule.len() != 0 {
+            return not_implemented(id, inv)
+        }
+    }
+    safe_config_result(id, inv, json_value(r#"{"jobs":[]}"#), "No scheduled jobs.")
+}
+
+fn workflow_list(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if refused_output(id, spec, inv) is .Some(error) { return error }
+    let input = parse_command(spec, inv.rest)
+    if !input.positionals.is_empty() || first_value(input, "workflow").is_some() { return not_implemented(id, inv) }
+    let path = first_value(input, "root") ?? "."
+    let .Ok(root) = try std.sys.Fs.resolve(path) else { return not_implemented(id, inv) }
+    let .Ok(info) = try std.sys.Fs.lstat(root) else { return not_implemented(id, inv) }
+    if !(info.kind is .Dir) { return not_implemented(id, inv) }
+    let missing = false
+    for part in [".github", ".github/workflows"] {
+        let dir = std.path.join(root, part)
+        match try std.sys.Fs.lstat(dir) {
+            .Err(error) if error.kind is .NotFound => { missing = true; break },
+            .Ok(info) if info.kind is .Dir => {
+                if (try std.sys.Fs.resolve(dir)).ok() != .Some(dir.clone()) { return not_implemented(id, inv) }
+            },
+            _ => return not_implemented(id, inv),
+        }
+    }
+    if !missing {
+        let .Ok(entries) = try std.sys.Fs.list(std.path.join(root, ".github/workflows")) else { return not_implemented(id, inv) }
+        if entries.len() > 1000 || entries.any({ entry => entry.name.ends_with(".yml") || entry.name.ends_with(".yaml") }) {
+            return not_implemented(id, inv)
+        }
+    }
+    let value = json_value(r#"{"workflows":[],"summary":{"discovered":0,"inspected":0,"failed":0,"uninspected":0},"complete":true,"diagnosticsTruncated":false,"assessment":"execution-unassessed"}"#)
+    safe_config_result(id, inv, value, "GitHub Actions (offline): 0 workflows\n  No workflow files found in .github/workflows (.yml or .yaml). Add one there,\n  or pass --root <directory> when this is not the repository root.")
+}

@@ -26,6 +26,10 @@ STORE = HERE / "cli.json"
 KNOWN = {line.strip() for line in (HERE / "cli-known.txt").read_text().splitlines() if line.strip()}
 VERSION = re.compile(r"4\.0\.0-dev\+[A-Za-z0-9.+-]+")
 REPORT_DIR = re.compile(r"^(?P<field>logsDir|cacheDir): (?P<path>[^\r\n]+)$", re.MULTILINE)
+STORED_REPORT_ROOT = re.compile(
+    r"^logsDir: (?P<root>/tmp/opencode/tmp[a-z0-9_]{8})/cache/logs\n"
+    r"cacheDir: (?P=root)/cache$", re.MULTILINE,
+)
 
 
 class FixturePathError(Exception):
@@ -80,8 +84,8 @@ def catalog_probes() -> list[tuple[str, list[str]]]:
     return rows
 
 
-def stamp(text: str) -> str:
-    return VERSION.sub("VERSION", text)
+def stamp(text: str, root: Path) -> str:
+    return VERSION.sub("VERSION", fixture_report(text, root).replace(str(root), "<tmp>"))
 
 
 def fixture_report(text: str, root: Path) -> str:
@@ -102,8 +106,8 @@ def invoke(binary: Path, argv: list[str], env: dict[str, str], cwd: Path) -> dic
     )
     return {
         "code": done.returncode,
-        "out": fixture_report(stamp(done.stdout.decode("utf-8", "replace")), cwd.parent),
-        "err": fixture_report(stamp(done.stderr.decode("utf-8", "replace")), cwd.parent),
+        "out": stamp(done.stdout.decode("utf-8", "replace"), cwd.parent),
+        "err": stamp(done.stderr.decode("utf-8", "replace"), cwd.parent),
     }
 
 
@@ -118,7 +122,7 @@ def refused(command_id: str, row: dict[str, str | int]) -> bool:
 
 def collect(binary: Path) -> dict[str, dict[str, str | int | list[str]]]:
     rows = catalog_probes()
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as scratch:
+    with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         env = environment(root)
         cwd = root / "app"
@@ -137,6 +141,11 @@ def generate(binary: str) -> int:
 
 def check(binary: str) -> int:
     answers = json.loads(STORE.read_text(encoding="utf-8"))
+    for answer in answers.values():
+        # Older captures stored the real fixture root rather than its placeholder.
+        answer["err"] = STORED_REPORT_ROOT.sub(
+            "logsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache", answer["err"],
+        )
     found = collect(Path(binary).resolve())
     implemented: set[str] = set()
     refused_names: set[str] = set()

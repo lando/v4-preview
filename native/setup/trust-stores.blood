@@ -21,7 +21,7 @@ fn windows_trust_unknown(reason: str, detail: str) -> TrustStore {
         reason: .Some(reason.clone()), detail: .Some(detail.clone()), remediation: .Some(INTEROP_REMEDIATION.clone()) }
 }
 
-fn windows_store(ca: EnsuredCa) -> Option<TrustStore> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+pub fn inspect_windows_trust(root_file: str, pem: str) -> Option<TrustStore> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if !path_exists("/proc/sys/fs/binfmt_misc/WSLInterop") && !path_exists("/proc/sys/fs/binfmt_misc/WSLInterop-late") {
         return .None
     }
@@ -33,7 +33,7 @@ fn windows_store(ca: EnsuredCa) -> Option<TrustStore> needs { std.sys.Fs, std.sy
     if !path_exists(program) {
         return .Some(windows_trust_unknown("interop-unavailable", "Lando could not find powershell.exe on PATH or at ${WSL_POWERSHELL}."))
     }
-    let first = std.text.split_once(ca.pem, PEM_BEGIN) ?? return .Some(windows_trust_unknown("inspection-failed", "The local CA is not a readable certificate."))
+    let first = std.text.split_once(pem, PEM_BEGIN) ?? return .Some(windows_trust_unknown("inspection-failed", "The local CA is not a readable certificate."))
     let end = std.text.split_once(first.after, PEM_END) ?? return .Some(windows_trust_unknown("inspection-failed", "The local CA is not a readable certificate."))
     let encoded = std.text.join(std.text.split_whitespace(end.before), "")
     for byte in std.bytes.of_str(encoded) {
@@ -56,12 +56,12 @@ fn windows_store(ca: EnsuredCa) -> Option<TrustStore> needs { std.sys.Fs, std.sy
     if hit != "missing" {
         return .Some(TrustStore { id: "windows", name: WINDOWS_STORE.clone(), location: .Some("$hit\\Root"), state: "trusted" })
     }
-    let converted = run_capture("/usr/bin/wslpath", ["-w", ca.path.clone()], 30_000_000_000)
+    let converted = run_capture("/usr/bin/wslpath", ["-w", root_file.clone()], 30_000_000_000)
     let remediation = if converted is .Some(output) && output.status is .Code { code: 0 } && !output.stdout.trim().is_empty() {
         let path = output.stdout.trim().replace("'", "''")
         "In Windows PowerShell, run `certutil -user -addstore Root '$path'` and approve the prompt, then run `lando doctor`."
     } else {
-        "Copy ${ca.path} to Windows, then in Windows PowerShell run `certutil -user -addstore Root '<copied rootCA.pem>'` and approve the prompt, then run `lando doctor`."
+        "Copy $root_file to Windows, then in Windows PowerShell run `certutil -user -addstore Root '<copied rootCA.pem>'` and approve the prompt, then run `lando doctor`."
     }
     .Some(TrustStore { id: "windows", name: WINDOWS_STORE.clone(), location: .Some("CurrentUser\\Root"), state: "untrusted",
         reason: .Some("missing"), detail: .Some("Neither the Windows user nor machine Root store holds the local CA."), remediation: .Some(remediation) })
@@ -73,7 +73,7 @@ pub fn inspect_trust_stores(runtime: ReadyRuntime) -> Vec<TrustStore>
     let .Some(ca) = runtime.setup_ca else { return rows }
     let .Some(fingerprint) = root_fingerprint(ca.pem) else { return rows }
     rows.push(system_store(fingerprint))
-    if windows_store(ca) is .Some(row) { rows.push(row.clone()) }
+    if inspect_windows_trust(ca.path, ca.pem) is .Some(row) { rows.push(row.clone()) }
     rows
 }
 

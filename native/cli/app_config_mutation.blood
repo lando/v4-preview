@@ -15,7 +15,7 @@ priv fn write_input_failure(id: str, inv: Invocation, error: WriteInputIssue) ->
     cli_failure(id, inv, cli_report(id, ui.Failure {
         code: "LandofileWriteValidationError", body: error.message.clone(), remediation: error.remediation.clone(),
         structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
-        extra: [ui.Detail { key: "file", value: error.file.clone() }, ui.Detail { key: "issues", value: "\n${error.issue}" }],
+        extra: [ui.Detail { key: "file", value: error.file.clone() }],
     }), 1)
 }
 
@@ -136,7 +136,7 @@ priv fn config_write_values(raw: str, kind: str) -> Vec<std.json.Value> {
     [original]
 }
 
-priv fn valid_config_write(w: ConfigWrite, candidate: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+fn config_write_document(w: ConfigWrite, candidate: str) -> Option<landofile.Document> needs { std.sys.Env, std.sys.Fs } {
     let canonical = if w.local { w.source.canonical.clone() } else { candidate.clone() }
     let local = if w.local { candidate.clone() } else { w.source.local.clone() }
     let files: Vec<str> = [std.path.join(w.root, ".lando.yml")]
@@ -148,7 +148,12 @@ priv fn valid_config_write(w: ConfigWrite, candidate: str) -> bool needs { std.s
         bodies.push(local)
     }
     let folder = std.path.file_name(w.root) ?? w.root.clone()
-    let .Ok(doc) = try landofile.compile_contents(files, names, bodies, folder) else { return false }
+    (try landofile.compile_contents(files, names, bodies, folder)).ok()
+}
+
+priv fn valid_config_write(w: ConfigWrite, candidate: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(doc) = config_write_document(w, candidate) else { return false }
+    let folder = std.path.file_name(w.root) ?? w.root.clone()
     let name = (landofile.object_get(doc.value, "name") ?? .Null).as_str() ?? folder
     doc.issues.is_empty() && !reserved_app_slug(planner.normalize_app_slug(name, w.root))
 }
@@ -234,6 +239,12 @@ priv fn write_result(id: str, inv: Invocation, w: ConfigWrite, candidate: Candid
     out.end_object()
     let .Ok(result) = try std.json.Value.parse(out.finish()) else { return unsupported(inv) }
     if settle_config_write(id, inv, w, candidate) is .Some(error) { return error }
+    if changed && !w.dry {
+        if config_write_document(w, candidate.body) is .Some(doc) {
+            let issues = config_write_lint(w, candidate, doc)
+            if !issues.is_empty() { return warned_config_write(id, inv, w.file, result, summary, issues) }
+        }
+    }
     safe_config_result(id, inv, move result, ui.redactor([]).text(summary))
 }
 

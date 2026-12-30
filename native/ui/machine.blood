@@ -279,6 +279,15 @@ pub fn result_frame(doc: Envelope) -> str {
     out.finish()
 }
 
+pub fn result_value_frame(value: std.json.Value) -> str {
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("_tag", "result")
+    out.field("envelope", value)
+    out.end_object()
+    out.finish()
+}
+
 pub fn event_frame(event: str, payload: std.json.Value) -> str {
     let out = std.json.Writer.new()
     out.begin_object()

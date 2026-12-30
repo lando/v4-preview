@@ -88,11 +88,19 @@ test.each(["controller", "owner"] as const)(
 const checkpoint = (intent: WorkspaceIntent): WorkspaceReceipt => ({
   ...settled(intent, {
     state: "partial",
+    branch: intent.name,
     claim: { cpus: 1, memoryBytes: 256 * 1024 * 1024, enforcement: "per-container" },
   }),
   delivery: "unfinished",
   next: [
-    ...recoveryActions(intent),
+    {
+      kind: "supersede",
+      id: "apps:workspace:start",
+      args: { workspace: intent.workspaceId },
+      flags: {},
+      on: "client",
+      reason: "finish-partial",
+    },
     {
       kind: "supersede",
       id: "apps:workspace:stop",
@@ -101,6 +109,7 @@ const checkpoint = (intent: WorkspaceIntent): WorkspaceReceipt => ({
       on: "client",
       reason: "release-held-claim",
     },
+    ...recoveryActions(intent),
   ],
 });
 
@@ -147,8 +156,19 @@ test.each([
                 ),
               start.requestId,
             );
-      expect(result.next.map(({ kind }) => kind)).toEqual(
-        held ? ["inspect", "resume", "supersede"] : ["inspect", "resume"],
+      expect(result.next.map(({ kind, id }) => `${kind}:${id}`)).toEqual(
+        held
+          ? [
+              "supersede:apps:workspace:start",
+              "supersede:apps:workspace:stop",
+              "inspect:apps:workspace:status",
+              "resume:apps:workspace:start",
+            ]
+          : [
+              "supersede:apps:workspace:start",
+              "inspect:apps:workspace:status",
+              "resume:apps:workspace:start",
+            ],
       );
       expect((yield* client.lookup(workspaceId)).info.claim !== undefined).toBe(held);
     }),

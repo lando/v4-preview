@@ -601,6 +601,10 @@ Lando reads help, routing, aliases, and MCP eligibility from this manifest
 without running any plugin code, so the summary you write here is the one
 `lando help` shows. The command module may omit its own `summary`; if it sets
 one, it must match the manifest or the command fails validation when it runs.
+Use a plugin-owned namespace for `id`. Lando keeps `plugin`, `global`, `scratch`,
+`meta:plugin`, and `meta:global`, as well as `apps:scratch`. It reserves
+`workspace` and `apps:workspace` for a coming feature.
+
 `aliases` take the colon form. `topLevelAlias: true` also registers the id
 without its first namespace segment (`db:export` as `export`); give it a token or
 a list of tokens to choose the bare names yourself. An alias that collides with

@@ -125,13 +125,20 @@ fn apply_compose_build(ctx: PlannerContext, mut draft: ServiceDraft) -> std.Resu
 // Omitted means pull only a missing image.
 fn pull_policy(draft: ServiceDraft) -> std.Result<Option<plan.ServicePullPolicy>, Issue> {
     let .Some(policy) = draft.config.pull_policy else { return .Ok(.None) }
-    let name = draft.name
-    let builds = has_build_context(draft.config)
+    if pull_policy_issue(draft.name, policy, has_build_context(draft.config)) is .Some(issue) { return .Err(issue) }
+    .Ok(match policy {
+        "always" => .Some(.Always),
+        "never" => .Some(.Never),
+        "build" => .Some(.Build),
+        _ => .None,
+    })
+}
+
+pub fn pull_policy_issue(name: str, policy: str, builds: bool) -> Option<Issue> {
     let problem = match policy {
-        "always" if !builds => return .Ok(.Some(.Always)),
-        "never" if !builds => return .Ok(.Some(.Never)),
-        "build" if builds => return .Ok(.Some(.Build)),
-        "missing" | "if_not_present" => return .Ok(.None),
+        "always" | "never" if !builds => return .None,
+        "build" if builds => return .None,
+        "missing" | "if_not_present" => return .None,
         "always" | "never" => ("Service ${name} sets pull_policy: ${policy} together with build:, but the build replaces the service image.",
             "Set pull_policy: build on service ${name} to build on every start, remove pull_policy, or remove build: to use a pulled image."),
         "build" => ("Service ${name} sets pull_policy: build but has no Compose build: section.",
@@ -139,7 +146,7 @@ fn pull_policy(draft: ServiceDraft) -> std.Result<Option<plan.ServicePullPolicy>
         _ => ("Service ${name} sets pull_policy: ${policy}, but Lando does not refresh images on a timer.",
             "Set pull_policy: always on service ${name} to check the registry on every start, or remove it and run lando rebuild to refresh the image."),
     }
-    .Err(validation_issue(["services", name.clone(), "pull_policy"], problem.0, problem.1))
+    .Some(validation_issue(["services", name.clone(), "pull_policy"], problem.0, problem.1))
 }
 
 fn project_user_principal(user: plan.ServiceProjectUser) -> str {
@@ -243,7 +250,9 @@ fn prepare_extensions(consumer: Map<str, std.json.Value>) -> Map<str, std.json.V
     out.insert("@lando/core/service-features", json_object([
         ("featureIds", object_field(features, "featureIds") ?? json_array([])), ("buildSteps", json_array(steps)),
     ]))
-    if consumer.lookup("@lando/core/environment-settings") is .Some(settings) { out.insert("@lando/core/environment-settings", settings) }
+    for kept in ["@lando/core/environment-settings", "@lando/core/project-user-mapping"] {
+        if consumer.lookup(kept) is .Some(value) { out.insert(kept.clone(), value) }
+    }
     out
 }
 

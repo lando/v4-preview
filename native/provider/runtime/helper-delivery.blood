@@ -1,0 +1,56 @@
+namespace provider_runtime
+
+const HELPER_LIMIT: u64 = 67108864
+
+/// Why there is no in-container helper to mount.
+pub struct HelperUnavailable {
+    pub message: str,
+}
+
+/// Deliver the in-container helper and return the directory to mount. The
+/// embedded build is unpacked unless `LANDO_CONTAINER_HELPER_DIR` names another.
+pub fn deliver_helper(paths: state.Paths) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, helper_payload.HelperPayload, state.StateHost }
+    fails { HelperUnavailable } {
+    let (arch, build): (str, HelperArch) = match std.os.host_arch_raw() {
+        .Some(.X86_64) => ("x64", .X64),
+        .Some(.Aarch64) => ("arm64", .Arm64),
+        .None => fail HelperUnavailable { message: "Lando has no container helper for this processor." },
+    }
+    let chosen = std.sys.Env.var("LANDO_CONTAINER_HELPER_DIR") ?? ""
+    let embedded = chosen.is_empty()
+    let base = if embedded { "${paths.tool_downloads_dir}/container-helper/embedded" } else { chosen.clone() }
+    let source = "$base/linux-$arch/lando-container-helper"
+    if embedded { unpack_helper(arch, source)? }
+    match try helper_directory(source, paths, build) {
+        .Ok(directory) => directory,
+        .Err(error) => fail HelperUnavailable {
+            message: if error is .Io { operation, .. } && operation == "helper.read" { "Container helper not found: $source" }
+                else { "Unable to deliver the container helper to ${paths.tool_downloads_dir}/container-helper" },
+        },
+    }
+}
+
+fn unpack_helper(arch: str, target: str) needs { std.sys.Fs, std.sys.Process, helper_payload.HelperPayload } fails { HelperUnavailable } {
+    let archive = match helper_payload.HelperPayload.read(arch) {
+        .Ok(value) => value,
+        .Err(error) => fail HelperUnavailable { message: error.message.clone() },
+    }
+    if archive.size == 0 { fail HelperUnavailable { message: "This lando build has no container helper for linux-$arch." } }
+    if file_digest(target) == .Some(archive.digest.clone()) { return }
+    let damaged = HelperUnavailable { message: "The embedded container helper for linux-$arch is damaged." }
+    let bytes = std.compress.gzip.decompress(archive.compressed.view_of(), HELPER_LIMIT) catch { _ => fail damaged }
+    if bytes.len() != archive.size || std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != archive.digest { fail damaged }
+    let unwritable = HelperUnavailable { message: "Lando could not write the container helper to $target." }
+    let parent = std.path.parent(target) catch { _ => fail unwritable }
+    state.make_dirs(parent) catch { _ => fail unwritable }
+    // Two starts can unpack at once, so each writes its own file and renames it.
+    let staged = "$target.${std.sys.Process.pid()}"
+    std.sys.Fs.write(staged, bytes) catch { _ => fail unwritable }
+    std.sys.Fs.rename(staged, target) catch { _ => fail unwritable }
+}
+
+fn file_digest(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) ?? return .None
+    .Some(std.enc.hex_str(std.crypto.sha256(bytes.view_of())))
+}

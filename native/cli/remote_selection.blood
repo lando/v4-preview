@@ -1,20 +1,13 @@
 namespace lando
 
-fn remote_name_required(inv: Invocation, names: Vec<str>) -> support.Response needs { std.sys.Fs, std.sys.Env } {
-    let id = "app:remote:remove"
-    let first = names.get_cloned(0) ?? "dev"
-    let suffix = if names.is_empty() { "" } else { " Configured remotes: ${std.text.join(names, ", ")}." }
-    let extra: Vec<ui.Detail> = []
-    if is_machine(inv) { extra.push(ui.Detail { key: "reason", value: "required" }) }
-    extra.push(ui.Detail { key: "target", value: id.clone() })
-    extra.push(ui.Detail { key: "field", value: "name" })
-    extra.push(ui.Detail { key: "kind", value: "arg" })
-    if !is_machine(inv) { extra.push(ui.Detail { key: "reason", value: "required" }) }
-    cli_failure(id, inv, cli_report(id, ui.Failure {
-        code: "CommandInputValidationError", body: "$id requires a remote name.$suffix",
-        remediation: "Pass the remote to remove, e.g. `lando app:remote:remove $first`.",
-        extra,
-    }), 2)
+fn remote_name_hints(inv: Invocation) -> Vec<str> needs { std.sys.Fs, std.sys.Env, state.StateHost } {
+    let .Ok(paths) = installation_paths(["userDataRoot"]) else { return [] }
+    let .Ok(root) = config_app_root("app:remote:remove", inv, paths) else { return [] }
+    let .Ready(app) = landofile.load(.OnDisk { root }).outcome else { return [] }
+    let doc = ui.redactor([]).value(app.document) ?? return []
+    let names = landofile.object_keys(landofile.object_get(doc, "remotes") ?? .Null)
+    names.sort()
+    names
 }
 
 fn remote_error(inv: Invocation, name: str, message: str, remedy: str) -> support.Response
@@ -42,7 +35,7 @@ priv fn remote_unavailable(inv: Invocation, requested: Option<str>) -> support.R
     if is_machine(inv) {
         fields.push(("installOptions", std.json.Value.parse(std.json.encode(options)) ?? return unsupported(inv)))
         let tagged = ui.TaggedError { tag: error.code, message: error.body, remediation: error.remediation, extra: fields }
-        return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, 1, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, 1, inv)
     }
     error.extra.push(ui.Detail { key: "installOptions", value: std.text.join(options, ", ") })
     text_failure(inv, cli_report(id, move error), 1)

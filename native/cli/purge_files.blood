@@ -82,6 +82,7 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     if !dir && (rel is ".purge-caches.json" | ".purge-runtime-service.json") { return "checkpoint" }
     if (rel is "install" | "bin") && dir { return "retirement" }
     if (rel is "install/record.json" | "bin/lando") && !dir { return "install" }
+    if (rel is "bin/mkcert" | "bin/mkcert.sha256" | "bin/.mkcert.version") && !dir { return "retirement" }
     if rel == "bin/mutagen" || rel == "bin/mutagen-agents" {
         fail purge_block(if rel == "bin/mutagen-agents" { "mutagen-agents" } else { "mutagen-binary" }, "Cannot verify that Mutagen is stopped and all file-sync sessions are safe.")
     }
@@ -93,7 +94,7 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     if rel == "runtime" || rel.starts_with("runtime/") {
         if rel == "runtime/run/podman.sock" || rel == "runtime/run/podman.pid" { return "service" }
         if dir && (rel is "runtime" | "runtime/bin/licenses" | "runtime/config/containers" | "runtime/lib" | "runtime/lib/nft") ||
-            !dir && (rel == "runtime/lib/nft/nft" || rel.starts_with("runtime/lib/nft/lib") && rel.contains(".so.")) ||
+            !dir && rel.starts_with("runtime/lib/nft/") && setup.managed_nft_payload_name(rel[16..]) ||
             rel.starts_with("runtime/bin/licenses/") ||
             !dir && (rel is "runtime/config/containers.conf" | "runtime/config/registries.conf" | "runtime/config/containers/policy.json") ||
             !dir && rel.starts_with("runtime/bin/") && (rel[12..] is ".runtime-installed-version" | "systemd-run" | "nft" | ".nft.version" |
@@ -126,7 +127,8 @@ fn purge_item_step(paths: state.Paths, path: str, dir: bool) -> str fails { Purg
     }
     if dir && (rel is "providers" | "plugin-state" | "setup" | "uninstall" | "operation-locks") { return "user-data-root" }
     if rel == "operation-locks/source-cache-${std.enc.hex_str(std.crypto.sha256("$cache/sources"))}.lck" && !dir { return "user-data-root" }
-    if !dir && (rel is "uninstall/report.json" | "setup/readiness.json") { return "user-data-root" }
+    if !dir && (rel is "uninstall/report.json" | "setup/readiness.json" | "host-changes/receipts" |
+        "host-changes/receipts.lck") { return "user-data-root" }
     if rel.starts_with("operation-locks/app-") && rel.ends_with(".lck") && !dir { return "sentinel" }
     if !dir && rel.starts_with("operation-locks/") && rel.ends_with(".lck") &&
         install_digest(rel["operation-locks/".len()..rel.len()-4]) { return "sentinel" }
@@ -221,6 +223,10 @@ fn collect_purge(paths: state.Paths, path: str, mut files: PurgeFiles)
     } else if info.kind != .File && info.kind != .Symlink && !agent && !worker { fail unsafe }
     if path == state.setup_state_path(paths) && !setup.purge_setup_matches(paths) {
         fail purge_block("managed-provider-runtime", "The provider setup record does not prove this Linux runtime's placement.")
+    }
+    if (path == std.path.join(paths.bin_dir, "mkcert") || path == std.path.join(paths.bin_dir, ".mkcert.version") ||
+        path == std.path.join(paths.bin_dir, "mkcert.sha256")) && !setup.managed_mkcert_matches(paths, setup.arch_name()) {
+        fail purge_block("user-data-root", "The installed mkcert binary or its ownership markers do not match the published pin.")
     }
     if path.starts_with("${paths.roots.user_data_root}/operation-locks/") {
         if dir || (info.mode & 0o077) != 0 { fail unsafe }

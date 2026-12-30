@@ -405,6 +405,19 @@ Lando keeps the newest image it built for each service for up to seven days. For
       <Run command="lando destroy -y" />
     </Step>
   </Scenario>
+
+  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace commands do not exist yet; the managed override already plans no host-proxy and says why">
+    <Step name="scaffold">
+      <UseFixture name="shop-workspace" />
+    </Step>
+    <Step name="confirm-host-proxy-state">
+      <Verify command="lando info --format=json --jq '.result.hostProxy'" expect={{ stdout: "{\"runLando\":{\"availability\":\"unavailable\",\"reason\":\"The app is a workspace; host-proxy runLando is disabled.\"}}\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
 </Guide>
 
 ## Next

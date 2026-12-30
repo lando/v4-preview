@@ -72,10 +72,31 @@ test("quote uses the detected budget to default the same create request on a hea
             machine: "local",
             verdict: "fits",
             reason: "first-fit",
-            budget: { cpus: 4, memoryBytes: 8 * GiB },
+            budget: { cpus: 8, memoryBytes: 8 * GiB },
             claimed: { cpus: 1, memoryBytes: GiB },
             requested: { cpus: 2, memoryBytes: 4 * GiB },
           },
+        ]);
+      }),
+    ),
+  ));
+
+test("admits two default workspaces on a host with 4 logical CPUs and 16 GiB", () =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* fixture({
+          detectedCpus: 4,
+          detectedMemoryBytes: 16 * GiB,
+          availableMemoryBytes: 8 * GiB,
+        });
+
+        const first = yield* h.run(h.create("one"));
+        const second = yield* h.run(h.create("two"));
+
+        expect([first.workspace, second.workspace]).toMatchObject([
+          { workspaceId: "one", state: "running", claim: { cpus: 2, memoryBytes: 4 * GiB } },
+          { workspaceId: "two", state: "running", claim: { cpus: 2, memoryBytes: 4 * GiB } },
         ]);
       }),
     ),

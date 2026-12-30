@@ -1,0 +1,45 @@
+namespace ops
+
+fn deliver_database_dump(engine: provider_runtime.CheckedEngine, container: provider_runtime.OwnedContainer,
+    token: provider_runtime.CancelToken, spec: provider_runtime.ExecSpec, path: str, family: plan.DatabaseConnectionFamily)
+    -> sql.DumpDelivery needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock } fails { Failure } {
+    let command = "db:import"
+    let stream = provider_runtime.open_exec(engine, container, spec, token) catch {
+        error => fail provider_failure(error, command),
+    }
+    let observed: Option<Failure> = .None
+    let transfer = try {
+        let delivery = sql.stream_dump(path, family, { bytes =>
+            match try send_database_chunk(mut stream, bytes) {
+                .Ok(value) => value,
+                .Err(error) => { observed = .Some(error); false },
+            }
+        }) catch { error => fail observed ?? dump_read_failure(error) }
+        stream.end_stdin()
+        loop {
+            let received = stream.read(65536) catch { error => fail provider_failure(error, command) }
+            if received is .Eof { break }
+        }
+        delivery
+    }
+    if transfer is .Err(error) { stream.close(); fail error.clone() }
+    let exit = stream.finish() catch { error => fail provider_failure(error, command) }
+    if exit.exit_code != 0 {
+        fail import_error("The staged database import client exited with status ${exit.exit_code}.")
+    }
+    transfer?
+}
+
+priv fn send_database_chunk(mut stream: provider_runtime.ExecStream, bytes: [u8]) -> bool
+    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
+    let pending = std.bytes.Bytes.new()
+    pending.push_bytes(bytes)
+    let remaining = pending.into_vec()
+    loop {
+        let sent = stream.write(remaining) catch { error => fail provider_failure(error, DB_IMPORT) }
+        if sent == remaining.len() { return true }
+        if sent > 0 { remaining = remaining.slice(sent, remaining.len()) }
+        let output = stream.read(65536) catch { error => fail provider_failure(error, DB_IMPORT) }
+        if output is .Eof { return false }
+    }
+}

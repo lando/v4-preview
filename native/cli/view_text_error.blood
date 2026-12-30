@@ -1,0 +1,27 @@
+namespace lando
+
+fn view_text_error(id: str, inv: Invocation, value: std.json.Value) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    let .Object { keys, values } = value else { return unsupported(inv) }
+    let extra: Vec<ui.Detail> = []
+    let issues: Vec<std.json.Value> = []
+    for i in 0..keys.len() {
+        let key = keys[i]
+        match key {
+            "_tag" | "message" | "remediation" | "duplicateKey" => {},
+            "issues" => {
+                let .List(items) = values[i] else { continue }
+                for item in items.view_of() { issues.push(item.clone()) }
+            },
+            _ => {
+                let text = match values[i] { .Str(text) => text.clone(), .Number(_) => values[i].encode(), _ => "" }
+                if !text.is_empty() { extra.push(ui.Detail { key: key.clone(), value: text }) }
+            },
+        }
+    }
+    text_failure(inv, cli_report(id, ui.Failure { code: json_text(.Some(value.clone()), "_tag"),
+        body: json_text(.Some(value.clone()), "message"),
+        remediation: json_text(.Some(value.clone()), "remediation"), extra,
+        structured: ui.StructuredDetails { issues: if issues.is_empty() { .None } else { .Some(issues) } },
+    }), 1)
+}

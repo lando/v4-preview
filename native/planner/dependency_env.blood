@@ -183,7 +183,7 @@ pub fn prepare_dependency_environments(ctx: PlannerContext, mut drafts: Vec<Serv
             let owner = if project is .Some(user) { "${user.uid}:${user.gid}" } else { draft.user ?? "root" }
             let artifact_sha = sha256_hex(canonical_json(dep_artifact_key(draft, build_secrets(ctx, draft)?)))
             let key_value = dep_build_key(intent.kind, intent.identity, target, source, owner, artifact_sha,
-                if project is .Some(_) { .Some("keep-id") } else { .None },
+                if project is .None { .None } else if ctx.capabilities.project_user_mapping is .ImageRenumber { .Some("image-renumber") } else { .Some("keep-id") },
                 object_field(draft.extensions.lookup("compose") ?? json_null(), "platform") ?? json_null())
             let key = canonical_json(key_value)
             let digest = sha256_hex(key)
@@ -378,7 +378,8 @@ pub fn finish_dependency_environments(ctx: PlannerContext, groups: Vec<DepEnvGro
             provider: rep.provider.clone(), artifact: rep.artifact.clone(), pull_policy: rep.pull_policy,
             command: .Some(.Argv { value: argv }), entrypoint: .Some(.Argv { value: [] }), init: .Some(true),
             environment, user: .Some("root"), process_user: .User { value: plan.ServiceProcessUserUser { user: "root" } },
-            project_user: rep.project_user.clone(), project_user_explanation: .None, home: .None,
+            project_user: if rep.extensions.contains("@lando/core/project-user-mapping") { .None } else { rep.project_user.clone() },
+            project_user_explanation: .None, home: .None,
             working_directory: .Some(app_bind.target.clone()), document_root: .None,
             mounts: job_mounts, secret_files: if secret_files.is_empty() { .None } else { .Some(secret_files) }, build_secrets: rep.build_secrets.clone(), endpoints: [], planned_port: .None, routes: [], depends_on: [],
             healthcheck: .Some(plan.HealthcheckPlan {

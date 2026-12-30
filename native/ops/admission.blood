@@ -42,7 +42,7 @@ fn approval_request(pin: trust.ProjectRoot, input: trust.ProjectInput, mode: tru
 /// Refuse the command unless the user has allowed, or now allows, everything
 /// the project asks for. `ask` gets the project's folder and what it wants.
 fn AppSession.require_approval(session: AppSession, command: str, consent: Consent, ask: (str, Vec<trust.ApprovalItem>) -> Answer)
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let mode: trust.ProjectMode = if consent == .Unavailable { .NonInteractive } else { .Ask }
     let request = match try approval_request(session.pin, session.project, mode) {
         .Ok(value) => value,
@@ -70,7 +70,7 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
             let current = session.project.refresh() ?? return .None
             return (try approval_request(session.pin, current, mode)).ok()
         }
-        match try load_project(command, session.root, session.paths) {
+        match try load_project(command, session.pin, session.paths) {
             .Ok(current) => (try approval_request(session.pin, current, mode)).ok(),
             .Err(_) => .None,
         }
@@ -80,7 +80,7 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
 
 /// Refuse a preview of a project the user has not allowed yet. A preview never asks.
 pub fn check_preview(request: Request, command: str)
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let session = open_session(request, command, true)?
     match try approval_request(session.pin, session.project, .Preview) {
         .Err(refusal) => fail trust_failure(refusal),

@@ -162,10 +162,17 @@ test "publication recovers after a crash at key, cert, owner YAML and withdrawal
         std.sys.Fs.make_dir_all("${p.global_app_root}/proxy-traefik/pending-withdrawals")?
         std.sys.write_text(pending.clone(), "{\"id\":\"alpha\"}\n")?
         withdraw_owner_routes(paths.clone(), owner.clone())?
-        assert !std.sys.Fs.exists(file)?
+        assert !std.sys.Fs.exists(file.clone())?
         assert !std.sys.Fs.exists(certs.0)?
-        withdraw_owner_routes(paths, owner)?
+        assert !std.sys.Fs.exists(pending.clone())?
+        // Only the note of a withdrawal that broke off is left, so it still has to be finished.
+        std.sys.write_text(pending.clone(), "{\"id\":\"alpha\"}\n")?
+        assert withdraw_routes(paths.clone(), owner.clone()) is .Ok(.Withdrawn)
         assert !std.sys.Fs.exists(pending)?
+        assert withdraw_routes(paths.clone(), owner.clone()) is .Ok(.Absent)
+        std.sys.write_text(file.clone(), "http: {}\n")?
+        assert withdraw_routes(paths, owner) is .Err(.UnattributableRouteFile { .. })
+        assert std.sys.Fs.exists(file)?
     }
 }
 

@@ -52,21 +52,23 @@ priv fn resolver_host() -> planner.HostFacts needs { InstalledRegistry } fails {
 }
 
 fn desired_project(roots: sdk.PluginRoots, loaded: landofile.LoadScoped, grants: Vec<str>) -> sdk_planning.Project
-    needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginWorker, sdk.PluginStore, std.sys.Clock, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
     let source = loaded.clone()
     source.document = plugin_document(roots)?
     let plugins = selected_plugins(roots, .Project)?
     let items = plugins.list()
     for name in roots.selected {
-        let index = items.find_index { row => row.name == name } ?? fail .Document
-        if !items[index].active { fail .Untrusted }
+        if roots.disabled.contains(name) { fail .Document }
+        let index = items.find_index { row => row.name == name } ?? fail .Selected { name: name.clone(), reason: .Missing }
+        if !items[index].active { fail .Selected { name: name.clone(), reason: .Untrusted } }
     }
     let .Ok(document) = planner.project_document(source) else { fail .Document }
     let host = resolver_host()?
+    let host_provider = ops.host_provider()
     let config = planner.PlanConfig {
-        host_provider: ops.host_provider(),
+        engine: ops.engine_facts(document.provider ?? host_provider), host_provider,
         data_root: std.path.parent(roots.user) ?? fail .Scope, resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()),
-        files: provide { ProjectSources(roots.project.clone(), "") } { ops.project_files(roots.project, document) },
+        files: provide { ProjectSources(roots.project.clone(), "") } { planner.observe_files(roots.project, host.home, document) },
     }
     let mask = resolver_redactor(document)
     let result = provide { ProjectInputs(roots, grants, source.pending, mask) } {
@@ -113,7 +115,10 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         let paths = consent_paths()?
         let record = consent_record(plugin, grant)?
         match trust.check_plugin(paths, record) {
-            .Allowed => {},
+            .Allowed => {
+                let current = provide { PluginStorage } { observe_consent(plugin, grant) }
+                if current != .Some(record.clone()) { fail .ConcurrentChange }
+            },
             .Needs(.Plugin(intent)) => {
                 if intent.missing() != record { fail .Untrusted }
                 let result = provide { PluginStorage } {
@@ -145,9 +150,12 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         buf.to_str_range(0, n - 1) ?? fail .Storage
     }
 
-    fn replace_revoked(plugin: sdk.PluginRegistration, before: str, after: str) fails { sdk.PluginError } {
+    fn publish(change: sdk.Publication, before: str, after: str) fails { sdk.PluginError } {
+        let plugin = match change { .Replace(key) | .Stage(key) => key.clone() }
+        let identity = consent_identity(plugin)?
+        let publication: trust.PluginPublication = match change { .Stage(_) => .Stage(identity), .Replace(_) => .Replace(identity) }
         let status = 0u64
-        match trust.publish_revoked(consent_paths()?, consent_identity(plugin)?, { =>
+        match trust.publish_plugin(consent_paths()?, publication, { =>
             status = InstalledRegistry.replace(plugin.root, before, after)
         }) {
             .Ok(_) => {},
@@ -172,6 +180,7 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         let manifest = frame >> 32
         let size = frame & 4294967295
         if frame == 0 || size > buf.len() { fail .Storage }
+        if manifest == 4294967295 && size == 0 { fail .AbsentManifest(path.clone()) }
         if manifest == 4294967295 { fail sdk.missing_manifest(buf.to_str_range(0, size) ?? fail .Manifest) }
         if manifest > size { fail .Storage }
         if manifest == 0 { return sdk.archive_files(buf.view_of()[..size])? }
@@ -250,20 +259,18 @@ priv fn selected_plugins(roots: sdk.PluginRoots, mode: sdk.PluginDiscovery) -> s
     sdk.discover_plugins(roots, reserved, mode)?
 }
 
-fn installed_first_word(args: Vec<str>) -> Option<str>
+fn installed_commands() -> Vec<Command>
     needs { sdk.PluginStore, std.sys.Env, std.sys.Fs, ProjectReader, InstalledRegistry, state.StateHost } {
-    let shells: Vec<str> = ["bash", "zsh", "fish", "powershell"]
-    if args.len() < 5 || args[1] != "1" || args[3] != "1" || !shells.contains(args[2]) { return .None }
-    let .Ok(base) = try plugin_roots() else { return .None }
-    let .Ok(roots) = try project_roots(base) else { return .None }
-    let .Ok(plugins) = try selected_plugins(roots, .Project) else { return .None }
-    let rows: Vec<Declaration> = []
+    let .Ok(base) = try plugin_roots() else { return [] }
+    let .Ok(roots) = try project_roots(base) else { return [] }
+    let .Ok(plugins) = try selected_plugins(roots, .Project) else { return [] }
+    let rows = Vec.new<Command>()
     for plugin in plugins.list() {
         if !plugin.active { continue }
         for id in plugin.commands {
-            rows.push(Declaration { id: id.clone(), aliases: [], hidden: false })
+            let .Ok(.Some(cmd)) = try plugins.command(id) else { continue }
+            rows.push(plugin_command(cmd))
         }
     }
-    if rows.is_empty() { return .None }
-    declared_first(rows, args.get(5) ?? "")
+    rows
 }

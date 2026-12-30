@@ -29,7 +29,7 @@ fn gc_engine(paths: state.Paths, provider: str, token: provider_runtime.CancelTo
 }
 
 fn gc_confirm(inv: Invocation, steps: Vec<str>, question: str) -> Option<support.Response>
-    needs { std.sys.Stdio, std.sys.Poll, HostSignals } {
+    needs { std.sys.Stdio, std.sys.Poll, std.sys.Env, std.sys.Fs, HostSignals } {
     let id = canonical(inv.command)
     let interactive = inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
     let alternative = if id == "meta:snapshots:gc" { "or drop --prune to list them without deleting" }

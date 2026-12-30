@@ -57,7 +57,12 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
     if (id == "app:info" || id == "apps:list") && !input.positionals.is_empty() {
         return argument_error(id, if id == "app:info" { "info" } else { "list" }, input.positionals[0], inv)
     }
-    if id != "app:exec" && id != "db:export" && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    if !(id is "app:exec" | "db:export" | "db:import") && !input.positionals.is_empty() { return not_ported(id, "An argument", inv) }
+    if id == "app:rebuild" && !previews {
+        if (try confirm_lifecycle(id, [ops.REBUILD_STEP.clone()], REBUILD_QUESTION, input, inv)) is .Err(error) {
+            return ops_failure(id, error, "", inv)
+        }
+    }
     let request = ops.Request {
         version: version(), consent: approval_consent(inv),
         services: if id == "app:info" { [] } else { input.values("service") },
@@ -67,24 +72,28 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
         cancel: provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() },
     }
     let observer: Option<str> = .None
+    let info_error: Option<sdk.PluginError> = .None
     let activating = !previews && id is "app:start" | "app:restart" | "app:rebuild"
     if activating || previews {
-        ops.recover_activation(request, id) catch { error => return ops_failure(id, error, "", inv) }
+        if (try ops.recover_activation(request, id)) is .Err(error) {
+            let label = match id { "app:start" => "Start", "app:restart" => "Restart", _ => "Rebuild" }
+            let notice = if previews { "" } else {
+                incomplete_notice(label, rerun_command(id[4..], input), ops.StartFailure { error: error.clone() })
+            }
+            return ops_failure(id, error, notice, inv)
+        }
     }
-    if id != "apps:list" && selected_source() is .Some((pin, roots, document)) {
-        match try desired_project(roots, document, []) {
-            .Ok(project) => {
-                if activating {
-                    for task in project.tasks { if !task.approved { return plugin_failure(id, inv, .Capability) } }
-                    if project.observes_terminal && id == "app:start" && inv.format != "text" {
-                        observer = .Some(project.activation.clone())
-                    }
-                    project.desired.extensions.insert("@lando/sdk/activation", .Str(project.activation.clone()))
-                    PluginBudget.pause_for_lifecycle()
-                }
-                let planned = plugin_trust_input(document, project) catch { error => return plugin_failure(id, inv, error) }
-                request.planned = .Some((pin, planned))
+    if id != "apps:list" {
+        match try selected_plan(activating) {
+            .Ok(.None) => {},
+            .Ok(.Some(project)) => {
+                request.planned = .Some(project.input.clone())
+                if activating || id is "app:stop" | "app:destroy" { observer = project.observer.clone() }
+                if activating || observer.is_some() { PluginBudget.pause_for_lifecycle() }
             },
+            // A revoked or broken plugin must not keep an app from being stopped.
+            .Err(_) if id is "app:stop" | "app:destroy" => {},
+            .Err(error) if id == "app:info" => { info_error = .Some(error.clone()) },
             .Err(error) => return plugin_failure(id, inv, error),
         }
     }
@@ -94,44 +103,45 @@ fn ops_command(id: str, inv: Invocation) -> support.Response
             .Err(error) => ops_failure(id, error, "", inv),
         }
     }
-    match id {
-        "app:start" => provide { AppImageProgress } {
-            let outcome = try ops.start(request, { root, items => ask_approval(root, items) })
-            let result = started(id, "ready", "Start", rerun_command("start", input), outcome, inv)
-            if observer is .Some(activation) {
-                PluginBudget.resume()
-                let event = sdk.CommandTerminal { commandId: id.clone(), durationMs: (std.sys.Clock.now() - began) / 1000000,
-                    failureTag: match outcome { .Ok(_) => .None, .Err(problem) => .Some(problem.error.tag()) } }
-                // A failed observer cannot change the command outcome.
-                let frames = terminal_frames(activation, event) ?? []
-                if !frames.is_empty() { result.text = "${std.text.join(frames, "\n")}\n${result.text}" }
-            }
-            result
-        },
-        "app:restart" => started(id, "restarted", "Restart", rerun_command("restart", input), provide { AppImageProgress } { try ops.restart(request, { root, items => ask_approval(root, items) }) }, inv),
-        "app:rebuild" => {
-            if unconfirmed(id, [ops.REBUILD_STEP.clone()], REBUILD_QUESTION, input, inv) is .Some(refusal) { return refusal }
-            match provide { AppImageProgress } { try ops.rebuild(request, true, { root, items => ask_approval(root, items) }) } {
-                .Ok(done) => {
-                    let text = start_line("rebuilt", ops.StartResult { app: done.value.app.clone(), services_started: done.value.services_started.clone() })
-                    let warnings = Vec.new<ops.Warning>()
-                    for warning in done.warnings { warnings.push(ops.Warning { message: engine_text(warning.message), ..warning.clone() }) }
-                    completed(id, std.json.encode(done.value), text, warnings, inv)
+    if activating || id is "app:stop" | "app:destroy" {
+        let failure: Option<str> = .None
+        let result = provide { AppImageProgress } {
+            run_lifecycle(id, request, input, inv) catch {
+                ops.StartFailure { error, left } => {
+                    failure = .Some(error.tag())
+                    let label = match id { "app:start" => "Start", "app:restart" => "Restart", _ => "Rebuild" }
+                    let notice = incomplete_notice(label, rerun_command(id[4..], input), ops.StartFailure { error: error.clone(), left })
+                    ops_failure(id, error, notice, inv)
                 },
-                .Err(failure) => ops_failure(id, failure.error, incomplete_notice("Rebuild", rerun_command("rebuild", input), failure), inv),
+                error => {
+                    failure = .Some(error.tag())
+                    ops_failure(id, error, "", inv)
+                },
             }
-        },
-        "app:stop" => match try ops.stop(request) {
-            .Ok(done) => completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv),
-            .Err(error) => ops_failure(id, error, "", inv),
-        },
-        "app:destroy" => destroyed(id, request, input, inv),
-        "app:info" => match try ops.info(request, input.values("service")) {
-            .Ok(result) => completed(id, std.json.encode(result), info_text(result), [], inv),
-            .Err(error) => ops_failure(id, error, "", inv),
+        }
+        if observer is .Some(activation) {
+            PluginBudget.resume()
+            let event = sdk.CommandTerminal { commandId: id.clone(), durationMs: (std.sys.Clock.now() - began) / 1000000,
+                failureTag: failure }
+            render_terminal(activation, event, inv, mut result)
+        }
+        return result
+    }
+    match id {
+        "app:info" => {
+            let services = input.values("service")
+            let result = if info_error is .Some(refusal) {
+                match try ops.applied_info(request, services) {
+                    .Ok(.Some(found)) => found,
+                    .Ok(.None) => return plugin_failure(id, inv, refusal),
+                    .Err(error) => return ops_failure(id, error, "", inv),
+                }
+            } else { ops.info(request, services) catch { error => return ops_failure(id, error, "", inv) } }
+            completed(id, std.json.encode(result), info_text(result), [], inv)
         },
         "app:exec" => executed(id, request, input, inv),
         "db:export" => exported_database(request, input, inv),
+        "db:import" => imported_database(request, input, inv),
         "db:snapshot" => snapshot_database(request, input, inv),
         "db:snapshots" => listed_database_snapshots(request, input, inv),
         _ => match try ops.list(request, ops.ListFilter {
@@ -161,27 +171,7 @@ fn preview_conflict(id: str, inv: Invocation) -> support.Response {
     let report = ui.Report { command_id: id.clone(), usage: true, primary: ui.Failure { code: "CommandInputValidationError", body: message, remediation,
         extra: [ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: "trust-project" },
             ui.Detail { key: "kind", value: "flag" }, ui.Detail { key: "reason", value: "conflict" }] } }
-    support.failure(ui.plain_report(report), 2)
-}
-
-fn started(id: str, verb: str, label: str, rerun: str, outcome: Result<ops.Completed<ops.StartResult>, ops.StartFailure>, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
-    match outcome {
-        .Ok(done) => completed(id, std.json.encode(done.value), start_line(verb, done.value), done.warnings, inv),
-        .Err(failure) => ops_failure(id, failure.error, incomplete_notice(label, rerun, failure), inv),
-    }
-}
-
-fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio,
-        std.sys.Unix, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
-    let keep_data = is_set(input, "keep-data")
-    if keep_data && is_set(input, "volumes") { return not_ported(id, "Combining --keep-data with --volumes", inv) }
-    let options = ops.DestroyOptions { confirmed: true, keep_data }
-    if unconfirmed(id, ops.destroy_steps(options), destroy_question(keep_data), input, inv) is .Some(refusal) { return refusal }
-    match try ops.destroy(request, options) {
-        .Ok(done) => completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv),
-        .Err(error) => ops_failure(id, error, "", inv),
-    }
+    text_failure(inv, report, 2)
 }
 
 /// Run a command in a service and leave with its exit code.
@@ -231,7 +221,7 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
     match outcome {
         .Ok(result) => {
             let status = result.exit_code.to_u8()
-            if machine { support.Response { text: ui.result_frame(ui.Envelope { command: id.clone(), outcome: .Success(json_value(std.json.encode(result))) }), status } }
+            if machine { machine_output(ui.Envelope { command: id.clone(), outcome: .Success(json_value(std.json.encode(result))) }, status, inv) }
             else { support.Response { text: "", silent: true, status } }
         },
         .Err(error) => ops_failure(id, error, "", inv),
@@ -245,9 +235,6 @@ fn joined(left: Vec<str>, right: Vec<str>) -> Vec<str> {
 }
 
 fn json_value(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
-
-/// These report progress, so their plain JSON is one frame per line.
-fn streams(id: str) -> bool { id is "app:start" | "app:rebuild" | "app:exec" }
 
 /// What is wrong with the requested output, or a request that only lists the
 /// result's fields. Asked before the command does anything.
@@ -269,7 +256,7 @@ fn refused_output(id: str, spec: CommandSpec, inv: Invocation) -> Option<support
 }
 
 /// The finished command in the requested machine format.
-fn machine_output(id: str, document: ui.Envelope, status: u8, inv: Invocation) -> support.Response {
+fn machine_output(document: ui.Envelope, status: u8, inv: Invocation) -> support.Response {
     if inv.has_jq {
         let picked = apply_jq(ui.json_envelope(document), inv)
         if picked.status == 0 { picked.status = status }
@@ -279,8 +266,7 @@ fn machine_output(id: str, document: ui.Envelope, status: u8, inv: Invocation) -
         let yaml: Option<str> = (try ui.yaml_envelope(document)).ok()
         return support.Response { text: yaml ?? ui.json_envelope(document), status }
     }
-    let framed = inv.format == "ndjson" || streams(id) && inv.fields.is_empty()
-    support.Response { text: if framed { ui.result_frame(document) } else { ui.json_envelope(document) }, status }
+    support.Response { text: ui.json_envelope(document), status }
 }
 
 fn is_machine(inv: Invocation) -> bool { inv.format is "json" | "ndjson" | "yaml" }
@@ -295,16 +281,16 @@ fn destroy_question(keep_data: bool) -> str {
 }
 
 /// Why the command may not go on: the user said no, or nobody could be asked.
-fn unconfirmed(id: str, move steps: Vec<str>, question: str, input: CommandInput, inv: Invocation) -> Option<support.Response>
-    needs { HostSignals, std.sys.Env, std.sys.Fs, std.sys.Poll, std.sys.Stdio } {
-    if is_set(input, "yes") { return .None }
+fn confirm_lifecycle(id: str, move steps: Vec<str>, question: str, input: CommandInput, inv: Invocation)
+    needs { HostSignals, std.sys.Poll, std.sys.Stdio } fails { ops.Failure } {
+    if is_set(input, "yes") { return }
     if inv.format != "text" || !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(2) {
-        return .Some(ops_failure(id, .Confirmation { command: id.clone(), steps }, "", inv))
+        fail .Confirmation { command: id.clone(), steps }
     }
     match ask_yes_no(question) {
-        .Yes => .None,
-        .No => .Some(ops_failure(id, .Confirmation { command: id.clone(), steps, declined: true }, "", inv)),
-        .Interrupted => .Some(ops_failure(id, .Cancelled, "", inv)),
+        .Yes => {},
+        .No => fail .Confirmation { command: id.clone(), steps, declined: true },
+        .Interrupted => fail .Cancelled,
     }
 }
 
@@ -320,7 +306,7 @@ fn completed(id: str, payload: str, text: str, warnings: Vec<ops.Warning>, inv: 
         }
         let result = json_value(payload)
         if !inv.fields.is_empty() { result = select_object(result, inv.fields, schema_keys(id)) ?? result }
-        return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Success(result), warnings: items }, 0, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Success(result), warnings: items }, 0, inv)
     }
     let notices = Vec.new<str>()
     for warning in warnings { notices.push("⚠ ${ui.escape_diagnostic(warning.message)} ${ui.escape_diagnostic(warning.remediation)}") }
@@ -335,7 +321,7 @@ fn ops_failure(id: str, error: ops.Failure, notice: str, inv: Invocation) -> sup
     if is_machine(inv) {
         if !wanted.is_empty() { fields.push(("items", approval_items(wanted))) }
         let tagged = ui.TaggedError { tag: error.tag(), message, remediation: error.remediation(), extra: fields }
-        return machine_output(id, ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error: tagged }) }, status, inv)
     }
     let extra = Vec.new<ui.Detail>()
     let steps = Vec.new<str>()

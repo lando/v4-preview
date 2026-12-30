@@ -72,10 +72,7 @@ pub fn plan_setup(installation: state.Paths, options: SetupOptions) -> Result<Se
     needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
     let pin = plan_bundle(installation, options)?
     let arch = if options.arch.is_empty() { arch_name() } else { options.arch.clone() }
-    let base_pair = match resolve_runtime_base(installation.clone()) {
-        .Ok(value) => value,
-        .Err(failure) => return .Err(failure),
-    }
+    let base_pair = resolve_runtime_base(installation.clone())?
     let base = base_pair.0.clone()
     let private_dir = base_pair.1.clone()
     let uid = current_uid()?
@@ -164,6 +161,7 @@ fn apply_locked(plan: SetupPlan, leased_root: Option<str>) -> Result<ReadyRuntim
     let host_path = host_value("PATH")
     let installed = installed_bundle_matches(paths, plan.bundle)
     if installed {
+        ensure_nft(paths, plan.platform)?
         let generation_ok = adopt_healthy_generation(paths.clone())?
         if generation_ok {
             let healthy_pid = inspect_healthy(paths.clone(), plan.private_runtime_dir.clone(), host_path.clone(), uid, RUNTIME_VERSION.clone())
@@ -191,7 +189,8 @@ fn apply_locked(plan: SetupPlan, leased_root: Option<str>) -> Result<ReadyRuntim
         let published = publish_candidate(bundle, paths.clone())?
         mut_published = .Some(published)
     }
-    match write_containers_conf(paths.clone()) {
+    let helpers: Result<(), Failure> = if installed { .Ok(()) } else { ensure_nft(paths, plan.platform) }
+    match helpers.and_then({ move _ => write_containers_conf(paths.clone()) }) {
         .Ok(_) => {},
         .Err(failure) => {
             if mut_published is .Some(published) {
@@ -225,12 +224,6 @@ fn record_setup(approved: ApprovedSetupPlan, leased_root: Option<str>) -> Result
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let plan = approved.plan
-    let nft_found = for directory in host_value("PATH").split(":") {
-        if !directory.starts_with("/") { continue }
-        if (try std.sys.Fs.stat(std.path.join(directory, "nft"))) is .Ok(info) &&
-            info.kind is .File && (info.mode & 73u16) != 0 { break true }
-    } else { false }
-    if !nft_found { return .Err(.UnportedSetup { features: ["managed nftables helper provisioning (no executable nft on PATH)"] }) }
     if leased_root.is_none() { write_readiness(plan.paths, .Applying)? }
     let outcome: Result<ReadyRuntime, Failure> = match ensure_mkcert(plan.paths, plan.arch) {
         .Ok(_) => match ensure_local_ca() {

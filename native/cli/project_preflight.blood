@@ -1,0 +1,65 @@
+namespace lando
+
+fn prepare_project(spec: CommandSpec, input: CommandInput, mut inv: Invocation) -> Option<support.Response>
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost } {
+    if spec.project_lookup.is_empty() { return .None }
+    if spec.project_lookup == "unless-source" &&
+        (!input.values("from-app").is_empty() || !input.values("from-path").is_empty()) { return .None }
+    let id = spec.id
+    let paths = if spec.project_lookup == "lint-current" { lint_paths() ?? return .None }
+    else { match installation_paths(["userDataRoot"]) {
+        .Ok(value) => value,
+        .Err(error) => return .Some(installation_root_failure(id, inv, error)),
+    } }
+    if spec.project_lookup == "applied-or-current" {
+        // A checkout with no Landofile may still own a recorded app.
+        let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return .Some(not_implemented(id, inv)) }
+        match try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) {
+            .Ok(.None) => {},
+            _ => return .None,
+        }
+    }
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(value) => value,
+        .Err(error) => return .Some(error),
+    }
+    inv.project_root = .Some(root.clone())
+    if spec.input_policy == "shell-tty" && input.values("service").is_empty() &&
+        (!std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1)) {
+        let report = landofile.load(.OnDisk { root: root.clone() })
+        let .Ready(scoped) = report.outcome else { return .None }
+        let .Ok(document) = planner.project_document(scoped) else { return .None }
+        let .Ok(host) = try ops.host_facts() else { return .None }
+        let config = ops.plan_config(paths, root, host, document)
+        if (try planner.plan_app(scoped, host, config)).is_ok() { return .Some(shell_tty_failure(id, inv)) }
+    }
+    if id.starts_with("profile:") { return profiler_precondition(id, inv, paths, root) }
+    .None
+}
+
+priv fn profiler_precondition(id: str, inv: Invocation, paths: state.Paths, root: str) -> Option<support.Response>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    let .Ready(scoped) = report.outcome else { return .None }
+    let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) else { return .None }
+    if record is .Some(plan) {
+        for name in plan.services.keys_view() {
+            if plan.services.lookup(name.clone()) is .Some(svc) && svc.r#type == "xhgui" {
+                return .None
+            }
+        }
+    }
+    let services = scoped.document.get("services") ?? .Null
+    for name in landofile.object_keys(services) {
+        let service = services.get(name) ?? .Null
+        if (service.get("type") ?? .Null).as_str() == .Some("xhgui") { return .None }
+    }
+    let app = (scoped.document.get("name") ?? .Null).as_str() ?? return .None
+    let tag = "ProfilerServiceError"
+    let message = ui.redactor([]).text("App $app has no XHGui service, so it stores no profiles.")
+    let remediation = "Set `xhprof: true` on your PHP service and add a service with `type: xhgui` to your Landofile, then run `lando start`."
+    if is_machine(inv) {
+        return .Some(predispatch_error(id, inv, move ui.TaggedError { tag, message, remediation, services: .Some([]) }, 1))
+    }
+    .Some(text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation }), 1))
+}

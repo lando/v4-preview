@@ -13,7 +13,15 @@ python3 -B trust/test-review.py dist/lando
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py
 if [[ $(uname -s) == Linux ]]; then
-    bash setup/test-sudo-pty.sh "$PWD/dist/lando"
+    reference=()
+    if [[ -n ${LANDO_SETUP_REFERENCE:-} ]]; then reference=("$LANDO_SETUP_REFERENCE"); fi
+    bash setup/test-sudo-pty.sh "${reference[@]}"
+    if [[ ${LANDO_TEST_HOST_UNDO:-} == 1 ]]; then bash setup/test-user-manager.sh; fi
+    if [[ -n ${LANDO_SETUP_MIRROR:-} ]]; then
+        bash setup/test-setup-purge.sh "$LANDO_SETUP_MIRROR"
+    else
+        printf '%s\n' 'Offline setup-to-purge comparison needs LANDO_SETUP_MIRROR.'
+    fi
     bash setup/test-install.sh "$PWD/dist/lando"
     bash test-remote.sh "$PWD/dist/lando"
     python3 -B -m unittest fetch.test_release
@@ -32,6 +40,7 @@ python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 python3 -B test-maintenance.py dist/lando
 if [[ $(uname -s) == Linux ]]; then bash setup/test-purge-ignore.sh dist/lando; fi
 python3 -B acceptance/oracle/cli.py check dist/lando
+python3 -B test-command-frames.py dist/lando
 python3 smoke.py "$@"
 python3 test-cli-diff.py "$@"
 python3 test-cli-signals.py "$@"
@@ -66,4 +75,5 @@ else
     printf "%s\n" "Skipped native template publication fixtures on non-Linux host (Linux publisher required)."
 fi
 python3 test-routing.py
+python3 test-global.py
 python3 -B test-cache.py "$@"

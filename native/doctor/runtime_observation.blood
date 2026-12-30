@@ -6,10 +6,10 @@ fn unchecked(section: str, check: str, reason: str) -> Skip {
     Skip { section: section.clone(), check: .Some(check.clone()), reason: "Not checked: $reason" }
 }
 
-fn managed_runtime(paths: state.Paths) -> Observation<provider_runtime.CheckedEngine>
+fn managed_runtime(paths: state.Paths, ends: u64) -> Observation<provider_runtime.CheckedEngine>
     needs { std.sys.Fs, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
     if setup.prove_managed_idle(paths) || managed_bundle_version(paths).is_none() { return .Absent }
-    let .Ok(engine) = try provider_runtime.open_managed_observation(paths, .{ deadline_ms: 1500 }) else {
+    let .Ok(engine) = try provider_runtime.open_managed_observation(paths, provider_runtime.CancelToken.before(ends)) else {
         return .NotPorted("The managed runtime's container inventory could not be verified.")
     }
     .Observed(move engine)
@@ -26,16 +26,45 @@ fn proc_umask(stdout: str) -> Option<str> {
     .None
 }
 
-fn observe_umask(paths: state.Paths, facts: ProviderFacts) -> Observation<ExecUmaskFacts>
-    needs { std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
-    if facts.state != "running" { return .Absent }
-    if facts.id != "lando" { return .NotPorted("Exec umask probes for this provider are unavailable.") }
-    let engine = match managed_runtime(paths) {
-        .Observed(engine) => move engine,
-        .Absent => return .NotPorted("The managed runtime became unavailable before its container inventory could be read."),
-        .NotPorted(reason) => return .NotPorted(reason.clone()),
+fn observe_legacy_resources(paths: state.Paths, app_context: bool, provider: str, version: str, ends: u64) -> Lando3LeftoversFacts
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    let facts = Lando3LeftoversFacts { app_context, provider_id: provider.clone() }
+    if !app_context || provider != "docker" { return facts }
+    let .Ok(cwd) = try std.sys.Fs.resolve(".") else { return facts }
+    let .Ok(.Some(root)) = try landofile.discover(cwd) else { return facts }
+    let report = landofile.inspect_without_environment(root)
+    let .Ready(project) = report.outcome else { return facts }
+    let name = project.document.get_view("name") ?? return facts
+    let name = name.as_str() ?? return facts
+    let slug = ""
+    for char in std.text.ascii_lower_str(name).chars() {
+        if char >= 97 && char <= 122 || char >= 48 && char <= 57 {
+            slug.push_scalar(char)
+        } else if !(char == 45 || char == 95 || char == 46 || char == 32) {
+            return facts
+        }
     }
-    let .Ok(inventory) = try provider_runtime.installation_containers(engine, paths.roots.user_data_root, .{ deadline_ms: 1500 }) else {
+    if slug.is_empty() { return facts }
+    let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, root, .None, .Exact) else { return facts }
+    let placement = if record is .Some(plan) && plan.provider == provider { provider_runtime.Placement.Recorded { plan } }
+        else { provider_runtime.Placement.Desired { provider: provider.clone() } }
+    let .Ok(engine) = try ops.connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: version.clone(), placement,
+    }, provider_runtime.CancelToken.before(ends)) else { return facts }
+    facts.project = slug.clone()
+    facts.resources = (try provider_runtime.inspect_legacy_resources(engine, slug, root, provider_runtime.CancelToken.before(ends))).ok()
+    facts
+}
+
+fn observe_umask(paths: state.Paths, facts: ProviderFacts, version: str, ends: u64) -> Observation<ExecUmaskFacts>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
+    if facts.state != "running" { return .Absent }
+    let .Ok(engine) = try ops.connect_engine(provider_runtime.EngineSelection {
+        paths: paths.clone(), core_version: version.clone(), placement: .Desired { provider: facts.id.clone() },
+    }, provider_runtime.CancelToken.before(ends)) else {
+        return .NotPorted("The selected runtime became unavailable before its container inventory could be read.")
+    }
+    let .Ok(inventory) = try provider_runtime.installation_containers(engine, paths.roots.user_data_root, provider_runtime.CancelToken.before(ends)) else {
         return .NotPorted("The running container inventory could not be read.")
     }
     for item in inventory {
@@ -43,8 +72,13 @@ fn observe_umask(paths: state.Paths, facts: ProviderFacts) -> Observation<ExecUm
         let .Ok(.Some(record)) = try provider_runtime.read_applied_plan(paths, facts.id, item.app) else {
             return .NotPorted("The running service's applied plan could not be verified.")
         }
-        let .Ok(probe) = try provider_runtime.exec_command(engine, record, item.run.service,
-            ["cat", "/proc/self/status"], .{}, .{ deadline_ms: 1500 }) else { return .Absent }
+        let .Ok(recorded_engine) = try ops.connect_engine(provider_runtime.EngineSelection {
+            paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan: record.clone() },
+        }, provider_runtime.CancelToken.before(ends)) else {
+            return .NotPorted("The running service's applied engine could not be verified.")
+        }
+        let .Ok(probe) = try provider_runtime.exec_command(recorded_engine, record, item.run.service,
+            ["cat", "/proc/self/status"], .{}, provider_runtime.CancelToken.before(ends)) else { return .Absent }
         if probe.exit_code != 0 { return .Absent }
         let .Some(mask) = proc_umask(probe.stdout) else { return .Absent }
         if mask == "0000" { return .NotPorted("The effective umask through the exec wrapper was not probed.") }

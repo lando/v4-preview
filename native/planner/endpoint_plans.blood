@@ -58,6 +58,11 @@ fn authored_endpoint(raw: std.json.Value, path: Vec<str>) -> std.Result<Endpoint
     .Ok(spec)
 }
 
+fn authored_socket(raw: std.json.Value, path: Vec<str>, at: u64) -> std.Result<SocketSpec, Issue> {
+    check_object_keys(raw, path, ["kind", "protocol", "socketPath", "name"])?
+    .Ok(SocketSpec { at, path: object_str(raw, "socketPath") ?? "", name: object_str(raw, "name") })
+}
+
 // A published port takes the name and protocol of the one listener declared there.
 fn published_port(declared: Vec<EndpointSpec>, entry: std.json.Value, path: Vec<str>) -> std.Result<EndpointSpec, Issue> {
     let .Some(port) = port_field(entry, path, "target")? else { return .Err(unsupported_setting(path)) }
@@ -129,7 +134,16 @@ fn check_listeners(service: str, listeners: Vec<EndpointSpec>) -> std.Result<(),
 fn settle_listeners(mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let listeners: Vec<EndpointSpec> = []
     if draft.config.endpoints is .Some(authored) {
-        for i in 0..authored.len() { listeners.push(authored_endpoint(authored[i], ["services", draft.name.clone(), "endpoints", "${i}"])?) }
+        for i in 0..authored.len() {
+            let path: Vec<str> = ["services", draft.name.clone(), "endpoints", "${i}"]
+            if object_str(authored[i], "protocol") is .Some("unix") {
+                let socket = authored_socket(authored[i], path, listeners.len() + draft.sockets.len())?
+                if !draft.sockets.any({ other => other.path == socket.path && other.name == socket.name }) { draft.sockets.push(socket) }
+                continue
+            }
+            let spec = authored_endpoint(authored[i], path)?
+            if !listeners.any({ other => endpoint_key(other) == endpoint_key(spec) }) { listeners.push(spec) }
+        }
         implied_listeners(draft, mut listeners, draft.endpoints)?
     } else {
         listeners = draft.endpoints.clone()
@@ -181,9 +195,9 @@ fn authored_ok_codes(raw: std.json.Value) -> Option<Vec<i64>> {
     .Some(codes)
 }
 
-fn planned_endpoints(draft: ServiceDraft) -> Vec<plan.EndpointPlan> {
+fn planned_endpoints(ctx: PlannerContext, draft: ServiceDraft) -> Vec<plan.EndpointPlan> {
     let policy = draft.config.scanner ?? json_null()
-    draft.listeners.map { spec =>
+    let network = draft.listeners.map { spec =>
         let default_path = "/"
         for other in draft.listeners { if same_listener(spec, other) && other.scan_path is .Some(path) { default_path = path.clone() } }
         let scan: Option<plan.EndpointScan> = if is_http(spec.protocol) {
@@ -193,7 +207,7 @@ fn planned_endpoints(draft: ServiceDraft) -> Vec<plan.EndpointPlan> {
         if spec.publication is .Some(publication) {
             plan.EndpointPlan.Published { value: plan.EndpointPlanPublished {
                 protocol: match spec.protocol { "https" => .Https, "http" => .Http, "udp" => .Udp, _ => .Tcp },
-                port: spec.port, publication: publication.clone(), name, primary: if spec.primary { .Some(.Yes) } else { .None }, app_protocol: spec.app_protocol.clone(), scan,
+                port: spec.port, publication: isolated_publication(ctx, spec.protocol, publication), name, primary: if spec.primary { .Some(.Yes) } else { .None }, app_protocol: spec.app_protocol.clone(), scan,
             } }
         } else {
             plan.EndpointPlan.Internal { value: plan.EndpointPlanInternal {
@@ -202,4 +216,10 @@ fn planned_endpoints(draft: ServiceDraft) -> Vec<plan.EndpointPlan> {
             } }
         }
     }
+    let out: Vec<plan.EndpointPlan> = []
+    let sockets = draft.sockets.map { socket => (socket.at, plan.EndpointPlan.Unix { value: plan.EndpointPlanUnix { socket_path: socket.path.clone(), name: socket.name.clone() } }) }
+    for i in 0..network.len() + sockets.len() {
+        if sockets.find({ socket => socket.0 == i }) is .Some(socket) { out.push(socket.1.clone()) } else { out.push(network[i - sockets.filter({ socket => socket.0 < i }).len()].clone()) }
+    }
+    out
 }

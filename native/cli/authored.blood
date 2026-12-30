@@ -372,7 +372,7 @@ priv fn view_output(id: str, inv: Invocation, req: ViewRequest, doc: config.Docu
 }
 
 priv fn load_view(id: str, inv: Invocation, req: ViewRequest, root: AuthoredRoot, parts: Vec<str>) -> support.Response
-    needs { std.sys.Fs } fails { std.sys.IoError, config.Diagnostic } {
+    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, config.Diagnostic } {
     let redactor = ui.redactor([])
     // The selector parser admits this component only before a terminal quoted numeric key.
     let numeric_environment = parts.len() == 4 && parts[0] == "services" && parts[2] == "environment"
@@ -525,8 +525,12 @@ fn authored(id: str, inv: Invocation) -> support.Response needs { std.sys.Fs, st
 
 // Deliberately do not forward arbitrary parser messages or source lines.
 // Only reconstruct diagnostics whose public coordinates can be established.
-priv fn view_error(id: str, inv: Invocation, error: str, message: str) -> support.Response {
-    if inv.format == "text" || inv.format == "table" { return support.failure(message, 1) }
+priv fn view_error(id: str, inv: Invocation, error: str) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    if inv.format == "text" || inv.format == "table" {
+        let .Ok(value) = try std.json.Value.parse(error) else { return unsupported(inv) }
+        return view_text_error(envelope_id(id, inv), inv, value)
+    }
     let result = support.envelope(envelope_id(id, inv), false, error)
     if inv.format == "json" { return support.Response { text: result, status: 1 } }
     let .Ok(value) = try std.json.Value.parse(result) else { return unsupported(inv) }
@@ -534,7 +538,8 @@ priv fn view_error(id: str, inv: Invocation, error: str, message: str) -> suppor
     support.Response { text: yaml, status: 1 }
 }
 
-fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnostic) -> support.Response {
+fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnostic) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
     if problem.tag != "LandofileParseError" { return unsupported(inv) }
     let path = problem.file
     let layer = problem.layer
@@ -543,8 +548,8 @@ fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnos
     let lines = content.lines()
     let row = line
     let col = problem.column
-    let title = ""
-    let remedy = ""
+    let title = problem.message.clone()
+    let remedy = problem.remediation.clone()
     let extra = ""
     if message.starts_with("Duplicate mapping key ") {
         let marker = " (first at line "
@@ -564,13 +569,14 @@ fn parse_failure(id: str, inv: Invocation, content: str, problem: config.Diagnos
         col = lines[row-1].len()
         title = "Unclosed inline list."
         remedy = "Close the list on the line it starts on and quote any value that contains #, or write it as an indented block."
-    } else { return unsupported(inv) }
-    let error = "{\"_tag\":\"LandofileParseError\",\"message\":${std.json.encode(title)},\"remediation\":${std.json.encode(remedy)}$extra,\"filePath\":${std.json.encode(path)},\"layer\":\"$layer\",\"line\":$row,\"column\":$col}"
-    view_error(id, inv, error, title)
+    }
+    let location = if row == 0 { "" } else if col == 0 { ",\"line\":$row" } else { ",\"line\":$row,\"column\":$col" }
+    let error = "{\"_tag\":\"LandofileParseError\",\"message\":${std.json.encode(title)},\"remediation\":${std.json.encode(remedy)}$extra,\"filePath\":${std.json.encode(path)},\"layer\":${std.json.encode(layer)}$location}"
+    view_error(id, inv, error)
 }
 
 priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: u64,
-                      layers: Vec<ViewLayer>, dir: str) -> support.Response {
+                      layers: Vec<ViewLayer>, dir: str) -> support.Response needs { std.sys.Fs, std.sys.Env } {
     let report = config.Diagnostics {}
     let decoded = config.inspect(mut doc, root, mut report)
     if report.inconclusive || report.truncated { return unsupported(inv) }
@@ -612,7 +618,7 @@ priv fn validate_view(id: str, inv: Invocation, mut doc: config.Document, root: 
     let message = "The resulting config failed validation for $file."
     let remedy = "Fix the reported issue(s), then retry the write. The file was left unchanged."
     let error = "{\"_tag\":\"LandofileWriteValidationError\",\"message\":${std.json.encode(message)},\"remediation\":${std.json.encode(remedy)},\"issues\":[${std.text.join(issues, ",")}],\"file\":${std.json.encode(file)}}"
-    view_error(id, inv, error, message)
+    view_error(id, inv, error)
 }
 
 test "validate envelopes follow the resolved owner and colon spelling" {

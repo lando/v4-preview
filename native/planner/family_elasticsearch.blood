@@ -46,12 +46,6 @@ fn apply_elasticsearch_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? ELASTICSEARCH_DEFAULT_PORT
     let transport = match search_transport_port(name.clone(), draft.config.environment.clone(), ELASTICSEARCH_DEFAULT_TRANSPORT) {
@@ -86,7 +80,6 @@ fn elasticsearch_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut
     .Ok(())
 }
 
-fn elasticsearch_claims() -> Vec<str> { ["healthcheck", "readiness", "home"] }
 pub fn elasticsearch_family() -> Family {
-    Family { id: "elasticsearch", base: "lando", claims: elasticsearch_claims, resolve: elasticsearch_family_resolve }
+    Family { id: "elasticsearch", base: "lando", resolve: elasticsearch_family_resolve }
 }

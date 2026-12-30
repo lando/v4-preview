@@ -113,12 +113,6 @@ fn apply_solr_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { cores: true }) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     match solr_cores_issue(name.clone(), draft.config.cores.clone()) {
         .Some(issue) => return .Err(issue), .None => {},
@@ -154,7 +148,6 @@ fn solr_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
-fn solr_claims() -> Vec<str> { ["cores", "healthcheck", "readiness", "home"] }
 pub fn solr_family() -> Family {
-    Family { id: "solr", base: "lando", claims: solr_claims, resolve: solr_family_resolve }
+    Family { id: "solr", base: "lando", resolve: solr_family_resolve }
 }

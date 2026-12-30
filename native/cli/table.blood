@@ -58,12 +58,15 @@ pub struct CommandSpec {
     pub args: Vec<ArgSpec> = [],
     pub formats: Vec<str> = [],
     pub streaming: bool = false,
+    pub plugin_stream: bool = false,
     pub tail: str = "none",
     pub strict: bool = true,
     pub positional_service: bool = false,
     pub cold: bool = false,
     pub in_use_lock: Option<str> = .None,
     pub lifecycle_preview: bool = false,
+    pub input_policy: str = "",
+    pub project_lookup: str = "",
     pub result_keys: Vec<str> = [],
     pub destructive: bool = false,
     pub deprecation: Option<DeprecationNotice> = .None,
@@ -204,7 +207,7 @@ pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
             else if separate { rest[i].clone() }
             else { "" }
         if separate { i += 1 }
-        if value.is_empty() && !spec.flags[index].allow_empty {
+        if value.is_empty() && (!spec.flags[index].allow_empty || !attached && !separate) {
             input.error = "--${spec.flags[index].name} has a malformed value."
             input.flag = spec.flags[index].name.clone()
             input.issue = if attached || separate { "empty" } else { "missing" }

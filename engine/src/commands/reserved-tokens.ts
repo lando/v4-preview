@@ -5,13 +5,25 @@ const RESERVED_TOOLING_NAMES: ReadonlyMap<string, string> = new Map([
   ["scratch", "apps:scratch:start"],
   ["init", "apps:init"],
   ["create", "apps:create"],
+  ["workspace", "apps:workspace:create"],
 ]);
-export const RESERVED_PREFIXES = ["scratch:", "global:", "meta:plugin:", "meta:global:", "plugin:"] as const;
+export const RESERVED_PREFIXES = [
+  "scratch:",
+  "global:",
+  "meta:plugin:",
+  "meta:global:",
+  "plugin:",
+  "workspace:",
+] as const;
 
 /** The built-in a reserved tooling name belongs to; no `commandAliases` setting frees one. */
 export const reservedToolingNameOwner = (name: string): string | undefined =>
   RESERVED_TOOLING_NAMES.get(name) ??
-  (name.startsWith("scratch:") ? `apps:${name}` : name.startsWith("global:") ? `meta:${name}` : undefined);
+  (name.startsWith("scratch:") || name.startsWith("workspace:")
+    ? `apps:${name}`
+    : name.startsWith("global:")
+      ? `meta:${name}`
+      : undefined);
 
 // Fixed aliases per alias list, derived once: resolution asks about every alias, and help resolves often.
 const fixedAliasSets = new WeakMap<BuiltInCommandFacts["aliases"], ReadonlySet<string>>();

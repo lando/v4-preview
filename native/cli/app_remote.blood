@@ -4,20 +4,19 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, ConfigEditFiles, EnvironmentNames, state.StateHost } {
     let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
     let input = parse_command(spec, inv.rest)
-    if !input.error.is_empty() { return command_flags(id, inv) ?? unsupported(inv) }
+    if command_flags(id, input, inv) is .Some(error) { return error }
     if input.positionals.len() > spec.args.len() { return argument_error(id, inv.command, input.positionals[spec.args.len()], inv) }
     if refused_output(id, spec, inv) is .Some(refusal) { return refusal }
     let remote = input.values("remote").get_cloned(0)
     let remove = id == "app:remote:remove"
     let selected = input.positionals.get_cloned(0) ?? (remote.clone() ?? "")
-    let missing = remove && selected.trim().is_empty()
     let paths = match installation_paths(["userDataRoot"]) {
         .Ok(value) => value,
         .Err(error) => return installation_root_failure(id, inv, error),
     }
     let root = match config_app_root(id, inv, paths) {
         .Ok(value) => value,
-        .Err(error) => return if missing { remote_name_required(inv, []) } else { error },
+        .Err(error) => return error,
     }
     try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
         error => return app_load_failure(id, inv, root, error),
@@ -26,12 +25,11 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     let app = match report.outcome {
         .Ready(value) => value,
         .Invalid { issues } => {
-            if missing { return remote_name_required(inv, []) }
             let details = if report.validation_issues.is_empty() { issues } else { report.validation_issues }
             let .Some(issue) = details.get_view(0) else { return unsupported(inv) }
             return app_load_failure(id, inv, root, as_load_error(issue))
         },
-        .Blocked { .. } => return if missing { remote_name_required(inv, []) } else { not_implemented(id, inv) },
+        .Blocked { .. } => return not_implemented(id, inv),
     }
     for dep in app.dependencies {
         if dep is .HostEnvironment(name) && std.sys.Env.var(name).is_some() { return unsupported(inv) }
@@ -39,11 +37,6 @@ fn app_remote(id: str, inv: Invocation) -> support.Response needs {
     let redacted = ui.redactor([]).value(app.document) ?? return unsupported(inv)
     if id == "app:remote:list" { return remote_list(id, inv, redacted, remote) }
     let remotes = landofile.object_get(redacted, "remotes") ?? .Null
-    if missing {
-        let names = landofile.object_keys(remotes)
-        names.sort()
-        return remote_name_required(inv, names)
-    }
     if !remove && id != "app:remote:add" { return select_remote(inv, input, remotes) }
     if !edit_environment() { return unsupported(inv) }
     let name = if input.positionals.is_empty() && remote.is_none() { "default" } else { selected }

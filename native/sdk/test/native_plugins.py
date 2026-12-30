@@ -49,7 +49,8 @@ class Shell:
         return result.stdout
 
     def refuse(self, tag: str, *args: str | Path) -> None:
-        reply = json.loads(self.run("--format=json", *args, status=2))
+        usage = tag in {"PluginArgumentsError", "UnknownCommandError"}
+        reply = json.loads(self.run("--format=json", *args, status=2 if usage else 1))
         assert not reply["ok"] and reply["error"]["_tag"] == tag, (args, reply)
 
     def approve(self, name: str, scope: str = "user") -> None:
@@ -242,9 +243,8 @@ def automation(cli: Shell) -> None:
     release.write_text("password=private-canary")
     assert "[redacted]" in cli.run(*report)
     release.write_text(" \n")
-    failed = json.loads(cli.run(*report, "--format=json", status=2))
-    assert failed["error"]["reason"] == "empty-release" and failed["error"]["remediation"]
-    assert not failed.get("warnings")
+    failed = json.loads(cli.run(*report, "--format=json", status=1))
+    assert failed["error"]["reason"] == "empty-release" and failed["error"]["remediation"] and not failed.get("warnings")
     release.write_text("v4.2\n")
     reply = json.loads(cli.run(*report, "--format=json"))
     assert reply["result"] == {"name": "garden-demo", "services": ["web", "preview"], "version": "v4.2"}

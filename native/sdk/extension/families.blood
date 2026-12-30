@@ -14,6 +14,7 @@ pub struct TypeDef {
     pub versions: Vec<str> = []
     pub artifacts: Map<str, str> = Map.new<str, str>()
     pub port: Option<u64> = .None
+    pub phpMail: Option<str> = .None
     pub identity: Option<ImageUser> = .None
     pub projectFiles: Vec<ProjectRead> = []
     pub environmentInputs: Vec<str> = []
@@ -133,7 +134,7 @@ priv fn validate_defaults(edit: ServiceDefaults) fails { PluginError } {
         if endpoint.port is .Some(port) && !valid_port(port) { fail .Manifest }
     }
     for store in edit.storage {
-        if !token(store.store) || !destination(store.target) || store.kind != "data" { fail .Manifest }
+        if !token(store.store) || !destination(store.target) || !among(store.kind, ["data", "service-data"]) { fail .Manifest }
     }
     if edit.appMount is .Some(mount) && !destination(mount.target) { fail .Manifest }
     if edit.healthcheck is .Some(probe) {
@@ -181,6 +182,9 @@ priv fn check_feature(feature: PluginFeature) fails { PluginError } {
 
 priv fn validate_type(def: TypeDef, features: Vec<PluginFeature>) fails { PluginError } {
     if !token(def.id) || def.id.len() > 96 || !among(def.base, ["lando", "l337"]) { fail .Manifest }
+    if def.phpMail is .Some(endpoint) && (!token(endpoint) || !def.aliasOf.is_empty() || !def.extends.is_empty()) {
+        fail .Manifest
+    }
     if !def.worker && (!def.projectFiles.is_empty() || !def.environmentInputs.is_empty()) { fail .Manifest }
     let names = Set.new<str>()
     for name in def.environmentInputs {

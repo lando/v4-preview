@@ -1,0 +1,124 @@
+namespace lando
+
+struct WriteLintIssue {
+    path: Vec<str>,
+    rule: str,
+    reason: Option<str> = .None,
+    message: str,
+    suggestion: str,
+    source: landofile.Origin,
+    mark: config.Mark,
+}
+
+priv fn issue_location(w: ConfigWrite, candidate: Candidate, doc: landofile.Document, path: Vec<str>)
+    -> Option<(landofile.Origin, config.Mark)> {
+    let key = [landofile.PathPart.Key(v.clone()) for v in path]
+    let .Some(entry) = doc.origins.entries.find { entry => landofile.path_starts_with(entry.path, key) && entry.path.len() == key.len() } else {
+        return .None
+    }
+    let source = entry.key
+    let body = if source.file == w.file { candidate.body.clone() }
+        else if source.layer == .Canonical { w.source.canonical.clone() } else { w.source.local.clone() }
+    let raw = config.marked_document()
+    let .Ok(root) = try config.parse(mut raw, source.file, landofile.layer_name(source.layer), body) else { return .None }
+    let at = root
+    for part in source.authored_path {
+        let .Key(key) = part else { return .None }
+        at = raw.get(at, key) ?? return .None
+    }
+    let mark = raw.authored_key(at) ?? return .None
+    .Some((source.clone(), mark))
+}
+
+priv fn missing_dockerfile(build: std.json.Value, root: str) -> Option<str> needs { std.sys.Fs } {
+    let context = (build.get("context") ?? .Null).as_str() ?? return .None
+    if (try build.get("dockerfile_inline")).is_ok() || std.path.is_abs(context) { return .None }
+    let folder = (try std.sys.Fs.resolve(std.path.join(root, context))).ok() ?? return .None
+    if folder != root && !folder.starts_with("$root/") { return .None }
+    let .Ok(info) = try std.sys.Fs.lstat(folder) else { return .None }
+    if !(info.kind is .Dir) { return .None }
+    let file = (build.get("dockerfile") ?? .Null).as_str() ?? ""
+    if file.is_empty() && !( (try std.sys.Fs.lstat("$folder/Containerfile")) is .Err(error) && error.kind is .NotFound ) {
+        return .None
+    }
+    if std.path.is_abs(file) || file.split("/").contains("..") { return .None }
+    let path = std.path.join(folder, if file.is_empty() { "Dockerfile" } else { file })
+    if (try std.sys.Fs.lstat(path)) is .Err(error) && error.kind is .NotFound { .Some(path) } else { .None }
+}
+
+fn config_write_lint(w: ConfigWrite, candidate: Candidate, doc: landofile.Document) -> Vec<WriteLintIssue> needs { std.sys.Fs } {
+    let issues: Vec<WriteLintIssue> = []
+    let services = doc.value.get("services") ?? .Null
+    for name in landofile.object_keys(services) {
+        let service = services.get(name) ?? .Null
+        let build = service.get("build") ?? .Null
+        let builds = (try build.get("context")).is_ok()
+        if (service.get("pull_policy") ?? .Null).as_str() is .Some(policy) &&
+            planner.pull_policy_issue(name, policy, builds) is .Some(issue) &&
+            issue_location(w, candidate, doc, issue.path) is .Some((source, mark)) {
+            issues.push(WriteLintIssue { path: issue.path, rule: "landofile.service",
+                message: issue.message, suggestion: issue.remediation, source, mark })
+        }
+        let build_path: Vec<str> = ["services", name.clone(), "build"]
+        if builds && missing_dockerfile(build, w.root) is .Some(path) &&
+            issue_location(w, candidate, doc, build_path) is .Some((source, mark)) {
+            build_path.push("dockerfile")
+            issues.push(WriteLintIssue { path: build_path, rule: "landofile.validation",
+                reason: .Some("build.dockerfile-unreadable"),
+                message: "The Dockerfile for service $name, $path, doesn't exist.",
+                suggestion: "Create a readable Dockerfile at that path, or set build.dockerfile to one in the build folder.",
+                source, mark })
+        }
+    }
+    issues
+}
+
+fn warned_config_write(id: str, inv: Invocation, file: str, value: std.json.Value, summary: str,
+    issues: Vec<WriteLintIssue>) -> support.Response {
+    let rendered: Vec<ui.WarningIssue> = []
+    let redactor = ui.redactor([])
+    for issue in issues {
+        let origin = issue.source
+        let authored: Vec<str> = []
+        for key in origin.authored_path { if key is .Key(value) { authored.push(value.clone()) } }
+        let path = std.text.join(issue.path, ".")
+        let at = std.text.join(authored, ".")
+        let row = std.json.Writer.new()
+        row.begin_object()
+        row.field_opt("reason", issue.reason)
+        row.field_str("rule", issue.rule)
+        row.field("path", issue.path)
+        row.field_str("message", issue.message)
+        row.field_str("suggestion", issue.suggestion)
+        row.key("source")
+        row.begin_object()
+        row.field_str("file", origin.file)
+        row.field_str("layer", landofile.layer_name(origin.layer))
+        row.field("path", authored)
+        row.end_object()
+        row.field("line", issue.mark.line)
+        row.field("column", issue.mark.column)
+        row.end_object()
+        let suffix = if path == at { "" } else { " (authored $at)" }
+        let line = "${origin.file}:${issue.mark.line}:${issue.mark.column}: $path: ${issue.message} ${issue.suggestion}$suffix"
+        rendered.push(ui.WarningIssue { line: ui.escape_diagnostic(redactor.text(line)),
+            value: redactor.value(json_value(row.finish())) ?? std.json.Value.Str("[redacted]") })
+    }
+    let total = rendered.len()
+    let body = if total == 1 { "Saved, but the app's configuration has 1 error. Until you fix it, the app won't start or the affected tasks won't run." }
+        else { "Saved, but the app's configuration has $total errors. Until you fix them, the app won't start or the affected tasks won't run." }
+    let remedy = "Run `lando app:config:lint` to check again."
+    let context = Map.new<str, str>()
+    context.insert("file", redactor.text(file))
+    context.insert("severity", "error")
+    context.insert("total", "$total")
+    let response = safe_config_result(id, inv, value.clone(), redactor.text(summary))
+    if !is_machine(inv) {
+        response.notice = ui.plain_message(.Warn(ui.Warning { body, remediation: .Some(remedy), issues: .Some(rendered) }))
+        return response
+    }
+    if !inv.fields.is_empty() || inv.json_list { return response }
+    let warning = ui.CommandWarning { code: "LANDO_CONFIG_LINT_FINDINGS", message: body,
+        remediation: .Some(remedy), issues: .Some([row.value.clone() for row in rendered]), context: .Some(context) }
+    machine_output(ui.Envelope { command: id.clone(), outcome: .Success(value.clone()), warnings: [warning] }, 0, inv)
+}

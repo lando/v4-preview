@@ -8,25 +8,9 @@ pub struct RecipeSite {
 }
 
 priv fn option_reads(expr: Expr, mut names: Vec<str>) {
-    match expr {
-        .Literal(_) => {},
-        .Path { head, segs } => {
-            if head == "recipe" && !segs.is_empty() {
-                match segs[0] {
-                    .Key(name) | .Prop(name) => if !names.contains(name) { names.push(name.clone()) },
-                    .Dyn(_) | .Index(_) => {},
-                }
-            }
-            for seg in segs {
-                if seg is .Dyn(inner) { option_reads(std.Box.get(inner), mut names) }
-            }
-        },
-        .Call { args, .. } => for arg in args { option_reads(arg, mut names) },
-        .Cond { pred, yes, no } => {
-            option_reads(std.Box.get(pred), mut names)
-            option_reads(std.Box.get(yes), mut names)
-            option_reads(std.Box.get(no), mut names)
-        },
+    for read in expr.reads() {
+        if read.head != "recipe" || read.segs.is_empty() { continue }
+        if read.segs[0] is .Key(name) | .Prop(name) && !names.contains(name) { names.push(name.clone()) }
     }
 }
 
@@ -69,18 +53,9 @@ pub fn recipe_sites(document: std.json.Value) -> Vec<RecipeSite> {
 priv fn mapped_expr(expr: Expr, services: Map<str, str>) -> Expr {
     match expr {
         .Literal(value) => .Literal(value.clone()),
-        .Path { head, segs } => {
-            let mapped: Vec<Seg> = []
-            for i in 0..segs.len() {
-                let map_service = head == "services" && i == 0
-                mapped.push(match segs[i] {
-                    .Prop(name) => .Prop(if map_service { services.get(name) ?? name.clone() } else { name.clone() }),
-                    .Key(name) => .Key(if map_service { services.get(name) ?? name.clone() } else { name.clone() }),
-                    .Index(index) => .Index(index),
-                    .Dyn(inner) => .Dyn(std.Box.new(mapped_expr(std.Box.get(inner), services))),
-                })
-            }
-            .Path { head: head.clone(), segs: mapped }
+        .Path { head, segs } => .Path { head: head.clone(), segs: mapped_segs(segs, head == "services", services) },
+        .Access { target, segs } => .Access {
+            target: std.Box.new(mapped_expr(target.get(), services)), segs: mapped_segs(segs, false, services),
         },
         .Call { callee, args } => .Call { callee: callee.clone(), args: [mapped_expr(arg, services) for arg in args] },
         .Cond { pred, yes, no } => .Cond {
@@ -89,6 +64,20 @@ priv fn mapped_expr(expr: Expr, services: Map<str, str>) -> Expr {
             no: std.Box.new(mapped_expr(std.Box.get(no), services)),
         },
     }
+}
+
+priv fn mapped_segs(segs: Vec<Seg>, names_service: bool, services: Map<str, str>) -> Vec<Seg> {
+    let mapped: Vec<Seg> = []
+    for i in 0..segs.len() {
+        let map_service = names_service && i == 0
+        mapped.push(match segs[i] {
+            .Prop(name) => .Prop(if map_service { services.get(name) ?? name.clone() } else { name.clone() }),
+            .Key(name) => .Key(if map_service { services.get(name) ?? name.clone() } else { name.clone() }),
+            .Index(index) => .Index(index),
+            .Dyn(inner) => .Dyn(std.Box.new(mapped_expr(std.Box.get(inner), services))),
+        })
+    }
+    mapped
 }
 
 pub fn remains_managed(value: std.json.Value, expected: Template, services: Map<str, str>) -> bool {

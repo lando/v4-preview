@@ -33,7 +33,7 @@ fn publish_private_copy(path: str, content: [u8], mode: i64) -> str needs { std.
     if slash < 0 { fail Failure.Io { operation: "private.path", path: path.clone() } }
     let slash = slash.to_u64()
     let parent = path[0..slash].clone()
-    std.sys.Fs.make_dir_all(parent) ?? fail Failure.Io { operation: "private.mkdir", path: path.clone() }
+    state.make_dirs(parent) ?? fail Failure.Io { operation: "private.mkdir", path: path.clone() }
     if std.sys.Fs.exists(path) ?? false {
         std.sys.Fs.remove(path) ?? fail Failure.Io { operation: "private.remove", path: path.clone() }
     }
@@ -460,6 +460,22 @@ fn build_container_request(client: Client, plan: plan.AppPlanBase, service: plan
     match compose.restart {
         .Some(.Str { value }) => host_parts.push(("RestartPolicy", "{\"Name\":${q(value)}}".clone())),
         _ => {},
+    }
+    match compose.cap_add {
+        .Some(values) => if !values.is_empty() {
+            let items = Vec.new<str>()
+            for value in values { items.push(q(value)) }
+            host_parts.push(("CapAdd", json_array(items)))
+        },
+        .None => {},
+    }
+    match compose.cap_drop {
+        .Some(values) => if !values.is_empty() {
+            let items = Vec.new<str>()
+            for value in values { items.push(q(value)) }
+            host_parts.push(("CapDrop", json_array(items)))
+        },
+        .None => {},
     }
     match compose.shm_size {
         .Some(value) => if parse_u64_value(value) is .Some(bytes) {

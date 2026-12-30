@@ -1,0 +1,47 @@
+namespace config
+
+test "optional legacy source ranges preserve keys, flow delimiters, anchor and alias spelling" {
+    let text = "f: &a {k: '😊', p: 2} # not in the range\r\ncopy: *a\r\nm: {<<: *a, p: 3}\r\n"
+    let doc = document()
+    let parsed = parse_legacy_with_ranges(mut doc, ".lando.yml", "canonical", text)?
+    let .Some(f) = doc.get(parsed.root, "f") else { assert false; return }
+    let .Some(p) = doc.get(f, "p") else { assert false; return }
+    let .Some(copy) = doc.get(parsed.root, "copy") else { assert false; return }
+    let .Some(field) = parsed.key(p) else { assert false; return }
+    let .Some(flow) = parsed.value(f) else { assert false; return }
+    let .Some(anchor) = flow.anchor else { assert false; return }
+    let .Some(alias) = parsed.value(copy) else { assert false; return }
+    let .Some(pair) = parsed.entry(p) else { assert false; return }
+    assert anchor.start == SourcePoint { offset: 3, line: 1, column: 4 }
+    assert anchor.end == SourcePoint { offset: 5, line: 1, column: 6 }
+    assert text[flow.range.start.offset..flow.range.end.offset] == "&a {k: '😊', p: 2}"
+    assert field.start == SourcePoint { offset: 18, line: 1, column: 17 }
+    assert field.end == SourcePoint { offset: 19, line: 1, column: 18 }
+    assert text[pair.start.offset..pair.end.offset] == "p: 2"
+    assert alias.role == .Alias && alias.range.start.line == 2 && alias.range.start.column == 7
+    assert text[alias.range.start.offset..alias.range.end.offset] == "*a"
+    assert (parsed.tokens.filter { token => token.role == .Alias }).len() == 2
+    assert (parsed.tokens.any { token =>
+        token.role == .Key && text[token.range.start.offset..token.range.end.offset] == "<<"
+    })
+
+    let ordinary = document()
+    let root = parse_legacy(mut ordinary, ".lando.yml", "canonical", text)?
+    assert json(doc, parsed.root, false) == json(ordinary, root, false)
+    for i in 0..doc.nodes.len() {
+        assert doc.nodes[i].line == ordinary.nodes[i].line && doc.nodes[i].column == ordinary.nodes[i].column
+    }
+}
+
+test "block entry ranges end before following comments and siblings" {
+    let text = "plugins:\n  package: 1  # comment\n\nname: demo\n"
+    let doc = document()
+    let parsed = parse_legacy_with_ranges(mut doc, ".lando.yml", "canonical", text)?
+    let .Some(plugins) = doc.get(parsed.root, "plugins") else { assert false; return }
+    let .Some(pair) = parsed.entry(plugins) else { assert false; return }
+    assert pair.start == SourcePoint { offset: 0, line: 1, column: 1 }
+    assert pair.end == SourcePoint { offset: 21, line: 2, column: 13 }
+    assert text[pair.start.offset..pair.end.offset] == "plugins:\n  package: 1"
+    let .Some(comment) = parsed.comments.get_cloned(0) else { assert false; return }
+    assert parsed.comments.len() == 1 && text[comment.start.offset..comment.end.offset] == "# comment"
+}

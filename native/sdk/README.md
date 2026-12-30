@@ -8,6 +8,30 @@ one self-contained `index.js` expression. Lando doesn't install dependencies,
 import modules or run package scripts. Use the Linux x64 build with the
 worker enabled for these examples.
 
+## Target API 3
+
+The native manifest and worker protocol are frozen together at `api: 3`.
+Check `lando plugin:schema` on the oldest host you support. Its
+`properties.api.const` must be `3`; check `properties` for optional
+contributions you use, too. Your package's `version` is a release number,
+not a range of Lando versions. Lando checks the manifest before running
+your code. There's no handshake, version guessing or automatic downgrade.
+
+An API 3 host must keep accepting earlier API 3 releases, including the
+[archived garden package](test/garden-1.0.0.tgz). That doesn't grant them
+trust. The same capture, review, activation, effect and service checks
+apply to old and new releases. New fields must be optional for existing
+packages. Ignore unfamiliar input fields in your worker. Don't send extra
+reply or manifest fields: older hosts reject them. Changing a field's
+meaning, making a new field required or changing the reply format requires
+a new API revision.
+
+The supported window is API 3 only. A native manifest for API 1, 2 or a
+future revision fails with `PluginUnsupportedApiError`. An update refused
+at this point leaves the installed copy in place. A TypeScript package
+with just `package.json` isn't a native release. Port it rather than
+changing the version number.
+
 ## Port a TypeScript plugin
 
 Native Lando doesn't load `package.json` entry points. Start with
@@ -69,6 +93,14 @@ plugins. Keep both files at the archive root or both under `package/`.
 Use regular UTF-8 files of at most 16 KiB each. The package digest identifies
 the two contract files, not the compressed archive.
 
+For npm, add a `package.json` with the same name and version and a `files`
+list containing `plugin.json` and, if applicable, `index.js`. Check the
+published tarball has those files under `package/`. For Git, commit the
+contract files at the repository root. For an HTTPS download, publish
+the `.tgz` from `lando plugin:build` and the output of `sha256sum` on it.
+Keep the build's `digest` too: users compare it with the installed digest
+before granting trust. The archive checksum and package digest differ.
+
 ### Install or update a published package
 
 Instead of a local directory, tar or gzipped tar, pass one of these sources
@@ -87,6 +119,9 @@ For a private npm registry, set `@scope:registry` and the matching
 The token value can be an environment variable reference such as
 `${NPM_TOKEN}`. The disposable shell above clears environment variables.
 Use your normal shell and home for your own registry.
+For a test registry, pass `--registry=https://host/` on both add and update.
+If its CA is private, set `LANDO_TLS_CA_CERTS` to a JSON array of absolute
+PEM file paths in the environment of the `lando` process.
 
 Use `lando plugin:update NAME SPEC` to replace a copy with the same
 plugin name from any of these sources. An update revokes the old grants,
@@ -94,6 +129,34 @@ even if the package digest stays the same. Check the version and digest
 with `lando plugin:list` before approving it again. Both commands accept
 `--offline` for previously cached remote sources. If the cache misses,
 retry online with the same source and registry.
+
+### Keep two apps on different releases
+
+Add the first release normally. In each app, replace the bare name with
+`"@garden/tools@sha256:HEX"` in `x-lando-plugins`. Use the 64 lowercase
+hex digits of the package digest, not the archive checksum. A bare name
+still selects the first release.
+
+To try another release without changing those apps:
+
+```sh
+lando plugin:update @garden/tools ./garden-2.0.0.tgz --stage
+lando plugin:list
+read -rp 'Reviewed new package digest: ' next
+lando plugin:trust @garden/tools --digest="$next"
+```
+
+Compare the new entry in `releases` with the publisher's digest and inspect
+the files before recording review. Change just the trial app's pin. From
+its root, run `lando plugin:trust @garden/tools --digest="$next" --app="$(pwd -P)"`.
+Review effects and the resulting service plan again. Switch back by restoring
+the previous pin. A pin never bypasses a higher-priority installation,
+and an unavailable digest never selects another version.
+
+Staging works for copies, not links. It keeps up to 16 additional releases
+within the registry's 4 MiB limit. Once staged, use `--stage` for further
+updates. Ordinary replacement is refused. Revocation and removal affect
+**all releases in that scope**, including other apps using that registration.
 
 ## Select and approve the package for one app
 
@@ -106,6 +169,15 @@ x-lando-plugins: ["@garden/tools"]
 Put this top-level list in the Landofile or a local layer such as
 `.lando.local.yml`. Lando uses the resolved list. Installation doesn't
 activate the package, and a project can't approve it.
+
+Declare input names in `commands[].flags`, for example `["lang"]`. Use
+`--lang=fr`, not `--lang fr` or `--lang`. Each flag takes one string and
+can appear once. `--` starts literal arguments. For example, pass
+`-- -- --lang=fr` to `plugin:test` to give the command the literal argument
+`--lang=fr`. Global controls such as `format`, `help`, `json` and `renderer`
+and the host's `allow-request` are reserved. Read `format` directly from
+the command input instead of declaring a flag. Installed help and completion
+use the same descriptor without running your code.
 
 Check `name`, `scope` and `requested` in `plugin:list`. After reviewing the
 files, run each `read` line separately and paste the indicated digest.
@@ -121,14 +193,14 @@ lando help garden:greet
 lando garden:greet --lang=fr Léa
 lando plugin:plan
 lando start --dry-run --format=json
-lando info --format=json
 ```
 
 Look for `"active":true` in the inventory. The plan shows `web` using
 `nginx:alpine` on port 80 and `preview` overriding it with `nginx:stable`
 on 8080. `plugin:plan --full` shows the redacted plan. `--contributions`
-shows only the defaults behind it. JSON start previews and JSON info for selected
-apps describe desired state, not running containers.
+shows only the defaults behind it. The start preview describes desired
+state. After a real `lando start`, use `lando info --format=json` to
+observe the running app. A planned port alone doesn't publish an endpoint.
 
 When a plugin supplies a service type or matches a service with an app
 feature, `start` asks about the effective service alongside any host access.
@@ -136,6 +208,19 @@ Check the package digest, image, process, mounts and credential names.
 `lando app:trust` saves this review for the project. A new matching service
 or a change to an approved service requires approval again. Approving the
 project doesn't grant a plugin access to files, variables or service output.
+With no terminal, `start` refuses unapproved service changes. After inspecting
+the entire plan and its host access, `lando start --trust-project` accepts
+that project review and starts the app. It never approves a package or effect.
+On update, repeat package review, app activation, effect grants and service
+review, even if the action's digest is unchanged.
+
+You can revoke a package while its app is running. If the package loses
+approval, goes missing or breaks, `lando info` can still show the recorded
+services on the provider that started them. Without a desired plan,
+`fileSync.planned` is absent and `pendingChange: false` doesn't mean the
+two plans match. With no recorded app, `info` reports the planning error.
+`lando stop` and `lando destroy --keep-data --yes` still work. Neither
+`start` nor `exec` can use the old plan to bypass a broken selection.
 
 To use another scope, pass `--scope=app` or `--scope=system` to `plugin:add`,
 `plugin:update`, each `plugin:trust` and `plugin:remove`. The app copy wins over the user
@@ -234,9 +319,11 @@ name, list it in `disablePlugins` in your user configuration.
 
 ## Choose a service example
 
-For a service with computed listeners, a whole-file renderer and a command
-observer, see [the three outside ports](ports/README.md). Their comparison
-test checks the full plan and sends real mail through the installed service.
+The [outside ports](ports/README.md) show how to declare an HTTP route and
+service-owned storage, wire PHP senders to an SMTP receiver, contribute
+a read-only doctor check, render explicit template input and observe a
+lifecycle command. The mail comparison checks the full plan and sends
+real mail through the installed service.
 
 Copy the example's `.lando.yml` into the demo, install its directory and
 repeat review and activation for the package it selects. Unselected
@@ -267,4 +354,3 @@ See [the contract](CONTRACT.md) for limits and host responsibilities,
 adds `mail:flush` tooling and checks the seed grant across two apps.
 The [live test](test/live.py) sends a message over SMTP, empties the inbox
 with `lando mail:flush` and checks that a second start adds one message.
-The [v1 experiments](LEGACY.md) are separate from the installed API.

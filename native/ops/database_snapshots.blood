@@ -50,8 +50,8 @@ fn database_target(record: plan.AppliedAppPlan, service: Option<str>, command: s
         fail .NotPorted { command: command.clone(), feature: "A unique supported database service" }
     }
     DatabaseTarget { service: name, family: match family {
-        .Mariadb => "mariadb", .Postgres => "postgres", .Mongodb => "mongodb",
-        .Mysql | .Mssql => fail .NotPorted { command: command.clone(), feature: "Physical recovery for this database family" },
+        .Mariadb => "mariadb", .Mysql => "mysql", .Postgres => "postgres", .Mongodb => "mongodb",
+        .Mssql => fail .NotPorted { command: command.clone(), feature: "Physical recovery for this database family" },
     } }
 }
 
@@ -169,7 +169,7 @@ pub struct DbSnapshotResult { pub service: str, pub family: str, pub snapshotId:
 pub struct DbSnapshotsResult { pub service: str, pub family: str, pub snapshots: Vec<DatabaseSnapshot> }
 
 pub fn db_snapshots(request: Request, service: Option<str>) -> DbSnapshotsResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let session = open_session(request, "db:snapshots", false)?
     let record = session.record()
     let target = database_target(record, service, "db:snapshots")?
@@ -224,9 +224,8 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
     let captured: Result<(), Failure> = .Err(.Cancelled)
     session.mutate { locked =>
         captured = try {
-            let record = applied_at(command, session.paths, session.desired)? ?? fail .Provider {
-                message: "This app has no applied database plan.", operation: command.clone(), remediation: "Run `lando start` first.",
-            }
+            let record = applied_at(command, session.paths, session.desired)? ??
+                fail .NoAppliedDatabasePlan { app: session.desired.name.clone() }
             let target = database_target(record, asked.service, command)?
             if record.provider != "lando" {
                 fail .NotPorted { command: command.clone(), feature: "Database snapshot capture on an external engine" }
@@ -261,7 +260,7 @@ pub fn db_snapshot(request: Request, asked: DbSnapshotRequest) -> DbSnapshotResu
                         .Err(provider_runtime.Failure.Refused { message: "Could not commit the recovery point." })
                     },
                 }
-            }) catch { error => fail observation ?? capture ?? provider_failure(error, command) }
+            }, { _ => .Ok(()) }) catch { error => fail observation ?? capture ?? provider_failure(error, command) }
         }
     }?
     captured?

@@ -2,10 +2,6 @@ namespace planner
 
 const TOMCAT_DEFAULT_MAJOR: str = "11"
 
-fn tomcat_claims() -> Vec<str> {
-    ["webroot", "tls"]
-}
-
 fn tomcat_major_of(reference: str) -> Option<str> {
     if reference == "tomcat" { return .Some(TOMCAT_DEFAULT_MAJOR.clone()) }
     if !reference.starts_with("tomcat:") { return .None }
@@ -77,7 +73,7 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     let webroot: Option<str> = .None
     if owns || draft.config.app_mount != .Some(.Bool { value: false }) {
         webroot = .Some(resolve_webroot(draft.name, "tomcat", draft.config.webroot, draft.config)?)
-    } else if draft.config.webroot is .Some(_) { return .Err(unsupported_setting(["services", draft.name.clone(), "webroot"])) }
+    } else if draft.config.webroot is .Some(_) { return .Err(unread_setting(draft.name, "webroot", "tomcat")) }
     draft.plan_type = "tomcat"
     draft.service_type_id = reference.clone()
     draft.base = "lando"
@@ -96,5 +92,5 @@ fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
 }
 
 pub fn tomcat_family() -> Family {
-    Family { id: "tomcat", base: "lando", claims: tomcat_claims, resolve: tomcat_family_resolve }
+    Family { id: "tomcat", base: "lando", reads: ["webroot"], resolve: tomcat_family_resolve }
 }

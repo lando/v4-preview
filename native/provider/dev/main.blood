@@ -126,6 +126,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix
         .None => "",
     }
     let runtime = provider_runtime.Runtime.new(dialect, socket, data_root, runtime_cache, helper_root, acquisition)
+    runtime.docker_api_version = std.sys.Env.var("DOCKER_API_VERSION") ?? ""
     if std.sys.Env.var("LANDO_CORE_VERSION") is .Some(version) { runtime.core_version = version }
 
     // A signalfd becomes readable when SIGINT/SIGTERM arrives, cancelling any
@@ -496,6 +497,11 @@ fn report_failure(action: str, error: provider_runtime.Failure) -> u8 needs { st
         .Transport { reason, .. } => if reason is .Cancelled {
             std.sys.Stdio.eprintln("cancelled")
             return 130
+        },
+        // The engine's answer can hold secrets.
+        .Http { operation, status, .. } => {
+            std.sys.Stdio.eprintln("${action} failed: $operation answered HTTP $status")
+            return 1
         },
         _ => {},
     }

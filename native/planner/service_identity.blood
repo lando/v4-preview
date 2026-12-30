@@ -6,6 +6,7 @@ namespace planner
 
 const DATA_ROOT_MODE: i64 = 504    // 0770: the user and its group write a data tree
 const SHARED_ROOT_MODE: i64 = 509  // 0775: another service may serve this app tree
+const MAX_CONTAINER_ID: i64 = 4294967295
 const HOME_ROOT_MODE: i64 = 493    // 0755: sshd refuses keys under a group-writable home
 const SHADOW_ROOT_MODE: i64 = 493  // 0755
 
@@ -62,6 +63,8 @@ fn drop_launcher_identity(mut draft: ServiceDraft) {
 
 struct ProjectUser {
     user: Option<plan.ServiceProjectUser> = .None,
+    // A custom image's numeric user, which the container is created without: it runs as the host user.
+    replaces: Option<plan.ServiceProjectUser> = .None,
     explanation: Option<plan.ProjectUserExplanation> = .None,
 }
 
@@ -109,6 +112,7 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
     if draft.config.project_user is .Some(.Str { value }) {
         candidate = .Some(authored_project_user(draft, value)?)
     }
+    if ctx.global { return .Ok(no_project_user(.NotApplicable, explicit, "The project user applies only to user apps.")) }
     if draft.app_mount is .None {
         return .Ok(no_project_user(.NotApplicable, explicit,
             "The service does not mount the app source, so it has no host content to own."))
@@ -118,19 +122,23 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
             "The Landofile explicitly opts this service out of a project user."))
     }
     let authored = draft.config.user.clone()
-    if !explicit {
+    let numeric: Option<plan.ServiceProjectUser> = match draft.config.project_user {
+        .Some(.Str { value }) => numeric_user(value),
+        _ => if authored is .Some(user) { numeric_user(user) } else { .None },
+    }
+    let stock_launcher = draft.launcher_project_user && draft.entrypoint is .None &&
+        draft.config.command is .None && draft.config.entrypoint is .None
+    if !(draft.config.project_user is .Some(.Str { .. })) {
         if authored is .Some(user) {
             if user_is_root(user) {
                 return .Ok(no_project_user(.Unresolved, false,
                     "The service runs as root, and root processes keep their own identity."))
             }
-            candidate = numeric_user(user)
+            candidate = numeric.clone()
         }
         if candidate is .None {
             let declared = draft.image_identity.project_user.clone()
             let name: Option<str> = match declared { .Some(user) => .Some(user.name.clone()), .None => .None }
-            let stock_launcher = draft.launcher_project_user && draft.entrypoint is .None &&
-                draft.config.command is .None && draft.config.entrypoint is .None
             if draft.image_identity.launcher_image is .None ||
                 (stock_launcher && (authored is .None || authored == name) && (draft.user is .None || draft.user == name)) {
                 candidate = declared
@@ -142,14 +150,143 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
         return .Ok(no_project_user(.Unresolved, false,
             "No non-root project user could be resolved for this service type${named}."))
     }
-    if ctx.capabilities.project_user_mapping != "userns-keep-id" {
-        return .Err(unsupported_issue("project user mapping ${ctx.capabilities.project_user_mapping}",
-            "Use a provider that maps one container id to the host user."))
+    match ctx.capabilities.project_user_mapping {
+        .KeepId => {
+            for (field, id) in [("uid", user.uid), ("gid", user.gid)] {
+                if id > MAX_CONTAINER_ID {
+                    return .Err(validation_issue(["services", draft.name.clone(), "projectUser", field.clone()],
+                        "Expected a value between 0 and ${MAX_CONTAINER_ID}", "Fix each listed value."))
+                }
+            }
+            .Ok(ProjectUser { user: .Some(user) })
+        },
+        .ImageRenumber => renumbered_project_user(ctx, draft, numeric, stock_launcher),
+        .Unsupported => {
+            if explicit {
+                return .Err(mapping_refused(draft, "Service ${draft.name} requires provider capability projectUserMapping for project user mapping.",
+                    "Set services.${draft.name}.projectUser to false to keep the container default identity, or choose a provider that maps one container id to the host user."))
+            }
+            .Ok(unmapped(match ctx.capabilities.bind_ownership {
+                .HostUserIsRoot => "This engine maps only container root to the host user, so a non-root project user would be a subordinate id.",
+                .UsernsRemap => "This engine remaps container ids through a daemon user namespace, so no container id is the host user.",
+                .Unknown => "Lando cannot tell how provider ${ctx.provider} maps container ids to host ids, so the service keeps the container default identity.",
+                .HostIds => "Provider ${ctx.provider} does not map one container id to the host user, so the service keeps the container default identity.",
+            }))
+        },
     }
-    .Ok(ProjectUser { user: .Some(user) })
 }
 
-fn process_user(draft: ServiceDraft, project: Option<plan.ServiceProjectUser>) -> plan.ServiceProcessUser {
+fn mapping_refused(draft: ServiceDraft, message: str, remediation: str) -> Issue {
+    Issue { tag: "CapabilityError", path: ["services", draft.name.clone(), "projectUser"], message: message.clone(), remediation: remediation.clone() }
+}
+
+fn unmapped(detail: str) -> ProjectUser { no_project_user(.ProviderUnsupported, false, detail) }
+
+fn same_ids(left: plan.ServiceProjectUser, right: plan.ServiceProjectUser) -> bool { left.uid == right.uid && left.gid == right.gid }
+
+fn host_user(ctx: PlannerContext) -> Option<plan.ServiceProjectUser> {
+    numeric_user("${ctx.host.uid}:${ctx.host.gid}")
+}
+
+// On an engine that writes real host ids, the image build gives the type's own
+// account the host user's ids, and a custom image runs its numeric user as them.
+fn renumbered_project_user(ctx: PlannerContext, draft: ServiceDraft, numeric: Option<plan.ServiceProjectUser>, stock_launcher: bool) -> std.Result<ProjectUser, Issue> {
+    let name = draft.name.clone()
+    let explicit = draft.config.project_user is .Some(_)
+    let launcher = !explicit && draft.image_identity.launcher_image is .Some(_)
+    let declared = draft.image_identity.project_user.clone()
+    if launcher && numeric is .Some(own) {
+        let is_declared = if declared is .Some(account) { same_ids(account, own) } else { false }
+        let process_moved = if draft.user is .Some(process) && draft.user != draft.config.user {
+            !(if numeric_user(process) is .Some(ids) { same_ids(ids, own) } else { false })
+        } else { false }
+        if !stock_launcher || !is_declared || process_moved {
+            return .Ok(unmapped("This engine cannot renumber the configured numeric process user on this launcher."))
+        }
+    }
+    let .Some(host) = host_user(ctx) else {
+        if explicit {
+            return .Err(mapping_refused(draft, "Service $name cannot map its project user because Lando could not read this host's user ids.",
+                "Run Lando as a regular user whose uid and gid are readable, or set projectUser: false to keep the container identity."))
+        }
+        return .Ok(unmapped("Lando could not read this host's user ids, so the project user is not renumbered."))
+    }
+    if host.uid == 0 || host.gid == 0 {
+        let root = if host.uid == 0 { "uid" } else { "gid" }
+        if launcher && numeric is .None {
+            return .Ok(unmapped("Lando is running with host $root 0, so the default worker keeps its container identity."))
+        }
+        return .Err(mapping_refused(draft, "Service $name cannot map its project user because Lando is running with host $root 0.",
+            "Run Lando as your own user instead of with sudo; root cannot be renumbered to a non-root project user."))
+    }
+    // The build can move a named account, but not a process that keeps its numeric ids.
+    if launcher && numeric is .Some(own) && !same_ids(host, own) {
+        return .Ok(unmapped("This engine cannot map a numeric process user that does not already use the host ids."))
+    }
+    if !draft.custom_image && !draft.image_identity.default_user.is_empty() {
+        let .Some(account) = declared else {
+            if explicit {
+                return .Err(mapping_refused(draft, "Service $name cannot map its project user because service type ${draft.service_type_id} declares none to renumber.",
+                    "Set services.$name.projectUser to false, or choose a provider that maps one container id to the host user."))
+            }
+            return .Ok(unmapped("Service type ${draft.service_type_id} declares no project user to renumber on this engine."))
+        }
+        if explicit && numeric is .Some(own) && !same_ids(account, own) && !same_ids(host, own) {
+            return .Err(mapping_refused(draft, "Service $name cannot map the numeric project user ${own.name} on this engine; it renumbers the catalog account ${account.name} to the host user.",
+                "Set services.$name.projectUser to \"${account.name}\" or \"${account.uid}:${account.gid}\", or to false to keep the container identity."))
+        }
+        account.uid = host.uid
+        account.gid = host.gid
+        return .Ok(ProjectUser { user: .Some(account) })
+    }
+    let configured = if draft.config.user is .Some(user) && numeric_user(user) is .Some(ids) && numeric is .Some(own) { same_ids(ids, own) } else { false }
+    if configured { return .Ok(ProjectUser { user: .Some(host), replaces: numeric.clone() }) }
+    if explicit {
+        return .Err(mapping_refused(draft, "Service $name cannot map a project user on this engine: its custom image has no catalog account to renumber, and the requested identity is not the configured user.",
+            "Set services.$name.user and services.$name.projectUser to the image's numeric \"<uid>:<gid>\" pair, or to false to keep the container identity."))
+    }
+    .Ok(unmapped("This engine can map a custom image only when a numeric process user is configured, so the service keeps the container identity."))
+}
+
+// Gives the account the host user's ids before any other step names it. Minimal
+// images have no shadow-utils, so there the step edits the account files itself.
+fn renumber_step(ctx: PlannerContext, draft: ServiceDraft, project: ProjectUser) -> Option<BuildStepSpec> {
+    let .ImageRenumber = ctx.capabilities.project_user_mapping else { return .None }
+    // A clone with its own user has nothing of the image's account.
+    if draft.clone_of is .Some(clone) && clone.own_user { return .None }
+    let .Some(from) = draft.image_identity.project_user.clone() else { return .None }
+    let .Some(to) = host_user(ctx) else { return .None }
+    if project.user is .None || same_ids(from, to) { return .None }
+    let new_group = from.gid != to.gid
+    let shadow: Vec<str> = ["lando_user=$$(getent passwd '${from.uid}' | cut -d: -f1 | head -n1)", "test -n \"$$lando_user\""]
+    if new_group { shadow.push("groupmod -o -g '${to.gid}' \"$$(id -gn \"$$lando_user\")\"") }
+    shadow.push(if from.uid == to.uid { "usermod -g '${to.gid}' \"$$lando_user\"" } else { "usermod -o -u '${to.uid}' -g '${to.gid}' \"$$lando_user\"" })
+    // usermod writes at the new uid's offset here, which a large uid turns into a huge file.
+    for log in ["/var/log/lastlog", "/var/log/faillog"] { shadow.push("test ! -e '$log' || : > '$log'") }
+    let local: Vec<str> = ["lando_user=$$(awk -F: '$$3 == ${from.uid} { print $$1; exit }' /etc/passwd)", "test -n \"$$lando_user\""]
+    if new_group {
+        local.push("awk 'BEGIN { FS=OFS=\":\" } !changed && $$3 == ${from.gid} { $$3=${to.gid}; changed=1 } { print } END { if (!changed) exit 1 }' /etc/group > \"$$lando_ids/group\"")
+    }
+    local.push("awk -v user=\"$$lando_user\" 'BEGIN { FS=OFS=\":\" } $$1 == user && $$3 == ${from.uid} { $$3=${to.uid}; $$4=${to.gid} } { print }' /etc/passwd > \"$$lando_ids/passwd\"")
+    if new_group { local.push("cat \"$$lando_ids/group\" > /etc/group") }
+    local.push("cat \"$$lando_ids/passwd\" > /etc/passwd")
+    let script: Vec<str> = ["set -eu",
+        "if command -v usermod >/dev/null && command -v groupmod >/dev/null; then ${std.text.join(shadow, "; ")}; else lando_ids=$$(mktemp -d); trap 'rm -rf \"$$lando_ids\"' EXIT; ${std.text.join(local, "; ")}; fi",
+        "find / -xdev \\( -user '${from.uid}' -o -group '${from.gid}' \\) ! -user 0 -exec chown -h '${to.uid}:${to.gid}' {} +"]
+    .Some(BuildStepSpec {
+        id: "lando.project-user:renumber", phase: "build", user: .Some("root"),
+        command: argv_command(["sh", "-c", std.text.join(script, "; ")]),
+    })
+}
+
+fn process_user(draft: ServiceDraft, resolved: ProjectUser) -> plan.ServiceProcessUser {
+    let project = resolved.user.clone()
+    let runs_as_parent = if draft.clone_of is .Some(clone) { !clone.own_user } else { true }
+    if runs_as_parent && resolved.replaces is .Some(replaced) && project is .Some(host) && numeric_user(draft.user ?? "") is .Some(ids) {
+        if same_ids(ids, replaced) {
+            return .ProjectUser { value: plan.ServiceProcessUserProjectUser { user: "${host.uid}:${host.gid}" } }
+        }
+    }
     if draft.user is .Some(user) {
         if !user.is_empty() { return .User { value: plan.ServiceProcessUserUser { user: user.clone() } } }
     }

@@ -170,7 +170,10 @@ priv fn worker_resolution(package: PackageSnapshot, def: TypeDef, input: Service
     let step = ResolveStep { name: input.name.clone(), appName: input.appName.clone(), dataName: input.dataName.clone(),
         service: ResolverService { r#type: input.reference.clone(), port: input.port, environment },
         host: input.host.clone(), projectFiles: files }
-    let wire = checked_worker(owner, package.source, std.json.encode(step))?
+    let wire = checked_worker(owner, package.source, std.json.encode(step)) catch {
+        PluginError.Execution => fail .Selected { name: owner.name.clone(), reason: .Execution },
+        _ => ?,
+    }
     if (std.json.Cursor.new(wire).str_or("kind", "") ?? fail .Execution) == "failure" {
         let _ = command_result(wire)?
         fail .Document

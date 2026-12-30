@@ -13,14 +13,16 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { basename, join, sep } from "node:path";
 import {
   createWorkspaceRepository,
   discardUnfinishedWorkspace,
   findWorkspaceRepository,
+  requireCompleteHistory,
 } from "@lando/git/workspace-repository";
 import { pinGitWorktree } from "@lando/git/worktree-pin";
 import { Effect } from "effect";
+import { hiddenFolderPath } from "../src/placement.ts";
 import { withGitFixture } from "./inert-fixture.ts";
 
 // Each case starts many Git processes, which is slow on Windows.
@@ -45,13 +47,24 @@ const create = async (
     readonly branch?: string;
     readonly host?: Fixture["host"];
     readonly signal?: AbortSignal;
+    readonly exclude?: readonly string[];
+    readonly prepare?: (folder: string) => Effect.Effect<void, unknown, never>;
   },
 ) => {
   const { signal, host = f.host, path = join(f.root, "spaces", "fix-cart"), branch = "fix-cart" } = options;
   await mkdir(join(f.root, "spaces"), { recursive: true });
   const pin = await run(pinGitWorktree(f.host, source));
   return run(
-    createWorkspaceRepository({ host, source: pin, path, branch, commit: options.commit, token }),
+    createWorkspaceRepository({
+      host,
+      source: pin,
+      path,
+      branch,
+      commit: options.commit,
+      token,
+      ...(options.exclude === undefined ? {} : { exclude: options.exclude }),
+      ...(options.prepare === undefined ? {} : { prepare: options.prepare }),
+    }),
     signal === undefined ? {} : { signal },
   );
 };
@@ -654,7 +667,14 @@ describe.skipIf(git === null)("workspace repositories", () => {
         await child.exited;
         await reader.cancel();
       }
-      expect(await readdir(spaces)).toHaveLength(1);
+      const leftovers = await readdir(spaces);
+      if (process.platform === "win32") {
+        expect(leftovers).toHaveLength(1);
+        expect(leftovers[0]?.startsWith(".lando-")).toBe(true);
+      } else {
+        expect(leftovers).toEqual([]);
+        expect((await readdir(f.stage)).some((name) => name.startsWith("git-session-"))).toBe(true);
+      }
       expect(await run(findWorkspaceRepository(f.host, { path, token }))).toEqual({ state: "absent" });
 
       if (recovery === "discard") {
@@ -662,9 +682,11 @@ describe.skipIf(git === null)("workspace repositories", () => {
         expect(await readdir(spaces)).toEqual([]);
         // The next Git operation sweeps the dead process's private folder.
         await run(pinGitWorktree(f.host, source));
+        expect(await readdir(f.stage)).toEqual([]);
       } else {
         const pin = await create(f, source, { commit });
         expect(await readdir(spaces)).toEqual(["fix-cart"]);
+        expect(await readdir(f.stage)).toEqual([]);
         expect(await run(findWorkspaceRepository(f.host, { path, token }))).toEqual({
           state: "created",
           pin,
@@ -677,6 +699,183 @@ describe.skipIf(git === null)("workspace repositories", () => {
       }
     }),
   );
+
+  test("removes an interrupted beside-destination build through discardUnfinishedWorkspace", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const spaces = join(f.root, "spaces");
+      const path = join(spaces, "fix-cart");
+      await mkdir(spaces);
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          join(import.meta.dir, "workspace-create-child.ts"),
+          source,
+          f.stage,
+          f.home,
+          path,
+          commit,
+          token,
+          "fallback",
+        ],
+        { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
+      );
+      const reader = child.stdout.getReader();
+      try {
+        const { value } = await reader.read();
+        expect(new TextDecoder().decode(value)).toBe("files written\n");
+      } finally {
+        child.kill("SIGKILL");
+        await child.exited;
+        await reader.cancel();
+      }
+      const leftovers = await readdir(spaces);
+      expect(leftovers).toHaveLength(1);
+      expect(leftovers[0]?.startsWith(".lando-")).toBe(true);
+      expect(await run(findWorkspaceRepository(f.host, { path, token }))).toEqual({ state: "absent" });
+
+      await run(discardUnfinishedWorkspace({ path, token }));
+      expect(await readdir(spaces)).toEqual([]);
+      // The next Git operation sweeps the dead process's private session folder.
+      await run(pinGitWorktree(f.host, source));
+      expect(await readdir(f.stage)).toEqual([]);
+    }));
+
+  test("does nothing when the unfinished workspace's parent folder is missing", () =>
+    withGitFixture(async (f) => {
+      await expect(
+        run(discardUnfinishedWorkspace({ path: join(f.root, "missing", "fix-cart"), token })),
+      ).resolves.toBeUndefined();
+    }));
+
+  test("discards an unfinished workspace whose parent is reached through a link", () =>
+    withGitFixture(async (f) => {
+      const realParent = join(f.root, "real-spaces");
+      const linkedParent = join(f.root, "linked-spaces");
+      await mkdir(realParent);
+      await symlink(realParent, linkedParent, process.platform === "win32" ? "junction" : "dir");
+      const path = join(linkedParent, "fix-cart");
+      const hidden = join(realParent, basename(hiddenFolderPath(path, token)));
+      await mkdir(hidden);
+      await writeFile(join(hidden, "leftover"), "killed\n");
+
+      await run(discardUnfinishedWorkspace({ path, token }));
+
+      expect(await readdir(realParent)).toEqual([]);
+    }));
+
+  test("leaves the published workspace when interrupted during its move into place", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const spaces = join(f.root, "spaces");
+      await mkdir(spaces);
+      const path = join(spaces, "fix-cart");
+      const control = new AbortController();
+      let interrupted = false;
+      const originalRename = fs.rename;
+      const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        const result = await originalRename(from, to);
+        if (!interrupted && basename(String(to)) === basename(path)) {
+          interrupted = true;
+          control.abort();
+        }
+        return result;
+      });
+      try {
+        await expect(create(f, source, { commit, signal: control.signal })).rejects.toThrow();
+      } finally {
+        renameSpy.mockRestore();
+      }
+
+      expect(interrupted).toBe(true);
+      expect(control.signal.aborted).toBe(true);
+      expect(await inContainer(f, path, "status", "--porcelain")).toBe("");
+      expect(await run(findWorkspaceRepository(f.host, { path, token }))).toMatchObject({
+        state: "created",
+      });
+      await expect(create(f, source, { commit })).rejects.toMatchObject({ reason: "path-conflict" });
+    }));
+
+  test("leaves the published workspace when a check after its move fails", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const spaces = join(f.root, "spaces");
+      await mkdir(spaces);
+      const path = join(spaces, "fix-cart");
+      let moved = false;
+      let failed = false;
+      const originalRename = fs.rename;
+      const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        const result = await originalRename(from, to);
+        if (basename(String(to)) === basename(path)) moved = true;
+        return result;
+      });
+      const originalLstat = fs.lstat;
+      const lstatSpy = spyOn(fs, "lstat").mockImplementation(((...args: Parameters<typeof fs.lstat>) => {
+        if (moved && !failed && basename(String(args[0])) === basename(path)) {
+          failed = true;
+          return Promise.reject(Object.assign(new Error("simulated check failure"), { code: "EIO" }));
+        }
+        return originalLstat(...args);
+      }) as typeof fs.lstat);
+      try {
+        await expect(create(f, source, { commit })).rejects.toMatchObject({ reason: "git-failed" });
+      } finally {
+        lstatSpy.mockRestore();
+        renameSpy.mockRestore();
+      }
+
+      expect(failed).toBe(true);
+      expect(await readdir(spaces)).toEqual(["fix-cart"]);
+      expect(await inContainer(f, path, "status", "--porcelain")).toBe("");
+      expect(await run(findWorkspaceRepository(f.host, { path, token }))).toMatchObject({
+        state: "created",
+      });
+    }));
+
+  test("removes the build folder when interrupted while it is created beside the destination", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const spaces = join(f.root, "spaces");
+      await mkdir(spaces);
+      const control = new AbortController();
+      let interrupted = false;
+      const originalRename = fs.rename;
+      const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        if (basename(String(to)).startsWith(".lando-"))
+          throw Object.assign(new Error("simulated cross-device probe"), { code: "EXDEV" });
+        return originalRename(from, to);
+      });
+      const originalMkdir = fs.mkdir;
+      const mkdirSpy = spyOn(fs, "mkdir").mockImplementation(((...args: Parameters<typeof fs.mkdir>) => {
+        return (async () => {
+          const result = await originalMkdir(...args);
+          if (!interrupted && basename(String(args[0])).startsWith(".lando-")) {
+            interrupted = true;
+            control.abort();
+          }
+          return result;
+        })();
+      }) as typeof fs.mkdir);
+      try {
+        await expect(create(f, source, { commit, signal: control.signal })).rejects.toThrow();
+      } finally {
+        mkdirSpy.mockRestore();
+        renameSpy.mockRestore();
+      }
+      expect(interrupted).toBe(true);
+      expect(control.signal.aborted).toBe(true);
+      expect(await readdir(spaces)).toEqual([]);
+      expect(await readdir(f.stage)).toEqual([]);
+    }));
 
   test("refuses a disk that does not keep what Git wrote", () =>
     withGitFixture(async (f) => {
@@ -738,5 +937,206 @@ describe.skipIf(git === null)("workspace repositories", () => {
         });
         expect(await readdir(join(f.root, "spaces"))).toEqual([]);
       }
+    }));
+
+  test("runs the prepare hook in the folder before it appears and excludes what it writes", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const path = join(f.root, "spaces", "fix-cart");
+      let hookFolder: string | undefined;
+      const { root } = await create(f, source, {
+        commit,
+        exclude: [".lando.local.yml"],
+        prepare: (folder) =>
+          Effect.promise(async () => {
+            hookFolder = folder;
+            await writeFile(join(folder, ".lando.local.yml"), "name: fix-cart\n");
+          }),
+      });
+
+      expect(hookFolder).toBeDefined();
+      expect(hookFolder).not.toBe(path);
+      expect(await readFile(join(root, ".lando.local.yml"), "utf8")).toBe("name: fix-cart\n");
+      if (process.platform !== "win32")
+        expect((await stat(join(root, ".git", "info", "exclude"))).mode & 0o777).toBe(0o644);
+      expect(await inContainer(f, root, "status", "--porcelain")).toBe("");
+    }));
+
+  test("leaves nothing behind when the prepare hook fails", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const path = join(f.root, "spaces", "fix-cart");
+      const hookError = new Error("prepare refused");
+
+      await expect(create(f, source, { commit, prepare: () => Effect.fail(hookError) })).rejects.toBe(
+        hookError,
+      );
+
+      await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readdir(join(f.root, "spaces"))).toEqual([]);
+      expect(await readdir(f.stage)).toEqual([]);
+    }));
+
+  test.each([
+    ["with a final newline", "project-ignored\n", 0o644],
+    ["without a final newline", "project-ignored", 0o644],
+    ["from a read-only file", "project-ignored\n", 0o444],
+  ])("appends excluded patterns after the project's own lines %s", (_label, existing, mode) =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const projectExclude = join(source, ".git", "info", "exclude");
+      await writeFile(projectExclude, existing);
+      await chmod(projectExclude, mode);
+
+      const { root } = await create(f, source, { commit, exclude: ["hook-ignored", "tool-ignored"] });
+
+      expect(await readFile(join(root, ".git", "info", "exclude"), "utf8")).toBe(
+        "project-ignored\nhook-ignored\ntool-ignored\n",
+      );
+      await writeFile(join(root, "project-ignored"), "ignored\n");
+      await writeFile(join(root, "hook-ignored"), "ignored\n");
+      await writeFile(join(root, "tool-ignored"), "ignored\n");
+      expect(await inContainer(f, root, "status", "--porcelain")).toBe("");
+    }),
+  );
+
+  test("keeps the destination parent unchanged while the prepare hook holds the build open", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const spaces = join(f.root, "spaces");
+      await mkdir(spaces);
+      const path = join(spaces, "fix-cart");
+      let during: readonly string[] = [];
+      let buildFolder: string | undefined;
+      const { root } = await create(f, source, {
+        commit,
+        prepare: (folder) =>
+          Effect.promise(async () => {
+            buildFolder = folder;
+            during = await readdir(spaces);
+          }),
+      });
+
+      expect(buildFolder).toBeDefined();
+      expect(during).not.toContain(basename(path));
+      if (process.platform === "win32") {
+        // Windows cannot move an open folder, so the unfinished build sits beside the destination.
+        expect(during).toEqual([basename(buildFolder ?? "")]);
+        expect(basename(buildFolder ?? "").startsWith(".lando-")).toBe(true);
+      } else expect(during).toEqual([]);
+      expect(root).toBe(path);
+      expect(await readdir(spaces)).toEqual(["fix-cart"]);
+    }));
+
+  test.skipIf(process.platform === "win32")(
+    "hands the destination parent's group and setgid bit to the published workspace",
+    () =>
+      withGitFixture(async (f) => {
+        const source = await f.init("source");
+        await f.file(source, "file", "base\n");
+        const commit = f.commit(source);
+        const spaces = join(f.root, "spaces");
+        await mkdir(spaces);
+        const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+        if (otherGroup !== undefined) await fs.chown(spaces, -1, otherGroup);
+        await chmod(spaces, 0o2775);
+
+        const { root } = await create(f, source, { commit });
+
+        const parent = await fs.stat(spaces, { bigint: true });
+        const published = await fs.stat(root, { bigint: true });
+        expect(Number(published.gid)).toBe(Number(parent.gid));
+        // macOS hands on the group without the setgid bit.
+        if (process.platform === "linux") expect(Number(published.mode & 0o2000n)).toBe(0o2000);
+      }),
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "creates the published folder with mode 0755 under umask 002",
+    () =>
+      withGitFixture(async (f) => {
+        const source = await f.init("source");
+        await f.file(source, "file", "base\n");
+        const commit = f.commit(source);
+        await mkdir(join(f.root, "spaces"));
+        const previous = process.umask(0o002);
+        try {
+          const { root } = await create(f, source, { commit });
+          const info = await fs.stat(root, { bigint: true });
+          expect(Number(info.mode & 0o7777n)).toBe(0o755);
+        } finally {
+          process.umask(previous);
+        }
+      }),
+  );
+
+  test("falls back beside the destination when the session folder is on another file system", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "base\n");
+      const commit = f.commit(source);
+      const path = join(f.root, "spaces", "fix-cart");
+      let movedFrom: string | undefined;
+      let probeAttempted = false;
+      const originalRename = fs.rename;
+      const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        if (basename(String(to)).startsWith(".lando-")) {
+          probeAttempted = true;
+          throw Object.assign(new Error("simulated cross-device probe"), { code: "EXDEV" });
+        }
+        const result = await originalRename(from, to);
+        if (movedFrom === undefined && basename(String(to)) === basename(path)) movedFrom = String(from);
+        return result;
+      });
+      try {
+        const { root } = await create(f, source, { commit });
+        expect(root).toBe(path);
+      } finally {
+        renameSpy.mockRestore();
+      }
+
+      if (process.platform !== "win32") expect(probeAttempted).toBe(true);
+      expect(basename(movedFrom ?? "")).toMatch(/^\.lando-/u);
+      expect(await readFile(join(path, "file"), "utf8")).toBe("base\n");
+      expect(await inContainer(f, path, "status", "--porcelain")).toBe("");
+      expect(await readdir(join(f.root, "spaces"))).toEqual(["fix-cart"]);
+    }));
+
+  test("refuses a shallow clone through its exported history check", () =>
+    withGitFixture(async (f) => {
+      const origin = await f.init("origin");
+      for (const content of ["one\n", "two\n", "three\n"]) {
+        await f.file(origin, "file", content);
+        f.commit(origin);
+      }
+      f.git(
+        f.root,
+        "-c",
+        "protocol.file.allow=always",
+        "clone",
+        "-q",
+        "--depth=1",
+        `file://${origin.replaceAll("\\", "/")}`,
+        "clone",
+      );
+      const clone = join(f.root, "clone");
+      const pin = await run(pinGitWorktree(f.host, clone));
+      const check = () => run(requireCompleteHistory(f.host, pin));
+
+      await expect(check()).rejects.toMatchObject({
+        reason: "incomplete-history",
+        message: "The project is a shallow clone, so it does not hold its whole history.",
+        remediation: "Run `git fetch --unshallow` in the project, then retry.",
+      });
+      f.git(clone, "fetch", "-q", "--unshallow");
+      await check();
     }));
 });

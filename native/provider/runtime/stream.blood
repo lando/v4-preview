@@ -91,7 +91,7 @@ pub fn open_exec(engine: CheckedEngine, target: OwnedContainer, spec: ExecSpec, 
     let start_path = engineapi.build_path(["exec", exec_id.clone(), "start"])
     let req = engineapi.Request {
         method: .Post,
-        path: "${prefix(client.runtime)}$start_path",
+        path: "${prefix(client)}$start_path",
         body: std.bytes.of_str("{\"Detach\":false,\"Tty\":${spec.tty}}"),
         content_type: "application/json",
         upgrade: spec.attach_stdin || spec.tty,
@@ -245,7 +245,7 @@ pub fn open_logs(engine: CheckedEngine, target: LogTarget, options: LogOptions, 
         engineapi.build_path(["containers", container.clone(), "logs"]), params)
     let req = engineapi.Request {
         method: .Get,
-        path: "${prefix(client.runtime)}$path",
+        path: "${prefix(client)}$path",
         control,
     }
     let http = match try engineapi.open_stream(endpoint(client), req) {

@@ -10,16 +10,24 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn, UnixStreamServer
 from threading import Condition
-from typing import NamedTuple
+from time import perf_counter_ns
+from typing import NamedTuple, TypedDict
 from urllib.parse import parse_qs, unquote, urlsplit
 import json
 import re
-from request_trace import Request
+from request_trace import Json, READ_METHODS, Request
 
 
 class Reply(NamedTuple):
     status: int
     body: bytes
+
+
+class ImageRecord(TypedDict):
+    Id: str
+    Config: dict[str, Json]
+    RepoTags: list[str]
+    RepoDigests: list[str]
 
 
 def response(status: int, value: object = None) -> Reply:
@@ -95,7 +103,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
         self.unhandled: list[str] = []
         self.networks: dict = {}
         self.volumes: dict = {}
-        self.images: dict = {}
+        self.images: dict[str, ImageRecord] = {}
         self.containers: dict = {}
         self.execs: set[str] = set()
         self.completion_services = completion_services
@@ -106,7 +114,17 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             self.lock.notify_all()
         super().shutdown()
 
+    def image(self, reference: str) -> ImageRecord | None:
+        identifier = f"sha256:{reference.removeprefix('sha256:')}"
+        return self.images.get(reference) or next((row for row in self.images.values() if row["Id"] == identifier), None)
+
+    def container(self, reference: str):
+        return self.containers.get("/" + reference) or next(
+            (row for row in self.containers.values() if row["Id"] == reference), None,
+        )
+
     def request(self, method: str, target: str, raw: bytes, session: str | None = None) -> Reply:
+        start = perf_counter_ns()
         url = urlsplit(target)
         with self.lock:
             recorded: Request = {"method": method, "path": url.path, "query": url.query,
@@ -119,6 +137,8 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             reply = Reply(101, b"") if path == "/session" and method == "POST" and session else (
                 self.dispatch(method, path, query, raw)
             )
+            if method in READ_METHODS:
+                recorded["serviceNs"] = perf_counter_ns() - start
             if reply is None:
                 self.unhandled.append(f"{method} {target}")
                 return response(501, {"message": f"Unhandled fixture request {method} {path}"})
@@ -166,7 +186,15 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             if method == "DELETE":
                 del inventory[row["Name"]]
                 return response(204)
-            if action in ("connect", "disconnect"):
+            if kind == "networks" and method == "POST" and action in ("connect", "disconnect"):
+                container = self.container(body["Container"])
+                if container is None:
+                    return response(404, {"message": "No such container"})
+                networks = container["NetworkSettings"]["Networks"]
+                if action == "connect":
+                    networks[row["Name"]] = {**body.get("EndpointConfig", {}), "NetworkID": row["Id"]}
+                else:
+                    networks.pop(row["Name"], None)
                 return response(200)
             return response(200, row)
         if path in ("/images/pull", "/images/create", "/build") and method == "POST":
@@ -175,15 +203,15 @@ class Engine(ThreadingMixIn, UnixStreamServer):
                 reference += ("@" if get("tag").startswith("sha256:") else ":") + get("tag")
             label = json.loads(get("labels", "{}"))
             identifier = "sha256:" + sha256(raw if path == "/build" else reference.encode()).hexdigest()
-            image = {"Id": identifier, "Config": {"Labels": label, "User": "", "Entrypoint": None},
-                     "RepoTags": [reference] if reference else [], "RepoDigests": []}
+            image = ImageRecord(Id=identifier, Config={"Labels": label, "User": "", "Entrypoint": None},
+                                RepoTags=[reference] if reference else [], RepoDigests=[])
             self.images[reference or identifier] = image
             if path == "/build":
                 return Reply(200, json.dumps({"aux": {"ID": identifier}}).encode() + b"\n")
             return Reply(200, b'{"status":"Complete"}\n')
         if path.startswith("/images/") and path.endswith("/json"):
             reference = path[len("/images/"):-len("/json")]
-            image = self.images.get(reference)
+            image = self.image(reference)
             if image is None and "@" in reference:
                 tagged, digest = reference.rsplit("@", 1)
                 name = tagged.rsplit(":", 1)[0] if ":" in tagged.rsplit("/", 1)[-1] else tagged
@@ -191,7 +219,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             return response(200, image) if image else response(404, {"message": "No such image"})
         if path.startswith("/images/") and path.endswith("/tag") and method == "POST":
             source = path.removeprefix("/images/").removesuffix("/tag")
-            image = self.images.get(source)
+            image = self.image(source)
             if image is None:
                 return response(404, {"message": "No such image"})
             alias = f"{get('repo')}:{get('tag', 'latest')}"
@@ -221,9 +249,7 @@ class Engine(ThreadingMixIn, UnixStreamServer):
             return response(201, {"Id": identifier})
         if path.startswith("/containers/"):
             name, _, action = path[len("/containers/"):].partition("/")
-            row = self.containers.get("/" + name) or next(
-                (v for v in self.containers.values() if v["Id"] == name), None,
-            )
+            row = self.container(name)
             if row is None:
                 return response(404, {"message": "No such container"})
             if action == "json":

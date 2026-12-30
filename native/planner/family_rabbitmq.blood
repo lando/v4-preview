@@ -120,12 +120,6 @@ fn apply_rabbitmq_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn rabbitmq_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? RABBITMQ_DEFAULT_PORT
     match assert_port_variable(name.clone(), draft.config.environment.clone(), "RABBITMQ_NODE_PORT", port, "RabbitMQ", []) {
@@ -172,8 +166,7 @@ fn rabbitmq_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draf
 }
 
 pub fn rabbitmq_family() -> Family {
-    Family { id: "rabbitmq", base: "lando", claims: rabbitmq_claims, resolve: rabbitmq_family_resolve }
+    Family { id: "rabbitmq", base: "lando", resolve: rabbitmq_family_resolve }
 }
 
 
-fn rabbitmq_claims() -> Vec<str> { [] }

@@ -1,0 +1,29 @@
+namespace lando
+
+fn imported_database(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { HostSignals, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+        std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio, state.StateHost, fetch.Native } {
+    let id = "db:import"
+    if input.positionals.len() != 1 { return not_ported(id, "Import without exactly one dump path", inv) }
+    let asked = ops.DbImportRequest { file: input.positionals[0].clone(), service: first_value(input, "service"),
+        confirmed: is_set(input, "yes") }
+    let interactive = inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2)
+    match try ops.db_import(request, asked, { service =>
+        if interactive { ask_yes_no("Import and replace data in ${quote_project(service)}? (y/N): ") } else { .No }
+    }) {
+        .Ok(result) => {
+            let blocks: Vec<ui.Block> = [ui.items(.KeyValue, [ui.Item { label: "Service", value: result.service.clone() },
+                ui.Item { label: "Recovery snapshot", value: result.recoverySnapshotId.clone() }], "")]
+            if result.dumpAdjustments.is_some() {
+                blocks.push(ui.items(.Bullets, [ui.Item {
+                    label: "Removed the MariaDB sandbox line; the client refuses client commands through its own option instead.",
+                }], ""))
+            }
+            completed(id, std.json.encode(result), ui.plain_document(ui.Document {
+                title: "Saved recovery snapshot ${result.recoverySnapshotId}", blocks,
+                next_steps: ["lando db:restore ${result.recoverySnapshotId} --service ${result.service} --yes"],
+            }), [], inv)
+        },
+        .Err(error) => ops_failure(id, error, "", inv),
+    }
+}

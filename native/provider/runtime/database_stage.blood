@@ -1,0 +1,179 @@
+namespace provider_runtime
+
+pub struct DatabaseStageLaunch {
+    pub command: Vec<str>,
+    pub environment: Vec<(str, str)> = [],
+    pub expect: str,
+    pub mysql_socket: bool = false,
+}
+
+struct DatabaseStage {
+    database: DatabaseVolume,
+    id: str,
+    name: str,
+}
+
+const COPY_DATABASE_STAGE: str = r####"set -eu
+set -o pipefail
+cd /lando-data
+for entry in .lando-import-* .lando-replaced-* .lando-installing-*; do
+    if test -e "$entry" || test -L "$entry"; then exit 86; fi
+done
+test -f "$1" && test ! -L "$1"
+# The MySQL image leaves this compatibility link after a clean stop.
+if [ "$2" = mysql ] && test -L ./mysql.sock &&
+    [ "$(readlink ./mysql.sock)" = /var/run/mysqld/mysqld.sock ]; then
+    links=$(find . ! -path ./mysql.sock -type l -print -quit)
+else
+    links=$(find . -type l -print -quit)
+fi
+test -z "$links"
+required=$(du -sk . | cut -f1)
+available=$(df -Pk /lando-copy | awk 'NR == 2 { print $4 }')
+test -n "$required" && test -n "$available"
+if [ "$available" -lt "$((required * 2))" ]; then
+    printf '%s %s\n' "$((required * 2048))" "$((available * 1024))"
+    exit 88
+fi
+tar -cf - --numeric-owner --exclude='./.lando-volume-witness.json' --exclude='./.lando-witness-stage-*' . |
+    tar -xpf - --numeric-owner -C /lando-copy
+test -f "/lando-copy/$1"
+"####
+
+pub fn import_into_database(database: DatabaseVolume, launch: DatabaseStageLaunch, snapshot: str,
+    run: (OwnedContainer) -> Result<(), Failure>)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
+        std.sys.Random, std.sys.Process, state.StateHost } fails { Failure } {
+    if !database.target.nested_targets.is_empty() {
+        fail stage_refused("A nested mount shadows the database volume; its complete contents cannot be staged.")
+    }
+    let id = (std.Uuid.v4() ?? fail stage_refused("Could not allocate the database staging identity.")).text()
+    let stage = DatabaseStage { database: database.clone(), id: id.clone(), name: "lando-db-stage-$id" }
+    let client = database.check.client
+    let control = control_of(database.check.cancel)
+    create_database_stage(stage, control)?
+    let result = try {
+        let live = owned_volume_name(database.volume)
+        let mounts: Vec<str> = [database_volume_mount(live, "/lando-data", true),
+            database_volume_mount(stage.name, "/lando-copy", false)]
+        reprove_database_volume(database)?
+        let socket = if launch.mysql_socket { "mysql" } else { "" }
+        stage_helper(stage, mounts, [COPY_DATABASE_STAGE.clone(), launch.expect.clone(), socket], control)?
+        let contract = database.target.contract ?? fail stage_refused("The database storage contract disappeared.")
+        let target = database_volume_mount(stage.name, contract.target, false)
+        let host = json_object([("NetworkMode", q("none")), ("Mounts", "[$target]"),
+            ("LogConfig", DB_HELPER_LOG.clone())])
+        let environment: Vec<str> = ["${item.0}=${item.1}" for item in launch.environment]
+        let body = json_object([
+            ("Image", q(database.image_identity)), ("Cmd", json_string_array(launch.command)),
+            ("Env", json_string_array(environment)), ("HostConfig", host),
+            ("Labels", database_helper_labels(database, database.topology.provider)?),
+        ])
+        let container = create_container(client, "lando-db-server-$id", ContainerRequest { body, gateway_priority: false }, control)?
+        let ran = try {
+            start_container(client, container, control)?
+            run(owned_container(container))?
+            stop_container(client, container, control)?
+            let stopped = inspect_container(client, container, control)?.and_then { move row => row.State }
+            if !(stopped is .Some(state) && !state.Running && state.ExitCode == 0) {
+                fail stage_refused("The staged database did not shut down cleanly.")
+            }
+        }
+        remove_container_by_id(client, container, engineapi.Control { deadline_ms: 5000 })?
+        ran?
+        publish_database_stage(stage, snapshot)?
+    }
+    let cleanup = try remove_database_stage(stage)
+    result?
+    cleanup?
+}
+
+const DB_HELPER_LOG: str = "{\"Type\":\"json-file\",\"Config\":{\"max-size\":\"64k\",\"max-file\":\"1\"}}"
+
+fn database_volume_mount(name: str, target: str, read_only: bool) -> str {
+    json_object([("Type", q("volume")), ("Source", q(name)), ("Target", q(target)),
+        ("ReadOnly", if read_only { "true" } else { "false" }), ("VolumeOptions", "{\"NoCopy\":true}")])
+}
+
+fn stage_refused(message: str) -> Failure {
+    .Refused { message: message.clone() }
+}
+
+priv fn create_database_stage(stage: DatabaseStage, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = stage.database.check.client
+    let path = volume_path(client, stage.name)
+    if get(client, path, control, "db.stage.inspect")?.status != 404 {
+        fail stage_refused("The staging volume name is already occupied or unavailable.")
+    }
+    let labels = json_object([("dev.lando.database-stage", q(stage.id)), (VOLUME_OWNER_LABEL, q(app_root(stage.database.topology)))])
+    let body = json_object([("Name", q(stage.name)), ("Labels", labels)])
+    let result = post_json(client, "/volumes/create", body, control, "db.stage.create")?
+    if result.status != 201 && result.status != 200 { fail stage_refused("Could not create the staging volume.") }
+    if !is_database_stage(stage, result)? { fail stage_refused("Could not prove staging volume ownership.") }
+}
+
+priv fn is_database_stage(stage: DatabaseStage, response: engineapi.Response) -> bool fails { Failure } {
+    let value = parse_or_fail(response, "db.stage.inspect")?
+    let labels = value.get_view("Labels") ?? .Null
+    jstr(value, "Name") == .Some(stage.name.clone()) &&
+        jstr(labels, "dev.lando.database-stage") == .Some(stage.id.clone()) &&
+        jstr(labels, VOLUME_OWNER_LABEL) == .Some(app_root(stage.database.topology))
+}
+
+priv fn remove_database_stage(stage: DatabaseStage) -> ()
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let client = stage.database.check.client
+    let control = engineapi.Control { deadline_ms: 5000 }
+    let path = volume_path(client, stage.name)
+    let found = get(client, path, control, "db.stage.inspect")?
+    if found.status == 404 { return }
+    if found.status != 200 || !is_database_stage(stage, found)? {
+        fail stage_refused("The staging volume changed ownership; it was not removed.")
+    }
+    let removed = delete(client, path, control, "db.stage.remove")?
+    if removed.status != 204 && removed.status != 404 { fail stage_refused("Could not remove the temporary staging volume.") }
+}
+
+fn stage_helper(stage: DatabaseStage, mounts: Vec<str>, script: Vec<str>, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Process } fails { Failure } {
+    let database = stage.database
+    let client = database.check.client
+    let image = storage_helper(client, control)?
+    let cmd: Vec<str> = ["sh", "-c", script[0].clone(), "lando-db-storage"]
+    for i in 1..script.len() { cmd.push(script[i].clone()) }
+    let mount_json = std.text.join(mounts, ",")
+    let host = json_object([("NetworkMode", q("none")), ("Mounts", "[$mount_json]"),
+        ("ReadonlyRootfs", "true"), ("LogConfig", DB_HELPER_LOG.clone())])
+    let body = json_object([("Image", q(image)), ("Entrypoint", "[]"),
+        ("Cmd", json_string_array(cmd)), ("User", q("0")), ("HostConfig", host),
+        ("Labels", database_helper_labels(database, database.topology.provider)?)])
+    let id = create_container(client, "lando-db-storage-${stage.id}", ContainerRequest { body, gateway_priority: false }, control)?
+    let outcome = try {
+        start_container(client, id, control)?
+        let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "wait"]), [("condition", "not-running")])
+        let reply = post_empty(client, path, control, "db.stage.wait")?
+        if reply.status != 200 { fail stage_refused("Could not observe the storage helper's completion.") }
+        let code = jint(parse_or_fail(reply, "db.stage.wait")?, "StatusCode") ?? -1
+        if code == 88 { fail stage_space_failure(client, id, control)? }
+        if code != 0 { fail stage_refused("The database storage helper exited with status $code.") }
+    }
+    remove_container_by_id(client, id, engineapi.Control { deadline_ms: 5000 })?
+    outcome?
+}
+
+priv fn stage_space_failure(client: Client, id: str, control: engineapi.Control) -> Failure
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let path = engineapi.path_with_query(engineapi.build_path(["containers", id.clone(), "logs"]), [("stdout", "true")])
+    let reply = get(client, path, control, "db.stage.space")?
+    let mux = engineapi.Multiplexer.progressive()
+    let frames: Vec<engineapi.Frame> = []
+    mux.feed(reply.body.view_of(), mut frames)
+    let message = std.bytes.Bytes.new()
+    for frame in frames { if frame.stream == 1 { message.push_bytes(frame.data.view_of()) } }
+    let fields = (std.bytes.to_str(message.view_of()) ?? "").trim().split(" ")
+    if fields.len() != 2 { return stage_refused("Not enough space to stage the database import.") }
+    let required = std.num.parse_u64(fields[0]) ?? 0
+    let available = std.num.parse_u64(fields[1]) ?? 0
+    stage_refused("Not enough space to stage the database import: $required bytes required; $available bytes available.")
+}

@@ -22,7 +22,7 @@ pub fn installation_paths(paths: RoutePaths) -> state.Paths needs { std.sys.Env 
 
 fn atomic_replace(path: str, content: str, mode: u32) -> Result<(), RouteError> needs { std.sys.Fs } {
     let parent = std.path.parent(path) ?? "/"
-    match try std.sys.Fs.make_dir_all(parent.clone()) {
+    match try state.make_dirs(parent) {
         .Ok(_) => {},
         .Err(_) => return .Err(route_io("Unable to create directory ${parent}.")),
     }

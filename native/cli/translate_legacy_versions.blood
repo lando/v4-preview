@@ -1,0 +1,212 @@
+namespace lando
+
+priv enum VersionSelection {
+    Unversioned,
+    Kept(str),
+    Pinned(str),
+    Narrowed(str),
+    Changed(str),
+    Removed,
+}
+
+struct LegacyVersionChange {
+    service: str,
+    family: str,
+    from: str,
+    to: str,
+    span: TranslateSpan,
+}
+
+priv struct LegacyTypeSelection {
+    type: str,
+    note: Option<TranslateDiagnostic> = .None,
+    change: Option<LegacyVersionChange> = .None,
+}
+
+priv struct LegacyTypeAt {
+    file: str,
+    service: str,
+    authored: str,
+    span: TranslateSpan,
+}
+
+priv fn legacy_default_version(family: str) -> Option<str> {
+    match family {
+        "apache" => .Some("2.4"),
+        "dotnet" => .Some("2.1"),
+        "elasticsearch" => .Some("6"),
+        "go" => .Some("1.26"),
+        "mariadb" => .Some("10.3"),
+        "memcached" => .Some("1"),
+        "mongodb" => .Some("4.2"),
+        "mssql" => .Some("2017-latest"),
+        "mysql" => .Some("5.7"),
+        "nginx" => .Some("1.29"),
+        "node" => .Some("14"),
+        "php" => .Some("7.4"),
+        "postgres" => .Some("10"),
+        "python" => .Some("3.7"),
+        "redis" => .Some("7.4"),
+        "ruby" => .Some("2.7"),
+        "solr" => .Some("7"),
+        _ => .None,
+    }
+}
+
+priv fn version_digits(version: str, at: u64) -> u64 {
+    let end = at
+    while end < version.len() && std.text.is_ascii_digit(version.byte(end)) { end += 1 }
+    end
+}
+
+priv fn numeric_version_prefix(version: str) -> str {
+    let end = version_digits(version, 0)
+    while end > 0 && end + 1 < version.len() && version.byte(end) == '.' {
+        let next = version_digits(version, end + 1)
+        if next == end + 1 { break }
+        end = next
+    }
+    version[..end].clone()
+}
+
+priv fn compare_version_numbers(left: str, right: str) -> Ordering {
+    let lhs = left.split(".")
+    let rhs = right.split(".")
+    for i in 0..std.num.min(lhs.len(), rhs.len()) {
+        let a = lhs[i]
+        let b = rhs[i]
+        let ai = 0u64
+        let bi = 0u64
+        while ai < a.len() && a.byte(ai) == '0' { ai += 1 }
+        while bi < b.len() && b.byte(bi) == '0' { bi += 1 }
+        let a = a[ai..]
+        let b = b[bi..]
+        if a.len() != b.len() { return a.len().cmp(b.len()) }
+        if a != b { return a.cmp(b) }
+    }
+    lhs.len().cmp(rhs.len())
+}
+
+priv fn legacy_version_selection(family: str, authored: Option<str>, versions: Vec<str>) -> VersionSelection {
+    let requested = authored ?? legacy_default_version(family) ?? return .Unversioned
+    if versions.is_empty() { return if authored.is_some() { .Removed } else { .Unversioned } }
+    if versions.contains(requested) {
+        return if authored.is_some() { .Kept(requested.clone()) } else { .Pinned(requested.clone()) }
+    }
+    let spelled_number = numeric_version_prefix(requested)
+    if spelled_number == requested {
+        let closest = ""
+        for version in versions {
+            if requested.starts_with("$version.") && version.len() > closest.len() { closest = version.clone() }
+        }
+        if !closest.is_empty() { return .Narrowed(closest) }
+    }
+    let number = if family == "mysql" && requested == "8" { "8.4" } else { spelled_number }
+    let numeric = versions.filter { version => !numeric_version_prefix(version).is_empty() }
+    numeric.sort_by({ a, b => compare_version_numbers(numeric_version_prefix(a), numeric_version_prefix(b)) })
+    if !number.is_empty() {
+        let found = numeric.find { version => compare_version_numbers(numeric_version_prefix(version), number) != .Less }
+        if found is .Some(version) { return .Changed(version) }
+        if !numeric.is_empty() { return .Changed(numeric[numeric.len() - 1].clone()) }
+    }
+    if versions.contains("lts") { return .Changed("lts") }
+    if !numeric.is_empty() { return .Changed(numeric[numeric.len() - 1].clone()) }
+    .Changed(versions[0].clone())
+}
+
+priv fn legacy_v4_versions(family: str) -> Vec<str> {
+    let types = planner.builtins()
+    let matches = types.find { row => (row.id == family || row.id.starts_with("$family:")) && !row.versions.is_empty() }
+    if matches is .Some(row) { return row.versions.map { version => version.key.clone() } }
+    []
+}
+
+priv fn version_diagnostic(at: LegacyTypeAt, kind: str, message: str, remediation: str) -> TranslateDiagnostic {
+    TranslateDiagnostic {
+        kind: kind.clone(), sourceId: at.file.clone(), keyPath: ["services", at.service.clone(), "type"],
+        span: at.span, message: message.clone(), remediation: remediation.clone(),
+    }
+}
+
+fn select_legacy_type(at: LegacyTypeAt) -> LegacyTypeSelection {
+    let separator = at.authored.find(":") ?? at.authored.len()
+    let spelling = at.authored[..separator]
+    let family = if spelling == "mongo" { "mongodb" } else { spelling.clone() }
+    let authored: Option<str> = if separator == at.authored.len() { .None } else { .Some(at.authored[separator + 1..].clone()) }
+    let version = legacy_version_selection(family, authored, legacy_v4_versions(family))
+    let from = authored ?? legacy_default_version(family) ?? ""
+    match version {
+        .Unversioned => LegacyTypeSelection { type: family },
+        .Kept(to) => LegacyTypeSelection { type: "$family:$to" },
+        .Pinned(to) => LegacyTypeSelection {
+            type: "$family:$to",
+            note: .Some(version_diagnostic(at, "rewritten",
+                "No $family version was set, so Lando 3 used $family $from; pinned $family:$to to keep it.",
+                "Change the version on purpose if the app should move to a newer release.")),
+        },
+        .Narrowed(to) => LegacyTypeSelection {
+            type: "$family:$to",
+            note: .Some(version_diagnostic(at, "needs-review",
+                "Lando 4 ships $family $to, so $family:$from became $family:$to, which tracks the newest $to.x release.",
+                "Check that the app works on $family $to.x.")),
+        },
+        .Changed(to) => LegacyTypeSelection {
+            type: "$family:$to",
+            change: .Some(LegacyVersionChange { service: at.service.clone(), family, from, to, span: at.span }),
+        },
+        .Removed => LegacyTypeSelection {
+            type: family.clone(),
+            note: .Some(version_diagnostic(at, "rewritten",
+                "Lando 4 publishes no versions for $family, so $family:$from became $family.",
+                "Check that the app works with the image provided by $family.")),
+        },
+    }
+}
+
+priv fn joined_version_list(items: Vec<str>, word: str) -> str {
+    if items.len() < 3 { return std.text.join(items, " $word ") }
+    let head = [items[index].clone() for index in 0..items.len() - 1]
+    "${std.text.join(head, ", ")}, $word ${items[items.len() - 1]}"
+}
+
+priv fn legacy_version_name(family: str) -> str {
+    match family {
+        "dotnet" => ".NET",
+        "mariadb" => "MariaDB",
+        "mongodb" => "MongoDB",
+        "mssql" => "SQL Server",
+        "mysql" => "MySQL",
+        "node" => "Node.js",
+        "php" => "PHP",
+        "postgres" => "PostgreSQL",
+        _ => "${std.text.ascii_upper_str(family[..1].clone())}${family[1..]}",
+    }
+}
+
+fn legacy_version_note(file: str, changes: Vec<LegacyVersionChange>) -> Option<TranslateDiagnostic> {
+    let first = changes.get_cloned(0) ?? return .None
+    let moves: Vec<str> = []
+    let settings: Vec<str> = []
+    let upgrades: Vec<str> = []
+    let touches_database = false
+    for change in changes {
+        let from = if change.from.is_empty() { "(unspecified)" } else { change.from.clone() }
+        let description = "${legacy_version_name(change.family)} $from to ${change.to}"
+        if !moves.contains(description) { moves.push(description) }
+        settings.push("services.${change.service}.type")
+        if change.family is "mariadb" | "mongodb" | "mssql" | "mysql" | "postgres" { touches_database = true }
+        let from = change.from
+        if change.family == "php" && change.to.starts_with("8.") &&
+            !from.is_empty() && (from.byte(0) is '5' | '7') &&
+            (from.len() == 1 || !std.text.is_ascii_digit(from.byte(1))) {
+            let note = "Check that the app supports PHP ${change.to}. "
+            if !upgrades.contains(note) { upgrades.push(note) }
+        }
+    }
+    let backup = if touches_database { "Export the database with Lando 3 before you start this app in Lando 4. " } else { "" }
+    .Some(TranslateDiagnostic {
+        kind: "needs-review", sourceId: file.clone(), keyPath: ["services", first.service.clone(), "type"], span: first.span,
+        message: "Lando 4 doesn't have every version this app ran in Lando 3, so these change: ${joined_version_list(moves, "and")}.",
+        remediation: "${std.text.join(upgrades, "")}${backup}To use a different version, change ${joined_version_list(settings, "or")}.",
+    })
+}

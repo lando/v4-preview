@@ -1,0 +1,36 @@
+namespace lando
+
+priv fn run_lifecycle(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
+    needs { ops.ActivationHooks, provider_runtime.ImageProgress, HostSignals, std.sys.Clock, std.sys.Env,
+        std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix,
+        engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost }
+    fails { ops.StartFailure, ops.Failure } {
+    match id {
+        "app:start" | "app:restart" => {
+            let done = if id == "app:start" { ops.start(request, { root, items => ask_approval(root, items) })? }
+                else { ops.restart(request, { root, items => ask_approval(root, items) })? }
+            let verb = if id == "app:start" { "ready" } else { "restarted" }
+            completed(id, std.json.encode(done.value), start_line(verb, done.value), done.warnings, inv)
+        },
+        "app:rebuild" => {
+            let done = ops.rebuild(request, true, { root, items => ask_approval(root, items) })?
+            let text = start_line("rebuilt", ops.StartResult { app: done.value.app.clone(), services_started: done.value.services_started.clone() })
+            let warnings = Vec.new<ops.Warning>()
+            for warning in done.warnings { warnings.push(ops.Warning { message: engine_text(warning.message), ..warning.clone() }) }
+            completed(id, std.json.encode(done.value), text, warnings, inv)
+        },
+        "app:stop" => {
+            let done = ops.stop(request)?
+            completed(id, std.json.encode(done.value), stop_line(done.value), done.warnings, inv)
+        },
+        "app:destroy" => {
+            let keep_data = is_set(input, "keep-data")
+            if keep_data && is_set(input, "volumes") { fail .NotPorted { command: id.clone(), feature: "Combining --keep-data with --volumes" } }
+            let options = ops.DestroyOptions { confirmed: true, keep_data }
+            confirm_lifecycle(id, ops.destroy_steps(options), destroy_question(keep_data), input, inv)?
+            let done = ops.destroy(request, options)?
+            completed(id, std.json.encode(done.value), destroy_line(done.value), done.warnings, inv)
+        },
+        _ => fail .NotPorted { command: id.clone(), feature: "Lifecycle operation" },
+    }
+}

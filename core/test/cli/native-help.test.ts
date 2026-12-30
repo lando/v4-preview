@@ -200,6 +200,23 @@ describe("native registry help", () => {
 });
 
 describe("native unknown-command failures", () => {
+  test("reports a reserved workspace name as not available yet", async () => {
+    const result = await runCli(["workspace:nope", "--format=json"]);
+    const envelope: unknown = JSON.parse(result.stdout);
+
+    expect(result.exitCode).toBe(2);
+    expect(envelope).toMatchObject({
+      command: "cli:unknown-command",
+      ok: false,
+      error: {
+        _tag: "UnknownCommandError",
+        commandToken: "workspace:nope",
+        suggestions: [],
+        remediation: expect.stringMatching(/reserved for apps:workspace:nope.*not available yet/),
+      },
+    });
+  });
+
   test("Given a unique built-in suffix, when dispatched, then the canonical command is suggested without resolving the suffix", async () => {
     const result = await runCli(["includes:verify"]);
 

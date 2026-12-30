@@ -1,0 +1,177 @@
+namespace lando
+
+priv struct InputIssue {
+    kind: str,
+    field: str,
+    reason: str = "required",
+    message: str,
+    remedy: str,
+    early: bool = false,
+}
+
+priv fn required_input(spec: CommandSpec, kind: str, field: str, options: Vec<str>) -> InputIssue {
+    let choices = if options.is_empty() { "" } else { " It takes one of: ${std.text.join(options, ", ")}." }
+    InputIssue { kind: kind.clone(), field: field.clone(), message: "Missing required ${if kind == "arg" { "argument" } else { "flag" }} $field for ${spec.id}.",
+        remedy: "Provide $field.$choices" }
+}
+
+priv fn input_issue(spec: CommandSpec, input: CommandInput) -> Option<InputIssue> {
+    let arg = input.positionals.get_cloned(0) ?? ""
+    let id = spec.id
+    match spec.input_policy {
+        "owned" => return .None,
+        "nonblank-arg" => {
+            if arg.trim().is_empty() && spec.args.get_cloned(0) is .Some(def) {
+                let field = def.name
+                return .Some(InputIssue { kind: "arg", field,
+                    message: "A nonempty $field argument is required.",
+                    remedy: "Run `lando help $id` for the supported arguments." })
+            }
+        },
+        "keep-count" => {
+            if first_value(input, "keep-latest").is_none() {
+                return .Some(InputIssue { kind: "flag", field: "keep-latest", reason: "invalid",
+                    message: "--keep-latest must be a non-negative integer.",
+                    remedy: "Pass --keep-latest with the number of newest checkpoints to keep." })
+            }
+        },
+        "storage-selection" => {
+            for field in ["service", "path"] {
+                let values = input.values(field)
+                if (field == "service" && values.is_empty()) || values.any({ value => value.trim().is_empty() }) {
+                    return .Some(InputIssue { kind: "flag", field: field.clone(), early: true,
+                        message: "storage:reset requires a nonempty value for --$field.",
+                        remedy: "Run `lando storage:reset --service SERVICE` with `--path PATH` to target a mount." })
+                }
+            }
+        },
+        "remote-name" => {
+            if (input.positionals.get_cloned(0) ?? (first_value(input, "remote") ?? "")).trim().is_empty() {
+                return .Some(InputIssue { kind: "arg", field: "name", message: "$id requires a remote name.",
+                    remedy: "Pass the remote to remove, e.g. `lando app:remote:remove dev`." })
+            }
+        },
+        "plugin-spec" | "plugin-name" => {
+            if arg.is_empty() {
+                let add = spec.input_policy == "plugin-spec"
+                let field = if add { "spec" } else { "name" }
+                return .Some(InputIssue { kind: "arg", field, message: "$id requires a plugin $field argument.",
+                    remedy: if add { "Pass an npm package spec or a Git repository, e.g. `lando plugin:add owner/repo`." }
+                        else { "Pass the plugin name, e.g. `lando plugin:remove @lando/plugin-php`." } })
+            }
+        },
+        "plugin-trust" => {
+            if arg.is_empty() {
+                return .Some(InputIssue { kind: "arg", field: "action", reason: "invalid", message: "Invalid plugin name: ",
+                    remedy: "Pass an npm plugin package name, e.g. `lando plugin:trust @lando/plugin-php`." })
+            }
+        },
+        "absolute-path" => {
+            if !arg.starts_with("/") {
+                return .Some(InputIssue { kind: "arg", field: "path", reason: "invalid",
+                    message: "Plugin authoring root must be an absolute path: ${diagnostic_token(arg)}",
+                    remedy: "Pass an absolute path, e.g. `lando plugin:trust-authoring-root /home/me/plugin`." })
+            }
+        },
+        // Their missing inputs are reported by the tagged domain checks below.
+        "scratch-id" | "template-choice" => return .None,
+        _ => {},
+    }
+    for flag in spec.flags {
+        if flag.required && !flag.has_default && input.values(flag.name).is_empty() {
+            return .Some(required_input(spec, "flag", flag.name, flag.options))
+        }
+    }
+    for i in 0..spec.args.len() {
+        let def = spec.args[i]
+        if def.required && i >= input.positionals.len() {
+            return .Some(required_input(spec, "arg", def.name, def.options))
+        }
+        if def.multiple { break }
+    }
+    .None
+}
+
+fn input_rejected_before_lifecycle(spec: CommandSpec, input: CommandInput) -> bool {
+    input_issue(spec, input) is .Some(issue) && issue.early
+}
+
+priv fn input_issue_response(id: str, inv: Invocation, issue: InputIssue) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let extra: Vec<ui.Detail> = [
+        ui.Detail { key: "target", value: id.clone() }, ui.Detail { key: "field", value: issue.field.clone() },
+        ui.Detail { key: "kind", value: issue.kind.clone() }, ui.Detail { key: "reason", value: issue.reason.clone() },
+    ]
+    if is_machine(inv) {
+        let fields: Vec<(str, std.json.Value)> = []
+        for d in extra { if d.key != "reason" { fields.push((d.key.clone(), std.json.Value.Str(d.value.clone()))) } }
+        return predispatch_error(id, inv, move ui.TaggedError { tag: "CommandInputValidationError", message: issue.message.clone(),
+            remediation: issue.remedy.clone(), reason: .Some(issue.reason.clone()), extra: fields }, 2)
+    }
+    let failure = ui.Failure { code: "CommandInputValidationError", body: issue.message.clone(), remediation: issue.remedy.clone(), extra }
+    let report = if issue.early { ui.Report { command_id: id.clone(), primary: failure, usage: true } }
+        else { cli_report(id, failure) }
+    text_failure(inv, report, 2)
+}
+
+fn predispatch_error(id: str, inv: Invocation, move error: ui.TaggedError, status: u8) -> support.Response {
+    machine_output(ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure { error }) }, status, inv)
+}
+
+fn validate_catalog_input(spec: CommandSpec, input: CommandInput, inv: Invocation) -> Option<support.Response>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, state.StateHost } {
+    let id = spec.id
+    if input_issue(spec, input) is .Some(issue) {
+        if spec.input_policy == "remote-name" {
+            let names = remote_name_hints(inv)
+            if !names.is_empty() {
+                issue.message.push(" Configured remotes: ${std.text.join(names, ", ")}.")
+                issue.remedy = "Pass the remote to remove, e.g. `lando app:remote:remove ${names[0]}`."
+            }
+        }
+        return .Some(input_issue_response(id, inv, issue))
+    }
+    let first = input.positionals.get_cloned(0) ?? ""
+    let fields: Vec<ui.Detail> = []
+    let tag = ""
+    let message = ""
+    let remediation = ""
+    match spec.input_policy {
+        "scratch-id" if first.trim().is_empty() => {
+            tag = "ScratchAppIdInvalidError"
+            message = "A scratch app id or name is required."
+            remediation = "Pass a scratch id or the --name it was started with, e.g. `lando apps:scratch:info scratch-my-app-abc123`."
+            fields.push(ui.Detail { key: "id", value: first.clone() })
+        },
+        "template-choice" if first.trim().is_empty() && (is_machine(inv) || !inv.policy.interactive || is_set(input, "no-interactive")) => {
+            tag = "InteractionRequiredError"
+            message = "Choose a template."
+            remediation = "Run lando templates or pass a local directory such as ./starter."
+            fields.push(ui.Detail { key: "promptName", value: "template" })
+        },
+        "shell-tty" if is_set(input, "no-interactive") => return .Some(shell_tty_failure(id, inv)),
+        "global-confirmation" if !is_set(input, "yes") => {
+            if inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) { return .None }
+            let steps: Vec<str> = ["Delete the global Lando app's containers.", "Delete the global Lando app's networks."]
+            let purge = is_set(input, "purge")
+            if purge || is_set(input, "volumes") { steps.push("Delete the global Lando app's data volumes.") }
+            if purge { steps.push("Delete the global Lando app's built images.") }
+            return .Some(ops_failure(id, .Confirmation { command: id.clone(), steps }, "", inv))
+        },
+        _ => return .None,
+    }
+    if is_machine(inv) {
+        let extra = [(d.key.clone(), std.json.Value.Str(d.value.clone())) for d in fields]
+        return .Some(predispatch_error(id, inv, move ui.TaggedError { tag, message, remediation, extra }, 1))
+    }
+    .Some(text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation, extra: fields }), 1))
+}
+
+fn shell_tty_failure(id: str, inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let tag = "ShellRequiresTtyError"
+    let message = "lando shell requires an interactive terminal (TTY)."
+    let remediation = "Run a command non-interactively with `lando exec <service> -- <command>`."
+    if is_machine(inv) {
+        return predispatch_error(id, inv, move ui.TaggedError { tag, message, remediation }, 1)
+    }
+    text_failure(inv, cli_report(id, ui.Failure { code: tag, body: message, remediation }), 1)
+}

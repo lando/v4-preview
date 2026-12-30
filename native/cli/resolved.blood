@@ -64,7 +64,7 @@ fn resolved_root(mut doc: config.Document, merged: u64, model: bool) -> Option<u
 // Reproduce only an observed marker stop after discovery reported no app.
 // Never guess a search boundary after an I/O failure or an excluded root.
 fn missing_view(id: str, inv: Invocation, data: str) -> support.Response
-    needs { std.sys.Fs } fails { std.sys.IoError } {
+    needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let cwd = std.sys.Fs.resolve(".")?
     if !view_path(cwd) || ui.redactor([]).text(cwd) != cwd { return unsupported(inv) }
     let scratch = std.path.join(data, "scratch")
@@ -85,7 +85,7 @@ fn missing_view(id: str, inv: Invocation, data: str) -> support.Response
                 out.field_str("remediation", remedy)
                 out.field_str("cwd", cwd)
                 out.end_object()
-                return view_error(id, inv, out.finish(), message)
+                return view_error(id, inv, out.finish())
             },
         }
         let .Ok(parent) = try std.path.parent(dir) else { break }

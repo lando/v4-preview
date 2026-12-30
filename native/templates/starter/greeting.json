@@ -1,1 +1,0 @@
-{"api":1,"name":"greeting","capabilities":[],"commands":[{"id":"demo:about","summary":"Describe this example.","prefix":"Lando SDK","argument":"none","suffix":""}]}

@@ -1,5 +1,23 @@
 namespace lando
 
+priv fn absent_manifest(id: str, inv: Invocation, root: str) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let link = id.ends_with("plugin:link")
+    let message = if link { "Plugin manifest validation failed in $root." }
+        else { "No plugin plugin.json found from $root." }
+    let remedy = if link { "Check plugin.json in $root and correct the reported manifest issues." }
+        else { "Run $id from a directory containing the plugin plugin.json." }
+    let detail = if link { "Error: ENOENT: no such file or directory, open '$root/plugin.json'" }
+        else { "Run $id from inside a Lando plugin package." }
+    let issue = std.json.object()
+    issue.push("path", landofile.json_list())
+    issue.push("message", .Str(detail.clone()))
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "PluginManifestError", body: message, remediation: remedy,
+        structured: ui.StructuredDetails { issues: .Some([issue.finish()]) },
+        extra: [ui.Detail { key: "issues", value: "\n$detail" }],
+    }), 1)
+}
+
 priv fn broker_status(count: u64) -> str {
     if count == 0 { "Plugin operation refused; nothing changed." }
     else { "Plugin operation failed after effect $count started. Check its results before retrying." }
@@ -8,6 +26,16 @@ priv fn broker_status(count: u64) -> str {
 priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progress: Option<u64> = .None) -> support.Response {
     let extra = Vec.new<(str, std.json.Value)>()
     let remedy = match error {
+        .Selected { name, reason } => {
+            extra.push(("pluginName", .Str(name.clone())))
+            match reason {
+                .Missing => "Install $name or remove it from x-lando-plugins.",
+                .Untrusted => "Review $name with plugin:list. Approve its digest and activate it for this app with plugin:trust.",
+                .Manifest => "Check plugin.json and index.js for $name against the native plugin contract.",
+                .Storage => "Check the files, permissions and registration of $name.",
+                .Execution => "Check the service resolver in $name before starting the app.",
+            }
+        },
         .MissingNativeManifest(name) => {
             extra.push(("pluginName", .Str(name.clone())))
             "$name has no plugin.json. Port the TypeScript package using native/sdk/README.md#port-a-typescript-plugin."
@@ -24,22 +52,22 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progres
                 .Entry => ("entry", "Set entry to index.js and provide that file for commands or workers. Omit both for data-only packages."),
                 .Commands => ("commands", "Give each command a unique ID like herbs:hello and a printable ASCII summary of 1 to 256 bytes."),
                 .Requests => ("requests", "Declare each request once and reference its ID only once per command."),
-                .Flags => ("commands.flags", "Use unique lowercase flag names other than allow-request."),
+                .Flags => ("commands.flags", "Use unique lowercase names. Lando reserves global flags, renderer controls and allow-request."),
                 .Keys => ("keys", "Remove duplicate keys. Limit objects to 32 fields and nesting to 16 levels."),
             }
             extra.push(("field", .Str(path.clone())))
             "Fix plugin.json ($path). $hint"
         },
-        .Manifest => "Check plugin.json and index.js against the native plugin contract.",
+        .AbsentManifest(_) | .Manifest => "Check plugin.json and index.js against the native plugin contract.",
         .Archive => "Use an intact tar or tar.gz with regular files and safe relative paths.",
         .UnsupportedApi => "Use native plugin API 3.",
         .Capability => "Review plugin:list. For a supported request, use plugin:trust NAME --digest=SHA256 --app=ROOT --effects=EFFECT_SHA256.",
         .Remote => "Use a local package, npm:NAME@VERSION, an HTTPS Git URL@COMMIT or an HTTPS archive with --sha256=HEX.",
         .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
-        .ConcurrentChange => "The registration or its bytes changed. Review plugin:list before retrying.",
+        .ConcurrentChange => "Check the selected scope and digest. Run plugin:list outside the app if its pin is unavailable.",
         .Missing => "Check the name and scope with plugin:list.",
-        .AlreadyInstalled => "Remove or unlink the existing registration first.",
-        .WrongKind => "Use plugin:unlink for a link or plugin:remove for a copy.",
+        .AlreadyInstalled => "Check plugin:list for an existing registration or release before updating.",
+        .WrongKind => "Use plugin:unlink for a link or plugin:remove for a copy. For a staged registration, update with --stage and select a digest in the app.",
         .Scope => "Check the scope and roots. Links require user scope.",
         .Untrusted => "Review plugin:list. Run plugin:trust NAME --digest=SHA256, then repeat with --app=ROOT to activate the selected package.",
         .Collision => "Remove the conflicting contribution or choose a different name.",
@@ -50,16 +78,18 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError, progres
         .Limit => "Reduce plugin CPU time, memory use or output size.",
         .Document => "Check .lando.yml, the selected service types and their trust status.",
     }
-    let tag = if error is .Malformed { .. } | .InvalidField(_) { "PluginManifestError" }
+    let tag = if error is .Selected { reason, .. } { "${reason}Error".replace("SelectionIssue.", "Plugin") }
+        else if error is .AbsentManifest(_) | .Malformed { .. } | .InvalidField(_) { "PluginManifestError" }
         else if error is .MissingNativeManifest(_) { "PluginMissingNativeManifestError" }
         else { "${error}Error".replace("PluginError.", "Plugin") }
     let message = if progress is .Some(count) {
         extra.push(("effectsStarted", std.json.Value.from_u64(count)))
         broker_status(count)
     } else { "Plugin operation refused." }
-    if inv.format == "text" { return support.failure("$tag: $message $remedy", 2) }
+    let status = if error is .Arguments { 2u8 } else { 1u8 }
+    if inv.format == "text" { return support.failure("$tag: $message $remedy", status) }
     let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
         error: ui.TaggedError { tag, message, remediation: remedy, extra },
     }) }
-    support.Response { text: ui.json_envelope(doc), status: 2 }
+    support.Response { text: ui.json_envelope(doc), status }
 }

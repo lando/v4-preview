@@ -5,6 +5,9 @@ fn volumes_section(observation: ops.VolumeInspection) -> SectionResult {
         .Idle => SectionResult { skipped: [Skip {
             section: "unused-volumes", reason: "No complete volume inventory was read, so unused volumes are unknown: The container runtime is idle.",
         }] },
+        .Unreadable(message) => SectionResult { skipped: [Skip {
+            section: "unused-volumes", reason: "Lando could not read this app's storage: ${ui.redactor([]).text(message)}",
+        }] },
         .Unverified(reason) => SectionResult { skipped: [Skip {
             section: "unused-volumes", check: .Some("unused-volumes"), reason: "Not checked: $reason",
         }] },

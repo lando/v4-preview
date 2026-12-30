@@ -1,0 +1,96 @@
+namespace planner
+
+// The files of a project that Lando reads for a Node service whose image it owns.
+
+const PROJECT_FILE_LIMIT: u64 = 1048576
+
+fn package_root(config: ServiceConfig) -> str { if config.package_root is .Some(path) { path.clone() } else { "." } }
+
+// By path in the app, the package's own files first. A nested package can take
+// its package manager from the root of its workspace.
+fn node_project_files(config: ServiceConfig) -> Vec<str> {
+    let paths: Vec<str> = []
+    for folder in [package_root(config), "."] {
+        for name in ["package.json", ".yarnrc.yml"] {
+            let path = lang_normalize_posix("$folder/$name")
+            if !paths.contains(path) { paths.push(path) }
+        }
+    }
+    paths
+}
+
+// A path that goes above where it starts, even if it comes back.
+fn climbs_out(path: str) -> bool {
+    let depth = 0i64
+    for part in path.split("/") {
+        if part == ".." { depth -= 1 } else if !part.is_empty() && part != "." { depth += 1 }
+        if depth < 0 { return true }
+    }
+    false
+}
+
+fn check_package_root(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<(), Issue> {
+    let authored = package_root(draft.config)
+    if authored.is_empty() { authored = "/" }
+    if authored == "." { return .Ok(()) }
+    let folder = lang_normalize_posix(authored)
+    let fact = ctx.files.lookup(folder) ?? FileFact {}
+    let problem = if authored.starts_with("/") || climbs_out(authored) { "project path $authored escapes the app root. Use an app-root-relative packageRoot." }
+        else if folder == "." || fact.entries is .Some(_) { return .Ok(()) }
+        else if fact.link is .Some(link) { "project path $link is a symbolic link. Use regular files and directories contained in the app root." }
+        else if fact.present { "packageRoot is not a directory: $authored." }
+        else { "packageRoot directory does not exist: $authored. Create the directory or correct packageRoot." }
+    .Err(validation_issue(["services", draft.name.clone(), "packageRoot"], "Service ${draft.name} $problem", "Use a readable app-root-relative packageRoot and repair the reported project file."))
+}
+
+fn check_project_file(ctx: PlannerContext, service: str, path: str) -> std.Result<(), Issue> {
+    let .Some(fact) = ctx.files.lookup(path) else { return .Ok(()) }
+    let problem = if fact.link is .Some(link) { "Service $service project path $link is a symbolic link. Use regular files and directories contained in the app root." }
+        else if fact.entries is .Some(_) { "Project-file inference input $path is not a file." }
+        else if fact.text.len() > PROJECT_FILE_LIMIT { "Project-file inference input $path exceeds the ${PROJECT_FILE_LIMIT}-byte read limit." }
+        else { return .Ok(()) }
+    .Err(validation_issue(["services", service.clone()], problem, "Repair $path or remove it, then retry."))
+}
+
+// A manifest can name a package manager for Lando to install, which this
+// planner does not do yet.
+fn check_node_manifest(ctx: PlannerContext, name: str, file: str) -> std.Result<(), Issue> {
+    let .Some(fact) = ctx.files.lookup(file) else { return .Ok(()) }
+    if !fact.present { return .Ok(()) }
+    let path: Vec<str> = ["services", name.clone(), "type"]
+    let manifest = std.json.Value.parse(fact.text) catch { _ => return .Err(validation_issue(path, "$file is not valid JSON.", "Fix the JSON syntax in $file.")) }
+    if !(manifest is .Object { .. }) { return .Err(validation_issue(path, "$file must hold a JSON object.", "Put the package fields in a top-level object.")) }
+    let engines = object_field(manifest, "devEngines")
+    let names_manager = object_field(manifest, "packageManager") is .Some(_) ||
+        engines is .Some(value) && (!(value is .Object { .. }) || object_field(value, "packageManager") is .Some(_))
+    if !names_manager { return .Ok(()) }
+    .Err(Issue {
+        tag: "Unsupported", path,
+        message: "Unsupported package manager declaration in $file.",
+        remediation: "Remove packageManager and devEngines.packageManager from $file, or wait for this planner feature.",
+    })
+}
+
+fn check_node_project(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<(), Issue> {
+    check_package_root(ctx, draft)?
+    let files = node_project_files(draft.config)
+    for file in files { check_project_file(ctx, draft.name, file)? }
+    for file in files { if file.ends_with("package.json") { check_node_manifest(ctx, draft.name, file)? } }
+    .Ok(())
+}
+
+fn node_files_provenance(ctx: PlannerContext, config: ServiceConfig) -> std.json.Value {
+    json_array(node_project_files(config).map { path =>
+        let fields: Vec<(str, std.json.Value)> = [("path", json_str(path))]
+        let found = if ctx.files.lookup(path) is .Some(fact) && fact.present { fact.sha256.clone() } else { "" }
+        fields.push(("present", json_bool(!found.is_empty())))
+        if !found.is_empty() { fields.push(("sha256", json_str(found))) }
+        json_object(fields)
+    })
+}
+
+// Installs of a workspace can land at the app's root, others in the package.
+fn node_modules_folders(config: ServiceConfig) -> Vec<str> {
+    let nested = lang_normalize_posix("${package_root(config).replace("\\", "/")}/node_modules")
+    if nested == "node_modules" { [nested] } else { ["node_modules", nested] }
+}

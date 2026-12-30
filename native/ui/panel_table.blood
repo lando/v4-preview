@@ -45,13 +45,7 @@ fn panel_field(mut lines: Vec<str>, name: str, value: str, shared: u64, budget: 
     let indent = "$margin${std.text.repeat(" ", budget - width)}"
     let start = 0u64
     while start < value.len() {
-        let end = task_cut(value, start, width)
-        if end == start { end = std.text.next_grapheme(value, start) }
-        else if end < value.len() {
-            let gap = end
-            while gap > start && value.byte(gap - 1) != 32 { gap -= 1 }
-            if gap > start && !value[start..gap].trim().is_empty() { end = gap }
-        }
+        let end = field_value_cut(value, start, width)
         let pad = if start == 0 { prefix } else { indent }
         lines.push("$pad${value[start..end]}")
         start = end

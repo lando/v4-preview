@@ -1136,107 +1136,12 @@ fn tcp_probe(host: str, port: u64, timeout_ms: u64) -> str needs { std.sys.Net }
     }
 }
 
-fn send_and_read(fd: std.os.Fd, payload: [u8], timeout_ms: u64) -> Vec<u8> needs { std.sys.Net, std.sys.Poll } {
-    let empty: Vec<u8> = []
-    if (try std.sys.Net.send(fd, payload)) is .Err(_) { return empty }
-    std.sys.Net.set_nonblocking(fd, true) ?? ()
-    let .Ok(opened) = try std.sys.Poll.open() else { return empty }
-    let poll = opened
-    let registered = (try std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 },
-        std.sys.Interest.of(.Readable))) is .Ok(_)
-    if !registered {
-        let spent = poll
-        std.sys.Poll.close(mut spent) ?? ()
-        return empty
-    }
-    let events: Vec<std.sys.PollEvent> = []
-    let timeout_ns = timeout_ms * 1_000_000u64
-    let ready = match try std.sys.Poll.wait(mut poll, mut events, .Some(timeout_ns)) {
-        .Ok(count) => count,
-        .Err(_) => 0u64,
-    }
-    let spent = poll
-    std.sys.Poll.close(mut spent) ?? ()
-    if ready == 0u64 { return empty }
-    let buf = std.bytes.Bytes.with_capacity(128)
-    let count = match try std.sys.Net.recv_upto(fd, mut buf, 128u64) {
+fn probe_http(host: str, port: u64, role: str, total_ms: u64) -> bool needs { fetch.Native, std.sys.Net, std.sys.Poll } {
+    let addr = match try std.sys.SocketAddr.parse_ip(host, port.to_u16()) {
         .Ok(value) => value,
-        .Err(_) => 0u64,
+        .Err(_) => return false,
     }
-    if count == 0u64 { return empty }
-    let out: Vec<u8> = []
-    for i in 0..count { out.push(buf.byte(i)) }
-    out
-}
-
-fn probe_http(host: str, port: u64, role: str) -> bool needs { std.sys.Net, std.sys.Poll } {
-    let port16 = port.to_u16()
-    let addr = std.sys.SocketAddr.localhost(port16)
-    if host == "::1" {
-        addr = std.sys.SocketAddr.localhost_v6(port16)
-    } else if host != "127.0.0.1" {
-        match try std.sys.SocketAddr.parse_ip(host.clone(), port16) {
-            .Ok(value) => addr = value,
-            .Err(_) => return false,
-        }
-    }
-    let timeout = std.os.Timespec { sec: 0, nsec: 500_000_000 }
-    let .Ok(fd) = try std.sys.Net.connect(addr, .Some(timeout)) else { return false }
-    defer std.sys.Net.close_quiet(move fd)
-    if role == "https" {
-        let hello = tls_client_hello()
-        let bytes = send_and_read(fd, hello.view_of(), 500u64)
-        if bytes.len() < 6 { return false }
-        return bytes[0] == 22u8 && bytes[5] == 2u8
-    }
-    let request = "GET / HTTP/1.1\r\nHost: ${host}:${port}\r\nConnection: close\r\n\r\n"
-    let bytes = send_and_read(fd, std.bytes.of_str(request), 500u64)
-    if bytes.len() < 12 { return false }
-    let prefix = "HTTP/"
-    for i in 0..5 {
-        if bytes[i] != prefix.byte(i) { return false }
-    }
-    let space = 5u64
-    while space < bytes.len() && bytes[space] != 32u8 { space += 1 }
-    if space + 4 > bytes.len() { return false }
-    for i in 0..3 {
-        let b = bytes[space + 1 + i]
-        if b < 48u8 || b > 57u8 { return false }
-    }
-    true
-}
-
-fn tls_client_hello() -> std.bytes.Bytes {
-    // Minimal TLS 1.2 ClientHello to elicit a ServerHello.
-    let body = std.bytes.Bytes.new()
-    body.push_byte(3u8)
-    body.push_byte(3u8)
-    // random
-    for i in 0..32 { body.push_byte((i * 7 + 11).to_u8()) }
-    body.push_byte(0u8)
-    // cipher suites
-    body.push_byte(0u8)
-    body.push_byte(4u8)
-    body.push_byte(0x00u8)
-    body.push_byte(0x2fu8)
-    body.push_byte(0x00u8)
-    body.push_byte(0x35u8)
-    body.push_byte(1u8)
-    body.push_byte(0u8)
-    let handshake = std.bytes.Bytes.new()
-    handshake.push_byte(1u8)
-    handshake.push_byte(((body.len() >> 16) & 255).to_u8())
-    handshake.push_byte(((body.len() >> 8) & 255).to_u8())
-    handshake.push_byte((body.len() & 255).to_u8())
-    handshake.push_bytes(body.view_of())
-    let record = std.bytes.Bytes.new()
-    record.push_byte(22u8)
-    record.push_byte(3u8)
-    record.push_byte(1u8)
-    record.push_byte(((handshake.len() >> 8) & 255).to_u8())
-    record.push_byte((handshake.len() & 255).to_u8())
-    record.push_bytes(handshake.view_of())
-    record
+    fetch.responds(addr, role == "https", .{ deadline_ms: total_ms, idle_ms: 500 })
 }
 
 fn acquisition_file(paths: state.Paths) -> Option<std.json.Value> needs { std.sys.Fs } {
@@ -1345,8 +1250,9 @@ fn resolve_runtime_bin_dir(paths: state.Paths) -> str needs { std.sys.Fs } {
     }
 }
 
-fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>, platform: str) -> LoopbackPortSnapshot needs {
-    std.sys.Fs, std.sys.Net, std.sys.Poll } {
+fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>, platform: str, probe_ms: u64)
+    -> LoopbackPortSnapshot needs {
+    fetch.Native, std.sys.Fs, std.sys.Net, std.sys.Poll } {
     if platform != "linux" && platform != "wsl" { return LoopbackPortSnapshot { port } }
     let tcp = tcp_probe("127.0.0.1", port, 200u64)
     if tcp == "refused" { return LoopbackPortSnapshot { port } }
@@ -1359,7 +1265,7 @@ fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>,
         .None => "unknown",
     }
     let other_root = origin == "other-data-root"
-    if !other_root && probe_http("127.0.0.1", port, role) {
+    if !other_root && probe_http("127.0.0.1", port, role, probe_ms) {
         return LoopbackPortSnapshot { port, listening: true, kind: "healthy-proxy" }
     }
     let .Some(value) = holder else {
@@ -1378,15 +1284,15 @@ fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>,
     }
 }
 
-pub fn observe_proxy_loopback_ports(paths: state.Paths, host: state.Host) -> Vec<LoopbackPortSnapshot> needs {
+pub fn observe_proxy_loopback_ports(paths: state.Paths, host: state.Host, probe_ms: u64) -> Vec<LoopbackPortSnapshot> needs { fetch.Native,
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let platform = host_platform_name(host)
     let pair = acquisition_publish_pair(paths.clone())
     let bin = resolve_runtime_bin_dir(paths)
     let runtime_bin: Option<str> = if bin.is_empty() { Option.None } else { Option.Some(bin) }
     [
-        observe_loopback_snapshot(pair.0, "http", runtime_bin.clone(), platform.clone()),
-        observe_loopback_snapshot(pair.1, "https", runtime_bin.clone(), platform.clone()),
+        observe_loopback_snapshot(pair.0, "http", runtime_bin.clone(), platform.clone(), probe_ms),
+        observe_loopback_snapshot(pair.1, "https", runtime_bin.clone(), platform.clone(), probe_ms),
     ]
 }
 
@@ -1437,12 +1343,12 @@ pub fn observe_preferred_host_ports(paths: state.Paths, host: state.Host) -> Vec
     ]
 }
 
-fn observe_advertised_snapshot(host: str, port: u64, role: str) -> AdvertisedPortSnapshot needs {
+fn observe_advertised_snapshot(host: str, port: u64, role: str, probe_ms: u64) -> AdvertisedPortSnapshot needs { fetch.Native,
     std.sys.Net, std.sys.Poll } {
     if tcp_probe(host.clone(), port, 200u64) != "open" {
         return AdvertisedPortSnapshot { port }
     }
-    AdvertisedPortSnapshot { port, listening: true, http_ok: probe_http(host, port, role) }
+    AdvertisedPortSnapshot { port, listening: true, http_ok: probe_http(host, port, role, probe_ms) }
 }
 
 fn advertised_probe_host(bind: str) -> str {
@@ -1451,13 +1357,13 @@ fn advertised_probe_host(bind: str) -> str {
         else { bind.clone() }
 }
 
-pub fn observe_advertised_proxy_ports(paths: state.Paths) -> (str, Vec<AdvertisedPortSnapshot>) needs {
+pub fn observe_advertised_proxy_ports(paths: state.Paths, probe_ms: u64) -> (str, Vec<AdvertisedPortSnapshot>) needs { fetch.Native,
     std.sys.Fs, std.sys.Net, std.sys.Poll } {
     let pair = advertised_pair(paths)
     let host = advertised_probe_host(pair.2)
     (host.clone(), [
-        observe_advertised_snapshot(host.clone(), pair.0, "http"),
-        observe_advertised_snapshot(host, pair.1, "https"),
+        observe_advertised_snapshot(host.clone(), pair.0, "http", probe_ms),
+        observe_advertised_snapshot(host, pair.1, "https", probe_ms),
     ])
 }
 
