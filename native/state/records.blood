@@ -137,7 +137,7 @@ pub fn with_app_mutation<R>(paths: Paths, app: AppRef, use: (AppMutation) -> R) 
         } else if app.name.is_empty() { "app ${app.id}".clone() } else { "app ${app.name}".clone() },
         app: if app.kind == "global" || app.id == "global" { "" } else { app.name.clone() },
     }
-    let options = LockOptions { wait: .Operation, timeout_ms: operation_timeout_ms() }
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
     let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel.clone() }, owner, options) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
@@ -160,7 +160,7 @@ pub fn with_router_mutation<R>(paths: Paths, use: (RouterMutation) -> R) -> Resu
         token: "router-${std.sys.Process.pid()}-${now_ms()}",
         resource: "the router configuration",
     }
-    let options = LockOptions { wait: .Operation, timeout_ms: operation_timeout_ms() }
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
     let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
@@ -179,8 +179,8 @@ pub fn with_in_use<R>(paths: Paths, mode: InUseMode, use: () -> R) -> Result<R, 
     let sentinel = in_use_sentinel(paths)
     let owner = LockOwner { token: "in-use-${std.sys.Process.pid()}-${now_ms()}" }
     let options = match mode {
-        .Shared => LockOptions { mode: .Shared, wait: .Brief, timeout_ms: 250 }
-        .Exclusive => LockOptions { mode: .Exclusive, wait: .Operation, timeout_ms: 0 }
+        .Shared => LockOptions { mode: .Shared, wait: .Brief, timeout_ms: .Some(250) }
+        .Exclusive => LockOptions { mode: .Exclusive, wait: .Operation, timeout_ms: .Some(0) }
     }
     let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
         .Ok(handle) => handle,

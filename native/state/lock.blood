@@ -23,7 +23,7 @@ pub struct LockOwner {
 pub struct LockOptions {
     pub mode: LockMode = .Exclusive
     pub wait: LockWait = .Brief
-    pub timeout_ms: u64 = 0
+    pub timeout_ms: Option<u64> = .None
     pub refuse_on_contention: bool = false
 }
 
@@ -338,6 +338,10 @@ pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: Lock
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let path = resolve_lock_path(location)?
     let record = owner_record(owner)
+    let budget = match options.timeout_ms {
+        .Some(ms) => ms,
+        .None => if options.wait is .Operation { 120000u64 } else { 2000u64 },
+    }
     let max_delay = if options.wait is .Operation { 250u64 } else { 20u64 }
     let started = std.sys.Clock.now()
     let delay = 5u64
@@ -359,10 +363,10 @@ pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: Lock
                         message: "Lock is held by another command; nested mutation cannot wait.",
                     })
                 }
-                if options.timeout_ms > 0 && waited >= options.timeout_ms {
+                if waited >= budget {
                     return .Err(LockError.Timeout {
                         path: path.clone(), resource: record.resource.clone(), holder: seen,
-                        timeout_ms: options.timeout_ms, waited_ms: waited,
+                        timeout_ms: budget, waited_ms: waited,
                     })
                 }
                 std.sys.Clock.sleep(std.time.millis(delay.to_i64()))
@@ -372,14 +376,12 @@ pub fn lock_acquire_with(location: LockLocation, owner: LockOwner, options: Lock
             .Failed(error) => return .Err(error),
         }
         if cancelled() { return .Err(LockError.Cancelled { path: path.clone() }) }
-        if options.timeout_ms > 0 {
-            let waited = (std.sys.Clock.now() - started) / 1_000_000
-            if waited >= options.timeout_ms {
-                return .Err(LockError.Timeout {
-                    path: path.clone(), resource: record.resource.clone(), holder,
-                    timeout_ms: options.timeout_ms, waited_ms: waited,
-                })
-            }
+        let waited = (std.sys.Clock.now() - started) / 1_000_000
+        if waited >= budget {
+            return .Err(LockError.Timeout {
+                path: path.clone(), resource: record.resource.clone(), holder,
+                timeout_ms: budget, waited_ms: waited,
+            })
         }
     }
 }
@@ -392,7 +394,7 @@ pub fn lock_acquire_simple(location: LockLocation, owner: LockOwner, options: Lo
 // Sentinel-path entry used by dependency-free callers and the lock race harness.
 pub fn lock_acquire(path: str, owner: LockOwner, timeout_ms: u64) -> Result<LockHandle, LockError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    lock_acquire_simple(LockLocation.Sentinel { path: path.clone() }, owner, LockOptions { timeout_ms })
+    lock_acquire_simple(LockLocation.Sentinel { path: path.clone() }, owner, LockOptions { timeout_ms: .Some(timeout_ms) })
 }
 
 // Unlink only when the path still names the inode this handle locked.
@@ -422,11 +424,11 @@ test "exclusive locks exclude and unlink on release" {
         std.sys.Fs.make_dir_all(root.clone())?
         let path = "$root/resource.lck"
         let owner = LockOwner { pid: 2020, token: "first", resource: "resource" }
-        let options = LockOptions { timeout_ms: 20 }
+        let options = LockOptions { timeout_ms: .Some(20) }
         let first = lock_acquire_simple(LockLocation.Sentinel { path: path.clone() }, owner, options.clone())?
         assert peek_lock(path.clone()).is_some()
         let busy = lock_acquire_simple(LockLocation.Sentinel { path: path.clone() },
-            LockOwner { pid: 2021, token: "second", resource: "resource" }, LockOptions { timeout_ms: 20 })
+            LockOwner { pid: 2021, token: "second", resource: "resource" }, LockOptions { timeout_ms: .Some(20) })
         match busy {
             .Ok(handle) => { handle.release(); assert false },
             .Err(.Timeout { holder: .Some(record), .. }) => assert record.token == "first",
@@ -448,7 +450,7 @@ test "a symlinked lock path is refused without touching its target" {
         std.sys.Fs.write(victim.clone(), std.bytes.of_str("keep me"))?
         std.sys.Fs.symlink(victim.clone(), "$root/sym.lck".clone())?
         let owner = LockOwner { pid: 1, token: "sym", resource: "sym" }
-        let result = lock_acquire_simple(LockLocation.Sentinel { path: "$root/sym.lck".clone() }, owner, LockOptions { timeout_ms: 10 })
+        let result = lock_acquire_simple(LockLocation.Sentinel { path: "$root/sym.lck".clone() }, owner, LockOptions { timeout_ms: .Some(10) })
         match result {
             .Ok(handle) => { handle.release(); assert false },
             .Err(.Unsafe { .. }) => {},
@@ -468,17 +470,17 @@ test "shared locks coexist and exclusive excludes" {
         let path = "$root/shared.lck"
         let location = LockLocation.Sentinel { path: path.clone() }
         let owner = LockOwner { pid: 1, token: "one", resource: "shared" }
-        let first = match lock_acquire_simple(location.clone(), owner, LockOptions { mode: .Shared, timeout_ms: 50 }) {
+        let first = match lock_acquire_simple(location.clone(), owner, LockOptions { mode: .Shared, timeout_ms: .Some(50) }) {
             .Ok(handle) => handle,
             .Err(_) => { assert false; return },
         }
         let second = match lock_acquire_simple(location.clone(), LockOwner { pid: 2, token: "two", resource: "shared" },
-            LockOptions { mode: .Shared, timeout_ms: 50 }) {
+            LockOptions { mode: .Shared, timeout_ms: .Some(50) }) {
             .Ok(handle) => handle,
             .Err(_) => { first.release(); assert false; return },
         }
         let blocked = lock_acquire_simple(location.clone(), LockOwner { pid: 3, token: "three", resource: "shared" },
-            LockOptions { mode: .Exclusive, timeout_ms: 10 })
+            LockOptions { mode: .Exclusive, timeout_ms: .Some(10) })
         match blocked {
             .Ok(handle) => { second.release(); first.release(); handle.release(); assert false },
             .Err(.Timeout { .. }) => {},
@@ -487,7 +489,7 @@ test "shared locks coexist and exclusive excludes" {
         second.release()
         first.release()
         let exclusive = match lock_acquire_simple(location, LockOwner { pid: 3, token: "three", resource: "shared" },
-            LockOptions { mode: .Exclusive, timeout_ms: 50 }) {
+            LockOptions { mode: .Exclusive, timeout_ms: .Some(50) }) {
             .Ok(handle) => handle,
             .Err(_) => { assert false; return },
         }

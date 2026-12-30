@@ -182,7 +182,7 @@ fn acquire_bucket_lock(bucket: Bucket) -> Result<LockHandle, StoreError>
         token: "state-${std.sys.Process.pid()}-${now_ms()}",
         resource: bucket.spec.key.clone(),
     }
-    let options = LockOptions { wait: .Operation, timeout_ms: 120000 }
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(120000) }
     match lock_acquire_simple(LockLocation.Target { path: bucket.path.clone() }, owner, options) {
         .Ok(handle) => .Ok(handle),
         .Err(error) => .Err(lock_error(error, bucket.spec.key.clone(), bucket.path.clone())),
