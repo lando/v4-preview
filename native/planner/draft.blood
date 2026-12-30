@@ -161,6 +161,8 @@ pub struct ServiceDraft {
     // What the type and features declare. Authored endpoints replace all of it.
     pub endpoints: Vec<EndpointSpec> = [],
     pub php_mail_port: Option<plan.Port> = .None,
+    // What app features have put into `environment`.
+    pub wired_environment: Map<str, str> = Map.new<str, str>(),
     pub listeners: Vec<EndpointSpec> = [],
     pub sockets: Vec<SocketSpec> = [],
     pub healthcheck: Option<plan.HealthcheckPlan> = .None,
