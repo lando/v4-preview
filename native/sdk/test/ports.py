@@ -55,7 +55,7 @@ def mustache(cli: Shell) -> None:
         context = {"scope": scope, "env": {"HOME": "/demo"}, "vars": {"app": {"name": "A&B"}, "items": [1, 2]}}
         result = cli.run("mustache:render", "--format=json", "--context=" + json.dumps(context), template)
         assert json.loads(result)["result"] == expected
-    error = json.loads(cli.run("mustache:render", "--format=json", "name: app\nlist:\n  {{#items}}\n", status=2))
+    error = json.loads(cli.run("mustache:render", "--format=json", "name: app\nlist:\n  {{#items}}\n", status=1))
     assert error["error"]["reason"] == "template-compile"
 
 

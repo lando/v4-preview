@@ -9,6 +9,20 @@ import tempfile
 from .native_plugins import SDK, Shell
 
 
+def outside_package(cli: Shell) -> None:
+    for name in ("build", "link", "test"):
+        command = f"meta:plugin:{name}"
+        reply = json.loads(cli.run(command, "--format=json", status=1))
+        assert reply["command"] == command and not reply["ok"]
+        error = reply["error"]
+        assert error["_tag"] == "PluginManifestError" and str(cli.cwd) in error["message"]
+        issue, = error["issues"]
+        assert issue["path"] == [] and "plugin.json" in error["remediation"]
+        assert (str(cli.cwd / "plugin.json") if name == "link" else command) in issue["message"]
+    (cli.cwd / "plugin.json").symlink_to("absent")
+    cli.refuse("PluginStorageError", "meta:plugin:build")
+
+
 def author(cli: Shell) -> None:
     schema = json.loads(cli.run("plugin:schema"))
     assert schema["properties"]["api"]["const"] == 3
@@ -34,7 +48,7 @@ def typescript_only(cli: Shell) -> None:
     with tarfile.open(archive, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
         tar.add(metadata, "package/package.json")
     for source in (cli.cwd, archive):
-        error = json.loads(cli.run("plugin:add", source, "--format=json", status=2))["error"]
+        error = json.loads(cli.run("plugin:add", source, "--format=json", status=1))["error"]
         assert error["_tag"] == "PluginMissingNativeManifestError" and error["pluginName"] == owner
         assert not cli.registry.exists()
 
@@ -66,9 +80,9 @@ def scaffold(cli: Shell) -> None:
     assert archive.read_text() == "not a release"
     manifest = package / "plugin.json"
     manifest.write_text(manifest.read_text().replace("herbs:hello", "private-canary"))
-    assert json.loads(cli.run("plugin:build", "--format=json", status=2))["error"]["field"] == "commands"
+    assert json.loads(cli.run("plugin:build", "--format=json", status=1))["error"]["field"] == "commands"
     manifest.write_text('{\n  "api": "private-canary"\n}')
-    failure = json.loads(cli.run("meta:plugin:build", "--format=json", status=2))["error"]
+    failure = json.loads(cli.run("meta:plugin:build", "--format=json", status=1))["error"]
     assert failure["_tag"] == "PluginManifestError" and failure["line"] == 2
     assert archive.exists()
 
@@ -170,7 +184,7 @@ def release(cli: Shell) -> None:
 
 
 if __name__ == "__main__":
-    for check in (author, typescript_only, scaffold, release):
+    for check in (outside_package, author, typescript_only, scaffold, release):
         with tempfile.TemporaryDirectory() as tmp:
             check(Shell(Path(tmp), Path(sys.argv[1]).resolve(strict=True)))
             print(f"Native plugin {check.__name__} passed")

@@ -172,6 +172,7 @@ layer PluginStorage: sdk.PluginStore needs { ProjectReader, InstalledRegistry, s
         let manifest = frame >> 32
         let size = frame & 4294967295
         if frame == 0 || size > buf.len() { fail .Storage }
+        if manifest == 4294967295 && size == 0 { fail .AbsentManifest(path.clone()) }
         if manifest == 4294967295 { fail sdk.missing_manifest(buf.to_str_range(0, size) ?? fail .Manifest) }
         if manifest > size { fail .Storage }
         if manifest == 0 { return sdk.archive_files(buf.view_of()[..size])? }

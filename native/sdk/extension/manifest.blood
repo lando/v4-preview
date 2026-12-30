@@ -2,6 +2,7 @@ namespace sdk
 
 @derive(Show)
 pub enum PluginError {
+    AbsentManifest(str),
     MissingNativeManifest(str),
     Malformed { line: u64, column: u64 },
     InvalidField(ManifestField),
