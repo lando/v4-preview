@@ -9,14 +9,14 @@ engine=$PWD/cli/sdk_engine
 mkdir -p "$engine"
 stage=$(mktemp -d "$engine/build.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-if [[ $(uname -m) != x86_64 || ${LANDO_BUILD_SDK_ENGINE:-on} == off ]]; then
+if [[ $(uname -m) != x86_64 || ${1:-linux-x64} != linux-x64 || ${LANDO_BUILD_SDK_ENGINE:-on} == off ]]; then
     ar rcs "$stage/libquickjs.a"
     mv -T "$stage/libquickjs.a" "$engine/libquickjs.a"
     rm -f "$engine/enabled.h"
     exit 0
 fi
 echo "$digest  vendor/quickjs.tar.gz" | sha256sum --check --status
-key=$(sha256sum sdk/runtime/build-product.sh)
+key=$({ sha256sum sdk/runtime/build-product.sh; printf '%s' "${BLOOD_CC:-clang}"; } | sha256sum)
 if [[ ! -f $engine/enabled.h || ! -f $engine/libquickjs.a || $(<"$engine/enabled.h") != "/* $key */" ]]; then
     tar --no-same-owner -xzf vendor/quickjs.tar.gz -C "$stage"
     src=$stage/quickjs-$rev
@@ -51,7 +51,7 @@ source.with_name("COPYRIGHTS").write_text("\n".join(sorted(notices)) + "\n")
 PY
     (
         cd "$stage"
-        clang -Os -D_GNU_SOURCE "-DCONFIG_VERSION=\"$(cat "$src/VERSION")\"" \
+        "${BLOOD_CC:-clang}" -Os -D_GNU_SOURCE "-DCONFIG_VERSION=\"$(cat "$src/VERSION")\"" \
             -ffunction-sections -fdata-sections -c "$src"/{quickjs,dtoa,libregexp,libunicode,cutils}.c
         ar rcs libquickjs.a quickjs.o dtoa.o libregexp.o libunicode.o cutils.o
         mv -t "$engine" libquickjs.a "$src/quickjs.h" "$src/LICENSE" "$src/COPYRIGHTS"
@@ -59,7 +59,12 @@ PY
         mv -T enabled.h "$engine/enabled.h"
     )
 fi
-mkdir -p dist/licenses/quickjs
-cp "$engine"/{LICENSE,COPYRIGHTS} dist/licenses/quickjs/
+notices=${2:-dist/licenses/quickjs}
+mkdir -p "$notices"
+cp "$engine"/{LICENSE,COPYRIGHTS} "$notices/"
 printf 'QuickJS revision %s\nArchive SHA-256 %s\nLocal modification: dispatch fuel hook.\n' \
-    "$rev" "$digest" >dist/licenses/quickjs/NOTICE
+    "$rev" "$digest" >"$notices/NOTICE"
+if [[ $# == 2 ]]; then
+    chmod 755 "$notices"
+    chmod 644 "$notices"/{LICENSE,COPYRIGHTS,NOTICE}
+fi

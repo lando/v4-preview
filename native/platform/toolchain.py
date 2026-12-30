@@ -342,11 +342,11 @@ def build(workspace, entry, target, out, *, cc=None, pkg_cache=None):
         database_args = []
         if linux_product:
             check_linux_raw(workspace, target, env)
+            if (workspace / "cli/sdk_eval.c").is_file():
+                subprocess.run(["bash", "sdk/runtime/build-product.sh", target, package / "licenses/quickjs"], cwd=workspace, env=env, check=True)
             doctor_source = workspace / "doctor_source.py"
             if doctor_source.is_file() and (workspace / "cli/doctor.blood").is_file():
-                runpy.run_path(str(doctor_source))["install_doctor_notice"](
-                    workspace, package / "licenses/llhttp"
-                )
+                runpy.run_path(str(doctor_source))["install_doctor_notice"](workspace, package / "licenses/llhttp")
             # Blood can reuse a C object compiled with different sysroot headers.
             cache = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="lando-build-"))).resolve()
             if cache.is_relative_to(workspace.resolve()):

@@ -78,7 +78,7 @@ def build_pair(root, target, commit):
         stage = Path(tmp).resolve()
         workspace = product.prepare(stage / "source", revision=commit)
         cache = stage / "verified packages"
-        product.fetch_yaml(workspace, cache)
+        product.fetch_packages(workspace, cache)
         probe = stage / "probe"
         probe.mkdir()
         prepare_probe(probe, workspace / "platform")
