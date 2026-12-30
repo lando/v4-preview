@@ -1188,6 +1188,56 @@ pub struct AppPlan {
     pub events: Map<str, Vec<EventStepPlan>>,
 }
 
+pub struct AppPlanBase {
+    pub value_model: Option<AppPlanValueModel> = .None,
+    pub id: str,
+    pub name: str,
+    pub slug: str,
+    pub root: str,
+    pub identity: Option<AppIdentity> = .None,
+    pub provider: str,
+    pub services: Map<str, ServicePlan>,
+    pub primary_service: Option<str> = .None,
+    pub routes: Vec<RoutePlan>,
+    pub networking: Option<NetworkingPlan> = .None,
+    pub stores: Vec<DataStorePlan>,
+    pub file_sync: Vec<FileSyncPlan>,
+    pub file_sync_policy: Option<FileSyncPolicy> = .None,
+    pub committed_literal_digests: Option<Vec<str>> = .None,
+    pub metadata: PlanMetadata,
+    pub extensions: Map<str, std.json.Value>,
+    pub router: Option<RouterPlan> = .None,
+    pub r#requires: Option<GlobalRequirements> = .None,
+}
+
+pub struct EngineIdentity {
+    pub fingerprint: str,
+    pub endpoint: str,
+}
+
+pub struct AppliedAppPlan {
+    pub value_model: Option<AppPlanValueModel> = .None,
+    pub id: str,
+    pub name: str,
+    pub slug: str,
+    pub root: str,
+    pub identity: Option<AppIdentity> = .None,
+    pub provider: str,
+    pub services: Map<str, ServicePlan>,
+    pub primary_service: Option<str> = .None,
+    pub routes: Vec<RoutePlan>,
+    pub networking: Option<NetworkingPlan> = .None,
+    pub stores: Vec<DataStorePlan>,
+    pub file_sync: Vec<FileSyncPlan>,
+    pub file_sync_policy: Option<FileSyncPolicy> = .None,
+    pub committed_literal_digests: Option<Vec<str>> = .None,
+    pub metadata: PlanMetadata,
+    pub extensions: Map<str, std.json.Value>,
+    pub router: Option<RouterPlan> = .None,
+    pub r#requires: Option<GlobalRequirements> = .None,
+    pub engine_identity: Option<EngineIdentity> = .None,
+}
+
 pub struct ServiceDataTreePlannedUser {
     pub target: str,
     pub seeded_owners: Vec<str>,

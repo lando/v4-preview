@@ -4,6 +4,7 @@ import re
 from typing import Final
 
 NAMES: Final = {
+    "AppliedAppPlanEngineIdentity": "EngineIdentity",
     "AppPlanServicesValue": "ServicePlan",
     "AppPlanStores": "DataStorePlan",
     "AppPlanRoutes": "RoutePlan",
