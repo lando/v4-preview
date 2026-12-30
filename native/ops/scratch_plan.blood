@@ -10,6 +10,8 @@ pub struct ScratchShape {
     pub source_root: str,
     /// Route hostnames get the scratch id, so a scratch app never answers for its source.
     pub suffix_hostnames: bool = true,
+    /// The recipe the app was rendered from. None for a copy of a project.
+    pub recipe: Option<str> = .None,
 }
 
 fn named_document(document: std.json.Value, name: str) -> std.json.Value {

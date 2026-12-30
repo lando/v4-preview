@@ -24,7 +24,8 @@ pub enum Failure {
     Unsupported { feature: str },
     Publication(UnfinishedPublication),
     /// `detail` is the part of `message` that says what was wrong with the record, when known.
-    State { operation: str, message: str, remediation: str, detail: str = "" },
+    /// `newer`: a later Lando wrote the record.
+    State { operation: str, message: str, remediation: str, detail: str = "", newer: bool = false },
 }
 
 pub struct Runtime {

@@ -1,7 +1,7 @@
 namespace lando
 
 fn exported_database(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { provider_runtime.ImageProgress, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
+    needs { events.Sink, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
         std.sys.Stdio, engineapi.UnixConnector, state.StateHost } {
     let id = "db:export"
     if input.positionals.len() > 1 { return not_ported(id, "More than one export destination", inv) }

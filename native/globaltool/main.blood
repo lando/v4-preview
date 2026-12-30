@@ -9,15 +9,8 @@ fn host_from_os(os: str) -> state.Host {
     }
 }
 
-layer Progress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
-    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
-        match stage {
-            .Pulling => std.sys.Stdio.eprintln("pulling $service"),
-            .Building => std.sys.Stdio.eprintln("building $service"),
-            .Ready => {},
-        }
-    }
-    fn note(text: str) -> () { std.sys.Stdio.eprintln(text) }
+layer Progress: events.Sink needs { std.sys.Stdio } {
+    fn emit(event: events.Event) -> () { if event.line() is .Some(text) { std.sys.Stdio.eprintln(text) } }
 }
 
 /// `globaltool ensure SERVICE...` starts global services on this installation.
@@ -34,7 +27,7 @@ pub fn main() -> u8 {
 
 fn ensure(services: Vec<str>) -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc, std.sys.Stdio,
-        engineapi.UnixConnector, acquire.Sources, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+        engineapi.UnixConnector, acquire.Sources, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let env = state.Env.from_process()
     let host = state.current_host()
     let paths = match state.roots_from_env(host, env) {

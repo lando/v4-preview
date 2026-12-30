@@ -79,7 +79,7 @@ priv fn resolve_dist(input: ExactNpm, registry: str) -> Dist
 }
 
 priv fn indexed(input: ExactNpm, registry: str, path: str) -> Snapshot
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
+    needs { state.StateHost, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native } fails { Failure } {
     let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) ?? fail .OfflineMiss
     let frame = std.json.decode_bytes<NpmFrame>(raw.view_of()) ?? fail .OfflineMiss
     let data = frame.data
@@ -97,7 +97,7 @@ priv fn indexed(input: ExactNpm, registry: str, path: str) -> Snapshot
 }
 
 priv fn npm(input: ExactNpm) -> Snapshot
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
+    needs { state.StateHost, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, fetch.Native, std.sys.Net,
         std.sys.Poll, std.sys.Env, std.sys.TlsRoots } fails { Failure } {
     let registry = coordinate(input)?
     let key = sha("$registry\0${input.name}\0${input.version}")?

@@ -136,7 +136,8 @@ fn process_argv(pid: u64) -> Option<Vec<str>> needs { std.sys.Fs } {
 }
 
 fn process_alive(pid: u64) -> bool needs { std.sys.Fs } {
-    path_exists("/proc/$pid")
+    // Without procfs a missing entry says nothing about the process.
+    !(std.os.target() is .Linux) || path_exists("/proc/$pid")
 }
 
 fn read_boot_id() -> Result<str, Failure> needs { std.sys.Fs } {

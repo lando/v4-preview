@@ -61,7 +61,7 @@ priv fn decode_file_value(call: FileCall, bytes: [u8], source: config.Node, phys
     let fix = "Fix the ${call.decoder} source file or use a different Landofile decoder."
     match call.decoder {
         "text" => json_str(text),
-        "json" => std.json.Value.parse(text) ?? fail Error.syntax(source.file, "Landofile json decoder failed.", fix),
+        "json" => read_json(text) ?? fail Error.syntax(source.file, "Landofile json decoder failed.", fix),
         "yaml" | "fromYaml" => {
             let doc = config.document()
             let id = config.parse(mut doc, physical, source.layer, text) ??

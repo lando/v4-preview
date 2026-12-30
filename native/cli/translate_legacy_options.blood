@@ -1,0 +1,487 @@
+namespace lando
+
+// Options only these types read. Lando 3 ignored them on the others.
+priv const LEGACY_OPTION_OWNERS: [(str, str); 18] = [
+    ("via", "php"), ("xdebug", "php"), ("composer_version", "php"), ("composer", "php"), ("db_client", "php"),
+    ("authentication", "mysql"), ("globals", "node"), ("password", "redis"), ("persist", "redis"), ("core", "solr"),
+    ("mailFrom", "mailpit"), ("hogfrom", "mailpit"), ("maxMessages", "mailpit"), ("hosts", "phpmyadmin"),
+    ("backends", "varnish"), ("backend", "varnish"), ("backend_port", "varnish"), ("allowOverride", "apache"),
+]
+
+priv struct MysqlRuntime {
+    // Lando 4 refuses `cnf` on any other image.
+    official: bool,
+    // How the release treats mysql_native_password, or nothing when the image doesn't say which one runs.
+    native_password: Option<str> = .None,
+}
+
+priv fn native_password(version: str) -> Option<str> {
+    let parts = version.split("-")[0].split(".")
+    let major = std.num.parse_u64(parts[0]) ?? return .None
+    if major != 8 { return .Some(if major < 8 { "default-option" } else { "removed" }) }
+    if parts.len() < 2 { return .None }
+    let minor = std.num.parse_u64(parts[1]) ?? return .None
+    .Some(if minor < 4 { "default-option" } else { "opt-in" })
+}
+
+priv fn LegacyService.mysql_runtime(s: LegacyService) -> MysqlRuntime {
+    if !(s.override("build") is .Null) { return MysqlRuntime { official: false } }
+    let image = s.override("image")
+    if image is .Null { image = legacy_field(s.inherited, "image") }
+    if image is .Null { return MysqlRuntime { official: true, native_password: native_password(s.version ?? "") } }
+    let name = legacy_word(image) ?? ""
+    for prefix in ["docker.io/library/", "docker.io/", "library/"] {
+        if text_after(name, prefix) is .Some(rest) { name = rest.clone(); break }
+    }
+    let tag = name.strip_prefix("mysql:") ?? return MysqlRuntime { official: name == "mysql" }
+    MysqlRuntime { official: true, native_password: native_password(tag.clone()) }
+}
+
+priv fn LegacyService.mysql_authentication(mut s: LegacyService) {
+    let plugin = legacy_field_text(s.service, "authentication") ?? return
+    let path: Vec<str> = ["authentication"]
+    if plugin.is_empty() || std.text.skip_bytes(plugin, 0, { byte => std.text.is_ascii_alnum(byte) || byte == '_' }) != plugin.len() {
+        s.note("unsupported", path, "Authentication plugin names must be explicit identifiers.", "Use a plugin name such as mysql_native_password.")
+        return
+    }
+    let runtime = s.mysql_runtime()
+    let support = runtime.native_password ?? ""
+    if support is "opt-in" | "removed" {
+        if plugin == "caching_sha2_password" {
+            s.note("dropped", path, "caching_sha2_password is already the default on this MySQL version, so authentication has no effect.",
+                "Remove authentication; nothing replaces it.")
+        } else if plugin != "mysql_native_password" {
+            s.note("unsupported", path, "MySQL 8.4 and later have no option that makes $plugin the default, so authentication was left out.",
+                "Create the accounts that need it with CREATE USER ... IDENTIFIED WITH $plugin, or keep the default, caching_sha2_password.")
+        } else if support == "opt-in" {
+            s.put("cnf", single_key("mysql_native_password", .Bool(true)))
+            s.note("rewritten", path,
+                "authentication becomes the mysql_native_password server option under cnf. It lets accounts that use that plugin log in on MySQL 8.4. It does not make it the default: new accounts, including the one Lando creates, use caching_sha2_password.",
+                "Use a client that supports caching_sha2_password. For one that does not, run ALTER USER ... IDENTIFIED WITH mysql_native_password BY '<password>' on its account. MySQL 9 removes the plugin.")
+        } else {
+            s.note("dropped", path,
+                "MySQL 9 removed the mysql_native_password plugin, so authentication was left out. Accounts use caching_sha2_password.",
+                "Use a client that supports caching_sha2_password, or set type: mysql:8.4, which still has the plugin.")
+        }
+        return
+    }
+    // The server skips a loose_ option it doesn't know, so an unknown version still starts.
+    let option = if support.is_empty() { "loose_default_authentication_plugin" } else { "default_authentication_plugin" }
+    let unknown = if support.is_empty() { " Conversion cannot tell which MySQL version this service runs; 8.4 and later ignore the option." } else { "" }
+    if runtime.official {
+        s.put("cnf", single_key(option, .Str(plugin)))
+        s.note("rewritten", path, "authentication becomes the $option server option under cnf.$unknown", "Review cnf before starting the database.")
+        return
+    }
+    let run = "mkdir -p /etc/mysql/conf.d && printf '%s\\n' '[mysqld]' '$option=$plugin' > /etc/mysql/conf.d/99-lando.cnf"
+    s.merge(single_key("build", single_key("artifact", value_list([build_step(run, .Some("root"))]))))
+    s.note("rewritten", path, "Authentication is written to /etc/mysql/conf.d/99-lando.cnf as $option=$plugin.$unknown",
+        "Review the generated artifact step before starting the database.")
+}
+
+priv fn build_step(run: str, user: Option<str>) -> std.json.Value {
+    let step = single_key("run", .Str(run.clone()))
+    if user is .Some(name) { landofile.object_put(step, "user", .Str(name.clone())) } else { step }
+}
+
+fn LegacyService.type_options(mut s: LegacyService) {
+    match s.id {
+        "mysql" => s.mysql_authentication(),
+        "solr" => {
+            if s.get("core") is .Str(core) {
+                s.put("cores", text_list([core.clone()]))
+                s.note("rewritten", ["core"], "The Solr core is now an entry in cores.", "Use cores to configure the Solr core names.")
+            }
+        },
+        "mailpit" => {
+            for key in ["hogfrom", "mailFrom"] {
+                let value = s.get(key)
+                if value is .Bool(on) && !on { s.put("mailFrom", value) }
+                else if legacy_texts(value) is .Some(names) { s.put("mailFrom", text_list(names)) } else { continue }
+                if key == "hogfrom" {
+                    s.note("rewritten", ["hogfrom"], "hogfrom is renamed to mailFrom.",
+                        "Use mailFrom with a service-name list, or false to disable mail routing.")
+                }
+            }
+            let limit = s.get("maxMessages")
+            if limit is .Number(_) {
+                s.merge(single_key("environment", single_key("MP_MAX_MESSAGES", .Str(legacy_string(limit)))))
+                s.note("rewritten", ["maxMessages"], "maxMessages becomes the MP_MAX_MESSAGES environment variable.",
+                    "Set environment.MP_MAX_MESSAGES to change the message limit.")
+            }
+        },
+        "redis" => {
+            if s.get("password") is .Str(password) { s.put("creds", single_key("password", .Str(password.clone()))) }
+            if s.get("persist") is .Bool(on) { s.put("persist", .Bool(on)) }
+        },
+        "node" => {
+            let globals = s.get("globals")
+            if globals.is_object() {
+                let out = landofile.json_object()
+                for name in landofile.object_keys(globals) { out = landofile.object_put(out, name, .Str(legacy_string(legacy_field(globals, name)))) }
+                s.put("globals", out)
+                s.note("rewritten", ["globals"], "Node globals become npm global installs with string versions.",
+                    "Review globals package versions for the npm global installs.")
+            }
+        },
+        "phpmyadmin" => { if legacy_texts(s.get("hosts")) is .Some(hosts) { s.put("hosts", text_list(hosts)) } },
+        "varnish" => s.varnish(),
+        _ => (),
+    }
+    for (key, owner) in LEGACY_OPTION_OWNERS {
+        if s.has(key) && owner != s.id {
+            s.note("dropped", [key.clone()], "Lando 3 ignored this option on ${s.id}; it belongs to $owner.",
+                "Configure the intended behavior by hand on an appropriate Lando 4 service.")
+        }
+    }
+}
+
+priv fn LegacyService.varnish(mut s: LegacyService) {
+    let backends = legacy_texts(s.get("backends")) ?? []
+    if backends.len() > 1 {
+        s.blocked = true
+        s.note("unsupported", ["backends"], "Lando 4 Varnish supports a single backend; multiple backends cannot be converted.",
+            "Configure a single backend, or author a custom Varnish service for multiple backends.")
+    } else if backends.len() == 1 {
+        s.put("backend", .Str(backends[0].clone()))
+        s.note("rewritten", ["backends"], "The single backends entry becomes backend.", "Use backend with the target service name.")
+    }
+    if s.get("backend") is .Str(name) { s.put("backend", .Str(name.clone())) }
+    if s.has("type") && !s.has("backend") && !s.has("backends") {
+        s.put("backend", .Str("appserver"))
+        s.note("rewritten", ["type"], "Made Lando 3's implicit Varnish backend appserver explicit.",
+            "Keep backend: appserver to preserve the default backend on port 80.")
+    }
+    if s.has("backend_port") {
+        s.note("dropped", ["backend_port"], "Lando 3 sent requests to the backend at this port. Lando 4 uses the port of the backend service.",
+            "Set port on the backend service if it listens somewhere else.")
+    }
+}
+
+struct ComposerChoice {
+    // No value keeps the default. An empty one turns Composer off.
+    value: Option<str> = .None,
+    kind: str = "",
+    message: str = "",
+    remediation: str = "",
+}
+
+// A Composer version as Lando 4 can run it.
+fn legacy_composer_version(input: std.json.Value, php: Option<str>, key: str) -> ComposerChoice {
+    if input is .Bool(on) { return if on { ComposerChoice {} } else { ComposerChoice { value: .Some("") } } }
+    let requested = if input is .Str(_) | .Number(_) { legacy_string(input) } else { "" }
+    if input is .Null || (requested.is_empty() && input is .Str(_)) { return ComposerChoice {} }
+    let plain = requested.strip_suffix("-latest") ?? requested.clone()
+    let parts = plain.split(".")
+    let valid = !requested.is_empty() && parts.len() <= 3
+    for i in 0..parts.len() { if !all_digits(parts[i].clone()) && !(i == 2 && parts[i] == "x") { valid = false } }
+    let upgrade = valid && parts[0] == "1"
+    let major = if upgrade { "2" } else { parts[0].clone() }
+    if !valid || major != "2" {
+        let majors = " Supported Composer majors: 2."
+        return ComposerChoice {
+            kind: "unsupported",
+            message: "Lando 4 cannot convert this Composer ${if valid { "version \"$requested\"" } else { "setting" }}.$majors",
+            remediation: "Remove composer_version to use Composer 2, or change it to a supported version.",
+        }
+    }
+    let pins = legacy_composer_pins(php)
+    let dotted = parts.len() > 1
+    if upgrade || (dotted && !pins.contains(requested)) {
+        let blocked = php.is_some() && legacy_composer_pins(.None).contains(requested)
+        return ComposerChoice {
+            value: .Some(major.clone()), kind: "needs-review",
+            message: if upgrade { "Lando 4 doesn't ship Composer \"$requested\"; conversion selects major \"2\" instead." }
+                else if blocked { "Composer \"$requested\" isn't available for PHP ${php ?? ""}; conversion selects major \"$major\" instead." }
+                else { "Composer was pinned to \"$requested\"; conversion selects major \"$major\" instead." },
+            remediation: "To pin a supported exact version, set $key to ${std.text.join([("\"$pin\"") for pin in pins], " or ")}.",
+        }
+    }
+    let value = if dotted { requested.clone() } else { major }
+    ComposerChoice {
+        value: .Some(value.clone()), kind: "rewritten",
+        message: if requested == value { "composer_version \"$requested\" moved to $key." } else { "Converted composer_version \"$requested\" to \"$value\"." },
+        remediation: "Review the Composer selection at $key if you need to change it.",
+    }
+}
+
+priv fn LegacyService.via(mut s: LegacyService) {
+    let written = landofile.object_get(s.service, "via") ?? return
+    let via = legacy_word(written) ?? ""
+    let path: Vec<str> = ["via"]
+    if via == "apache" || via.starts_with("apache:") {
+        s.put("via", .Str("apache"))
+        if via != "apache" {
+            s.note("needs-review", path, "The Apache version suffix was removed from the PHP serving mode.",
+                "Review the Apache version supplied by the selected PHP image; via now selects only apache mode.")
+        }
+    } else if via is "cli" | "fpm" { s.put("via", .Str(via)) }
+    else if via == "nginx" || via.starts_with("nginx:") {
+        let companion = "${s.name}-nginx"
+        s.put("via", .Str("fpm"))
+        let frontend = landofile.object_put(single_key("type", .Str("nginx")), "backend", .Str(s.name.clone()))
+        let webroot = legacy_webroot(s.get("webroot"))
+        if webroot is .Null { webroot = legacy_field(s.inherited, "webroot") }
+        if !(webroot is .Null) { frontend = landofile.object_put(frontend, "webroot", webroot) }
+        s.companions.push((companion.clone(), frontend))
+        s.note("generated", path, "Generated nginx service $companion with backend ${s.name}.",
+            "Review $companion as the HTTP frontend for ${s.name}.")
+        s.note("needs-review", path, "Nginx-fronted PHP was split into PHP-FPM and a separate nginx service with a backend reference.",
+            if via == "nginx" { "Review routes to use $companion as the frontend." }
+            else { "The nginx version suffix was discarded; select the desired version on $companion and review routes to use it as the frontend." })
+    } else {
+        s.note("dropped", path, "The PHP serving mode cannot be converted to Lando 4.",
+            "Choose apache, fpm, or cli, or configure a separate nginx service with a backend reference.")
+    }
+}
+
+priv fn LegacyService.composer(mut s: LegacyService) {
+    let packages = s.get("composer")
+    let choice = ComposerChoice {}
+    if s.has("composer_version") {
+        choice = legacy_composer_version(s.get("composer_version"), s.version, "services.${s.name}.composer.version")
+        if !choice.kind.is_empty() { s.note(choice.kind, ["composer_version"], choice.message, choice.remediation) }
+    }
+    if choice.value == .Some("") {
+        if packages.is_object() && packages.len() > 0 {
+            s.note("dropped", ["composer"], "Lando 3 could not install these packages, because composer_version: false left Composer out.",
+                "To install them, set services.${s.name}.composer.version, and the packages under composer.packages.")
+        }
+        s.put("composer", .Bool(false))
+        return
+    }
+    let out = landofile.json_object()
+    if choice.value is .Some(version) { out = landofile.object_put(out, "version", .Str(version)) }
+    if packages.is_object() {
+        let list = landofile.json_object()
+        for name in landofile.object_keys(packages) { list = landofile.object_put(list, name, .Str(legacy_string(legacy_field(packages, name)))) }
+        out = landofile.object_put(out, "packages", list)
+    }
+    if !landofile.object_keys(out).is_empty() { s.put("composer", out) }
+}
+
+priv fn is_xdebug_mode(name: str) -> bool { name is "develop" | "coverage" | "debug" | "gcstats" | "profile" | "trace" }
+
+// Lando 3 passed the mode to Xdebug, which ran the ones it knows and was off without any.
+priv fn xdebug_mode(mode: str) -> std.json.Value {
+    let known = [name.trim().clone() for name in mode.split(",") if is_xdebug_mode(name.trim())]
+    if known.is_empty() { .Bool(false) } else { .Str(std.text.join(known, ",")) }
+}
+
+priv fn LegacyService.xdebug(mut s: LegacyService) {
+    let written = landofile.object_get(s.service, "xdebug") ?? return
+    let path: Vec<str> = ["xdebug"]
+    if written is .List(_) {
+        let modes = legacy_texts(written)
+        if modes is .Some(names) {
+            s.note("rewritten", path, "Joined the Xdebug modes into one value, as Lando 3 did.", "Review the Xdebug mode in the generated service.")
+            written = .Str(std.text.join(names, ","))
+        } else {
+            s.note("needs-review", path, "This xdebug list holds something other than mode names, so it was left out.",
+                "Set services.${s.name}.xdebug to true or to a mode such as debug.")
+            return
+        }
+    }
+    match written {
+        .Bool(on) => s.put("xdebug", .Bool(on)),
+        .Str(_) | .Number(_) => {
+            let mode = legacy_string(written)
+            let value = xdebug_mode(mode)
+            s.put("xdebug", value)
+            let unknown = [name.trim().clone() for name in mode.split(",")
+                if !is_xdebug_mode(name.trim()) && !(std.text.ascii_lower_str(name.trim()) is "" | "0" | "false" | "off" | "no")]
+            if !unknown.is_empty() {
+                s.note("needs-review", path,
+                    "Lando 3 passed ${written.encode()} to Xdebug, which has no mode named ${std.text.join(unknown, ", ")}${if value.is_bool() { ", so Xdebug was off" } else { "" }}. Kept what it ran.",
+                    "To debug with Xdebug, set services.${s.name}.xdebug to true.")
+            }
+        },
+        .Object { .. } => s.xdebug_object(written),
+        _ => (),
+    }
+}
+
+priv fn LegacyService.xdebug_object(mut s: LegacyService, xdebug: std.json.Value) {
+    let mode = legacy_field_text(xdebug, "mode") ?? ""
+    s.put("xdebug", if mode.trim().is_empty() { .Bool(true) } else { xdebug_mode(mode) })
+    s.note("rewritten", ["xdebug"], "The Xdebug object became a mode string, true, or false.", "Review the Xdebug mode in the generated service.")
+    let ini = "in a PHP ini file mounted through the service config or mounts."
+    for key in landofile.object_keys(xdebug) {
+        if key == "mode" { continue }
+        let value = legacy_field(xdebug, key)
+        let path: Vec<str> = ["xdebug", key.clone()]
+        if key == "start_with_request" {
+            s.note("dropped", path, "Xdebug does not read start_with_request from XDEBUG_CONFIG.", "Set xdebug.start_with_request $ini")
+        } else if key == "client_port" {
+            let authored = has_assignment(s.get("environment"), "XDEBUG_CONFIG")
+            if !authored && (value is .Number(_) || (value is .Str(text) && all_digits(text))) {
+                s.merge(single_key("environment", single_key("XDEBUG_CONFIG",
+                    .Str("client_host=host.lando.internal client_port=${legacy_string(value)}"))))
+                s.note("rewritten", path, "client_port moved to environment.XDEBUG_CONFIG.", "Review the generated XDEBUG_CONFIG environment variable.")
+            } else {
+                s.note("dropped", path, if authored { "The authored XDEBUG_CONFIG takes precedence." } else { "client_port has an invalid value." },
+                    "Add a numeric client_port to the service's environment.XDEBUG_CONFIG.")
+            }
+        } else if key == "config" && value.is_object() {
+            for name in landofile.object_keys(value) {
+                s.note("dropped", ["xdebug", "config", name.clone()], "Xdebug ini setting $name has no inline target.", "Set xdebug.$name $ini")
+            }
+        } else { s.note("dropped", path, "$key has no Lando 4 Xdebug object target.", "Set the required xdebug settings $ini") }
+    }
+}
+
+fn LegacyService.php_options(mut s: LegacyService) {
+    s.via()
+    s.composer()
+    s.xdebug()
+    if s.has("db_client") { s.put("dbClient", s.get("db_client")) }
+}
+
+fn LegacyService.health_check(mut s: LegacyService, overrides: std.json.Value) {
+    let health = landofile.object_get(s.service, "healthcheck") ?? return
+    // Lando 3 ran the check as root, whatever user the service has.
+    let runs_as = "root"
+    for user in [legacy_field(overrides, "user"), s.get("meUser"), s.get("user"), legacy_field(s.get("services"), "user"), legacy_field(s.inherited, "user")] {
+        if !(user is .Null) { runs_as = legacy_string(user); break }
+    }
+    let own = runs_as.split(":")[0]
+    let user: Option<str> = if own is "root" | "0" { .None } else { .Some("root") }
+    match health {
+        .Bool(on) => {
+            if !on { s.put("readiness", health); return }
+            s.note("dropped", ["healthcheck"], "healthcheck: true names no command, so Lando 3 checked nothing.",
+                "Configure an explicit readiness command in Lando 4 if needed.")
+        },
+        .Str(text) if std.text.ascii_lower_str(text) is "0" | "false" | "off" | "disable" | "disabled" => s.put("readiness", .Bool(false)),
+        .Str(_) | .List(_) => s.put("readiness", if user is .Some(name) {
+            landofile.object_put(single_key("command", health), "user", .Str(name))
+        } else { health.clone() }),
+        .Object { .. } => {
+            let out = landofile.json_object()
+            let command = if landofile.object_has(health, "command") { "command" } else { "cmd" }
+            if landofile.object_get(health, command) is .Some(value) { out = landofile.object_put(out, "command", value) }
+            if landofile.object_get(health, "user") is .Some(value) { out = landofile.object_put(out, "user", value) }
+            else if user is .Some(name) { out = landofile.object_put(out, "user", .Str(name)) }
+            if landofile.object_get(health, "retry") is .Some(value) { out = landofile.object_put(out, "retries", value) }
+            let delay = legacy_field(health, "delay")
+            if delay is .Number(_) { out = landofile.object_put(out, "intervalSeconds", landofile.json_number((delay.as_f64() ?? 0.0) / 1000.0)) }
+            s.put("readiness", out)
+        },
+        _ => (),
+    }
+}
+
+// A command that names the app's folder, by path or by variable.
+priv fn reads_project(run: str) -> bool {
+    for at in 0..run.len() {
+        let before = if at == 0 { ' ' } else { run.byte(at - 1) }
+        if run[at..].starts_with("/app") && !is_word_byte(before) && !(before is '.' | '/' | '-') {
+            let end = at + 4
+            if end == run.len() || !(is_word_byte(run.byte(end)) || (run.byte(end) is '.' | '-')) { return true }
+        }
+        for name in ["LANDO_MOUNT", "LANDO_PROJECT_MOUNT", "LANDO_WEBROOT"] {
+            if run[at..].starts_with(name) && !is_word_byte(before) && (at + name.len() == run.len() || !is_word_byte(run.byte(at + name.len()))) { return true }
+        }
+    }
+    false
+}
+
+priv struct HookStep { run: str, user: Option<str> }
+
+priv fn LegacyService.hook_steps(mut s: LegacyService, hook: str, user: Option<str>) -> Vec<HookStep> {
+    let value = s.get(hook)
+    let out: Vec<HookStep> = []
+    if value is .Null { return out }
+    let listed = value.is_array()
+    let commands: Vec<std.json.Value> = if listed { legacy_items(value) } else { [value] }
+    for i in 0..commands.len() {
+        let path: Vec<str> = if listed { [hook.clone(), "$i"] } else { [hook.clone()] }
+        if legacy_texts(commands[i]) is .Some(words) {
+            let run = std.text.join(words, " ")
+            if !run.is_empty() { out.push(HookStep { run, user: user.clone() }) }
+            continue
+        }
+        s.blocked = true
+        s.note("unsupported", path,
+            if legacy_tag(commands[i]).is_some() { "Build and run hooks must be plain command strings; tagged references are not read." }
+                else { "This step holds ${if commands[i] is .Null { "nothing" } else { "something other than text" }}, so there is no command to run." },
+            if legacy_tag(commands[i]).is_some() { "Replace this hook with an explicit command string before translating." } else { "Remove the step, or write its command as text." })
+    }
+    out
+}
+
+// Lando 3 ran build hooks before the service started and run hooks after it: root before user, internal before authored.
+fn LegacyService.build_hooks(mut s: LegacyService, in_container: bool) {
+    let me: Option<str> = legacy_field_text(s.service, "meUser")
+    if me == .Some("") { me = .None }
+    let artifact: Vec<HookStep> = []
+    let prepare: Vec<HookStep> = []
+    let app: Vec<HookStep> = []
+    let pre_start = false
+    let to_app = false
+    let image_root = false
+    let moving = false
+    let moved: Vec<str> = []
+    for (hook, phase) in [
+        ("build_as_root_internal", "artifact"), ("build_as_root", "artifact"), ("build_internal", "prepare"), ("build", "prepare"),
+        ("run_as_root_internal", "app"), ("run_as_root", "app"), ("run_internal", "app"), ("run", "app"),
+    ] {
+        let steps = s.hook_steps(hook, if hook.contains("as_root") { .Some("root") } else { me.clone() })
+        if steps.is_empty() { continue }
+        if phase == "app" { for step in steps { app.push(step.clone()) }; continue }
+        pre_start = true
+        if phase == "artifact" {
+            // The image build has no project, and later steps can use what this one makes.
+            for step in steps {
+                if !moving && !reads_project(step.run) { artifact.push(step.clone()); image_root = true; continue }
+                moving = true
+                moved.push(step.run.clone())
+                app.push(step.clone())
+            }
+        } else if in_container { to_app = true; for step in steps { app.push(step.clone()) } }
+        else if moving { for step in steps { moved.push(step.run.clone()); app.push(step.clone()) } }
+        else { for step in steps { prepare.push(step.clone()) } }
+    }
+    let build = landofile.json_object()
+    for (phase, steps) in [("artifact", artifact), ("prepare", prepare.clone()), ("app", app)] {
+        if !steps.is_empty() { build = landofile.object_put(build, phase, value_list([build_step(step.run, step.user) for step in steps])) }
+    }
+    let hooks: Vec<str> = ["build", "build_as_root_internal", "build_as_root", "build_internal", "run_as_root_internal", "run_as_root", "run_internal", "run"]
+    let owner = hooks.find({ hook => s.has(hook) }) ?? return
+    if landofile.object_keys(build).is_empty() { return }
+    s.merge(single_key("build", build))
+    if !pre_start {
+        s.note("rewritten", [owner],
+            "Build and run phases collapsed into ordered artifact and app steps: root before user, internal before authored commands.",
+            "Review the ordered steps and their users before building the app.")
+        return
+    }
+    let message: Vec<str> = ["Build hooks were split by phase."]
+    let remediation: Vec<str> = []
+    if image_root { message.push("build_as_root hooks became build.artifact steps, which run in the image build without the project mounted.") }
+    if !moved.is_empty() {
+        message.push("These hooks became build.app steps, because the first of them reads the project and the others can use what it makes: ${std.text.join(moved, ", ")}.")
+    }
+    if !prepare.is_empty() {
+        message.push("build hooks became build.prepare steps, which run once per build in a job before the service starts and keep only what they write to the project or volumes.")
+    }
+    if to_app {
+        message.push("The app isn't mounted in this service, so its build hooks became build.app steps, which keep what they write in the service's container.")
+    }
+    if to_app || !moved.is_empty() {
+        message.push("build.app steps run after the service starts, not before it as in Lando 3, and run again when Lando replaces the container.")
+        remediation.push("If the service's own command needs what a build.app step makes, build it into the image instead: with build.artifact, or with a Dockerfile when it reads the project.")
+    }
+    if !prepare.is_empty() {
+        remediation.push("Move a build hook whose work must stay outside the project or volumes to build.artifact or build.app.")
+    }
+    if image_root { remediation.push("Move a build_as_root hook that reads the project another way to build.app.") }
+    s.note("needs-review", [owner], std.text.join(message, " "), std.text.join(remediation, " "))
+}
+
+test "a hook reads the project by path or by variable" {
+    assert reads_project("cp /app/x /y")
+    assert reads_project("ls $$LANDO_MOUNT")
+    assert !reads_project("cd /srv/app")
+    assert !reads_project("cp a /app-data")
+}

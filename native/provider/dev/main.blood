@@ -1,15 +1,11 @@
 namespace provider_dev
 
-layer ImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
-    fn image(service: str, stage: provider_runtime.ImageStage) -> () {
-        let name = match stage { .Pulling => "pulling", .Building => "building", .Ready => "ready" }
-        std.sys.Stdio.eprintln("image $name: $service")
-    }
-    fn note(text: str) -> () { std.sys.Stdio.eprintln(text) }
+layer Progress: events.Sink needs { std.sys.Stdio } {
+    fn emit(event: events.Event) -> () { if event.line() is .Some(text) { std.sys.Stdio.eprintln(text) } }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Signals, std.os.Libc } {
-    provide { state.StateHost, engineapi.UnixConnector.Live, ImageProgress,
+    provide { state.StateHost, engineapi.UnixConnector.Live, Progress,
         std.sys.TlsRoots.Live, std.sys.Dns.Live, fetch.Native, fetch.Downloader.Live, acquire.Sources.Live } {
     let args = std.os.args()
     if args.len() < 3 {
@@ -223,7 +219,7 @@ fn lock_failure(error: state.LockError) -> u8 needs { std.sys.Stdio } {
 fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Option<plan.ExecutablePlan>,
     plan: plan.AppliedAppPlan, token: provider_runtime.CancelToken, services: Vec<str>, command: Vec<str>, follow: bool,
     timestamps: bool, tail: Option<i64>, remove_volumes: bool, user: Option<str>,
-    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, provider_runtime.ImageProgress, acquire.Sources } {
+    cwd: Option<str>, stdin: Vec<u8>) -> u8 needs { std.sys.Stdio, std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Env, std.sys.Process, state.StateHost, acquire.Sources, events.Sink } {
     match action {
         action if action == "prepare" || action == "apply" || action == "restart" => {
             let .Some(desired) = executable else {

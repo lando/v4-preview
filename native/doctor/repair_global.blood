@@ -10,7 +10,7 @@ fn global_warning(warning: globalapp.GlobalWarning) -> ui.CommandWarning {
 fn set_up_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
     -> Option<str> needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
-    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let ctx = globalapp.runtime_ensure_context(paths, env, version)
     match setup.plan_router(paths, config.get("router") ?? .Null) {
         .Ok(.Some(offer)) => match setup.offer_router(offer, options.terminal) {
@@ -54,7 +54,7 @@ fn observe_router(paths: state.Paths, config: state.Json, version: str, ends: u6
 fn repair_router(paths: state.Paths, config: state.Json, env: state.Env, options: DoctorOptions, version: str, mut warnings: Vec<ui.CommandWarning>)
     -> Finding needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
-    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let budget = doctor_budget(env).section_ms
     let before = seen_router(observe_router(paths, config, version, ends_in(budget))) ?? RouterFacts {}
     let error = set_up_router(paths, config, env, options, version, mut warnings)
@@ -71,7 +71,7 @@ const SSH_WAIT_ATTEMPTS: u64 = 60
 /// Start the SSH sidecar and wait until it answers.
 fn repair_ssh(paths: state.Paths, env: state.Env, version: str) -> SshFacts needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
-    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let ready = provide_private_ssh_folder(join_path(paths.roots.user_data_root, "ssh"))
     let failure = if ready is .Some(error) { error } else {
         match try globalapp.ensure_global_services(globalapp.runtime_ensure_context(paths, env, version), ["ssh-agent"]) {

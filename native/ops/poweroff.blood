@@ -22,7 +22,7 @@ pub struct PoweroffFailure {
 pub struct PoweroffInventory {
     pub users: Vec<PoweroffTarget> = [],
     pub globals: Vec<PoweroffTarget> = [],
-    pub scratch_ids: Vec<str> = [],
+    pub scratches: Vec<PoweroffTarget> = [],
     pub failures: Vec<PoweroffFailure> = [],
     /// Lando's own runtime was never installed.
     pub runtime_missing: bool = false,
@@ -40,6 +40,13 @@ pub fn PoweroffTarget.failure(target: PoweroffTarget, tag: str, message: str, re
 
 fn inventory_failure(target: PoweroffTarget, error: Failure) -> PoweroffFailure {
     target.failure(error.tag(), error.message(), error.remediation())
+}
+
+/// A record of a newer Lando keeps its own advice; any other has to be repaired.
+fn unreadable_record(target: PoweroffTarget, record: provider_runtime.UnreadableRecord) -> PoweroffFailure {
+    if record.failure is .State { newer: true, .. } { return inventory_failure(target, provider_failure(record.failure, "list")) }
+    target.failure("ProviderUnavailableError", "Applied-state record \"${record.path}\" could not be read.",
+        "Restore a readable applied-state record from a trusted backup or remove the corrupt file, then retry `lando poweroff`.")
 }
 
 fn silent_engine(provider: str) -> Failure {
@@ -62,11 +69,19 @@ pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<Powerof
         let has_records = pending.any { target => target.providerId == provider }
         match try provider_runtime.list_applied(paths, provider) {
             .Ok(records) => if !records.is_empty() { has_records = true },
-            .Err(error) => inventory.failures.push(inventory_failure(label, provider_failure(error, "list"))),
+            .Err(error) => {
+                has_records = true
+                let unreadable = provider_runtime.unreadable_applied(paths, provider) ?? []
+                for record in unreadable { inventory.failures.push(unreadable_record(label, record)) }
+                if unreadable.is_empty() { inventory.failures.push(inventory_failure(label, provider_failure(error, "list"))) }
+            },
         }
         match try provider_runtime.gc_ownership(paths, provider) {
             .Ok(rows) => if !rows.is_empty() { has_records = true },
-            .Err(error) => inventory.failures.push(inventory_failure(label, provider_failure(error, "resource-ownership"))),
+            .Err(error) => {
+                has_records = true
+                inventory.failures.push(inventory_failure(label, provider_failure(error, "resource-ownership")))
+            },
         }
         let engine = match try reach_engine(provider_runtime.EngineSelection {
             paths: paths.clone(), core_version: version.clone(), placement: .Desired { provider: provider.clone() },
@@ -116,7 +131,10 @@ pub fn poweroff_inventory(paths: state.Paths, version: str, pending: Vec<Powerof
             if run.labels.lookup(provider_runtime.PROVIDER_LABEL) is .Some(owner) && owner != provider { continue }
             let running = !(run.status is "absent" | "exited" | "dead")
             if run.labels.lookup(provider_runtime.SCRATCH_LABEL).is_some() {
-                if running && !inventory.scratch_ids.contains(row.app) { inventory.scratch_ids.push(row.app.clone()) }
+                if running && !(inventory.scratches.any { known => known.appId == row.app }) {
+                    inventory.scratches.push(PoweroffTarget { kind: "scratch", appId: row.app.clone(),
+                        appRoot: run.labels.lookup(provider_runtime.APP_ROOT_LABEL) ?? "", providerId: provider.clone() })
+                }
                 continue
             }
             if !running && row.app != "global" { continue }

@@ -8,6 +8,7 @@ Package {
     deps: [
         Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "plan", caps: [] }
+        Dep { name: "events", caps: [.Clock] }
         Dep { name: "ui", caps: [.Env, .Stdio] }
         Dep { name: "sql", caps: [.Fs, .Env, .Clock, .Process] }
         Dep { name: "overlays", caps: [] }

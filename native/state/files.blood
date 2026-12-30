@@ -56,7 +56,7 @@ fn prove_dir(path: str) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, Stat
     }
     let gid = 0u32
     let mode = (info.mode & 0o7777).to_u32()
-    let access = StateHost.fd_dir_access(std.os.Fd.borrow(fd).raw_fd(), mode, mut gid)
+    let access = fd_dir_access(fd, canonical, info, mut gid)
     match access {
         0 => {},
         -2 => return .Err(io_error("path", canonical.clone(), "Owned directory is not owned by this user.", "Use a directory owned by your account.")),

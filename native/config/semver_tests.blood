@@ -1,0 +1,48 @@
+namespace config
+
+// The answers are those of npm's own semver package.
+test "a range allows the versions that npm allows" {
+    let cases: Vec<(str, str, bool, bool)> = [
+        ("9.1.0", "^9", true, true),
+        ("9.1.0", ">9.1", true, false),
+        ("9.1.0", "9.0 - 9.1", true, true),
+        ("9.1.0", "9.0 - 9.0.9", true, false),
+        ("9.1.0", "> 8 < 10", true, true),
+        ("9.1.0", "~> 9", true, true),
+        ("9.1.0", "^= 9", true, true),
+        ("9.1.0", "x.x", true, true),
+        ("9.1.0", ">x", true, false),
+        ("0.2.3", "^0.2", true, true),
+        ("0.3.0", "^0.2.1", true, false),
+        ("0.0.4", "^0.0.3", true, false),
+        ("9.1.0", "*9.1.0", true, true),
+        ("9.1.0", "9.1.0+a +b", true, true),
+        ("9.1.0-rc.1", "^9", true, false),
+        ("9.1.0-rc.1", "^9.1.0-0", true, true),
+        ("9.1.0-rc.1", "9.1.0-rc.1", true, true),
+        ("9.1.0-rc.1", "* || 9.1.0-rc.1", true, false),
+        ("9.1.0-rc.10", ">9.1.0-rc.9", true, true),
+        ("9.1.0-rc.1", ">9.1.0-rc.a", true, false),
+        ("9.1.0", "9.1.0 9.2.0", true, false),
+        ("9.1.0", "", true, true),
+        ("9.1.0", "latest", false, false),
+        ("9.1.0", "≥9", false, false),
+        ("9.1.0", "^\u{a0}9\u{2003}", true, true),
+        ("1.2.3", ">1.x.3", false, false),
+        ("1.2.3", "1.2.x-beta", true, true),
+    ]
+    for item in cases {
+        assert valid_range(item.1) == item.2
+        assert satisfies(item.0, item.1) == item.3
+    }
+}
+
+test "an exact version is written as npm writes it" {
+    for text in ["9.1.0", "9.1.0-a.b-c.7", "9007199254740991.0.0"] { assert exact_version(text) }
+    for text in ["", "v9.1.0", " 9.1.0", "9.1.0+a", "9.1", "09.1.0", "9.1.0-01", "9.1.0-", "9.1.0.1", "9007199254740992.0.0"] { assert !exact_version(text) }
+}
+
+test "a Landofile range cannot be empty" {
+    assert landofile_range("^4 || ^5")
+    assert !landofile_range(" \t")
+}

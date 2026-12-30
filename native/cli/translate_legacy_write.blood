@@ -110,8 +110,37 @@ priv fn render_written_translation(receipt: WrittenTranslation, diagnostics: Vec
     std.text.join(text, "\n")
 }
 
+// Refuses to write what conversion got wrong or left out.
+priv fn blocked_translation(id: str, inv: Invocation, plan: TranslatePlan) -> Option<support.Response> needs { std.sys.Fs, std.sys.Env } {
+    let blocking = plan.diagnostics.filter { note => note.kind is "unsupported" | "non-portable" }
+    if blocking.is_empty() { return .None }
+    let diagnostics = public_translation_diagnostics(plan.diagnostics, ui.redactor(shell_secrets(std.sys.Env.vars())))
+    let message = "Cannot write translation: ${std.text.join([ "${note.kind}: ${note.message}" for note in blocking], "; ")}"
+    let remediation = "Resolve the reported diagnostics before using --write."
+    if inv.format is "json" | "ndjson" | "yaml" {
+        let out = std.json.Writer.new()
+        out.begin_object()
+        out.field_str("_tag", "ConfigTranslateError")
+        out.field_str("message", ui.redactor([]).text(message))
+        out.field_str("remediation", remediation)
+        out.field("diagnostics", translation_notes_json(diagnostics))
+        out.end_object()
+        let error = out.finish()
+        if inv.format != "yaml" { return .Some(support.Response { text: support.envelope(id, false, error), status: 1 }) }
+        let .Ok(yaml) = try ui.yaml_document(json_value(error)) else { return .Some(not_implemented(id, inv)) }
+        let body = "apiVersion: v4\ncommand: $id\nok: false\nerror:\n"
+        for line in yaml.lines() { body.push("  $line\n") }
+        body.push("warnings: []\ndeprecations: []")
+        return .Some(support.Response { text: body, status: 1 })
+    }
+    let response = cli_failure(id, inv, cli_report(id, ui.Failure { code: "ConfigTranslateError", body: message, remediation }), 1)
+    response.notice = legacy_diagnostics_text(diagnostics)
+    .Some(response)
+}
+
 fn write_legacy_translation(id: str, inv: Invocation, path: str, data: str, plan: TranslatePlan, sources: Vec<landofile.TranslationSource>) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    if blocked_translation(id, inv, plan) is .Some(refused) { return refused }
     let root = std.path.parent(path) ?? return not_implemented(id, inv)
     let receipt = try { apply_translation_plan(root, data, plan, sources)? } catch {
         TranslateWriteError.Link { path, destination } => return translate_failure(id, inv, landofile.TranslationSourceError {

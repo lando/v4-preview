@@ -11,6 +11,8 @@ clang -std=c11 -Wall -Wextra -Werror -DLANDO_TEST_PRIVATE_WRITE \
 .local/test-private-write
 clang -std=gnu11 -Wall -Wextra -Werror cli/test-signals.c cli/signals.c -o .local/test-signals
 .local/test-signals
+if [[ -f .local/cross/ready ]]; then python3 -B platform/cross.py check
+else echo 'NOTE: C sources were not checked for the other targets. Run `python3 -B platform/cross.py setup` once.' >&2; fi
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 -B trust/test-review.py dist/lando

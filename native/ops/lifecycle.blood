@@ -17,14 +17,14 @@ enum Attempt {
 
 pub fn start(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { StartFailure } {
     activate(request, .Start, ask)?
 }
 
 pub fn restart(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { StartFailure } {
     activate(request, .Restart, ask)?
 }
@@ -33,7 +33,7 @@ pub fn restart(request: Request, ask: (str, Vec<trust.ApprovalItem>) -> Answer) 
 /// user must have agreed, because files kept only in a container are lost.
 pub fn rebuild(request: Request, confirmed: bool, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<RebuildResult>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { StartFailure } {
     if !confirmed { fail StartFailure { error: .Confirmation { command: "app:rebuild", steps: [REBUILD_STEP.clone()] } } }
     let done = activate(request, .Rebuild, ask)?
@@ -47,7 +47,7 @@ pub fn rebuild(request: Request, confirmed: bool, ask: (str, Vec<trust.ApprovalI
 
 fn activate(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Completed<StartResult>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { StartFailure } {
     match try attempt(request, how, ask) {
         .Ok(.Done(value)) => value,
@@ -60,7 +60,7 @@ fn activate(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem
 /// user's approval, the helper, the engine, which is started if needed, the global services and the local CA.
 fn attempt(request: Request, how: Activation, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Attempt
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     let session = open_session(request, how.command(), true)?
     AppSession.attempt(move session, how, request.consent, ask)?
@@ -72,12 +72,12 @@ fn AppSession.command(session: AppSession, how: Activation) -> str {
 }
 
 fn AppSession.attempt(move session: AppSession, how: Activation, consent: Consent, ask: (str, Vec<trust.ApprovalItem>) -> Answer) -> Attempt
-    needs { acquire.Sources, ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress, SecretOutput }
+    needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     let command = session.command(how)
     ActivationHooks.before_apply(session.desired)?
-    session.require_approval(command, consent, ask)?
+    session.allowed = session.require_approval(command, consent, ask)?
     let _ = session.admit(how)?
     let selected = session.engine_selection(.App { id: session.desired.id.clone() })
     let reached = reach_engine(selected, session.cancel)?
@@ -125,7 +125,7 @@ fn AppSession.selection(session: AppSession, how: Activation) -> Vec<str> fails 
 fn AppSession.activate_locked(session: AppSession, how: Activation, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, serves_routes: bool, helper: router.ContainerHelperArtifact) -> Attempt
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     // Another command may have changed the app while this one waited for the lock.
     session.require_own_name()?
@@ -164,7 +164,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
     lock: state.AppMutation, move applied: Option<plan.AppliedAppPlan>,
     move before: Map<str, provider_runtime.ServiceObservation>, serves_routes: bool, move values: ResolvedValues) -> Attempt
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, overlays.Host, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress, SecretOutput }
+        std.os.Libc, overlays.Host, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink, SecretOutput }
     fails { Failure } {
     let selection = session.selection(how)?
     let facts = overlays.observe(base) catch { error => fail worker_failure(.Overlay(error)) }
@@ -209,7 +209,7 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, h
 priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan, engine: provider_runtime.CheckedEngine,
     lock: state.AppMutation, selection: Vec<str>, urls: PreparedRouteUrls) -> provider_runtime.PreparedApply
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
-        engineapi.UnixConnector, state.StateHost, acquire.Sources, provider_runtime.ImageProgress } fails { Failure } {
+        engineapi.UnixConnector, state.StateHost, acquire.Sources, events.Sink } fails { Failure } {
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
         let service = desired.services.get_view(name) ?? return false
         !(service.build_secrets ?? []).is_empty()
@@ -250,7 +250,7 @@ struct Change {
 
 fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runtime.PreparedApply) -> Completed<StartResult>
     needs { ActivationHooks, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, engineapi.UnixConnector,
-        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, provider_runtime.ImageProgress }
+        std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let record = change.record
     ActivationHooks.before_apply(session.desired)?

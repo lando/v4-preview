@@ -37,6 +37,7 @@ fn observe_project_path(root: str, path: str, mut files: Map<str, FileFact>) nee
         if found.kind == .Symlink { files.insert(path.clone(), FileFact { link: .Some(at) }); return }
         if at.len() < path.len() { continue }
         let fact = read_file(std.path.join(root, at)) ?? FileFact { entries: .Some([]) }
+        if fact.text.starts_with("\u{feff}") { fact.text = fact.text[3..].clone() }
         files.insert(path.clone(), fact)
     }
 }

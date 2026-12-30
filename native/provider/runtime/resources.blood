@@ -319,12 +319,12 @@ fn found_image(base: str, artifact: plan.ArtifactRef, observed: ImageInspect) ->
 }
 
 fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.ArtifactRef, control: engineapi.Control)
-    -> RealizedImage needs { ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> RealizedImage needs { events.Sink, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let base = image_base(artifact)
     let image = inspect_image(client, base, control)?
     let stale: Option<StaleImage> = .None
     if asks_registry(client, service, artifact, image.is_some()) {
-        ImageProgress.image(service.name, .Pulling)
+        events.Sink.emit(.ImagePull { reference: base.clone(), stream: .None, current: .None, total: .None })
         let pulled = try pull_image(client, base, control)
         if pulled is .Err(error) {
             let final = image.is_none() || service.pull_policy is .Some(.Always)
@@ -403,7 +403,7 @@ fn reusable_build(client: Client, records: BuildRecords, service: plan.ServicePl
 fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
     context: Option<BuildContext>, control: engineapi.Control, mut secrets: Option<trust.BuildSecretAccess>)
     -> RealizedImage needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
-        std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost, ImageProgress, acquire.Sources } fails { Failure } {
+        std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost, events.Sink, acquire.Sources } fails { Failure } {
     let build_steps = artifact_steps(service)?
     let source: Option<RealizedImage> = .None
     if context.is_some() {
@@ -427,7 +427,6 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
         keep_build(records, build.receipt)?
         return found
     }
-    ImageProgress.image(service.name, .Building)
     let leases = Vec.new_linear<acquire.Snapshot>()
     defer leases.drain_with { move snapshot => acquire.Sources.release(move snapshot) }
     let labels = "{\"${BUILD_STORE_LABEL}\":\"${build.store}\"}"

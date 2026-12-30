@@ -21,7 +21,7 @@ pub struct RepairResult {
 
 pub fn run_repair(inspection: Inspection, repair: Repair, report: Report, options: DoctorOptions) -> RepairResult needs {acquire.Sources, 
     std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Random,
-    engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
+    engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost } {
     let .Some(paths) = inspection.paths else { return RepairResult { report: report.clone() } }
     let env = state.Env.from_process()
     let warnings = Vec.new<ui.CommandWarning>()

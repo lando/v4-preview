@@ -1,0 +1,127 @@
+namespace events
+
+pub struct TreeSpec {
+    pub parent: str,
+    pub label: str,
+    pub children: Vec<Child>,
+    pub mode: Option<TreeMode> = .None,
+    /// Publish each child as `parent:id`, for trees whose child ids are not unique in the command.
+    pub prefixed: bool = false,
+}
+
+/// How a child ended, beyond its summary.
+pub struct Settled {
+    pub summary: Option<str> = .None,
+    pub duration_ms: Option<u64> = .None,
+    pub disposition: Option<Disposition> = .None,
+    pub outcome: Option<TaskOutcome> = .None,
+}
+
+pub struct Failed {
+    pub summary: Option<str> = .None,
+    pub duration_ms: Option<u64> = .None,
+    pub exit_code: Option<i64> = .None,
+    pub remediation: Option<str> = .None,
+}
+
+/// One task tree from its opening to its closing event. It counts what settled, so
+/// the closing event always agrees with the children that were reported, and a
+/// child or the tree is settled at most once.
+pub struct Tree {
+    priv spec: TreeSpec,
+    priv opened_ns: u64,
+    priv started: Map<str, u64> = Map.new(),
+    priv succeeded: Set<str> = Set.new(),
+    priv failed: Set<str> = Set.new(),
+    priv closed: bool = false,
+}
+
+priv fn elapsed_ms(since_ns: u64) -> u64 needs { std.sys.Clock } {
+    (std.sys.Clock.now().saturating_sub(since_ns) + 500_000) / 1_000_000
+}
+
+pub fn Tree.open(move spec: TreeSpec) -> Tree needs { Sink, std.sys.Clock } {
+    let tree = Tree { spec, opened_ns: std.sys.Clock.now() }
+    let children = [Child { id: tree.child_id(child.id), label: child.label.clone() } for child in tree.spec.children]
+    Sink.emit(.TreeStart { parent: tree.spec.parent.clone(), label: tree.spec.label.clone(), children, mode: tree.spec.mode })
+    tree
+}
+
+pub fn Tree.child_id(tree: Tree, id: str) -> str {
+    if tree.spec.prefixed { "${tree.spec.parent}:$id" } else { id.clone() }
+}
+
+priv fn Tree.settled(tree: Tree, id: str) -> bool { tree.succeeded.contains(id) || tree.failed.contains(id) }
+
+pub fn Tree.start(mut tree: Tree, id: str) needs { Sink, std.sys.Clock } { tree.start_with(id, .None) }
+
+/// `transcript` is the file that keeps everything the task writes.
+pub fn Tree.start_with(mut tree: Tree, id: str, transcript: Option<str>) needs { Sink, std.sys.Clock } {
+    if tree.started.contains(id) { return }
+    tree.started.insert(id.clone(), std.sys.Clock.now())
+    let label = id.clone()
+    for child in tree.spec.children { if child.id == id { label = child.label.clone() } }
+    Sink.emit(.TaskStart { task: tree.child_id(id), parent: .Some(tree.spec.parent.clone()), label, transcript: transcript.clone() })
+}
+
+pub fn Tree.detail(tree: Tree, id: str, stream: Stream, line: str) needs { Sink } {
+    if tree.closed || tree.settled(id) { return }
+    Sink.emit(.TaskDetail { task: tree.child_id(id), stream, line: line.clone() })
+}
+
+priv fn Tree.duration(tree: Tree, id: str, given: Option<u64>) -> u64 needs { std.sys.Clock } {
+    given ?? elapsed_ms(tree.started.lookup(id) ?? tree.opened_ns)
+}
+
+pub fn Tree.complete(mut tree: Tree, id: str, summary: Option<str>) needs { Sink, std.sys.Clock } {
+    tree.complete_with(id, Settled { summary: summary.clone() })
+}
+
+pub fn Tree.complete_with(mut tree: Tree, id: str, how: Settled) needs { Sink, std.sys.Clock } {
+    if tree.settled(id) { return }
+    tree.succeeded.insert(id.clone())
+    Sink.emit(.TaskComplete { task: tree.child_id(id), summary: how.summary.clone(), disposition: how.disposition,
+        outcome: how.outcome, duration_ms: .Some(tree.duration(id, how.duration_ms)) })
+}
+
+pub fn Tree.fail(mut tree: Tree, id: str, how: Failed) needs { Sink, std.sys.Clock } {
+    if tree.settled(id) { return }
+    tree.failed.insert(id.clone())
+    Sink.emit(.TaskFail { task: tree.child_id(id), summary: how.summary.clone(), exit_code: how.exit_code,
+        remediation: how.remediation.clone(), duration_ms: .Some(tree.duration(id, how.duration_ms)) })
+}
+
+/// Close as the producer found it: a failed child still makes the tree a failure.
+pub fn Tree.close(mut tree: Tree, summary: Option<str>) needs { Sink, std.sys.Clock } { tree.close_as(summary, .None) }
+
+priv fn Tree.close_as(mut tree: Tree, summary: Option<str>, outcome: Option<TreeOutcome>) needs { Sink, std.sys.Clock } {
+    if tree.closed { return }
+    tree.closed = true
+    let resolved: Option<TreeOutcome> = if outcome.is_some() { outcome } else if tree.failed.is_empty() { .None } else { .Some(.Failure) }
+    Sink.emit(.TreeComplete { parent: tree.spec.parent.clone(), summary: summary.clone(), succeeded: tree.succeeded.len(), failed: tree.failed.len(),
+        duration_ms: .Some(elapsed_ms(tree.opened_ns)), outcome: resolved })
+}
+
+/// The work ran to its end, so every declared child is settled.
+pub fn Tree.succeed(mut tree: Tree, summary: str) needs { Sink, std.sys.Clock } {
+    let ids = [child.id.clone() for child in tree.spec.children]
+    for id in ids {
+        if tree.settled(id) { continue }
+        tree.start(id)
+        tree.complete(id, .None)
+    }
+    tree.close_as(.Some(summary.clone()), .None)
+}
+
+priv fn Tree.fail_running(mut tree: Tree, summary: str) needs { Sink, std.sys.Clock } {
+    let ids = [child.id.clone() for child in tree.spec.children]
+    for id in ids {
+        if tree.started.contains(id) && !tree.settled(id) { tree.fail(id, Failed { summary: .Some(summary.clone()) }) }
+    }
+}
+
+/// Children that were running fail; those that never started stay pending.
+pub fn Tree.break_off(mut tree: Tree, summary: str, interrupted: bool) needs { Sink, std.sys.Clock } {
+    tree.fail_running(summary)
+    tree.close_as(.Some(summary.clone()), .Some(if interrupted { .Interrupted } else { .Failure }))
+}

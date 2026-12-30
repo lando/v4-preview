@@ -56,7 +56,8 @@ pub enum Failure {
     /// What the global app's own code reports.
     Global { error: globalapp.GlobalError },
     /// `declined` when the user was asked and said no.
-    Confirmation { command: str, steps: Vec<str>, declined: bool = false },
+    /// `alternative` names a narrower choice than --yes.
+    Confirmation { command: str, steps: Vec<str>, declined: bool = false, alternative: str = "" },
     /// What Lando recorded about the folder does not say which app to act on.
     AppState { message: str, remediation: str, reason: str, detail: str },
     /// A destroy would delete data without the event steps that may save it.
@@ -64,7 +65,11 @@ pub enum Failure {
     /// Another app already uses this app's name.
     NameTaken { taken: NameTaken },
     /// A scratch app command failed at `operation`. `scratch` names the app only while it still exists.
-    Scratch { operation: str, scratch: Option<str> = .None, message: str, remediation: str, cause: Option<std.json.Value> = .None },
+    /// `approval` is set when the cause is what the app may not do yet, so that a caller can list it.
+    Scratch {
+        operation: str, scratch: Option<str> = .None, message: str, remediation: str, cause: Option<std.json.Value> = .None,
+        approval: Option<trust.HostApprovalRequired> = .None, declined: bool = false,
+    },
     ScratchNotFound { reference: str, suggestions: Vec<str>, message: str, remediation: str },
     ScratchIdInvalid { id: str },
     /// Neither a fork nor a recipe could be read as the source of a new scratch app.
@@ -218,8 +223,11 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .ServiceNotRunning { .. } => "Run `lando start`, then retry.",
         .HelperNotMounted { .. } => "Run lando start to recreate the service with its container helper mount, then retry.",
         .NameTaken { taken } => taken.remediation(),
-        .Confirmation { declined, .. } => if declined { "Re-run and confirm, or pass --yes." }
-            else { "Re-run where the prompt can be displayed, or pass --yes to skip it." },
+        .Confirmation { declined, alternative, .. } => {
+            let choice = if alternative.is_empty() { "" } else { ", $alternative" }
+            if declined { "Re-run and confirm, or pass --yes$choice." }
+                else { "Re-run where the prompt can be displayed, or pass --yes to skip it$choice." }
+        },
         .Cancelled => "Rerun the command when ready.",
     }
 }
@@ -492,7 +500,7 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             }
         },
         .NameTaken { taken } => taken.fields(mut out),
-        .Confirmation { command, steps, declined } => {
+        .Confirmation { command, steps, declined, .. } => {
             if !declined { out.push(("steps", list_value(steps))) }
             out.push(("reason", text_value(if declined { "declined" } else { "non-interactive" })))
             out.push(("commandId", text_value(command)))
@@ -538,6 +546,9 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
         },
         .Publication(site) => return unfinished_failure(site),
         .Unsupported { feature } => return .NotPorted { command: operation.clone(), feature: feature.clone() },
+        .State { message, remediation, detail, .. } if !detail.is_empty() => return .ProviderUnavailable {
+            message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
+        },
         .State { message, remediation, .. } => return .Provider {
             message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
         },
