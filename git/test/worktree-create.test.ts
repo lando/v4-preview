@@ -120,13 +120,14 @@ for (const objectFormat of ["sha1", "sha256"] as const) {
         };
         const native = await removeWithGit(nativePath);
         expect(await removeWithGit(path)).toEqual(native);
-        if (process.platform === "win32" && refFormat === "reftable" && native.exitCode !== 0)
+        if (process.platform === "win32" && refFormat === "reftable" && native.exitCode !== 0) {
           // Git on Windows Server 2022 cannot delete the record of its own reftable worktree either.
+          console.warn(`Git cannot remove its own ${refFormat} worktree here: ${native.stderr}`);
           expect(native).toMatchObject({
             stderr: "error: failed to delete '.git/worktrees/<worktree>': Invalid argument",
             folder: false,
           });
-        else expect(native).toEqual({ exitCode: 0, stderr: "", folder: false, listed: false });
+        } else expect(native).toEqual({ exitCode: 0, stderr: "", folder: false, listed: false });
       },
       ["linux", "darwin", "win32"],
     );
