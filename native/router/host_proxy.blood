@@ -71,44 +71,63 @@ fn is_lower_hex_32(value: str) -> bool {
     true
 }
 
-fn random_hex(bytes: u64) -> str needs { std.sys.Random } {
-    let data = std.sys.Random.bytes(bytes) ?? Vec.new<u8>()
-    std.enc.hex_str(data)
+fn random_hex(bytes: u64) -> Result<str, HostProxyError> needs { std.sys.Random } {
+    let data = match try std.sys.Random.bytes(bytes) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(hp_error("Unable to generate secure random bytes.")),
+    }
+    .Ok(std.enc.hex_str(data))
 }
 
-fn read_generation(directory: str) -> Option<str> needs { std.sys.Fs } {
+fn read_generation(directory: str) -> Result<Option<str>, HostProxyError> needs { std.sys.Fs } {
     let path = "${directory}/${HOST_PROXY_GENERATION_NAME}"
-    if !(std.sys.Fs.exists(path.clone()) ?? false) { return Option.None }
-    let value = std.sys.Fs.read_text(path) ?? ""
-    if !is_lower_hex_32(value) { return Option.None }
-    Option.Some(value)
+    let value = match read_text_optional(path.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(hp_error(e.message)),
+    }
+    match value {
+        .None => .Ok(Option.None),
+        .Some(text) => {
+            if !is_lower_hex_32(text) {
+                return .Err(hp_error("The host-proxy generation at ${path} is invalid."))
+            }
+            .Ok(Option.Some(text))
+        },
+    }
 }
 
 /// Creates the private run directory and its container-facing directory, keeping an existing generation.
 pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDirectory, HostProxyError> needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.os.Libc } {
     match ensure_directory(run_dir, RUN_DIRECTORY_MODE) { .Ok(_) => {}, .Err(e) => return .Err(hp_error(e.message)) }
     let directory = host_proxy_container_directory(run_dir)
-    let existing = std.sys.Fs.exists(directory.clone()) ?? false
+    let existing = match path_exists(directory.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(hp_error(e.message)),
+    }
     if !existing {
-        let made = match try std.sys.Fs.create_dir_mode(directory.clone(), CONTAINER_DIRECTORY_MODE) {
-            .Ok(_) => true,
-            .Err(_) => false,
-        }
-        if !made && !(std.sys.Fs.exists(directory.clone()) ?? false) {
-            return .Err(hp_error("Unable to create host-proxy container directory."))
+        match try std.sys.Fs.create_dir_mode(directory.clone(), CONTAINER_DIRECTORY_MODE) {
+            .Ok(_) => {},
+            .Err(e) => match e.kind {
+                .Exists => {},
+                _ => return .Err(hp_error("Unable to create host-proxy container directory: ${e}")),
+            },
         }
     }
     if !chmod_path(directory.clone(), CONTAINER_DIRECTORY_MODE) {
         // Windows cannot fchmod directories; non-Windows must be exact.
         if !(std.os.target() is .Windows) { return .Err(hp_error("Host-proxy container directory has wrong permissions.")) }
     }
-    let generation = match read_generation(directory.clone()) {
+    let existing_generation = match read_generation(directory.clone()) {
+        .Ok(v) => v,
+        .Err(e) => return .Err(e),
+    }
+    let generation = match existing_generation {
         .Some(g) => g,
         .None => {
-            let generated = random_hex(16)
+            let generated = match random_hex(16) { .Ok(v) => v, .Err(e) => return .Err(e) }
             let path = "${directory}/${HOST_PROXY_GENERATION_NAME}"
             let os_path = std.path.OsPath.from_str(path.clone())
-            let created = match try std.sys.Fs.open_mode_os(os_path, .CreateNew, 292) {
+            match try std.sys.Fs.open_mode_os(os_path, .CreateNew, 292) {
                 .Ok(fd) => {
                     let raw = std.os.into_raw(fd)
                     let ok = match try std.os.write_raw_all(raw, generated.clone()) {
@@ -116,11 +135,18 @@ pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDi
                         .Err(_) => false,
                     }
                     std.os.close_quiet(std.os.from_raw(raw))
-                    ok
+                    if !ok { return .Err(hp_error("Unable to write the host-proxy generation.")) }
+                    generated
                 },
-                .Err(_) => false,
+                .Err(e) => match e.kind {
+                    .Exists => match read_generation(directory.clone()) {
+                        .Ok(Option.Some(g)) => g,
+                        .Ok(Option.None) => return .Err(hp_error("Unable to publish host-proxy generation.")),
+                        .Err(err) => return .Err(err),
+                    },
+                    _ => return .Err(hp_error("Unable to publish host-proxy generation: ${e}")),
+                },
             }
-            if created { generated } else { read_generation(directory.clone()) ?? return .Err(hp_error("Unable to publish host-proxy generation.")) }
         },
     }
     .Ok(ContainerDirectory { directory: directory, generation: generation })
@@ -128,9 +154,12 @@ pub fn ensure_host_proxy_container_directory(run_dir: str) -> Result<ContainerDi
 
 pub struct SessionCredentials { pub app: str, pub session: str, pub token: str }
 
-pub fn make_host_proxy_token() -> str needs { std.sys.Random } {
-    let bytes = std.sys.Random.bytes(32) ?? Vec.new<u8>()
-    std.enc.base64_str(bytes.view_of(), .UrlNoPad)
+pub fn make_host_proxy_token() -> Result<str, HostProxyError> needs { std.sys.Random } {
+    let bytes = match try std.sys.Random.bytes(32) {
+        .Ok(v) => v,
+        .Err(_) => return .Err(hp_error("Unable to generate a host-proxy session token.")),
+    }
+    .Ok(std.enc.base64_str(bytes.view_of(), .UrlNoPad))
 }
 
 pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredentials) -> Result<(), HostProxyError> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random, std.os.Libc } {
@@ -146,35 +175,46 @@ pub fn write_host_proxy_credentials(run_dir: str, credentials: SessionCredential
     }
 }
 
-fn remove_tree_quiet(path: str) -> () needs { std.sys.Fs } {
-    let _ = match try std.sys.Fs.remove_tree(path) {
-        .Ok(_) => true,
-        .Err(_) => false,
-    }
-}
-
-pub fn reset_host_proxy_run_directory(run_dir: str) -> () needs { std.sys.Fs } {
-    let directory = host_proxy_container_directory(run_dir)
-    if !(std.sys.Fs.exists(directory.clone()) ?? false) {
-        remove_tree_quiet(run_dir)
-        return
-    }
-    let entries = match try std.sys.Fs.list(run_dir) {
+pub fn reset_host_proxy_run_directory(run_dir: str) -> Result<(), HostProxyError> needs { std.sys.Fs } {
+    let directory = host_proxy_container_directory(run_dir.clone())
+    let has_directory = match path_exists(directory.clone()) {
         .Ok(v) => v,
-        .Err(_) => return,
+        .Err(e) => return .Err(hp_error(e.message)),
+    }
+    if !has_directory {
+        return match remove_tree_if_present(run_dir) {
+            .Ok(_) => .Ok(()),
+            .Err(e) => .Err(hp_error(e.message)),
+        }
+    }
+    let entries = match try std.sys.Fs.list(run_dir.clone()) {
+        .Ok(v) => v,
+        .Err(e) => match e.kind { .NotFound => return .Ok(()), _ => return .Err(hp_error("Unable to list ${run_dir}: ${e}")) },
     }
     for entry in entries {
         let keep = entry.name == HOST_PROXY_CONTAINER_DIRECTORY_NAME || entry.name == "lando" || entry.name == "lando.exe"
-        if !keep { remove_tree_quiet("${run_dir}/${entry.name}") }
+        if !keep {
+            match remove_tree_if_present("${run_dir}/${entry.name}") {
+                .Ok(_) => {},
+                .Err(e) => return .Err(hp_error(e.message)),
+            }
+        }
     }
     let inner = match try std.sys.Fs.list(directory.clone()) {
         .Ok(v) => v,
-        .Err(_) => return,
+        .Err(e) => match e.kind { .NotFound => return .Ok(()), _ => return .Err(hp_error("Unable to list ${directory}: ${e}")) },
     }
     for entry in inner {
-        if entry.name != HOST_PROXY_GENERATION_NAME { remove_tree_quiet("${directory}/${entry.name}") }
+        if entry.name != HOST_PROXY_GENERATION_NAME {
+            match remove_tree_if_present("${directory}/${entry.name}") {
+                .Ok(_) => {},
+                .Err(e) => return .Err(hp_error(e.message)),
+            }
+        }
     }
+    .Ok(())
 }
+
 
 // ---------------------------------------------------------------------------
 // Pure request model
@@ -403,11 +443,11 @@ pub fn ndjson_result_frames(result: RunLandoResult) -> str {
 
 pub fn remap_container_cwd(container_cwd: str, mount_container_root: str, mount_host_root: str) -> str {
     let croot = std.path.normalize(mount_container_root)
-    let mut_croot = strip_trailing_slash(croot)
+    let normalized_root = strip_trailing_slash(croot)
     let host_root = strip_trailing_slash(mount_host_root)
     let cwd = strip_trailing_slash(std.path.normalize(container_cwd))
-    if cwd == mut_croot { return host_root }
-    let prefix = "${mut_croot}/"
+    if cwd == normalized_root { return host_root }
+    let prefix = "${normalized_root}/"
     if cwd.starts_with(prefix) {
         let rel_raw = cwd[prefix.len()..].clone()
         let rel = std.path.normalize(rel_raw)
@@ -471,11 +511,10 @@ pub fn evaluate_request(req: HttpRequest, options: HostProxyOptions) -> HostProx
     }
     if path.starts_with("/_lando/host-proxy/") {
         let control = header_value(req.clone(), "x-lando-host-proxy-control")
-        let mut_has_credentials = false
+        let has_credentials = false
         for pair in req.headers {
-            if pair.0 == "authorization" || pair.0 == "x-lando-host-proxy-session" || pair.0 == "x-lando-host-proxy-app" { mut_has_credentials = true }
+            if pair.0 == "authorization" || pair.0 == "x-lando-host-proxy-session" || pair.0 == "x-lando-host-proxy-app" { has_credentials = true }
         }
-        let has_credentials = mut_has_credentials
         let headers = request_headers(req.clone(), options.clone())
         let creds_ok = constant_time_equal(headers.2, options.session.token) &&
             constant_time_equal(headers.0, options.session.session_id) &&
@@ -531,16 +570,16 @@ pub fn validate_open_url(url_text: str, allowed_schemes: Vec<str>) -> OpenResult
     let colon = url_text.find(":") ?? return OpenResult { ok: false, code: "scheme-not-allowed", message: "The requested URL is invalid." }
     let scheme = lower_ascii(url_text[0..colon])
     if scheme.is_empty() { return OpenResult { ok: false, code: "scheme-not-allowed", message: "The requested URL is invalid." } }
-    let mut_allowed = false
+    let scheme_allowed = false
     if scheme != "file" {
         for s in DEFAULT_OPEN_SCHEMES {
-            if lower_ascii(s) == scheme { mut_allowed = true }
+            if lower_ascii(s) == scheme { scheme_allowed = true }
         }
         for s in allowed_schemes {
-            if lower_ascii(s) == scheme { mut_allowed = true }
+            if lower_ascii(s) == scheme { scheme_allowed = true }
         }
     }
-    if !mut_allowed {
+    if !scheme_allowed {
         return OpenResult {
             ok: false, code: "scheme-not-allowed",
             message: if scheme == "file" { "Reveal app files by path, not file: URLs." } else { "The requested URL scheme is not allowed." },
