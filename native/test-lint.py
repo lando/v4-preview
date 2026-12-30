@@ -2,15 +2,13 @@
 import argparse
 import json
 import runpy
-import stat
 from pathlib import Path
 
-from fixtures import environment
+from fixtures import Snapshot, environment, only_installation_lock, snapshot
 from smoke import ROOT, run
 
 views = runpy.run_path(str(Path(__file__).with_name("test-authored.py")))
 fixture_root = views["fixture_root"]
-snapshot = views["snapshot"]
 MARKER = views["MARKER"]
 APP = "name: lint-sample\n"
 WEB = APP + "primary: web\nservices:\n  web:\n    type: node:22\n"
@@ -59,22 +57,9 @@ INVALID_POLICY = {
 }
 
 def lint_changed_only_lock(
-    root: Path, app: Path, data_root: str, before: dict[Path, tuple[int, int, int, int, bytes | None]],
+    root: Path, app: Path, data_root: str, before: Snapshot,
 ) -> bool:
-    after = snapshot(root)
-    data = (app / data_root).relative_to(root)
-    sentinel = data / "in-use.lck"
-    expected_dirs = {path for path in sentinel.parents if path not in before}
-    if after.keys() - before.keys() != expected_dirs | {sentinel}:
-        return False
-    if after[sentinel][1] != stat.S_IFREG | 0o600 or after[sentinel][4] != b"":
-        return False
-    if any(after[path][1] != stat.S_IFDIR | 0o755 for path in expected_dirs):
-        return False
-    changed_parents = {path.parent for path in expected_dirs | {sentinel}}
-    return all(path in after and (prior == after[path] or
-               path in changed_parents and stat.S_ISDIR(prior[1]) and prior[:2] == after[path][:2])
-               for path, prior in before.items())
+    return only_installation_lock(before, snapshot(root), (app / data_root).relative_to(root))
 
 
 def check(files: dict[str, str], baseline: Path | None = None, code: int = 0) -> str | None:

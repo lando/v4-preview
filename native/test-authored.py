@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from acceptance.cases import APP
-from fixtures import environment
+from fixtures import environment, snapshot
 from smoke import ROOT, run
 
 CANONICAL = APP[".lando.yml"].decode()
@@ -107,15 +107,6 @@ def cases():
         ("schema", "name: demo\nservices:\n  web:\n    type: 17\n"),
     ]:
         yield label, {".lando.yml": content}, ["app:config:validate", "--format=json"], 1
-
-
-def snapshot(root):
-    state = {}
-    for path in [root, *root.rglob("*")]:
-        info = path.lstat()
-        content = path.read_bytes() if not path.is_symlink() and path.is_file() else None
-        state[path.relative_to(root)] = (info.st_ino, info.st_mode, info.st_ctime_ns, info.st_mtime_ns, content)
-    return state
 
 
 @contextmanager
