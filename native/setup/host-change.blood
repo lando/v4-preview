@@ -1,0 +1,232 @@
+namespace setup
+
+@derive(std.Json)
+struct ChangeInput {
+    summary: str,
+    @std.Json(omit_empty) sha256: Option<str> = .None,
+    @std.Json(omit_empty) boundAt: Option<str> = .None,
+    @std.Json(omit_empty) verifiedBy: Option<str> = .None,
+}
+
+@derive(std.Json)
+struct ChangeStep {
+    id: str, summary: str, argv: Vec<str>, privileged: bool = true,
+    @std.Json(omit_empty) stdin: Option<ChangeInput> = .None,
+    when: str = "always",
+}
+
+/// `manual` carries only `detail`; `steps` carries the rest.
+@derive(std.Json)
+struct ChangeUndo {
+    _tag: str,
+    @std.Json(omit_empty) consent: Option<str> = .None,
+    @std.Json(omit_empty) summary: Option<str> = .None,
+    @std.Json(omit_empty) steps: Vec<ChangeStep> = [],
+    @std.Json(omit_empty) detail: Option<str> = .None,
+}
+
+fn undo_steps(summary: str, steps: Vec<ChangeStep>) -> ChangeUndo {
+    ChangeUndo { _tag: "steps", consent: .Some("separate"), summary: .Some(summary.clone()), steps: steps.clone() }
+}
+
+fn undo_by_hand(detail: str) -> ChangeUndo { ChangeUndo { _tag: "manual", detail: .Some(detail.clone()) } }
+
+@derive(std.Json)
+pub struct HostChange {
+    priv id: str, priv owner: str, priv stage: str, priv summary: str, priv reason: str,
+    priv consent: str = "standard",
+    @std.Json(omit_empty) priv optInFlag: Option<str> = .None,
+    priv persistent: bool = false, priv requirement: str,
+    priv details: Map<str, str>, priv steps: Vec<ChangeStep>,
+    @std.Json(omit_empty) priv manual: Option<str> = .None,
+    priv undo: ChangeUndo,
+}
+
+@derive(Copy, Eq)
+enum ChangeDecision { Approved, Ask, Missing, Skipped, NotOffered }
+
+/// The run and its preview both decide here, so the preview never promises something else.
+fn decide_change(change: HostChange, interaction: RouterInteraction) -> ChangeDecision {
+    let ask = interaction.terminal && !interaction.yes
+    if change.consent == "interactive-only" { return if ask { .Ask } else { .NotOffered } }
+    let flagged = if change.consent == "separate" { interaction.linger && change.optInFlag == .Some("enable-linger") }
+        else { interaction.yes }
+    if flagged { .Approved } else if ask { .Ask } else if change.requirement == "required" { .Missing } else { .Skipped }
+}
+
+fn approving_flag(change: HostChange) -> Option<str> {
+    match change.consent {
+        "standard" => .Some("--yes"),
+        "separate" => .Some("--${change.optInFlag ?? "yes"}"),
+        _ => .None,
+    }
+}
+
+@derive(std.Json)
+struct ChangePreview { change: HostChange, approval: str, approvedBy: Vec<str> }
+
+pub fn preview_json(changes: Vec<HostChange>, interaction: RouterInteraction) -> str {
+    let rows = Vec.new<ChangePreview>()
+    for change in changes {
+        let approval = match decide_change(change, interaction) {
+            .Approved => "approved", .Ask => "will-ask", .Missing => "blocked", .Skipped => "will-skip",
+            .NotOffered => "not-offered",
+        }
+        let flags = Vec.new<str>()
+        if approving_flag(change) is .Some(flag) { flags.push(flag) }
+        rows.push(ChangePreview { change: change.clone(), approval, approvedBy: flags })
+    }
+    std.json.encode(rows)
+}
+
+fn quote_word(word: str) -> str {
+    if word.is_empty() { return "''" }
+    for c in word.chars() {
+        let plain = c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+            c == 95 || c == 64 || c == 37 || c == 43 || c == 61 || c == 58 || c == 44 ||
+            c == 46 || c == 47 || c == 45
+        if !plain { return "'${word.replace("'", "'\\''")}'" }
+    }
+    word.clone()
+}
+
+fn manual_line(step: ChangeStep) -> str {
+    "${if step.privileged { "sudo " } else { "" }}${std.text.join(step.argv.map({ word => quote_word(word) }), " ")}"
+}
+
+/// What Lando runs, for reading: a long script is named by its digest and input is described.
+fn command_line(step: ChangeStep) -> str {
+    let words = step.argv.map({ word =>
+        if word.len() > 200 { "<script, ${word.len()} bytes, sha256 ${sha256_hex(std.bytes.of_str(word))[0..12]}…>" }
+        else { quote_word(word) }
+    })
+    let line = "${if step.privileged { "sudo " } else { "" }}${std.text.join(words, " ")}"
+    let .Some(input) = step.stdin else { return line }
+    let binding = if input.sha256 is .Some(digest) { ", sha256 ${digest[0..12]}…" }
+        else if input.verifiedBy is .Some(check) { "; checked when applied: $check" } else { "" }
+    "$line  (input: ${input.summary}$binding)"
+}
+
+fn preview_lines(change: HostChange, interaction: RouterInteraction) -> str {
+    let flag = if approving_flag(change) is .Some(name) { "$name approves it" } else { "only a terminal run can approve it" }
+    let note = match decide_change(change, interaction) {
+        .Approved => "approved", .Ask => "this run asks", .Skipped => "this run skips it; $flag",
+        .Missing => "this run stops before changing anything; $flag", .NotOffered => "not offered in this run; $flag",
+    }
+    let text = "- ${change.summary} (${change.requirement}, $note)\n  ${change.reason}\n"
+    for step in change.steps {
+        text.push("  $$ ${command_line(step)}${if step.when == "if-needed" { "   # only if needed" } else { "" }}\n")
+    }
+    let undo = change.undo.detail ?? std.text.join(change.undo.steps.map({ step => command_line(step) }), "; ")
+    text.push("  undo: $undo\n")
+    text
+}
+
+pub fn preview_text(changes: Vec<HostChange>, interaction: RouterInteraction, access: RouterElevation) -> str {
+    if changes.is_empty() { return "No host changes planned." }
+    let text = "Host changes setup would make:\n"
+    for requirement in ["required", "recommended"] {
+        for change in changes {
+            if change.consent == "standard" && change.requirement == requirement { text.push(preview_lines(change, interaction)) }
+        }
+    }
+    let heading = "Approved separately:\n"
+    for change in changes {
+        if change.consent != "standard" {
+            text.push("$heading${preview_lines(change, interaction)}")
+            heading = ""
+        }
+    }
+    text.push(access.text())
+    text
+}
+
+pub struct SkippedChange { pub id: str, pub message: str, pub remediation: str }
+
+struct ChangeConsent { approved: Vec<str>, skipped: Vec<SkippedChange> }
+
+fn manual_commands(change: HostChange) -> str {
+    if change.manual is .Some(command) { return "`$command`" }
+    std.text.join(change.steps.map({ step => "`${manual_line(step)}`" }), ", then ")
+}
+
+fn consent_required(changes: Vec<HostChange>) -> Failure {
+    let flags = Vec.new<str>()
+    let alternatives = ""
+    for change in changes {
+        if approving_flag(change) is .Some(flag) && !flags.contains(flag) { flags.push(flag) }
+        if change.consent == "separate" {
+            alternatives.push(" ${change.summary}: ${change.reason} To make this change yourself, run ${manual_commands(change)}.")
+        }
+    }
+    let summaries = std.text.join(changes.map({ change => change.summary.clone() }), "; ")
+    .ConsentRequired {
+        message: "Setup needs your approval for these changes, and this run cannot ask: $summaries.",
+        remediation: "Review `lando setup --dry-run`, then rerun with `${std.text.join(flags, " ")}`, or run `lando setup` in a terminal.$alternatives",
+        changes: changes.map({ change => change.id.clone() }), flags,
+    }
+}
+
+fn change_declined(change: HostChange) -> Failure {
+    let flag = if change.optInFlag is .Some(name) { " (or pass `--$name`)" } else { "" }
+    .ChangeDeclined {
+        change: change.id.clone(),
+        message: "Setup cannot finish without this change: ${change.summary}. ${change.reason}",
+        remediation: "Rerun `lando setup` and approve it$flag, or make the change yourself (${manual_commands(change)}) and rerun `lando setup`.",
+    }
+}
+
+fn skipped_change(change: HostChange) -> SkippedChange {
+    let flag = if change.optInFlag is .Some(name) { ", rerun with `--$name`" } else { "" }
+    SkippedChange { id: change.id.clone(), message: "Lando skipped this change: ${change.summary}. ${change.reason}",
+        remediation: "To apply it, rerun `lando setup` in a terminal and approve it$flag, or run ${manual_commands(change)} yourself." }
+}
+
+/// Decide every change before anything changes. A run that cannot get a required approval
+/// fails before it asks anything.
+fn consent_to_changes(changes: Vec<HostChange>, interaction: RouterInteraction) -> Result<ChangeConsent, Failure>
+    needs { std.sys.Stdio } {
+    let missing = changes.filter { change => decide_change(change, interaction) == .Missing }
+    if !missing.is_empty() { return .Err(consent_required(missing)) }
+    let consent = ChangeConsent { approved: [], skipped: [] }
+    let together = changes.filter { change => change.consent == "standard" && decide_change(change, interaction) == .Ask }
+    let agreed = false
+    if !together.is_empty() {
+        let list = ""
+        for requirement in ["required", "recommended"] {
+            for change in together {
+                if change.requirement != requirement { continue }
+                list.push("\n  - ${change.summary}${if requirement == "required" { "" } else { " (recommended)" }}")
+            }
+        }
+        agreed = approve_host_prompt("Setup needs to change your system:$list\nRun `lando setup --dry-run` to see the exact commands.\nApprove these changes? ")
+        for change in together {
+            if !agreed && change.requirement == "required" { return .Err(change_declined(change)) }
+        }
+    }
+    for change in changes {
+        let decision = decide_change(change, interaction)
+        let approved = match decision {
+            .Approved => true,
+            .Ask if change.consent == "standard" => agreed,
+            .Ask => {
+                let lasting = if change.persistent { "\nIt stays in effect after setup ends, across logout and reboot." } else { "" }
+                let needed = if change.requirement == "required" { "\nSetup cannot finish without it." } else { "" }
+                approve_host_prompt("${change.reason}$lasting$needed\n${change.summary}? ")
+            },
+            .Missing | .Skipped | .NotOffered => false,
+        }
+        if approved { consent.approved.push(change.id.clone()) }
+        else if change.requirement == "required" { return .Err(change_declined(change)) }
+        else if decision != .NotOffered { consent.skipped.push(skipped_change(change)) }
+    }
+    .Ok(consent)
+}
+
+/// Why a run needs administrator access, as one clause.
+fn privilege_purpose(summaries: Vec<str>) -> str {
+    let clauses = summaries.map({ text => "${text[..1].lower()}${text[1..]}" })
+    if clauses.len() <= 2 { return std.text.join(clauses, " and ") }
+    let last = clauses.pop() ?? ""
+    "${std.text.join(clauses, ", ")}, and $last"
+}

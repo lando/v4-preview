@@ -1,0 +1,67 @@
+namespace ops
+
+/// Why it is still unfinished, as a clause, and what to do. The reference's words for both.
+priv fn refusal_text(refusal: provider_runtime.PublicationRefusal) -> (str, str) {
+    match refusal {
+        .OwnServer => ("Some of the old data may still be in place", "Run `lando start` to finish it, then retry."),
+        .Held { names, helpers } => {
+            let sorted = names.clone()
+            sorted.sort()
+            let listed = english_list(sorted)
+            if helpers { ("another Lando operation ($listed) is still working on the volume", "Wait for that operation to finish, then retry.") }
+            else { ("$listed ${if sorted.len() == 1 { "is" } else { "are" }} using the volume", "Stop $listed, then retry.") }
+        },
+        .HelperImage => ("Lando's storage helper image is not available", "Check network access to the container registry, then retry."),
+        .HelperFailed => ("Lando's storage helper failed", "Check that the container runtime has free disk space, then retry."),
+        .Record => ("Lando could not read what it saved about it", "Restore access to your Lando data directory, then retry."),
+        .Observation => ("the container runtime could not report the state of the volume and its containers",
+            "Run `lando doctor` to check the container runtime, then retry."),
+        .VolumeChanged => ("the volume changed while Lando was checking it", "Wait for any other Lando command on this app to finish, then retry."),
+        .Cleanup => ("the volume is absent, but Lando could not clean up its local recovery records",
+            "Check that the app root and Lando data directory match the original volume's records. Then run `lando start` to finish cleanup."),
+        .EngineUnverified => ("Lando could not verify the engine that began the restore",
+            "Do not repeat the restore. Check that Lando is connected to the original engine. Then run `lando start` to finish it."),
+    }
+}
+
+priv fn english_list(names: Vec<str>) -> str {
+    let last = names.len()
+    if last == 0 { return "" }
+    if last == 1 { return names[0].clone() }
+    let comma = if last > 2 { "," } else { "" }
+    "${std.text.join(names.slice(0, last - 1), ", ")}$comma and ${names[last - 1]}"
+}
+
+fn unfinished_failure(site: provider_runtime.UnfinishedPublication) -> Failure {
+    let (reason, remediation) = refusal_text(site.refusal)
+    if site.activating {
+        return .VolumeSettlement { store: site.store.clone(), remediation,
+            message: "An earlier ${site.action} of volume ${site.store} was cut short, and Lando could not finish it: $reason." }
+    }
+    let name = site.service
+    let begun = "An earlier restore, import, or upgrade of the database volume for $name was cut short"
+    let own = site.refusal is .OwnServer
+    let message = if own { "$begun, and it can't be finished while $name is running." } else { "$begun and couldn't be finished." }
+    if site.stopped {
+        message.push(" $name is stopped.")
+        remediation.push(" Run `lando start` to start it.")
+    }
+    .DatabaseRecovery { service: name.clone(), message, reason: if own { "$reason." } else { "Lando could not finish it: $reason." }, remediation }
+}
+
+test "an unfinished publication names what is in the way and what to do" {
+    let site = provider_runtime.UnfinishedPublication { service: "db", store: "vol", action: "restore", activating: false,
+        refusal: .Held { names: ["web", "adminer", "job"], helpers: false } }
+    let held = unfinished_failure(site)
+    assert held.tag() == "SqlRecoveryUnavailableError"
+    assert held.message() == "An earlier restore, import, or upgrade of the database volume for db was cut short and couldn't be finished."
+    assert held.remediation() == "Stop adminer, job, and web, then retry."
+    let own = unfinished_failure(provider_runtime.UnfinishedPublication { refusal: .OwnServer, ..site.clone() })
+    assert own.message() == "An earlier restore, import, or upgrade of the database volume for db was cut short, and it can't be finished while db is running."
+    let stopped = unfinished_failure(provider_runtime.UnfinishedPublication { refusal: .HelperFailed, stopped: true, ..site.clone() })
+    assert stopped.message().ends_with("couldn't be finished. db is stopped.")
+    assert stopped.remediation().ends_with("then retry. Run `lando start` to start it.")
+    let start = unfinished_failure(provider_runtime.UnfinishedPublication { activating: true, action: "import", ..site.clone() })
+    assert start.tag() == "VolumeOperationError"
+    assert start.message() == "An earlier import of volume vol was cut short, and Lando could not finish it: adminer, job, and web are using the volume."
+}

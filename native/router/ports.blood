@@ -332,7 +332,7 @@ pub fn confirm_router(held: state.RouterMutation, paths: RoutePaths, ports: Trae
         if !answers(probe_host(ports.bind_address), port) {
             fail PortError {
                 tag: "ProxySetupError", message: "The Traefik router is running, but nothing answers on port $port of this host.",
-                remediation: "Run `lando setup` with the complete Lando CLI to repair the router's port forwarding, then retry.",
+                remediation: "Run `lando setup` to repair the router's port forwarding, then retry.",
             }
         }
     }

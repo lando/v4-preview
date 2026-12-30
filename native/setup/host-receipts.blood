@@ -10,7 +10,7 @@ struct HostReceipt {
     @std.Json(omit_empty) appliedAt: Option<str> = .None,
     @std.Json(omit_empty) attempt: Option<str> = .None,
     facts: Map<str, str>,
-    undo: TrustUndo,
+    undo: ChangeUndo,
 }
 
 fn receipt_store_error(message: str) -> state.StoreError {
@@ -57,6 +57,7 @@ fn receipt_replace(bucket: state.Bucket, id: str, expected: Option<state.Json>, 
         }
         if found != expected { return .Err(receipt_store_error("The host-change receipt changed during this operation.")) }
         if next is .Some(row) { kept.push(row.clone()) }
+        kept.sort_by { a, b => (receipt_id(a) ?? "").cmp(receipt_id(b) ?? "") }
         if kept.is_empty() { .Ok(.Remove) }
         else { .Ok(.Set(.List(kept))) }
     })

@@ -16,6 +16,13 @@ services:
       FROM_WEB: '{{ services.web.scheme }}://{{ services.web.hostname }}:{{ services.web.publicPort }}'
 "
 
+test "a recorded URL gives back every fact its consumers read" {
+    assert recorded_facts("https://secure.lndo.site:4443/shop") is .Some(facts) && facts.hostname == "secure.lndo.site" &&
+        facts.origin == "https://secure.lndo.site:4443" && facts.public_port == "4443" && facts.url == "https://secure.lndo.site:4443/shop"
+    assert recorded_facts("http://first.lndo.site") is .Some(facts) && facts.public_port == "80" && facts.origin == "http://first.lndo.site"
+    assert recorded_facts("tcp://first.lndo.site").is_none()
+}
+
 test "environment and evidence use the matching published authority, including its fallback port" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("route-bind", URL_APP)?

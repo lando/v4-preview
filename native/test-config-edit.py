@@ -1,8 +1,10 @@
 """Compare the scoped local edit CLI with the pinned compiled TypeScript CLI."""
 import argparse
+import grp
 import hashlib
 import json
 import os
+import pwd
 import shlex
 import subprocess
 import sys
@@ -115,6 +117,10 @@ def refusal(native, change, args=SET, env_update=None):
         app, env = isolate(root)
         (app / ".lando.yml").write_text("name: shop\n")
         change(root, app)
+        # Admission leaves this empty lock behind on every run; anything else is a side effect.
+        data = Path(env["LANDO_USER_DATA_ROOT"])
+        data.mkdir(parents=True)
+        (data / "in-use.lck").touch(mode=0o600)
         before = snapshot(root)
         status, stdout, stderr = invoke(native, app, env | (env_update or {}), args)
         assert status == 2 and not stderr and snapshot(root) == before, (change, status)
@@ -132,10 +138,24 @@ def controls(native):
     refusal(native, lambda _, app: (app / ".lando.yml").write_text("name: one\nname: two\n"))
     refusal(native, lambda _, app: app.chmod(0o757))
     refusal(native, lambda _, app: (app / ".lando.yml").chmod(0o666))
-    refusal(native, lambda *_: None, args=SET[:3] + ["password-" + CANARY.decode()] + SET[4:])
-    refusal(native, lambda *_: None, args=SET[:-2] + ["--" + CANARY.decode(), "--format=json"])
     refusal(native, lambda *_: None, env_update={"LANDO_PRIVATE_HINT": CANARY.decode()})
-    print("11 stale-shape, unsafe path, ownership mode, unknown input and nondisclosure refusals")
+    print("9 stale-shape, unsafe path, ownership mode and nondisclosure refusals")
+
+
+def typed_input(native, reference):
+    """A value or flag typed under a name that is not secret is shown as the reference shows it."""
+    for args in (SET[:3] + ["password-hint"] + SET[4:], SET[:-2] + ["--locale", "--format=json"]):
+        results = []
+        with tempfile.TemporaryDirectory(prefix="lando-edit-", dir="/tmp") as folder:
+            app, env = isolate(Path(folder))
+            local = app / ".lando.local.yml"
+            for binary in (native, reference):
+                (app / ".lando.yml").write_text("name: shop\n")
+                result = invoke(binary, app, env, args)
+                results.append((result, local.read_bytes() if local.exists() else None))
+                local.unlink(missing_ok=True)
+        assert results[0] == results[1], (args, results)
+    print("2 typed values and unknown flags reported exactly like the reference")
 
 
 def stale(native):
@@ -190,6 +210,12 @@ def protected_paths(native):
         print("Template protected-path checks reject four Git/scripts paths and allow .github")
 
 
+def private_group():
+    account = pwd.getpwuid(os.getuid())
+    return not grp.getgrgid(account.pw_gid).gr_mem and [
+        row.pw_name for row in pwd.getpwall() if row.pw_gid == account.pw_gid] == [account.pw_name]
+
+
 def ancestry(native, fixture_parent, unsupported_fixture_parent):
     with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=fixture_parent) as folder:
         root = Path(folder)
@@ -205,12 +231,13 @@ def ancestry(native, fixture_parent, unsupported_fixture_parent):
             before = snapshot(parent)
             status, out, err = invoke(native, app, env, SET)
             assert not err
-            if mode == 0o755:
+            # Only a group nobody else is in may write above the project.
+            if mode == 0o755 or mode == 0o775 and private_group():
                 assert status == 0 and (app / ".lando.local.yml").read_text() == "name: shop-feature\n"
             else:
                 assert status == 2 and snapshot(parent) == before
                 assert json.loads(out)["error"]["_tag"] == "NativeUnsupportedError"
-        print("One owned ordinary ancestor accepted, two writable ancestors refused without changes")
+        print("Ordinary and private-group ancestors accepted, writable ancestors refused without changes")
     if unsupported_fixture_parent is not None:
         with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=unsupported_fixture_parent) as folder:
             root = Path(folder)
@@ -241,8 +268,8 @@ int fsync(int fd) {
     struct stat st;
     const char *fault = getenv("EDIT_TEST_FAULT");
     if (fstat(fd, &st) || !fault) _exit(125);
-    if (S_ISREG(st.st_mode) && !strcmp(fault, "ancestor") && chmod("..", 0775)) _exit(125);
-    if (S_ISDIR(st.st_mode) && !strcmp(fault, "published-ancestor") && chmod("..", 0775)) _exit(125);
+    if (S_ISREG(st.st_mode) && !strcmp(fault, "ancestor") && chmod("..", 0777)) _exit(125);
+    if (S_ISDIR(st.st_mode) && !strcmp(fault, "published-ancestor") && chmod("..", 0777)) _exit(125);
     if ((S_ISDIR(st.st_mode) && !strcmp(fault, "dir")) ||
         (S_ISREG(st.st_mode) && !strcmp(fault, "file"))) {
         errno = EIO;
@@ -305,6 +332,7 @@ if __name__ == "__main__":
     compare(native, reference, args.fixture_parent)
     override_modes(native, reference, args.fixture_parent)
     controls(native)
+    typed_input(native, reference)
     stale(native)
     protected_paths(native)
     ancestry(native, args.fixture_parent, args.unsupported_fixture_parent)

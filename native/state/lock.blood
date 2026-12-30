@@ -2,8 +2,10 @@ namespace state
 
 pub extern service StateHost {
     fn posix_owner(fd: i32) -> i64 = "lando_state_fd_owner_v1"
-    fn posix_dir_access(fd: i32, mode: u32) -> i64 = "lando_state_fd_dir_access_v1"
+    fn posix_dir_access(fd: i32, mode: u32, mut gid: u32) -> i64 = "lando_state_fd_dir_access_v1"
     fn path_access(path: std.ffi.CStr, volume: u64, low: u64, high: u64) -> i64 = "lando_state_path_access_v1"
+    fn publish_owned(fd: i32, stamp: DirectoryStamp, name: [u8], bytes: [u8], mode: u32) -> i32 = "lando_state_publish_owned_v1"
+    fn remove_owned(fd: i32, stamp: DirectoryStamp, name: [u8]) -> i32 = "lando_state_remove_owned_v1"
     fn write_access(mode: u32, gid: u32, owner: u32, caller: u32) -> u32 = "lando_state_write_access_v1"
     fn app_lock_enter(key: [u8]) -> i32 = "lando_state_app_lock_enter_v1"
     fn app_lock_leave(key: [u8]) = "lando_state_app_lock_leave_v1"
@@ -40,9 +42,9 @@ pub fn private_file(fd: std.os.Fd, path: str, info: std.sys.Stat) -> bool needs 
 }
 
 /// 0 for an open directory only this user can write, otherwise why not.
-fn fd_dir_access(fd: std.os.Fd, path: str, info: std.sys.Stat) -> i64 needs { StateHost } {
+fn fd_dir_access(fd: std.os.Fd, path: str, info: std.sys.Stat, mut gid: u32) -> i64 needs { StateHost } {
     if std.os.target() is .Windows { return windows_access(path, info) }
-    StateHost.posix_dir_access(std.os.Fd.borrow(fd).raw_fd(), info.mode.to_u32())
+    StateHost.posix_dir_access(std.os.Fd.borrow(fd).raw_fd(), (info.mode & 0o7777).to_u32(), mut gid)
 }
 
 @derive(Copy, Eq, Show)

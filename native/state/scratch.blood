@@ -1,0 +1,134 @@
+namespace state
+
+pub const SCRATCH_REGISTRY_VERSION: u64 = 4
+pub const SCRATCH_PLAN_VERSION: u64 = 12
+
+/// One scratch app as `<userDataRoot>/scratch/registry.bin` records it. The file
+/// is shared with the TypeScript Lando, so the fields are its fields.
+@derive(std.Json)
+pub struct ScratchEntry {
+    pub id: str,
+    /// `{kind: fork}`, `{kind: recipe, ref}` or `{kind: config, root, digest}`.
+    pub source: std.json.Value,
+    pub isolate: str,
+    pub detached: bool,
+    @std.Json(rename: "shareGlobalStorage", omit_empty)
+    pub share_global_storage: Option<bool> = .None,
+    /// The command that holds a foreground scratch app. Absent once detached.
+    @std.Json(rename: "ownerPid", omit_empty)
+    pub owner_pid: Option<u64> = .None,
+    @std.Json(rename: "rootPath")
+    pub root_path: str,
+    /// Records older than version 3 have none and keep their plan beside the source.
+    pub layout: str = "legacy",
+    pub status: str,
+    @std.Json(rename: "createdAt")
+    pub created_at: str,
+    @std.Json(rename: "updatedAt")
+    pub updated_at: str,
+}
+
+/// A registry write names its step, and the step decides the stored status.
+@derive(Copy, Eq)
+pub enum ScratchStep { Acquire, MarkRunning, Detach, MarkPendingCleanup, Remove }
+
+fn ScratchStep.name(step: ScratchStep) -> str {
+    match step {
+        .Acquire => "acquire", .MarkRunning => "mark-running", .Detach => "detach",
+        .MarkPendingCleanup => "mark-pending-cleanup", .Remove => "remove",
+    }
+}
+
+fn scratch_transitions() -> Transitions {
+    let live: Vec<str> = ["acquiring", "running", "destroyed-pending-cleanup"]
+    Transitions { edges: [
+        Edge { operation: "acquire", from: ["absent"], to: .Some("acquiring"), settled_in: [] },
+        Edge { operation: "mark-running", from: ["acquiring"], to: .Some("running"), settled_in: [] },
+        Edge { operation: "detach", from: ["acquiring", "running"], to: .None, settled_in: [] },
+        Edge { operation: "mark-pending-cleanup", from: live.clone(), to: .Some("destroyed-pending-cleanup"), settled_in: [] },
+        Edge { operation: "remove", from: live, to: .Some("absent"), settled_in: ["absent"] },
+    ] }
+}
+
+pub struct ScratchRegistry { priv bucket: Bucket }
+
+pub fn scratch_registry(paths: Paths) -> ScratchRegistry {
+    let path = join_for(paths.host, [paths.scratch_dir.clone(), "registry.bin"])
+    ScratchRegistry { bucket: make_bucket(path, "registry.bin", SCRATCH_REGISTRY_VERSION, .Json, .Some(0o600), true, .Quarantine, .Upgrade, false) }
+}
+
+/// The plan a scratch app was started from. It can be made again, so a record
+/// of another version or one that cannot be read counts as none.
+pub fn scratch_plan_bucket(instance_root: str) -> Bucket {
+    make_bucket(join_for(.Linux, [instance_root.clone(), "plan.bin"]), "plan.bin", SCRATCH_PLAN_VERSION, .Binary, .Some(0o600), false, .Quarantine, .Discard, true)
+}
+
+fn scratch_entries(path: str, stored: Option<Json>) -> Result<Vec<ScratchEntry>, StoreError> {
+    let .Some(value) = stored else { return .Ok([]) }
+    let entries = match try std.json.decode<Vec<ScratchEntry>>(encode_json(value)) {
+        .Ok(found) => found,
+        .Err(_) => return .Err(decode_error(path, "The scratch registry does not hold scratch app records.")),
+    }
+    for entry in mut entries { if entry.status == "stopping" { entry.status = "destroyed-pending-cleanup" } }
+    .Ok(entries)
+}
+
+/// Every registered scratch app, in id order.
+pub fn ScratchRegistry.list(registry: ScratchRegistry) -> Result<Vec<ScratchEntry>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    scratch_entries(registry.bucket.path, registry.bucket.read()?)
+}
+
+pub fn ScratchRegistry.get(registry: ScratchRegistry, id: str) -> Result<Option<ScratchEntry>, StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    for entry in registry.list()? { if entry.id == id { return .Ok(.Some(entry.clone())) } }
+    .Ok(.None)
+}
+
+/// Take one step for `entry`. Only `Acquire` reads its `detached`; afterwards a
+/// scratch app is detached once and stays so. A step the stored status does not
+/// allow fails with reason `transition` and changes nothing.
+pub fn ScratchRegistry.write(registry: ScratchRegistry, step: ScratchStep, entry: ScratchEntry) -> Result<(), StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    let path = registry.bucket.path.clone()
+    let _ = registry.bucket.update({ stored =>
+        let entries = scratch_entries(path, stored)?
+        let previous: Option<ScratchEntry> = .None
+        let rest = Vec.new<ScratchEntry>()
+        for found in entries { if found.id == entry.id { previous = .Some(found.clone()) } else { rest.push(found.clone()) } }
+        let from = match previous { .Some(found) => found.status.clone(), .None => "absent" }
+        match plan_transition(scratch_transitions(), step.name(), from) {
+            .Keep => .Ok(Change.Keep),
+            .Illegal { from, to, accepts } => .Err(StoreError {
+                reason: "transition", path: path.clone(),
+                message: illegal_transition_message("Scratch app ${entry.id}", step.name(), from, to, accepts),
+                remediation: "Run `lando apps:scratch:gc --prune` to clean up scratch apps left mid-destroy, then acquire a new scratch app.",
+                stored_version: 0, supported_version: 0,
+            }),
+            .Write { to } => {
+                if !(step is .Remove) {
+                    let next = entry.clone()
+                    next.status = to
+                    next.detached = match step {
+                        .Acquire => entry.detached,
+                        .Detach => true,
+                        _ => previous is .Some(found) && found.detached,
+                    }
+                    if next.detached { next.owner_pid = .None }
+                    rest.push(next)
+                    rest.sort_by { a, b => std.text.cmp(a.id, b.id) }
+                }
+                match parse_json(std.json.encode(rest)) {
+                    .Some(value) => .Ok(Change.Set(value)),
+                    .None => .Err(decode_error(path, "The scratch registry could not be encoded.")),
+                }
+            },
+        }
+    })?
+    .Ok(())
+}
+
+pub fn ScratchRegistry.remove(registry: ScratchRegistry, id: str) -> Result<(), StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, StateHost } {
+    registry.write(.Remove, ScratchEntry { id: id.clone(), source: .Null, isolate: "", detached: false, root_path: "", status: "", created_at: "", updated_at: "" })
+}

@@ -430,10 +430,15 @@ fn resolve_services(ctx: PlannerContext, document: Document, installed: Map<str,
         if config.from is .Some(_) { continue }
         let reference = service_reference(config)
         let .Some(family) = selected_family(reference, installed) else {
+            let types = catalog_type_ids()
+            for id in installed.keys_view() {
+                if !types.contains(id) { types.push(id.clone()) }
+            }
+            types.sort()
             return .Err(Issue {
-                tag: "Unsupported", path: ["services", name.clone(), "type"],
-                message: "Unsupported service type ${reference}.",
-                remediation: "Install the plugin that provides ${reference}.",
+                tag: "UnknownServiceType", path: ["services", name.clone(), "type"],
+                message: "Unsupported service type $reference for service $name. Registered service types: ${std.text.join(types, ", ")}.",
+                remediation: "Fix each listed value.",
             })
         }
         let seed = ServiceDraft {

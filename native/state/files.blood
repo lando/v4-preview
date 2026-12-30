@@ -17,10 +17,12 @@ pub fn make_dirs(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 /// Proof that a directory exists, is a real directory, and is owned by this user.
 pub struct OwnedDir {
     priv path: str
-    priv dev: u64
-    priv inode: u64
+    priv stamp: DirectoryStamp
     priv inode_hi: u64
 }
+
+@repr(C)
+pub struct DirectoryStamp { dev: u64, inode: u64, mode: u32, gid: u32 }
 
 fn safe_name(name: str) -> bool {
     if name.is_empty() || name == "." || name == ".." { return false }
@@ -52,7 +54,9 @@ fn prove_dir(path: str) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, Stat
     if opened.dev != info.dev || opened.inode != info.inode || opened.inode_hi != info.inode_hi || opened.kind != .Dir {
         return .Err(io_error("path", canonical.clone(), "Owned directory identity changed.", "Retry after the directory is stable."))
     }
-    let access = fd_dir_access(fd, canonical, info)
+    let gid = 0u32
+    let mode = (info.mode & 0o7777).to_u32()
+    let access = fd_dir_access(fd, canonical, info, mut gid)
     match access {
         0 => {},
         -2 => return .Err(io_error("path", canonical.clone(), "Owned directory is not owned by this user.", "Use a directory owned by your account.")),
@@ -66,7 +70,7 @@ fn prove_dir(path: str) -> Result<OwnedDir, StoreError> needs { std.sys.Fs, Stat
             return .Err(io_error(reason, canonical.clone(), "Owned directory is not a safe directory.", "Use a user-owned directory without write access for other users."))
         },
     }
-    .Ok(OwnedDir { path: canonical, dev: info.dev, inode: info.inode, inode_hi: info.inode_hi })
+    .Ok(OwnedDir { path: canonical, stamp: DirectoryStamp { dev: info.dev, inode: info.inode, mode, gid }, inode_hi: info.inode_hi })
 }
 
 fn verify_dir(dir: OwnedDir) -> Result<str, StoreError> needs { std.sys.Fs } {
@@ -77,7 +81,8 @@ fn verify_dir(dir: OwnedDir) -> Result<str, StoreError> needs { std.sys.Fs } {
         return .Err(io_error("path", dir.path.clone(), "Owned directory path changed.", "Use the original directory."))
     }
     match try std.sys.Fs.lstat(dir.path.clone()) {
-        .Ok(info) => if info.kind is .Dir && info.dev == dir.dev && info.inode == dir.inode && info.inode_hi == dir.inode_hi {
+        .Ok(info) => if info.kind is .Dir && info.dev == dir.stamp.dev && info.inode == dir.stamp.inode &&
+            info.inode_hi == dir.inode_hi && (info.mode & 0o7777).to_u32() == dir.stamp.mode {
             .Ok(dir.path.clone())
         } else {
             .Err(io_error("path", dir.path.clone(), "Owned directory identity changed.", "Retry after the directory is stable."))
@@ -104,12 +109,26 @@ pub fn ensure_owned_dir(path: str, mode: u32) -> Result<OwnedDir, StoreError> ne
     prove_dir(path)
 }
 
-pub fn publish_file(dir: OwnedDir, name: str, bytes: Vec<u8>, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs } {
+pub fn publish_file(dir: OwnedDir, name: str, bytes: Vec<u8>, mode: Option<u32>) -> Result<(), StoreError> needs { std.sys.Fs, StateHost } {
     if !safe_name(name) {
         return .Err(io_error("path", dir.path.clone(), "File name is not a single safe path segment.", "Use a plain file name inside the owned directory."))
     }
     let base = verify_dir(dir.clone())?
-    let path = join_for(.Linux, [base, name.clone()])
+    let path = std.path.join(base, name)
+    if std.os.target() is .Linux {
+        let .Ok(fd) = try std.sys.Fs.open(base, .ReadNonBlockNoFollow) else {
+            return .Err(io_error("write", path, "Could not open the owned directory.", "Check permissions and retry."))
+        }
+        defer std.sys.Fs.close_quiet(move fd)
+        let result = StateHost.publish_owned(std.os.Fd.borrow(fd).raw_fd(), dir.stamp,
+            std.bytes.of_str(name), bytes, mode ?? std.u32.MAX)
+        return match result {
+            1 => .Ok(()),
+            2 => .Err(io_error("write", path, "The file was published but could not be verified.", "Inspect the file before retrying.")),
+            3 => .Err(io_error("path", path, "The directory or file target changed.", "Retry after the directory is stable.")),
+            _ => .Err(io_error("write", path, "Could not publish the owned file.", "Check free disk space and retry.")),
+        }
+    }
     if (try std.sys.Fs.lstat(path.clone())) is .Ok(info) {
         if info.kind is .Dir || info.kind is .Symlink {
             return .Err(io_error("path", path.clone(), "File target is not a regular file.", "Remove the conflicting entry and retry."))
@@ -118,12 +137,23 @@ pub fn publish_file(dir: OwnedDir, name: str, bytes: Vec<u8>, mode: Option<u32>)
     write_atomic_bytes(path, bytes, mode)
 }
 
-pub fn remove_file(dir: OwnedDir, name: str) -> Result<bool, StoreError> needs { std.sys.Fs } {
+pub fn remove_file(dir: OwnedDir, name: str) -> Result<bool, StoreError> needs { std.sys.Fs, StateHost } {
     if !safe_name(name) {
         return .Err(io_error("path", dir.path.clone(), "File name is not a single safe path segment.", "Use a plain file name inside the owned directory."))
     }
     let base = verify_dir(dir.clone())?
-    let path = join_for(.Linux, [base, name.clone()])
+    let path = std.path.join(base, name)
+    if std.os.target() is .Linux {
+        let .Ok(fd) = try std.sys.Fs.open(base, .ReadNonBlockNoFollow) else {
+            return .Err(io_error("remove", path, "Could not open the owned directory.", "Check permissions and retry."))
+        }
+        defer std.sys.Fs.close_quiet(move fd)
+        return match StateHost.remove_owned(std.os.Fd.borrow(fd).raw_fd(), dir.stamp, std.bytes.of_str(name)) {
+            0 => .Ok(false),
+            1 => .Ok(true),
+            _ => .Err(io_error("remove", path, "Could not remove the owned file.", "Check permissions and retry.")),
+        }
+    }
     match try std.sys.Fs.lstat(path.clone()) {
         .Ok(info) => if info.kind is .Dir {
             return .Err(io_error("path", path.clone(), "Refusing to remove a directory as a file.", "Remove the directory explicitly."))
@@ -169,5 +199,21 @@ test "created directories are never writable for others" {
         assert own_dir("$root/a/b") is .Ok(_)
         std.sys.write_text("$root/file", "")?
         assert (try make_dirs("$root/file/under")) is .Err(_)
+    }
+}
+
+test "owned file mutations refuse a changed directory group" {
+    if !std.os.linux() { return }
+    provide { std.sys.SystemFs, std.sys.SystemEnv, StateHost } {
+        let tmp = std.test.TempDir.with_prefix("state-group")?
+        defer { tmp.close_quiet() }
+        let root = tmp.path()
+        let dir = own_dir(root)?
+        publish_file(dir, "config.yml", std.bytes.of_str("original"), .Some(0o600))?
+        let stale = dir.clone()
+        stale.stamp.gid = stale.stamp.gid ^ 1u32
+        assert publish_file(stale, "config.yml", std.bytes.of_str("replacement"), .None).is_err()
+        assert remove_file(stale, "config.yml").is_err()
+        assert std.sys.Fs.read_text(std.path.join(root, "config.yml"))? == "original"
     }
 }

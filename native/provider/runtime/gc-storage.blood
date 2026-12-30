@@ -17,7 +17,7 @@ pub fn private_storage(engine: CheckedEngine, token: CancelToken) -> PrivateStor
     let report = PrivateStorage { engine: engine.identity() }
     let filter = json_object([("dangling", json_string_array(["true"]))])
     for volume in inventory_rows(engine, token, engineapi.path_with_query("/libpod/volumes/json", [("filters", filter.clone())]))? {
-        if nested_str(volume, "Labels", VOLUME_OWNER_LABEL).is_none() {
+        if nested_str(volume, "Labels", VOLUME_OWNER_LABEL).is_none() || nested_str(volume, "Labels", STAGE_LABEL).is_some() {
             report.reportOnlyVolumes.push(jstr(volume, "Name") ?? fail invalid_record("gc.volume"))
         }
     }

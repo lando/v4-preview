@@ -74,6 +74,12 @@ fn protected_sources(plan: plan.AppPlanBase, access: Option<trust.BuildSecretAcc
         for secret in service.secret_files ?? [] {
             if secret_source(secret.name, secret.source)? is .Some(source) { sources.push(source) }
         }
+        // Only a preview has no reviewed access, and it goes on without a file that is not there.
+        if access.is_none() {
+            for secret in service.build_secrets ?? [] {
+                if (try secret_source(secret.name, secret.source)) is .Ok(.Some(source)) { sources.push(source) }
+            }
+        }
     }
     sources
 }

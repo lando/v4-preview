@@ -773,6 +773,7 @@ describe("platform build path selection", () => {
     "engine/src/install/swap-file.ts",
     "engine/src/install/windows-file.ts",
     "engine/src/runtime/libc.ts",
+    "engine/src/runtime/windows-program-lookup.ts",
     "engine/src/scratch-app/backup-exclusion.ts",
     "git/src/bundle.ts",
     "git/src/git-file-states.ts",
