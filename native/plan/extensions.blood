@@ -1,0 +1,59 @@
+namespace plan
+
+priv fn extension<T: Wire>(extensions: Map<str, std.json.Value>, key: str) -> Option<T> fails { DecodeError } {
+    let .Some(value) = extensions.get_view(key) else { return .None }
+    let doc = std.json.Doc.parse(value.encode()) catch {
+        std.json.Bad { expected, .. } => fail DecodeError {
+            path: "$$[\"extensions\"][${std.json.encode(key)}]", problem: .Syntax, expected: expected,
+        },
+    }
+    .Some(Wire.read<T>(doc.root()) catch {
+        DecodeError { path, problem, expected } => fail DecodeError {
+            path: "$$[\"extensions\"][${std.json.encode(key)}]$path", problem: problem, expected: expected,
+        },
+    })
+}
+
+pub fn ServicePlan.service_features(service: ServicePlan) -> Option<ServiceFeatures> fails { DecodeError } {
+    extension<ServiceFeatures>(service.extensions, "@lando/core/service-features")?
+}
+
+pub fn ServicePlan.dependency_environment(service: ServicePlan) -> Option<DependencyEnvironment> fails { DecodeError } {
+    extension<DependencyEnvironment>(service.extensions, "@lando/core/dependency-environment")?
+}
+
+pub fn ServicePlan.catalog_database(service: ServicePlan) -> Option<str> fails { DecodeError } {
+    extension<str>(service.extensions, "@lando/core/catalog-database")?
+}
+
+pub fn ServicePlan.certs_provenance(service: ServicePlan) -> Option<CertsProvenance> fails { DecodeError } {
+    extension<CertsProvenance>(service.extensions, "@lando/core/certs")?
+}
+
+pub fn ServicePlan.command_supervision(service: ServicePlan) -> Option<CommandSupervision> fails { DecodeError } {
+    extension<CommandSupervision>(service.extensions, "@lando/core/command-supervision")?
+}
+
+pub fn ServicePlan.environment_settings(service: ServicePlan) -> Option<EnvironmentKeys> fails { DecodeError } {
+    extension<EnvironmentKeys>(service.extensions, "@lando/core/environment-settings")?
+}
+
+pub fn ServicePlan.route_hostname_env(service: ServicePlan) -> Option<EnvironmentKeys> fails { DecodeError } {
+    extension<EnvironmentKeys>(service.extensions, "@lando/core/route-hostname-env")?
+}
+
+pub fn AppPlan.effective_tooling(plan: AppPlan) -> Option<EffectiveTooling> fails { DecodeError } {
+    extension<EffectiveTooling>(plan.extensions, "@lando/core/effective-tooling")?
+}
+
+pub fn AppPlan.invocation_authority(plan: AppPlan) -> Option<InvocationAuthority> fails { DecodeError } {
+    extension<InvocationAuthority>(plan.extensions, "@lando/core/invocation-authority")?
+}
+
+pub fn AppPlan.gpg_agent(plan: AppPlan) -> Option<GpgAgent> fails { DecodeError } {
+    extension<GpgAgent>(plan.extensions, "@lando/core/gpg-agent")?
+}
+
+pub fn AppPlan.ssh_agent(plan: AppPlan) -> Option<SshAgent> fails { DecodeError } {
+    extension<SshAgent>(plan.extensions, "@lando/core/ssh-agent")?
+}

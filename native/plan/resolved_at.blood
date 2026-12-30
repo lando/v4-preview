@@ -1,0 +1,78 @@
+namespace plan
+
+// UTC milliseconds are the common value of the oracle and live-event encodings.
+@derive(Copy, Eq, Show)
+pub struct ResolvedAt { pub epoch_milliseconds: i64 }
+
+priv const MS_PER_DAY: i64 = 86400000
+priv const MAX_DATE_MS: i64 = 8640000000000000
+
+priv fn timestamp_error() -> DecodeError { error(.InvalidValue, "ISO UTC timestamp") }
+
+priv fn read_iso_milliseconds(text: str) -> i64 fails { DecodeError } {
+    let bytes: [u8] = text
+    for byte in bytes {
+        if byte > 127 { fail timestamp_error() }
+    }
+    if text.len() < 10 { fail timestamp_error() }
+    let signed = text.starts_with("+") || text.starts_with("-")
+    let end: u64 = if signed { 7 } else { 4 }
+    let start: u64 = if signed { 1 } else { 0 }
+    for index in start..end {
+        let byte = text.byte(index)
+        if byte < '0' || byte > '9' { fail timestamp_error() }
+    }
+    let year_text = text[start..end].clone()
+    let magnitude = std.num.parse_u64(year_text) catch { _ => fail timestamp_error() }
+    let year = if text.starts_with("-") { -magnitude.to_i32() } else { magnitude.to_i32() }
+    let day_end = end + 6
+    if text.len() < day_end { fail timestamp_error() }
+    // Calendar validation needs the leap-year cycle, not a nanosecond epoch.
+    let cycle = "${2000 + (year % 400 + 400) % 400}${text[end..day_end]}"
+    let day = std.time.parse_date(cycle) catch { _ => fail timestamp_error() }
+    let days = std.time.days_from_civil(std.time.Date { year: year, month: day.month, day: day.day })
+    if text.len() == day_end { return days * MS_PER_DAY }
+    let clock = std.time.parse_rfc3339("1970-01-02${text[day_end..text.len()]}") catch {
+        _ => fail timestamp_error(),
+    }
+    days * MS_PER_DAY + clock.ns / 1000000 - MS_PER_DAY
+}
+
+priv fn format_plan_date(date: std.time.Date) -> str {
+    if date.year >= 0 && date.year <= 9999 { return std.time.format_date(date) }
+    let sign = if date.year < 0 { "-" } else { "+" }
+    let magnitude = if date.year < 0 { -date.year.to_i64() } else { date.year.to_i64() }
+    let year = "${1000000 + magnitude}"
+    let suffix = std.time.format_date(std.time.Date { year: 2000, month: date.month, day: date.day })
+    "$sign${year[1..7]}${suffix[4..10]}"
+}
+
+impl Wire for ResolvedAt {
+    fn read(n: std.json.DocNode) -> ResolvedAt fails { DecodeError } {
+        if n.is_object() {
+            check_object(n, ["epochMilliseconds"])?
+            let ms = read_key<i64>(n, "epochMilliseconds")?
+            if ms < -MAX_DATE_MS || ms > MAX_DATE_MS {
+                fail at_key(error(.InvalidValue, "UTC milliseconds in the JavaScript date range"), "epochMilliseconds")
+            }
+            return ResolvedAt { epoch_milliseconds: ms }
+        }
+        let ms = read_iso_milliseconds(Wire.read<str>(n)?)?
+        if ms < -MAX_DATE_MS || ms > MAX_DATE_MS { fail timestamp_error() }
+        ResolvedAt { epoch_milliseconds: ms }
+    }
+
+    fn write(x: ResolvedAt, mut w: std.json.Writer) {
+        let days = x.epoch_milliseconds / MS_PER_DAY
+        let ms = x.epoch_milliseconds % MS_PER_DAY
+        if ms < 0 {
+            days -= 1
+            ms += MS_PER_DAY
+        }
+        let date = std.time.civil_from_days(days)
+        let clock = std.time.utc(std.time.Timestamp { ns: ms * 1000000 }).time
+        let time = std.time.format_time(clock)
+        let fraction = "${1000 + ms % 1000}"
+        w.str("${format_plan_date(date)}T$time.${fraction[1..4]}Z")
+    }
+}

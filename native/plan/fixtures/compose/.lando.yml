@@ -1,0 +1,60 @@
+name: plan-codec-compose
+primary: web
+networks:
+  backend: {}
+volumes:
+  scratch-data: {}
+secrets:
+  token:
+    environment: PLAN_CODEC_TOKEN
+services:
+  cache:
+    type: compose
+    image: busybox:1.37
+    command: sleep infinity
+    networks: [backend]
+    volumes:
+      - scratch-data:/cache
+    healthcheck:
+      test: [CMD, "true"]
+      interval: 2s
+  web:
+    type: compose
+    image: traefik/whoami:v1.10
+    ports:
+      - target: 80
+    networks:
+      backend:
+        aliases: [httpd]
+    depends_on:
+      cache:
+        condition: service_healthy
+    secrets:
+      - source: token
+        target: /run/secrets/token
+        mode: 0400
+    routes:
+      - hostname: plan-codec.lndo.site
+        scheme: both
+        endpoint: 80
+      - hostname: api.plan-codec.lndo.site
+        scheme: https
+        endpoint: 80
+        pathPrefix: /api
+        filters:
+          - kind: stripPrefix
+            prefix: /api
+  builder:
+    type: compose
+    build:
+      context: .
+      dockerfile_inline: FROM busybox:1.37
+      args:
+        BUILD_TYPE: fixture
+events:
+  pre-start:
+    - cmd: echo prepare
+      service: web
+  post-start:
+    - cmd: echo ready
+      service: web
