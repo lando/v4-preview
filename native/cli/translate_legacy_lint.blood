@@ -64,22 +64,61 @@ priv fn LegacyLint.services(mut lint: LegacyLint, services: std.json.Value) need
     }
 }
 
+priv fn env_file_problem(path: str) -> Option<str> needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(path) {
+        .Err(error) => if error.kind is .NotFound { return .Some("Unable to read env file $path: File not found: $path.") },
+        .Ok(info) => if info.kind is .Dir { return .Some("Unable to read env file $path: It is not a file.") },
+    }
+    let .Ok(bytes) = try std.sys.Fs.read(path) else { return .Some("Unable to read env file $path: EACCES: permission denied, open '$path'.") }
+    match try landofile.parse_env_file(bytes.into_str_lossy()) {
+        .Err(error) => .Some("Invalid env file entry at $path:${error.line}: ${error.message}"),
+        .Ok(_) => .None,
+    }
+}
+
+priv fn LegacyLint.env_files(mut lint: LegacyLint, value: std.json.Value) needs { std.sys.Fs, std.sys.Env } {
+    let owners: Vec<Vec<str>> = [["serviceDefaults"]]
+    for name in landofile.object_keys(legacy_field(value, "services")) { owners.push(["services", name.clone()]) }
+    for owner in owners {
+        let written = legacy_at(value, step_path(owner, "env_file")) ?? .Null
+        let files: Vec<std.json.Value> = if written is .Str(_) { [written] } else { legacy_items(written) }
+        for i in 0..files.len() {
+            let .Str(file) = files[i] else { continue }
+            if file.contains("{{") { continue }
+            let path = landofile.normalize_path(if file.starts_with("/") { file.clone() } else if file == "~" || file.starts_with("~/") {
+                "${std.sys.Env.var("HOME") ?? "~"}${file[1..]}"
+            } else { "${lint.root}/$file" })
+            let problem = env_file_problem(path) ?? continue
+            if problem.starts_with("Unable") { problem.push(" Create a readable env file at that path or remove it from env_file.") }
+            let at = keys_path(step_path(owner, "env_file"))
+            at.push(.Index(i))
+            lint.errors.push((at, problem))
+        }
+    }
+}
+
 // What lint finds first in the converted files, given lowest layer first.
-fn legacy_lint_note(root: str, outputs: Vec<(str, config.Document, u64)>) -> Option<TranslateDiagnostic> needs { std.sys.Fs } {
+fn legacy_lint_note(root: str, outputs: Vec<(str, config.Document, u64)>) -> Option<TranslateDiagnostic> needs { std.sys.Fs, std.sys.Env } {
     let found: Vec<(str, Vec<landofile.PathPart>, str)> = []
-    let services = landofile.json_object()
+    let app = landofile.json_object()
     let last = ""
     for (file, doc, id) in outputs {
         let lint = LegacyLint { file: file.clone(), root: root.clone() }
         lint.loads(doc, id, [])
         for (path, message) in lint.errors { found.push((file.clone(), path.clone(), message.clone())) }
-        services = merge_wire(services, legacy_map(legacy_field(legacy_value(doc, id), "services")))
+        app = merge_wire(app, legacy_value(doc, id))
         last = file.clone()
     }
     if found.is_empty() {
         let lint = LegacyLint { file: last.clone(), root: root.clone() }
-        lint.services(services)
-        for (path, message) in lint.errors { found.push((last.clone(), path.clone(), message.clone())) }
+        lint.env_files(app)
+        lint.services(legacy_map(legacy_field(app, "services")))
+        for (path, message) in lint.errors {
+            let file = last.clone()
+            let steps = path.map { part => path_step(part) }
+            for (name, doc, id) in outputs { if legacy_at(legacy_value(doc, id), steps).is_some() { file = name.clone() } }
+            found.push((file, path.clone(), message.clone()))
+        }
     }
     if found.is_empty() { return .None }
     let (file, path, message) = found[0].clone()

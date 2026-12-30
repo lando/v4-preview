@@ -42,7 +42,7 @@ priv fn app_defaults(key: str, setting: str) -> Disposition {
 }
 
 // The global and internal settings of Lando 3, which a Landofile could hold too.
-priv fn legacy_disposition(key: str) -> Option<Disposition> {
+fn legacy_disposition(key: str) -> Option<Disposition> {
     let found = match key {
         "landoFile" | "preLandoFiles" | "postLandoFiles" => Disposition {
             kind: "needs-review", message: "Names custom Lando 3 Landofile basenames",
@@ -331,10 +331,6 @@ fn LegacyApp.top_level(mut app: LegacyApp) {
             "name" | "recipe" | "config" | "services" | "proxy" | "tooling" | "events" => (),
             _ => {
                 if key.starts_with("x-") { app.put(key, plain_text_value(value)) }
-                else if legacy_disposition(key).is_none() {
-                    app.note("dropped", [key.clone()], "$key is not a Lando 3 key and was ignored by Lando 3 as well.",
-                        "Remove $key, or author the Lando 4 value you intended.")
-                }
             },
         }
     }
