@@ -1,7 +1,7 @@
 namespace landofile
 
 test "empty recipe document matches oracle key order" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "lando: \"^4\"\nname: empty\nrecipe:\n  id: empty\n  options: {}\n  producer:\n    contentDigest: sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\n    manifestVersion: 0.1.0\n    packageName: \"@lando/recipe-empty\"\n    recipeId: empty\n    sourceKind: bundled\n  version: 0.1.0\n"
         let doc = compile_yaml(".lando.yml", yaml, "empty", Scope {})?
         assert doc.value.encode() == "{\"name\":\"empty\",\"lando\":\"^4\",\"recipe\":{\"id\":\"empty\",\"version\":\"0.1.0\",\"producer\":{\"sourceKind\":\"bundled\",\"packageName\":\"@lando/recipe-empty\",\"recipeId\":\"empty\",\"manifestVersion\":\"0.1.0\",\"contentDigest\":\"sha256:b30a73d2e3c5b6c1c8923aac91cc172b2af40c08056c5da70915314c3be70639\"},\"options\":{}}}"
@@ -14,7 +14,7 @@ test "empty recipe document matches oracle key order" {
 }
 
 test "recipe expressions and false variants stay unevaluated as plan-time text" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: demo\nlando: \"^4\"\nrecipe:\n  id: astro\n  version: 0.1.0\n  producer:\n    sourceKind: bundled\n    packageName: \"@lando/recipe-astro\"\n    recipeId: astro\n    manifestVersion: 0.1.0\n    contentDigest: sha256:b2966ef6bb9a966477a50d575f9736fd9d9d83a551ffbbab5b8f33aba2d2632d\n  options:\n    database: none\n    node: lts\nservices:\n  web:\n    type: \"node:{{ recipe.node }}\"\n    port: 4321\nvariants:\n  - when: '{{ ne(recipe.database, \"none\") }}'\n    config:\n      services:\n        database:\n          type: \"{{ recipe.database }}\"\n"
         let doc = compile_yaml(".lando.yml", yaml, "demo", Scope {})?
         let text = doc.value.encode()
@@ -24,7 +24,7 @@ test "recipe expressions and false variants stay unevaluated as plan-time text" 
 }
 
 test "true variants merge and wrap depends_on" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: demo\nlando: \"^4\"\nrecipe:\n  id: laravel\n  version: 0.1.0\n  producer:\n    sourceKind: bundled\n    packageName: \"@lando/recipe-laravel\"\n    recipeId: laravel\n    manifestVersion: 0.1.0\n    contentDigest: sha256:52f0f6157a9cb812b1af715593bc8a07496b80514f56f946c29ea6d612a0e016\n  options:\n    database: mariadb:11.4\n    php: \"8.5\"\n    composer: \"2\"\n    redis: false\n    scheduler: false\n    webroot: public\n    worker: false\nservices:\n  appserver:\n    type: \"php:{{ recipe.php }}\"\n    webroot: \"{{ recipe.webroot }}\"\nvariants:\n  - when: '{{ ne(recipe.database, \"sqlite\") }}'\n    config:\n      services:\n        appserver:\n          depends_on: [database]\n        database:\n          type: \"{{ recipe.database }}\"\n"
         let doc = compile_yaml(".lando.yml", yaml, "demo", Scope {})?
         let text = doc.value.encode()
@@ -36,7 +36,7 @@ test "true variants merge and wrap depends_on" {
 }
 
 test "env default helpers resolve and typescript is refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: node-ts\nlando: \"^4\"\nrecipe:\n  id: node-ts\n  version: 0.1.0\n  producer:\n    sourceKind: bundled\n    packageName: \"@lando/recipe-node-ts\"\n    recipeId: node-ts\n    manifestVersion: 0.1.0\n    contentDigest: sha256:92de813763e1d26ddc38436d10ef4ff87a1c48f96f4498b3a5bc440e9b3feb45\n  options: {}\nservices:\n  web:\n    type: 'node:{{ default(env.LANDO_NODE_VERSION, \"lts\") }}'\n"
         let doc = compile_yaml(".lando.yml", yaml, "node-ts", Scope {})?
         assert doc.value.encode().contains("\"type\":\"node:lts\"")
@@ -46,7 +46,7 @@ test "env default helpers resolve and typescript is refused" {
 }
 
 test "deferred plan-time expressions stay as pending sites" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: hugo\nlando: \"^4\"\nrecipe:\n  id: hugo\n  version: 0.1.0\n  producer:\n    sourceKind: bundled\n    packageName: \"@lando/recipe-hugo\"\n    recipeId: hugo\n    manifestVersion: 0.1.0\n    contentDigest: sha256:537ca547413144ee5021fa7ac01731482b0a75ea289a3b22403530acbae750c7\n  options: {}\nservices:\n  builder:\n    type: node:lts\n    command: \"hugo server --bind 0.0.0.0 --port {{ service.port }}\"\n    port: 1313\n"
         let doc = compile_yaml(".lando.yml", yaml, "hugo", Scope {})?
         assert doc.value.encode().contains("{{ service.port }}")
@@ -58,7 +58,7 @@ test "deferred plan-time expressions stay as pending sites" {
 }
 
 test "anchors merge into the mapping and duplicate keys fail" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: demo\nx-defaults: &defaults\n  working_dir: /app\nservices:\n  web:\n    <<: *defaults\n    type: node:lts\n"
         let doc = compile_yaml(".lando.yml", yaml, "demo", Scope {})?
         assert doc.value.encode().contains("\"working_dir\":\"/app\"")
@@ -68,7 +68,7 @@ test "anchors merge into the mapping and duplicate keys fail" {
 }
 
 test "a local overlay beats a lower-layer variant" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let canonical = "name: varlocal\nservices:\n  web:\n    type: node:22\n    command: [echo, base]\nvariants:\n  - when: true\n    config:\n      services:\n        web:\n          command: [echo, variant]\n"
         let local = "services:\n  web:\n    command: [echo, local]\n"
         let doc = compile_layers([".lando.yml", ".lando.local.yml"], ["canonical", "local"], [canonical, local], "varlocal", Scope {})?
@@ -79,7 +79,7 @@ test "a local overlay beats a lower-layer variant" {
 }
 
 test "variant command lists replace" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: listrep\nservices:\n  web:\n    type: node:22\n    command: [echo, old]\nvariants:\n  - when: true\n    config:\n      services:\n        web:\n          command: [echo, new]\n"
         let doc = compile_yaml(".lando.yml", yaml, "listrep", Scope {})?
         let text = doc.value.encode()
@@ -89,7 +89,7 @@ test "variant command lists replace" {
 }
 
 test "expression output may contain delimiter text" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: delim\nservices:\n  web:\n    type: node:22\n    environment:\n      BRACES: '{{ \"{{ not an expression }}\" }}'\n      DOLLAR: '{{ \"$${not-a-param}\" }}'\n"
         let doc = compile_yaml(".lando.yml", yaml, "delim", Scope {})?
         let .Ready(scoped) = scoped_from_document(doc) else { assert false; return }
@@ -101,7 +101,7 @@ test "expression output may contain delimiter text" {
 }
 
 test "plain shell parameters are refused and escaped ones stay" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: secret\nservices:\n  web:\n    type: node:22\n    environment: { Q: \"$${MY_VAR}\" }\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "secret", Scope {}) else { assert false; return }
         assert err.tag == "LandofileValidationError"
@@ -116,7 +116,7 @@ test "plain shell parameters are refused and escaped ones stay" {
 }
 
 test "tooling cmd vars stay as invoke-phase pending sites" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: toolvars\nservices: { web: { type: node:22 } }\ntooling:\n  greet:\n    service: web\n    vars: { who: world }\n    cmd: echo {{ vars.who }}\n"
         let doc = compile_yaml(".lando.yml", yaml, "toolvars", Scope {})?
         assert doc.value.encode().contains("echo {{ vars.who }}")
@@ -128,7 +128,7 @@ test "tooling cmd vars stay as invoke-phase pending sites" {
 }
 
 test "unknown keys inside variants are refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: v1\nservices: { web: { type: node:22 } }\nvariants:\n  - when: true\n    services: { web: { environment: { A: variant } } }\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "v1", Scope {}) else { assert false; return }
         assert err.tag == "LandofileValidationError"
@@ -138,7 +138,7 @@ test "unknown keys inside variants are refused" {
 }
 
 test "secret references become SecretRef and BoundText" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: secrets\nservices:\n  web:\n    type: compose\n    environment:\n      A: \"$${secret:TOKEN}\"\n      B: prefix-$${secret:TOKEN}-suffix\n"
         let doc = compile_yaml(".lando.yml", yaml, "secrets", Scope {})?
         let text = doc.value.encode()
@@ -150,7 +150,7 @@ test "secret references become SecretRef and BoundText" {
 }
 
 test "from names a missing parent service" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: docs-app\nservices:\n  worker:\n    from: web\n    command: bin/jobs\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "docs-app", Scope {}) else { assert false; return }
         assert err.tag == "LandofileValidationError"
@@ -159,7 +159,7 @@ test "from names a missing parent service" {
 }
 
 test "log sources decode to FileLogSource key order" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: docs-app\nservices:\n  myapp:\n    logs:\n      - path: /var/log/myapp/error.log\n        stream: stderr\n        label: myapp error log\n"
         let doc = compile_yaml(".lando.yml", yaml, "docs-app", Scope {})?
         assert doc.value.encode() == "{\"name\":\"docs-app\",\"services\":{\"myapp\":{\"logs\":[{\"id\":\"error.log\",\"label\":\"myapp error log\",\"path\":\"/var/log/myapp/error.log\",\"stream\":\"stderr\",\"strategy\":\"follow\",\"required\":false,\"timestamps\":false}]}}}"
@@ -167,7 +167,7 @@ test "log sources decode to FileLogSource key order" {
 }
 
 test "a string recipe is a Lando 3 Landofile" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: my-site\nrecipe: drupal11\nservices:\n  database:\n    portforward: 3307\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "my-site", Scope {}) else { assert false; return }
         assert err.tag == "Lando3LandofileDetected"
@@ -175,7 +175,7 @@ test "a string recipe is a Lando 3 Landofile" {
 }
 
 test "a missing include is LandofileIncludeError" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: networks-include\nincludes:\n  - source: ./mailstack/compose.yaml\n    kind: compose\nservices:\n  web:\n    type: compose\n    image: traefik/whoami:v1.10\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "networks-include", Scope {}) else { assert false; return }
         assert err.tag == "LandofileIncludeError"
@@ -183,7 +183,7 @@ test "a missing include is LandofileIncludeError" {
 }
 
 test "template lando renders if and for before yaml" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "template: lando\nname: template-demo\n{{ if eq(default(env.LANDO_TEMPLATE_DEMO, \"on\"), \"on\") }}\nservices:\n{{ for version, index in [\"22\", \"24\"] }}\n  node-{{ index }}:\n    type: \"node:{{ version }}\"\n{{ end }}\n{{ end }}\n"
         let doc = compile_yaml(".lando.yml", yaml, "template-demo", Scope {})?
         assert doc.value.encode() == "{\"name\":\"template-demo\",\"services\":{\"node-0\":{\"type\":\"node:22\"},\"node-1\":{\"type\":\"node:24\"}}}"
@@ -191,7 +191,7 @@ test "template lando renders if and for before yaml" {
 }
 
 test "an empty secret key is a validation error" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: s\nservices:\n  web:\n    type: node:22\n    environment: { D: \"$${secret:}\" }\n"
 
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
@@ -201,7 +201,7 @@ test "an empty secret key is a validation error" {
 }
 
 test "an invalid secret identifier is a ConfigExpressionError" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: s\nservices:\n  web:\n    type: node:22\n    environment: { E: \"$${secret:a b}\" }\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
         assert err.tag == "ConfigExpressionError"
@@ -210,7 +210,7 @@ test "an invalid secret identifier is a ConfigExpressionError" {
 }
 
 test "secrets outside binding and command sites are refused" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "name: s\nservices:\n  web: { type: node:22, labels: { a: \"$${secret:X}\" } }\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
         assert err.tag == "LandofileValidationError"
@@ -219,7 +219,7 @@ test "secrets outside binding and command sites are refused" {
 }
 
 test "a whole-file template names the missing value and its line" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, LandofileRead } {
         let yaml = "template: lando\nname: s6\nservices:\n{% if true %}\n  web: { type: node:22 }\n{% endif %}\n{% for x in ['a','b'] %}\n  s{{ x }}: { type: node:22 }\n{% endfor %}\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "s6", Scope {}) else { assert false; return }
         assert err.tag == "LandofileParseError"

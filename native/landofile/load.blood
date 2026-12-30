@@ -69,7 +69,7 @@ priv fn read_landofile_text(path: str) -> str needs { std.sys.Fs } fails { std.s
     utf8_lossy(std.sys.Fs.read(path)?)
 }
 
-priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env, LandofileRead } fails { Error, std.sys.IoError } {
     let entries = std.sys.Fs.list(root)?
     let files: Vec<str> = []
     let layers: Vec<str> = []
@@ -96,12 +96,12 @@ priv fn load_directory(root: str) -> Document needs { std.sys.Fs, std.sys.Env } 
     }
     let parts = root.split("/")
     let name = if parts.is_empty() { root.clone() } else { parts[parts.len() - 1].clone() }
-    let loaded = compile_contents(files, layers, contents, name)?
+    let loaded = compile_contents(files, layers, contents, name, std.sys.Fs.resolve(root)?)?
     loaded.root = root.clone()
     loaded
 }
 
-pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env } {
+pub fn load(input: ProjectInput) -> LoadReport needs { std.sys.Fs, std.sys.Env, LandofileRead } {
     match input {
         .OnDisk { root } => {
             try {

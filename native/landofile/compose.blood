@@ -288,12 +288,15 @@ priv fn layer_digest(content: str) -> str {
     "sha256:${std.enc.hex_str(std.crypto.sha256(content))}"
 }
 
-priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, file: str, move sources: Vec<AuthoredSource>, move deps: Vec<Dependency>) -> Document fails { Error } {
+priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, file: str, move sources: Vec<AuthoredSource>, move deps: Vec<Dependency>, disk: Option<str> = .None) -> Document
+    needs { std.sys.Fs, LandofileRead } fails { Error } {
     let scope = recipe_from_arena(doc, root)
     scope.env = env.env.clone()
     let pending: Vec<Site> = []
     let issues: Vec<Error> = []
-    let evaluated = eval_sites(mut doc, root, scope, [], mut pending, mut issues)?
+    let files = FileEvaluation { root: disk.clone() }
+    let evaluated = eval_sites(mut doc, root, scope, [], mut pending, mut issues, mut files)?
+    for dependency in files.dependencies { deps.push(dependency.clone()) }
     if issues.len() > 0 {
         return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
     }
@@ -339,7 +342,7 @@ priv fn require_clean(move doc: Document) -> Document fails { Error } {
     doc
 }
 
-priv fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+priv fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs, LandofileRead } fails { Error } {
     if file.ends_with(".ts") { fail Error.typescript(file) }
     let doc = config.document()
     let parsed = parsed_root(mut doc, file, "canonical", content, env)?
@@ -352,7 +355,7 @@ priv fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Docume
         move [.LocalFile { path: file.clone(), digest }])?)?
 }
 
-priv fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
+priv fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs, LandofileRead } fails { Error } {
     let doc = config.document()
     let current = 0u64
     let started = false
@@ -385,7 +388,7 @@ pub fn env_from_names(names: Vec<str>) -> Scope needs { std.sys.Env } {
     Scope { env }
 }
 
-priv fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str) -> Document needs { std.sys.Env, std.sys.Fs } fails { Error } {
+priv fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, disk: str) -> Document needs { std.sys.Env, std.sys.Fs, LandofileRead } fails { Error } {
     let doc = config.document()
     let roots: Vec<u64> = []
     let names: Vec<str> = []
@@ -419,5 +422,5 @@ priv fn compile_contents(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, 
     if issues.len() > 0 {
         return Document { root: folder.clone(), file: file.clone(), sources, dependencies: deps, issues }
     }
-    finish(mut doc, current, env, folder, file, move sources, move deps)?
+    finish(mut doc, current, env, folder, file, move sources, move deps, .Some(disk.clone()))?
 }

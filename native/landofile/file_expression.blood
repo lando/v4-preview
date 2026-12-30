@@ -1,0 +1,117 @@
+namespace landofile
+
+priv struct FileEvaluation {
+    root: Option<str> = .None,
+    dependencies: Vec<Dependency> = [],
+}
+
+priv struct FileCall { authored: str, decoder: str, importing: bool }
+
+priv fn file_call(template: Template) -> Option<FileCall> {
+    if !template.whole || template.pieces.len() != 1 { return .None }
+    let .Code(.Call { callee, args }) = template.pieces[0] else { return .None }
+    if (callee != "load" && callee != "import") || args.len() < 1 || args.len() > 2 { return .None }
+    let .Literal(.Str(authored)) = args[0] else { return .None }
+    let decoder = if args.len() == 2 {
+        let .Literal(.Str(explicit)) = args[1] else { return .None }
+        explicit.clone()
+    } else if authored.ends_with(".json") { "json" }
+    else if authored.ends_with(".yml") || authored.ends_with(".yaml") { "yaml" }
+    else if authored.ends_with(".jsonc") { "jsonc" }
+    else if authored.ends_with(".json5") { "json5" }
+    else if authored.ends_with(".jsonl") || authored.ends_with(".ndjson") { "jsonl" }
+    else if authored.ends_with(".toml") { "fromToml" }
+    else { "text" }
+    .Some(FileCall { authored: authored.clone(), decoder, importing: callee == "import" })
+}
+
+priv fn load_unreadable(file: str, authored: str) -> Error {
+    Error.syntax(file, "Landofile load could not read $authored.", "Point load/import at a readable local file.")
+}
+
+pub extern service LandofileRead {
+    fn read(path: [u8], mut bytes: [u8]) -> u64 = "lando_read_load_file_v1"
+}
+
+priv fn load_file_bytes(path: str, source: config.Node, authored: str) -> Vec<u8>
+    needs { std.sys.Fs, LandofileRead } fails { Error } {
+    let info = std.sys.Fs.lstat(path) ?? fail load_unreadable(source.file, authored)
+    if !(info.kind is .File) { fail load_unreadable(source.file, authored) }
+    let limit = 1_048_576u64
+    if info.len > limit {
+        fail Error { tag: "LandofileLoadLimitError", file: source.file.clone(),
+            message: "Landofile load file $authored is ${info.len} bytes, over the $limit-byte limit.",
+            remediation: "Use a smaller local file." }
+    }
+    let bytes = Vec.filled(info.len, 0u8)
+    let status = LandofileRead.read(path, mut bytes)
+    if status != 0 { fail load_unreadable(source.file, authored) }
+    bytes
+}
+
+priv fn has_file_binding(value: std.json.Value) -> bool {
+    if value is .List(items) {
+        for i in 0..items.len() { if has_file_binding(items[i]) { return true } }
+    }
+    if value is .Object { values, .. } {
+        if object_get(value, "_tag") is .Some(.Str(tag)) &&
+            ["SecretRef", "BoundText", "RouteText", "ImportRef", "FileRef"].to_vec().contains(tag) { return true }
+        for i in 0..values.len() { if has_file_binding(values[i]) { return true } }
+    }
+    false
+}
+
+priv fn decode_file_value(call: FileCall, bytes: Vec<u8>, source: config.Node, physical: str) -> std.json.Value fails { Error } {
+    let text = std.text.from_utf8_slice(bytes) ?? fail Error.syntax(source.file,
+        "Landofile load file $physical is not valid UTF-8 text.",
+        "Use the bytes decoder for binary content or provide UTF-8 text.")
+    if text.starts_with("\u{feff}") { text = text[3..].clone() }
+    let fix = "Fix the ${call.decoder} source file or use a different Landofile decoder."
+    match call.decoder {
+        "text" => json_str(text),
+        "json" => std.json.Value.parse(text) ?? fail Error.syntax(source.file, "Landofile json decoder failed.", fix),
+        "yaml" | "fromYaml" => {
+            let doc = config.document()
+            let id = config.parse(mut doc, physical, source.layer, text) ??
+                fail Error.syntax(source.file, "Landofile ${call.decoder} decoder failed.", fix)
+            from_config(doc, id)
+        },
+        _ => fail Error.unsupported(source.file, "", "Landofile ${call.decoder} decoder is not available."),
+    }
+}
+
+priv fn evaluate_file(mut state: FileEvaluation, call: FileCall, source: config.Node, path: Vec<PathPart>) -> std.json.Value
+    needs { std.sys.Fs, LandofileRead } fails { Error } {
+    let .Some(root) = state.root else { fail load_unreadable(source.file, call.authored) }
+    let parent = std.path.parent(source.file) ?? root.clone()
+    let wanted = if std.path.is_abs(call.authored) { call.authored.clone() } else { std.path.join(parent, call.authored) }
+    let physical = std.sys.Fs.resolve(wanted) ?? fail load_unreadable(source.file, call.authored)
+    let relative = std.path.relative(root, physical)
+    if std.path.is_abs(call.authored) || std.path.is_abs(relative) || relative == ".." || relative.starts_with("../") {
+        fail Error { tag: "LandofileLoadOutsideRootError", file: source.file.clone(), path: format_path(path),
+            message: "Landofile load path ${call.authored} is outside the app root.",
+            remediation: "Move the file under the app root or run `lando config set landofileLoad.allowOutsideRoot true`." }
+    }
+    let bytes = load_file_bytes(physical, source, call.authored)?
+    let value = decode_file_value(call, bytes, source, physical)?
+    if has_file_binding(value) {
+        fail Error.unsupported(source.file, format_path(path), "Reserved binding objects from load/import are not supported.")
+    }
+    let hash = std.enc.hex_str(std.crypto.sha256(bytes))
+    state.dependencies.push(.LocalFile { path: physical.clone(), digest: "sha256:$hash" })
+    if !call.importing { return value }
+    if path.len() != 6 || path_key_at(path, 0) != "services" || path_key_at(path, 2) != "tls" ||
+        path_key_at(path, 3) != "ca" || path_key_at(path, 4) != "certs" || !(path[5] is .Index(_)) {
+        fail Error { tag: "LandofileImportRefMisuseError", file: source.file.clone(),
+            message: "import() is not accepted at ${format_path(path)}.",
+            remediation: "Use load() for plain values, or move import() into the services.<name>.tls.ca.certs list." }
+    }
+    let parts = call.authored.split("/")
+    let reference = json_object()
+    reference = object_put(reference, "_tag", json_str("ImportRef"))
+    reference = object_put(reference, "path", json_str(call.authored.clone()))
+    reference = object_put(reference, "basename", json_str(parts[parts.len() - 1].clone()))
+    reference = object_put(reference, "checksum", json_str(hash))
+    reference = object_put(reference, "layer", json_str(source.layer.clone()))
+    object_put(reference, "value", value)
+}

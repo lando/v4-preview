@@ -2,5 +2,5 @@ Package {
     name: "landofile_cli"
     entry: "landofile_cli.main"
     caps: [.Fs, .Stdio, .Env]
-    deps: [Dep { name: "landofile", caps: [.Fs, .Env] }]
+    deps: [Dep { name: "landofile", caps: [.Fs, .Env], allow_ffi: true }]
 }

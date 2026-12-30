@@ -88,7 +88,7 @@ priv fn fail_issues(file: str, issues: Vec<landofile.Issue>) -> u8 needs { std.s
     1
 }
 
-priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError } {
+priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, landofile.LandofileRead } fails { std.sys.IoError } {
     if args.len() == 0 || args[0] != "load" {
         std.sys.Stdio.eprintln("Usage: landofile load DIRECTORY")
         return 2
@@ -121,7 +121,7 @@ priv fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    try { run(std.os.args())? } catch {
+    try { provide { landofile.LandofileRead } { run(std.os.args())? } } catch {
         std.sys.IoError { .. } => {
             std.sys.Stdio.eprintln("{\"tag\":\"InputError\",\"message\":\"Check directory and file accessibility.\"}")
             2
