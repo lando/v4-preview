@@ -96,3 +96,14 @@ cleanup changes on engine identity, live-use tracking and journal failure tests.
 Native masks `x-data.pin` and `x-data.pwd` in `app:config` **resolved**, **raw**
 and **merged** views. The current TypeScript CLI prints their values. Names
 such as `pinned` and `pwdless` are not masked.
+
+Native starts global services one selection at a time and keeps the applied
+record's entries of every service it did not select. The TypeScript CLI drops
+the entries of siblings that are stopped or gone, which loses the record of
+what they ran as.
+
+When no router port is free, native reports the ports it tried and why each one
+failed, but does not name the program that holds them.
+
+A global `.lando.yml` with `events` is refused by name when a command starts
+global services, because native does not run global events.

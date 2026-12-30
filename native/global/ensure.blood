@@ -18,6 +18,10 @@ pub struct EnsuredServices {
 /// global app alone. A service that runs as planned is not touched. Commands
 /// that need the same service at once wait here, so one of them starts it. When
 /// this fails, each service it changed is back to what it was.
+///
+/// The engine must run already, and the command must hold the shared in-use lock.
+/// A caller may hold its own app's lock, but not the router or network lock. This
+/// publishes no routes, not even for a global service with a URL of its own.
 pub fn ensure_global_services(ctx: EnsureRuntimeContext, selection: Vec<str>) -> EnsuredServices
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
         engineapi.UnixConnector, provider_runtime.ImageProgress, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
