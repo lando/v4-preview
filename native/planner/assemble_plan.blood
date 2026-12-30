@@ -7,6 +7,8 @@ struct RoutePass {
 }
 
 fn apply_features(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let ordered = compose_feature_list(draft.base.clone(), draft.features.clone())
+    draft.features = ordered
     for feature in draft.features.clone() {
         let apply = feature.apply
         apply(ctx, mut draft)
@@ -187,7 +189,11 @@ fn service_names(document: Document) -> Vec<str> {
     names
 }
 
-pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
+pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Issue> {
+    match validate_claims(request.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
     let document = request.document.clone()
     let app_name = document.name.clone()
     let slug = normalize_app_slug(app_name.clone(), request.app_root.clone())
@@ -220,6 +226,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
     }
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
     let local_ca = route_pass.routes.len() > 0
+    apply_app_features(ctx, mut drafts)
     let services = Map.new<str, plan.ServicePlan>()
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
@@ -249,7 +256,7 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
     let plan_requires: Option<plan.GlobalRequirements> = if has_routes {
         .Some(plan.GlobalRequirements { global_services: ["traefik"] })
     } else { .None }
-    .Ok(plan.AppPlan {
+    let app_plan = plan.AppPlan {
         value_model: .Some(.V1),
         id: slug.clone(), name: app_name, slug, root: ctx.app_root.clone(),
         identity: .Some(identity), provider: "lando",
@@ -259,5 +266,13 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.AppPlan, Issue> {
         file_sync_policy: .Some(file_sync_policy),
         metadata, extensions, router: .Some(router), r#requires: plan_requires,
         events: Map.new<str, Vec<plan.EventStepPlan>>(),
-    })
+    }
+    let admitted = plan.admit(app_plan) catch {
+        plan.AdmissionError { .. } => return .Err(validation_issue(
+            ["plan", "admission"],
+            "Planned value is not executable.",
+            "Correct the planner output before admission.",
+        )),
+    }
+    .Ok(admitted)
 }

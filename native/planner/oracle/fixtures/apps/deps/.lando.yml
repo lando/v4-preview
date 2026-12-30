@@ -1,0 +1,8 @@
+name: deps
+services:
+  web:
+    type: node:22
+    port: 3000
+    depends_on: [assets]
+  assets:
+    type: static

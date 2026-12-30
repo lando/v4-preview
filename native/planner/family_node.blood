@@ -156,20 +156,10 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     let launchers = node_launchers()
     for launcher in launchers.clone() { add_launcher(mut draft, launcher) }
     prepare_authored_process(port, mut draft)
-    draft.features.push(feature_spec("lando.user-id", feature_noop))
-    draft.features.push(feature_spec("lando.storage", feature_noop))
-    draft.features.push(feature_spec("service-lando.node", apply_node_feature))
-    draft.features.push(feature_spec("lando.env", feature_env))
+    draft.features.push(feature_spec("service-lando.node", 600, apply_node_feature))
     if draft.config.package_cache != .Some(false) {
-        draft.features.push(feature_spec("service-lando.node-package-cache", apply_node_package_cache_feature))
+        draft.features.push(feature_spec("service-lando.node-package-cache", 750, apply_node_package_cache_feature))
     }
-    draft.features.push(feature_spec("lando.app-mount", feature_app_mount))
-    draft.features.push(feature_spec("lando.healthcheck", feature_noop))
-    draft.features.push(feature_spec("lando.certs", feature_certs))
-    draft.features.push(feature_spec("lando.security", feature_security))
-    draft.features.push(feature_spec("lando.ssh-agent", feature_ssh_agent))
-    draft.features.push(feature_spec("lando.host-proxy", feature_host_proxy))
-    draft.features.push(feature_spec("lando.user", feature_noop))
     for task in node_tooling_tasks(draft.name.clone()) { add_tooling_task(mut draft, task) }
     let provenance = Map.new<str, std.json.Value>()
     provenance.insert("node", json_object([
@@ -182,6 +172,8 @@ fn node_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: S
     .Ok(())
 }
 
+fn node_claims() -> Vec<str> { ["packageCache"] }
+
 pub fn node_family() -> Family {
-    Family { id: "node", resolve: node_family_resolve }
+    Family { id: "node", types: node_types, claims: node_claims, resolve: node_family_resolve }
 }

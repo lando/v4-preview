@@ -168,21 +168,13 @@ fn static_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
         project_user_default: true,
     }
     prepare_authored_process(port, mut draft)
-    draft.features.push(feature_spec("lando.user-id", feature_noop))
-    draft.features.push(feature_spec("lando.storage", feature_noop))
-    draft.features.push(feature_spec("service-lando.static", apply_static_feature))
-    draft.features.push(feature_spec("lando.env", feature_env))
-    draft.features.push(feature_spec("lando.app-mount", feature_app_mount))
-    draft.features.push(feature_spec("lando.healthcheck", feature_noop))
-    draft.features.push(feature_spec("lando.certs", feature_certs))
-    draft.features.push(feature_spec("lando.security", feature_security))
-    draft.features.push(feature_spec("lando.ssh-agent", feature_ssh_agent))
-    draft.features.push(feature_spec("lando.host-proxy", feature_host_proxy))
-    draft.features.push(feature_spec("lando.user", feature_noop))
+    draft.features.push(feature_spec("service-lando.static", 600, apply_static_feature))
     let _ = ctx
     .Ok(())
 }
 
+fn static_claims() -> Vec<str> { ["webroot"] }
+
 pub fn static_family() -> Family {
-    Family { id: "static", resolve: static_family_resolve }
+    Family { id: "static", types: static_types, claims: static_claims, resolve: static_family_resolve }
 }

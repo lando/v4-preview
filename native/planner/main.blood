@@ -49,12 +49,12 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
         checkDocument(input)?
         if load_plan_request(input) is .Some(request) {
             match resolve_plan(request) {
-                .Ok(app_plan) => {
-                    std.sys.Stdio.write_out(plan.encode(app_plan))?
+                .Ok(admitted) => {
+                    std.sys.Stdio.write_out(plan.encode(plan.ExecutablePlan.desired(admitted)))?
                     return 0u8
                 },
                 .Err(issue) => {
-                    std.sys.Stdio.eprintln(std.json.encode(issue.tag))
+                    std.sys.Stdio.eprintln(std.json.encode(issue))
                     return if issue.tag == "Unsupported" { 2u8 } else { 1u8 }
                 },
             }

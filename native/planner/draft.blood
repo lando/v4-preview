@@ -16,22 +16,16 @@ pub struct PlannerContext {
     pub capabilities: Capabilities,
 }
 
-pub struct ImageIdentity {
-    pub default_user: str = "",
-    pub homes: Map<str, str> = Map.new<str, str>(),
-    pub project_user_name: str = "",
-    pub project_user_uid: i64 = 0,
-    pub project_user_gid: i64 = 0,
-    pub project_user_default: bool = false,
-}
-
 pub struct FeatureSpec {
     pub id: str,
+    pub priority: u32,
     pub apply: fn(PlannerContext, mut ServiceDraft) -> (),
 }
 
 pub struct Family {
     pub id: str,
+    pub types: fn() -> Vec<TypeDef>,
+    pub claims: fn() -> Vec<str>,
     pub resolve: fn(PlannerContext, ServiceConfig, mut ServiceDraft) -> std.Result<(), Issue>,
 }
 
@@ -74,6 +68,7 @@ pub struct BuildStepSpec {
     pub command: plan.CommandSpec,
     pub user: Option<str> = .None,
     pub advisory: Option<AdvisorySpec> = .None,
+    pub nested_command: bool = false,
 }
 
 pub struct EndpointSpec {

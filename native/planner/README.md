@@ -2,6 +2,14 @@
 
 The planner turns a resolved Landofile document plus host facts, provider capabilities and config into an `AppPlan` from `@lando/plan`. Only the finalizer (`assemble_plan.blood`) constructs `plan.ServicePlan` and `plan.AppPlan`, and only the boundary (`main.blood`) calls `plan.encode`.
 
+## What changed for family authors
+
+- **Field accounting.** Broadcast a field only when the family implements it. Core-owned service fields live in `claims.blood`; a family adds its own keys in its `claims` function (`Family.claims`). Any raw document, service, route, build or mount key that is not claimed, or a claimed key with an unported shape, fails with tag `Unsupported` and the full path of the offending key before a plan is returned. Do not add a `ServiceConfig` field until the family claims and consumes it.
+- **Base features.** Families no longer repeat the eleven lando feature lines. Core composes base features by priority from `draft.base` (`features.blood: base_features`); a family appends only its own features with priorities and core merges by priority. Base `lando` owns user-id 300, storage 500, env 700, app-mount 800, healthcheck 900, certs 1000, security 1100, ssh-agent 1200, host-proxy 1250, user 2000. A non-lando base such as `l337` gets only what its family declares.
+- **App features.** `app_features.blood` defines the typed `AppFeature` hook. `declare_endpoints` runs after all service features and before route selection; `apply` runs after routes are computed and before service finalization. Both receive the full mutable draft list, so an app feature selects drafts by type or capability and mutates them (the LEMP PHP-FPM wire is the reference example). Register in `builtin_app_features`; do not edit the core.
+- **TypeDef data.** `service_types.blood` holds plain owned `TypeDef`/`ImageIdentity`/`FileRequest` records: exact IDs, versions/artifacts, extends, planned port and image identity. `lookup_type` tries the exact ID first, then the version fallback, so `node:99` reaches the node family and is refused by the family rather than by prefix matching. Families export their `types` table through `Family.types`; SDK plugin contributions should construct the same plain records without importing planner state.
+- **Admission.** `resolve_plan` admits its `AppPlan` through `plan.admit` before returning; callers encode `ExecutablePlan.desired`.
+
 ## Service family author guide
 
 A service family is one file plus one registration entry. Do not edit the draft, shared features or app assembly to add a family.
