@@ -1,0 +1,16 @@
+name: plan-codec-compose-build
+secrets:
+  build-token:
+    file: ./token.txt
+services:
+  build:
+    type: compose
+    build:
+      context: .
+      dockerfile: Dockerfile
+      secrets:
+        - build-token
+    secrets:
+      - build-token
+    tmpfs:
+      - /scratch

@@ -1187,3 +1187,415 @@ pub struct AppPlan {
     pub r#requires: Option<GlobalRequirements> = .None,
     pub events: Map<str, Vec<EventStepPlan>>,
 }
+
+pub struct ServiceDataTreePlannedUser {
+    pub target: str,
+    pub seeded_owners: Vec<str>,
+}
+
+pub struct ServiceDataTreeEachWriter {
+    pub target: str,
+}
+
+pub struct ServiceDataTreeRecordedPlannedUser {
+    pub target: str,
+    pub seeded_owners: Vec<str>,
+}
+
+pub enum ServiceDataTree {
+    PlannedUser { value: ServiceDataTreePlannedUser },
+    EachWriter { value: ServiceDataTreeEachWriter },
+    RecordedPlannedUser { value: ServiceDataTreeRecordedPlannedUser },
+}
+
+pub struct ServiceCaFile {
+    pub path: str,
+    pub digest: str,
+    pub archive_name: str,
+}
+
+pub struct ServiceBuildAcquisitionNpmIntegritySha224 {
+    pub hex: str,
+    pub file: Option<str> = .None,
+}
+
+pub struct ServiceBuildAcquisitionNpmIntegritySha256 {
+    pub hex: str,
+    pub file: Option<str> = .None,
+}
+
+pub struct ServiceBuildAcquisitionNpmIntegritySha384 {
+    pub hex: str,
+    pub file: Option<str> = .None,
+}
+
+pub struct ServiceBuildAcquisitionNpmIntegritySha512 {
+    pub hex: str,
+    pub file: Option<str> = .None,
+}
+
+pub enum ServiceBuildAcquisitionNpmIntegrity {
+    Sha224 { value: ServiceBuildAcquisitionNpmIntegritySha224 },
+    Sha256 { value: ServiceBuildAcquisitionNpmIntegritySha256 },
+    Sha384 { value: ServiceBuildAcquisitionNpmIntegritySha384 },
+    Sha512 { value: ServiceBuildAcquisitionNpmIntegritySha512 },
+}
+
+pub struct ServiceBuildAcquisitionNpm {
+    pub name: str,
+    pub version: str,
+    pub context_name: str,
+    pub destination: str,
+    pub integrity: Option<ServiceBuildAcquisitionNpmIntegrity> = .None,
+}
+
+pub struct ServiceBuildAcquisitionFile {
+    pub url: str,
+    pub sha256: str,
+    pub context_name: str,
+    pub path: str,
+    pub executable: bool,
+}
+
+pub struct ServiceBuildAcquisitionGit {
+    pub url: str,
+    pub r#ref: Option<str> = .None,
+    pub context_name: str,
+    pub destination: str,
+}
+
+pub enum ServiceBuildAcquisition {
+    Npm { value: ServiceBuildAcquisitionNpm },
+    File { value: ServiceBuildAcquisitionFile },
+    Git { value: ServiceBuildAcquisitionGit },
+}
+
+@derive(Copy, Eq, Show)
+pub enum BuildStepAdvisoryCode { LANDOSERVICECATRUSTNOTINSTALLED }
+
+pub struct BuildStepAdvisory {
+    pub code: BuildStepAdvisoryCode,
+    pub message: str,
+    pub remediation: str,
+}
+
+pub struct ServiceBuildStep {
+    pub id: Option<str> = .None,
+    pub phase: str,
+    pub command: CommandSpec,
+    pub user: Option<str> = .None,
+    pub build_key_inputs: Option<Map<str, std.json.Value>> = .None,
+    pub ca_files: Option<Vec<ServiceCaFile>> = .None,
+    pub later_step_environment: Option<Map<str, str>> = .None,
+    pub acquisitions: Option<Vec<ServiceBuildAcquisition>> = .None,
+    pub depends_on: Option<Vec<str>> = .None,
+    pub advisory: Option<BuildStepAdvisory> = .None,
+}
+
+pub struct ServiceFeatures {
+    pub feature_ids: Option<Vec<str>> = .None,
+    pub data_trees: Option<Vec<ServiceDataTree>> = .None,
+    pub build_steps: Option<Vec<ServiceBuildStep>> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum EffectiveToolingVersion { V2 }
+
+@derive(Copy, Eq, Show)
+pub enum CompiledToolingTaskWhenStopped { Start, Park }
+
+@derive(Copy, Eq, Show)
+pub enum CompiledToolingTaskCmdsObjectWhenStopped { Start, Park }
+
+pub struct CompiledToolingTaskCmdsObject {
+    pub service: Option<str> = .None,
+    pub dir: Option<str> = .None,
+    pub user: Option<str> = .None,
+    pub env: Option<Map<str, EnvironmentValue>> = .None,
+    pub when_stopped: Option<CompiledToolingTaskCmdsObjectWhenStopped> = .None,
+    pub cmd: str,
+}
+
+pub enum CompiledToolingTaskCmds {
+    String { value: str },
+    Object { value: CompiledToolingTaskCmdsObject },
+}
+
+@derive(Copy, Eq, Show)
+pub enum CompiledToolingTaskFlagsValueSensitive { Yes }
+
+pub struct CompiledToolingTaskFlagsValuePrompt {
+    pub message: str,
+}
+
+@derive(Copy, Eq, Show)
+pub enum DeprecationNoticeSeverity { Info, Warn, Error }
+
+pub struct DeprecationNotice {
+    pub since: str,
+    pub remove_in: Option<str> = .None,
+    pub severity: Option<DeprecationNoticeSeverity> = .None,
+    pub replacement: Option<str> = .None,
+    pub note: str,
+    pub docs_url: Option<str> = .None,
+    pub ticket: Option<str> = .None,
+}
+
+pub struct CompiledToolingTaskFlagsValue {
+    pub alias: Option<str> = .None,
+    pub choices: Option<Vec<str>> = .None,
+    pub boolean: Option<bool> = .None,
+    pub required: Option<bool> = .None,
+    pub sensitive: Option<CompiledToolingTaskFlagsValueSensitive> = .None,
+    pub description: Option<str> = .None,
+    pub r#default: Option<std.json.Value> = .None,
+    pub prompt: Option<CompiledToolingTaskFlagsValuePrompt> = .None,
+    pub deprecated: Option<DeprecationNotice> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum CompiledToolingTaskArgsValueSensitive { Yes }
+
+pub struct CompiledToolingTaskArgsValuePrompt {
+    pub message: str,
+}
+
+pub struct CompiledToolingTaskArgsValue {
+    pub choices: Option<Vec<str>> = .None,
+    pub order: Option<i64> = .None,
+    pub sensitive: Option<CompiledToolingTaskArgsValueSensitive> = .None,
+    pub description: Option<str> = .None,
+    pub required: Option<bool> = .None,
+    pub r#default: Option<std.json.Value> = .None,
+    pub prompt: Option<CompiledToolingTaskArgsValuePrompt> = .None,
+    pub deprecated: Option<DeprecationNotice> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum CompiledToolingTaskArguments { No }
+
+@derive(Copy, Eq, Show)
+pub enum CompiledToolingTaskVarsValueObjectSensitive { Yes }
+
+pub struct CompiledToolingTaskVarsValueObject {
+    pub sh: str,
+    pub service: Option<str> = .None,
+    pub env: Option<Map<str, EnvironmentValue>> = .None,
+    pub sensitive: Option<CompiledToolingTaskVarsValueObjectSensitive> = .None,
+}
+
+pub enum CompiledToolingTaskVarsValue {
+    String { value: str },
+    Number { value: f64 },
+    Boolean { value: bool },
+    Object { value: CompiledToolingTaskVarsValueObject },
+}
+
+pub struct CompiledToolingTask {
+    pub service: Option<str> = .None,
+    pub dir: Option<str> = .None,
+    pub user: Option<str> = .None,
+    pub env: Option<Map<str, EnvironmentValue>> = .None,
+    pub when_stopped: Option<CompiledToolingTaskWhenStopped> = .None,
+    pub disabled: Option<bool> = .None,
+    pub description: Option<str> = .None,
+    pub summary: Option<str> = .None,
+    pub cmd: Option<CommandSpec> = .None,
+    pub cmds: Option<Vec<CompiledToolingTaskCmds>> = .None,
+    pub flags: Option<Map<str, CompiledToolingTaskFlagsValue>> = .None,
+    pub args: Option<Map<str, CompiledToolingTaskArgsValue>> = .None,
+    pub arguments: Option<CompiledToolingTaskArguments> = .None,
+    pub wrapper: Option<bool> = .None,
+    pub destructive: Option<bool> = .None,
+    pub vars: Option<Map<str, CompiledToolingTaskVarsValue>> = .None,
+    pub deprecated: Option<DeprecationNotice> = .None,
+}
+
+pub struct EffectiveToolingLauncherServicesValue {
+    pub service_type_id: str,
+    pub launchers: Option<Map<str, Vec<str>>> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SourceLocationLandofileLayer { Base, Dist, Upstream, Canonical, Local, User }
+
+pub enum SourceLocationLandofilePath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationLandofile {
+    pub file: str,
+    pub layer: SourceLocationLandofileLayer,
+    pub path: Vec<SourceLocationLandofilePath>,
+}
+
+pub enum SourceLocationProjectFilePath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationProjectFile {
+    pub file: str,
+    pub path: Vec<SourceLocationProjectFilePath>,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SourceLocationConfigLayer { ConfigFile, ConfigDropIn }
+
+pub enum SourceLocationConfigPath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationConfig {
+    pub layer: SourceLocationConfigLayer,
+    pub file: str,
+    pub path: Vec<SourceLocationConfigPath>,
+}
+
+pub enum SourceLocationScriptPath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationScript {
+    pub file: str,
+    pub path: Vec<SourceLocationScriptPath>,
+}
+
+pub enum SourceLocationRecipePath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationRecipe {
+    pub recipe: str,
+    pub file: Option<str> = .None,
+    pub path: Vec<SourceLocationRecipePath>,
+}
+
+pub enum SourceLocationEnvPath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationEnv {
+    pub variable: str,
+    pub path: Vec<SourceLocationEnvPath>,
+}
+
+pub enum SourceLocationHostPath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationHost {
+    pub path: Vec<SourceLocationHostPath>,
+}
+
+pub enum SourceLocationDefaultPath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct SourceLocationDefault {
+    pub path: Vec<SourceLocationDefaultPath>,
+}
+
+pub enum SourceLocation {
+    Landofile { value: SourceLocationLandofile },
+    ProjectFile { value: SourceLocationProjectFile },
+    Config { value: SourceLocationConfig },
+    Script { value: SourceLocationScript },
+    Recipe { value: SourceLocationRecipe },
+    Env { value: SourceLocationEnv },
+    Host { value: SourceLocationHost },
+    Default { value: SourceLocationDefault },
+}
+
+pub struct ToolingOriginKnown {
+    pub source: SourceLocation,
+}
+
+pub struct ToolingOriginUnknown {
+
+}
+
+pub enum ToolingOrigin {
+    Known { value: ToolingOriginKnown },
+    Unknown { value: ToolingOriginUnknown },
+}
+
+pub enum EffectiveToolingProvenanceValueOverridesPath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct EffectiveToolingProvenanceValueOverrides {
+    pub path: Vec<EffectiveToolingProvenanceValueOverridesPath>,
+    pub origin: ToolingOrigin,
+}
+
+pub struct EffectiveToolingProvenanceValue {
+    pub origin: ToolingOrigin,
+    pub overrides: Vec<EffectiveToolingProvenanceValueOverrides>,
+    pub service_type_id: Option<str> = .None,
+}
+
+pub struct EffectiveTooling {
+    pub version: Option<EffectiveToolingVersion> = .None,
+    pub tasks: Map<str, CompiledToolingTask>,
+    pub internal_names: Vec<str>,
+    pub connection_clients: Option<Map<str, str>> = .None,
+    pub launcher_services: Option<Map<str, EffectiveToolingLauncherServicesValue>> = .None,
+    pub provenance: Option<Map<str, EffectiveToolingProvenanceValue>> = .None,
+    pub collisions: Option<Map<str, Vec<str>>> = .None,
+    pub disabled_sources: Option<Map<str, str>> = .None,
+}
+
+pub enum InvocationSitePath {
+    String { value: str },
+    Integer { value: i64 },
+}
+
+pub struct InvocationSite {
+    pub id: str,
+    pub path: Vec<InvocationSitePath>,
+    pub source: SourceLocation,
+    pub template: std.json.Value,
+    pub expression: str,
+    pub captures: Map<str, std.json.Value>,
+}
+
+pub struct InvocationAuthority {
+    pub sites: Vec<InvocationSite>,
+    pub environment_sites: Option<Vec<InvocationSite>> = .None,
+}
+
+pub struct EnvironmentKeys {
+    pub keys: Vec<str>,
+}
+
+pub struct DependencyEnvironment {
+    pub kind: str,
+    pub consumers: Vec<str>,
+    pub inputs: Option<str> = .None,
+}
+
+pub struct GpgAgent {
+    pub forward: bool,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SshAgentMode { Sidecar, Host }
+
+pub struct SshAgent {
+    pub mode: SshAgentMode,
+}
+
+@derive(Copy, Eq, Show)
+pub enum CommandSupervision { ServiceRun }
+
+@derive(Copy, Eq, Show)
+pub enum CertsProvenance { None, Custom }
