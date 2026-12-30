@@ -26,7 +26,6 @@ import { makeTargetReads } from "./target-reads.ts";
 import { getState, respond, respondContended, storeRefusal } from "./target-response.ts";
 import { makeTargetUses } from "./target-uses.ts";
 import { perform } from "./work.ts";
-import { finishQuiescedStop } from "./work-failure.ts";
 
 type Dispatch = {
   readonly origin: WorkspaceOrigin;
@@ -192,17 +191,6 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
             preflight = undefined;
             const result = admission.value;
             if (result._tag !== "Work") return yield* respond(result, input);
-            // Quiescence can satisfy a stop that need not dispatch, but cannot resolve an outstanding token.
-            if (
-              intent.method === "stop" &&
-              (found.workspace?.state === "stopped" ||
-                visit?.outcome === "expiry-settled" ||
-                found._tag === "Resume") &&
-              result.journal.pending === undefined
-            ) {
-              const stopped = yield* finishQuiescedStop({ bucket, lifecycle, intent }, result);
-              if (stopped !== undefined) return stopped;
-            }
             return yield* perform(
               {
                 bucket,

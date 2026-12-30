@@ -14,14 +14,19 @@ import type { WorkspaceGitCapability, WorkspaceLifecycleCapability } from "./cap
 import { workspaceClient } from "./client.ts";
 import type { RecordedWorkspace } from "./client-list.ts";
 import type { WorkspaceScope } from "./intent.ts";
-import { type CreateWorkspaceOptions, createWorkspace } from "./local/lifecycle.ts";
+import {
+  type CreateWorkspaceOptions,
+  type WorkspacePowerOptions,
+  changeWorkspacePower,
+  createWorkspace,
+} from "./local/lifecycle.ts";
 import { workspaceDetails, workspaceHead, workspaceObserver } from "./local/observe.ts";
 import type { ProjectLocation } from "./local/project.ts";
 import { unavailable } from "./receipts.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
 export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
-export type { CreateWorkspaceOptions } from "./local/lifecycle.ts";
+export type { CreateWorkspaceOptions, WorkspacePowerOptions } from "./local/lifecycle.ts";
 export type { WorkspaceDetails } from "./local/observe.ts";
 export { type ProjectLocation, whereAmI } from "./local/project.ts";
 
@@ -261,8 +266,13 @@ export const openLocalWorkspaceReads = Effect.fn("Workspaces.openLocalReads")(fu
 export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
   const paths = yield* PathsService;
   const env = (yield* resolveScopedHostEnv()) ?? {};
-  const inventory = inventoryEffect("apps:workspace:create", "lando workspace:list", env, paths);
+  const inventory = (method: "create" | "start" | "stop") =>
+    inventoryEffect(`apps:workspace:${method}`, "lando workspace:list", env, paths);
   return {
-    create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory),
+    create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory("create")),
+    start: (options: WorkspacePowerOptions) =>
+      changeWorkspacePower(location.projectRoot, { method: "start", ...options }, inventory("start")),
+    stop: (options: WorkspacePowerOptions) =>
+      changeWorkspacePower(location.projectRoot, { method: "stop", ...options }, inventory("stop")),
   };
 });

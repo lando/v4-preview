@@ -90,13 +90,17 @@ test.each(["prune refused", "destroy uncertain", "stop in between", "native with
         const refused = yield* Effect.result(h.run(competing));
 
         expect(refused).toMatchObject({ _tag: "Failure", failure: { reason: "invalid-state" } });
-        if (refused._tag === "Failure")
-          expect(refused.failure.remediation).toContain("workspace:remove --request");
+        if (!hostTakeover && refused._tag === "Failure")
+          expect(refused.failure.remediation).toContain("lando workspace:status one");
         expect(destroys).toBe(1);
         expect(h.checkouts.has(workspaceId)).toBe(true);
         expect(yield* h.target.status({ ...base, origin, requestId: remove.requestId })).toMatchObject({
           workspace: { state: "partial", generation: 3 },
           pending: { delivery: "unfinished", completed: unknownDestroy ? [] : ["destroy"] },
+          next: [
+            { kind: "inspect", id: "apps:workspace:status" },
+            { kind: "resume", id: "apps:workspace:remove", flags: { request: "original-remove" } },
+          ],
         });
         if (scenario === "prune refused") {
           guardRefusal = new WorkspaceUnavailableError({
