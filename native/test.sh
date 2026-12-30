@@ -7,7 +7,6 @@ BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 -B engineapi/test.py
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B provider/runtime/test.py
-.local/blood/blood --frozen build landofile.main --release -o dist/landofile
 python3 -B acceptance/oracle/corpus.py check dist/landofile
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
