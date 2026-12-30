@@ -171,6 +171,23 @@ fn php_policy(config: ServiceConfig, version: str, via: str) -> PhpPolicy {
     }
 }
 
+fn php_image_identity(config: ServiceConfig, policy: PhpPolicy) -> ImageIdentity {
+    if policy.artifact_source == "stock" { return php_identity() }
+    match config.image.clone() {
+        .Some(image) => {
+            if php_canonical_image(image).starts_with("docker.io/library/php:") {
+                let identity = php_identity()
+                identity.project_user_name = ""
+                identity.project_user_default = false
+                identity
+            } else {
+                ImageIdentity {}
+            }
+        },
+        .None => php_identity(),
+    }
+}
+
 fn php_policy_provenance(policy: PhpPolicy) -> std.json.Value {
     let base_family = if policy.base_kind == "known" {
         json_object([
@@ -544,15 +561,15 @@ fn apply_php_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     php_add_ini_and_config_mounts(ctx.clone(), config.clone(), version.clone(), policy.clone(), xdebug.clone(), mut draft)
     if xdebug.enabled {
         php_add_xdebug_env(config.clone(), mut draft)
-        if ctx.capabilities.host_reachability == "none" {
-            add_host_alias(mut draft, php_debugger_host_alias(), php_host_gateway_target())
-        }
+        add_host_alias(mut draft, php_debugger_host_alias(), php_host_gateway_target())
     }
     let port_num = match draft.planned_port { .Some(port) => port_number(port), .None => 0u64 }
     let tls_enabled = php_tls_enabled(config.clone(), via.clone(), policy.clone())
+    if via == "apache" {
+        env_text(mut draft, "APACHE_DOCUMENT_ROOT", webroot.clone())
+    }
     if policy.process_authority == "lando" {
         if via == "apache" {
-            env_text(mut draft, "APACHE_DOCUMENT_ROOT", webroot.clone())
             php_add_apache_build_steps(config.clone(), tls_enabled, mut draft)
             for file in php_error_page_files() {
                 php_add_inline_mount(ctx.clone(), config.clone(), mut draft, file.0.clone(), file.1.clone())
@@ -775,7 +792,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = .Some(webroot.clone())
     draft.resolved_document_root = .Some(webroot)
-    draft.image_identity = php_identity()
+    draft.image_identity = php_image_identity(config.clone(), policy.clone())
     for launcher in [LauncherSpec { name: ":php-local".clone(), argv: php_local_launcher() },
                      LauncherSpec { name: ":drupal-local".clone(), argv: php_drupal_local_launcher() }] {
         add_launcher(mut draft, launcher)
@@ -795,6 +812,44 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
 
 fn php_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     php_resolve_inner(ctx, config, mut draft)
+}
+
+fn php_tooling_declare(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+    let _ = drafts.len()
+}
+
+fn php_tooling_apply(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) {
+    let seen_xdebug = false
+    let seen_composer = false
+    for i in 0..drafts.len() {
+        let draft = drafts[i].clone()
+        if !draft.plan_type.starts_with("php:") {
+            drafts[i] = draft
+            continue
+        }
+        let kept = Vec.new<ToolingTaskSpec>()
+        for task in draft.tooling_tasks.clone() {
+            if task.name == "xdebug" {
+                if seen_xdebug { continue }
+                seen_xdebug = true
+            } else if task.name == "composer" {
+                if seen_composer { continue }
+                seen_composer = true
+            }
+            kept.push(task.clone())
+        }
+        let mut_draft = draft
+        mut_draft.tooling_tasks = kept
+        drafts[i] = mut_draft
+    }
+}
+
+pub fn php_tooling_feature() -> AppFeature {
+    AppFeature {
+        id: "service-lando.php.tooling".clone(),
+        declare_endpoints: php_tooling_declare,
+        apply: php_tooling_apply,
+    }
 }
 
 pub fn php_family() -> Family {

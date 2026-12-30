@@ -18,6 +18,18 @@ fn nginx_identity() -> ImageIdentity {
     }
 }
 
+fn nginx_identity_for(config: ServiceConfig) -> ImageIdentity {
+    let identity = nginx_identity()
+    let stock = match config.image.clone() {
+        .None => true,
+        .Some(image) => image == NGINX_DEFAULT_IMAGE,
+    }
+    if stock { return identity }
+    identity.project_user_name = ""
+    identity.project_user_default = false
+    identity
+}
+
 fn nginx_types() -> Vec<TypeDef> {
     [TypeDef {
         id: "nginx".clone(), family: "nginx".clone(), base: "lando".clone(),
@@ -323,7 +335,7 @@ fn nginx_family_resolve(ctx: PlannerContext, config: ServiceConfig, mut draft: S
     draft.app_mount_read_only = .Some(false)
     draft.resolved_webroot = .Some(webroot.clone())
     draft.resolved_document_root = .Some(webroot)
-    draft.image_identity = nginx_identity()
+    draft.image_identity = nginx_identity_for(config.clone())
     prepare_authored_process(port_number(port), mut draft)
     draft.features.push(feature_spec("service-lando.nginx", 600, apply_nginx_feature))
     let _ = ctx
