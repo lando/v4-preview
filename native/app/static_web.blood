@@ -1,0 +1,46 @@
+namespace app
+
+pub struct BundledStaticWeb {
+    pub preview: RecipeView,
+    pub service: str,
+    pub artifact: str,
+    pub documentRoot: str,
+    pub port: u64,
+}
+
+// Accept only the unmodified bundled recipe and an explicit one-service start.
+// The preview and neutral service facts are projections of the same Desired.
+pub fn bundledStaticWeb(id: str, name: str, domain: str, requested: Vec<str>) -> BundledStaticWeb
+    fails { Issue, SelectionError } {
+    if id != "hugo" || requested != ["web"] {
+        fail unsupported("bundled static service", "Select only web from the bundled Hugo defaults.")
+    }
+    let desired = fromRecipe(id, name, domain)?
+    if desired.targets(.Start, requested)? != ["web"] {
+        fail unsupported("bundled static service", "Select a standalone static frontend.")
+    }
+    for planned in desired.graph.services {
+        if planned.config.name != "web" { continue }
+        let .Some(settings) = planned.config.settings else { break }
+        let .Some(port) = planned.plannedPort else { break }
+        let service = planned.config
+        if service.reference != "static:nginx" || planned.typeId != "static" || !planned.readyProbe ||
+            !planned.dependsOn.is_empty() || service.disableEndpoints || !service.image.is_empty() ||
+            !service.command.is_empty() || !service.shell.is_empty() || service.port.is_some() ||
+            !service.ports.is_empty() || !service.volumes.is_empty() ||
+            settings.mountTarget != "/app" || settings.webroot != "public" ||
+            settings.disableAppMount || !settings.environment.is_empty() ||
+            !settings.appSteps.is_empty() || !settings.artifactSteps.is_empty() ||
+            settings.allowOverride {
+            break
+        }
+        return BundledStaticWeb {
+            preview: recipeView(desired.graph, [])?,
+            service: planned.config.name.clone(),
+            artifact: planned.artifact.clone(),
+            documentRoot: "/app/${settings.webroot}",
+            port,
+        }
+    }
+    fail unsupported("bundled static service", "Use the stock Hugo nginx frontend.")
+}

@@ -1,0 +1,114 @@
+namespace provider
+
+@derive(std.Json)
+pub struct StaticFile {
+    pub target: str,
+    pub content: str,
+    pub mode: u64 = 292,
+}
+
+@derive(std.Json)
+pub enum StaticMountSource { ProjectRoot, ServiceHomeStore, BundledInline }
+
+@derive(std.Json)
+pub struct StaticMount {
+    pub source: StaticMountSource,
+    pub target: str,
+    pub readOnly: bool,
+}
+
+@derive(std.Json)
+pub struct StaticTcpHealth {
+    pub port: u64,
+    pub intervalSeconds: u64,
+    pub timeoutSeconds: u64,
+    pub retries: u64,
+    pub startPeriodSeconds: u64,
+}
+
+@derive(std.Json)
+pub enum StaticPreparation {
+    ResolveImage, PrepareProjectUser, ResolveMountSources, MaterializeInlineFiles, ResolveEnvironment, ResolveRuntimeRouting,
+    VerifyEngineAndNetworkOwnership, ResolveHostAliasesAndPlacement, ObtainProviderConsent
+}
+
+// A detached projection of desired container intent. The reference tag,
+// mount intents and TCP probe carry no image, filesystem or runtime evidence.
+@derive(std.Json)
+pub struct StaticEndpoint {
+    pub name: str,
+    pub protocol: str,
+    pub port: u64,
+    pub primary: bool,
+}
+
+@derive(std.Json)
+pub struct StaticDescriptorSummary {
+    pub service: str,
+    pub artifact: str,
+    pub typeId: str,
+    pub declaredType: str,
+    pub documentRoot: str,
+    pub workingDirectory: str,
+    pub init: bool,
+    pub endpoint: StaticEndpoint,
+    pub projectUserLauncher: bool,
+    pub mounts: Vec<StaticMount>,
+    pub health: StaticTcpHealth,
+    pub deferred: Vec<StaticPreparation>,
+}
+
+@derive(std.Json)
+pub struct StaticDescriptorView {
+    pub summary: StaticDescriptorSummary,
+    pub launcher: Vec<str>,
+    pub inlineFiles: Vec<StaticFile>,
+}
+
+pub struct StaticDescriptor { priv desired: StaticDescriptorView }
+
+pub fn StaticDescriptor.summary(descriptor: StaticDescriptor) -> StaticDescriptorSummary {
+    descriptor.desired.summary.clone()
+}
+
+pub fn StaticDescriptor.preview(descriptor: StaticDescriptor) -> StaticDescriptorView {
+    descriptor.desired.clone()
+}
+
+// This closed descriptor contains only upstream default assets and validated
+// scalar facts. It has no host path, selected engine, or operation authority.
+pub fn bundledStaticDescriptor(service: str, artifact: str, documentRoot: str, port: u64) -> Option<StaticDescriptor> {
+    if service != "web" || artifact != "nginx:1.30-alpine" || documentRoot != "/app/public" || port != 80 {
+        return .None
+    }
+    let assets = bundled_static_inline()
+    let targets: Vec<str> = [
+        "/etc/nginx/conf.d/default.conf", "/usr/share/lando/errors/403.html", "/usr/share/lando/errors/404.html",
+    ]
+    if assets.len() != targets.len() { return .None }
+    let mounts: Vec<StaticMount> = [
+        StaticMount { source: .ProjectRoot, target: "/app", readOnly: true },
+        StaticMount { source: .ServiceHomeStore, target: "/root", readOnly: false },
+    ]
+    for i in 0..assets.len() {
+        let file = assets[i]
+        if file.target != targets[i] || file.mode != 292 { return .None }
+        mounts.push(StaticMount { source: .BundledInline, target: file.target.clone(), readOnly: true })
+    }
+    .Some(StaticDescriptor { desired: StaticDescriptorView {
+        summary: StaticDescriptorSummary {
+            service: service.clone(), artifact: artifact.clone(), typeId: "static", declaredType: "static:nginx",
+            documentRoot: documentRoot.clone(), workingDirectory: "/app", init: true,
+            endpoint: StaticEndpoint { name: "web", protocol: "http", port, primary: true },
+            projectUserLauncher: true, mounts,
+            health: StaticTcpHealth { port, intervalSeconds: 10, timeoutSeconds: 5, retries: 5, startPeriodSeconds: 10 },
+            deferred: [
+                .ResolveImage, .PrepareProjectUser, .ResolveMountSources, .MaterializeInlineFiles,
+                .ResolveEnvironment, .ResolveRuntimeRouting, .VerifyEngineAndNetworkOwnership,
+                .ResolveHostAliasesAndPlacement, .ObtainProviderConsent,
+            ],
+        },
+        launcher: bundled_static_launcher(),
+        inlineFiles: assets,
+    } })
+}

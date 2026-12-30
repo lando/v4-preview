@@ -1,0 +1,23 @@
+namespace descriptorcheck
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let .Some(web) = selected("hugo", ["web"]) else { return 1 }
+    let .Some(descriptor) = provider.bundledStaticDescriptor(web.service, web.artifact, web.documentRoot, web.port)
+        else { return 2 }
+    if selected("jekyll", ["web"]).is_some() || selected("hugo", []).is_some() ||
+        selected("hugo", ["builder"]).is_some() || selected("hugo", ["web", "builder"]).is_some() { return 3 }
+    if provider.bundledStaticDescriptor("builder", web.artifact, web.documentRoot, web.port).is_some() ||
+        provider.bundledStaticDescriptor(web.service, "foreign", web.documentRoot, web.port).is_some() ||
+        provider.bundledStaticDescriptor(web.service, web.artifact, "/app/other", web.port).is_some() ||
+        provider.bundledStaticDescriptor(web.service, web.artifact, web.documentRoot, 8080).is_some() { return 4 }
+    let detached = descriptor.summary()
+    detached.artifact = "foreign"
+    if descriptor.summary().artifact != web.artifact { return 5 }
+    std.sys.Stdio.write_out(std.json.encode(descriptor.preview())) ?? return 6
+    0
+}
+
+fn selected(id: str, services: Vec<str>) -> Option<app.BundledStaticWeb> {
+    let selected: Option<app.BundledStaticWeb> = try app.bundledStaticWeb(id, "fixture", "example.test", services)
+    selected
+}

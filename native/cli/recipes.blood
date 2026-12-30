@@ -163,6 +163,35 @@ priv fn node_preview(args: Vec<str>) -> Option<app.RecipeView> {
     .Some(view)
 }
 
+// Describes desired service inputs only. Host preparation and execution
+// are unavailable on this preview route.
+priv fn bundled_hugo_preview() -> Option<app.RecipeView> {
+    let planned: Option<app.BundledStaticWeb> = try app.bundledStaticWeb("hugo", "preview", "example.test", ["web"])
+    let .Some(web) = planned else { return .None }
+    let .Some(descriptor) = provider.bundledStaticDescriptor(web.service, web.artifact, web.documentRoot, web.port)
+        else { return .None }
+    let summary = descriptor.summary()
+    let mounts = Vec.new<app.Mount>()
+    for mount in summary.mounts {
+        let kind = match mount.source { .ProjectRoot => "bind", .ServiceHomeStore => "volume", .BundledInline => "inline" }
+        mounts.push(app.Mount { kind, target: mount.target.clone(), readOnly: mount.readOnly })
+    }
+    let view = web.preview
+    let services = Vec.new<app.ServiceView>()
+    for service in view.services {
+        let row = service.clone()
+        if row.name == summary.service {
+            row.typeId = summary.typeId.clone()
+            row.artifact = summary.artifact.clone()
+            row.port = .Some(summary.endpoint.port)
+            row.mounts = mounts.clone()
+        }
+        services.push(row)
+    }
+    view.services = services
+    .Some(view)
+}
+
 priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str>, inv: Invocation) -> support.Response {
     if inv.json_list || !inv.fields.is_empty() || inv.format != "json" && inv.format != "yaml" { return unsupported(inv) }
     let out = std.json.Writer.new()
@@ -211,7 +240,9 @@ priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str
             }
         } else {
             if args.len() != 2 { return unsupported(inv) }
-            let .Ok(view) = try app.inspectRecipe(row.id) else { return unsupported(inv) }
+            let preview: Option<app.RecipeView> = if row.id == "hugo" { bundled_hugo_preview() }
+                else { try app.inspectRecipe(row.id) }
+            let .Some(view) = preview else { return unsupported(inv) }
             if view.conclusive { status = "conclusive" }
             out.field("preview", view)
         }
