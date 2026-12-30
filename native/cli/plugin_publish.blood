@@ -1,0 +1,104 @@
+namespace lando
+
+@derive(std.Json)
+priv struct PublishPreview {
+    pluginName: str
+    pluginRoot: str
+    registry: str
+    tag: str
+    packageContents: Vec<str>
+    dryRun: bool = true
+    rebuilt: bool
+    tested: bool
+    published: bool = false
+    exitCode: u64 = 0
+}
+
+priv fn publish_invalid(inv: Invocation, message: str, remedy: str) -> support.Response needs { std.sys.Env, std.sys.Fs } {
+    let id = "meta:plugin:publish"
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "PluginPublishValidationError", body: message.clone(), remediation: remedy.clone(),
+    }), 1)
+}
+
+priv fn publish_registry(root: str, input: CommandInput) -> Option<str> needs { ProjectReader } fails { sdk.PluginError } {
+    if first_value(input, "registry") is .Some(url) { return .Some(url.clone()) }
+    // package.json is optional metadata only. Neither scripts nor exports enter the release.
+    let metadata = plugin_project(root, "package.json", 1_048_576)? ?? return .None
+    let doc = std.json.Value.parse(metadata) ?? fail .Manifest
+    let config = doc.get_view("publishConfig") ?? return .None
+    let url = config.get_view("registry") ?? return .None
+    .Some((url.as_str_view() ?? fail .Manifest).to_owned())
+}
+
+fn publish_plugin(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, sdk.PluginStore, sdk.PluginWorker, ProjectReader } {
+    let spec = load_spec(id) ?? return unsupported(inv)
+    let input = parse_command(spec, inv.rest)
+    if command_flags(id, input, inv) is .Some(error) { return error }
+    if input.positionals.get_view(0) is .Some(arg) { return unexpected_argument(id, id, arg, inv) }
+    let keys: Vec<str> = ["pluginName", "pluginRoot", "registry", "tag", "packageContents",
+        "dryRun", "rebuilt", "tested", "published", "exitCode"]
+    if inv.json_list && !inv.has_jq { return support.line(std.json.encode(keys)) }
+    if refused_output(id, spec, inv) is .Some(response) { return response }
+    if inv.fields.any({ field => field.contains(".") }) { return command_projection_error(id, inv, keys, "unknown_key") }
+    let root = std.sys.Fs.resolve(".") ?? return plugin_failure(id, inv, .Storage)
+    let release = match try sdk.build_plugin(root) {
+        .Ok(built) => built,
+        .Err(.AbsentManifest(_)) => return absent_manifest(id, inv, root),
+        .Err(error) => return plugin_failure(id, inv, error),
+    }
+    let config = plugin_npm_config() ?? return publish_invalid(inv, "Could not read npm user configuration.",
+        "Check your npm user config file permissions and retry.")
+    let override = publish_registry(root, input) catch { error => return plugin_failure(id, inv, error) }
+    let registry = npm_registry_url(config, release.name(), override) ?? return plugin_failure(id, inv, .Manifest)
+    let tag = first_value(input, "tag") ?? "latest"
+    let mask = npm_redactor(config)
+    let name = mask.text(release.name())
+    let remedy = "Pass an http(s) registry via `--registry` or package.json#publishConfig.registry."
+    let url = std.url.parse(registry) ?? return publish_invalid(inv, "Invalid publish registry for $name.", remedy)
+    if !url.userinfo.is_empty() {
+        return publish_invalid(inv, "Publish registry URLs must not contain credentials.",
+            "Remove URL userinfo and move credentials to the registry's nerf-key _authToken, _auth, or username plus _password fields in npm user configuration.")
+    }
+    if !(url.scheme is "https" | "http") || url.host.is_empty() || url.query.is_some() || url.fragment.is_some() ||
+        registry.contains("\\") || mask.text(registry) != registry || ui.escape_diagnostic(registry) != registry {
+        return publish_invalid(inv, "Invalid publish registry for $name.", remedy)
+    }
+    let valid = !tag.is_empty() && mask.text(tag) == tag && ui.escape_diagnostic(tag) == tag
+    for c in tag.chars() { if std.text.is_whitespace(c) { valid = false } }
+    if !valid {
+        return publish_invalid(inv, "Invalid publish tag ${std.json.encode(mask.text(tag))} for $name.",
+            "Pass a non-empty `--tag` value without whitespace, e.g. `--tag=latest`.")
+    }
+    let (_, rebuilt) = write_release(root, release) catch { error => return plugin_failure(id, inv, error) }
+    let tested = !is_set(input, "no-test")
+    if tested && (try release.retest()).is_err() {
+        return publish_invalid(inv, "Plugin tests failed for $name (exit 1).",
+            "Fix the failing tests or pass `--no-test` to publish without retesting.")
+    }
+    if !is_set(input, "dry-run") {
+        let host = std.text.strip_prefix(url.origin(), "${url.scheme}:") ?? return plugin_failure(id, inv, .Manifest)
+        let path = if url.path.ends_with("/") { url.path.clone() } else { "${url.path}/" }
+        if !npm_can_publish(config, host, path) {
+            let key = "$host$path:_authToken"
+            let variable = r#"${NPM_TOKEN}"#
+            let file = mask.text(config.file)
+            let message = "No registry auth for $registry in $file."
+            let remediation = "Add a line to your npm user config ($file) that sets $key to $variable:\n$key=$variable\nThen export NPM_TOKEN with your registry token and retry."
+            if is_machine(inv) {
+                return predispatch_error(id, inv, move ui.TaggedError { tag: "PluginPublishAuthError",
+                    message, remediation, extra: [("registry", .Str(registry))] }, 1)
+            }
+            return text_failure(inv, cli_report(id, ui.Failure { code: "PluginPublishAuthError", body: message,
+                remediation, extra: [ui.Detail { key: "registry", value: registry }] }), 1)
+        }
+        return command_refusal(id, inv, ui.Failure { code: "NotImplementedError",
+            body: "Plugin preparation succeeded, but native registry upload is not available. Nothing was published.",
+            remediation: "Use `lando meta:plugin:publish --dry-run` to inspect the release." })
+    }
+    let preview = PublishPreview { pluginName: name, pluginRoot: mask.text(root), registry, tag,
+        packageContents: release.contents.clone(), rebuilt, tested }
+    let text = "plugin-publish: ${preview.pluginName}\nregistry: ${preview.registry}\ntag: ${preview.tag}\ncontents: ${std.text.join(preview.packageContents, ", ")}\nvalidation: ok\nresult: dry-run (no publish)"
+    global_result(id, inv, std.json.encode(preview), text, keys)
+}
