@@ -9,49 +9,7 @@ namespace planner
 pub fn feature_user_id(_ctx: PlannerContext, mut _draft: ServiceDraft) {
 }
 
-pub fn feature_storage(ctx: PlannerContext, mut draft: ServiceDraft) {
-    for raw in draft.config.storage.clone() {
-        match raw {
-            .Str { value: target } => {
-                let target_text = target.clone()
-                let store = storage_store_name(ctx.data_slug.clone(), draft.name.clone(), target_text.clone())
-                add_store(mut draft, StoreSpec {
-                    name: store, target: target_text, scope: .Service, kind: .Data,
-                    origin: .Authored,
-                })
-            },
-            .Object { keys, values } => {
-                let ks = keys.view_of()
-                let vs = values.view_of()
-                let target = ""
-                let store_name = ""
-                let scope = "service"
-                let kind = "data"
-                let key: Option<str> = .None
-                for i in 0..ks.len() {
-                    match ks[i] {
-                        "target" => if vs[i] is .Str { value: text } { target = text.clone() },
-                        "store" => if vs[i] is .Str { value: text } { store_name = text.clone() },
-                        "scope" => if vs[i] is .Str { value: text } { scope = text.clone() },
-                        "kind" => if vs[i] is .Str { value: text } { kind = text.clone() },
-                        "key" => if vs[i] is .Str { value: text } { key = .Some(text.clone()) },
-                        _ => {},
-                    }
-                }
-                if target.is_empty() { continue }
-                let resolved = if store_name.is_empty() {
-                    storage_store_name(ctx.data_slug, draft.name, target.clone())
-                } else { store_name }
-                let resolved_scope = if scope == "app" { StoreScope.App } else { StoreScope.Service }
-                let resolved_kind = if kind == "cache" { StoreKind.Cache } else { StoreKind.Data }
-                add_store(mut draft, StoreSpec {
-                    name: resolved, target, scope: resolved_scope, kind: resolved_kind,
-                    key, origin: .Authored,
-                })
-            },
-            _ => {},
-        }
-    }
+pub fn feature_storage(_ctx: PlannerContext, mut _draft: ServiceDraft) {
 }
 
 pub fn feature_healthcheck(_ctx: PlannerContext, mut _draft: ServiceDraft) {
@@ -132,6 +90,11 @@ pub fn feature_app_mount(ctx: PlannerContext, mut draft: ServiceDraft) {
     if draft.config.app_mount is .Some(.Bool { value: false }) { return }
     let mut_target = draft.app_mount_target.clone()
     let mut_read = draft.app_mount_read_only
+    let mut_excludes = draft.app_mount_excludes.clone()
+    let mut_includes = draft.app_mount_includes.clone()
+    if draft.config.app_mount is .Some(.Str { value: text }) {
+        mut_target = .Some(text.clone())
+    }
     if draft.config.app_mount is .Some(.Object { keys, values }) {
         let ks = keys.view_of()
         let vs = values.view_of()
@@ -140,13 +103,33 @@ pub fn feature_app_mount(ctx: PlannerContext, mut draft: ServiceDraft) {
                 if vs[idx] is .Str { value: text } { mut_target = .Some(text.clone()) }
             } else if ks[idx] == "readOnly" {
                 if vs[idx] is .Bool { value: flag } { mut_read = .Some(flag) }
+            } else if ks[idx] == "excludes" {
+                if vs[idx] is .List { items: xs } {
+                    for item in xs.view_of() {
+                        if item is .Str { value: text } {
+                            if !mut_excludes.contains(text.clone()) { mut_excludes.push(text.clone()) }
+                        }
+                    }
+                }
+            } else if ks[idx] == "includes" {
+                if vs[idx] is .List { items: xs } {
+                    for item in xs.view_of() {
+                        if item is .Str { value: text } {
+                            if !mut_includes.contains(text.clone()) { mut_includes.push(text.clone()) }
+                        }
+                    }
+                }
+            } else if ks[idx] == "accelerate" {
+                if vs[idx] is .Bool { value: false } { draft.file_sync_opt_out = true }
             }
         }
     }
     let .Some(target) = mut_target.clone() else { return }
     let read_only = mut_read ?? false
-    let excludes = draft.app_mount_excludes.clone()
-    let includes = draft.app_mount_includes.clone()
+    let excludes = mut_excludes.clone()
+    let includes = mut_includes.clone()
+    draft.app_mount_excludes = mut_excludes
+    draft.app_mount_includes = mut_includes
     draft.app_mount = .Some(AppMountSpec {
         source: ctx.app_root.clone(), target: target.clone(), read_only, excludes, includes,
     })

@@ -1,5 +1,20 @@
 namespace planner
 
+fn route_scheme(raw: std.json.Value) -> str {
+    match raw {
+        .Str { .. } => "https".clone(),
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == "scheme" { if vs[i] is .Str { value: text } { return text.clone() } }
+            }
+            "https".clone()
+        },
+        _ => "https".clone(),
+    }
+}
+
 // Generated service certificate demands from route intent.
 
 fn cert_user_is_root(user: Option<str>) -> bool {
@@ -29,15 +44,16 @@ fn cert_suppressed(config: ServiceConfig) -> bool {
 
 pub fn apply_route_certificate_defaults(mut draft: ServiceDraft) {
     let .Some(_) = draft.generated_certificate_port else { return }
-    let routes = draft.config.routes.clone()
-    let demand = if routes.len() == 0 {
-        true
-    } else {
-        let wanted = false
-        for route in routes {
-            if route.scheme != "http" { wanted = true }
-        }
-        wanted
+    let demand = match draft.config.routes.clone() {
+        .None => true,
+        .Some(routes) => if routes.len() == 0 { true } else {
+            let wanted = false
+            for route in routes {
+                let scheme = route_scheme(route)
+                if scheme != "http" { wanted = true }
+            }
+            wanted
+        },
     }
     if !demand { return }
     if cert_suppressed(draft.config.clone()) { return }

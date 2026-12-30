@@ -196,10 +196,29 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
         provenance_fields.push((name.clone(), authored_provenance(name, task, file)))
     }
     let connection_fields = Vec.new<(str, std.json.Value)>()
+    let client_names = Vec.new<str>()
     for draft in drafts.clone() {
         for entry in draft.connection_clients.clone() {
             if document.tooling.contains(entry.0.clone()) { continue }
-            connection_fields.push((entry.0.clone(), json_str(entry.1.clone())))
+            if !client_names.contains(entry.0.clone()) { client_names.push(entry.0.clone()) }
+        }
+    }
+    client_names.sort()
+    let primary_name = primary_service_name(document.clone())
+    for client_name in client_names {
+        let winner = ""
+        for draft in drafts.clone() {
+            let has_client = false
+            for entry in draft.connection_clients.clone() {
+                if entry.0 == client_name { has_client = true }
+            }
+            if !has_client { continue }
+            let candidate = draft.name.clone()
+            let take = winner.is_empty() || (candidate == primary_name && winner != primary_name) || (winner != primary_name && candidate < winner)
+            if take { winner = candidate }
+        }
+        if !winner.is_empty() {
+            connection_fields.push((client_name.clone(), json_str(winner)))
         }
     }
     let launcher_fields = Vec.new<(str, std.json.Value)>()

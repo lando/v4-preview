@@ -48,7 +48,7 @@ fn evaluate_route_template(template: str, ctx: PlannerContext) -> str {
 }
 
 fn route_priority(hostname: str, path_prefix: str) -> i64 {
-    let base: i64 = if hostname.starts_with("*.") { 2 } else { 65539 }
+    let base: i64 = if hostname.contains("*") { 2 } else { 65539 }
     let weight = if path_prefix.is_empty() { 1u64 } else { path_prefix.len() }
     let capped = if weight > 65536 { 65536 } else { weight }
     base + capped.to_i64()
@@ -56,6 +56,42 @@ fn route_priority(hostname: str, path_prefix: str) -> i64 {
 
 fn scheme_from_text(text: str) -> plan.RoutePlanScheme {
     if text == "http" { .Http } else { .Https }
+}
+
+fn route_filters_from_raw(raw: Vec<std.json.Value>) -> Vec<plan.RouteFilter> {
+    let out = Vec.new<plan.RouteFilter>()
+    for item in raw {
+        let .Some(kind) = object_str(item.clone(), "kind") else { continue }
+        let name: Option<str> = match object_str(item.clone(), "name") { .Some(value) => .Some(value), .None => .None }
+        if kind == "stripPrefix" {
+            let prefix = object_str(item.clone(), "prefix") ?? "".clone()
+            out.push(.StripPrefix { value: plan.RouteFilterStripPrefix { name, prefix } })
+        } else if kind == "addPrefix" {
+            let prefix = object_str(item.clone(), "prefix") ?? "".clone()
+            out.push(.AddPrefix { value: plan.RouteFilterAddPrefix { name, prefix } })
+        }
+    }
+    out
+}
+
+fn route_selector_endpoint(draft: ServiceDraft, route: RouteSpec) -> Option<(EndpointSpec, plan.RouteEndpoint)> {
+    if route.endpoint_name is .Some(name) {
+        for endpoint in draft.endpoints.clone() {
+            if endpoint.name == name && (endpoint.protocol == "http" || endpoint.protocol == "https") {
+                return .Some((endpoint.clone(), .String { value: name.clone() }))
+            }
+        }
+        return .None
+    }
+    if route.endpoint_port is .Some(port) {
+        for endpoint in draft.endpoints.clone() {
+            if port_number(endpoint.port) == port && (endpoint.protocol == "http" || endpoint.protocol == "https") {
+                return .Some((endpoint.clone(), .Number { value: port.to_f64() }))
+            }
+        }
+        return .None
+    }
+    .None
 }
 
 fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
@@ -68,30 +104,42 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
         let internal_alias = "${draft.name}.${ctx.slug}.internal".clone()
         let selected: Option<RouteInfo> = .None
         let hostnames = Vec.new<str>()
-        if draft.config.routes.len() > 0 {
-            for route in draft.config.routes {
-                let hostname = evaluate_route_template(route.hostname.clone(), ctx)
-                let scheme = scheme_from_text(route.scheme.clone())
-                let target: Option<EndpointSpec> = if route.scheme == "http" {
-                    endpoint.clone()
-                } else {
-                    match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
+        if draft.config.routes is .Some(_) {
+            for route in draft.routes_spec.clone() {
+                let hostname = evaluate_route_template(route.hostname.clone(), ctx.clone())
+                let scheme: plan.RoutePlanScheme = if route.scheme == "http" { .Http } else { .Https }
+                let selector = route_selector_endpoint(draft.clone(), route.clone())
+                let target: Option<EndpointSpec> = match selector.clone() {
+                    .Some(pair) => .Some(pair.0.clone()),
+                    .None => if route.scheme == "http" {
+                        endpoint.clone()
+                    } else {
+                        match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
+                    },
                 }
                 let .Some(target) = target else { continue }
-                let use_cert = scheme == .Https && cert_endpoint.is_some()
-                let protocol: plan.RouteBackendProtocol = if use_cert { .Https } else { backend_protocol(target.protocol) }
-                let prefix: Option<str> = if route.path_prefix.is_empty() { .None } else { .Some(route.path_prefix.clone()) }
-                let priority = route_priority(hostname.clone(), route.path_prefix.clone())
+                let use_cert = scheme == .Https && cert_endpoint.is_some() && selector.is_none()
+                let protocol: plan.RouteBackendProtocol = if use_cert { .Https } else { backend_protocol(target.protocol.clone()) }
+                let prefix: Option<str> = match route.path_prefix.clone() { .Some(value) => if value.is_empty() { .None } else { .Some(value) }, .None => .None }
+                let priority = route_priority(hostname.clone(), match prefix.clone() { .Some(value) => value, .None => "".clone() })
+                let filters = route_filters_from_raw(route.filters.clone())
+                let endpoint_field: Option<plan.RouteEndpoint> = match selector {
+                    .Some(pair) => .Some(pair.1.clone()),
+                    .None => .None,
+                }
                 let backend = plan.RouteBackend {
                     service: draft.name.clone(), protocol, port: target.port,
                     host: if use_cert { .Some(internal_alias.clone()) } else { .None },
                     tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
                 }
-                let index = routes.len()
-                routes.push(plan.RoutePlan {
+                let route_fields = plan.RoutePlan {
                     priority: .Some(priority), hostname: hostname.clone(), scheme,
-                    service: draft.name.clone(), path_prefix: prefix, backend,
-                })
+                    service: draft.name.clone(), endpoint: endpoint_field, path_prefix: prefix,
+                    filters: if filters.len() > 0 { .Some(filters) } else { .None },
+                    backend,
+                }
+                let index = routes.len()
+                routes.push(route_fields)
                 hostnames.push(hostname.clone())
                 match selected {
                     .Some(existing) => {
@@ -107,9 +155,6 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                     },
                 }
             }
-            if selected is .Some(info) {
-                selected = .Some(RouteInfo { hostname: info.hostname.clone(), indexes: info.indexes.clone(), hostnames: hostnames.clone() })
-            }
         } else {
             let target: Option<EndpointSpec> = match cert_endpoint.clone() { .Some(value) => .Some(value), .None => endpoint.clone() }
             match target {
@@ -122,13 +167,13 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                         .Some(.String { value: target.name.clone() })
                     }
                     let use_cert = cert_endpoint.is_some()
-                    let protocol: plan.RouteBackendProtocol = if use_cert { .Https } else { backend_protocol(target.protocol) }
+                    let protocol: plan.RouteBackendProtocol = if use_cert { .Https } else { backend_protocol(target.protocol.clone()) }
                     let backend = plan.RouteBackend {
                         service: draft.name.clone(), protocol, port: target.port,
                         host: if use_cert { .Some(internal_alias.clone()) } else { .None },
                         tls: if use_cert { .Some(plan.RouteBackendTls { ca_id: "mkcert".clone(), server_name: internal_alias.clone() }) } else { .None },
                     }
-                    let priority = route_priority(hostname.clone(), "")
+                    let priority = route_priority(hostname.clone(), "".clone())
                     routes.push(plan.RoutePlan {
                         priority: .Some(priority), hostname: hostname.clone(), scheme: .Https,
                         service: draft.name.clone(), endpoint: endpoint_field, backend,
@@ -141,6 +186,9 @@ fn compute_routes(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> RoutePass {
                 },
                 .None => {},
             }
+        }
+        if selected is .Some(info) {
+            selected = .Some(RouteInfo { hostname: info.hostname.clone(), indexes: info.indexes.clone(), hostnames: hostnames.clone() })
         }
         infos.push(selected)
     }
@@ -193,32 +241,49 @@ fn build_stores(drafts: Vec<ServiceDraft>, services: Map<str, plan.ServicePlan>)
     stores
 }
 
-fn build_file_sync_policy(drafts: Vec<ServiceDraft>) -> plan.FileSyncPolicy {
+fn build_file_sync_policy(drafts: Vec<ServiceDraft>, prepare_links: Vec<(str, str)>) -> plan.FileSyncPolicy {
     let any_mounted = false
+    let any_opt_out = false
     for draft in drafts.clone() {
         if draft.app_mount is .Some(_) { any_mounted = true }
+        if draft.file_sync_opt_out { any_opt_out = true }
     }
     let services = Map.new<str, plan.FileSyncServicePolicy>()
-    for draft in drafts {
+    for draft in drafts.clone() {
         let policy = if draft.app_mount is .Some(_) {
-            plan.FileSyncServicePolicy { mode: .Ordinary, reason: .NativeProvider }
+            if draft.file_sync_opt_out {
+                plan.FileSyncServicePolicy { mode: .Ordinary, reason: .ServiceOptOut }
+            } else {
+                plan.FileSyncServicePolicy { mode: .Ordinary, reason: .NativeProvider }
+            }
         } else {
             plan.FileSyncServicePolicy { mode: .Absent, reason: .AbsentAppMount }
         }
         services.insert(draft.name.clone(), policy)
     }
+    for link in prepare_links {
+        let policy = match services.lookup(link.1.clone()) {
+            .Some(value) => value.clone(),
+            .None => plan.FileSyncServicePolicy { mode: .Absent, reason: .AbsentAppMount },
+        }
+        services.insert(link.0.clone(), policy)
+    }
     if any_mounted {
-        plan.FileSyncPolicy { reason: .NativeProvider, services }
+        if any_opt_out { plan.FileSyncPolicy { reason: .ServiceOptOut, services } }
+        else { plan.FileSyncPolicy { reason: .NativeProvider, services } }
     } else {
         plan.FileSyncPolicy { reason: .AbsentAppMount, services }
     }
 }
 
-fn build_networking(ctx: PlannerContext, drafts: Vec<ServiceDraft>) -> Option<plan.NetworkingPlan> {
+fn build_networking(ctx: PlannerContext, drafts: Vec<ServiceDraft>, prepare_links: Vec<(str, str)>) -> Option<plan.NetworkingPlan> {
     if drafts.len() == 0 { return .None }
     let aliases = Map.new<str, Vec<str>>()
     for draft in drafts {
         aliases.insert(draft.name.clone(), ["${draft.name}.${ctx.slug}.internal".clone()])
+    }
+    for link in prepare_links {
+        aliases.insert(link.0.clone(), ["${link.0}.${ctx.slug}.internal".clone()])
     }
     let shared: Option<plan.SharedNetworkMembershipPlan> = if ctx.capabilities.shared_cross_app_network {
         .Some(plan.SharedNetworkMembershipPlan {
@@ -455,6 +520,13 @@ fn eval_service_expression(expr: str, draft: ServiceDraft, facts: Map<str, Servi
         }
         let service = rest[0..dot].clone()
         let member = rest[dot + 1..].clone()
+        if service == draft.name {
+            return .Err(validation_issue(
+                path.clone(),
+                "Service ${draft.name} cannot read its own published facts.".clone(),
+                "Remove the self-reference; a service's published facts are only available after it resolves.".clone(),
+            ))
+        }
         return fact_member_value(member, facts, service, path)
     }
     .Err(Issue {
@@ -538,9 +610,32 @@ pub fn plan_app(move loaded: LoadScoped, move facts: HostFacts, move config: Pla
     }
 }
 
-fn planned_local_ca(routes: Vec<plan.RoutePlan>, drafts: Vec<ServiceDraft>) -> bool {
-    for route in routes {
-        if !(route.scheme is .Http) { return true }
+fn router_enabled_from(raw: Option<std.json.Value>) -> bool {
+    let .Some(value) = raw else { return true }
+    match json_field(value, "enabled") {
+        .Some(.Bool { value }) => value,
+        _ => true,
+    }
+}
+
+fn top_level_compose_extension(raw: Option<std.json.Value>) -> Option<std.json.Value> {
+    let .Some(value) = raw else { return .None }
+    let .Object { keys, values } = value else { return .None }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    let fields = Vec.new<(str, std.json.Value)>()
+    for i in 0..ks.len() {
+        if ks[i].starts_with("x-") { fields.push((ks[i].clone(), vs[i].clone())) }
+    }
+    if fields.len() == 0 { return .None }
+    .Some(json_object(fields))
+}
+
+fn planned_local_ca(routes: Vec<plan.RoutePlan>, drafts: Vec<ServiceDraft>, router_enabled: bool) -> bool {
+    if router_enabled {
+        for route in routes {
+            if !(route.scheme is .Http) { return true }
+        }
     }
     for draft in drafts {
         if draft.generated_certificate_port is .Some(_) {
@@ -562,7 +657,7 @@ fn refuse_unimplemented_php_db_client(drafts: Vec<ServiceDraft>) -> std.Result<(
     for draft in drafts.clone() {
         if draft.service_type_id.starts_with("php") { php_names.push(draft.name.clone()) }
         let family = draft.service_type_id.split(":")[0].clone()
-        if family == "postgres" || family == "mysql" || family == "mariadb" { has_db = true }
+        if family == "postgres" || family == "mysql" || family == "mariadb" || family == "mongodb" { has_db = true }
     }
     if !has_db { return .Ok(()) }
     for name in php_names {
@@ -680,13 +775,30 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         apply_features(ctx, mut draft)
         drafts[i] = draft
     }
+    match validate_launcher_markers(drafts.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    match validate_dependency_services(drafts.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    match apply_compose_settings(ctx.clone(), request.raw_document.clone(), drafts.clone()) {
+        .Ok(values) => for i in 0..drafts.len() { drafts[i] = values[i].clone() },
+        .Err(issue) => return .Err(issue),
+    }
     let dep_groups = match prepare_dependency_environments(ctx.clone(), mut drafts) {
         .Ok(groups) => groups,
         .Err(issue) => return .Err(issue),
     }
     declare_app_endpoints(ctx, mut drafts)
+    match apply_service_endpoints(ctx.clone(), drafts.clone()) {
+        .Ok(values) => for i in 0..drafts.len() { drafts[i] = values[i].clone() },
+        .Err(issue) => return .Err(issue),
+    }
+    let router_enabled = router_enabled_from(document.router.clone())
     let route_pass = compute_routes(ctx.clone(), drafts.clone())
-    let local_ca = planned_local_ca(route_pass.routes.clone(), drafts.clone())
+    let local_ca = planned_local_ca(route_pass.routes.clone(), drafts.clone(), router_enabled)
     apply_app_features(ctx, mut drafts)
     match refuse_unimplemented_php_db_client(drafts.clone()) {
         .Ok(_) => {},
@@ -694,6 +806,10 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
+        match apply_authored_probes(mut draft) {
+            .Ok(_) => {},
+            .Err(issue) => return .Err(issue),
+        }
         mark_core_consumed_fields(mut draft)
         drafts[i] = draft
     }
@@ -704,7 +820,10 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     let services = Map.new<str, plan.ServicePlan>()
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
+        let compiled = compile_authored_mounts(ctx.clone(), draft.config.clone(), draft.name.clone())
+        for store in compiled.1.clone() { draft.stores.push(store.clone()) }
         let draft_name = draft.name.clone()
+        drafts[i] = draft.clone()
         match finalize_service(ctx, mut draft, route_pass.infos[i].clone(), local_ca, resolved_at) {
             .Ok(plan_service) => services.insert(draft_name, plan_service),
             .Err(issue) => return .Err(issue),
@@ -719,14 +838,22 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
         let value = pair.1.clone()
         services.insert(key, value)
     }
+    let prepare_links = match apply_build_prepare_jobs(ctx.clone(), drafts.clone(), mut services) {
+        .Ok(links) => links,
+        .Err(issue) => return .Err(issue),
+    }
     let all_drafts = drafts.clone()
     for draft in finish.drafts.clone() { all_drafts.push(draft.clone()) }
     let stores = build_stores(all_drafts.clone(), services.clone())
-    let file_sync_policy = build_file_sync_policy(all_drafts.clone())
-    let networking = build_networking(ctx.clone(), all_drafts.clone())
+    let file_sync_policy = build_file_sync_policy(all_drafts.clone(), prepare_links.clone())
+    let networking = build_networking(ctx.clone(), all_drafts.clone(), prepare_links)
     let extensions = Map.new<str, std.json.Value>()
     extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
     extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))
+    match top_level_compose_extension(request.raw_document.clone()) {
+        .Some(compose) => extensions.insert("compose", compose),
+        .None => {},
+    }
     extensions.insert("@lando/core/effective-tooling", effective_tooling_value(ctx.clone(), document.clone(), drafts.clone()))
     extensions.insert("@lando/core/invocation-authority", invocation_authority_value(ctx.clone(), document.clone(), route_pass.hosts))
     let source = if ctx.source.is_empty() { "${ctx.app_root}/.lando.yml".clone() } else { ctx.source.clone() }
@@ -739,8 +866,8 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     let primary = primary_service_name(document.clone())
     let has_routes = route_pass.routes.len() > 0
-    let router = plan.RouterPlan { enabled: true, id: if has_routes { .Some("traefik") } else { .None } }
-    let plan_requires: Option<plan.GlobalRequirements> = if has_routes {
+    let router = plan.RouterPlan { enabled: router_enabled, id: if router_enabled && has_routes { .Some("traefik") } else { .None } }
+    let plan_requires: Option<plan.GlobalRequirements> = if router_enabled && has_routes {
         .Some(plan.GlobalRequirements { global_services: ["traefik"] })
     } else { .None }
     let app_plan = plan.AppPlan {

@@ -1,0 +1,273 @@
+namespace planner
+
+fn compose_map_get(compose: std.json.Value, key: str) -> Option<std.json.Value> {
+    match compose {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == key { return .Some(vs[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+fn compose_map_set(fields: Vec<(str, std.json.Value)>, key: str, value: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out = Vec.new<(str, std.json.Value)>()
+    let replaced = false
+    for entry in fields.clone() {
+        if entry.0 == key {
+            out.push((key.clone(), value.clone()))
+            replaced = true
+        } else {
+            out.push(entry.clone())
+        }
+    }
+    if !replaced { out.push((key.clone(), value.clone())) }
+    out
+}
+
+fn compose_object_fields(value: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out = Vec.new<(str, std.json.Value)>()
+    let .Object { keys, values } = value else { return out }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() { out.push((ks[i].clone(), vs[i].clone())) }
+    out
+}
+
+fn compose_service_knob(config: ServiceConfig, key: str) -> Option<std.json.Value> {
+    if key == "restart" { return match config.restart.clone() { .Some(v) => .Some(json_str(v)), .None => .None } }
+    if key == "stop_signal" { return match config.stop_signal.clone() { .Some(v) => .Some(json_str(v)), .None => .None } }
+    if key == "stop_grace_period" { return config.stop_grace_period.clone() }
+    if key == "platform" { return match config.platform.clone() { .Some(v) => .Some(json_str(v)), .None => .None } }
+    if key == "extra_hosts" { return config.extra_hosts.clone() }
+    if key == "logging" { return config.logging.clone() }
+    if key == "deploy" { return config.deploy.clone() }
+    if key == "cap_add" { return config.cap_add.clone() }
+    if key == "cap_drop" { return config.cap_drop.clone() }
+    if key == "privileged" { return config.privileged.clone() }
+    if key == "devices" { return config.devices.clone() }
+    if key == "ulimits" { return config.ulimits.clone() }
+    if key == "sysctls" { return config.sysctls.clone() }
+    if key == "shm_size" { return config.shm_size.clone() }
+    if key == "dns" { return config.dns.clone() }
+    if key == "dns_search" { return config.dns_search.clone() }
+    if key == "dns_opt" { return config.dns_opt.clone() }
+    if key == "security_opt" { return config.security_opt.clone() }
+    if key == "group_add" { return config.group_add.clone() }
+    if key == "read_only" { return config.read_only.clone() }
+    if key == "gpus" { return config.gpus.clone() }
+    .None
+}
+
+fn compose_field_present(config: ServiceConfig, key: str) -> bool {
+    if key == "restart" { return config.restart is .Some(_) }
+    if key == "stop_signal" { return config.stop_signal is .Some(_) }
+    if key == "stop_grace_period" { return config.stop_grace_period is .Some(_) }
+    if key == "platform" { return config.platform is .Some(_) }
+    if key == "extra_hosts" { return config.extra_hosts is .Some(_) }
+    if key == "logging" { return config.logging is .Some(_) }
+    if key == "deploy" { return config.deploy is .Some(_) }
+    if key == "cap_add" { return config.cap_add is .Some(_) }
+    if key == "cap_drop" { return config.cap_drop is .Some(_) }
+    if key == "privileged" { return config.privileged is .Some(_) }
+    if key == "devices" { return config.devices is .Some(_) }
+    if key == "ulimits" { return config.ulimits is .Some(_) }
+    if key == "sysctls" { return config.sysctls is .Some(_) }
+    if key == "shm_size" { return config.shm_size is .Some(_) }
+    if key == "dns" { return config.dns is .Some(_) }
+    if key == "dns_search" { return config.dns_search is .Some(_) }
+    if key == "dns_opt" { return config.dns_opt is .Some(_) }
+    if key == "security_opt" { return config.security_opt is .Some(_) }
+    if key == "group_add" { return config.group_add is .Some(_) }
+    if key == "read_only" { return config.read_only is .Some(_) }
+    if key == "gpus" { return config.gpus is .Some(_) }
+    false
+}
+
+fn compose_build_has_context(config: ServiceConfig) -> bool {
+    match config.build.clone() {
+        .Some(.Object { keys, .. }) => {
+            for key in keys.view_of() { if key == "context" { return true } }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn compose_pull_policy(service_name: str, config: ServiceConfig) -> std.Result<Option<plan.ServicePullPolicy>, Issue> {
+    let .Some(raw) = config.pull_policy.clone() else { return .Ok(.None) }
+    let path = Vec.new<str>()
+    path.push("services"); path.push(service_name.clone()); path.push("pull_policy")
+    let known = raw == "always" || raw == "never" || raw == "build" || raw == "missing" || raw == "if_not_present"
+    if !known {
+        return .Err(validation_issue(path,
+            "Service ${service_name} sets pull_policy: ${raw}, but Lando does not refresh images on a timer.",
+            "Set pull_policy: always on service ${service_name} to check the registry on every start, or remove it and run lando rebuild to refresh the image."))
+    }
+    let compose_build = compose_build_has_context(config.clone())
+    if (raw == "always" || raw == "never") && compose_build {
+        return .Err(validation_issue(path,
+            "Service ${service_name} sets pull_policy: ${raw} together with build:, but the build replaces the service image.",
+            "Set pull_policy: build on service ${service_name} to build on every start, remove pull_policy, or remove build: to use a pulled image."))
+    }
+    if raw == "build" && !compose_build {
+        return .Err(validation_issue(path,
+            "Service ${service_name} sets pull_policy: build but has no Compose build: section.",
+            "Add a build: section with a context to service ${service_name}, or use pull_policy: always or never for its image."))
+    }
+    if raw == "always" { return .Ok(.Some(.Always)) }
+    if raw == "never" { return .Ok(.Some(.Never)) }
+    if raw == "build" { return .Ok(.Some(.Build)) }
+    .Ok(.None)
+}
+
+fn compose_raw_service_extensions(raw: Option<std.json.Value>, service_name: str) -> Vec<(str, std.json.Value)> {
+    let out = Vec.new<(str, std.json.Value)>()
+    let .Some(raw_value) = raw else { return out }
+    let .Some(services) = json_field(raw_value, "services") else { return out }
+    let .Some(service) = json_field(services, service_name.clone()) else { return out }
+    let .Object { keys, values } = service else { return out }
+    let ks = keys.view_of()
+    let vs = values.view_of()
+    for i in 0..ks.len() {
+        if ks[i].starts_with("x-") { out.push((ks[i].clone(), vs[i].clone())) }
+    }
+    out
+}
+
+fn compose_merge_labels(existing: Option<std.json.Value>, labels: std.json.Value) -> std.json.Value {
+    let fields = Vec.new<(str, std.json.Value)>()
+    match existing {
+        .Some(value) => for entry in compose_object_fields(value.clone()) { fields.push(entry.clone()) },
+        .None => {},
+    }
+    for entry in compose_object_fields(labels.clone()) {
+        let replaced = false
+        for i in 0..fields.len() {
+            if fields[i].0 == entry.0 { fields[i] = entry.clone(); replaced = true }
+        }
+        if !replaced { fields.push(entry.clone()) }
+    }
+    json_object(fields)
+}
+
+pub fn apply_compose_settings(ctx: PlannerContext, raw_document: Option<std.json.Value>, drafts: Vec<ServiceDraft>) -> std.Result<Vec<ServiceDraft>, Issue> {
+    let out = Vec.new<ServiceDraft>()
+    let knobs = [
+        "restart", "cap_add", "cap_drop", "privileged", "devices", "ulimits", "sysctls",
+        "shm_size", "dns", "dns_search", "dns_opt", "extra_hosts", "stop_signal",
+        "stop_grace_period", "security_opt", "group_add", "read_only", "platform", "logging",
+        "gpus", "deploy",
+    ]
+    for source in drafts {
+        let draft = source.clone()
+        let config = draft.config.clone()
+        let fields = Vec.new<(str, std.json.Value)>()
+        match draft.extensions.lookup("compose") {
+            .Some(value) => for entry in compose_object_fields(value.clone()) { fields.push(entry.clone()) },
+            .None => {},
+        }
+        let changed = false
+        for knob in knobs {
+            if !compose_field_present(config.clone(), knob.clone()) { continue }
+            use_field(mut draft, knob.clone())
+            let .Some(value) = compose_service_knob(config.clone(), knob.clone()) else { continue }
+            fields = compose_map_set(fields.clone(), knob.clone(), value)
+            changed = true
+        }
+        if config.labels is .Some(labels) {
+            use_field(mut draft, "labels")
+            let existing = compose_map_get(json_object(fields), "labels")
+            fields = compose_map_set(fields.clone(), "labels", compose_merge_labels(existing, labels.clone()))
+            changed = true
+        }
+        if config.profiles.len() > 0 {
+            use_field(mut draft, "profiles")
+            fields = compose_map_set(fields.clone(), "profiles", json_str_array(config.profiles.clone()))
+            changed = true
+        }
+        let extras = compose_raw_service_extensions(raw_document.clone(), draft.name.clone())
+        for entry in extras {
+            use_field(mut draft, entry.0.clone())
+            fields = compose_map_set(fields.clone(), entry.0, entry.1)
+            changed = true
+        }
+        if config.healthcheck is .Some(check) {
+            if check is .Bool { value: false } {
+            } else {
+                let start_interval: Option<std.json.Value> = match json_field(check.clone(), "start_interval") {
+                    .Some(value) => .Some(value),
+                    .None => json_field(check.clone(), "startIntervalSeconds"),
+                }
+                match start_interval {
+                    .Some(value) => {
+                        let existing = compose_map_get(json_object(fields), "healthcheck")
+                        let hc = Vec.new<(str, std.json.Value)>()
+                        match existing { .Some(v) => for e in compose_object_fields(v.clone()) { hc.push(e.clone()) }, .None => {} }
+                        hc = compose_map_set(hc.clone(), "start_interval", value)
+                        fields = compose_map_set(fields.clone(), "healthcheck", json_object(hc))
+                        changed = true
+                    },
+                    .None => {},
+                }
+            }
+        }
+        let dep_restarts = Vec.new<(str, std.json.Value)>()
+        for dep in config.depends_on.clone() {
+            if dep.restart is .Some(restart) {
+                dep_restarts.push((dep.service.clone(), json_object([("restart", json_str(restart))])))
+            }
+        }
+        if dep_restarts.len() > 0 {
+            let existing = compose_map_get(json_object(fields), "depends_on")
+            let map_fields = Vec.new<(str, std.json.Value)>()
+            match existing { .Some(v) => for entry in compose_object_fields(v.clone()) { map_fields.push(entry.clone()) }, .None => {} }
+            for entry in dep_restarts {
+                let previous = compose_map_get(json_object(map_fields.clone()), entry.0.clone())
+                let merged = Vec.new<(str, std.json.Value)>()
+                match previous { .Some(v) => for e in compose_object_fields(v.clone()) { merged.push(e.clone()) }, .None => {} }
+                merged = compose_map_set(merged.clone(), "restart", compose_map_get(entry.1.clone(), "restart") ?? json_null())
+                map_fields = compose_map_set(map_fields.clone(), entry.0, json_object(merged))
+            }
+            fields = compose_map_set(fields.clone(), "depends_on", json_object(map_fields))
+            changed = true
+        }
+        if changed {
+            extension_set(mut draft, "compose", json_object(fields))
+        }
+        if config.init is .Some(value) {
+            use_field(mut draft, "init")
+            draft.init = value
+            draft.init_explicit = .Some(value)
+        }
+        match compose_pull_policy(draft.name.clone(), config.clone()) {
+            .Ok(policy) => {
+                if config.pull_policy is .Some(_) {
+                    use_field(mut draft, "pull_policy")
+                    draft.pull_policy = policy
+                }
+            },
+            .Err(issue) => return .Err(issue),
+        }
+        if draft.base != "lando" {
+            let keys = Vec.new<str>()
+            for key in config.environment.keys_view() { keys.push(key.clone()) }
+            keys.sort()
+            draft.authored_env_keys = keys.clone()
+            for key in keys {
+                let .Some(raw) = config.environment.lookup(key.clone()) else { continue }
+                match json_env_value(raw) {
+                    .Some(value) => env_set(mut draft, key, value),
+                    .None => {},
+                }
+            }
+        }
+        out.push(draft)
+    }
+    let _ = ctx
+    .Ok(out)
+}

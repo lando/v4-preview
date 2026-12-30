@@ -82,6 +82,20 @@ pub struct EndpointSpec {
     pub name: str,
     pub primary: bool,
     pub scan_path: Option<str> = .None,
+    pub scan_ok_codes: Option<Vec<i64>> = .None,
+    pub kind: str = "internal",
+    pub app_protocol: Option<str> = .None,
+    pub bind_address: Option<str> = .None,
+    pub host_port: Option<plan.Port> = .None,
+}
+
+pub struct RouteSpec {
+    pub hostname: str,
+    pub scheme: str,
+    pub endpoint_name: Option<str> = .None,
+    pub endpoint_port: Option<u64> = .None,
+    pub path_prefix: Option<str> = .None,
+    pub filters: Vec<std.json.Value> = [],
 }
 
 pub struct ToolingTaskSpec {
@@ -170,6 +184,12 @@ pub struct ServiceDraft {
     pub log_sources: Vec<plan.LogSource> = [],
     pub dependency_environments: Vec<DependencyEnvIntent> = [],
     pub init: bool = true,
+    pub init_explicit: Option<bool> = .None,
+    pub pull_policy: Option<plan.ServicePullPolicy> = .None,
+    pub scanner_plan: Option<plan.ScanPlan> = .None,
+    pub file_sync_opt_out: bool = false,
+    pub secret_files: Vec<plan.SecretFilePlan> = [],
+    pub routes_spec: Vec<RouteSpec> = [],
     pub used_fields: Vec<str> = [],
     pub custom_image: bool = false,
 }
@@ -271,7 +291,7 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
     for field in [
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
-        "ports", "environment", "storage", "volumes", "home", "tls",
+        "ports", "environment", "storage", "volumes", "tmpfs", "home", "tls",
     ] {
         use_field(mut draft, field)
     }

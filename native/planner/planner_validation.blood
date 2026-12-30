@@ -1,0 +1,99 @@
+namespace planner
+
+fn pv_command_marker(command: plan.CommandSpec) -> Option<str> {
+    match command {
+        .Argv { value: argv } => {
+            if argv.len() > 0 {
+                let first = argv[0].clone()
+                if first.starts_with(":") { return .Some(first) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+fn pv_declared_launcher(draft: ServiceDraft, marker: str) -> bool {
+    for launcher in draft.launchers.clone() {
+        if launcher.name == marker { return true }
+        if launcher.name == marker[1..marker.len()].clone() { return true }
+    }
+    false
+}
+
+fn pv_check_launcher(draft: ServiceDraft, command: Option<plan.CommandSpec>, field: str) -> std.Result<(), Issue> {
+    let .Some(cmd) = command else { return .Ok(()) }
+    let .Some(marker) = pv_command_marker(cmd) else { return .Ok(()) }
+    if pv_declared_launcher(draft.clone(), marker.clone()) { return .Ok(()) }
+    let declared = Vec.new<str>()
+    for launcher in draft.launchers.clone() { declared.push(launcher.name.clone()) }
+    let names = if declared.len() == 0 { "none".clone() } else { std.text.join(declared, ", ") }
+    let reason = if draft.launchers.len() == 0 { "is not declared" } else { "is not declared" }
+    .Err(validation_issue(
+        ["services".clone(), draft.name.clone(), field.clone()],
+        "Launcher ${marker} ${reason} for service ${draft.name} (${draft.plan_type}). Declared launchers: ${names}.",
+        "Use a launcher declared by the target service followed by a command, or use a literal executable (./:name for a colon-prefixed filename).".clone(),
+    ))
+}
+
+pub fn validate_launcher_markers(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    for draft in drafts.clone() {
+        match pv_check_launcher(draft.clone(), draft.command.clone(), "command".clone()) {
+            .Ok(_) => {},
+            .Err(issue) => return .Err(issue),
+        }
+        match pv_check_launcher(draft.clone(), draft.entrypoint.clone(), "entrypoint".clone()) {
+            .Ok(_) => {},
+            .Err(issue) => return .Err(issue),
+        }
+    }
+    .Ok(())
+}
+
+pub fn validate_dependency_services(drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
+    let names = Set.new<str>()
+    for draft in drafts.clone() { let _ = names.insert(draft.name.clone()) }
+    for draft in drafts {
+        for edge in draft.config.depends_on.clone() {
+            if names.contains(edge.service.clone()) { continue }
+            if !edge.required { continue }
+            let message = "Service ${draft.name} depends on missing service ${edge.service} with condition ${edge.condition}. Add service ${edge.service} to services or set required: false on this dependency."
+            return .Err(validation_issue(
+                ["services".clone(), draft.name.clone(), "depends_on".clone()],
+                message,
+                "Add service ${edge.service} to services or set required: false on this dependency.",
+            ))
+        }
+    }
+    .Ok(())
+}
+
+pub fn validate_data_tree_ownership(draft: ServiceDraft) -> std.Result<(), Issue> {
+    let .Some(raw_user) = draft.user.clone() else { return .Ok(()) }
+    let principal = user_principal(raw_user.clone())
+    if principal == "root" || principal == "0" { return .Ok(()) }
+    let numeric = !principal.is_empty()
+    for i in 0..principal.len() {
+        let c = principal.byte(i)
+        if c < 48 || c > 57 { numeric = false }
+    }
+    if numeric { return .Ok(()) }
+    let each_writer = Vec.new<str>()
+    for tree in draft.data_trees.clone() {
+        if tree.owner == "each-writer" || each_writer.contains(tree.target.clone()) { continue }
+        if !draft.custom_image {
+            match tree.seeded_owners.clone() {
+                .Some(seeded) => if seeded.contains(principal.clone()) { continue },
+                .None => {},
+            }
+            continue
+        }
+        let reason = "its custom image has no catalog identity, so Lando does not know whether user ${principal} exists inside it."
+        return .Err(validation_issue(
+            ["services".clone(), draft.name.clone(), "image".clone()],
+            "Service ${draft.name} writes to ${tree.target} at start, but ${reason}",
+            "Set services.${draft.name}.user to root, to a numeric uid such as \"10001\", or to a user service type ${draft.plan_type} declares.",
+        ))
+    }
+    .Ok(())
+}

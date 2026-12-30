@@ -41,6 +41,7 @@ pub struct DependencyConfig {
     pub service: str,
     pub condition: str = "service_started",
     pub required: bool = true,
+    pub restart: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -73,7 +74,7 @@ pub struct ServiceConfig {
     pub via: Option<str> = .None,
     pub backend: Option<str> = .None,
     pub framework: Option<str> = .None,
-    pub routes: Vec<RouteConfig> = [],
+    pub routes: Option<Vec<std.json.Value>> = .None,
     pub depends_on: Vec<DependencyConfig> = [],
     pub environment: Map<str, std.json.Value> = Map.new<str, std.json.Value>(),
     pub build: Option<std.json.Value> = .None,
@@ -122,6 +123,53 @@ pub struct ServiceConfig {
     pub project_user: Option<std.json.Value> = .None,
     pub scanner: Option<std.json.Value> = .None,
     pub disableEndpoints: bool = false,
+    pub init: Option<bool> = .None,
+    pub pull_policy: Option<str> = .None,
+    pub restart: Option<str> = .None,
+    @std.Json(rename: "stop_signal")
+    pub stop_signal: Option<str> = .None,
+    @std.Json(rename: "stop_grace_period")
+    pub stop_grace_period: Option<std.json.Value> = .None,
+    @std.Json(rename: "extra_hosts")
+    pub extra_hosts: Option<std.json.Value> = .None,
+    pub logging: Option<std.json.Value> = .None,
+    pub deploy: Option<std.json.Value> = .None,
+    pub labels: Option<std.json.Value> = .None,
+    pub profiles: Vec<str> = [],
+    pub expose: Vec<std.json.Value> = [],
+    pub tmpfs: Vec<std.json.Value> = [],
+    pub networks: Option<std.json.Value> = .None,
+    pub configs: Vec<std.json.Value> = [],
+    pub secrets: Vec<std.json.Value> = [],
+    @std.Json(rename: "env_file")
+    pub env_file: Option<std.json.Value> = .None,
+    pub schedule: Option<std.json.Value> = .None,
+    pub logs: Vec<std.json.Value> = [],
+    pub from: Option<str> = .None,
+    @std.Json(rename: "outboundProxy")
+    pub outbound_proxy: Option<std.json.Value> = .None,
+    pub providers: Option<std.json.Value> = .None,
+    @std.Json(rename: "cap_add")
+    pub cap_add: Option<std.json.Value> = .None,
+    @std.Json(rename: "cap_drop")
+    pub cap_drop: Option<std.json.Value> = .None,
+    pub privileged: Option<std.json.Value> = .None,
+    pub devices: Option<std.json.Value> = .None,
+    pub ulimits: Option<std.json.Value> = .None,
+    pub sysctls: Option<std.json.Value> = .None,
+    pub dns: Option<std.json.Value> = .None,
+    @std.Json(rename: "dns_search")
+    pub dns_search: Option<std.json.Value> = .None,
+    @std.Json(rename: "dns_opt")
+    pub dns_opt: Option<std.json.Value> = .None,
+    @std.Json(rename: "security_opt")
+    pub security_opt: Option<std.json.Value> = .None,
+    @std.Json(rename: "group_add")
+    pub group_add: Option<std.json.Value> = .None,
+    @std.Json(rename: "read_only")
+    pub read_only: Option<std.json.Value> = .None,
+    pub platform: Option<str> = .None,
+    pub gpus: Option<std.json.Value> = .None,
 }
 
 @derive(std.Json)
@@ -139,6 +187,8 @@ pub struct Document {
     @std.Json(rename: "serviceDefaults")
     pub service_defaults: Option<std.json.Value> = .None,
     pub configs: Option<std.json.Value> = .None,
+    pub router: Option<std.json.Value> = .None,
+    pub secrets: Option<std.json.Value> = .None,
 }
 
 @derive(std.Json)

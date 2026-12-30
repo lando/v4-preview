@@ -12,25 +12,30 @@ fn string_list(items: Vec<str>, key: str) -> bool {
     false
 }
 
-fn core_service_fields(reference: str) -> Vec<str> {
+fn core_service_fields(_reference: str) -> Vec<str> {
     let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness"] {
+    for key in [
+        "type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on",
+        "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck",
+        "readiness", "environment", "storage", "volumes", "extraArgs", "bucket", "sqlite", "persist",
+        "creds", "configFiles", "hosts", "mailFrom", "cores", "consolePort", "framework", "packageRoot",
+        "packageCache", "webroot", "backend", "uploadDirs", "allowOverride", "composer", "globals",
+        "via", "xdebug", "ini", "cnf", "conf", "extensions", "xhprof", "schedule", "dbClient",
+        "env_file", "dotenv", "labels", "init", "pull_policy", "expose", "tmpfs", "networks",
+        "configs", "secrets", "profiles", "home", "endpoints", "logs", "tls", "hostnames",
+        "outboundProxy", "providers", "from", "restart", "cap_add", "cap_drop", "privileged",
+        "devices", "ulimits", "sysctls", "shm_size", "dns", "dns_search", "dns_opt", "extra_hosts",
+        "stop_signal", "stop_grace_period", "security_opt", "group_add", "read_only", "platform",
+        "logging", "gpus", "deploy",
+    ] {
         fields.push(key.clone())
-    }
-    let base = match lookup_type(builtin_types(), reference) {
-        .Some(pair) => pair.0.base,
-        .None => "lando",
-    }
-    if base == "lando" {
-        fields.push("environment")
-        fields.push("storage")
-        fields.push("volumes")
     }
     fields
 }
 
 fn allowed_service_field(reference: str, key: str) -> bool {
-    if string_list(core_service_fields(reference), key) { return true }
+    if key.starts_with("x-") { return true }
+    if string_list(core_service_fields(reference), key.clone()) { return true }
     string_list(family_claims(reference), key)
 }
 
@@ -61,39 +66,73 @@ fn append_index_path(path: [str], index: u64) -> Vec<str> {
 }
 
 fn check_route(value: std.json.Value, path: [str], index: u64) -> std.Result<(), Issue> {
-    let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
-    let ks = keys.view_of()
-    let vs = values.view_of()
-    for i in 0..ks.len() {
-        let key = ks[i]
-        if !string_list(["hostname", "scheme", "pathPrefix"], key) {
-            return .Err(unsupported_setting(append_str_path(path, key)))
-        }
-        if key == "pathPrefix" {
-            match vs[i] {
-                .Str { value } => if !value.starts_with("/") {
-                    return .Err(unsupported_setting(append_str_path(path, key)))
-                },
-                _ => return .Err(unsupported_setting(append_str_path(path, key))),
+    let .Str { value: text } = value.clone() else {
+        let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
+        let ks = keys.view_of()
+        let vs = values.view_of()
+        for i in 0..ks.len() {
+            let key = ks[i]
+            if !string_list(["hostname", "scheme", "pathPrefix", "endpoint", "filters"], key) {
+                return .Err(unsupported_setting(append_str_path(path, key)))
+            }
+            if key == "hostname" {
+                match vs[i] {
+                    .Str { value } => if value.is_empty() { return .Err(unsupported_setting(append_str_path(path, key))) },
+                    _ => return .Err(unsupported_setting(append_str_path(path, key))),
+                }
+            } else if key == "scheme" {
+                match vs[i] {
+                    .Str { value } => if value != "http" && value != "https" && value != "both" {
+                        return .Err(unsupported_setting(append_str_path(path, key)))
+                    },
+                    _ => return .Err(unsupported_setting(append_str_path(path, key))),
+                }
+            } else if key == "pathPrefix" {
+                match vs[i] {
+                    .Str { value } => if !value.starts_with("/") {
+                        return .Err(unsupported_setting(append_str_path(path, key)))
+                    },
+                    _ => return .Err(unsupported_setting(append_str_path(path, key))),
+                }
+            } else if key == "endpoint" {
+                match vs[i] {
+                    .Str { .. } => {},
+                    .Number { .. } => {},
+                    _ => return .Err(unsupported_setting(append_str_path(path, key))),
+                }
+            } else if key == "filters" {
+                let .List { items } = vs[i] else { return .Err(unsupported_setting(append_str_path(path, key))) }
+                let xs = items.view_of()
+                for j in 0..xs.len() {
+                    let fpath = append_index_path(append_str_path(path, "filters"), j)
+                    let .Object { keys: fkeys, values: fvals } = xs[j] else { return .Err(unsupported_setting(fpath)) }
+                    let fks = fkeys.view_of()
+                    let fvs = fvals.view_of()
+                    let kind = ""
+                    for k in 0..fks.len() {
+                        if fks[k] == "kind" { if fvs[k] is .Str { value: t } { kind = t.clone() } }
+                    }
+                    if kind == "stripPrefix" || kind == "addPrefix" {
+                        match check_object_keys(xs[j].clone(), fpath.clone(), ["kind", "prefix", "name"]) {
+                            .Ok(_) => {},
+                            .Err(issue) => return .Err(issue),
+                        }
+                        let has_prefix = false
+                        for k in 0..fks.len() {
+                            if fks[k] == "prefix" {
+                                match fvs[k] { .Str { value: t } => { if !t.starts_with("/") { return .Err(unsupported_setting(append_str_path(fpath, "prefix"))) }; has_prefix = true }, _ => return .Err(unsupported_setting(append_str_path(fpath, "prefix"))) }
+                            }
+                        }
+                        if !has_prefix { return .Err(unsupported_setting(fpath)) }
+                    } else {
+                        return .Err(unsupported_setting(append_str_path(fpath, "kind")))
+                    }
+                }
             }
         }
-        if key == "scheme" {
-            match vs[i] {
-                .Str { value } => if value != "http" && value != "https" {
-                    return .Err(unsupported_setting(append_str_path(path, key)))
-                },
-                _ => return .Err(unsupported_setting(append_str_path(path, key))),
-            }
-        }
-        if key == "hostname" {
-            match vs[i] {
-                .Str { value } => if value.is_empty() {
-                    return .Err(unsupported_setting(append_str_path(path, key)))
-                },
-                _ => return .Err(unsupported_setting(append_str_path(path, key))),
-            }
-        }
+        return .Ok(())
     }
+    if text.is_empty() { return .Err(unsupported_setting(path)) }
     let _ = index
     .Ok(())
 }
@@ -116,10 +155,19 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if key != "artifact" && key != "app" {
+        if key == "context" || key == "dockerfile" || key == "args" || key == "target" {
+            continue
+        }
+        if key != "artifact" && key != "app" && key != "prepare" {
             return .Err(unsupported_setting(append_str_path(path, key)))
         }
-        let .List { items } = vs[i] else { return .Err(unsupported_setting(append_str_path(path, key))) }
+        let .List { items } = vs[i] else {
+            if vs[i] is .Str { value: _ } {
+                if key == "prepare" { continue }
+                return .Err(unsupported_setting(append_str_path(path, key)))
+            }
+            return .Err(unsupported_setting(append_str_path(path, key)))
+        }
         let xs = items.view_of()
         for j in 0..xs.len() {
             if xs[j] is .Str { value: _ } { continue }
@@ -179,8 +227,8 @@ fn check_storage(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
                 }
                 if !has_target { return .Err(unsupported_setting(entry_path)) }
                 if kind != "data" && kind != "cache" { return .Err(unsupported_setting(append_str_path(entry_path, "kind"))) }
-                if scope != "service" && scope != "app" { return .Err(unsupported_setting(append_str_path(entry_path, "scope"))) }
-                if kind == "cache" && scope == "service" { return .Err(unsupported_setting(append_str_path(entry_path, "scope"))) }
+                if scope != "service" && scope != "app" && scope != "global" { return .Err(unsupported_setting(append_str_path(entry_path, "scope"))) }
+                
             },
             _ => return .Err(unsupported_setting(entry_path)),
         }
@@ -201,8 +249,12 @@ fn check_ports(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
                 let ks = keys.view_of()
                 let vs = values.view_of()
                 for k in 0..ks.len() {
-                    if ks[k] != "target" && ks[k] != "published" && ks[k] != "protocol" {
+                    if ks[k] != "target" && ks[k] != "published" && ks[k] != "protocol" && ks[k] != "hostIp" && ks[k] != "name" && ks[k] != "appProtocol" {
                         return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
+                    }
+                    if ks[k] == "hostIp" || ks[k] == "name" || ks[k] == "appProtocol" {
+                        match vs[k] { .Str { .. } => {}, _ => return .Err(unsupported_setting(append_str_path(entry_path, ks[k]))) }
+                        continue
                     }
                     if ks[k] == "target" || ks[k] == "published" {
                         match vs[k] {
@@ -242,7 +294,7 @@ fn check_volumes(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
             .Object { keys, .. } => {
                 let ks = keys.view_of()
                 for k in 0..ks.len() {
-                    if ks[k] != "type" && ks[k] != "source" && ks[k] != "target" && ks[k] != "readOnly" && ks[k] != "createHostPath" {
+                    if ks[k] != "type" && ks[k] != "source" && ks[k] != "target" && ks[k] != "readOnly" && ks[k] != "createHostPath" && ks[k] != "subpath" {
                         return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
                     }
                 }
@@ -261,18 +313,33 @@ fn check_mounts(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
         let .Object { keys, values } = xs[i] else { return .Err(unsupported_setting(entry_path)) }
         let ks = keys.view_of()
         let vs = values.view_of()
-        let kind = ""
+        let kind = "bind"
         for k in 0..ks.len() {
-            if ks[k] != "type" && ks[k] != "target" && ks[k] != "readOnly" {
-                return .Err(unsupported_setting(append_str_path(entry_path, ks[k])))
-            }
             if ks[k] == "type" {
                 if vs[k] is .Str { value: text } { kind = text.clone() }
             }
         }
-        if kind != "tmpfs" {
+        if kind != "bind" && kind != "volume" && kind != "tmpfs" && kind != "inline" {
             return .Err(unsupported_setting(append_str_path(entry_path, "type")))
         }
+        for k in 0..ks.len() {
+            let key = ks[k]
+            let allowed = if kind == "inline" {
+                key == "type" || key == "target" || key == "content" || key == "mode"
+            } else if kind == "tmpfs" {
+                key == "type" || key == "target" || key == "readOnly" || key == "tmpfs"
+            } else {
+                key == "type" || key == "source" || key == "target" || key == "readOnly" || key == "createHostPath" || key == "excludes" || key == "includes"
+            }
+            if !allowed {
+                return .Err(unsupported_setting(append_str_path(entry_path.clone(), key.clone())))
+            }
+        }
+        let has_target = false
+        for k in 0..ks.len() {
+            if ks[k] == "target" { has_target = true }
+        }
+        if !has_target { return .Err(unsupported_setting(entry_path)) }
     }
     .Ok(())
 }
@@ -298,7 +365,8 @@ fn check_tooling(value: std.json.Value) -> std.Result<(), Issue> {
 fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     match value {
         .Bool { .. } => .Ok(()),
-        .Object { .. } => check_object_keys(value, path, ["target", "readOnly"]),
+        .Str { .. } => .Ok(()),
+        .Object { .. } => check_object_keys(value, path, ["target", "readOnly", "excludes", "includes", "accelerate"]),
         _ => .Err(unsupported_setting(path)),
     }
 }
@@ -310,7 +378,8 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "recipe" || key == "tooling" || key == "events" {
+        if key.starts_with("x-") { continue }
+        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "recipe" || key == "tooling" || key == "events" || key == "configs" || key == "secrets" || key == "networks" || key == "router" {
             if key == "events" {
                 match check_events(vs[i].clone()) { .Ok(_) => {}, .Err(issue) => return .Err(issue) }
             }
@@ -331,6 +400,25 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
             let .Object { keys: fkeys, values: fvals } = svs[j] else { return .Err(unsupported_setting(["services", name])) }
             let fks = fkeys.view_of()
             let fvs = fvals.view_of()
+            let has_image = raw_field(svs[j].clone(), "image") is .Some(_)
+            let has_build_context = match raw_field(svs[j].clone(), "build") {
+                .Some(.Object { keys: bkeys, .. }) => {
+                    let bks = bkeys.view_of()
+                    let found = false
+                    for bi in 0..bks.len() { if bks[bi] == "context" { found = true } }
+                    found
+                },
+                _ => false,
+            }
+            if has_image && has_build_context {
+                let path = Vec.new<str>()
+                path.push("services"); path.push(name.clone()); path.push("build".clone())
+                return .Err(validation_issue(
+                    path,
+                    "Service ${name} must declare exactly one of image or a Compose build, not both. Remove image or replace build with a Lando build-script block.".clone(),
+                    "Remove image or replace build with a Lando build-script block.".clone(),
+                ))
+            }
             let raw_ref = match raw_field(svs[j].clone(), "type") {
                 .Some(.Str { value }) => value,
                 _ => {
@@ -363,7 +451,14 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                 } else if field == "projectUser" {
                     match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }
                 } else if field == "scanner" {
-                    match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }
+                    match fvs[k] {
+                        .Bool { .. } => {},
+                        .Object { .. } => match check_object_keys(fvs[k].clone(), path.clone(), ["path", "okCodes", "retries", "timeoutMs"]) {
+                            .Ok(_) => {},
+                            .Err(issue) => return .Err(issue),
+                        },
+                        _ => return .Err(unsupported_setting(path)),
+                    }
                 } else if field == "command" || field == "entrypoint" {
                     match fvs[k] {
                         .Str { .. } => {},
@@ -415,7 +510,7 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                             let xs = items.view_of()
                             let dependency_path = path.clone()
                             for d in 0..xs.len() {
-                                match check_object_keys(xs[d].clone(), append_index_path(dependency_path, d), ["service", "condition", "required"]) {
+                                match check_object_keys(xs[d].clone(), append_index_path(dependency_path, d), ["service", "condition", "required", "restart"]) {
                                     .Ok(_) => {},
                                     .Err(issue) => return .Err(issue),
                                 }

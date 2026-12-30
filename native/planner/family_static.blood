@@ -122,16 +122,23 @@ fn apply_static_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let image = match draft.config.image.clone() { .Some(value) => value, .None => STATIC_DEFAULT_IMAGE.clone() }
     draft.artifact = .Some(ref_artifact(image))
     if draft.config.user is .Some(user) { draft.user = .Some(user.clone()) }
-    let as_nginx_user = match draft.user.clone() { .Some(user) => user == "nginx", .None => false }
+    let as_nginx_user = match draft.user.clone() { .Some(user) => !nginx_runs_as_root(.Some(user)), .None => false }
     let command: plan.CommandSpec = match draft.authored_command.clone() {
         .Some(value) => value,
         .None => .Argv { value: nginx_launcher_argv(doc_root.clone(), port_number(port), as_nginx_user) },
     }
     draft.command = .Some(command)
-    add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
-        target: NGINX_DEFAULT_CONF_PATH.clone(), content: NGINX_DEFAULT_CONF_CONTENT.clone(),
-        mode: 292, origin: .Some(.Service),
-    } })
+    if draft.authored_command is .Some(_) {
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "nginx".clone(), port, setting: "listen ${port_number(port)};".clone(),
+        } })
+    }
+    if draft.config.command.is_none() && draft.config.entrypoint.is_none() {
+        add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+            target: NGINX_DEFAULT_CONF_PATH.clone(), content: NGINX_DEFAULT_CONF_CONTENT.clone(),
+            mode: 292, origin: .Some(.Service),
+        } })
+    }
     add_mount(mut draft, static_error_page_mount("403"))
     add_mount(mut draft, static_error_page_mount("404"))
     draft.healthcheck = .Some(plan.HealthcheckPlan {

@@ -242,6 +242,7 @@ pub fn apply_authored_probes(mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => 0u64 }
     let healthcheck: Option<plan.HealthcheckPlan> = draft.healthcheck.clone()
     if draft.config.healthcheck is .Some(raw) {
+        use_field(mut draft, "healthcheck")
         match probe_merge(draft.name.clone(), "healthcheck", raw.clone(), draft.healthcheck.clone(), port) {
             .Ok(value) => { healthcheck = .Some(value) },
             .Err(issue) => return .Err(issue),
@@ -250,6 +251,7 @@ pub fn apply_authored_probes(mut draft: ServiceDraft) -> std.Result<(), Issue> {
     draft.healthcheck = healthcheck.clone()
     match draft.config.readiness.clone() {
         .Some(raw) => {
+            use_field(mut draft, "readiness")
             let has_none = match healthcheck.clone() {
                 .Some(probe) => probe.kind is .None { .. },
                 .None => false,
