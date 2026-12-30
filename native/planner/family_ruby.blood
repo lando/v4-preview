@@ -1,0 +1,143 @@
+namespace planner
+
+const RUBY_FEATURE_PRIORITY: u64 = 600
+const RUBY_EXTENSION: str = "lando-service-ruby"
+
+fn ruby_claims() -> Vec<str> {
+    ["framework".clone(), "webroot".clone()]
+}
+
+fn ruby_types() -> Vec<TypeDef> {
+    let artifacts = Map.new<str, str>()
+    for version in ruby_versions() {
+        artifacts.insert(version.clone(), ruby_artifact(version))
+    }
+    let defs = Vec.new<TypeDef>()
+    for version in ruby_versions() {
+        defs.push(TypeDef {
+            id: "ruby:${version}".clone(), family: "ruby".clone(), base: "lando".clone(),
+            versions: ruby_versions(), artifacts: artifacts.clone(),
+            default_artifact: ruby_artifact(version), default_port: .Some(3000),
+            image_identity: lang_root_identity(),
+        })
+    }
+    defs
+}
+
+fn ruby_validate_framework(raw: Option<str>) -> std.Result<LangPreset, Issue> {
+    let value = match raw.clone() { .Some(text) => text, .None => "none".clone() }
+    for preset in ruby_presets() {
+        if preset.framework == value { return .Ok(preset.clone()) }
+    }
+    let reported = match raw.clone() { .Some(text) => text, .None => "none".clone() }
+    let path = Vec.new<str>()
+    path.push("framework".clone())
+    .Err(Issue {
+        tag: "LandofileValidationError".clone(), path,
+        message: "Unsupported Ruby framework \"${reported}\".".clone(),
+        remediation: "Set framework to one of: rails, sinatra, none (got ${reported}).".clone(),
+    })
+}
+
+fn ruby_validate_version(reference: str) -> std.Result<str, Issue> {
+    if !reference.starts_with("ruby:") { return .Ok("3.3".clone()) }
+    let version = reference["ruby:".len()..reference.len()].clone()
+    for supported in ruby_versions() {
+        if supported == version { return .Ok(version) }
+    }
+    let path = Vec.new<str>()
+    path.push("type".clone())
+    .Err(Issue {
+        tag: "LandofileValidationError".clone(), path,
+        message: "Unsupported Ruby version \"${version}\".".clone(),
+        remediation: "Set type to one of: ruby:3.3, ruby:3.4, ruby:4.0, ruby:4.1 (got ruby:${version}).".clone(),
+    })
+}
+
+fn apply_ruby_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let reference = service_reference(draft.config.clone())
+    let version = if reference.starts_with("ruby:") { reference["ruby:".len()..reference.len()].clone() } else { "3.3".clone() }
+    let raw_framework = draft.config.framework.clone()
+    let value = match raw_framework { .Some(text) => text, .None => "none".clone() }
+    let .Some(preset) = lang_preset_for(ruby_presets(), value.clone()) else { return }
+    let .Some(port) = draft.planned_port else { return }
+    let stock = ruby_artifact(version.clone())
+    let image = match draft.config.image.clone() { .Some(value) => value, .None => stock }
+    draft.artifact = .Some(ref_artifact(image))
+    let entries = ruby_base_env()
+    for entry in preset.host_defaults.clone() { entries.push((entry.0.clone(), entry.1.clone())) }
+    for entry in preset.env_entries.clone() { entries.push((entry.0.clone(), entry.1.clone())) }
+    for variable in preset.variables.clone() {
+        entries.push((variable.clone(), "${port_number(port)}".clone()))
+    }
+    lang_apply_env(mut draft, entries)
+    let keep_alive = lang_apply_runtime_process(mut draft)
+    draft.listener_authority = .Some(lang_listener_authority(preset.clone(), port, keep_alive))
+    lang_emit_authored_process(mut draft, ["user".clone(), "entrypoint".clone()])
+    let webroot = draft.resolved_webroot.clone()
+    let webroot_fields = Vec.new<(str, std.json.Value)>()
+    webroot_fields.push(("framework", json_str(value.clone())))
+    webroot_fields.push(("version", json_str(version.clone())))
+    webroot_fields.push(("port", json_u64(port_number(port))))
+    match webroot.clone() {
+        .Some(path) => if draft.config.app_mount != .Some(.Bool { value: false }) {
+            webroot_fields.push(("webroot", json_str(path)))
+        },
+        .None => {},
+    }
+    extension_set(mut draft, RUBY_EXTENSION.clone(), json_object(webroot_fields))
+    add_endpoint(mut draft, EndpointSpec { protocol: "http".clone(), port, name: draft.name.clone(), primary: true })
+    let _ = ctx
+}
+
+fn ruby_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let version = match ruby_validate_version(reference.clone()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    let preset = match ruby_validate_framework(draft.config.framework.clone()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    let raw_port = draft.config.port ?? preset.port
+    let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    match lang_validate_listener(draft.name.clone(), draft.config.clone(), preset.variables.clone(), port_number(port)) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    let webroot: Option<str> = .None
+    if draft.config.app_mount != .Some(.Bool { value: false }) {
+        let authored = preset.webroot.clone()
+        if draft.config.webroot is .Some(value) { authored = .Some(value.clone()) }
+        match lang_resolve_webroot("Ruby".clone(), authored, draft.config.clone()) {
+            .Ok(path) => webroot = .Some(path),
+            .Err(issue) => return .Err(issue),
+        }
+    } else if draft.config.webroot is .Some(_) {
+        let path = Vec.new<str>()
+        path.push("services".clone()); path.push(draft.name.clone()); path.push("webroot".clone())
+        return .Err(unsupported_setting(path))
+    }
+    draft.plan_type = "ruby:${version}".clone()
+    draft.service_type_id = "ruby:${version}".clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(port)
+    draft.app_mount_target = .Some("/app".clone())
+    draft.app_mount_read_only = .Some(false)
+    draft.app_mount_excludes = ruby_mount_excludes()
+    draft.resolved_webroot = webroot
+    draft.image_identity = lang_root_identity()
+    add_launcher(mut draft, LauncherSpec { name: ":ruby-local".clone(), argv: ruby_local_argv() })
+    prepare_authored_process(port_number(port), mut draft)
+    draft.features.push(feature_spec("service-lando.ruby".clone(), 600, apply_ruby_feature))
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn ruby_family() -> Family {
+    Family { id: "ruby".clone(), types: ruby_types, claims: ruby_claims, resolve: ruby_family_resolve }
+}

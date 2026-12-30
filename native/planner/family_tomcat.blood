@@ -1,0 +1,148 @@
+namespace planner
+
+const TOMCAT_EXTENSION: str = "service-lando.tomcat"
+const TOMCAT_DEFAULT_MAJOR: str = "11"
+
+fn tomcat_claims() -> Vec<str> {
+    ["webroot".clone(), "tls".clone()]
+}
+
+fn tomcat_types() -> Vec<TypeDef> {
+    let versions = tomcat_versions()
+    let artifacts = Map.new<str, str>()
+    for major in versions.clone() {
+        artifacts.insert(major.clone(), tomcat_image(major))
+    }
+    let defs = Vec.new<TypeDef>()
+    defs.push(TypeDef {
+        id: "tomcat".clone(), family: "tomcat".clone(), base: "lando".clone(),
+        versions: versions.clone(), artifacts: artifacts.clone(),
+        default_artifact: tomcat_image(TOMCAT_DEFAULT_MAJOR.clone()),
+        default_port: .Some(tomcat_default_port()), image_identity: lang_root_identity(),
+    })
+    for major in versions {
+        defs.push(TypeDef {
+            id: "tomcat:${major}".clone(), family: "tomcat".clone(), base: "lando".clone(),
+            versions: tomcat_versions(), artifacts: artifacts.clone(),
+            default_artifact: tomcat_image(major), default_port: .Some(tomcat_default_port()),
+            image_identity: lang_root_identity(),
+        })
+    }
+    defs
+}
+
+fn tomcat_major_of(reference: str) -> Option<str> {
+    if reference == "tomcat" { return .Some(TOMCAT_DEFAULT_MAJOR.clone()) }
+    if !reference.starts_with("tomcat:") { return .None }
+    let major = reference["tomcat:".len()..reference.len()].clone()
+    if tomcat_versions().contains(major.clone()) { return .Some(major) }
+    .None
+}
+
+fn tomcat_owns_image_config(config: ServiceConfig, major: str) -> bool {
+    if lang_build_has_context(config.clone()) { return false }
+    match config.image {
+        .None => true,
+        .Some(image) => image == tomcat_image(major),
+    }
+}
+
+fn apply_tomcat_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let .Some(major) = tomcat_major_of(service_reference(draft.config.clone())) else { return }
+    let .Some(port) = draft.planned_port else { return }
+    let owns = tomcat_owns_image_config(draft.config.clone(), major.clone())
+    let server_path = tomcat_server_xml_path()
+    let lando_server_xml = owns && !lang_author_mounts_over(draft.config.clone(), server_path.clone())
+    let (_, daemon) = tomcat_listener()
+    let stock = tomcat_image(major.clone())
+    let image = match draft.config.image.clone() { .Some(value) => value, .None => stock }
+    draft.artifact = .Some(ref_artifact(image))
+    draft.healthcheck = .Some(lang_tcp_probe(port, 20.0))
+    if owns {
+        let root = draft.resolved_webroot.clone() ?? "/app".clone()
+        let server_content = tomcat_server_xml(major.clone()).replace("{{HTTP_PORT}}", "${port_number(port)}")
+        if !lang_author_mounts_over(draft.config.clone(), server_path.clone()) {
+            add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+                target: server_path.clone(), content: server_content, mode: 292, origin: .Some(.Service),
+            } })
+        }
+        let root_path = tomcat_root_context_path()
+        if !lang_author_mounts_over(draft.config.clone(), root_path.clone()) {
+            let content = "<Context docBase=\"${root}\"><Resources cachingAllowed=\"false\"/></Context>\n".clone()
+            add_mount(mut draft, .Inline { value: plan.InlineMountPlan {
+                target: root_path, content, mode: 292, origin: .Some(.Service),
+            } })
+        }
+    }
+    if !lando_server_xml {
+        draft.listener_authority = .Some(.Image { value: plan.ListenerAuthorityImage {
+            daemon, port, setting: tomcat_image_setting(port_number(port)), file: .Some(tomcat_image_file()),
+        } })
+    }
+    lang_emit_authored_process(mut draft, ["command".clone(), "entrypoint".clone(), "workingDirectory".clone(), "user".clone()])
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "http".clone(), port, name: draft.name.clone(), primary: true,
+    })
+    let _ = ctx
+}
+
+fn tomcat_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let .Some(major) = tomcat_major_of(reference.clone()) else {
+        let path = Vec.new<str>()
+        path.push("services".clone()); path.push(draft.name.clone()); path.push("type".clone())
+        return .Err(Issue {
+            tag: "Unsupported".clone(), path,
+            message: "Unsupported service type ${reference}.".clone(),
+            remediation: "Use a supported Tomcat service type: tomcat, tomcat:9, tomcat:10 or tomcat:11.".clone(),
+        })
+    }
+    match lang_validate_catalog_fields(draft.name.clone(), draft.config.clone()) {
+        .Ok(_) => {},
+        .Err(issue) => return .Err(issue),
+    }
+    let raw_port = draft.config.port ?? tomcat_default_port()
+    let port = match require_port(draft.name.clone(), raw_port.to_i64()) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    let owns = tomcat_owns_image_config(draft.config.clone(), major.clone())
+    if owns && !lang_author_mounts_over(draft.config.clone(), tomcat_server_xml_path()) {
+        match lang_validate_reserved(draft.name.clone(), tomcat_listener().1, port_number(port), [(tomcat_reserved_port(), tomcat_reserved_use())]) {
+            .Ok(_) => {},
+            .Err(issue) => return .Err(issue),
+        }
+    }
+    let webroot: Option<str> = .None
+    if owns {
+        match lang_resolve_webroot("tomcat".clone(), draft.config.webroot.clone(), draft.config.clone()) {
+            .Ok(value) => webroot = .Some(value),
+            .Err(issue) => return .Err(issue),
+        }
+    } else if draft.config.app_mount != .Some(.Bool { value: false }) {
+        match lang_resolve_webroot("tomcat".clone(), draft.config.webroot.clone(), draft.config.clone()) {
+            .Ok(value) => webroot = .Some(value),
+            .Err(issue) => return .Err(issue),
+        }
+    }
+    draft.plan_type = "tomcat".clone()
+    draft.service_type_id = reference.clone()
+    draft.base = "lando"
+    draft.planned_port = .Some(port)
+    draft.generated_certificate_port = .Some(port)
+    draft.app_mount_target = .Some("/app".clone())
+    draft.app_mount_read_only = .Some(false)
+    draft.resolved_webroot = webroot.clone()
+    if owns {
+        draft.resolved_document_root = webroot
+    }
+    draft.image_identity = lang_root_identity()
+    prepare_authored_process(port_number(port), mut draft)
+    draft.features.push(feature_spec("service-lando.tomcat".clone(), 600, apply_tomcat_feature))
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn tomcat_family() -> Family {
+    Family { id: "tomcat".clone(), types: tomcat_types, claims: tomcat_claims, resolve: tomcat_family_resolve }
+}

@@ -4,7 +4,7 @@ namespace planner
 // and callers; the planner core only consumes the Family interface.
 
 pub fn builtin_families() -> Vec<Family> {
-    [lando_family(), node_family(), static_family(), compose_family(), php_family(), nginx_family()]
+    [lando_family(), node_family(), static_family(), compose_family(), php_family(), nginx_family(), python_family(), ruby_family(), go_family(), dotnet_family(), tomcat_family()]
 }
 
 pub fn builtin_types() -> Vec<TypeDef> {
