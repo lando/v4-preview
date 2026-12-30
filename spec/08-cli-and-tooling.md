@@ -30,7 +30,7 @@ Canonical ids use one colon-form token, `<namespace>:<segments…>`. Multi-segme
 | `apps` | Installation-wide discovery and multi-app operations (§8.2) | `apps:list`, `apps:init` |
 | `meta` | Lando configuration, plugins, setup, and distribution | `meta:config`, `meta:plugin:add` |
 
-Plugins MAY contribute to core namespaces or a plugin-owned topic; a plugin-owned topic SHOULD match manifest `cspace:`. `app`, `apps`, `meta`, and top-level `plugin` are reserved. Plugin management lives under `meta:plugin:*`, and plugin topics MUST NOT shadow core namespaces.
+Plugins MAY contribute to core namespaces or a plugin-owned topic subject to the manifest's reserved command namespaces (§9.4); a plugin-owned topic SHOULD match manifest `cspace:`. Plugin management lives under `meta:plugin:*`, and plugin topics MUST NOT shadow core namespaces.
 
 Canonical ids determine lifecycle names `cli-<canonical-id>-<phase>`, generated docs, and `command` cache keys (§3.5, §11.4, §12.1). The parser requires colon form except for §8.4.1 compatibility forms. Native routing reserves a bare namespace head only when a registered canonical id or colon-qualified alias owns it; an otherwise valid `app:<tool>` remains eligible for app-command-cache routing.
 
@@ -146,8 +146,8 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:workspace:preview` | `workspace:preview` | `minimal` | Hold a private foreground tunnel to a running workspace's primary route ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:remove` | `workspace:remove` | `minimal` | Remove a stopped, clean, preserved workspace locally or over SSH; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4) |
 | `apps:workspace:run` | `workspace:run` | `minimal` | Run one declared container tooling task with typed inputs in a running workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:start` | `workspace:start` | `minimal` | Claim capacity and start a stopped workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
-| `apps:workspace:status` | `workspace:status` | `minimal` | Refresh workspace state, trust, and pending request status ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:start` | `workspace:start` | `minimal` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); MCP explicit |
+| `apps:workspace:status` | `workspace:status` | `minimal` | Refresh workspace state, trust, and the status of the latest pending request or the one `--request` names ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `apps:workspace:stop` | `workspace:stop` | `minimal` | Stop a workspace app and drain file sync while keeping checkout and data ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `meta:bun` | `bun` | `minimal` | Transparent embedded Bun argv proxy (§8.2.4) |
 | `meta:config` | `config` | `none` | Read, validate, or repair `<userConfRoot>/config.yml` |

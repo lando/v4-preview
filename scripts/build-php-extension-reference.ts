@@ -20,24 +20,12 @@ const origin = (name: PhpExtensionName, version: SupportedPhpVersion) => {
   if (phpLoadedExtensions(version).has(name)) return { source: "Already loaded", release: "-" };
   const source = phpExtensionSource(name, version);
   if (source === undefined) return undefined;
-  if (source.kind === "core") return { source: "PHP source", release: "Same as PHP" };
-  const github = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/archive\/([0-9a-f]{40})\.tar\.gz$/u.exec(
-    source.release.url,
-  );
-  const repo = github?.[1];
-  const sha = github?.[2];
-  return {
-    source:
-      repo === undefined || sha === undefined
-        ? `[PECL](https://pecl.php.net/package/${name}/${source.release.version})`
-        : `[GitHub](https://github.com/${repo}/commit/${sha})`,
-    release:
-      repo === undefined || sha === undefined
-        ? code(source.release.version)
-        : name === "yaml"
-          ? `${code(source.release.version)} (${code(sha.slice(0, 8))}, pecl-file_formats-yaml#109)`
-          : `${code(source.release.version)} (${code(sha.slice(0, 8))})`,
-  };
+  return source.kind === "core"
+    ? { source: "PHP source", release: "Same as PHP" }
+    : {
+        source: `[PECL](https://pecl.php.net/package/${name}/${source.release.version})`,
+        release: code(source.release.version),
+      };
 };
 
 const rows = (name: PhpExtensionName): ReadonlyArray<string> => {

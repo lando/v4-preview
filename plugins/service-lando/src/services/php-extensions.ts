@@ -33,20 +33,6 @@ const nameIssue = (
   version: SupportedPhpVersion,
   path: ReadonlyArray<string | number>,
 ): ServiceConfigIssue | undefined => {
-  if (name === "uploadprogress" && version === "8.6") {
-    const source = phpExtensionSource("uploadprogress", version);
-    // PECL 2.0.2 is the release that still calls INI_BOOL. A newer pin for 8.6 is allowed through.
-    if (source === undefined || (source.kind === "pecl" && source.release.version === "2.0.2")) {
-      return new ServiceConfigIssue(
-        path,
-        'The PHP extension "uploadprogress" cannot be used on PHP 8.6. PECL 2.0.2 calls INI_BOOL, which PHP 8.6 removed, and there is no fixed release.',
-        {
-          reason: "extensions.unsupported-version",
-          suggestion: 'Remove "uploadprogress", or set type to php:8.5.',
-        },
-      );
-    }
-  }
   const versions = phpVersionsWithExtension(name);
   if (versions.includes(version)) return undefined;
   if (versions.length > 0) {
@@ -207,7 +193,6 @@ export const phpExtensionsBuildStep = (
       version: source.release.version,
       configure,
       ...(sourceDir === undefined ? {} : { sourceDir }),
-      ...(source.release.stripRoot === true ? { stripRoot: true } : {}),
       ...(iniName === undefined ? {} : { iniName }),
     });
   };

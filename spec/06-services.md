@@ -837,7 +837,7 @@ The applied service's `serviceTypeId`, not its normalized `type` or the current 
 
 A newer-format record fails the generated client before tooling preparation, even when it reads no public route fact. Direct invocation preserves `AppliedStateVersionError` and its upgrade remediation. An event `task:` or canonical `lando:` step wraps it in `LandofileEventStepFailedError`, with an `applied-state-newer` issue at the authored invocation site, no exit code, and the tagged cause subject to §8.7.
 
-Reserved tooling names `run`, `scratch`, and `scratch:*` produce `landofile.tooling` issues in lint and planning; planning aggregates them in one `LandofileValidationError` (§7.8). Service types MUST NOT use `topLevelAlias` while the unsupported tooling-task key list (`UNSUPPORTED_TOOLING_TASK_KEYS` in `@lando/landofile`) rejects it (§8.5).
+Tooling names reserved under §8.1.2 produce `landofile.tooling` issues in lint and planning; planning aggregates them in one `LandofileValidationError` (§7.8). Service types MUST NOT use `topLevelAlias` while the unsupported tooling-task key list (`UNSUPPORTED_TOOLING_TASK_KEYS` in `@lando/landofile`) rejects it (§8.5).
 
 #### 6.11.4 App-scoped features (`AppFeature`)
 

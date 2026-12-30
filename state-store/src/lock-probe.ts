@@ -13,7 +13,9 @@ export const advisoryLockContended = Effect.fnUntraced(function* (
 ) {
   const failure = (cause: unknown) =>
     new StateStoreError({
-      reason: cause instanceof UnsafeSentinelError || isErrnoCode(cause, "ELOOP") ? "path" : "lock",
+      ...(cause instanceof UnsafeSentinelError || isErrnoCode(cause, "ELOOP")
+        ? { reason: "path" }
+        : { reason: "lock", lockFailure: "refused" }),
       operation: "probe",
       path,
       cause,

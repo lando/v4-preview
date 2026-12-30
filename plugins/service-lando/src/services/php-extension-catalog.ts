@@ -3,8 +3,7 @@ import pins from "./php-extension-pins.json" with { type: "json" };
 
 /**
  * How one extension is compiled. `core` lists the PHP versions whose own source tree carries it;
- * every other version needs a pinned tarball from `php-extension-pins.json` (a PECL release, or a
- * GitHub archive when PECL has no working one).
+ * every other version needs a pinned PECL release from `php-extension-pins.json`.
  */
 export interface PhpExtensionRecipe {
   readonly core?: ReadonlyArray<SupportedPhpVersion>;
@@ -26,6 +25,7 @@ const BEFORE_8_4: ReadonlyArray<SupportedPhpVersion> = ["8.1", "8.2", "8.3"];
 const RECIPES = {
   amqp: { apt: ["librabbitmq-dev"] },
   apcu: {},
+  brotli: { integrates: { apcu: "--enable-apcu" } },
   bz2: { core: ALL, apt: ["libbz2-dev"] },
   calendar: { core: ALL },
   event: { apt: ["libevent-dev", "libssl-dev"], requires: ["sockets"] },
@@ -74,12 +74,10 @@ const RECIPES = {
   sysvsem: { core: ALL },
   sysvshm: { core: ALL },
   tidy: { core: ALL, apt: ["libtidy-dev"] },
-  // PHP 8.6 removed INI_BOOL, which PECL 2.0.2 still calls. There is no fixed release.
   uploadprogress: {},
   uuid: { apt: ["uuid-dev"] },
   xhprof: { sourceDir: "extension" },
   xsl: { core: ALL, apt: ["libxslt1-dev"] },
-  // PHP 8.6 yaml is GitHub a7a3b868 (pecl-file_formats-yaml#109 zval_dtor fix); phpversion() still reports 2.3.0.
   yaml: { apt: ["libyaml-dev"] },
 } as const satisfies Readonly<Record<string, PhpExtensionRecipe>>;
 
@@ -162,10 +160,6 @@ export interface PhpExtensionRelease {
   readonly url: string;
   readonly sha256: string;
   readonly php: ReadonlyArray<string>;
-  /** Unpack the archive's single top-level directory. GitHub commit archives need this. */
-  readonly stripRoot?: boolean;
-  /** Why this pin is not the PECL tarball, or why its checksum can move. */
-  readonly comment?: string;
 }
 
 const RELEASES: Readonly<Record<string, ReadonlyArray<PhpExtensionRelease>>> = pins.extensions;

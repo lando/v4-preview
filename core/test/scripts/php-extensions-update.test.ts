@@ -154,56 +154,6 @@ describe("PHP extension pin updates", () => {
     expect(warnings).toEqual([expect.stringMatching(/redis.*HTTP 503/u)]);
   });
 
-  test("keep two yaml 2.3.0 pins that differ by tarball until PECL has a newer release", async () => {
-    const githubUrl =
-      "https://github.com/php/pecl-file_formats-yaml/archive/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz";
-    const peclUrl = peclTarballUrl("yaml", "2.3.0");
-    const githubBody = await tarball({ version: "2.3.0", min: "8.6.0" });
-    const peclBody = await tarball({ version: "2.3.0", min: "7.0.0" });
-    const githubSha = Bun.CryptoHasher.hash("sha256", await githubBody.arrayBuffer(), "hex");
-    const peclSha = Bun.CryptoHasher.hash("sha256", await peclBody.arrayBuffer(), "hex");
-    const previous: PhpExtensionPins = {
-      ...empty,
-      extensions: {
-        yaml: [
-          { version: "2.3.0", sha256: peclSha, url: peclUrl, php: ["8.1", "8.2", "8.3", "8.4", "8.5"] },
-          {
-            version: "2.3.0",
-            sha256: githubSha,
-            url: githubUrl,
-            stripRoot: true,
-            comment: "GitHub generated archives are not checksum-stable.",
-            php: ["8.6"],
-          },
-        ],
-      },
-    };
-    const overlay =
-      (base: ReleaseFetch): ReleaseFetch =>
-      async (url, init) => {
-        if (url === githubUrl) return new Response(githubBody);
-        if (url === peclUrl) return new Response(peclBody);
-        return base(url, init);
-      };
-    const same = await refreshPhpExtensionPins(previous, {
-      request: overlay(await pecl({ yaml: [{ version: "2.3.0" }] })),
-    });
-    const upgraded = await refreshPhpExtensionPins(previous, {
-      request: overlay(await pecl({ yaml: [{ version: "2.4.0" }, { version: "2.3.0" }] })),
-    });
-    expect(same.extensions.yaml).toEqual(previous.extensions.yaml);
-    expect(versions(upgraded, "yaml")).toEqual({
-      "8.1": "2.4.0",
-      "8.2": "2.4.0",
-      "8.3": "2.4.0",
-      "8.4": "2.4.0",
-      "8.5": "2.4.0",
-      "8.6": "2.4.0",
-    });
-    expect(upgraded.extensions.yaml?.some((pin) => pin.stripRoot === true)).toBe(false);
-    expect(upgraded.extensions.yaml?.some((pin) => pin.url === githubUrl)).toBe(false);
-  });
-
   test("fail when no release list can be read", async () => {
     // Given / When
     const refreshed = refreshPhpExtensionPins(empty, {

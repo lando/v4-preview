@@ -30,7 +30,6 @@ import {
   type PhpExtensionPins,
   needsPeclRelease,
   peclTarballUrl,
-  phpExtensionPinIdentity,
   pinFor,
   readPhpExtensionPins,
 } from "./php-extension-pins.ts";
@@ -125,24 +124,17 @@ export const refreshPhpExtensionPins = async (
     const lines = SUPPORTED_PHP_VERSIONS.filter((php) => needsPeclRelease(name, php));
     if (lines.length === 0) continue;
     const versions = await releaseVersions(name);
-    const byIdentity = new Map<string, Release & { php: string[] }>();
+    const byVersion = new Map<string, Release & { php: string[] }>();
     for (const php of lines) {
       const release = (await newerRelease(name, php, versions)) ?? pinFor(previous, name, php);
       if (release === undefined) continue;
-      const identity = phpExtensionPinIdentity(release);
-      const shared = byIdentity.get(identity) ?? {
-        version: release.version,
-        sha256: release.sha256,
-        url: release.url,
-        ...(release.stripRoot === true ? { stripRoot: true as const } : {}),
-        ...(release.comment === undefined ? {} : { comment: release.comment }),
-        php: [],
-      };
+      const { version, sha256, url } = release;
+      const shared = byVersion.get(version) ?? { version, sha256, url, php: [] };
       shared.php.push(php);
-      byIdentity.set(identity, shared);
+      byVersion.set(version, shared);
     }
-    if (byIdentity.size === 0) continue;
-    extensions[name] = [...byIdentity.values()].sort((left, right) =>
+    if (byVersion.size === 0) continue;
+    extensions[name] = [...byVersion.values()].sort((left, right) =>
       compareReleases(right.version, left.version),
     );
   }

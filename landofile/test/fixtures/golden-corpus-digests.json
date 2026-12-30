@@ -427,6 +427,10 @@
       "digest": "c2089eedcf7a576ef5f485c26c900a192af356fb02703b4b6d2f0ac9c01a82d1"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-reserved-workspace",
+      "digest": "e49efe9be02afde4041b7ed66bc85d434acb3233414cfa986a15897b95da3557"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-script-names",
       "digest": "73a32af6a646f9952a3099689e2624c4f7b8f247649d5841a9e2844a31fff7c5"
     },
@@ -1192,6 +1196,10 @@
     {
       "fixture": "docs/guides/git-worktrees/fixtures/shop-feature",
       "digest": "f790a3452fd1d0aa50917b6931e93cb23e5d1b85b14506c5ee116b65be321623"
+    },
+    {
+      "fixture": "docs/guides/git-worktrees/fixtures/shop-workspace",
+      "digest": "d0f1a0bc34a2aaf9ec6971b51f4e8fd16f9f128f236093323793c7d9fbfbdf30"
     },
     {
       "fixture": "docs/guides/global-config/fixtures/file-sync-policy",

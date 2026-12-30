@@ -83,9 +83,12 @@ export const isCommitPreserved = (host: InertGitHost, pin: GitWorktreePin, commi
   );
 
 /** The commits that `HEAD`, a branch, a tag or a stash of the repository names. */
-export const namedCommits = Effect.fnUntraced(function* (git: Git) {
+export const namedCommits = Effect.fnUntraced(function* (git: Git, knownHead?: string) {
   const named: { readonly name: string; readonly commit: string }[] = [
-    { name: "HEAD", commit: yield* requireCommit(git, "HEAD", "The checkout has no usable HEAD commit.") },
+    {
+      name: "HEAD",
+      commit: knownHead ?? (yield* requireCommit(git, "HEAD", "The checkout has no usable HEAD commit.")),
+    },
   ];
   const listed = yield* gitBytes(git, [
     "for-each-ref",
