@@ -11,6 +11,41 @@ enum DumpDecoder {
 
 const DUMP_BLOCK: u64 = 65536
 
+pub struct DumpDelivery {
+    pub size: u64,
+    pub sandbox_marker_removed: bool = false,
+}
+
+struct DumpPrelude {
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new(),
+    decided: bool,
+    removed: u64 = 0,
+}
+
+priv fn push_dump_body(mut prelude: DumpPrelude, bytes: [u8], sink: ([u8]) -> bool) -> bool {
+    let at = 0u64
+    if !prelude.decided {
+        let limit = MYSQL_SANDBOX_MARKER.len() + 3
+        while at < bytes.len && prelude.bytes.len() < limit {
+            prelude.bytes.push_bytes(bytes[at..at + 1])
+            at += 1
+            if bytes[at - 1] == 10 {
+                let size = prelude.bytes.len()
+                let end = if size >= 2 && prelude.bytes.byte(size - 2) == 13 { size - 2 } else { size - 1 }
+                if (try std.text.from_utf8_slice(prelude.bytes.view_of()[..end])) is .Ok(line) && mysql_sandbox_marker(line) {
+                    prelude.removed = size
+                }
+                prelude.decided = true
+                break
+            }
+        }
+        if prelude.bytes.len() == limit { prelude.decided = true }
+        if !prelude.decided { return true }
+        if prelude.removed == 0 && !sink(prelude.bytes.view_of()) { return false }
+    }
+    at == bytes.len || sink(bytes[at..])
+}
+
 pub fn check_dump(path: str) -> () needs { std.sys.Fs } fails { DumpReadError } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Read
     defer std.sys.Fs.close_quiet(move fd)
@@ -65,7 +100,7 @@ priv fn decode_dump(mut decoder: DumpDecoder, input: [u8], sink: ([u8]) -> bool)
     }
 }
 
-pub fn stream_dump(path: str, family: plan.DatabaseConnectionFamily, sink: ([u8]) -> bool) -> u64
+pub fn stream_dump(path: str, family: plan.DatabaseConnectionFamily, sink: ([u8]) -> bool) -> DumpDelivery
     needs { std.sys.Fs } fails { DumpReadError } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail .Read
     defer std.sys.Fs.close_quiet(move fd)
@@ -83,6 +118,7 @@ pub fn stream_dump(path: str, family: plan.DatabaseConnectionFamily, sink: ([u8]
     let first = std.bytes.Bytes.new()
     let edges = DumpEdges.new()
     let mongo = MongoArchive {}
+    let prelude = DumpPrelude { decided: !(family is .Mysql | .Mariadb) }
     let uncompressed = 0u64
     let wire = count
     loop {
@@ -91,7 +127,7 @@ pub fn stream_dump(path: str, family: plan.DatabaseConnectionFamily, sink: ([u8]
             edges.push(bytes)
             if family == .Mongodb { mongo.push(bytes) }
             uncompressed += bytes.len
-            sink(bytes)
+            push_dump_body(mut prelude, bytes, sink)
         })?
         if input.is_empty() { break }
         input.clear()
@@ -107,5 +143,10 @@ pub fn stream_dump(path: str, family: plan.DatabaseConnectionFamily, sink: ([u8]
         if format(first) != .Text { fail .Format }
         if edges.verdict(family) == .Truncated { fail .Truncated }
     }
-    uncompressed
+    if !prelude.decided {
+        let tail = prelude.bytes.clone()
+        if !tail.is_empty() && !sink(tail.view_of()) { fail .Sink }
+    }
+    if uncompressed == prelude.removed { fail .Empty }
+    DumpDelivery { size: uncompressed - prelude.removed, sandbox_marker_removed: prelude.removed != 0 }
 }

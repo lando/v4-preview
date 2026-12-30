@@ -5,12 +5,6 @@ pub fn json_bool(value: bool) -> std.json.Value { .Bool(value) }
 pub fn json_str(value: str) -> std.json.Value { .Str(value.clone()) }
 pub fn json_u64(n: u64) -> std.json.Value { std.json.Value.from_u64(n) }
 
-pub fn json_number_text(text: str) -> std.json.Value {
-    let .Ok(value) = try std.json.Value.parse(text) else { return .Str(text.clone()) }
-    if value.is_number() { return value }
-    .Str(text.clone())
-}
-
 pub fn json_object() -> std.json.Value {
     .Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() }
 }
@@ -121,32 +115,17 @@ pub fn as_text(value: std.json.Value) -> str {
     if value is .Bool(b) { return if b { "true" } else { "false" } }
     if value.is_number() { return value.encode() }
     if value.is_null() { return "" }
-    value.encode()
-}
-
-pub fn as_bool(value: std.json.Value) -> Option<bool> {
-    if value is .Bool(b) { return .Some(b) }
-    if value.is_number() {
-        let text = value.encode()
-        if text == "1" { return .Some(true) }
-        if text == "0" { return .Some(false) }
-        return .None
-    }
-    if value is .Str(s) {
-        let t = s.trim().lower()
-        if t == "true" || t == "yes" || t == "on" || t == "1" { return .Some(true) }
-        if t == "false" || t == "no" || t == "off" || t == "0" { return .Some(false) }
-        return .None
-    }
-    .None
+    js_json(value)
 }
 
 pub fn truthy(value: std.json.Value) -> bool {
-    if value.is_null() { return false }
-    if value is .Bool(b) { return b }
-    if value.is_number() { return value.encode() != "0" }
-    if value is .Str(s) { return !s.is_empty() }
-    value.len() > 0
+    match value {
+        .Null => false,
+        .Bool(b) => b,
+        .Number(_) => value.as_f64() != .Some(0.0),
+        .Str(s) => !s.is_empty(),
+        .List(_) | .Object { .. } => true,
+    }
 }
 
 pub fn from_config(doc: config.Document, id: u64) -> std.json.Value {
@@ -154,15 +133,7 @@ pub fn from_config(doc: config.Document, id: u64) -> std.json.Value {
     match node.kind {
         .Null => .Null,
         .Bool => .Bool(node.text == "true"),
-        .Number => {
-            let text = node.text.clone()
-            if text.contains(".") {
-                let end = text.len()
-                while end > 0 && text.byte(end - 1) == '0' { end -= 1 }
-                if end > 0 && text.byte(end - 1) == '.' { text = text[0..end - 1].clone() }
-            }
-            json_number_text(text)
-        },
+        .Number => json_number(std.num.parse_f64(node.text) ?? 0.0),
         .String => .Str(node.text.clone()),
         .Array => {
             let items = std.buf.new<std.json.Value>()

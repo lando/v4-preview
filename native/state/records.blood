@@ -58,16 +58,18 @@ fn plugin_state(paths: Paths, plugin_id: str) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "plugin-state", plugin_id.clone()])
 }
 
+pub const APPLIED_PLAN_VERSION: u64 = 28
+
 pub fn applied_plan_bucket(paths: Paths, provider_plugin: str, app_id: str) -> Bucket {
     let path = join_for(.Linux, [
         plugin_state(paths, provider_plugin), "applied-plans", "${app_id}.json",
     ])
-    make_bucket(path, "applied-plans/${app_id}.json".clone(), 28, .Json, .Some(384), true, .Fail, .Fail, false)
+    make_bucket(path, "applied-plans/${app_id}.json".clone(), APPLIED_PLAN_VERSION, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
 pub fn applied_plans_record_bucket(paths: Paths, provider_plugin: str) -> Bucket {
     let path = join_for(.Linux, [plugin_state(paths, provider_plugin), "applied-plans.json"])
-    make_bucket(path, "applied-plans.json", 28, .Json, .Some(384), true, .Fail, .Fail, false)
+    make_bucket(path, "applied-plans.json", APPLIED_PLAN_VERSION, .Json, .Some(384), true, .Fail, .Fail, false)
 }
 
 pub fn resource_ownership_bucket(paths: Paths, provider_plugin: str, owner_key: str) -> Bucket {
@@ -175,6 +177,25 @@ pub fn with_provider_launch_lock<R>(paths: Paths, use: () -> R) -> Result<R, Loc
     }
     let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
     let handle = match lock_acquire_simple(LockLocation.Sentinel { path: provider_launch_sentinel(paths) }, owner, options) {
+        .Ok(handle) => handle,
+        .Err(error) => return .Err(error),
+    }
+    let result = use()
+    handle.release()
+    .Ok(result)
+}
+
+/// Held only while the router joins and leaves app networks. Nothing else may
+/// be locked inside it.
+pub fn with_router_network_lock<R>(paths: Paths, use: () -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
+    let owner = LockOwner {
+        token: "router-networks-${std.sys.Process.pid()}-${now_ms()}",
+        resource: "router app-network membership",
+    }
+    let sentinel = join_for(.Linux, [paths.roots.user_data_root.clone(), "operation-locks", "router-app-networks.lck"])
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
         .Ok(handle) => handle,
         .Err(error) => return .Err(error),
     }

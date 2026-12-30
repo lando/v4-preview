@@ -89,8 +89,6 @@ fn static_family_resolve(_ctx: PlannerContext, config: ServiceConfig, mut draft:
     .Ok(())
 }
 
-fn static_claims() -> Vec<str> { ["webroot"] }
-
 pub fn static_family() -> Family {
-    Family { id: "static", base: "lando", claims: static_claims, resolve: static_family_resolve }
+    Family { id: "static", base: "lando", reads: ["webroot"], resolve: static_family_resolve }
 }

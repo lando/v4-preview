@@ -184,7 +184,7 @@ with open("cli/catalog.blood", "w") as out:
 RESERVED = {
     "meta:version", "help", "meta:completion", "__internal:complete", "experimental:config:fold",
     "app:config", "app:config:validate", "app:config:lint", "app:trust", "meta:recipes:list", "meta:recipes:describe", "meta:templates:describe", "apps:create", "apps:init",
-    "app:start", "app:stop", "app:restart", "app:destroy", "app:info", "app:exec", "apps:list",
+    "app:start", "app:stop", "app:restart", "app:rebuild", "app:destroy", "app:info", "app:exec", "apps:list",
     "app:open", "app:check", "app:share", "app:share:list", "app:share:stop", "meta:mcp",
 }
 
@@ -215,6 +215,14 @@ def write_handlers():
         ("meta:config", "meta_config(id, inv)"),
         ("meta:global:config", "global_config(id, inv)"),
         ("meta:global:config:validate", "global_config(id, inv)"),
+        ("meta:global:list", "global_list(inv)"),
+        ("meta:global:status", "global_status(inv)"),
+        ("meta:global:info", "global_info(inv)"),
+        ("meta:global:start", "global_start(inv)"),
+        ("meta:global:stop", "global_stop(inv)"),
+        ("meta:global:restart", "global_restart(inv)"),
+        ("meta:global:rebuild", "global_rebuild(inv)"),
+        ("meta:global:destroy", "global_destroy(inv)"),
         ("app:config:describe", 'describe_config_command(id, inv, "Landofile")'),
         ("meta:global:config:describe", 'describe_config_command(id, inv, "Global Landofile")'),
         ("meta:recipes:list", "recipes(id, inv)"),
@@ -245,11 +253,12 @@ def write_handlers():
         print("""fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Response> needs {
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
     EnvironmentNames, HostSignals, CompletionSymbols, ConfigEditFiles, templates.Publication, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Process, std.sys.Clock,
-    engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.CertificateCrypto } {""", file=out)
+    engineapi.UnixConnector, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Random, std.os.Libc, std.sys.Stdio, acquire.Sources, state.StateHost, fetch.Native, fetch.CertificateCrypto, router.CertificateCrypto,
+    helper_payload.HelperPayload } {""", file=out)
         for command_id, call in rows:
             print(f'    if id == "{command_id}" {{ return .Some({call}) }}', file=out)
         print("    .None\n}\n", file=out)
-        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        print("""fn run_special(inv: Invocation) -> Option<support.Response> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, EnvironmentNames, CompletionSymbols, DoctorHost, StartStateSymbols, provider.Transport, std.sys.Env, std.sys.Fs, std.sys.Tty,
     ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker, std.sys.Clock, state.StateHost } {
     if describe_bundled_create(inv) is .Some(response) { return .Some(response) }
     if destroy_preview_args(inv) { return .Some(destroy_preview()) }

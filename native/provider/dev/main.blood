@@ -498,6 +498,11 @@ fn report_failure(action: str, error: provider_runtime.Failure) -> u8 needs { st
             std.sys.Stdio.eprintln("cancelled")
             return 130
         },
+        // The engine's answer can hold secrets.
+        .Http { operation, status, .. } => {
+            std.sys.Stdio.eprintln("${action} failed: $operation answered HTTP $status")
+            return 1
+        },
         _ => {},
     }
     std.sys.Stdio.eprintln("${action} failed: ${error}")

@@ -122,12 +122,6 @@ fn apply_minio_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
 fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let reference = service_reference(draft.config.clone())
     let name = draft.name.clone()
-    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
-    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields { bucket: true, console_port: true }) {
-        .Some(issue) => return .Err(issue), .None => {},
-    }
     let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
     let port = draft.config.port ?? MINIO_DEFAULT_API_PORT
     let console = draft.config.console_port ?? MINIO_DEFAULT_CONSOLE_PORT
@@ -185,8 +179,7 @@ fn minio_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: 
 }
 
 pub fn minio_family() -> Family {
-    Family { id: "minio", base: "lando", claims: minio_claims, resolve: minio_family_resolve }
+    Family { id: "minio", base: "lando", reads: ["bucket", "consolePort"], resolve: minio_family_resolve }
 }
 
 
-fn minio_claims() -> Vec<str> { ["bucket", "consolePort"] }

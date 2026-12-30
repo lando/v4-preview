@@ -46,16 +46,15 @@ priv fn cache_plan(app: CacheApp, paths: state.Paths, data_name: str, now: std.t
             data_name: data_name.clone(), resolved_at: std.time.format_rfc3339(now), files: files.clone() })
 }
 
-priv fn cache_project_facts(root: str) -> Result<Map<str, planner.FileFact>, str> needs { std.sys.Fs } {
-    let files = Map.new<str, planner.FileFact>()
-    for path in ["package.json", ".yarnrc.yml"] {
-        match try std.sys.Fs.read_regular_bounded_nofollow(std.path.join(root, path), 1048576) {
-            .Ok(bytes) => files.insert(path.clone(), planner.FileFact { present: true,
-                text: landofile.utf8_lossy(bytes.view_of()), sha256: std.enc.hex_str(std.crypto.sha256(bytes.view_of())) }),
-            .Err(error) => if !(error.kind is .NotFound) { return .Err(path.clone()) },
-        }
-    }
-    .Ok(files)
+// The command index can only watch these two, so an app that is planned from
+// other files as well has none.
+const WATCHED_FILES: [str; 2] = ["package.json", ".yarnrc.yml"]
+
+priv fn cache_project_facts(app: CacheApp) -> Option<Map<str, planner.FileFact>> needs { std.sys.Fs, std.sys.Env } {
+    let .Ok(document) = planner.project_document(app.document) else { return .Some(Map.new<str, planner.FileFact>()) }
+    let files = planner.observe_files(app.document.root, std.sys.Env.var("HOME") ?? "", document)
+    for path in files.keys_view() { if !WATCHED_FILES.to_vec().contains(path) { return .None } }
+    .Some(files)
 }
 
 priv fn cache_service_rows(topology: plan.AppPlanBase, names: Vec<str>) -> std.json.Value {
@@ -191,8 +190,8 @@ fn refresh_app_cache(inv: Invocation) -> support.Response
         .Err(error) => if !(error.kind is .NotFound) { return cache_refusal(id, inv, "App command scripts could not be inspected.") },
         .Ok(_) => return cache_refusal(id, inv, "App command script indexing is not implemented by native cache refresh."),
     }
-    let .Ok(facts) = cache_project_facts(root) else {
-        return cache_refusal(id, inv, "Project file inputs could not be read.")
+    let .Some(facts) = cache_project_facts(app) else {
+        return cache_refusal(id, inv, "The app is planned from files that native cache refresh cannot watch.")
     }
     let now = std.sys.Clock.wall()
     let topology = match cache_plan(app, paths, data_name, now, facts) {
@@ -211,7 +210,7 @@ fn refresh_app_cache(inv: Invocation) -> support.Response
     let project_files: Vec<cache.ProjectFile> = []
     for name in names {
         if topology.services.lookup(name.clone()) is .Some(service) && service.r#type.starts_with("node:") {
-            for path in ["package.json", ".yarnrc.yml"] {
+            for path in WATCHED_FILES {
                 let fact = facts.lookup(path.clone()) ?? planner.FileFact {}
                 project_files.push(cache.ProjectFile { path: path.clone(),
                     digest: if fact.present { .Some(fact.sha256.clone()) } else { .None },

@@ -1,0 +1,55 @@
+namespace doctor
+
+/// How long doctor waits, as in the reference: each section, each provider
+/// probe inside one, and the ping that tells a silent engine from a slow one.
+/// All three get one attempt.
+@derive(Copy)
+struct Budget {
+    section_ms: u64 = 10_000
+    probe_ms: u64 = 3_333
+    ping_ms: u64 = 5_000
+}
+
+// core/src/cli/commands/doctor-self.ts doctorSectionBudgetMs: a value that is
+// not a number is ignored, and a number is clamped.
+fn doctor_budget(env: state.Env) -> Budget {
+    let section = section_budget(env.get("LANDO_DOCTOR_SECTION_BUDGET_MS") ?? "")
+    Budget {
+        section_ms: section,
+        probe_ms: std.num.min(5_000u64, section / 3),
+        ping_ms: std.num.min(5_000u64, section / 2),
+    }
+}
+
+fn section_budget(raw: str) -> u64 {
+    let text = raw.trim()
+    let negative = text.starts_with("-")
+    let first = if negative { 1u64 } else { 0u64 }
+    if first == text.len() { return 10_000 }
+    for i in first..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return 10_000 } }
+    if negative { return 1_000 }
+    let value = std.text.parse_u64(text) ?? 120_000
+    std.num.min(120_000u64, std.num.max(1_000u64, value))
+}
+
+fn ends_in(ms: u64) -> u64 { std.perf.now_ns() + ms * 1_000_000 }
+
+fn seconds(ms: u64) -> str {
+    let whole = "${ms / 1000}"
+    let rest = ms % 1000
+    if rest == 0 { return whole }
+    let digits = "${rest + 1000}"
+    let end = 4u64
+    while digits.byte(end - 1) == '0' { end -= 1 }
+    "$whole.${digits[1..end]}"
+}
+
+test "the section budget takes numbers, clamps them and shares them with probes" {
+    assert section_budget("") == 10_000 && section_budget("soon") == 10_000 && section_budget("1.5") == 10_000
+    assert section_budget(" 30000 ") == 30_000
+    assert section_budget("-4") == 1_000 && section_budget("7") == 1_000
+    assert section_budget("999999") == 120_000 && section_budget("99999999999999999999999") == 120_000
+    let usual = doctor_budget(state.Env.from([]))
+    assert usual.section_ms == 10_000 && usual.probe_ms == 3_333 && usual.ping_ms == 5_000
+    assert seconds(5_000) == "5" && seconds(2_500) == "2.5" && seconds(1_050) == "1.05"
+}

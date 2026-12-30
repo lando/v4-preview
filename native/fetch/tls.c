@@ -32,6 +32,7 @@ typedef struct {
     denied *deny;
     unsigned char in[32768], out[32768];
     size_t offset, available, pending;
+    int probe;
 } session;
 
 static int receive(void *ctx, unsigned char *buf, size_t len) {
@@ -76,10 +77,12 @@ void lando_fetch_tls_free(session *s) {
     free(s);
 }
 
-session *lando_fetch_tls_new(const char *host) {
+/* A probe has no host: it accepts any certificate and sends no server name. */
+static session *tls_open(const char *host) {
     static const char *protocols[] = {"http/1.1", NULL};
     session *s = calloc(1, sizeof *s);
     if (!s) return NULL;
+    s->probe = !host;
     enter();
     mbedtls_ssl_init(&s->ssl);
     mbedtls_ssl_config_init(&s->config);
@@ -91,7 +94,7 @@ session *lando_fetch_tls_new(const char *host) {
         mbedtls_ssl_conf_alpn_protocols(&s->config, protocols);
     if (!failed) {
         mbedtls_ssl_conf_min_tls_version(&s->config, MBEDTLS_SSL_VERSION_TLS1_2);
-        mbedtls_ssl_conf_authmode(&s->config, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_authmode(&s->config, host ? MBEDTLS_SSL_VERIFY_REQUIRED : MBEDTLS_SSL_VERIFY_NONE);
         mbedtls_ssl_conf_ca_chain(&s->config, &s->roots, NULL);
         mbedtls_ssl_conf_verify(&s->config, check_denied, s);
         failed = mbedtls_ssl_setup(&s->ssl, &s->config) ||
@@ -105,6 +108,10 @@ session *lando_fetch_tls_new(const char *host) {
     mbedtls_ssl_set_bio(&s->ssl, s, send_record, receive, NULL);
     return s;
 }
+
+session *lando_fetch_tls_new(const char *host) { return host ? tls_open(host) : NULL; }
+
+session *lando_fetch_tls_probe(void) { return tls_open(NULL); }
 
 int lando_fetch_pem(session *s, const char *pem) {
     if (!strstr(pem, "-----BEGIN CERTIFICATE-----")) return -1;
@@ -178,7 +185,7 @@ static int result(session *s, int rc) {
 int lando_fetch_handshake(session *s) {
     enter();
     int rc = result(s, mbedtls_ssl_handshake(&s->ssl));
-    if (!rc && mbedtls_ssl_get_verify_result(&s->ssl)) rc = -4;
+    if (!rc && !s->probe && mbedtls_ssl_get_verify_result(&s->ssl)) rc = -4;
     leave();
     return rc;
 }

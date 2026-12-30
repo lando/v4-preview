@@ -302,7 +302,7 @@ fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.Artifac
         ImageProgress.image(service.name, .Pulling)
         let pulled = try pull_image(client, base, control)
         if pulled is .Err(error) {
-            if image.is_none() || always || is_cancel_failure(error) { fail error }
+            if image.is_none() || always || (error is .Transport { reason, .. } && (reason is .Cancelled || reason is .Timeout)) { fail error }
             stale = .Some(StaleImage { service: service.name.clone(), image: artifact.r#ref.clone(), error: error.clone() })
         }
         image = inspect_image(client, base, control)?

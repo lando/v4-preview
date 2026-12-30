@@ -4,6 +4,8 @@ pub enum ListenerInspection {
     NoAppliedPlan,
     Idle(str),
     Unverified,
+    /// The app's applied record cannot be read; the text is the provider's own message.
+    Unreadable(str),
     Services { app: str, provider: str, services: Vec<ServiceListener> },
 }
 
@@ -43,13 +45,13 @@ fn expected_listener(service: plan.ServicePlan, ports: Vec<Listener>) -> Option<
 }
 
 fn observe_listener(engine: provider_runtime.CheckedEngine, record: plan.AppliedAppPlan, service: plan.ServicePlan,
-    runs: Map<str, provider_runtime.ServiceObservation>) -> ServiceListener
+    runs: Map<str, provider_runtime.ServiceObservation>, ends: u64) -> ServiceListener
     needs { std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } {
     let ports = listeners(service)
     let port = expected_listener(service, ports)
     let running = runs.lookup(service.name) is .Some(found) && found.status == "running"
     let bindings: Option<Vec<provider_runtime.TcpBinding>> = if port.is_some() && running {
-        provider_runtime.observe_tcp_bindings(engine, record, service.name, .{ deadline_ms: 2000 })
+        provider_runtime.observe_tcp_bindings(engine, record, service.name, provider_runtime.CancelToken.before(std.num.min(ends, std.perf.now_ns() + 2_000_000_000)))
     } else { .None }
     let unique_other: Option<u64> = if bindings is .Some(items) && !items.is_empty() &&
         (items.all { item => item.port == items[0].port }) && (items.any { item => !item.loopback }) {
@@ -63,16 +65,21 @@ fn observe_listener(engine: provider_runtime.CheckedEngine, record: plan.Applied
         authority: service.listener_authority.clone(), alternate_port_allowed }
 }
 
-pub fn inspect_app_listeners(paths: state.Paths, cwd: str, version: str) -> ListenerInspection
+/// `ends` is when to give up, on the `std.perf` clock.
+pub fn inspect_app_listeners(paths: state.Paths, cwd: str, version: str, ends: u64) -> ListenerInspection
     needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector, state.StateHost } {
-    let .Ok(record) = try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) else { return .Unverified }
+    let record = match try provider_runtime.resolve_applied_plan(paths, cwd, .None, .Ancestor) {
+        .Ok(record) => record,
+        .Err(.State { message, .. }) => return .Unreadable(message),
+        .Err(_) => return .Unverified,
+    }
     let .Some(record) = record else { return .NoAppliedPlan }
     if record.provider == PROVIDER_ID && setup.prove_managed_idle(paths) { return .Idle(record.provider.clone()) }
     let .Ok(engine) = try connect_engine(provider_runtime.EngineSelection {
         paths: paths.clone(), core_version: version.clone(), placement: .Recorded { plan: record.clone() },
-    }, .{ deadline_ms: 1500 }) else { return .Unverified }
-    let .Ok(runs) = try observe_app(engine, record.id, record_root(record), .{ deadline_ms: 1500 }) else { return .Unverified }
+    }, provider_runtime.CancelToken.before(ends)) else { return .Unverified }
+    let .Ok(runs) = try observe_app(engine, record.id, record_root(record), provider_runtime.CancelToken.before(ends)) else { return .Unverified }
     let services = Vec.new<ServiceListener>()
-    for service in record.services.values_view() { services.push(observe_listener(engine, record, service, runs)) }
+    for service in record.services.values_view() { services.push(observe_listener(engine, record, service, runs, ends)) }
     .Services { app: record.id.clone(), provider: record.provider.clone(), services }
 }

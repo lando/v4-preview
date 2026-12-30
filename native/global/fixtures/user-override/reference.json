@@ -1,0 +1,879 @@
+{
+  "ok": true,
+  "document": {
+    "name": "global",
+    "provider": "lando",
+    "services": {
+      "mailpit": {
+        "type": "compose",
+        "image": "docker.io/axllent/mailpit:v1.30.1",
+        "environment": {
+          "MAILPIT_SMTP_AUTH": "1"
+        },
+        "appMount": false,
+        "home": false,
+        "endpoints": [
+          {
+            "kind": "internal",
+            "protocol": "tcp",
+            "port": 1025
+          },
+          {
+            "kind": "internal",
+            "protocol": "http",
+            "port": 8025
+          }
+        ],
+        "routes": [
+          {
+            "hostname": "mailpit.{{ router.defaultDomain }}",
+            "endpoint": 8025
+          }
+        ],
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "/mailpit",
+            "readyz"
+          ],
+          "intervalSeconds": 0.5,
+          "timeoutSeconds": 2,
+          "retries": 12
+        },
+        "hostnames": [
+          "mailpit.global.internal"
+        ]
+      },
+      "ssh-agent": {
+        "type": "compose",
+        "image": "alpine:3.20",
+        "build": {
+          "artifact": [
+            {
+              "run": "apk add --no-cache openssh-client socat",
+              "user": "root"
+            }
+          ]
+        },
+        "command": [
+          "sh",
+          "-c",
+          "mkdir -p /ssh-auth && chmod 755 /run/lando/ssh-agent && rm -f /run/lando/ssh-agent/agent.sock /tmp/ssh-agent.sock /ssh-auth/ssh-agent.sock && eval $(ssh-agent -s -a /tmp/ssh-agent.sock) && (ssh-add 2>/dev/null || true) && (socat UNIX-LISTEN:/run/lando/ssh-agent/agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock &) && exec socat UNIX-LISTEN:/ssh-auth/ssh-agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock"
+        ],
+        "environment": {
+          "SSH_AUTH_SOCK": "/run/lando/ssh-agent/agent.sock"
+        },
+        "appMount": false,
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/ssh",
+            "target": "/ssh-auth",
+            "readOnly": false
+          }
+        ],
+        "storage": [
+          "/run/lando/ssh-agent"
+        ],
+        "home": false,
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "sh",
+            "-c",
+            "output=$(LC_ALL=C ssh-add -l 2>&1); code=$?; [ \"$code\" -eq 0 ] || { [ \"$code\" -eq 1 ] && [ \"$output\" = \"The agent has no identities.\" ]; }"
+          ],
+          "intervalSeconds": 0.5,
+          "timeoutSeconds": 5,
+          "retries": 2,
+          "startPeriodSeconds": 25
+        },
+        "tls": {
+          "ca": {
+            "inherit": true
+          }
+        }
+      },
+      "traefik": {
+        "type": "compose",
+        "image": "traefik:v3.8",
+        "command": [
+          "sh",
+          "-c",
+          "mkdir -p /etc/traefik/dynamic\nexec traefik --log.level=INFO --global.checkNewVersion=false --api.dashboard=true --api.insecure=true --entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --entrypoints.traefik.address=:8080 --entrypoints.web-published.address=:38080 --entrypoints.websecure-published.address=:38443 --entrypoints.web.http.aliasHeadersStrategy=keep --entrypoints.websecure.http.aliasHeadersStrategy=keep --entrypoints.traefik.http.aliasHeadersStrategy=keep --entrypoints.web-published.http.aliasHeadersStrategy=keep --entrypoints.websecure-published.http.aliasHeadersStrategy=keep --ping=true --ping.entrypoint=traefik --providers.file.directory=/etc/traefik/dynamic --providers.file.watch=true"
+        ],
+        "environment": {
+          "LANDO_PUBLISHED_HTTPS_PORT": "38443"
+        },
+        "cap_add": [
+          "NET_BIND_SERVICE"
+        ],
+        "ports": [
+          {
+            "target": 8080,
+            "protocol": "tcp"
+          }
+        ],
+        "appMount": false,
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "./proxy-traefik/dynamic",
+            "target": "/etc/traefik/dynamic",
+            "readOnly": false
+          }
+        ],
+        "home": false,
+        "endpoints": [
+          {
+            "kind": "published",
+            "protocol": "http",
+            "port": 80,
+            "publication": {
+              "bindAddress": "127.0.0.1",
+              "hostPort": 38080
+            },
+            "name": "web"
+          },
+          {
+            "kind": "published",
+            "protocol": "https",
+            "port": 443,
+            "publication": {
+              "bindAddress": "127.0.0.1",
+              "hostPort": 38443
+            },
+            "name": "websecure"
+          }
+        ],
+        "routes": [],
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "traefik",
+            "healthcheck",
+            "--ping",
+            "--entrypoints.traefik.address=:8080"
+          ],
+          "intervalSeconds": 0.25,
+          "timeoutSeconds": 1,
+          "retries": 120
+        },
+        "depends_on": [
+          {
+            "service": "traefik-diagnostics",
+            "condition": "service_healthy",
+            "required": true
+          }
+        ]
+      },
+      "traefik-diagnostics": {
+        "type": "compose",
+        "image": "nginx:1.30-alpine",
+        "command": [
+          "sh",
+          "-ec",
+          "umask 022\nmkdir -p '/tmp/lando-traefik-diagnostics'\ncat > '/tmp/lando-traefik-diagnostics/nginx.conf' <<'LANDO_DIAGNOSTICS_NGINX'\nworker_processes auto;\npid /tmp/lando-traefik-diagnostics/nginx.pid;\nerror_log /dev/stderr notice;\nevents { worker_connections 1024; }\nhttp {\n  client_body_temp_path /tmp/lando-traefik-diagnostics/client_body_temp;\n  proxy_temp_path /tmp/lando-traefik-diagnostics/proxy_temp;\n  fastcgi_temp_path /tmp/lando-traefik-diagnostics/fastcgi_temp;\n  uwsgi_temp_path /tmp/lando-traefik-diagnostics/uwsgi_temp;\n  scgi_temp_path /tmp/lando-traefik-diagnostics/scgi_temp;\n  access_log /dev/stdout;\n  include /etc/nginx/mime.types;\n  map \"$request_method:$http_accept\" $lando_error_uri {\n    default /_lando/404.txt;\n    \"~*^(?:GET|HEAD):(?:(?:[^,\\\"]|\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\")+,)*\\\\s*text/html(?=[\\\\s;,]|$)(?!(?:[^,\\\"]|\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\")*;\\\\s*q\\\\s*=\\\\s*0(?:\\\\.0*)?\\\\s*(?:;|,|$))(?:[^,\\\"]|\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\")*(?:,|$)\" /_lando/404.html;\n  }\n  server {\n    listen 8080 default_server;\n    server_name _;\n    charset utf-8;\n    add_header X-Lando-Router no-route always;\n    error_page 404 =404 $lando_error_uri;\n    location / { return 404; }\n    location = /_lando/404.html {\n      internal;\n      alias /tmp/lando-traefik-diagnostics/404.html;\n    }\n    location = /_lando/404.txt {\n      internal;\n      default_type \"text/plain; charset=utf-8\";\n      return 404 \"404 page not found\\n\";\n    }\n  }\n}\nLANDO_DIAGNOSTICS_NGINX\ncat > '/tmp/lando-traefik-diagnostics/404.html' <<'LANDO_DIAGNOSTICS_HTML'\n<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"robots\" content=\"noindex\">\n  <meta name=\"referrer\" content=\"no-referrer\">\n  <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'none'\">\n  <title>Route not found | Lando</title>\n  <style>\n    :root {\n      color-scheme: light dark;\n      --paper: hsl(224 19% 97%);\n      --ink: hsl(224 14% 16%);\n      --text: hsl(224 7% 36%);\n      --pink: #df4090;\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\n      scrollbar-color: var(--text) var(--paper);\n    }\n    @media (prefers-color-scheme: dark) {\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\n    }\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\n    body {\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\n    }\n    main { width: min(100%, 38rem); min-width: 0; }\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\n    @media (prefers-reduced-motion: no-preference) {\n      .arrive { animation: arrive .6s ease-out; }\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\n    }\n    p { margin: 0; text-wrap: pretty; }\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\n    h1, h2, strong { color: var(--ink); }\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\n    a { color: var(--accent); text-underline-offset: .2em; }\n    a:hover { color: var(--ink); }\n    a:active { text-decoration-thickness: .16em; }\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\n    section a + a, section li + li { margin-top: .5rem; }\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\n    .journey {\n      display: grid; grid-template-columns: repeat(3, 1fr); max-width: 30rem;\n      list-style: none; margin: 1.5rem auto 0; padding: 0;\n    }\n    .journey li { position: relative; }\n    .journey li + li::before {\n      content: \"\"; position: absolute; right: 50%; top: .75rem; width: 100%; border-top: 2px solid;\n    }\n    .journey li:last-child { color: var(--accent); font-weight: 700; }\n    .journey li:last-child::before { border-top-style: dashed; }\n    .journey svg {\n      display: block; position: relative; z-index: 1; width: 1.5rem; margin: 0 auto .5rem;\n      background: var(--paper); fill: currentColor;\n    }\n    .steps { display: grid; gap: .75rem; margin: 1rem 0 0; }\n    .steps div, .primary { display: grid; grid-template-columns: 12rem 1fr; gap: 1rem; align-items: baseline; }\n    .primary { color: var(--ink); font-weight: 600; }\n    .steps code { color: var(--text); font-weight: 500; }\n    dd { margin: 0; text-wrap: pretty; }\n    @media (max-height: 32rem) { .journey { margin-top: 1rem; } }\n    @media (max-width: 38rem) {\n      .steps div, .primary { grid-template-columns: 1fr; gap: 0; }\n    }\n    @media (max-height: 32rem) {\n      body { padding-block: 1rem; }\n      .scene { max-width: 16rem; }\n      .status { margin-top: 0; }\n      h1 { font-size: 2rem; margin-block: .5rem; }\n      h2 { margin-bottom: .5rem; }\n      section { margin-top: 1rem; padding-top: 1rem; }\n    }\n  </style>\n</head>\n<body>\n  <main>\n    <header>\n      <svg class=\"scene\" viewBox=\"0 0 640 256\" aria-hidden=\"true\">\n      <g transform=\"rotate(-12 320 128)\">\n        <g stroke=\"currentColor\" fill=\"none\" stroke-opacity=\".55\" stroke-width=\"2\">\n          <path d=\"M24 128a296 88 0 0 1 592 0\" stroke-dasharray=\"6 8\"/>\n          <path d=\"M24 128a296 88 0 0 0 592 0\"/>\n        </g>\n        <circle cx=\"50\" cy=\"164\" r=\"13\" stroke=\"var(--pink)\" stroke-width=\"2\" fill=\"var(--paper)\"/>\n        <circle cx=\"50\" cy=\"164\" r=\"7\" fill=\"var(--pink)\"/>\n        <circle cx=\"370\" cy=\"215\" r=\"5\" fill=\"var(--pink)\"/>\n      </g>\n      <path transform=\"translate(83 79)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path fill=\"var(--pink)\" transform=\"translate(112 57) scale(.6)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(541 194) scale(.8)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(105 60)\" d=\"M70 0H104V81H121V108H104V136H72V108H0V84ZM72 38L36 81H72Z\"/>\n      <path transform=\"translate(414 60)\" d=\"M70 0H104V81H121V108H104V136H72V108H0V84ZM72 38L36 81H72Z\"/>\n      <path fill=\"none\" stroke=\"var(--pink)\" stroke-width=\"3\" stroke-linecap=\"round\"\n        stroke-dasharray=\"3 10\" d=\"M437 26c40 5 68 16 84 35s57 42 76-2\"/>\n      <g transform=\"translate(583 128) rotate(29)\">\n        <g class=\"arrive\" stroke=\"var(--ink)\" stroke-width=\"4\" stroke-linejoin=\"round\">\n          <path d=\"M-42 0H42M0-7V-19\"/>\n          <path fill=\"var(--pink)\" d=\"M-10-13H10V13H-10zM-16-30A16 16 0 0 0 16-30Z\"/>\n          <path d=\"M0-30v-8\"/>\n          <circle cy=\"-38\" r=\"2\"/>\n          <path d=\"M-46-10h26v20h-26zM20-10h26v20H20z\"/>\n          <path d=\"M-33-10V10M33-10V10M-46 0h26M20 0h26\" stroke=\"var(--paper)\" stroke-width=\"2\"/>\n        </g>\n      </g>\n      <g transform=\"translate(249.75 57.75)\">\n        <g class=\"planet\">\n          <circle cx=\"70.25\" cy=\"70.25\" r=\"70.25\" fill=\"var(--paper)\"/>\n          <path fill=\"var(--pink)\" d=\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\"/>\n        </g>\n      </g>\n    </svg>\n      <p class=\"status\">404 \u00b7 Lando proxy</p>\n      <h1>Lost in orbit</h1>\n      <p>The proxy is up. No route is serving this URL.</p>\n      <ol class=\"journey\" aria-label=\"Request path\">\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Browser\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Proxy\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M8 8l8 8m0-8-8 8\"/>\n          </svg>\n          No route\n        </li>\n      </ol>\n    </header>\n    <section>\n      <h2>In your project directory</h2>\n      <p class=\"primary\"><code>lando open</code> Open the app at its current URL.</p>\n      <dl class=\"steps\">\n        <div><dt><code>lando start</code></dt><dd>Start the app if it isn\u2019t running.</dd></div>\n        <div><dt><code>lando info --web</code></dt><dd>Use the URL shown, including HTTP or HTTPS and any port.</dd></div>\n        <div><dt><code>lando doctor</code></dt><dd>Run diagnostics if the route is still missing.</dd></div>\n      </dl>\n    </section>\n  </main>\n</body>\n</html>\nLANDO_DIAGNOSTICS_HTML\nexec nginx -c '/tmp/lando-traefik-diagnostics/nginx.conf' -g 'daemon off;'"
+        ],
+        "environment": {},
+        "appMount": false,
+        "mounts": [],
+        "home": false,
+        "endpoints": [
+          {
+            "kind": "internal",
+            "protocol": "http",
+            "port": 8080
+          }
+        ],
+        "routes": [],
+        "healthcheck": {
+          "kind": "command",
+          "command": [
+            "sh",
+            "-c",
+            "wget -q -S -Y off -O /dev/null http://127.0.0.1:8080/ 2>&1 | grep -q 'HTTP/1.1 404'"
+          ],
+          "intervalSeconds": 1,
+          "timeoutSeconds": 2,
+          "retries": 30
+        },
+        "hostnames": [
+          "traefik-diagnostics.global.internal"
+        ]
+      },
+      "custom": {
+        "type": "compose",
+        "image": "busybox:1.36",
+        "command": [
+          "sleep",
+          "infinity"
+        ],
+        "appMount": false,
+        "home": false
+      }
+    }
+  },
+  "plan": {
+    "valueModel": 1,
+    "id": "global",
+    "name": "global",
+    "slug": "global",
+    "root": "/tmp/opencode/global-fixtures/user-override/data/global",
+    "identity": {
+      "appRoot": "/tmp/opencode/global-fixtures/user-override/data/global",
+      "dataRoot": "/tmp/opencode/global-fixtures/user-override/data",
+      "ownerKey": "636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282",
+      "dataName": "global"
+    },
+    "provider": "lando",
+    "services": {
+      "mailpit": {
+        "name": "mailpit",
+        "type": "compose",
+        "serviceTypeId": "compose",
+        "provider": "lando",
+        "artifact": {
+          "kind": "ref",
+          "ref": "docker.io/axllent/mailpit:v1.30.1"
+        },
+        "environment": {
+          "LANDO_HOST_IP": "host.lando.internal",
+          "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+          "MAILPIT_SMTP_AUTH": "1"
+        },
+        "processUser": {
+          "source": "image"
+        },
+        "projectUserExplanation": {
+          "state": "not-applicable",
+          "explicit": false,
+          "detail": "The project user applies only to user apps."
+        },
+        "home": {
+          "state": "disabled"
+        },
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "target": "/etc/lando/certs/lando-local-ca.pem",
+            "readOnly": true,
+            "createHostPath": false,
+            "realization": "passthrough",
+            "origin": "derived"
+          }
+        ],
+        "endpoints": [
+          {
+            "kind": "internal",
+            "protocol": "tcp",
+            "port": 1025
+          },
+          {
+            "kind": "internal",
+            "protocol": "http",
+            "port": 8025,
+            "scan": {
+              "path": "/",
+              "okCodes": []
+            }
+          }
+        ],
+        "routes": [
+          {
+            "index": 0
+          }
+        ],
+        "dependsOn": [],
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "/mailpit",
+            "readyz"
+          ],
+          "intervalSeconds": 0.5,
+          "timeoutSeconds": 2,
+          "retries": 12
+        },
+        "readinessSource": "authored",
+        "scanner": {
+          "enabled": true,
+          "path": "/",
+          "okCodes": [],
+          "retries": 2,
+          "timeoutMs": 20000
+        },
+        "hostAliases": [
+          {
+            "hostname": "host.lando.internal",
+            "ip": "host-gateway"
+          }
+        ],
+        "metadata": {
+          "resolvedAt": "2026-12-30T12:29:35.769Z",
+          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "runtime": 4
+        },
+        "extensions": {
+          "@lando/core/service-features": {
+            "featureIds": [
+              "service-lando.compose",
+              "lando.app-mount"
+            ],
+            "dataTrees": [],
+            "buildSteps": []
+          },
+          "@lando/core/environment-settings": {
+            "keys": [
+              "MAILPIT_SMTP_AUTH"
+            ]
+          }
+        }
+      },
+      "ssh-agent": {
+        "name": "ssh-agent",
+        "type": "compose",
+        "serviceTypeId": "compose",
+        "provider": "lando",
+        "artifact": {
+          "kind": "ref",
+          "ref": "alpine:3.20"
+        },
+        "command": [
+          "sh",
+          "-c",
+          "mkdir -p /ssh-auth && chmod 755 /run/lando/ssh-agent && rm -f /run/lando/ssh-agent/agent.sock /tmp/ssh-agent.sock /ssh-auth/ssh-agent.sock && eval $(ssh-agent -s -a /tmp/ssh-agent.sock) && (ssh-add 2>/dev/null || true) && (socat UNIX-LISTEN:/run/lando/ssh-agent/agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock &) && exec socat UNIX-LISTEN:/ssh-auth/ssh-agent.sock,fork,mode=0666 UNIX-CONNECT:/tmp/ssh-agent.sock"
+        ],
+        "environment": {
+          "LANDO_HOST_IP": "host.lando.internal",
+          "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+          "SSH_AUTH_SOCK": "/run/lando/ssh-agent/agent.sock"
+        },
+        "processUser": {
+          "source": "image"
+        },
+        "projectUserExplanation": {
+          "state": "not-applicable",
+          "explicit": false,
+          "detail": "The project user applies only to user apps."
+        },
+        "home": {
+          "state": "disabled"
+        },
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/ssh",
+            "target": "/ssh-auth",
+            "readOnly": false,
+            "realization": "passthrough",
+            "origin": "authored"
+          },
+          {
+            "type": "volume",
+            "store": "lando-global-c387d2cca6060f98--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+            "target": "/run/lando/ssh-agent",
+            "readOnly": false,
+            "origin": "authored"
+          },
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "target": "/etc/lando/certs/lando-local-ca.pem",
+            "readOnly": true,
+            "createHostPath": false,
+            "realization": "passthrough",
+            "origin": "derived"
+          }
+        ],
+        "endpoints": [],
+        "routes": [],
+        "dependsOn": [],
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "sh",
+            "-c",
+            "output=$(LC_ALL=C ssh-add -l 2>&1); code=$?; [ \"$code\" -eq 0 ] || { [ \"$code\" -eq 1 ] && [ \"$output\" = \"The agent has no identities.\" ]; }"
+          ],
+          "intervalSeconds": 0.5,
+          "timeoutSeconds": 5,
+          "retries": 2,
+          "startPeriodSeconds": 25
+        },
+        "readinessSource": "authored",
+        "scanner": {
+          "enabled": true,
+          "path": "/",
+          "okCodes": [],
+          "retries": 2,
+          "timeoutMs": 20000
+        },
+        "hostAliases": [
+          {
+            "hostname": "host.lando.internal",
+            "ip": "host-gateway"
+          }
+        ],
+        "metadata": {
+          "resolvedAt": "2026-12-30T12:29:35.769Z",
+          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "runtime": 4
+        },
+        "extensions": {
+          "@lando/core/service-features": {
+            "featureIds": [
+              "service-lando.compose",
+              "lando.app-mount",
+              "lando.security"
+            ],
+            "buildSteps": [
+              {
+                "id": "authored-artifact:1",
+                "phase": "build",
+                "command": [
+                  "sh",
+                  "-c",
+                  "apk add --no-cache openssh-client socat"
+                ],
+                "user": "root"
+              }
+            ],
+            "dataTrees": []
+          },
+          "@lando/core/environment-settings": {
+            "keys": [
+              "SSH_AUTH_SOCK"
+            ]
+          }
+        }
+      },
+      "traefik": {
+        "name": "traefik",
+        "type": "compose",
+        "serviceTypeId": "compose",
+        "provider": "lando",
+        "artifact": {
+          "kind": "ref",
+          "ref": "traefik:v3.8"
+        },
+        "command": [
+          "sh",
+          "-c",
+          "mkdir -p /etc/traefik/dynamic\nexec traefik --log.level=INFO --global.checkNewVersion=false --api.dashboard=true --api.insecure=true --entrypoints.web.address=:80 --entrypoints.websecure.address=:443 --entrypoints.traefik.address=:8080 --entrypoints.web-published.address=:38080 --entrypoints.websecure-published.address=:38443 --entrypoints.web.http.aliasHeadersStrategy=keep --entrypoints.websecure.http.aliasHeadersStrategy=keep --entrypoints.traefik.http.aliasHeadersStrategy=keep --entrypoints.web-published.http.aliasHeadersStrategy=keep --entrypoints.websecure-published.http.aliasHeadersStrategy=keep --ping=true --ping.entrypoint=traefik --providers.file.directory=/etc/traefik/dynamic --providers.file.watch=true"
+        ],
+        "environment": {
+          "LANDO_HOST_IP": "host.lando.internal",
+          "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+          "LANDO_PUBLISHED_HTTPS_PORT": "38443"
+        },
+        "processUser": {
+          "source": "image"
+        },
+        "projectUserExplanation": {
+          "state": "not-applicable",
+          "explicit": false,
+          "detail": "The project user applies only to user apps."
+        },
+        "home": {
+          "state": "disabled"
+        },
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/global/proxy-traefik/dynamic",
+            "target": "/etc/traefik/dynamic",
+            "readOnly": false,
+            "realization": "passthrough",
+            "origin": "authored",
+            "relativeTo": "app"
+          },
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "target": "/etc/lando/certs/lando-local-ca.pem",
+            "readOnly": true,
+            "createHostPath": false,
+            "realization": "passthrough",
+            "origin": "derived"
+          }
+        ],
+        "endpoints": [
+          {
+            "kind": "published",
+            "protocol": "http",
+            "port": 80,
+            "publication": {
+              "bindAddress": "127.0.0.1",
+              "hostPort": 38080
+            },
+            "name": "web",
+            "scan": {
+              "path": "/",
+              "okCodes": []
+            }
+          },
+          {
+            "kind": "published",
+            "protocol": "https",
+            "port": 443,
+            "publication": {
+              "bindAddress": "127.0.0.1",
+              "hostPort": 38443
+            },
+            "name": "websecure",
+            "scan": {
+              "path": "/",
+              "okCodes": []
+            }
+          }
+        ],
+        "routes": [],
+        "dependsOn": [
+          {
+            "service": "traefik-diagnostics",
+            "condition": "service_healthy",
+            "required": true
+          }
+        ],
+        "readiness": {
+          "kind": "command",
+          "command": [
+            "traefik",
+            "healthcheck",
+            "--ping",
+            "--entrypoints.traefik.address=:8080"
+          ],
+          "intervalSeconds": 0.25,
+          "timeoutSeconds": 1,
+          "retries": 120
+        },
+        "readinessSource": "authored",
+        "scanner": {
+          "enabled": true,
+          "path": "/",
+          "okCodes": [],
+          "retries": 2,
+          "timeoutMs": 20000
+        },
+        "hostAliases": [
+          {
+            "hostname": "host.lando.internal",
+            "ip": "host-gateway"
+          }
+        ],
+        "metadata": {
+          "resolvedAt": "2026-12-30T12:29:35.769Z",
+          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "runtime": 4
+        },
+        "extensions": {
+          "@lando/core/service-features": {
+            "featureIds": [
+              "service-lando.compose",
+              "lando.app-mount"
+            ],
+            "dataTrees": [],
+            "buildSteps": []
+          },
+          "compose": {
+            "cap_add": [
+              "NET_BIND_SERVICE"
+            ]
+          },
+          "@lando/core/environment-settings": {
+            "keys": [
+              "LANDO_PUBLISHED_HTTPS_PORT"
+            ]
+          }
+        }
+      },
+      "traefik-diagnostics": {
+        "name": "traefik-diagnostics",
+        "type": "compose",
+        "serviceTypeId": "compose",
+        "provider": "lando",
+        "artifact": {
+          "kind": "ref",
+          "ref": "nginx:1.30-alpine"
+        },
+        "command": [
+          "sh",
+          "-ec",
+          "umask 022\nmkdir -p '/tmp/lando-traefik-diagnostics'\ncat > '/tmp/lando-traefik-diagnostics/nginx.conf' <<'LANDO_DIAGNOSTICS_NGINX'\nworker_processes auto;\npid /tmp/lando-traefik-diagnostics/nginx.pid;\nerror_log /dev/stderr notice;\nevents { worker_connections 1024; }\nhttp {\n  client_body_temp_path /tmp/lando-traefik-diagnostics/client_body_temp;\n  proxy_temp_path /tmp/lando-traefik-diagnostics/proxy_temp;\n  fastcgi_temp_path /tmp/lando-traefik-diagnostics/fastcgi_temp;\n  uwsgi_temp_path /tmp/lando-traefik-diagnostics/uwsgi_temp;\n  scgi_temp_path /tmp/lando-traefik-diagnostics/scgi_temp;\n  access_log /dev/stdout;\n  include /etc/nginx/mime.types;\n  map \"$request_method:$http_accept\" $lando_error_uri {\n    default /_lando/404.txt;\n    \"~*^(?:GET|HEAD):(?:(?:[^,\\\"]|\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\")+,)*\\\\s*text/html(?=[\\\\s;,]|$)(?!(?:[^,\\\"]|\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\")*;\\\\s*q\\\\s*=\\\\s*0(?:\\\\.0*)?\\\\s*(?:;|,|$))(?:[^,\\\"]|\\\"(?:[^\\\"\\\\\\\\]|\\\\\\\\.)*\\\")*(?:,|$)\" /_lando/404.html;\n  }\n  server {\n    listen 8080 default_server;\n    server_name _;\n    charset utf-8;\n    add_header X-Lando-Router no-route always;\n    error_page 404 =404 $lando_error_uri;\n    location / { return 404; }\n    location = /_lando/404.html {\n      internal;\n      alias /tmp/lando-traefik-diagnostics/404.html;\n    }\n    location = /_lando/404.txt {\n      internal;\n      default_type \"text/plain; charset=utf-8\";\n      return 404 \"404 page not found\\n\";\n    }\n  }\n}\nLANDO_DIAGNOSTICS_NGINX\ncat > '/tmp/lando-traefik-diagnostics/404.html' <<'LANDO_DIAGNOSTICS_HTML'\n<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"robots\" content=\"noindex\">\n  <meta name=\"referrer\" content=\"no-referrer\">\n  <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'none'\">\n  <title>Route not found | Lando</title>\n  <style>\n    :root {\n      color-scheme: light dark;\n      --paper: hsl(224 19% 97%);\n      --ink: hsl(224 14% 16%);\n      --text: hsl(224 7% 36%);\n      --pink: #df4090;\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\n      scrollbar-color: var(--text) var(--paper);\n    }\n    @media (prefers-color-scheme: dark) {\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\n    }\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\n    body {\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\n    }\n    main { width: min(100%, 38rem); min-width: 0; }\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\n    @media (prefers-reduced-motion: no-preference) {\n      .arrive { animation: arrive .6s ease-out; }\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\n    }\n    p { margin: 0; text-wrap: pretty; }\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\n    h1, h2, strong { color: var(--ink); }\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\n    a { color: var(--accent); text-underline-offset: .2em; }\n    a:hover { color: var(--ink); }\n    a:active { text-decoration-thickness: .16em; }\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\n    section a + a, section li + li { margin-top: .5rem; }\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\n    .journey {\n      display: grid; grid-template-columns: repeat(3, 1fr); max-width: 30rem;\n      list-style: none; margin: 1.5rem auto 0; padding: 0;\n    }\n    .journey li { position: relative; }\n    .journey li + li::before {\n      content: \"\"; position: absolute; right: 50%; top: .75rem; width: 100%; border-top: 2px solid;\n    }\n    .journey li:last-child { color: var(--accent); font-weight: 700; }\n    .journey li:last-child::before { border-top-style: dashed; }\n    .journey svg {\n      display: block; position: relative; z-index: 1; width: 1.5rem; margin: 0 auto .5rem;\n      background: var(--paper); fill: currentColor;\n    }\n    .steps { display: grid; gap: .75rem; margin: 1rem 0 0; }\n    .steps div, .primary { display: grid; grid-template-columns: 12rem 1fr; gap: 1rem; align-items: baseline; }\n    .primary { color: var(--ink); font-weight: 600; }\n    .steps code { color: var(--text); font-weight: 500; }\n    dd { margin: 0; text-wrap: pretty; }\n    @media (max-height: 32rem) { .journey { margin-top: 1rem; } }\n    @media (max-width: 38rem) {\n      .steps div, .primary { grid-template-columns: 1fr; gap: 0; }\n    }\n    @media (max-height: 32rem) {\n      body { padding-block: 1rem; }\n      .scene { max-width: 16rem; }\n      .status { margin-top: 0; }\n      h1 { font-size: 2rem; margin-block: .5rem; }\n      h2 { margin-bottom: .5rem; }\n      section { margin-top: 1rem; padding-top: 1rem; }\n    }\n  </style>\n</head>\n<body>\n  <main>\n    <header>\n      <svg class=\"scene\" viewBox=\"0 0 640 256\" aria-hidden=\"true\">\n      <g transform=\"rotate(-12 320 128)\">\n        <g stroke=\"currentColor\" fill=\"none\" stroke-opacity=\".55\" stroke-width=\"2\">\n          <path d=\"M24 128a296 88 0 0 1 592 0\" stroke-dasharray=\"6 8\"/>\n          <path d=\"M24 128a296 88 0 0 0 592 0\"/>\n        </g>\n        <circle cx=\"50\" cy=\"164\" r=\"13\" stroke=\"var(--pink)\" stroke-width=\"2\" fill=\"var(--paper)\"/>\n        <circle cx=\"50\" cy=\"164\" r=\"7\" fill=\"var(--pink)\"/>\n        <circle cx=\"370\" cy=\"215\" r=\"5\" fill=\"var(--pink)\"/>\n      </g>\n      <path transform=\"translate(83 79)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path fill=\"var(--pink)\" transform=\"translate(112 57) scale(.6)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(541 194) scale(.8)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(105 60)\" d=\"M70 0H104V81H121V108H104V136H72V108H0V84ZM72 38L36 81H72Z\"/>\n      <path transform=\"translate(414 60)\" d=\"M70 0H104V81H121V108H104V136H72V108H0V84ZM72 38L36 81H72Z\"/>\n      <path fill=\"none\" stroke=\"var(--pink)\" stroke-width=\"3\" stroke-linecap=\"round\"\n        stroke-dasharray=\"3 10\" d=\"M437 26c40 5 68 16 84 35s57 42 76-2\"/>\n      <g transform=\"translate(583 128) rotate(29)\">\n        <g class=\"arrive\" stroke=\"var(--ink)\" stroke-width=\"4\" stroke-linejoin=\"round\">\n          <path d=\"M-42 0H42M0-7V-19\"/>\n          <path fill=\"var(--pink)\" d=\"M-10-13H10V13H-10zM-16-30A16 16 0 0 0 16-30Z\"/>\n          <path d=\"M0-30v-8\"/>\n          <circle cy=\"-38\" r=\"2\"/>\n          <path d=\"M-46-10h26v20h-26zM20-10h26v20H20z\"/>\n          <path d=\"M-33-10V10M33-10V10M-46 0h26M20 0h26\" stroke=\"var(--paper)\" stroke-width=\"2\"/>\n        </g>\n      </g>\n      <g transform=\"translate(249.75 57.75)\">\n        <g class=\"planet\">\n          <circle cx=\"70.25\" cy=\"70.25\" r=\"70.25\" fill=\"var(--paper)\"/>\n          <path fill=\"var(--pink)\" d=\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\"/>\n        </g>\n      </g>\n    </svg>\n      <p class=\"status\">404 \u00b7 Lando proxy</p>\n      <h1>Lost in orbit</h1>\n      <p>The proxy is up. No route is serving this URL.</p>\n      <ol class=\"journey\" aria-label=\"Request path\">\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Browser\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Proxy\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M8 8l8 8m0-8-8 8\"/>\n          </svg>\n          No route\n        </li>\n      </ol>\n    </header>\n    <section>\n      <h2>In your project directory</h2>\n      <p class=\"primary\"><code>lando open</code> Open the app at its current URL.</p>\n      <dl class=\"steps\">\n        <div><dt><code>lando start</code></dt><dd>Start the app if it isn\u2019t running.</dd></div>\n        <div><dt><code>lando info --web</code></dt><dd>Use the URL shown, including HTTP or HTTPS and any port.</dd></div>\n        <div><dt><code>lando doctor</code></dt><dd>Run diagnostics if the route is still missing.</dd></div>\n      </dl>\n    </section>\n  </main>\n</body>\n</html>\nLANDO_DIAGNOSTICS_HTML\nexec nginx -c '/tmp/lando-traefik-diagnostics/nginx.conf' -g 'daemon off;'"
+        ],
+        "environment": {
+          "LANDO_HOST_IP": "host.lando.internal",
+          "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem"
+        },
+        "processUser": {
+          "source": "image"
+        },
+        "projectUserExplanation": {
+          "state": "not-applicable",
+          "explicit": false,
+          "detail": "The project user applies only to user apps."
+        },
+        "home": {
+          "state": "disabled"
+        },
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "target": "/etc/lando/certs/lando-local-ca.pem",
+            "readOnly": true,
+            "createHostPath": false,
+            "realization": "passthrough",
+            "origin": "derived"
+          }
+        ],
+        "endpoints": [
+          {
+            "kind": "internal",
+            "protocol": "http",
+            "port": 8080,
+            "scan": {
+              "path": "/",
+              "okCodes": []
+            }
+          }
+        ],
+        "routes": [],
+        "dependsOn": [],
+        "healthcheck": {
+          "kind": "command",
+          "command": [
+            "sh",
+            "-c",
+            "wget -q -S -Y off -O /dev/null http://127.0.0.1:8080/ 2>&1 | grep -q 'HTTP/1.1 404'"
+          ],
+          "intervalSeconds": 1,
+          "timeoutSeconds": 2,
+          "retries": 30
+        },
+        "scanner": {
+          "enabled": true,
+          "path": "/",
+          "okCodes": [],
+          "retries": 2,
+          "timeoutMs": 20000
+        },
+        "hostAliases": [
+          {
+            "hostname": "host.lando.internal",
+            "ip": "host-gateway"
+          }
+        ],
+        "metadata": {
+          "resolvedAt": "2026-12-30T12:29:35.769Z",
+          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "runtime": 4
+        },
+        "extensions": {
+          "@lando/core/service-features": {
+            "featureIds": [
+              "service-lando.compose",
+              "lando.app-mount"
+            ],
+            "dataTrees": [],
+            "buildSteps": []
+          }
+        }
+      },
+      "custom": {
+        "name": "custom",
+        "type": "compose",
+        "serviceTypeId": "compose",
+        "provider": "lando",
+        "artifact": {
+          "kind": "ref",
+          "ref": "busybox:1.36"
+        },
+        "command": [
+          "sleep",
+          "infinity"
+        ],
+        "environment": {
+          "LANDO_HOST_IP": "host.lando.internal",
+          "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem"
+        },
+        "processUser": {
+          "source": "image"
+        },
+        "projectUserExplanation": {
+          "state": "not-applicable",
+          "explicit": false,
+          "detail": "The project user applies only to user apps."
+        },
+        "home": {
+          "state": "disabled"
+        },
+        "mounts": [
+          {
+            "type": "bind",
+            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "target": "/etc/lando/certs/lando-local-ca.pem",
+            "readOnly": true,
+            "createHostPath": false,
+            "realization": "passthrough",
+            "origin": "derived"
+          }
+        ],
+        "endpoints": [],
+        "routes": [],
+        "dependsOn": [],
+        "scanner": {
+          "enabled": true,
+          "path": "/",
+          "okCodes": [],
+          "retries": 2,
+          "timeoutMs": 20000
+        },
+        "hostAliases": [
+          {
+            "hostname": "host.lando.internal",
+            "ip": "host-gateway"
+          }
+        ],
+        "metadata": {
+          "resolvedAt": "2026-12-30T12:29:35.769Z",
+          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "runtime": 4
+        },
+        "extensions": {
+          "@lando/core/service-features": {
+            "featureIds": [
+              "service-lando.compose",
+              "lando.app-mount"
+            ],
+            "dataTrees": [],
+            "buildSteps": []
+          }
+        }
+      }
+    },
+    "routes": [
+      {
+        "priority": 65540,
+        "hostname": "mailpit.lndo.site",
+        "scheme": "https",
+        "service": "mailpit",
+        "endpoint": 8025,
+        "backend": {
+          "service": "mailpit",
+          "protocol": "http",
+          "port": 8025
+        }
+      }
+    ],
+    "networking": {
+      "perAppBridge": null,
+      "sharedNetworkMembership": {
+        "name": "lando_bridge_c387d2cca6060f98",
+        "aliases": {
+          "mailpit": [
+            "mailpit.global.internal"
+          ],
+          "ssh-agent": [
+            "ssh-agent.global.internal"
+          ],
+          "traefik": [
+            "traefik.global.internal"
+          ],
+          "traefik-diagnostics": [
+            "traefik-diagnostics.global.internal"
+          ],
+          "custom": [
+            "custom.global.internal"
+          ]
+        }
+      }
+    },
+    "stores": [
+      {
+        "name": "lando-global-c387d2cca6060f98--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+        "scope": "service",
+        "kind": "data"
+      }
+    ],
+    "fileSync": [],
+    "fileSyncPolicy": {
+      "reason": "absent-app-mount",
+      "services": {
+        "mailpit": {
+          "mode": "absent",
+          "reason": "absent-app-mount"
+        },
+        "ssh-agent": {
+          "mode": "absent",
+          "reason": "absent-app-mount"
+        },
+        "traefik": {
+          "mode": "absent",
+          "reason": "absent-app-mount"
+        },
+        "traefik-diagnostics": {
+          "mode": "absent",
+          "reason": "absent-app-mount"
+        },
+        "custom": {
+          "mode": "absent",
+          "reason": "absent-app-mount"
+        }
+      }
+    },
+    "metadata": {
+      "resolvedAt": "2026-12-30T12:29:35.769Z",
+      "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+      "runtime": 4
+    },
+    "extensions": {
+      "@lando/core/ssh-agent": {
+        "mode": "sidecar"
+      },
+      "@lando/core/gpg-agent": {
+        "forward": false
+      },
+      "@lando/core/effective-tooling": {
+        "version": 2,
+        "tasks": {},
+        "internalNames": [],
+        "connectionClients": {},
+        "launcherServices": {
+          "mailpit": {
+            "serviceTypeId": "compose"
+          },
+          "ssh-agent": {
+            "serviceTypeId": "compose"
+          },
+          "traefik": {
+            "serviceTypeId": "compose"
+          },
+          "traefik-diagnostics": {
+            "serviceTypeId": "compose"
+          },
+          "custom": {
+            "serviceTypeId": "compose"
+          }
+        },
+        "provenance": {}
+      },
+      "@lando/core/invocation-authority": {
+        "sites": [],
+        "environmentSites": []
+      }
+    },
+    "router": {
+      "enabled": true,
+      "id": "traefik"
+    },
+    "requires": {
+      "globalServices": [
+        "traefik"
+      ]
+    },
+    "events": {}
+  }
+}

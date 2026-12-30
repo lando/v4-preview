@@ -40,9 +40,7 @@ fn resolve_xhgui(_ctx: PlannerContext, _config: ServiceConfig, mut draft: Servic
     .Ok(())
 }
 
-fn xhgui_claims() -> Vec<str> { [] }
-
-pub fn xhgui_family() -> Family { Family { id: "xhgui", base: "lando", claims: xhgui_claims, resolve: resolve_xhgui } }
+pub fn xhgui_family() -> Family { Family { id: "xhgui", base: "lando", resolve: resolve_xhgui } }
 
 fn apply_xhgui_wire(_ctx: PlannerContext, mut drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
     let servers = drafts.filter { draft => uses_feature(draft, "service-lando.xhgui") }

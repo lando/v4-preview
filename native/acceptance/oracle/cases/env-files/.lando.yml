@@ -1,0 +1,5 @@
+name: env-files
+serviceDefaults: { env_file: .env.all, outboundProxy: { inherit: true } }
+services:
+  web: { type: node:22, env_file: [conf/one.env, conf/two.env], environment: { OWN: "{{ app.name }}" } }
+  raw: { type: compose, image: alpine:3 }

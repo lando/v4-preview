@@ -6,9 +6,8 @@ namespace planner
 // Public route facts are known before any service resolves.
 fn fact_reads(site: landofile.Site, mut out: Vec<str>) {
     for read in site_reads(site) {
-        let .Path { head, segs } = read else { continue }
-        if head != "services" || segs.is_empty() || route_read(read) is .Some(_) { continue }
-        if segment_name(segs[0]) is .Some(name) && !out.contains(name) { out.push(name) }
+        if read.head != "services" || read.segs.is_empty() || route_read(read) is .Some(_) { continue }
+        if segment_name(read.segs[0]) is .Some(name) && !out.contains(name) { out.push(name) }
     }
 }
 
@@ -42,7 +41,7 @@ fn is_split_entry(authored: Vec<landofile.PathPart>) -> bool {
 fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -> bool {
     match words[0] {
         "services" if words.len() > 2 => {},
-        "configs" | "secrets" | "networks" | "sshAgent" | "gpgAgent" => {},
+        "configs" | "secrets" | "networks" | "sshAgent" | "gpgAgent" | "remotes" | "sync" => {},
         _ => if !is_extension(words[0]) { return false },
     }
     match value_at(resolved, site.destination) {
@@ -51,6 +50,8 @@ fn is_settled(resolved: std.json.Value, site: landofile.Site, words: Vec<str>) -
         _ => false,
     }
 }
+
+fn is_named_variable(authored: Vec<landofile.PathPart>) -> bool { authored.len() == 4 && authored[2] is .Key("environment") && authored[3] is .Key(_) }
 
 // The services in the order they settle: each group reads only earlier ones.
 fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<landofile.Site>) -> std.Result<Vec<Vec<str>>, Issue> {
@@ -62,9 +63,12 @@ fn settling_order(document: Document, resolved: std.json.Value, pending: Vec<lan
         if is_command_path(site.destination) || is_settled(resolved, site, words) { continue }
         if root != "services" || !is_planned_expression(site.destination) { return .Err(unsupported_setting(words)) }
         for read in site_reads(site) {
-            let .Path { head, segs } = read else { continue }
-            if head != "service" || takes_own_fact(document, words, if segs.is_empty() { "" } else { segment_name(segs[0]) ?? "" }) { continue }
-            return .Err(validation_issue(words, "${expression_source(read)} is not supported at ${std.text.join(words, ".")}.",
+            if route_read(read) is .Some(_) && !is_named_variable(site.origin.authored_path) {
+                return .Err(validation_issue(words, "${read_source(read)} is not supported at ${landofile.format_path(site.origin.authored_path)}.",
+                    "Set the variable under its name in environment, such as `URL: '{{ services.web.url }}'`."))
+            }
+            if read.head != "service" || takes_own_fact(document, words, if read.segs.is_empty() { "" } else { segment_name(read.segs[0]) ?? "" }) { continue }
+            return .Err(validation_issue(words, "${read_source(read)} is not supported at ${std.text.join(words, ".")}.",
                 "Use {{ service.port }} in a service command, entrypoint, extraArgs, environment, or container healthcheck or readiness command."))
         }
         let found = reads.lookup(words[1]) ?? []
@@ -104,7 +108,7 @@ pub fn check_own_port(pending: Vec<landofile.Site>, draft: ServiceDraft) -> std.
     for site in pending {
         let words = path_words(site.destination)
         if words.len() < 3 || words[0] != "services" || words[1] != draft.name { continue }
-        let own = site_reads(site).any { read => read is .Path { head, segs } && head == "service" && !segs.is_empty() && segment_name(segs[0]) == .Some("port") }
+        let own = site_reads(site).any { read => read.head == "service" && !read.segs.is_empty() && segment_name(read.segs[0]) == .Some("port") }
         if !own { continue }
         return .Err(Issue {
             tag: "ConfigExpressionError", path: words,

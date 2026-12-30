@@ -1,0 +1,383 @@
+namespace globalapp
+
+pub struct InstallResult {
+    pub root: str,
+    pub dist_path: str,
+    pub user_path: str,
+    pub status: str,
+    pub service_ids: Vec<str>,
+    pub user_created: bool,
+    pub policy_revision: i64,
+    pub policy: GlobalPolicy,
+}
+
+fn io_error(operation: str, path: str, message: str) -> GlobalError {
+    GlobalError {
+        tag: "GlobalAppError",
+        message: message.clone(),
+        remediation: "Ensure ${path} is accessible, then retry.".clone(),
+        operation: operation.clone(),
+        path: [],
+    }
+}
+
+/// Publish `content` whole, and leave a file that already has it alone.
+fn write_text_file(path: str, content: str) -> std.Result<(), GlobalError> needs { std.sys.Fs } {
+    let failed = io_error("write", path, "Unable to write ${path}.")
+    let current: Option<str> = try std.sys.Fs.read_text(path)
+    if current == .Some(content.clone()) { return .Ok(()) }
+    match state.write_atomic_bytes(path, std.bytes.of_str(content), .None) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(failed),
+    }
+}
+
+fn ensure_directory(path: str) -> std.Result<(), GlobalError> needs { std.sys.Fs } {
+    match try state.make_dirs(path) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err(io_error("mkdir", path.clone(), "Unable to create the global app directory at ${path}.")),
+    }
+}
+
+pub fn prepare_policy(policy: GlobalPolicy) -> (GlobalPolicy, bool) {
+    let result = GlobalPolicy { revision: policy.revision, plugins: Map.new<str, PluginPolicy>() }
+    for name in policy.plugins.keys_view() {
+        let .Some(plugin) = policy.plugins.lookup(name.clone()) else { continue }
+        let copy = PluginPolicy { enabled: plugin.enabled, contributions: Map.new<str, ContributionPolicy>() }
+        for id in plugin.contributions.keys_view() {
+            let .Some(entry) = plugin.contributions.lookup(id.clone()) else { continue }
+            copy.contributions.insert(id.clone(), ContributionPolicy { default_enabled: entry.default_enabled, enabled: entry.enabled })
+        }
+        result.plugins.insert(name.clone(), copy)
+    }
+    let changed = false
+    for entry in contributions() {
+        let plugin = match result.plugins.lookup(entry.plugin.clone()) {
+            .Some(current) => current,
+            .None => {
+                let created = PluginPolicy {}
+                result.plugins.insert(entry.plugin.clone(), created)
+                changed = true
+                match result.plugins.lookup(entry.plugin.clone()) { .Some(current) => current, .None => PluginPolicy {} }
+            },
+        }
+        if !plugin.contributions.contains(entry.id.clone()) {
+            plugin.contributions.insert(entry.id.clone(), ContributionPolicy { default_enabled: entry.default_enabled, enabled: Option.None })
+            changed = true
+        }
+        result.plugins.insert(entry.plugin.clone(), plugin)
+    }
+    if changed { result.revision = policy.revision + 1 }
+    (result, changed)
+}
+
+fn yaml_flow_key(key: str) -> str {
+    let mut_safe = true
+    if key.is_empty() { mut_safe = false }
+    for b in std.bytes.of_str(key) {
+        if !(b >= 48u8 && b <= 57u8 || b >= 65u8 && b <= 90u8 || b >= 97u8 && b <= 122u8 ||
+            b == 45u8 || b == 46u8 || b == 95u8) {
+            mut_safe = false
+            break
+        }
+    }
+    if mut_safe { key.clone() } else { std.json.encode(key.clone()) }
+}
+
+pub fn flow_bool(value: bool) -> str { if value { "true" } else { "false" } }
+
+pub fn render_policy_yaml(policy: GlobalPolicy) -> str {
+    let out = "{revision: ${policy.revision},plugins: {"
+    let plugin_names = Vec.new<str>()
+    for name in policy.plugins.keys_view() { plugin_names.push(name.clone()) }
+    plugin_names.sort()
+    for i in 0..plugin_names.len() {
+        if i > 0 { out.push(",") }
+        let name = plugin_names[i].clone()
+        let .Some(plugin) = policy.plugins.lookup(name.clone()) else { continue }
+        out.push("${yaml_flow_key(name.clone())}: {")
+        let mut_has = false
+        if plugin.enabled is .Some(flag) {
+            out.push("enabled: ${flow_bool(flag)}")
+            mut_has = true
+        }
+        if mut_has { out.push(",") }
+        out.push("contributions: {")
+        let ids = Vec.new<str>()
+        for id in plugin.contributions.keys_view() { ids.push(id.clone()) }
+        ids.sort()
+        for j in 0..ids.len() {
+            if j > 0 { out.push(",") }
+            let id = ids[j].clone()
+            let .Some(entry) = plugin.contributions.lookup(id.clone()) else { continue }
+            out.push("${yaml_flow_key(id.clone())}: {defaultEnabled: ${flow_bool(entry.default_enabled)}")
+            if entry.enabled is .Some(flag) { out.push(",enabled: ${flow_bool(flag)}") }
+            out.push("}")
+        }
+        out.push("}}")
+    }
+    out.push("}}")
+    out
+}
+
+// Parse the lines after the three-line generated header into its body.
+fn dist_lines(content: str) -> Vec<str> {
+    let lines = Vec.new<str>()
+    let start = 0u64
+    let i = 0u64
+    while i < content.len() {
+        if content.byte(i) == 10u8 {
+            let mut_line = content[start..i].clone()
+            if mut_line.ends_with("\r") { mut_line = mut_line[0..mut_line.len() - 1].clone() }
+            lines.push(mut_line)
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < content.len() {
+        let mut_line = content[start..content.len()].clone()
+        if mut_line.ends_with("\r") { mut_line = mut_line[0..mut_line.len() - 1].clone() }
+        lines.push(mut_line)
+    } else if content.ends_with("\n") {
+        lines.push("")
+    }
+    lines
+}
+
+fn check_managed_dist(path: str, content: str) -> std.Result<(), GlobalError> {
+    let lines = dist_lines(content.clone())
+    let marker = "# DO NOT EDIT — regenerated by Lando."
+    if lines.len() == 0 || lines[0] != marker {
+        return .Err(GlobalError {
+            tag: "GlobalDistConflictError",
+            message: "The generated global app Landofile path is not managed by Lando: ${path}.".clone(),
+            remediation: "Move .lando.dist.yml aside or move overrides into .lando.yml, then rerun.",
+            operation: "regenerateDist",
+            path: [],
+        })
+    }
+    let mut_hash = ""
+    for line in lines {
+        if line.starts_with("# lando-global-dist-sha256: ") {
+            mut_hash = line["# lando-global-dist-sha256: ".len()..].trim().clone()
+            break
+        }
+    }
+    let body_lines = Vec.new<str>()
+    for i in 3..lines.len() { body_lines.push(lines[i].clone()) }
+    let body = std.text.join(body_lines, "\n")
+    let actual = planner.sha256_hex(body)
+    if mut_hash != actual {
+        return .Err(GlobalError {
+            tag: "GlobalDistConflictError",
+            message: "The generated global app Landofile was manually edited: ${path}.".clone(),
+            remediation: "move changes from .lando.dist.yml into .lando.yml, then restore the generated file and rerun.",
+            operation: "regenerateDist",
+            path: [],
+        })
+    }
+    .Ok(())
+}
+
+fn bind_source_of_mount(mount: std.json.Value) -> Option<str> {
+    match mount {
+        .Str { value } => {
+            if value.starts_with(".") || value.starts_with("/") || value.starts_with("~") {
+                for i in 0..value.len() {
+                    if value.byte(i) == 58u8 {
+                        if i > 0 { return .Some(value[0..i].clone()) }
+                        break
+                    }
+                }
+                return .Some(value.clone())
+            }
+            Option.None
+        },
+        .Object { .. } => {
+            let kind = match landofile.object_get(mount.clone(), "type") {
+                .Some(.Str { value }) => value.clone(),
+                _ => "bind",
+            }
+            if kind != "bind" { return Option.None }
+            if landofile.object_get(mount.clone(), "createHostPath") is .Some(.Bool { value: false }) {
+                return Option.None
+            }
+            match landofile.object_get(mount.clone(), "source") {
+                .Some(.Str { value }) => .Some(value.clone()),
+                _ => Option.None,
+            }
+        },
+        _ => Option.None,
+    }
+}
+
+fn bind_mount_sources(services: Map<str, std.json.Value>) -> Vec<str> {
+    let sources = Vec.new<str>()
+    for id in services.keys_view() {
+        let .Some(config) = services.lookup(id.clone()) else { continue }
+        let .Some(.List { items }) = landofile.object_get(config.clone(), "mounts") else { continue }
+        for item in items.view_of() {
+            match bind_source_of_mount(item.clone()) {
+                .Some(source) => if !(source == "~" || source.starts_with("~/")) { sources.push(source) },
+                .None => {},
+            }
+        }
+    }
+    sources
+}
+
+fn ensure_bind_dirs(root: str, services: Map<str, std.json.Value>) -> std.Result<(), GlobalError> needs { std.sys.Fs } {
+    for source in bind_mount_sources(services) {
+        let mount_path = if source.starts_with("/") { source.clone() } else { "${root}/${source}" }
+        match ensure_directory(mount_path.clone()) {
+            .Ok(_) => {},
+            .Err(_) => return .Err(io_error("regenerateDist", mount_path.clone(), "Unable to create the global service bind-mount source at ${mount_path}.")),
+        }
+    }
+    .Ok(())
+}
+
+const USER_LANDOFILE: str = "# User overrides for the global Lando app.\n# Generated services live in .lando.dist.yml (merged before this file).\n"
+
+pub fn install_global(input: PlanRequestInput) -> std.Result<InstallResult, GlobalError>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
+    let policy_path = "${input.conf_root}/global.config.yml"
+    let current_policy = match read_policy(policy_path.clone()) {
+        .Ok(value) => value,
+        .Err(err) => return .Err(err),
+    }
+    let prepared = prepare_policy(current_policy.clone())
+    let policy = prepared.0
+    let policy_changed = prepared.1
+    let resolved = resolve_global_services(policy.clone(), planner.Capabilities {}, input.data_root.clone(), input.home.clone())
+    let root = input.root.clone()
+    let dist_path = "${root}/.lando.dist.yml"
+    let user_path = "${root}/.lando.yml"
+
+    // Validate any existing generated file before touching it.
+    let existing_dist: Option<str> = match try std.sys.Fs.read(dist_path.clone()) {
+        .Ok(bytes) => match try bytes.to_str() {
+            .Ok(text) => .Some(text),
+            .Err(_) => Option.None,
+        },
+        .Err(_) => Option.None,
+    }
+    match try std.sys.Fs.lstat(dist_path.clone()) {
+        .Ok(info) => {
+            if info.kind is .Symlink {
+                return .Err(GlobalError {
+                    tag: "GlobalDistConflictError",
+                    message: "The generated global app Landofile path is a symbolic link, which Lando does not manage: ${dist_path}.".clone(),
+                    remediation: "Remove the link at .lando.dist.yml and keep overrides in .lando.yml, then rerun.",
+                    operation: "regenerateDist",
+                    path: [],
+                })
+            }
+        },
+        .Err(_) => {},
+    }
+    match existing_dist.clone() {
+        .Some(content) => match check_managed_dist(dist_path.clone(), content) {
+            .Ok(_) => {},
+            .Err(err) => return .Err(err),
+        },
+        .None => {},
+    }
+    // User overlay must be a regular file if it exists.
+    let user_created = false
+    match try std.sys.Fs.lstat(user_path.clone()) {
+        .Ok(info) => {
+            if info.kind is .Dir {
+                return .Err(GlobalError {
+                    tag: "GlobalLandofilePathConflictError",
+                    message: "The global app overlay path is a directory: ${user_path}.".clone(),
+                    remediation: "Remove the directory at ${user_path} so Lando can create the global overlay file.".clone(),
+                    operation: "ensureUserLandofile",
+                    path: [],
+                })
+            }
+        },
+        .Err(_) => {
+            user_created = true
+        },
+    }
+
+    let content = render_global_dist(resolved.composable.clone())
+    // Publish the candidate so the ordinary loader validates the exact generated layer.
+    match ensure_directory(root.clone()) {
+        .Ok(_) => {},
+        .Err(err) => return .Err(err),
+    }
+    match write_text_file(dist_path.clone(), content.clone()) {
+        .Ok(_) => {},
+        .Err(err) => return .Err(err),
+    }
+    let loaded = match load_document(root.clone()) {
+        .Ok(value) => value,
+        .Err(err) => {
+            if existing_dist is .Some(old) { let _ = write_text_file(dist_path.clone(), old) }
+            else { let _ = try std.sys.Fs.remove(dist_path.clone()) }
+            return .Err(err)
+        },
+    }
+    let doc = document_with_identity(loaded, resolved.direct_excluded.clone())
+    let services = services_from_document(doc.clone())
+    let unavailable = Map.new<str, bool>()
+    for id in resolved.direct_excluded.view_of() {
+        let is_disabled = match resolved.disabled.lookup(id.clone()) {
+            .Some(flag) => flag,
+            .None => false,
+        }
+        unavailable.insert(id.clone(), is_disabled)
+    }
+    let effective = resolve_service_graph(services, unavailable, true)
+    if effective.errors.len() > 0 {
+        if existing_dist is .Some(old) { let _ = write_text_file(dist_path.clone(), old) }
+        else { let _ = try std.sys.Fs.remove(dist_path.clone()) }
+        return .Err(error_from_graph(effective.errors[0].clone()))
+    }
+    if policy_changed {
+        match ensure_directory(input.conf_root.clone()) {
+            .Ok(_) => {},
+            .Err(err) => return .Err(err),
+        }
+        match write_text_file(policy_path.clone(), render_policy_yaml(policy.clone())) {
+            .Ok(_) => {},
+            .Err(err) => return .Err(err),
+        }
+    }
+    match ensure_bind_dirs(root.clone(), resolved.composable.clone()) {
+        .Ok(_) => {},
+        .Err(err) => return .Err(err),
+    }
+    if user_created {
+        match write_text_file(user_path.clone(), USER_LANDOFILE.clone()) {
+            .Ok(_) => {},
+            .Err(err) => return .Err(err),
+        }
+    }
+    let status = match existing_dist.clone() {
+        .None => "created",
+        .Some(old) => if old == content { "unchanged" } else { "updated" },
+    }
+    let ids = Vec.new<str>()
+    for id in resolved.composable.keys_view() { ids.push(id.clone()) }
+    ids.sort()
+    .Ok(InstallResult {
+        root,
+        dist_path,
+        user_path,
+        status,
+        service_ids: ids,
+        user_created,
+        policy_revision: policy.revision,
+        policy,
+    })
+}
+
+pub fn install_result_json(result: InstallResult) -> str {
+    let ids = Vec.new<str>()
+    for id in result.service_ids { ids.push(std.json.encode(id.clone())) }
+    let created = if result.user_created { "true" } else { "false" }
+    "{\"paths\":{\"root\":${std.json.encode(result.root.clone())},\"distLandofile\":${std.json.encode(result.dist_path.clone())},\"userLandofile\":${std.json.encode(result.user_path.clone())}},\"dist\":{\"path\":${std.json.encode(result.dist_path.clone())},\"status\":${std.json.encode(result.status.clone())},\"serviceIds\":[${std.text.join(ids, ",")}]},\"userLandofileCreated\":${created}}"
+}

@@ -1,34 +1,73 @@
 namespace planner
 
-fn string_list(items: Vec<str>, key: str) -> bool {
-    for item in items {
-        if item == key { return true }
-    }
-    false
+// Settings every type takes.
+const SERVICE_FIELDS: [str; 40] = ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles", "environment", "storage", "volumes", "dotenv", "endpoints", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "tls", "outboundProxy", "logs", "hostnames", "providers", "env_file"]
+
+// Settings a type reads or ignores.
+const TYPE_FIELDS: [str; 10] = ["backend", "composer", "cores", "dbClient", "globals", "hosts", "mailFrom", "persist", "via", "xdebug"]
+
+// The top-level keys of an app.
+const APP_FIELDS: [str; 21] = [
+    "services", "name", "lando", "primary", "provider", "recipe", "tooling", "toolingDefaults", "events", "router", "volumes", "remotes", "sync", "providers", "agentEnv", "serviceDefaults", "configs", "secrets", "networks", "sshAgent", "gpgAgent",
+]
+
+// Settings that are an error on a type that does not read them.
+const READ_OR_REFUSED: [str; 14] = ["packageRoot", "packageCache", "webroot", "consolePort", "uploadDirs", "bucket", "creds", "ini", "cnf", "conf", "extensions", "xhprof", "allowOverride", "framework"]
+
+fn is_service_field(key: str) -> bool {
+    is_extension(key) || SERVICE_FIELDS.to_vec().contains(key) || TYPE_FIELDS.to_vec().contains(key) || READ_OR_REFUSED.to_vec().contains(key) || compose_knobs().contains(key) || compose_fields().contains(key)
 }
 
-fn core_service_fields() -> Vec<str> {
-    let fields = Vec.new<str>()
-    for key in ["type", "image", "command", "entrypoint", "port", "appMount", "routes", "depends_on", "build", "user", "working_dir", "projectUser", "scanner", "mounts", "ports", "healthcheck", "readiness", "schedule", "sqlite", "home", "extraArgs", "configFiles", "environment", "storage", "volumes", "dotenv", "endpoints", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "tls", "outboundProxy"] {
-        fields.push(key.clone())
+fn check_settings_are_read(draft: ServiceDraft, service: std.json.Value, installed: Map<str, Family>) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config)
+    let .Some(family) = selected_family(reference, installed) else { return .Ok(()) }
+    for field in READ_OR_REFUSED {
+        let .Some(value) = raw_field(service, field) else { continue }
+        let served = field == "webroot" && !(draft.resolved_webroot ?? "").is_empty() && !app_mount_disabled(draft.config)
+        let unset = match field {
+            "uploadDirs" | "extensions" | "ini" | "cnf" | "conf" => is_empty_value(value),
+            "xhprof" => value is .Bool { value: false },
+            _ => false,
+        }
+        if !served && !unset && !family.reads.contains(field) { return .Err(unread_setting(draft.name, field, family.id)) }
     }
-    for knob in compose_knobs() { fields.push(knob.clone()) }
-    for field in compose_fields() { fields.push(field.clone()) }
-    fields
+    .Ok(())
 }
 
-fn allowed_service_field(selected: Option<Family>, key: str) -> bool {
-    if is_extension(key) || string_list(core_service_fields(), key) { return true }
-    let .Some(family) = selected else { return false }
-    let claims = family.claims
-    claims().contains(key)
+fn is_empty_value(value: std.json.Value) -> bool { match value { .Object { keys, .. } => keys.len() == 0, .List { items } => items.len() == 0, _ => false } }
+
+fn unread_setting(name: str, field: str, family: str) -> Issue {
+    let (does, remedy) = match field {
+        "packageRoot" | "packageCache" => ("may use ${field} only with a Node service type.", "Remove ${field} or use a Node service type."),
+        "webroot" => ("sets webroot, but nothing in this service uses it.", "Remove webroot from this service, or set it on the service that serves your app's files."),
+        "consolePort" => ("sets consolePort, but nothing in this service uses it.", "Remove consolePort. Only services with a separate console listener, such as MinIO, use it."),
+        "uploadDirs" => ("lists uploadDirs, but Lando can't keep PHP out of them on this service.",
+            "Set uploadDirs on the service that serves PHP: an nginx service with a PHP-FPM backend, or a php service using via: apache, with Lando's generated server configuration. Otherwise remove it or set uploadDirs: [], and block PHP in those directories in your own server configuration."),
+        "bucket" => ("sets bucket, but nothing in this service uses it.", "Remove bucket. Only object-storage services such as MinIO create a bucket from it."),
+        "creds" => ("sets creds, but nothing in this service uses them.",
+            "Remove creds. Database services, Redis, and phpMyAdmin read them; other services take credentials through their own environment variables."),
+        "ini" => ("sets ini, but its type does not render INI settings.", "Remove ini, or mount your own file with mounts:."),
+        "cnf" if family == "postgres" => ("sets cnf, but cnf holds MySQL and MariaDB server options and this service runs PostgreSQL.", "Set PostgreSQL settings under conf instead."),
+        "cnf" => ("sets cnf, but its type does not render MySQL or MariaDB server options.",
+            "Set cnf on a mysql or mariadb service. Otherwise remove it, or mount your own file with mounts:."),
+        "conf" if family == "mysql" || family == "mariadb" =>
+            ("sets conf, but conf holds PostgreSQL settings and this service runs ${if family == "mysql" { "MySQL" } else { "MariaDB" }}.", "Set server options under cnf instead."),
+        "conf" => ("sets conf, but its type does not take PostgreSQL settings.", "Set conf on a postgres service. Otherwise remove it, or mount your own file with mounts:."),
+        "extensions" => ("lists extensions, but its type does not install PHP extensions.",
+            "List extensions on a php service. Otherwise remove them, and install what this service needs with build: steps."),
+        "xhprof" => ("sets xhprof, but its type does not profile PHP.", "Set xhprof: on the php service you want to profile, or remove it."),
+        "allowOverride" => ("sets allowOverride, but Lando cannot configure Apache overrides on this service.",
+            "Use allowOverride only on apache or php (via: apache) services using Lando's generated Apache configuration. Otherwise remove allowOverride and configure AllowOverride in your own server configuration."),
+        _ => ("sets framework, but its type has no framework presets.", "Remove framework from this service. Only types with built-in presets (php, python, and ruby) use it."),
+    }
+    validation_issue(["services", name.clone(), field.clone()], "Service ${name} ${does}", remedy)
 }
 
 fn check_object_keys(value: std.json.Value, path: [str], allowed: Vec<str>) -> std.Result<(), Issue> {
     let .Object { keys, .. } = value else { return .Ok(()) }
     let ks = keys.view_of()
     for i in 0..ks.len() {
-        if !string_list(allowed, ks[i]) {
+        if !allowed.contains(ks[i]) {
             let next = append_str_path(path.clone(), ks[i])
             return .Err(unsupported_setting(next))
         }
@@ -69,9 +108,6 @@ fn check_build(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     }
     .Ok(())
 }
-
-// Lando reads a worktree's isolation from its own `x-` field, which changes the plan.
-fn is_plan_extension(key: str) -> bool { is_extension(key) && key != "x-lando-worktree" }
 
 fn check_dotenv(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     let .Object { keys, values } = value else { return .Err(unsupported_setting(path)) }
@@ -159,6 +195,20 @@ fn check_app_mount(value: std.json.Value, path: [str]) -> std.Result<(), Issue> 
     }
 }
 
+// The plan keeps provider settings beside the ones that Lando writes itself.
+fn check_providers(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
+    for key in landofile.object_keys(value) {
+        if key.starts_with("@lando/core/") {
+            return .Err(validation_issue(append_str_path(path, key), "Provider extensions cannot set Lando's private ${key} extension.",
+                "Remove this entry from the service's providers map; Lando stamps its own extension keys during planning."))
+        }
+        if key == "compose" {
+            return .Err(validation_issue(append_str_path(path, key), "Service ${path[1]} has Compose settings under providers.compose, where Lando does not read them.", "Set them on the service itself."))
+        }
+    }
+    .Ok(())
+}
+
 // Only a value can hold an expression.
 fn check_keys(value: std.json.Value, path: [str]) -> std.Result<(), Issue> {
     match value {
@@ -185,7 +235,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<s
     let vs = values.view_of()
     for i in 0..ks.len() {
         let key = ks[i]
-        if key == "services" || key == "name" || key == "lando" || key == "primary" || key == "provider" || key == "recipe" || key == "tooling" || key == "toolingDefaults" || key == "events" || key == "router" || key == "configs" || key == "secrets" || key == "networks" || key == "sshAgent" || key == "gpgAgent" || is_plan_extension(key) {
+        if is_extension(key) || APP_FIELDS.to_vec().contains(key) {
             if key == "tooling" { check_tooling(vs[i].clone())? }
             continue
         }
@@ -203,7 +253,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<s
             let fvs = fvals.view_of()
             if raw_field(svs[j], "from") is .Some(_) {
                 let own: Vec<str> = ["from", "command", "restart", "stop_signal", "stop_grace_period"]
-                for key in fks { if is_plan_extension(key) { own.push(key.clone()) } }
+                for key in fks { if is_extension(key) { own.push(key.clone()) } }
                 check_object_keys(svs[j], ["services", name.clone()], own)?
                 continue
             }
@@ -219,7 +269,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<s
             let selected = selected_family(raw_ref, installed)
             for k in 0..fks.len() {
                 let field = fks[k].clone()
-                if !allowed_service_field(selected, field) {
+                if !is_service_field(field) {
                     return .Err(unsupported_setting(["services", name.clone(), field]))
                 }
                 let path = ["services", name.clone(), field.clone()]
@@ -243,7 +293,7 @@ pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<s
                 } else if field == "outboundProxy" {
                     check_object_keys(fvs[k], path, ["inherit"])?
                 } else if field == "projectUser" {
-                    match fvs[k] { .Bool { .. } => {}, _ => return .Err(unsupported_setting(path)) }
+                    match fvs[k] { .Bool { .. } | .Str { .. } => {}, _ => return .Err(unsupported_setting(path)) }
                 } else if field == "scanner" {
                     check_object_keys(fvs[k], path, ["path", "okCodes", "retries", "timeoutMs"])?
                 } else if field == "command" || field == "entrypoint" {
@@ -280,6 +330,17 @@ pub fn validate_claims(raw: std.json.Value, document: Document, installed: Map<s
                         if !is_host_alias(host) { return .Err(validation_issue(append_str_path(path, host), "Invalid host alias ${json_str(host).encode()}.",
                             "Use labels of at most 63 letters, digits, hyphens, or underscores, with no leading or trailing hyphen and at most 253 characters total; omit wildcards, schemes, ports, paths, whitespace, and trailing dots.")) }
                     }
+                } else if field == "hostnames" {
+                    let .List { items } = fvs[k] else { return .Err(unsupported_setting(path)) }
+                    let hosts = items.view_of()
+                    for index in 0..hosts.len() {
+                        let .Str { value: text } = hosts[index] else { continue }
+                        if text.contains("{{") || is_domain_name(text) { continue }
+                        return .Err(validation_issue(append_index_path(path, index), "Invalid hostname ${json_str(text).encode()}.",
+                            "Use a DNS hostname with letters, digits, and hyphens in each label, such as app.lndo.site; do not include a scheme, port, path, or wildcard."))
+                    }
+                } else if field == "providers" {
+                    check_providers(fvs[k], path)?
                 } else if field == "endpoints" {
                     if !(fvs[k] is .List { .. }) { return .Err(unsupported_setting(path)) }
                 } else if field == "dotenv" {

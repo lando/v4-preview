@@ -24,6 +24,8 @@ fn is_label(label: str, other: u8) -> bool {
 
 fn is_route_label(label: str) -> bool { is_label(label, '*') }
 
+fn is_domain_name(name: str) -> bool { name.len() <= 253 && name.split(".").all { label => is_label(label, '-') } }
+
 fn is_host_alias(name: str) -> bool { name.len() <= 253 && name.split(".").all { label => is_label(label, '_') } }
 
 fn is_ipv4_literal(hostname: str) -> bool {
@@ -59,10 +61,12 @@ fn cert_name_for_hostname(hostname: str) -> Option<str> {
     .Some("*.${hostname[labels[0].len() + 1..]}")
 }
 
+fn is_route_pattern(hostname: str) -> bool { hostname.len() <= 253 && hostname.split(".").all { label => is_route_label(label) } }
+
 fn check_route_hostname(hostname: str, scheme: str, path: Vec<str>) -> std.Result<(), Issue> {
     let quoted = json_str(hostname).encode()
     let labels = hostname.split(".")
-    if hostname.len() > 253 || !labels.all({ label => is_route_label(label) }) {
+    if !is_route_pattern(hostname) {
         return .Err(validation_issue(path, "Route hostname ${quoted} is not a host pattern.",
             "Use dot-separated labels of letters, digits, hyphens and *, at most 63 characters each and 253 together. Put a scheme, port or path in scheme, endpoint or pathPrefix."))
     }

@@ -1,0 +1,406 @@
+namespace router
+
+// Which host ports the router answers on, and what the start after next needs to
+// know about them. The record is shared with every other Lando on this data root.
+
+/// The host ports to try, preferred first, and the address to publish them on.
+@derive(Eq, Show)
+pub struct PortLists {
+    pub http: Vec<u64>,
+    pub https: Vec<u64>,
+    pub bind_address: str,
+}
+
+pub struct PortSettings {
+    pub http: Option<u64> = .None,
+    pub https: Option<u64> = .None,
+    pub http_fallbacks: Option<Vec<u64>> = .None,
+    pub https_fallbacks: Option<Vec<u64>> = .None,
+    pub bind_address: Option<str> = .None,
+}
+
+pub struct PortError {
+    pub tag: str,
+    pub message: str,
+    pub remediation: str,
+    /// What this kind of error adds to its structured output.
+    pub details: Vec<state.Field> = [],
+}
+
+/// Why the engine would not publish some of the router's ports.
+pub struct PublishRefusal {
+    pub reason: str,
+    pub ports: Vec<u64>,
+    /// The first port an unprivileged process may bind, when the engine named it.
+    pub unprivileged_start: Option<u64> = .None,
+}
+
+fn try_list(preferred: Option<u64>, fallbacks: Option<Vec<u64>>, defaults: Vec<u64>) -> Vec<u64> {
+    let list: Vec<u64> = [preferred ?? defaults[0]]
+    match fallbacks {
+        .Some(ports) => for port in ports { list.push(port) },
+        .None => for i in 1..defaults.len() { list.push(defaults[i]) },
+    }
+    list
+}
+
+pub fn port_lists(settings: PortSettings) -> PortLists fails { PortError } {
+    let lists = PortLists {
+        http: try_list(settings.http, settings.http_fallbacks, DEFAULT_ROUTER_HTTP_PORTS.to_vec()),
+        https: try_list(settings.https, settings.https_fallbacks, DEFAULT_ROUTER_HTTPS_PORTS.to_vec()),
+        bind_address: normalize_bind_address(settings.bind_address ?? "127.0.0.1"),
+    }
+    let wrong = if lists.http[0] == 443 { "router.httpPort cannot be 443: inside app networks the router always serves HTTPS (router.httpsPort) there." }
+        else if lists.https[0] == 80 { "router.httpsPort cannot be 80: inside app networks the router always serves plain HTTP (router.httpPort) there." }
+        else if lists.http[0] == lists.https[0] { "router.httpPort and router.httpsPort must be different ports." }
+        else { return lists }
+    fail PortError {
+        tag: "ProxySetupError", message: wrong,
+        remediation: "Set router.httpPort and router.httpsPort to distinct ports, without using 443 for HTTP or 80 for HTTPS.",
+    }
+}
+
+fn normalize_bind_address(value: str) -> str {
+    let address = std.text.ascii_lower_str(value.trim())
+    if address.starts_with("[") && address.ends_with("]") { address = address[1..address.len() - 1].clone() }
+    if address == "localhost" { return "127.0.0.1" }
+    match try std.sys.IpAddr.parse(address) { .Ok(ip) => ip.text(), .Err(_) => address }
+}
+
+/// Where a program on this host reaches a port published on `bind_address`.
+fn probe_host(bind_address: str) -> str {
+    match bind_address { "0.0.0.0" => "127.0.0.1", "::" => "::1", _ => bind_address.clone() }
+}
+
+fn lists_json(lists: PortLists) -> state.Json {
+    .Obj([
+        state.Field { key: "http", value: .List([state.Json.Num("$port") for port in lists.http]) },
+        state.Field { key: "https", value: .List([state.Json.Num("$port") for port in lists.https]) },
+        state.Field { key: "bindAddress", value: .Str(lists.bind_address.clone()) },
+    ])
+}
+
+fn read_acquisition(paths: RoutePaths) -> Option<state.Json> needs { std.sys.Fs } fails { PortError } {
+    let file = acquisition_state_file(proxy_paths(paths))
+    let text = match read_optional(file) {
+        .Ok(value) => value ?? return .None,
+        .Err(_) => fail unreadable(file),
+    }
+    // A damaged record only costs a new choice of ports.
+    let value = state.parse_json(text) ?? return .None
+    if recorded_ports(value).is_none() { return .None }
+    .Some(value)
+}
+
+fn unreadable(file: str) -> PortError {
+    PortError { tag: "ProxySetupError", message: "Unable to read $file.", remediation: "Make sure $file is readable by the current user, then retry." }
+}
+
+fn recorded_ports(value: state.Json) -> Option<TraefikPublishPorts> {
+    let known = parse_acquisition_state(state.encode_json(value)) ?? return .None
+    if known.mode.is_none() || known.http_port.is_none() || known.https_port.is_none() { return .None }
+    if known.mode == .Some("socket-helper") && (known.bind_http_port.is_none() || known.bind_https_port.is_none()) { return .None }
+    .Some(resolve_traefik_publish_ports(.Some(known)))
+}
+
+fn at_text(value: state.Json, path: Vec<str>) -> Option<str> {
+    (value.get_path(path) ?? state.Json.Null).as_str_value()
+}
+
+fn recorded_preference(value: state.Json, scheme: str) -> Option<u64> {
+    let .Some(.List(ports)) = value.get_path(["fingerprint", scheme.clone()]) else { return .None }
+    if ports.is_empty() { .None } else { ports[0].as_u64() }
+}
+
+/// Whether the recorded pair still answers what the configuration asks for.
+fn still_wanted(value: state.Json, ports: TraefikPublishPorts, lists: PortLists) -> bool {
+    normalize_bind_address(at_text(value, ["fingerprint", "bindAddress"]) ?? "") == lists.bind_address &&
+        recorded_preference(value, "http") == .Some(lists.http[0]) && recorded_preference(value, "https") == .Some(lists.https[0]) &&
+        lists.http.contains(ports.advertised_http) && lists.https.contains(ports.advertised_https)
+}
+
+/// Why each candidate port cannot be used, asked of the host once per port.
+struct PortProbe {
+    address: str,
+    serving: Vec<u64>,
+    refused: Map<u64, str>,
+}
+
+fn PortProbe.free(mut probe: PortProbe, port: u64) -> bool needs { std.sys.Net } { probe.refusal(port).is_empty() }
+
+fn PortProbe.refusal(mut probe: PortProbe, port: u64) -> str needs { std.sys.Net } {
+    if probe.refused.lookup(port) is .Some(reason) { return reason.clone() }
+    if probe.serving.contains(port) { return "" }
+    let found = bind_refusal(probe.address, port)
+    probe.refused.insert(port, found.clone())
+    found
+}
+
+/// Settle the ports the router will publish and record them. `serving` are the
+/// host ports the router's own container publishes now; those are kept when they
+/// still fit, and count as free otherwise. `refused` are ports the engine turned
+/// down, with its reason.
+pub fn acquire_ports(held: state.RouterMutation, paths: RoutePaths, lists: PortLists, serving: Vec<u64>, refused: Map<u64, str>)
+    -> TraefikPublishPorts needs { std.sys.Fs, std.sys.Net } fails { PortError } {
+    let previous = read_acquisition(paths)?
+    let applied: Option<state.Json> = .None
+    let helper = false
+    if previous is .Some(value) && recorded_ports(value) is .Some(ports) {
+        applied = value.get("appliedFingerprint")
+        helper = value.get("helperInstalled") == .Some(.Bool(true))
+        // An installed port helper forwards to exactly these ports, so nothing else would answer.
+        if at_text(value, ["mode"]) == .Some("socket-helper") { return ports }
+        if still_wanted(value, ports, lists) && serving.contains(ports.http) && serving.contains(ports.https) {
+            if value.get("fingerprint") == .Some(lists_json(lists)) { return ports }
+            publish_acquisition(held, paths, value.put_path(["fingerprint"], lists_json(lists)))?
+            return ports
+        }
+    }
+    let probe = PortProbe { address: lists.bind_address.clone(), serving: serving.clone(), refused: refused.clone() }
+    let http = [port for port in lists.http if port != 443 && port != lists.https[0] && probe.free(port)]
+    // HTTP leaves the preferred HTTPS port for last.
+    if lists.http.contains(lists.https[0]) && lists.https[0] != 443 && probe.free(lists.https[0]) { http.push(lists.https[0]) }
+    let https = [port for port in lists.https if port != 80 && probe.free(port)]
+    let pair: Option<(u64, u64)> = .None
+    for first in http {
+        for second in https { if second != first { pair = .Some((first, second)); break } }
+        if pair.is_some() { break }
+    }
+    let (http_port, https_port) = pair ?? {
+        let short = if !http.is_empty() { "https" } else if !https.is_empty() { "http" } else { "both" }
+        let why = if short == "https" { [] } else { probe.failures("http", lists.http, refused) }
+        if short != "http" { for row in probe.failures("https", lists.https, refused) { why.push(row.clone()) } }
+        fail exhausted_ports(lists, short, why)
+    }
+    let reasons = Vec.new<state.Field>()
+    let engine = Vec.new<state.Field>()
+    for (key, preferred, chosen) in [("http", lists.http[0], http_port), ("https", lists.https[0], https_port)] {
+        if preferred == chosen { continue }
+        let why = if preferred == http_port { "unknown" } else if probe.free(preferred) { "retained" } else { probe.refusal(preferred) }
+        reasons.push(state.Field { key: key.clone(), value: .Str(why) })
+        if refused.lookup(preferred).is_some() { engine.push(state.Field { key: key.clone(), value: .Str("engine") }) }
+    }
+    let record: Vec<state.Field> = [
+        state.Field { key: "httpPort", value: .Num("$http_port") }, state.Field { key: "httpsPort", value: .Num("$https_port") },
+        state.Field { key: "fingerprint", value: lists_json(lists) },
+    ]
+    if applied is .Some(value) { record.push(state.Field { key: "appliedFingerprint", value: value.clone() }) }
+    record.push(state.Field { key: "engine", value: .Obj([state.Field { key: "providerId", value: .Str("lando") }]) })
+    record.push(state.Field { key: "helperInstalled", value: .Bool(helper) })
+    record.push(state.Field { key: "socketsActive", value: .Bool(false) })
+    record.push(state.Field { key: "mode", value: .Str(if reasons.is_empty() { "direct" } else { "fallback" }) })
+    if !reasons.is_empty() { record.push(state.Field { key: "fallbackReasons", value: .Obj(reasons) }) }
+    if !engine.is_empty() { record.push(state.Field { key: "refusedBy", value: .Obj(engine) }) }
+    publish_acquisition(held, paths, .Obj(record))?
+    TraefikPublishPorts {
+        http: http_port, https: https_port, advertised_http: http_port, advertised_https: https_port, bind_address: lists.bind_address.clone(),
+    }
+}
+
+/// Every port of `scheme` that was tried and why it cannot be used. The engine's
+/// refusal counts before what this host says.
+fn PortProbe.failures(mut probe: PortProbe, scheme: str, ports: Vec<u64>, by_engine: Map<u64, str>) -> Vec<state.Json> needs { std.sys.Net } {
+    let rows = Vec.new<state.Json>()
+    for port in ports {
+        let engine = by_engine.lookup(port)
+        let host = if engine.is_some() { bind_refusal(probe.address, port) } else { probe.refusal(port) }
+        let row: Vec<state.Field> = [
+            state.Field { key: "port", value: .Num("$port") }, state.Field { key: "scheme", value: .Str(scheme.clone()) },
+            state.Field { key: "reason", value: .Str(if engine.is_some() { "engine-refused" } else if host.is_empty() { "unknown" } else { host.clone() }) },
+        ]
+        if !host.is_empty() && host != "unknown" { row.push(state.Field { key: "hostBind", value: .Str(host) }) }
+        if engine is .Some(verdict) { row.push(state.Field { key: "engineVerdict", value: .Str(verdict.clone()) }) }
+        rows.push(.Obj(row))
+    }
+    rows
+}
+
+fn exhausted_ports(lists: PortLists, exhausted: str, reasons: Vec<state.Json>) -> PortError {
+    PortError {
+        tag: "RouterPortsExhausted",
+        message: "No free host port remained on the router try list.",
+        remediation: "Set router.httpPort, router.httpsPort, or router.httpFallbacks / router.httpsFallbacks to unused host ports.",
+        details: [
+            state.Field { key: "proxyId", value: .Str("traefik") }, state.Field { key: "bindAddress", value: .Str(lists.bind_address.clone()) },
+            state.Field { key: "httpTried", value: .List([state.Json.Num("$port") for port in lists.http]) },
+            state.Field { key: "httpsTried", value: .List([state.Json.Num("$port") for port in lists.https]) },
+            state.Field { key: "exhausted", value: .Str(exhausted.clone()) },
+            state.Field { key: "portReasons", value: .List(reasons.clone()) },
+        ],
+    }
+}
+
+/// Empty when the port can be bound now, otherwise why not.
+fn bind_refusal(address: str, port: u64) -> str needs { std.sys.Net } {
+    let target = match try std.sys.SocketAddr.parse_ip(address, port.to_u16()) { .Ok(value) => value, .Err(_) => return "unknown" }
+    match try std.sys.Net.listen(target, std.sys.ListenOptions {}) {
+        .Ok(listener) => { std.sys.Net.close_quiet(move listener); "" },
+        .Err(error) => match error.kind {
+            .Denied | .NotPermitted => "permission-denied",
+            // EADDRINUSE on Linux and macOS.
+            .Other { code } => if code == 98 || code == 48 { "occupied" } else { "unknown" },
+            _ => "unknown",
+        },
+    }
+}
+
+fn port_write_error(error: RouteError) -> PortError {
+    PortError {
+        tag: "ProxySetupError", message: if error is .Io { message } { message.clone() } else { "Unable to write the router configuration." },
+        remediation: "Make sure the global app's proxy-traefik directory is writable by the current user, then retry.",
+    }
+}
+
+fn publish_acquisition(held: state.RouterMutation, paths: RoutePaths, record: state.Json) needs { std.sys.Fs } fails { PortError } {
+    match replace_locked(held, acquisition_state_file(proxy_paths(paths)), "${state.encode_json(record)}\n", 0o644) {
+        .Ok(_) => {}, .Err(error) => fail port_write_error(error),
+    }
+}
+
+/// What says which ports the router answers on, to put back when it does not
+/// start with new ones.
+pub struct RouterSnapshot {
+    acquisition: Option<str>,
+    serving: Option<str>,
+}
+
+pub fn router_snapshot(paths: RoutePaths) -> RouterSnapshot needs { std.sys.Fs } fails { PortError } {
+    let p = proxy_paths(paths)
+    match (read_optional(acquisition_state_file(p)), read_optional(routing_state_file(p))) {
+        (.Ok(acquisition), .Ok(serving)) => RouterSnapshot { acquisition, serving },
+        _ => fail unreadable(acquisition_state_file(p)),
+    }
+}
+
+pub fn restore_router(held: state.RouterMutation, paths: RoutePaths, snapshot: RouterSnapshot) needs { std.sys.Fs } fails { PortError } {
+    let p = proxy_paths(paths)
+    for (file, before) in [(acquisition_state_file(p), snapshot.acquisition.clone()), (routing_state_file(p), snapshot.serving.clone())] {
+        let restored = match before { .Some(text) => replace_locked(held, file, text, 0o644), .None => remove_locked(held, file) }
+        if restored is .Err(error) { fail port_write_error(error) }
+    }
+}
+
+/// The recorded ports, when there is a usable record.
+pub fn recorded_router_ports(paths: RoutePaths) -> Option<TraefikPublishPorts> needs { std.sys.Fs } {
+    recorded_ports((try read_acquisition(paths)).ok()? ?? return .None)
+}
+
+/// Write what Traefik reads at startup: the default domain and its dashboard.
+pub fn prepare_router_files(held: state.RouterMutation, paths: RoutePaths, ports: TraefikPublishPorts)
+    needs { std.sys.Fs, std.os.Libc } fails { PortError } {
+    if write_router_files(held, paths, ports) is .Err(error) { fail port_write_error(error) }
+}
+
+fn write_router_files(held: state.RouterMutation, paths: RoutePaths, ports: TraefikPublishPorts) -> Result<(), RouteError>
+    needs { std.sys.Fs, std.os.Libc } {
+    let p = proxy_paths(paths)
+    let domain = "${DEFAULT_ROUTER_DOMAIN}\n"
+    if read_optional(default_domain_file(p))? != Option.Some(domain.clone()) { replace_locked(held, default_domain_file(p), domain, 0o644)? }
+    // This marks the router as serving on the ports it names, which a move makes untrue.
+    let marker = read_optional(routing_state_file(p))?
+    if marker.is_some() && marker != .Some(routing_marker(ports)) { remove_locked(held, routing_state_file(p))? }
+    ensure_dashboard_file(held, paths, DEFAULT_ROUTER_DOMAIN)
+}
+
+fn routing_marker(ports: TraefikPublishPorts) -> str {
+    "http://127.0.0.1:${ports.advertised_http}\nhttps://127.0.0.1:${ports.advertised_https}"
+}
+
+/// Record that the router answers on these ports, once it does.
+pub fn confirm_router(held: state.RouterMutation, paths: RoutePaths, ports: TraefikPublishPorts)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.os.Libc } fails { PortError } {
+    for port in [ports.advertised_http, ports.advertised_https] {
+        if !answers(probe_host(ports.bind_address), port) {
+            fail PortError {
+                tag: "ProxySetupError", message: "The Traefik router is running, but nothing answers on port $port of this host.",
+                remediation: "Run `lando setup` with the complete Lando CLI to repair the router's port forwarding, then retry.",
+            }
+        }
+    }
+    if read_acquisition(paths)? is .Some(record) && record.get("fingerprint") is .Some(current) && record.get("appliedFingerprint") != .Some(current.clone()) {
+        publish_acquisition(held, paths, with_applied(record, current))?
+    }
+    if write_serving_files(held, paths, ports) is .Err(error) { fail port_write_error(error) }
+}
+
+fn write_serving_files(held: state.RouterMutation, paths: RoutePaths, ports: TraefikPublishPorts) -> Result<(), RouteError>
+    needs { std.sys.Fs, std.os.Libc } {
+    ensure_fallback_file(held, paths)?
+    let file = routing_state_file(proxy_paths(paths))
+    if read_optional(file)? == Option.Some(routing_marker(ports)) { return .Ok(()) }
+    replace_locked(held, file, routing_marker(ports), 0o644)
+}
+
+/// The confirmed settings go right after the wanted ones, where the reference writes them.
+fn with_applied(record: state.Json, applied: state.Json) -> state.Json {
+    let .Obj(fields) = record.remove_path(["appliedFingerprint"]) else { return record.clone() }
+    let out = Vec.new<state.Field>()
+    for field in fields {
+        out.push(field.clone())
+        if field.key == "fingerprint" { out.push(state.Field { key: "appliedFingerprint", value: applied.clone() }) }
+    }
+    .Obj(out)
+}
+
+fn answers(host: str, port: u64) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let target = match try std.sys.SocketAddr.parse_ip(host, port.to_u16()) { .Ok(value) => value, .Err(_) => return false }
+    for _attempt in 0..20 {
+        if (try std.sys.Net.connect(target, .Some(.{ sec: 0, nsec: 250000000 }))) is .Ok(socket) {
+            std.sys.Net.close_quiet(move socket)
+            return true
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    false
+}
+
+// --- What the engine says about ports -------------------------------------------
+
+/// Which of `pinned` the engine refused to publish, read from its error text.
+pub fn publish_refusal(body: str, pinned: Vec<u64>) -> Option<PublishRefusal> {
+    let text = std.text.ascii_lower_str(body)
+    let denied = refused_ports(text, ["cannot expose privileged port "], [": bind: permission denied", ": permission denied"], pinned)
+    if !denied.is_empty() {
+        let at = text.find("(currently ") ?? text.len()
+        let start: Option<u64> = if at < text.len() { leading_number(text[at + 11..]) } else { .None }
+        return .Some(PublishRefusal { reason: "permission-denied", ports: denied, unprivileged_start: start })
+    }
+    let taken = refused_ports(text, [], [": bind: address already in use", ": address already in use", " failed: port is already allocated"], pinned)
+    if taken.is_empty() { return .None }
+    .Some(PublishRefusal { reason: "occupied", ports: taken })
+}
+
+fn leading_number(text: str) -> Option<u64> {
+    let end = 0u64
+    while end < text.len() && std.text.is_ascii_digit(text.byte(end)) { end += 1 }
+    parse_u64_option(text[0..end])
+}
+
+fn keep_pinned(mut found: Vec<u64>, port: Option<u64>, pinned: Vec<u64>) {
+    if port is .Some(value) && pinned.contains(value) && !found.contains(value) { found.push(value) }
+}
+
+fn refused_ports(text: str, before: Vec<str>, after: Vec<str>, pinned: Vec<u64>) -> Vec<u64> {
+    let found = Vec.new<u64>()
+    for phrase in before {
+        let from = 0u64
+        loop {
+            let at = text.find_from(phrase, from) ?? break
+            from = at + phrase.len()
+            keep_pinned(mut found, leading_number(text[from..]), pinned)
+        }
+    }
+    for phrase in after {
+        let from = 0u64
+        loop {
+            let at = text.find_from(phrase, from) ?? break
+            from = at + phrase.len()
+            // The address before the phrase, as `host:port`, `host/port` or `host:port:ip:port/tcp`.
+            let start = at
+            while start > 0 && !std.text.is_ascii_space(text.byte(start - 1)) { start -= 1 }
+            for i in start..at { if text.byte(i) == 58 || text.byte(i) == 47 { keep_pinned(mut found, leading_number(text[i + 1..at]), pinned) } }
+        }
+    }
+    found.sort()
+    found
+}

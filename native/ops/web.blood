@@ -35,12 +35,10 @@ fn not_running(app: str, reason: str) -> Failure {
 fn web_view(request: Request, command: str) -> WebView
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Poll, engineapi.UnixConnector,
         state.StateHost, router.RouteProof } fails { Failure } {
-    require_supported_host(command, false)?
-    let paths = installation()?
-    let discovered = landofile.discover(request.cwd) ?? fail no_landofile(request.cwd)
-    let root = discovered ?? request.cwd.clone()
-    let mode: provider_runtime.AppliedResolution = if discovered.is_some() { .Exact } else { .Ancestor }
-    let (record, placement) = match try provider_runtime.resolve_applied_plan(paths, root, .None, mode) {
+    let site = open_site(request, command)?
+    let paths = site.paths
+    let mode: provider_runtime.AppliedResolution = if site.missing.is_some() { .Ancestor } else { .Exact }
+    let (record, placement) = match try provider_runtime.resolve_applied_plan(paths, site.root, .None, mode) {
         .Err(error) => fail provider_failure(error, "list"),
         .Ok(.Some(applied)) => {
             if !(applied.identity is .Some(identity) && identity.owner_key == planner.app_identity_key("owner", applied.root)) {
@@ -50,8 +48,8 @@ fn web_view(request: Request, command: str) -> WebView
             (applied.clone(), provider_runtime.Placement.Recorded { plan: applied })
         },
         .Ok(.None) => {
-            if discovered.is_none() { fail no_landofile(request.cwd) }
-            let project = load_project(command, root, paths)?
+            if site.missing is .Some(error) { fail error.clone() }
+            let project = site.project()?
             if command == "app:check" { fail not_running(project.plan.name, "not-started") }
             let placement = provider_runtime.Placement.Desired { provider: project.plan.provider.clone() }
             (plan.applied_record(project.plan, .None), placement)

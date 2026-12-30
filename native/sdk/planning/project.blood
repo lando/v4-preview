@@ -32,6 +32,25 @@ pub fn winning_tool(effective: Option<plan.EffectiveTooling>, action: sdk.Servic
     source.service_type_id.is_some() && value == action.exec.argv
 }
 
+// Use the planner's actual wiring, not the authored selector. A PHP sender
+// needs approval even when the only installed contribution is an alias.
+priv fn mail_receivers(service: plan.ServicePlan, views: Map<str, sdk.ContributionView>) -> Vec<sdk.MailReceiver>
+    fails { sdk.PluginError } {
+    let receivers = Vec.new<sdk.MailReceiver>()
+    let features = service.extensions.lookup("@lando/core/service-features") ?? return receivers
+    let steps = features.get_view("buildSteps") ?? return receivers
+    for i in 0..steps.len() {
+        let step = steps.at_view(i) ?? fail .Document
+        if planner.object_str(step, "id") != .Some("service-lando.php:mailpit") { continue }
+        let inputs = step.get_view("buildKeyInputs") ?? fail .Document
+        let mail = inputs.get_view("mailpit") ?? fail .Document
+        let host = planner.object_str(mail, "host") ?? fail .Document
+        let receiver = views.get_view(host) ?? fail .Document
+        receivers.push(sdk.MailReceiver { service: host, type_id: receiver.typeId.clone() })
+    }
+    receivers
+}
+
 pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move host: planner.HostFacts, move config: planner.PlanConfig)
     -> Project needs { sdk.PluginWorker, sdk.PluginStore, sdk.ResolverInputs } fails { sdk.PluginError, planner.Issue } {
     for key in landofile.object_keys(loaded.document) {
@@ -76,7 +95,8 @@ pub fn plan_project(plugins: sdk.Plugins, loaded: landofile.LoadScoped, move hos
         let review = std.json.object()
         for service in views.keys_view() {
             let edits = views.get_view(service) ?? fail .Document
-            let contributors = plugins.contributors(edits)?
+            let planned = desired.services.get_view(service) ?? fail .Document
+            let contributors = plugins.contributors(edits, mail_receivers(planned, views)?)?
             if !contributors.is_empty() { owners.insert(service.clone(), contributors) }
             for action in plugins.tools(service, edits) {
                 let name = action.owner.command

@@ -120,5 +120,5 @@ fn warned_config_write(id: str, inv: Invocation, file: str, value: std.json.Valu
     if !inv.fields.is_empty() || inv.json_list { return response }
     let warning = ui.CommandWarning { code: "LANDO_CONFIG_LINT_FINDINGS", message: body,
         remediation: .Some(remedy), issues: .Some([row.value.clone() for row in rendered]), context: .Some(context) }
-    machine_output(id, ui.Envelope { command: id.clone(), outcome: .Success(value.clone()), warnings: [warning] }, 0, inv)
+    machine_output(ui.Envelope { command: id.clone(), outcome: .Success(value.clone()), warnings: [warning] }, 0, inv)
 }

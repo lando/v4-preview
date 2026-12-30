@@ -1,0 +1,63 @@
+namespace lando
+
+priv fn raw_compose_field(doc: config.Document, at: u64, key: str) -> Option<std.json.Value> {
+    let field = doc.nodes[at]
+    if !field.directive.is_empty() || field.text.contains("{{") || field.text.contains("$") { return .None }
+    match key {
+        "init" => if field.kind == .Bool { .Some(.Bool(field.text == "true")) } else { .None },
+        "image" | "user" | "working_dir" =>
+            if field.kind == .String { .Some(.Str(field.text.clone())) } else { .None },
+        "command" | "entrypoint" => {
+            if field.kind != .Array { return .None }
+            let items: Vec<std.json.Value> = []
+            for id in field.children {
+                let word = doc.nodes[id]
+                if word.kind != .String || !word.directive.is_empty() || word.text.contains("{{") || word.text.contains("$") { return .None }
+                items.push(.Str(word.text.clone()))
+            }
+            .Some(.List(move items.items))
+        },
+        _ => .None,
+    }
+}
+
+fn lower_literal_raw(doc: config.Document, parsed: config.ParsedSource, input: CatalogServiceInput) -> Option<CatalogServiceTranslation> {
+    let node = doc.nodes[input.index]
+    if node.kind != .Object || !node.directive.is_empty() { return .None }
+    let index = doc.get(input.index, "type") ?? return .None
+    if doc.nodes[index].kind != .String || !doc.nodes[index].directive.is_empty() || doc.nodes[index].text != "compose" { return .None }
+    if !(node.keys.all { key => key is "type" | "services" | "overrides" }) { return .None }
+    let body = doc.get(input.index, "services") ?? return .None
+    let output = landofile.object_put(landofile.json_object(), "type", .Str("compose"))
+    let notes: Vec<TranslateDiagnostic> = []
+    for section in ["services", "overrides"] {
+        let index = if section == "services" { body } else { doc.get(input.index, section) ?? continue }
+        let mapping = doc.nodes[index]
+        if mapping.kind != .Object || !mapping.directive.is_empty() { return .None }
+        for i in 0..mapping.keys.len() {
+            let key = mapping.keys[i]
+            let at = mapping.children[i]
+            let field = doc.nodes[at]
+            let value = if (key is "command" | "entrypoint") && field.kind == .String {
+                if !field.directive.is_empty() || field.text.contains("{{") || field.text.contains("$") { return .None }
+                let split = planner.split_compose_command(field.text) ?? return .None
+                let words = split.argv.map { word => std.json.Value.Str(word.clone()) }
+                let range = parsed.entry(at) ?? return .None
+                notes.push(TranslateDiagnostic {
+                    kind: if split.truncated { "needs-review" } else { "rewritten" }, sourceId: input.file.clone(),
+                    keyPath: ["services", input.name.clone(), section.clone(), key.clone()], span: legacy_span(range),
+                    message: if split.truncated {
+                        "Compose $key stops at an unquoted shell operator, so only the arguments before it were kept; the rest never ran."
+                    } else { "Split scalar Compose $key into arguments to preserve execution without a shell." },
+                    remediation: if split.truncated {
+                        "To run the whole script, replace the argument list with an explicit shell, such as [sh, -c, <script>]."
+                    } else { "Keep the explicit argument list to preserve Compose execution without a shell." },
+                })
+                std.json.Value.List(move words.items)
+            } else { raw_compose_field(doc, at, key) ?? return .None }
+            output = landofile.object_put(output, key, value)
+        }
+    }
+    if !landofile.object_has(output, "image") { return .None }
+    .Some(CatalogServiceTranslation { output, notes, change: .None })
+}

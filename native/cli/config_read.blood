@@ -40,6 +40,10 @@ fn safe_config_result(id: str, inv: Invocation, move value: std.json.Value, fall
     if inv.has_jq { return apply_jq(support.envelope(id, true, value.encode()), inv) }
     if inv.json_list || !inv.fields.is_empty() {
         let keys = if id == "app:config" { view_keys() } else { schema_keys(id) }
+        if id == "meta:global:config" || id == "meta:global:config:validate" {
+            let ordered: Vec<str> = ["subcommand","app","source","materialized","distLandofile","userLandofile","paths","landofile","path","value","key","changed","dryRun","filePath","valid","issues","affectedPaths","merged","summary","description","default","keys","schema"]
+            return public_object_result(id, ordered, value.encode(), inv)
+        }
         return public_object_result(id, keys, value.encode(), inv)
     }
     if inv.format == "json" || inv.format == "yaml" {

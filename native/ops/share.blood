@@ -127,10 +127,10 @@ pub struct ShareOptions {
 }
 
 pub fn share(request: Request, options: ShareOptions) -> TunnelSession
-    needs { TunnelProvider, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { TunnelProvider, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let provider = tunnel_provider(options.provider)?
     let paths = installation()?
-    let app = load_project("app:share", app_root(request.cwd)?, paths)?.plan
+    let app = load_project("app:share", observe_root(app_root(request.cwd, paths)?)?, paths)?.plan
     start_tunnel(paths, provider, TunnelStart { app: app.clone(), target: tunnel_target(app, options.target)?, detached: options.detached })?
 }
 
@@ -152,10 +152,10 @@ fn start_tunnel(paths: state.Paths, provider: str, start: TunnelStart) -> Tunnel
 }
 
 pub fn share_list(request: Request, requested: Option<str>) -> Vec<TunnelSession>
-    needs { TunnelProvider, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
+    needs { TunnelProvider, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } fails { Failure } {
     let provider = tunnel_provider(requested)?
     let paths = installation()?
-    let app = load_project("app:share:list", app_root(request.cwd)?, paths)?.plan
+    let app = load_project("app:share:list", observe_root(app_root(request.cwd, paths)?)?, paths)?.plan
     let listed = match TunnelProvider.list(app.id) { .Ok(value) => value, .Err(error) => fail error }
     if listed.any({ session => !safe_session(session) }) { fail invalid_tunnel() }
     let sessions = update_tunnels(paths, .Reconcile(listed))?

@@ -12,7 +12,8 @@ fn inherits_ca(config: ServiceConfig) -> bool { inherits(object_field(config.tls
 fn check_tls(value: std.json.Value, path: [str], generated: bool) -> std.Result<(), Issue> {
     check_object_keys(value, path, ["cert", "ca"])?
     let cert = object_field(value, "cert") ?? json_bool(false)
-    if !(cert is .Bool { value: on } && (generated || !on)) { return .Err(unsupported_setting(append_str_path(path, "cert"))) }
+    // A Compose service takes no certificate, so nothing reads this there.
+    if generated && !(cert is .Bool { .. }) { return .Err(unsupported_setting(append_str_path(path, "cert"))) }
     let .Some(ca) = object_field(value, "ca") else { return .Ok(()) }
     let at = append_str_path(path, "ca")
     check_object_keys(ca, at, ["inherit", "certs"])?

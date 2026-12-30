@@ -107,7 +107,7 @@ fn sha256_bytes_hex(bytes: [u8]) -> str {
 
 fn write_atomic_bytes(path: str, bytes: [u8], mode: u32) -> Result<(), RouteError> needs { std.sys.Fs, std.os.Libc } {
     let parent = std.path.parent(path) ?? "/"
-    match try std.sys.Fs.make_dir_all(parent) {
+    match try state.make_dirs(parent) {
         .Ok(_) => {},
         .Err(_) => return .Err(RouteError.Io { message: "Unable to create ${parent}." }),
     }

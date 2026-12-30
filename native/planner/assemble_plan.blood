@@ -55,7 +55,9 @@ fn build_stores(slug: str, drafts: Vec<ServiceDraft>, services: Map<str, plan.Se
     stores
 }
 
-fn build_file_sync_policy(services: Map<str, plan.ServicePlan>, drafts: Vec<ServiceDraft>) -> plan.FileSyncPolicy {
+// Where bind mounts are slow, the reference copies the app folder with a sync
+// engine, which this planner does not plan.
+fn build_file_sync_policy(ctx: PlannerContext, services: Map<str, plan.ServicePlan>, drafts: Vec<ServiceDraft>) -> std.Result<plan.FileSyncPolicy, Issue> {
     let policies = Map.new<str, plan.FileSyncServicePolicy>()
     let overall: plan.FileSyncPolicyReason = .AbsentAppMount
     for (name, service) in services.entries() {
@@ -64,10 +66,17 @@ fn build_file_sync_policy(services: Map<str, plan.ServicePlan>, drafts: Vec<Serv
             continue
         }
         let opted_out = drafts.any { draft => draft.name == name && object_field(draft.config.app_mount ?? json_null(), "accelerate") is .Some(.Bool { value: false }) }
+        if ctx.capabilities.slow_binds && !opted_out {
+            return .Err(Issue {
+                tag: "Unsupported", path: ["services", name.clone(), "appMount"],
+                message: "Service $name mounts the app folder through a virtual machine, which needs file sync, and this planner does not plan file sync.",
+                remediation: "Set services.$name.appMount.accelerate to false to mount the folder without file sync.",
+            })
+        }
         policies.insert(name.clone(), plan.FileSyncServicePolicy { mode: .Ordinary, reason: if opted_out { .ServiceOptOut } else { .NativeProvider } })
         if !opted_out { overall = .NativeProvider } else if overall is .AbsentAppMount { overall = .ServiceOptOut }
     }
-    plan.FileSyncPolicy { reason: overall, services: policies }
+    .Ok(plan.FileSyncPolicy { reason: overall, services: policies })
 }
 
 struct ServiceFacts {
@@ -412,46 +421,10 @@ fn planned_local_ca(ctx: PlannerContext, routes: Vec<plan.RoutePlan>, drafts: Ve
     ctx.router_enabled && routes.any({ route => !(route.scheme is .Http) }) || drafts.any { draft => has_generated_certificate(draft) }
 }
 
-fn field_is_used(used: Vec<str>, field: str) -> bool {
-    for item in used {
-        if item == field { return true }
-    }
-    false
-}
-
-fn refuse_unused_fields(raw: std.json.Value, drafts: Vec<ServiceDraft>) -> std.Result<(), Issue> {
-    let .Object { keys, values } = raw else { return .Ok(()) }
-    let ks = keys.view_of()
-    let vs = values.view_of()
-    for i in 0..ks.len() {
-        if ks[i] != "services" { continue }
-        let .Object { keys: skeys, values: svals } = vs[i] else { continue }
-        let sks = skeys.view_of()
-        let svs = svals.view_of()
-        for j in 0..sks.len() {
-            let name = sks[j].clone()
-            let .Object { keys: fkeys, .. } = svs[j] else { continue }
-            let used = Vec.new<str>()
-            for draft in drafts {
-                if draft.name == name {
-                    for field in draft.used_fields.clone() { used.push(field.clone()) }
-                }
-            }
-            let fks = fkeys.view_of()
-            for k in 0..fks.len() {
-                let field = fks[k].clone()
-                if field == "type" || is_plan_extension(field) { continue }
-                if field_is_used(used.clone(), field.clone()) { continue }
-                return .Err(unsupported_setting(["services", name.clone(), field]))
-            }
-        }
-    }
-    .Ok(())
-}
-
 fn resolve_services(ctx: PlannerContext, document: Document, installed: Map<str, Family>,
     resolve: (PlannerContext, Family, ServiceDraft) -> std.Result<ServiceDraft, Issue>) -> std.Result<Vec<ServiceDraft>, Issue> {
     let drafts: Vec<ServiceDraft> = []
+    let hostnames = Map.new<str, str>()
     for name in service_names(document) {
         let .Some(config) = document.services.lookup(name) else { continue }
         if config.from is .Some(_) { continue }
@@ -467,8 +440,12 @@ fn resolve_services(ctx: PlannerContext, document: Document, installed: Map<str,
             name: name.clone(), config: config.clone(), plan_type: reference.clone(),
             service_type_id: reference, base: "lando", features: [], routes: authored_routes(name, config.routes)?,
         }
+        let shared_proxy = object_field(document.service_defaults ?? json_null(), "outboundProxy")
+        if family.base == "lando" && object_field(config.outbound_proxy ?? json_null(), "inherit") is .None { seed.config.outbound_proxy = shared_proxy }
         let draft = resolve(ctx, family, seed)?
+        check_environment(draft)?
         check_url_credentials(draft)?
+        isolate_routes(ctx, mut draft, mut hostnames)?
         apply_route_certificate_defaults(ctx, mut draft)
         if draft.config.init is .Some(authored) { draft.init = .Some(authored) }
         drafts.push(draft)
@@ -491,9 +468,10 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
     let document = typed_document(loaded.entry_file, resolved)?
     validate_claims(resolved, document, installed)?
     let order = settling_order(document, resolved, loaded.pending)?
-    let ctx = planner_context(document, loaded, move host, move config, router_enabled(resolved))
+    let ctx = planner_context(document, loaded, move host, move config, router_enabled(resolved), worktree_isolation(resolved)?)
     check_configs(ctx, document)?
     check_secrets(document)?
+    resolved = with_env_files(ctx, resolved)?
     resolved = settle_service_settings(ctx, resolved, document, loaded.pending, order, { partial =>
         resolve_services(ctx, partial, installed, resolve)
     })?
@@ -505,6 +483,7 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
         .Err(issue) => return .Err(issue),
     }
     let drafts = resolve_services(ctx, document, installed, resolve)?
+    for draft in drafts { if definition(raw_field(resolved, "services"), draft.name) is .Some(service) { check_settings_are_read(draft, service, installed)? } }
     apply_dotenv_plans(mut drafts, ctx.app_root, ctx.source)?
     let scope = app_scope(resolved, ctx.slug)
     scope.facts = build_service_facts(drafts)
@@ -513,6 +492,7 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
         let draft = drafts[i].clone()
         resolve_config_sources(ctx, mut draft)?
         apply_features(ctx, mut draft)
+        add_authored_logs(mut draft)?
         append_extra_args(mut draft)?
         apply_compose_build(ctx, mut draft)?
         check_git_sources(draft.name, draft.config)?
@@ -536,15 +516,6 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
     let dep_groups = prepare_dependency_environments(ctx, mut drafts)?
     let tooling = compose_tooling(document, drafts)
     check_app_names(document, tooling)?
-    for i in 0..drafts.len() {
-        let draft = drafts[i].clone()
-        mark_core_consumed_fields(mut draft)
-        drafts[i] = draft
-    }
-    match refuse_unused_fields(loaded.document, drafts.clone()) {
-        .Ok(_) => {},
-        .Err(issue) => return .Err(issue),
-    }
     let services = Map.new<str, plan.ServicePlan>()
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
@@ -571,21 +542,29 @@ pub fn resolve_with_families(loaded: landofile.LoadScoped, move host: HostFacts,
     validate_dependency_plans(services)?
     check_route_urls(ctx, services, routes)?
     let stores = build_stores(ctx.data_slug, all_drafts.clone(), services.clone())
-    let file_sync_policy = build_file_sync_policy(services, all_drafts)
+    let file_sync_policy = build_file_sync_policy(ctx, services, all_drafts)?
     let networking = build_networking(ctx, document.networks, all_drafts)
     let extensions = Map.new<str, std.json.Value>()
     extensions.insert("@lando/core/ssh-agent", ssh_agent_value(ctx))
     extensions.insert("@lando/core/gpg-agent", gpg_agent_value(ctx))
+    if object_field(resolved, "agentEnv") is .Some(policy) { extensions.insert("@lando/core/agent-env", policy) }
     extensions.insert("@lando/core/effective-tooling", effective_tooling_value(tooling, origins, document, drafts))
     let effective = document.clone()
     effective.tooling = tooling.tasks.clone()
     extensions.insert("@lando/core/invocation-authority", invocation_authority_value(effective, loaded, tooling, scope)?)
+    if !runs_lando_on_host(ctx) || !ctx.capabilities.run_lando {
+        let reason = if runs_lando_on_host(ctx) { "Provider declares no host-proxy Linux container target; host-proxy runLando is disabled." } else { WORKSPACE_PROXY_REASON }
+        extensions.insert("@lando/core/host-proxy", json_object([("runLando", json_object([
+            ("availability", json_str("unavailable")), ("reason", json_str(reason)),
+        ]))]))
+    }
+    if ctx.isolation is .Some(isolation) { extensions.insert("@lando/core/worktree-isolation", isolation.written.clone()) }
     let compose: Vec<(str, std.json.Value)> = []
     if document.configs is .Some(configs) { compose.push(("configs", config_definitions(configs))) }
     if resolved is .Object { keys, values } {
         let names = keys.view_of()
         let entries = values.view_of()
-        for i in 0..names.len() { if is_plan_extension(names[i]) { compose.push((names[i].clone(), entries[i].clone())) } }
+        for i in 0..names.len() { if is_extension(names[i]) && names[i] != WORKTREE_KEY { compose.push((names[i].clone(), entries[i].clone())) } }
     }
     if !compose.is_empty() { extensions.insert("compose", json_object(compose)) }
     let metadata = plan.PlanMetadata { resolved_at, source: ctx.source.clone(), runtime: .V4 }

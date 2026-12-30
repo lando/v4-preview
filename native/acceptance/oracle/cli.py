@@ -84,8 +84,8 @@ def catalog_probes() -> list[tuple[str, list[str]]]:
     return rows
 
 
-def stamp(text: str) -> str:
-    return VERSION.sub("VERSION", text)
+def stamp(text: str, root: Path) -> str:
+    return VERSION.sub("VERSION", fixture_report(text, root).replace(str(root), "<tmp>"))
 
 
 def fixture_report(text: str, root: Path) -> str:
@@ -106,8 +106,8 @@ def invoke(binary: Path, argv: list[str], env: dict[str, str], cwd: Path) -> dic
     )
     return {
         "code": done.returncode,
-        "out": fixture_report(stamp(done.stdout.decode("utf-8", "replace")), cwd.parent),
-        "err": fixture_report(stamp(done.stderr.decode("utf-8", "replace")), cwd.parent),
+        "out": stamp(done.stdout.decode("utf-8", "replace"), cwd.parent),
+        "err": stamp(done.stderr.decode("utf-8", "replace"), cwd.parent),
     }
 
 
@@ -122,7 +122,7 @@ def refused(command_id: str, row: dict[str, str | int]) -> bool:
 
 def collect(binary: Path) -> dict[str, dict[str, str | int | list[str]]]:
     rows = catalog_probes()
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as scratch:
+    with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         env = environment(root)
         cwd = root / "app"

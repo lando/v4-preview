@@ -228,7 +228,7 @@ function service(name, s, needs) {
       `dependencies: ${vector(depends_on.map((key) => `Dependency { service: ${literal(key)} }`))}`,
     );
   if (routes) {
-    assert.deepEqual(routes, [{ hostname: "{{ planner.name }}.{{ router.defaultDomain }}" }]);
+    assert.deepEqual(routes, [{ hostname: "{{ app.name }}.{{ router.defaultDomain }}" }]);
     fields.push('hosts: ["$name.$domain"]');
   }
   const options = [];

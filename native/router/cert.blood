@@ -171,7 +171,7 @@ pub fn chmod_path(path: str, mode: u32) -> bool needs { std.sys.Fs, std.os.Libc 
 }
 
 pub fn ensure_directory(path: str, mode: u32) -> Result<(), CaError> needs { std.sys.Fs, std.os.Libc } {
-    match try std.sys.Fs.make_dir_all(path) {
+    match try state.make_dirs(path) {
         .Ok(_) => {},
         .Err(_) => return .Err(ca_error("Unable to create directory ${path}.", "Make sure its parent is writable by the current user, then retry.")),
     }

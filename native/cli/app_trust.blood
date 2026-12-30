@@ -23,65 +23,23 @@ priv fn planner_trust_refusal(document: landofile.LoadScoped, issue: planner.Iss
 }
 
 priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectInput, trust.Refusal>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
-    let path = root.path()
-    let file = std.path.join(path, ".lando.yml")
-    let outcome = landofile.load(.OnDisk { root: path.clone() }).outcome
-    let document = match outcome {
-        .Ready(document) => document.clone(),
-        .Blocked { .. } | .Invalid { .. } => return .Err(trust.load_refusal(root, file, outcome)),
-    }
-    if landofile.object_get(document.document, "x-lando-plugins").is_some() ||
-        landofile.object_get(document.document, "x-lando-post-start").is_some() {
-        return .Err(.Project(trust.HostApprovalRequired {
-            app_root: path.clone(), items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone() }],
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock, state.StateHost } {
+    match try ops.read_project(root, paths) {
+        .Ok(input) => .Ok(input),
+        .Err(.Unread(outcome)) => .Err(trust.load_refusal(root, std.path.join(root.path(), ".lando.yml"), outcome)),
+        .Err(.NeedsPlugins { document }) => .Err(.Project(trust.HostApprovalRequired {
+            app_root: root.path(), items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone() }],
             message: "Lando could not review the selected plugin plan.",
             remediation: "Check the selection with `lando plugin:plan --full` before retrying.",
-        }))
-    }
-    let decoded = match planner.project_document(document) {
-        .Ok(value) => value,
-        .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
-    }
-    if unsupported_review(document, decoded) is .Some(refusal) { return .Err(refusal) }
-    let .Ok(facts) = try ops.host_facts() else {
-        return .Err(.Project(trust.HostApprovalRequired {
-            app_root: path.clone(),
+        })),
+        .Err(.Unplanned { document, issue }) => .Err(planner_trust_refusal(document, issue)),
+        .Err(.Host { document, .. }) => .Err(.Project(trust.HostApprovalRequired {
+            app_root: root.path(),
             items: [trust.ApprovalItem { kind: "plan-exposure", file: document.entry_file.clone() }],
             message: "Native Lando could not determine the host settings, so it approved nothing.",
             remediation: "Check that Lando can read the current user and home directory.",
-        }))
+        })),
     }
-    let agents = match ops.project_agents(document) {
-        .Ok(value) => value, .Err(issue) => return .Err(planner_trust_refusal(document, issue)),
-    }
-    let config = planner.PlanConfig {
-        agents: agents.clone(),
-        data_root: paths.roots.user_data_root.clone(), data_name: decoded.name.clone(),
-        host_provider: ops.host_provider(),
-        resolved_at: std.time.format_rfc3339(std.sys.Clock.wall()), files: ops.project_files(path, decoded),
-    }
-    match planner.resolve_plan(document, facts, config) {
-        .Ok(project) => .Ok(trust.ProjectInput { document, plan: project.desired().to_owned(), agents }),
-        .Err(issue) => .Err(planner_trust_refusal(document, issue)),
-    }
-}
-
-// A plan can describe events and secret files that native activation still refuses.
-priv fn unsupported_review(document: landofile.LoadScoped, decoded: planner.Document) -> Option<trust.Refusal> {
-    if decoded.events is .Some(.Object { keys, values }) {
-        for i in 0..keys.view_of().len() {
-            if values.view_of()[i] is .List { items } && !items.view_of().is_empty() {
-                let path: Vec<str> = ["events", keys.view_of()[i].clone()]
-                if items.view_of()[0].get_view("cmd").is_some() { path.push("0"); path.push("cmd") }
-                return .Some(planner_trust_refusal(document, planner.unsupported_setting(path)))
-            }
-        }
-    }
-    if decoded.secrets.is_some() {
-        return .Some(planner_trust_refusal(document, planner.unsupported_setting(["secrets"])))
-    }
-    .None
 }
 
 priv fn review_request(input: trust.ProjectInput, root: trust.ProjectRoot) -> Result<trust.ProjectRequest, trust.Refusal>
@@ -92,7 +50,7 @@ priv fn review_request(input: trust.ProjectInput, root: trust.ProjectRoot) -> Re
 
 priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation) -> support.Response
     needs { ProjectReader, InstalledRegistry, PluginBudget, sdk.PluginStore, sdk.PluginWorker,
-        std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+        engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
     let path = root.path()
     try { landofile.recover_project(path, paths.roots.user_data_root)? } catch {
         error => return app_load_failure("app:trust", inv, path, error),
@@ -100,7 +58,9 @@ priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation
     let input = if selected_source() is .Some((pin, roots, document)) {
         if pin != root { return plugin_failure("app:trust", inv, .ConcurrentChange) }
         let .Ok(decoded) = planner.project_document(document) else { return plugin_failure("app:trust", inv, .Document) }
-        if unsupported_review(document, decoded) is .Some(refusal) { return render_trust_refusal(refusal, inv) }
+        if ops.first_event_step(decoded) is .Some(path) {
+            return render_trust_refusal(planner_trust_refusal(document, planner.unsupported_setting(path)), inv)
+        }
         match try desired_project(roots, document, []) {
             .Ok(project) => plugin_trust_input(document, project) catch {
                 error => return plugin_failure("app:trust", inv, error),
@@ -167,7 +127,7 @@ fn app_trust(inv: Invocation) -> support.Response
         }
     }
     let cwd = std.sys.Fs.resolve(".") ?? "."
-    let .Ok(.Found(directory)) = try landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()]) else {
+    let .Ok(.Found(directory)) = try ops.find_project(cwd, paths) else {
         return trust_error("LandofileNotFoundError", "No project Landofile was found.",
             "Run this command from a directory inside the project.", [trust_text("cwd", cwd)], inv)
     }

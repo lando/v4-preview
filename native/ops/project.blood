@@ -1,0 +1,63 @@
+namespace ops
+
+// A project is read in one place, for the command that starts it and for the
+// one that shows the user what it asks for. What `lando app:trust` approves is
+// therefore exactly what `lando start` asks to do.
+
+/// Why a project has no plan. It keeps what was read, so that each command can
+/// say it in its own words.
+pub enum ProjectRefusal {
+    Unread(landofile.Outcome),
+    /// Only the app's plugins can plan it.
+    NeedsPlugins { document: landofile.LoadScoped },
+    Unplanned { document: landofile.LoadScoped, issue: planner.Issue },
+    /// Lando could not tell who the user is or what the computer offers.
+    Host { document: landofile.LoadScoped, failure: Failure },
+}
+
+/// The folder of the project around `cwd`. The folders Lando keeps its own apps
+/// in are no projects.
+pub fn find_project(cwd: str, paths: state.Paths) -> landofile.SearchResult needs { std.sys.Fs } fails { std.sys.IoError } {
+    landofile.search(cwd, [paths.global_app_root.clone(), paths.scratch_dir.clone()])?
+}
+
+/// Read and plan the project. Observe its folder first: a folder swapped while
+/// this runs then no longer matches what the user approved.
+pub fn read_project(root: trust.ProjectRoot, paths: state.Paths) -> trust.ProjectInput
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { ProjectRefusal } {
+    let outcome = landofile.load(.OnDisk { root: root.path() }).outcome
+    let document = match outcome { .Ready(value) => value.clone(), other => fail .Unread(other.clone()) }
+    for setting in ["x-lando-plugins", "x-lando-post-start"] {
+        if landofile.object_get(document.document, setting).is_some() { fail .NeedsPlugins { document } }
+    }
+    let settings = match planner.project_document(document) {
+        .Ok(value) => value,
+        .Err(issue) => fail .Unplanned { document, issue },
+    }
+    let facts = host_facts() catch { failure => fail ProjectRefusal.Host { document, failure } }
+    let agents = match project_agents(document) {
+        .Ok(value) => value,
+        .Err(issue) => fail .Unplanned { document, issue },
+    }
+    let config = plan_config(paths, root.path(), facts, settings)
+    config.agents = agents.clone()
+    let planned = match planner.resolve_plan(document, facts, config) {
+        .Ok(admitted) => admitted.desired().to_owned(),
+        .Err(issue) => fail .Unplanned { document, issue },
+    }
+    // The planner reads event steps, but no command runs them yet.
+    if first_event_step(settings) is .Some(path) { fail .Unplanned { document, issue: planner.unsupported_setting(path) } }
+    trust.ProjectInput { document, plan: planned, agents }
+}
+
+pub fn first_event_step(settings: planner.Document) -> Option<Vec<str>> {
+    let .Some(.Object { keys, values }) = settings.events else { return .None }
+    for at in 0..keys.view_of().len() {
+        let .List { items } = values.view_of()[at] else { continue }
+        if items.view_of().is_empty() { continue }
+        let path: Vec<str> = ["events", keys.view_of()[at].clone()]
+        if items.view_of()[0].get_view("cmd").is_some() { path.push("0"); path.push("cmd") }
+        return .Some(path)
+    }
+    .None
+}

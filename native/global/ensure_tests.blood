@@ -1,0 +1,137 @@
+namespace globalapp
+
+/// The reference's plan of the global app with every service enabled.
+priv fn reference_plan() -> LoadedGlobal needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, std.NotFound, plan.DecodeError } {
+    let text = std.sys.Fs.read_text("global/fixtures/default/reference.json")?
+    let planned = plan.decode(std.json.Value.parse(text)?.get("plan")?.encode())?
+    let document = landofile.LoadScoped { root: planned.root.clone(), entry_file: "${planned.root}/.lando.yml", document: .Null }
+    LoadedGlobal { plan: planned.clone(), project: trust.ProjectInput { document, plan: planned }, remedies: Map.new<str, str>() }
+}
+
+priv fn test_context(root: str) -> EnsureRuntimeContext needs { std.sys.Fs, std.sys.Env } {
+    let paths = state.paths_for(state.Roots {
+        user_data_root: "$root/data", user_conf_root: "$root/conf", user_cache_root: "$root/cache", system_plugin_root: "$root/plugins",
+    }, state.current_host())
+    let ctx = runtime_ensure_context(paths, state.Env.from_process(), "4.0.0-test")
+    // The SSH agent's generated service depends on whether the user has keys.
+    ctx.home = root.clone()
+    ctx
+}
+
+test "a selection brings what it depends on, in plan order, and names what is missing" {
+    provide { std.sys.Host } {
+        let loaded = reference_plan()?
+        assert select_services(loaded, ["ssh-agent"])? == ["ssh-agent"]
+        assert select_services(loaded, ["traefik", "mailpit"])? == ["mailpit", "traefik", "traefik-diagnostics"]
+        loaded.remedies.insert("cache", "Run `lando global:enable cache` to enable cache.")
+        let missing = try select_services(loaded, ["traefik", "cache", "nope"])
+        assert missing is .Err(error) && error.tag == "GlobalServiceMissingError" &&
+            error.message == "Global service(s) not available in the global app: cache, nope." &&
+            error.remediation == "Run `lando global:enable cache` to enable cache. Install the plugin that contributes nope, then run `lando global:list`."
+    }
+}
+
+test "services that depend on each other start as one group" {
+    provide { std.sys.Host } {
+        let loaded = reference_plan()?
+        assert service_groups(loaded.plan, ["traefik-diagnostics", "traefik", "ssh-agent", "mailpit"]) ==
+            [["mailpit"], ["ssh-agent"], ["traefik", "traefik-diagnostics"]]
+    }
+}
+
+test "a part of the plan holds nothing of the services left out" {
+    provide { std.sys.Host } {
+        let full = reference_plan()?.plan
+        let agent = select_global_plan(full, ["ssh-agent"])
+        assert plan_service_names(agent.topology()) == ["ssh-agent"]
+        assert agent.routes.is_empty() && agent.stores.len() == 1
+        assert agent.networking is .Some(networking) && networking.shared_network_membership is .Some(shared) &&
+            shared.aliases.len() == 1 && shared.aliases.contains("ssh-agent")
+        assert agent.file_sync_policy is .Some(sync) && sync.services.len() == 1 && sync.services.contains("ssh-agent")
+
+        let mail = select_global_plan(full, ["mailpit"])
+        assert mail.stores.is_empty() && [route.hostname.clone() for route in mail.routes] == ["mailpit.lndo.site"]
+        assert mail.services.get("mailpit")?.routes[0].index == 0
+        assert (mail.id, mail.root, mail.slug) == (full.id, full.root, full.slug)
+    }
+}
+
+test "a route keeps pointing at itself when an earlier one is left out" {
+    provide { std.sys.Host } {
+        let full = reference_plan()?.plan
+        full.routes.push(plan.RoutePlan { hostname: "keys.lndo.site", service: "ssh-agent", ..full.routes[0].clone() })
+        let agent = full.services.get("ssh-agent")?
+        agent.routes = [plan.RouteRef { index: 1 }]
+        full.services.insert("ssh-agent", agent)
+        let part = select_global_plan(full, ["ssh-agent"])
+        let index = part.services.get("ssh-agent")?.routes[0].index
+        assert part.routes[index].hostname == "keys.lndo.site"
+    }
+}
+
+test "the global app takes router settings and refuses settings it would ignore" {
+    provide { std.sys.Host, state.StateHost } {
+        let dir = router.create_temp_dir("global-settings-")?
+        defer router.remove_temp_dir(dir)
+        let ctx = test_context(dir.path)
+        std.sys.Fs.make_dir_all(ctx.paths.roots.user_conf_root)?
+        let file = "${ctx.paths.roots.user_conf_root}/config.yml"
+        std.sys.write_text(file, "telemetry: false\nrouter:\n  httpPort: 18080\n  httpsPort: 18443\n  httpFallbacks: [18081]\n")?
+        let lists = router_settings(ctx)?
+        assert lists.http == [18080, 18081] && lists.https[0] == 18443
+        for (text, message) in [
+            ("router:\n  defaultDomain: example.test\n", "The global setting router.defaultDomain is not available for the global app in the native preview."),
+            ("network:\n  proxy: http://proxy.test\n", "The global setting network is not available for the global app in the native preview."),
+            ("router:\n  httpPort: 70000\n", "The setting router.httpPort has a value Lando cannot use."),
+        ] {
+            std.sys.write_text(file, text)?
+            let refused = try router_settings(ctx)
+            assert refused is .Err(error) && error.message == message
+        }
+    }
+}
+
+test "Traefik publishes the ports on record" {
+    provide { std.sys.Host, state.StateHost } {
+        let dir = router.create_temp_dir("global-ports-")?
+        defer router.remove_temp_dir(dir)
+        let data = "${dir.path}/data"
+        let folder = "$data/global/proxy-traefik/dynamic"
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/.lando-port-acquisition.json",
+            "{\"httpPort\":18080,\"httpsPort\":18443,\"fingerprint\":{\"http\":[18080],\"https\":[18443],\"bindAddress\":\"127.0.0.1\"},\"engine\":{\"providerId\":\"lando\"},\"helperInstalled\":false,\"socketsActive\":false,\"mode\":\"fallback\"}\n")?
+        let service = traefik_service(data)
+        assert service.get("endpoints")?.encode() == "[{\"kind\":\"published\",\"protocol\":\"http\",\"port\":80,\"publication\":{\"bindAddress\":\"127.0.0.1\",\"hostPort\":18080},\"name\":\"web\"},{\"kind\":\"published\",\"protocol\":\"https\",\"port\":443,\"publication\":{\"bindAddress\":\"127.0.0.1\",\"hostPort\":18443},\"name\":\"websecure\"}]"
+        assert service.get("environment")?.get("LANDO_PUBLISHED_HTTPS_PORT")?.encode() == "\"18443\""
+    }
+}
+
+test "a refused router port is not asked for again" {
+    let ports = router.TraefikPublishPorts { http: 80, https: 8443, advertised_http: 80, advertised_https: 8443, bind_address: "127.0.0.1" }
+    let lists = router.port_lists(router.PortSettings { http: .Some(80), http_fallbacks: .Some([81, 8080]), https: .Some(8443), https_fallbacks: .Some([]) })?
+    let refused = Map.new<u64, str>()
+    let denied = provider_runtime.Failure.Http { operation: "container.start", status: 500,
+        body: std.Redacted.new("{\"message\":\"rootlessport cannot expose privileged port 80, you can add 'net.ipv4.ip_unprivileged_port_start=80' to /etc/sysctl.conf (currently 1024), or choose a larger port number (>= 1024): listen tcp 127.0.0.1:80: bind: permission denied\"}") }
+    assert refuse_ports(denied, ports, lists, mut refused)
+    assert refused.contains(80) && refused.contains(81) && !refused.contains(8080) && !refused.contains(8443)
+    // The same answer teaches nothing new, so the caller stops.
+    assert !refuse_ports(denied, ports, lists, mut refused)
+    assert !refuse_ports(.Http { operation: "image.pull", status: 500, body: std.Redacted.new("listen tcp 127.0.0.1:8443: bind: address already in use") }, ports, lists, mut refused)
+}
+
+test "a generated service needs no approval until the user's Landofile changes it" {
+    provide { std.sys.Host, state.StateHost } {
+        let dir = router.create_temp_dir("global-approval-")?
+        defer router.remove_temp_dir(dir)
+        let ctx = test_context(dir.path)
+        require_global_approval(ctx, load_global(ctx)?)?
+        let file = "${ctx.paths.global_app_root}/.lando.yml"
+        std.sys.write_text(file, "services:\n  ssh-agent:\n    environment:\n      EXTRA: \"1\"\n")?
+        let refused = try require_global_approval(ctx, load_global(ctx)?)
+        assert refused is .Err(error) && error.tag == "HostApprovalRequiredError" && error.approval is .Some(asked) &&
+            asked.items.len() == 1 && asked.items[0].detail[0].starts_with("Let service ssh-agent read and change ")
+        std.sys.write_text(file, "events:\n  pre-start:\n    - echo hi\n")?
+        let unported_events = try require_global_approval(ctx, load_global(ctx)?)
+        assert unported_events is .Err(error) && error.tag == "NativeUnsupportedError"
+    }
+}

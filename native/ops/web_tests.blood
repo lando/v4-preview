@@ -1,7 +1,7 @@
 namespace ops
 
 test "open prefers the HTTPS route and only substitutes a single wildcard label" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("open-host", DATABASE_APP)?
         let record = plan.applied_record(desired, .None)
         record.routes[0].hostname = "*.shop.test"
@@ -22,7 +22,7 @@ test "open prefers the HTTPS route and only substitutes a single wildcard label"
 }
 
 test "check excludes parked services and rejects partially unknown selections" {
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, state.StateHost } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (_, desired) = planned("web-check", DATABASE_APP)?
         let web = WebView { record: plan.applied_record(desired, .None), addresses: [
             .{ service: "web", host: "localhost", port: 8080, protocol: "http", active: true,
@@ -54,7 +54,7 @@ layer LocalTunnel: TunnelProvider {
 }
 
 test "detached shares survive an empty provider listing until stopped; foreground shares retire on return" {
-    provide { LocalTunnel, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, state.StateHost } {
+    provide { LocalTunnel, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, std.sys.Unix.Live, engineapi.UnixConnector.Live, std.sys.Net.Live, std.sys.Poll.Live, state.StateHost } {
         let (paths, app) = planned("share", DATABASE_APP)?
         let target = tunnel_target(app, .Some("web:3000"))?
         let request = TunnelStart { app, target, detached: true }

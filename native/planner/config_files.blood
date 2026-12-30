@@ -2,9 +2,9 @@ namespace planner
 
 // Files of the app that `configFiles` puts at a daemon's own config path. The
 // caller reads them: a file it reports nothing about cannot be planned, nor a
-// directory with a link or anything else but files and directories in it.
+// directory with anything else but files and directories of the app in it.
 
-pub struct ConfigSource { pub key: str, pub authored: str, pub source: str, pub digest: str }
+pub struct ConfigSource { pub key: str, pub authored: str, pub source: str, pub digest: str, pub resolved: str }
 
 // The one entry a service type mounts.
 fn config_file_slot(reference: str) -> str {
@@ -52,7 +52,9 @@ fn resolve_config_sources(ctx: PlannerContext, mut draft: ServiceDraft) -> std.R
         }
         let digest = if entry.0 == "dir" { directory_digest(ctx, source) } else { file_digest(ctx, source) }
         if digest is .Some(value) {
-            draft.config_sources.push(ConfigSource { key: entry.0.clone(), authored: authored.clone(), source, digest: value })
+            let link: Option<str> = if file_fact(ctx, source) is .Some(fact) { fact.link.clone() } else { .None }
+            let resolved = if link is .Some(target) { "${ctx.app_root}/${target}" } else { source.clone() }
+            draft.config_sources.push(ConfigSource { key: entry.0.clone(), authored: authored.clone(), source, digest: value, resolved })
         } else { return .Err(unsupported_setting(path)) }
     }
     .Ok(())
@@ -69,5 +71,5 @@ fn add_config_file_mount(mut draft: ServiceDraft, key: str, target: str) -> bool
 }
 
 fn config_source_value(file: ConfigSource) -> std.json.Value {
-    json_object([("key", json_str(file.key)), ("authored", json_str(file.authored)), ("source", json_str(file.source)), ("digest", json_str(file.digest))])
+    json_object([("key", json_str(file.key)), ("authored", json_str(file.authored)), ("source", json_str(file.resolved)), ("digest", json_str(file.digest))])
 }

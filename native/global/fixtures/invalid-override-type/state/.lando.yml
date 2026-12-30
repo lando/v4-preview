@@ -1,0 +1,4 @@
+services:
+  mailpit:
+    type: compose
+    image: 123

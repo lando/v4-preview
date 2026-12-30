@@ -1,7 +1,7 @@
 namespace lando
 
 fn share_command(request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { ops.TunnelProvider, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    needs { ops.TunnelProvider, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
     let id = canonical(inv.command)
     let provider = first_value(input, "provider")
     if id == "app:share:stop" {

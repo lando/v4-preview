@@ -23,6 +23,18 @@ WEB: Final = """  web:
 """
 
 
+def disposable_home() -> Path:
+    home = Path.home().resolve(strict=True)
+    if home.parts[-5:] != (".local", "opt", "bl", "e", "sdk") or not __debug__:
+        sys.exit("Run only in the disposable SDK engine home with assertions enabled.")
+    return home
+
+
+def app_name(root: Path, prefix: str) -> str:
+    """Leave room for the host proxy socket under the engine's data root."""
+    return prefix + root.name[-8:].replace("_", "x")
+
+
 class App:
     def __init__(self, binary: Path, directory: Path, document: str) -> None:
         self.binary = binary
@@ -32,16 +44,16 @@ class App:
 
     def run(self, *args: str | Path, error: str = "") -> str:
         command = [self.binary, *args]
-        if error:
+        if error and "--format=json" not in args:
             command.append("--format=json")
         result = subprocess.run(
             command, cwd=self.directory, capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, timeout=120 if "start" in args else 6,
+            stdin=subprocess.DEVNULL, timeout=120 if args[0] in {"start", "stop", "destroy", "info"} else 6,
         )
         assert "private-canary" not in result.stdout + result.stderr
         if error:
             assert result.returncode != 0, result
-            response = json.loads(result.stdout)
+            response = json.loads(result.stdout.splitlines()[-1])
             assert response.get("envelope", response)["error"]["_tag"] == error, result
         else:
             assert result.returncode == 0, result
@@ -61,7 +73,8 @@ class App:
 
 def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
     """Accept any reviewed single-type mail package with seed, mail:messages and mail:flush."""
-    app = App(binary, root / "mail", f"name: {root.name}\nservices:\n{WEB}")
+    name = app_name(root, "m")
+    app = App(binary, root / "mail", f"name: {name}\nservices:\n{WEB}")
     seed = app.directory / "bin/seed"
     seed.parent.mkdir()
     seed.write_text(
@@ -80,7 +93,7 @@ def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
         service_type, = inventory["services"]
         selection = f'x-lando-plugins: ["{owner}"]\nx-lando-post-start: ["{owner}#seed"]\n'
         (app.directory / ".lando.yml").write_text(
-            f'name: {root.name}\n{selection}services:\n{WEB}  mail: {{type: "{service_type}"}}\n'
+            f'name: {name}\n{selection}services:\n{WEB}  mail: {{type: "{service_type}"}}\n'
         )
         app.run("start", error="PluginUntrustedError")
         app.run("start", "--trust-project", error="PluginUntrustedError")
@@ -101,8 +114,8 @@ def mailhog(binary: Path, root: Path, release: tuple[Path, str] | None) -> None:
         app.run("start")
         assert app.messages() == 1
 
-        other = App(binary, root / "plain", f"name: {root.name}plain\nservices:\n{WEB}")
-        started = json.loads(other.run("start", "--format=json"))["envelope"]["result"]
+        other = App(binary, root / "plain", f"name: {app_name(root, 'p')}\nservices:\n{WEB}")
+        started = json.loads(other.run("start", "--format=json").splitlines()[-1])["envelope"]["result"]
         assert [service["name"] for service in started["servicesStarted"]] == ["web"]
         other.run("mail:flush", error="UnknownCommandError")
 
@@ -124,7 +137,7 @@ def bounded_command(binary: Path, root: Path) -> None:
     owner = "@outside/inputs"
     (root / "outside").mkdir()
     web = WEB + "    environment: {APP_PASSWORD: private-canary}\n    volumes: ['../outside:/outside:ro']\n"
-    app = App(binary, root / "inputs", f'name: {root.name}inputs\nx-lando-plugins: ["{owner}"]\nservices:\n{web}')
+    app = App(binary, root / "inputs", f'name: {app_name(root, "i")}\nx-lando-plugins: ["{owner}"]\nservices:\n{web}')
     package = root / "commands"
     package.mkdir()
     requests = {
@@ -167,10 +180,8 @@ def bounded_command(binary: Path, root: Path) -> None:
 
 
 if __name__ == "__main__":
-    home = Path.home().resolve(strict=True)
-    if home.parent != Path("/tmp/opencode") or not home.name.startswith("bl-eng-"):
-        sys.exit("Run only in a disposable managed engine home.")
-    if len(sys.argv) not in (2, 4) or not __debug__:
+    home = disposable_home()
+    if len(sys.argv) not in (2, 4):
         sys.exit("Usage: python3 -B -m sdk.test.live BINARY [MAIL_PACKAGE REVIEWED_PLUGIN_DIGEST]")
     binary = Path(sys.argv[1]).resolve(strict=True)
     release = (Path(sys.argv[2]).resolve(strict=True), sys.argv[3]) if len(sys.argv) == 4 else None
