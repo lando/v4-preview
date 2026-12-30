@@ -16,6 +16,7 @@ if [[ $(uname -s) == Linux ]]; then
     reference=()
     if [[ -n ${LANDO_SETUP_REFERENCE:-} ]]; then reference=("$LANDO_SETUP_REFERENCE"); fi
     bash setup/test-sudo-pty.sh "${reference[@]}"
+    if [[ ${#reference[@]} != 0 ]]; then bash setup/test-setup-order.sh "${reference[@]}"; fi
     if [[ ${LANDO_TEST_HOST_UNDO:-} == 1 ]]; then bash setup/test-user-manager.sh; fi
     if [[ -n ${LANDO_SETUP_MIRROR:-} ]]; then
         bash setup/test-setup-purge.sh "$LANDO_SETUP_MIRROR"

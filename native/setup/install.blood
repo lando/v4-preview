@@ -143,7 +143,11 @@ fn acquire_failure(error: acquire.Failure) -> Failure {
 pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -> Result<VerifiedBundle, Failure>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost, acquire.Sources } {
     let stage = create_private_stage(paths.clone(), "candidate")?
-    errdefer remove_tree_quiet(stage.root.clone())
+    let stage_root = stage.root.clone()
+    let verified = false
+    defer { if !verified { remove_tree_quiet(stage_root) } }
+    let start = std.perf.now_ns()
+    let history = std.cell.Cell.new(fetch.RetryHistory {})
     let input = acquire.Input {
         store: acquire.Store {
             user_cache_root: paths.roots.user_cache_root.clone(),
@@ -154,8 +158,20 @@ pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -
         control: fetch.Control { deadline_ms },
         offline: false,
     }
-    let snapshot = match try acquire.Sources.archive(input) {
+    let snapshot = match try acquire.Sources.archive_retrying(input, history) {
         .Ok(value) => value,
+        .Err(.FetchFailed(reason)) => match reason {
+            .SizeMismatch | .Cancelled => return .Err(acquire_failure(.FetchFailed(reason))),
+            _ => {
+                let retries = Vec.new<fetch.Failure>()
+                let evidence = history.get()
+                if evidence.first is .Some(first) { retries.push(first) }
+                if evidence.second is .Some(second) { retries.push(second) }
+                let origin = if (try std.url.parse(pin.url)) is .Ok(url) { url.origin() } else { "HTTPS origin" }
+                return .Err(.BundleFetch(BundleDownload { filename: pin.filename.clone(), origin, reason, retries,
+                    duration_ms: (std.perf.now_ns() - start) / 1_000_000 }))
+            },
+        },
         .Err(error) => return .Err(acquire_failure(error)),
     }
     defer acquire.Sources.release(move snapshot)
@@ -189,12 +205,12 @@ pub fn acquire_candidate(pin: BundlePin, paths: state.Paths, deadline_ms: u64) -
             return .Err(extract_failure("Could not record the installed runtime checksum.", "Verify the Lando runtime directory is writable."))
         }
     }
+    verified = true
     .Ok(VerifiedBundle { version: RUNTIME_VERSION.clone(), digest: pin.sha256.clone(), stage })
 }
 
 pub fn publish_candidate(bundle: VerifiedBundle, paths: state.Paths) -> Result<PublishedRuntime, Failure>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
-    errdefer remove_tree_quiet(bundle.stage.root.clone())
     let backup = state.join_for(.Linux, [paths.runtime_dir.clone(), "bin.previous-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}"])
     let had_old = match try std.sys.Fs.lstat(paths.runtime_bin_dir.clone()) {
         .Ok(info) => {
@@ -213,12 +229,12 @@ pub fn publish_candidate(bundle: VerifiedBundle, paths: state.Paths) -> Result<P
             .Err(_) => return .Err(extract_failure("Could not stage the previous runtime installation.", "Verify the Lando runtime directory is writable.")),
         }
     }
-    errdefer {
-        if had_old { let _ = try std.sys.Fs.rename(backup.clone(), paths.runtime_bin_dir.clone()) }
-    }
     match try std.sys.Fs.rename(bundle.stage.bin.clone(), paths.runtime_bin_dir.clone()) {
         .Ok(_) => {},
-        .Err(_) => return .Err(extract_failure("Could not publish the new runtime installation.", "Retry `lando setup`.")),
+        .Err(_) => {
+            if had_old { let _ = try std.sys.Fs.rename(backup.clone(), paths.runtime_bin_dir.clone()) }
+            return .Err(extract_failure("Could not publish the new runtime installation.", "Retry `lando setup`."))
+        },
     }
     .Ok(PublishedRuntime {
         backup: if had_old { .Some(backup) } else { .None },
