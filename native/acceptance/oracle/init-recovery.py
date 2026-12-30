@@ -165,7 +165,7 @@ def verify_removal(run: PeerRun, damage: str) -> None:
 if __name__ == "__main__":
     if len(sys.argv) not in (2, 3):
         raise SystemExit("Usage: init-recovery.py NATIVE [REFERENCE]")
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="init-recovery-") as folder:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="init-recovery-") as folder:
         scratch = Path(folder)
         wrapper = scratch / "interrupt.so"
         subprocess.run(["cc", "-shared", "-fPIC", "-o", wrapper, HERE / "init-crash.c", "-ldl"], check=True)

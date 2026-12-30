@@ -119,11 +119,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/some-disabled/data/global",
+    "root": "/srv/lando/some-disabled/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/some-disabled/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/some-disabled/data",
-      "ownerKey": "d224c42bdc5e5a38d579247e6186f45d34aa879484448b310b89b4e7a33d8e6a",
+      "appRoot": "/srv/lando/some-disabled/data/global",
+      "dataRoot": "/srv/lando/some-disabled/data",
+      "ownerKey": "d4c75d776f5160703e4bcc59adbd01e1cb93a1b2be4e40e316e1c036abd5d376",
       "dataName": "global"
     },
     "provider": "lando",
@@ -160,7 +160,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/some-disabled/data/global/proxy-traefik/dynamic",
+            "source": "/srv/lando/some-disabled/data/global/proxy-traefik/dynamic",
             "target": "/etc/traefik/dynamic",
             "readOnly": false,
             "realization": "passthrough",
@@ -234,7 +234,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:06.754Z",
-          "source": "/tmp/opencode/global-fixtures/some-disabled/data/global/.lando.yml",
+          "source": "/srv/lando/some-disabled/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -326,7 +326,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:06.754Z",
-          "source": "/tmp/opencode/global-fixtures/some-disabled/data/global/.lando.yml",
+          "source": "/srv/lando/some-disabled/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -345,7 +345,7 @@
     "networking": {
       "perAppBridge": null,
       "sharedNetworkMembership": {
-        "name": "lando_bridge_1f4647cb23d93e65",
+        "name": "lando_bridge_a2a02810db5d959a",
         "aliases": {
           "traefik": [
             "traefik.global.internal"
@@ -373,7 +373,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:29:06.754Z",
-      "source": "/tmp/opencode/global-fixtures/some-disabled/data/global/.lando.yml",
+      "source": "/srv/lando/some-disabled/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

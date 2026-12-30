@@ -540,8 +540,9 @@ test "envelopes use the reference two-space JSON bytes" {
 
 test "buckets mutate under one lock and remove without tombstones" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/opencode/platform/state-bucket-mutate"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-bucket-mutate")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         // The first write creates the directory.
         let path = "$root/plans/bucket.json"
         let bucket = make_bucket(path.clone(), "bucket", 1, .Json, .Some(384), true, .Fail, .Fail, false)
@@ -554,7 +555,6 @@ test "buckets mutate under one lock and remove without tombstones" {
         let gone = std.sys.Fs.exists(path.clone())?; assert !gone
         let second = bucket.read()?
         assert second.is_none()
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }
 
@@ -575,9 +575,9 @@ fn test_state_name(value: Option<Json>) -> str {
 
 test "bucket transitions skip settled writes and remove tombstones" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/opencode/platform/state-bucket-transition"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
-        std.sys.Fs.make_dir_all(root.clone())?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-bucket-transition")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         let path = "$root/transition.json"
         let bucket = make_bucket(path.clone(), "transition", 1, .Json, .Some(384), true, .Fail, .Fail, false)
         let edges = Vec.new<Edge>()
@@ -597,20 +597,18 @@ test "bucket transitions skip settled writes and remove tombstones" {
             { _to, _ => .None })?
         assert finished is .Written { to, .. } && to == "done"
         let gone = std.sys.Fs.exists(path.clone())?; assert !gone
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }
 
 test "bucket quarantine holds the lock and leaves a corrupt sibling" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/opencode/platform/state-bucket-corrupt"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
-        std.sys.Fs.make_dir_all(root.clone())?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-bucket-corrupt")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         let path = "$root/corrupt.json"
         std.sys.Fs.write(path.clone(), std.bytes.of_str("not json"))?
         let bucket = make_bucket(path.clone(), "corrupt", 1, .Json, .Some(384), true, .Quarantine, .Fail, false)
         let value = bucket.read()?
         assert value.is_none()
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }

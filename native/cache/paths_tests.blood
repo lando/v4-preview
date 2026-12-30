@@ -9,7 +9,7 @@ test "sanitize_app_name matches the paths primitive" {
 }
 
 test "app_root_fingerprint is the first 12 hex of sha256" {
-    let root = "/tmp/opencode/acceptance/cache-probe/app"
+    let root = "/home/ada/sites/demo"
     assert app_root_fingerprint(root).len() == 12
     assert app_command_cache_path("/cache/", "demo", root) ==
         "/cache/apps/demo-${app_root_fingerprint(root)}/commands.bin"

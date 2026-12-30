@@ -31,7 +31,7 @@ class Input:
 
 def run_in_terminal(binary: Path, app: Path, args: list[str], inputs: list[Input]) -> tuple[int, bytes]:
     """Wait for each actual prompt before entering an answer or interrupting."""
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="init-terminal-home-") as home:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="init-terminal-home-") as home:
         master, slave = pty.openpty()
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
@@ -81,7 +81,7 @@ def run_in_terminal(binary: Path, app: Path, args: list[str], inputs: list[Input
 
 
 def verify(binary: Path) -> None:
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="init-terminal-") as folder:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="init-terminal-") as folder:
         root = Path(folder)
         for scenario in ("picker", "answers", "skip", "accept", "interrupt"):
             app = root / scenario

@@ -33,7 +33,7 @@ def main() -> int:
         "usage-error": ["version", "--bad"],
         "recipes": ["recipes", "--format=json"],
     }
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         env = environment(tmp)
         for name, argv in probes.items():
             samples = [timed(NATIVE, argv, env, tmp) for _ in range(SAMPLES)]

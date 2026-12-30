@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 reference=$(realpath -- "${1:?pass the reference lando executable}")
 native=$PWD/dist/lando
 caller=$PWD/dist/setupcaller
-home=$(mktemp -d /tmp/opencode/bl-system-trust.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-system-trust.XXXXXXXX)
 mkdir "$home/fakes"
 cat >"$home/fakes/sudo" <<'SH'
 #!/bin/sh
@@ -22,7 +23,11 @@ run() {
     env -i HOME="$home" USER="$(id -un)" PATH="$home/fakes:/usr/bin:/bin:/usr/sbin:/sbin" \
         XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 TERM=dumb LANG=C.UTF-8 "$@"
 }
-trap 'run "$caller" shutdown' EXIT
+cleanup() {
+    run "$caller" shutdown
+    remove_scratch "$home"
+}
+trap cleanup EXIT
 flags=(setup --skip-proxy --skip-shell-integration --no-interactive --yes)
 for kind in reference native; do
     cli=${!kind}

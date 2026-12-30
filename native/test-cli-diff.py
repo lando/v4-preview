@@ -134,7 +134,7 @@ def main() -> int:
     probes = cases()
     if options.record:
         binary = options.record.resolve(strict=True)
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             env = environment(tmp)
             core_version = version(binary, env, tmp)
             records = {}
@@ -147,7 +147,7 @@ def main() -> int:
     matches = 0
     accepted: dict[str, int] = {}
     unaccepted: list[str] = []
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         env = environment(tmp)
         native_ver = version(NATIVE, env, tmp)
         ref_ver = version(options.baseline, env, tmp) if options.baseline else ""

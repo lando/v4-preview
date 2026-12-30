@@ -67,7 +67,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/ssh",
+            "source": "/srv/lando/user-override/data/ssh",
             "target": "/ssh-auth",
             "readOnly": false
           }
@@ -219,11 +219,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/user-override/data/global",
+    "root": "/srv/lando/user-override/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/user-override/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/user-override/data",
-      "ownerKey": "636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282",
+      "appRoot": "/srv/lando/user-override/data/global",
+      "dataRoot": "/srv/lando/user-override/data",
+      "ownerKey": "3e49050eb683d42c272b28bea073da620f8a6b71e558cf111bcd7d73bd55c1cb",
       "dataName": "global"
     },
     "provider": "lando",
@@ -256,7 +256,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "source": "/srv/lando/user-override/data/certs/services/3e49050eb683d42c272b28bea073da620f8a6b71e558cf111bcd7d73bd55c1cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -312,7 +312,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:35.769Z",
-          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "source": "/srv/lando/user-override/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -364,7 +364,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/ssh",
+            "source": "/srv/lando/user-override/data/ssh",
             "target": "/ssh-auth",
             "readOnly": false,
             "realization": "passthrough",
@@ -372,14 +372,14 @@
           },
           {
             "type": "volume",
-            "store": "lando-global-c387d2cca6060f98--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+            "store": "lando-global-a3bcc23e622890d5--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
             "target": "/run/lando/ssh-agent",
             "readOnly": false,
             "origin": "authored"
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "source": "/srv/lando/user-override/data/certs/services/3e49050eb683d42c272b28bea073da620f8a6b71e558cf111bcd7d73bd55c1cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -418,7 +418,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:35.769Z",
-          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "source": "/srv/lando/user-override/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -482,7 +482,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/global/proxy-traefik/dynamic",
+            "source": "/srv/lando/user-override/data/global/proxy-traefik/dynamic",
             "target": "/etc/traefik/dynamic",
             "readOnly": false,
             "realization": "passthrough",
@@ -491,7 +491,7 @@
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "source": "/srv/lando/user-override/data/certs/services/3e49050eb683d42c272b28bea073da620f8a6b71e558cf111bcd7d73bd55c1cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -565,7 +565,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:35.769Z",
-          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "source": "/srv/lando/user-override/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -621,7 +621,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "source": "/srv/lando/user-override/data/certs/services/3e49050eb683d42c272b28bea073da620f8a6b71e558cf111bcd7d73bd55c1cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -668,7 +668,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:35.769Z",
-          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "source": "/srv/lando/user-override/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -713,7 +713,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/user-override/data/certs/services/636dff84ef3298ddb43fc9ca88e2611682be5f2bda82eceac01601779b042282/lando-local-ca.pem",
+            "source": "/srv/lando/user-override/data/certs/services/3e49050eb683d42c272b28bea073da620f8a6b71e558cf111bcd7d73bd55c1cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -739,7 +739,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:35.769Z",
-          "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+          "source": "/srv/lando/user-override/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -771,7 +771,7 @@
     "networking": {
       "perAppBridge": null,
       "sharedNetworkMembership": {
-        "name": "lando_bridge_c387d2cca6060f98",
+        "name": "lando_bridge_a3bcc23e622890d5",
         "aliases": {
           "mailpit": [
             "mailpit.global.internal"
@@ -793,7 +793,7 @@
     },
     "stores": [
       {
-        "name": "lando-global-c387d2cca6060f98--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+        "name": "lando-global-a3bcc23e622890d5--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
         "scope": "service",
         "kind": "data"
       }
@@ -826,7 +826,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:29:35.769Z",
-      "source": "/tmp/opencode/global-fixtures/user-override/data/global/.lando.yml",
+      "source": "/srv/lando/user-override/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

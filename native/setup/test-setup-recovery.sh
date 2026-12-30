@@ -2,11 +2,13 @@
 set -euo pipefail
 umask 022
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 mirror=${1:?pass a verified setup source-cache mirror}
 first=${2:-1}
 [[ $first =~ ^[1-9][0-9]*$ ]]
-summary=$(mktemp -d "${LANDO_SETUP_SCRATCH:-/tmp/opencode}/setup-recovery.XXXXXXXX")
-root=$(mktemp -d /tmp/opencode/setup-recovery.XXXXXXXX)
+# LANDO_SETUP_SCRATCH names a folder that keeps the captures.
+summary=$(mktemp -d "${LANDO_SETUP_SCRATCH:-/tmp}/setup-recovery.XXXXXXXX")
+root=$(mktemp -d /tmp/setup-recovery.XXXXXXXX)
 binary=$PWD/dist/lando
 shim=$summary/checkpoint.so
 clang -Wall -Wextra -Werror -shared -fPIC setup/test-write-boundaries.c -ldl -o "$shim"
@@ -31,13 +33,18 @@ new_home() {
     data="$home/.local/share/lando"
     ca="$home/.local/share/mkcert"
 }
+stop() {
+    if [[ -S ${data:-}/runtime/run/podman.sock ]]; then run "$PWD/dist/setupcaller" shutdown; fi
+}
 cleanup() {
-    if [[ -S $data/runtime/run/podman.sock ]]; then run "$PWD/dist/setupcaller" shutdown; fi
+    stop
+    remove_scratch "$root"
+    if [[ -z ${LANDO_SETUP_SCRATCH:-} ]]; then remove_scratch "$summary"; fi
 }
 retire_home() {
-    cleanup
+    stop
     [[ $home == "$root/"* && ! -S $data/runtime/run/podman.sock ]]
-    rm -rf -- "$home"
+    remove_scratch "$home"
 }
 trap cleanup EXIT
 flags=(setup --skip-install-ca --skip-proxy --skip-shell-integration --no-interactive --format=json)
@@ -120,4 +127,4 @@ while read -r _ _ point operation path; do
     retire_home
     printf 'Recovered after publication %s (%s %s)\n' "$point" "$operation" "$path"
 done <"$summary/publications"
-printf 'Setup recovery matches the uninterrupted installation: %s\n' "$summary"
+printf 'Setup recovery matches the uninterrupted installation.\n'

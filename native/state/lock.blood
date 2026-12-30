@@ -516,9 +516,9 @@ pub fn LockHandle.release(move handle: LockHandle) needs { std.sys.Fs } {
 
 test "exclusive locks exclude and unlink on release" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/opencode/platform/state-lock2"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
-        std.sys.Fs.make_dir_all(root.clone())?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-lock2")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         let path = "$root/resource.lck"
         let owner = LockOwner { pid: 2020, token: "first", resource: "resource" }
         let options = LockOptions { timeout_ms: .Some(20) }
@@ -534,15 +534,14 @@ test "exclusive locks exclude and unlink on release" {
         first.release()
         assert peek_lock(path.clone()).is_none()
         assert !path_exists(path.clone())
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }
 
 test "a symlinked lock path is refused without touching its target" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/opencode/platform/state-lock-sym"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
-        std.sys.Fs.make_dir_all(root.clone())?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-lock-sym")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         let victim = "$root/victim.txt"
         std.sys.Fs.write(victim.clone(), std.bytes.of_str("keep me"))?
         std.sys.Fs.symlink(victim.clone(), "$root/sym.lck".clone())?
@@ -555,15 +554,14 @@ test "a symlinked lock path is refused without touching its target" {
         }
         let content = std.sys.Fs.read_text(victim.clone())?
         assert content == "keep me"
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }
 
 test "shared locks coexist and exclusive excludes" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, StateHost } {
-        let root = "/tmp/opencode/platform/state-lock-shared"
-        let _ = try std.sys.Fs.remove_tree(root.clone())
-        std.sys.Fs.make_dir_all(root.clone())?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-lock-shared")? }
+        defer dir.close_quiet()
+        let root = dir.path()
         let path = "$root/shared.lck"
         let location = LockLocation.Sentinel { path: path.clone() }
         let owner = LockOwner { pid: 1, token: "one", resource: "shared" }
@@ -591,6 +589,5 @@ test "shared locks coexist and exclusive excludes" {
             .Err(_) => { assert false; return },
         }
         exclusive.release()
-        let _ = try std.sys.Fs.remove_tree(root)
     }
 }

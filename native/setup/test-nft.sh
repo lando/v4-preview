@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 
 oracle=${1:?pass the runtime directory produced by reference setup}
 mirror=${2:-}
-home=$(mktemp -d /tmp/opencode/bl-nft.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-nft.XXXXXXXX)
 mkdir "$home/bin"
 for tool in dirname id systemd-run systemctl env uname newuidmap newgidmap; do
     ln -s "$(command -v "$tool")" "$home/bin/$tool"
@@ -28,6 +29,7 @@ cleanup() {
         run "$PWD/dist/setupcaller" shutdown
     fi
     test ! -S "$runtime/run/podman.sock"
+    remove_scratch "$home"
 }
 trap cleanup EXIT
 flags=(setup --skip-install-ca --skip-proxy --skip-shell-integration --no-interactive --format=json)
@@ -47,4 +49,4 @@ network=(HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1)
 run "$PWD/dist/lando" "${flags[@]}" > "$home/setup-repeat.json"
 test "$before" = "$(stat -c %i "$runtime/bin/nft")"
 test ! -e "$home/sudo.log"
-printf 'Pinned nft artifacts matched reference bytes and modes without host nft: %s\n' "$home"
+printf 'Pinned nft artifacts matched reference bytes and modes without host nft.\n'

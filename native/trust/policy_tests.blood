@@ -16,7 +16,7 @@ fn test_paths(path: str) -> state.Paths needs { std.sys.Env } {
 
 test "plugin review, app activation, and effect consent are independently persisted" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-plugin")?
+        let dir = std.test.TempDir.with_prefix("trust-plugin")?
         defer { dir.close_quiet() }
         let paths = test_paths(dir.path())
         let plugin = PluginIdentity {
@@ -58,7 +58,7 @@ test "plugin review, app activation, and effect consent are independently persis
 
 test "wildcard environment consent covers names only during ordinary use" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-environment")?
+        let dir = std.test.TempDir.with_prefix("trust-environment")?
         defer { dir.close_quiet() }
         let paths = test_paths(dir.join("conf")?)
         let root = observe_project_root(dir.path())?
@@ -112,7 +112,7 @@ test "an approval that holds for one command tells a changed item from a new one
 
 test "replacing the selected directory refuses the pending approval even with matching content" {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-root")?
+        let dir = std.test.TempDir.with_prefix("trust-root")?
         defer { dir.close_quiet() }
         let path = dir.join("app")?
         std.sys.Fs.make_dir_all(path)?

@@ -17,9 +17,9 @@ fn free_port() -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
 
 test "an occupied preferred port falls back, is recorded, and stays while the router serves it" {
     provide { std.sys.Host, state.StateHost } {
-        let dir = create_temp_dir("router-ports-")?
-        defer remove_temp_dir(dir)
-        let paths = route_paths("${dir.path}/data/global")
+        let dir = std.test.TempDir.with_prefix("router-ports")?
+        defer dir.close_quiet()
+        let paths = route_paths("${dir.path()}/data/global")
         // Three ports nothing uses; the first one stays taken.
         let taken = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move taken)
@@ -46,9 +46,9 @@ test "an occupied preferred port falls back, is recorded, and stays while the ro
 
 test "a recorded port helper keeps its forwarding targets" {
     provide { std.sys.Host, state.StateHost } {
-        let dir = create_temp_dir("router-ports-helper-")?
-        defer remove_temp_dir(dir)
-        let paths = route_paths("${dir.path}/data/global")
+        let dir = std.test.TempDir.with_prefix("router-ports-helper")?
+        defer dir.close_quiet()
+        let paths = route_paths("${dir.path()}/data/global")
         let file = acquisition_state_file(proxy_paths(paths))
         std.sys.Fs.make_dir_all(dynamic_config_dir(proxy_paths(paths)))?
         let text = "{\"httpPort\":80,\"httpsPort\":443,\"fingerprint\":{\"http\":[80],\"https\":[443],\"bindAddress\":\"127.0.0.1\"},\"helperInstalled\":true,\"socketsActive\":true,\"mode\":\"socket-helper\",\"bindHttpPort\":48080,\"bindHttpsPort\":48443}\n"

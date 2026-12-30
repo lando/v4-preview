@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 reference=${1:?pass the reference source worktree}
 native=$PWD/dist/lando
 caller=$PWD/dist/setupcaller
 bun=$(command -v bun)
-home=$(mktemp -d /tmp/opencode/bl-profile.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-profile.XXXXXXXX)
 mkdir "$home/fakes"
 printf '#!/bin/sh\nexit 1\n' >"$home/fakes/sudo"
 chmod 0700 "$home/fakes/sudo"
@@ -15,7 +16,11 @@ run() {
     env -i HOME="$home" SHELL=/bin/bash PATH="$home/fakes:/usr/bin:/bin:/usr/sbin:/sbin" \
         XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 "$@"
 }
-trap 'run "$caller" shutdown' EXIT
+cleanup() {
+    run "$caller" shutdown
+    remove_scratch "$home"
+}
+trap cleanup EXIT
 
 oracle() {
     local profile=$1

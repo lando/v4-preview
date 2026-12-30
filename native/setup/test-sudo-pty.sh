@@ -116,7 +116,7 @@ for name, answers, cached, expires, expected in [
     ("pre-existing ticket expires on the terminal", (b"fixture-secret\n",), True, True, 0),
     ("pre-existing ticket expires with askpass", (), True, True, 0),
 ]:
-    with TemporaryDirectory(dir="/tmp/opencode", prefix="bl-sudo-pty-") as directory:
+    with TemporaryDirectory(dir="/tmp", prefix="bl-sudo-pty-") as directory:
         home = Path(directory)
         if cached:
             (home / "ticket").touch()
@@ -145,7 +145,7 @@ for name, answers, cached, expires, expected in [
 
 for step in ("write-anchor", "chmod-anchor", "refresh"):
     for sig, expected in (("INT", 130), ("KILL", -9)):
-        with TemporaryDirectory(dir="/tmp/opencode", prefix="bl-trust-interrupted-") as directory:
+        with TemporaryDirectory(dir="/tmp", prefix="bl-trust-interrupted-") as directory:
             home = Path(directory)
             (home / "interrupt-at").write_text(f"{step} {sig}\n")
             status, output = drive(home, ())
@@ -165,7 +165,7 @@ for step in ("write-anchor", "chmod-anchor", "refresh"):
                 entries = json.loads(reference.stdout)["result"]["steps"]
                 assert any(row["id"].endswith(":trust-system-store") for row in entries), reference.stdout
             if step == "write-anchor" and sig == "KILL" and os.environ.get("LANDO_TEST_HOST_UNDO") == "1":
-                with TemporaryDirectory(dir="/tmp/opencode", prefix="bl-trust-undo-") as undo_dir:
+                with TemporaryDirectory(dir="/tmp", prefix="bl-trust-undo-") as undo_dir:
                     undo_home = Path(undo_dir)
                     undo_record = undo_home / record.relative_to(home)
                     undo_record.parent.mkdir(parents=True)

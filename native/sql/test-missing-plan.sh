@@ -3,7 +3,7 @@
 set -euo pipefail
 native=$(realpath "$1")
 reference=$(realpath "$2")
-home=$(mktemp -d /tmp/opencode/db-missing-plan.XXXXXX)
+home=$(mktemp -d /tmp/db-missing-plan.XXXXXX)
 trap 'rm -rf -- "$home"' EXIT
 mkdir "$home/app"
 cd "$home/app"

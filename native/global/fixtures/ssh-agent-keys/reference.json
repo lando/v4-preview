@@ -65,7 +65,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/ssh",
+            "source": "/srv/lando/ssh-agent-keys/data/ssh",
             "target": "/ssh-auth",
             "readOnly": false
           },
@@ -214,11 +214,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global",
+    "root": "/srv/lando/ssh-agent-keys/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/ssh-agent-keys/data",
-      "ownerKey": "d147d9a3069190f43923a70e794448ee3aa26d7cd2743cd6547f2e01802c4364",
+      "appRoot": "/srv/lando/ssh-agent-keys/data/global",
+      "dataRoot": "/srv/lando/ssh-agent-keys/data",
+      "ownerKey": "033d670c022d87884487fe2953ea263cd538d9c781b4fff22cc5a18e039f88fa",
       "dataName": "global"
     },
     "provider": "lando",
@@ -250,7 +250,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/certs/services/d147d9a3069190f43923a70e794448ee3aa26d7cd2743cd6547f2e01802c4364/lando-local-ca.pem",
+            "source": "/srv/lando/ssh-agent-keys/data/certs/services/033d670c022d87884487fe2953ea263cd538d9c781b4fff22cc5a18e039f88fa/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -306,7 +306,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:28.818Z",
-          "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global/.lando.yml",
+          "source": "/srv/lando/ssh-agent-keys/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -353,7 +353,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/ssh",
+            "source": "/srv/lando/ssh-agent-keys/data/ssh",
             "target": "/ssh-auth",
             "readOnly": false,
             "realization": "passthrough",
@@ -361,7 +361,7 @@
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/home/.ssh",
+            "source": "/srv/lando/ssh-agent-keys/home/.ssh",
             "target": "/root/.ssh",
             "readOnly": true,
             "createHostPath": false,
@@ -370,14 +370,14 @@
           },
           {
             "type": "volume",
-            "store": "lando-global-185356d87986aab4--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+            "store": "lando-global-2ac4ee5a50e3ef49--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
             "target": "/run/lando/ssh-agent",
             "readOnly": false,
             "origin": "authored"
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/certs/services/d147d9a3069190f43923a70e794448ee3aa26d7cd2743cd6547f2e01802c4364/lando-local-ca.pem",
+            "source": "/srv/lando/ssh-agent-keys/data/certs/services/033d670c022d87884487fe2953ea263cd538d9c781b4fff22cc5a18e039f88fa/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -416,7 +416,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:28.818Z",
-          "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global/.lando.yml",
+          "source": "/srv/lando/ssh-agent-keys/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -480,7 +480,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global/proxy-traefik/dynamic",
+            "source": "/srv/lando/ssh-agent-keys/data/global/proxy-traefik/dynamic",
             "target": "/etc/traefik/dynamic",
             "readOnly": false,
             "realization": "passthrough",
@@ -489,7 +489,7 @@
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/certs/services/d147d9a3069190f43923a70e794448ee3aa26d7cd2743cd6547f2e01802c4364/lando-local-ca.pem",
+            "source": "/srv/lando/ssh-agent-keys/data/certs/services/033d670c022d87884487fe2953ea263cd538d9c781b4fff22cc5a18e039f88fa/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -563,7 +563,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:28.818Z",
-          "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global/.lando.yml",
+          "source": "/srv/lando/ssh-agent-keys/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -619,7 +619,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/certs/services/d147d9a3069190f43923a70e794448ee3aa26d7cd2743cd6547f2e01802c4364/lando-local-ca.pem",
+            "source": "/srv/lando/ssh-agent-keys/data/certs/services/033d670c022d87884487fe2953ea263cd538d9c781b4fff22cc5a18e039f88fa/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -666,7 +666,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:28.818Z",
-          "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global/.lando.yml",
+          "source": "/srv/lando/ssh-agent-keys/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -698,7 +698,7 @@
     "networking": {
       "perAppBridge": null,
       "sharedNetworkMembership": {
-        "name": "lando_bridge_185356d87986aab4",
+        "name": "lando_bridge_2ac4ee5a50e3ef49",
         "aliases": {
           "mailpit": [
             "mailpit.global.internal"
@@ -717,7 +717,7 @@
     },
     "stores": [
       {
-        "name": "lando-global-185356d87986aab4--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
+        "name": "lando-global-2ac4ee5a50e3ef49--ssh-agent--storage--run-lando-ssh-agent-82e5cf3f",
         "scope": "service",
         "kind": "data"
       }
@@ -746,7 +746,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:29:28.818Z",
-      "source": "/tmp/opencode/global-fixtures/ssh-agent-keys/data/global/.lando.yml",
+      "source": "/srv/lando/ssh-agent-keys/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

@@ -157,11 +157,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/global",
+    "root": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data",
-      "ownerKey": "410c6d9a5d4225a5ff3e46ed58406bffc7a985a307249a21838aed2aea70ba5e",
+      "appRoot": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/global",
+      "dataRoot": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data",
+      "ownerKey": "129aef3a293d9a7246885134931a6ab7025e3ab983687c26acdc517c81c176cb",
       "dataName": "global"
     },
     "provider": "lando",
@@ -193,7 +193,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/certs/services/410c6d9a5d4225a5ff3e46ed58406bffc7a985a307249a21838aed2aea70ba5e/lando-local-ca.pem",
+            "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/certs/services/129aef3a293d9a7246885134931a6ab7025e3ab983687c26acdc517c81c176cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -249,7 +249,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:14.343Z",
-          "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
+          "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -296,7 +296,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/global/proxy-traefik/dynamic",
+            "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/global/proxy-traefik/dynamic",
             "target": "/etc/traefik/dynamic",
             "readOnly": false,
             "realization": "passthrough",
@@ -305,7 +305,7 @@
           },
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/certs/services/410c6d9a5d4225a5ff3e46ed58406bffc7a985a307249a21838aed2aea70ba5e/lando-local-ca.pem",
+            "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/certs/services/129aef3a293d9a7246885134931a6ab7025e3ab983687c26acdc517c81c176cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -379,7 +379,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:14.343Z",
-          "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
+          "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -435,7 +435,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/certs/services/410c6d9a5d4225a5ff3e46ed58406bffc7a985a307249a21838aed2aea70ba5e/lando-local-ca.pem",
+            "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/certs/services/129aef3a293d9a7246885134931a6ab7025e3ab983687c26acdc517c81c176cb/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -482,7 +482,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:29:14.343Z",
-          "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
+          "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -514,7 +514,7 @@
     "networking": {
       "perAppBridge": null,
       "sharedNetworkMembership": {
-        "name": "lando_bridge_61282bd93af54da3",
+        "name": "lando_bridge_1044f4047f95b134",
         "aliases": {
           "mailpit": [
             "mailpit.global.internal"
@@ -549,7 +549,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:29:14.343Z",
-      "source": "/tmp/opencode/global-fixtures/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
+      "source": "/srv/lando/ssh-plugin-disabled-contribution-enabled/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

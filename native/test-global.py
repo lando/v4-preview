@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,8 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 FIXTURES = ROOT / "global/fixtures"
 PLACEMENT_FIXTURES = ROOT / "global/placement-fixtures"
-BASE = Path("/tmp/opencode/global-fixtures")
-PLACEMENT_BASE = BASE / "placement"
+# Stored plans use this root; each run plans in its own folder and moves them there.
+STORED_ROOT = "/srv/lando"
 
 HOST_USER = {"os": "linux", "user": "aaron", "uid": "1000", "gid": "1000", "arch": "x64"}
 
@@ -62,12 +61,30 @@ def request_for(base, action="plan"):
 
 
 def prepare_dirs(base, ssh_keys=False):
-    if base.exists():
-        shutil.rmtree(base)
     for folder in ["data/global", "conf", "cache", "home", "plugins"]:
         (base / folder).mkdir(parents=True, exist_ok=True)
     if ssh_keys:
         (base / "home/.ssh").mkdir(parents=True, exist_ok=True)
+
+
+def owner_key(root):
+    return hashlib.sha256(f"owner\0{root}".encode()).hexdigest()
+
+
+def data_token(root):
+    return hashlib.sha256(f"data-root\0{root}".encode()).hexdigest()[:16]
+
+
+def stored_reference(fixture, base):
+    stored = f"{STORED_ROOT}/{fixture.name}"
+    text = (fixture / "reference.json").read_text()
+    for old, new in [
+        (owner_key(f"{stored}/data/global"), owner_key(f"{base}/data/global")),
+        (data_token(f"{stored}/data"), data_token(f"{base}/data")),
+        (stored, str(base)),
+    ]:
+        text = text.replace(old, new)
+    return json.loads(text)
 
 
 def run_tool(tool, request):
@@ -137,7 +154,7 @@ def applied_record(root, provider, scratch=False):
         "root": root,
         "identity": {
             "appRoot": root,
-            "ownerKey": hashlib.sha256(("owner\0" + root).encode()).hexdigest(),
+            "ownerKey": owner_key(root),
         },
         "provider": provider,
         "services": {},
@@ -154,20 +171,18 @@ def write_envelope(path, version, data, written_by="4.0.0-dev"):
     path.write_text(json.dumps({"version": version, "writtenBy": written_by, "data": data}, indent=2))
 
 
-def seed_placement(case):
-    if PLACEMENT_BASE.exists():
-        shutil.rmtree(PLACEMENT_BASE)
+def seed_placement(base, case):
     for folder in ["data/global", "real/global", "conf", "cache", "home", "plugins"]:
-        (PLACEMENT_BASE / folder).mkdir(parents=True, exist_ok=True)
+        (base / folder).mkdir(parents=True, exist_ok=True)
     symlink = bool(case.get("symlink"))
     if symlink:
-        os.symlink(str(PLACEMENT_BASE / "real"), str(PLACEMENT_BASE / "link"))
-    data_base = PLACEMENT_BASE / "real" if symlink else PLACEMENT_BASE / "data"
+        os.symlink(str(base / "real"), str(base / "link"))
+    data_base = base / "real" if symlink else base / "data"
     root_path = str(data_base / "global")
     if case.get("landofile"):
         (data_base / "global/.lando.yml").write_text(case["landofile"])
     if case.get("config"):
-        (PLACEMENT_BASE / "conf/config.yml").write_text(case["config"])
+        (base / "conf/config.yml").write_text(case["config"])
     kind = case.get("kind", "plan")
     for provider in case.get("providers", []):
         target = data_base / "plugin-state" / f"@lando/provider-{provider}" / "applied-plans/global.json"
@@ -179,12 +194,12 @@ def seed_placement(case):
         elif kind == "newer":
             write_envelope(target, 29, {}, "lando/9.9.9")
     for provider in case.get("owners", []):
-        owner_key = hashlib.sha256(("owner\0" + root_path).encode()).hexdigest()
+        key = owner_key(root_path)
         identity = {
             "nativeName": "lando-global-test",
             "appId": "global",
             "appRoot": root_path,
-            "ownerKey": owner_key,
+            "ownerKey": key,
             "providerId": provider,
             "kind": "volume",
             "volumeClass": "data",
@@ -195,31 +210,32 @@ def seed_placement(case):
         resource["identityDigest"] = digest
         inventory = {
             "appRoot": root_path,
-            "ownerKey": owner_key,
+            "ownerKey": key,
             "providerId": provider,
             "appIds": ["global"],
             "groups": [{"resources": [resource]}],
         }
-        target = data_base / "plugin-state" / f"@lando/provider-{provider}" / "resource-ownership" / f"{owner_key}.json"
+        target = data_base / "plugin-state" / f"@lando/provider-{provider}" / "resource-ownership" / f"{key}.json"
         write_envelope(target, 4, inventory)
 
 
-def check_placement(tool):
+def check_placement(tool, parent):
     cases = json.loads((PLACEMENT_FIXTURES / "cases.json").read_text())
     for case in cases:
-        seed_placement(case)
         name = case["name"]
+        base = parent / name
+        seed_placement(base, case)
         symlink = bool(case.get("symlink"))
-        root = str((PLACEMENT_BASE / "link/global") if symlink else (PLACEMENT_BASE / "data/global"))
-        data_root = str(PLACEMENT_BASE / "link") if symlink else str(PLACEMENT_BASE / "data")
-        expected = json.loads((PLACEMENT_FIXTURES / f"{name}.json").read_text().replace("@@BASE@@", str(PLACEMENT_BASE)))
+        root = str((base / "link/global") if symlink else (base / "data/global"))
+        data_root = str(base / "link") if symlink else str(base / "data")
+        expected = json.loads((PLACEMENT_FIXTURES / f"{name}.json").read_text().replace("@@BASE@@", str(base)))
         env = {
-            "HOME": str(PLACEMENT_BASE / "home"),
+            "HOME": str(base / "home"),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "LANDO_USER_CONF_ROOT": str(PLACEMENT_BASE / "conf"),
+            "LANDO_USER_CONF_ROOT": str(base / "conf"),
             "LANDO_USER_DATA_ROOT": data_root,
-            "LANDO_USER_CACHE_ROOT": str(PLACEMENT_BASE / "cache"),
-            "LANDO_SYSTEM_PLUGIN_ROOT": str(PLACEMENT_BASE / "plugins"),
+            "LANDO_USER_CACHE_ROOT": str(base / "cache"),
+            "LANDO_SYSTEM_PLUGIN_ROOT": str(base / "plugins"),
             "XDG_RUNTIME_DIR": "/run/user/1000",
             "LANDO_CONFIG__TELEMETRY__ENABLED": "0",
             "TERM": "dumb",
@@ -232,9 +248,9 @@ def check_placement(tool):
                 "query": query,
                 "root": root,
                 "dataRoot": data_root,
-                "confRoot": str(PLACEMENT_BASE / "conf"),
-                "home": str(PLACEMENT_BASE / "home"),
-                "host": {**HOST_USER, "home": str(PLACEMENT_BASE / "home")},
+                "confRoot": str(base / "conf"),
+                "home": str(base / "home"),
+                "host": {**HOST_USER, "home": str(base / "home")},
             }
             result = subprocess.run([str(tool)], input=json.dumps(request).encode(), env=env, capture_output=True, timeout=120)
             if result.returncode == 0:
@@ -246,14 +262,10 @@ def check_placement(tool):
                 raise SystemExit(
                     f"placement {name} {query} differs:\nactual={json.dumps(actual, indent=2)}\nexpected={json.dumps(expected[query], indent=2)}"
                 )
-    if PLACEMENT_BASE.exists():
-        shutil.rmtree(PLACEMENT_BASE)
     print(f"{len(cases)} global placement scenarios passed")
 
 def main():
-    Path("/tmp/opencode").mkdir(parents=True, exist_ok=True)
-    BASE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         tool = Path(tmp) / "global-tool"
         subprocess.run(
             [str(ROOT / ".local/blood/blood"), "--frozen", "build", "globaltool.main", "--release", "-o", str(tool)],
@@ -263,41 +275,37 @@ def main():
         cases = sorted(path for path in FIXTURES.iterdir() if path.is_dir())
         for fixture in cases:
             name = fixture.name
-            reference = json.loads((fixture / "reference.json").read_text())
             meta = json.loads((fixture / "case.json").read_text())
-            base = BASE / name
+            base = Path(tmp) / name
+            reference = stored_reference(fixture, base)
             prepare_dirs(base, ssh_keys=bool(meta.get("sshKeys")))
-            try:
-                if name == "default":
-                    check_install(tool, base, fixture)
-                else:
-                    write_state(base, fixture)
-                result = run_tool(tool, request_for(base, "plan"))
-                if reference.get("ok"):
-                    if result.returncode != 0:
-                        raise SystemExit(f"{name}: native refused: {result.stderr.decode()!r}")
-                    actual = json.loads(result.stdout)
-                    diffs = []
-                    diff_paths(normalize(reference["plan"]), normalize(actual), diffs)
-                    if diffs:
-                        raise SystemExit(f"{name}: {len(diffs)} plan differences; first: {diffs[:6]}")
-                else:
-                    expected_error = reference["error"]
-                    if result.returncode == 0:
-                        raise SystemExit(f"{name}: native accepted a refused scenario")
-                    lines = [line for line in result.stderr.decode().splitlines() if line.strip()]
-                    actual_error = json.loads(lines[-1]) if lines else {}
-                    if actual_error.get("_tag") != expected_error.get("_tag"):
-                        raise SystemExit(f"{name}: refused by {actual_error.get('_tag')!r}, expected {expected_error.get('_tag')!r}")
-                    if expected_error.get("_tag") == "GlobalAppError":
-                        for field in ("message", "remediation", "operation"):
-                            if expected_error.get(field) != actual_error.get(field):
-                                raise SystemExit(f"{name}: error {field} differs: {actual_error.get(field)!r} != {expected_error.get(field)!r}")
-            finally:
-                if base.exists():
-                    shutil.rmtree(base)
+            if name == "default":
+                check_install(tool, base, fixture)
+            else:
+                write_state(base, fixture)
+            result = run_tool(tool, request_for(base, "plan"))
+            if reference.get("ok"):
+                if result.returncode != 0:
+                    raise SystemExit(f"{name}: native refused: {result.stderr.decode()!r}")
+                actual = json.loads(result.stdout)
+                diffs = []
+                diff_paths(normalize(reference["plan"]), normalize(actual), diffs)
+                if diffs:
+                    raise SystemExit(f"{name}: {len(diffs)} plan differences; first: {diffs[:6]}")
+            else:
+                expected_error = reference["error"]
+                if result.returncode == 0:
+                    raise SystemExit(f"{name}: native accepted a refused scenario")
+                lines = [line for line in result.stderr.decode().splitlines() if line.strip()]
+                actual_error = json.loads(lines[-1]) if lines else {}
+                if actual_error.get("_tag") != expected_error.get("_tag"):
+                    raise SystemExit(f"{name}: refused by {actual_error.get('_tag')!r}, expected {expected_error.get('_tag')!r}")
+                if expected_error.get("_tag") == "GlobalAppError":
+                    for field in ("message", "remediation", "operation"):
+                        if expected_error.get(field) != actual_error.get(field):
+                            raise SystemExit(f"{name}: error {field} differs: {actual_error.get(field)!r} != {expected_error.get(field)!r}")
         print(f"{len(cases)} global scenarios passed")
-        check_placement(tool)
+        check_placement(tool, Path(tmp) / "placement")
 
 
 if __name__ == "__main__":

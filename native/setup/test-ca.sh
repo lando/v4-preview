@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 reference=${1:?pass the reference lando executable}
 native=$PWD/dist/lando
 caller=$PWD/dist/setupcaller
 probe=$PWD/dist/ca-fetch-probe
-home=$(mktemp -d /tmp/opencode/bl-ca.XXXXXXXX)
-peer=$(mktemp -d /tmp/opencode/bl-ca.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-ca.XXXXXXXX)
+peer=$(mktemp -d /tmp/bl-ca.XXXXXXXX)
 mkdir "$home/fakes"
 printf '#!/bin/sh\nexit 1\n' >"$home/fakes/sudo"
 chmod 0700 "$home/fakes/sudo"
@@ -22,7 +23,11 @@ stop_both() {
     run "$home" '' "$caller" shutdown
     run "$peer" '' "$caller" shutdown
 }
-trap stop_both EXIT
+cleanup() {
+    stop_both
+    remove_scratch "$home" "$peer"
+}
+trap cleanup EXIT
 
 flags=(setup --skip-install-ca --skip-proxy --skip-shell-integration --no-interactive --yes)
 default="$home/.local/share/mkcert"

@@ -2,10 +2,10 @@
 # Live Linux differential. Use the reference setup (including Git integration)
 # and real provider state, never a prepared native home or the host's sudo.
 set -euo pipefail
+. "$(dirname -- "$0")/scratch.sh"
 native=$(realpath "${1:-dist/lando}")
 reference=$(realpath "${2:-$HOME/projects/core4-worktrees/ts-oracle-main/core/dist/lando}")
 root=$(mktemp -d "${TMPDIR:-/tmp}/ref-purge.XXXXXX")
-echo "$root"
 mkdir "$root/fake"
 printf '#!/bin/sh\nexit 1\n' >"$root/fake/sudo"
 chmod 700 "$root/fake/sudo"
@@ -24,6 +24,7 @@ cleanup() {
             run "$target" "$reference" uninstall --purge --yes >"$target.cleanup" || true
         fi
     done
+    remove_scratch "$root"
 }
 trap cleanup EXIT
 preview() {

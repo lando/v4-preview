@@ -37,7 +37,7 @@ def verify(binaries: tuple[Path, ...]) -> None:
         ("legacy", "recipe: lamp\n", "--dry-run", "blocked", "invalid-provenance"),
         ("programmatic", current, "--yes", "blocked", "programmatic-landofile"),
     )
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="migrate-") as folder:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="migrate-") as folder:
         root = Path(folder)
         for label, content, flag, key, expected in cases:
             app = root / label

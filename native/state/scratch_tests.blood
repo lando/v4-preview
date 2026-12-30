@@ -1,7 +1,6 @@
 namespace state
 
 fn scratch_test_paths(root: str) -> Paths needs { std.sys.Fs } fails { std.sys.IoError } {
-    let _ = try std.sys.Fs.remove_tree(root)
     std.sys.Fs.make_dir_all("$root/data")?
     paths_for(Roots { user_conf_root: "$root/conf", user_cache_root: "$root/cache", user_data_root: "$root/data", system_plugin_root: "$root/system" }, .Linux)
 }
@@ -18,7 +17,9 @@ fn scratch_test_entry(id: str) -> ScratchEntry {
 
 test "scratch registry steps decide the stored status and keep a detached app detached" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let paths = scratch_test_paths("/tmp/opencode/sdk/state-scratch-steps")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-scratch-steps")? }
+        defer dir.close_quiet()
+        let paths = scratch_test_paths(dir.path())?
         let registry = scratch_registry(paths)
         assert registry.list()?.is_empty()
         registry.write(.Acquire, scratch_test_entry("scratch-b-000002"))?
@@ -42,7 +43,9 @@ test "scratch registry steps decide the stored status and keep a detached app de
 
 test "scratch registry writes the reference's file and reads its older versions" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let paths = scratch_test_paths("/tmp/opencode/sdk/state-scratch-format")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-scratch-format")? }
+        defer dir.close_quiet()
+        let paths = scratch_test_paths(dir.path())?
         let registry = scratch_registry(paths)
         let entry = scratch_test_entry("scratch-empty-7e3363")
         entry.detached = true
@@ -88,7 +91,9 @@ test "scratch registry writes the reference's file and reads its older versions"
 
 test "a scratch plan of another version counts as none" {
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
-        let paths = scratch_test_paths("/tmp/opencode/sdk/state-scratch-plan")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("state-scratch-plan")? }
+        defer dir.close_quiet()
+        let paths = scratch_test_paths(dir.path())?
         let bucket = scratch_plan_bucket(paths.roots.user_data_root)
         let _ = bucket.mutate({ _ => .Set(.Obj([Field { key: "id", value: .Str("scratch-a-000001") }])) })?
         let raw = std.sys.Fs.read("${paths.roots.user_data_root}/plan.bin")?

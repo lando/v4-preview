@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ORACLE = Path(os.environ.get("LANDO_ORACLE", os.environ["HOME"] + "/projects/core4-worktrees/bl-oracle"))
-BINARY = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/opencode/planner/plan-tool")
+BINARY = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parents[1] / "dist/planner"
 RECIPES = os.environ.get("LANDO_ORACLE_RECIPES", "")
 CA_OWNER = re.compile(r"(/certs/services/)[0-9a-f]{64}(/)")
 

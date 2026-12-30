@@ -198,7 +198,7 @@ def unsafe_records(project: Project) -> None:
 
 
 def main(reference: Path, native: Path) -> None:
-    with TemporaryDirectory(prefix="lando-trust-", dir="/tmp/opencode") as tmp:
+    with TemporaryDirectory(prefix="lando-trust-", dir="/tmp") as tmp:
         base = Path(tmp)
         for index, command in enumerate(COMMANDS):
             for case in CASES:

@@ -2,14 +2,16 @@
 set -euo pipefail
 umask 022
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 mirror=${1:?pass a source cache mirror with smoke-base.tar}
 host_runtime="/run/user/$(id -u)"
 if [[ -e /var/run/docker.sock || -e $host_runtime/podman/podman.sock || -e $host_runtime/docker.sock ]]; then
     printf '%s\n' 'Refusing the purge fixture while a shared engine socket exists.' >&2
     exit 1
 fi
-home=$(mktemp -d /tmp/opencode/bl-setup-purge.XXXXXXXX)
-capture=$(mktemp -d "${LANDO_SETUP_SCRATCH:-/tmp/opencode}/setup-purge.XXXXXXXX")
+home=$(mktemp -d /tmp/bl-setup-purge.XXXXXXXX)
+# LANDO_SETUP_SCRATCH names a folder that keeps the captures.
+capture=$(mktemp -d "${LANDO_SETUP_SCRATCH:-/tmp}/setup-purge.XXXXXXXX")
 printf '%s\n' "$home" > "$capture/home"
 mkdir -p "$home/bin" "$home/.cache/lando"
 cp -a -- "$mirror/sources" "$home/.cache/lando/sources"
@@ -29,6 +31,8 @@ run() {
 }
 cleanup() {
     if [[ -S $socket ]]; then run "$PWD/dist/setupcaller" shutdown; fi
+    remove_scratch "$home"
+    if [[ -z ${LANDO_SETUP_SCRATCH:-} ]]; then remove_scratch "$capture"; fi
 }
 trap cleanup EXIT
 capture_lando() {
@@ -75,7 +79,7 @@ for name, expected in reference.items():
         actual = {key: steps[key] for key in expected if key not in ("ok", "mode")}
         actual.update(ok=observed["ok"], mode=observed["result"]["mode"])
     assert actual == expected, (name, actual, expected)
-print(f"Five stored setup-to-purge reference projections matched: {capture}")
+print("Five stored setup-to-purge reference projections matched")
 PY
 
 if [[ -n ${LANDO_SETUP_REFERENCE_CAPTURE:-} ]]; then

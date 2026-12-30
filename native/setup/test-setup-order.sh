@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 reference=${1:?pass the reference lando executable}
-root=$(mktemp -d "${LANDO_SETUP_SCRATCH:-/tmp/opencode}/setup-order.XXXXXXXX")
+# LANDO_SETUP_SCRATCH names a folder that keeps the captures.
+root=$(mktemp -d "${LANDO_SETUP_SCRATCH:-/tmp}/setup-order.XXXXXXXX")
+trap 'if [[ -z ${LANDO_SETUP_SCRATCH:-} ]]; then remove_scratch "$root"; fi' EXIT
 mkdir "$root/bin"
 for tool in sudo loginctl systemctl update-ca-certificates nft sysctl; do
     printf '#!/bin/sh\nexit 99\n' > "$root/bin/$tool"
@@ -64,5 +67,5 @@ ref, native = map(machine, ("r", "n"))
 assert ref["error"]["cause"]["attempts"] == 3
 assert ref["warnings"][0]["context"]["change"] == "ca-mkcert:trust-system-store"
 assert ref == native, (ref, native)
-print(f"Setup bundle failure matches the reference in text, JSON and exit status: {root}")
+print("Setup bundle failure matches the reference in text, JSON and exit status")
 PY

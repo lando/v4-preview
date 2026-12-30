@@ -3,7 +3,7 @@
   "error": {
     "_tag": "LandofileValidationError",
     "message": "Landofile has invalid values (1 issue).",
-    "file": "/tmp/opencode/global-fixtures/invalid-override-type/data/global/.lando.yml",
+    "file": "/srv/lando/invalid-override-type/data/global/.lando.yml",
     "issues": [
       {
         "path": [
@@ -14,7 +14,7 @@
         "kind": "type",
         "message": "Expected string",
         "source": {
-          "file": "/tmp/opencode/global-fixtures/invalid-override-type/data/global/.lando.yml",
+          "file": "/srv/lando/invalid-override-type/data/global/.lando.yml",
           "layer": "canonical",
           "path": [
             "services",

@@ -26,10 +26,6 @@ STORE = HERE / "cli.json"
 KNOWN = {line.strip() for line in (HERE / "cli-known.txt").read_text().splitlines() if line.strip()}
 VERSION = re.compile(r"4\.0\.0-dev\+[A-Za-z0-9.+-]+")
 REPORT_DIR = re.compile(r"^(?P<field>logsDir|cacheDir): (?P<path>[^\r\n]+)$", re.MULTILINE)
-STORED_REPORT_ROOT = re.compile(
-    r"^logsDir: (?P<root>/tmp/opencode/tmp[a-z0-9_]{8})/cache/logs\n"
-    r"cacheDir: (?P=root)/cache$", re.MULTILINE,
-)
 
 
 class FixturePathError(Exception):
@@ -141,12 +137,6 @@ def generate(binary: str) -> int:
 
 def check(binary: str) -> int:
     answers = json.loads(STORE.read_text(encoding="utf-8"))
-    for answer in answers.values():
-        # Older captures stored the real fixture root rather than its placeholder.
-        captured = STORED_REPORT_ROOT.search(answer["err"])
-        if captured:
-            report = STORED_REPORT_ROOT.sub("logsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache", answer["err"])
-            answer["err"] = report.replace(captured["root"] + "/", "<tmp>/")
     found = collect(Path(binary).resolve())
     implemented: set[str] = set()
     refused_names: set[str] = set()

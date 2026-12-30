@@ -4,12 +4,12 @@ set -euo pipefail
 native=$(realpath "$1")
 reference=$(realpath "$2")
 name=dv-$$
-engine=/tmp/opencode/bl-eng-$name
+engine=$HOME/.local/opt/bl/e/$name
 socket=$engine/.local/share/lando/runtime/run/podman.sock
 helper=docker.io/library/alpine:3.20.3@sha256:beefdbd8a1da6d2915566fde36db9db0b524eb737fc57cd1367effd16dc0d06d
 test ! -e "$engine"
 
-run() { sh /tmp/opencode/bl-env.sh "$engine" "$@"; }
+run() { sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" "$@"; }
 api() { curl -q --fail-with-body -sS --max-time 120 --unix-socket "$socket" "$@"; }
 cleanup() {
     if [[ -S $socket ]]; then

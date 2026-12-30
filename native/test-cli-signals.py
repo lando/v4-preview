@@ -18,14 +18,15 @@ WAIT = r"""
 #include <sys/un.h>
 #include <unistd.h>
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc != 2) return 1;
     if (!lando_install_signals()) return 1;
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return 1;
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof addr.sun_path, "/tmp/opencode/cli-sig.sock");
+    snprintf(addr.sun_path, sizeof addr.sun_path, "%s", argv[1]);
     unlink(addr.sun_path);
     if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0) return 1;
     if (listen(fd, 1) != 0) return 1;
@@ -57,17 +58,16 @@ def compile_wait(tmp: Path) -> Path:
 
 
 def main() -> int:
-    Path("/tmp/opencode").mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         bin_path = compile_wait(Path(tmp))
-        proc = subprocess.Popen([str(bin_path)])
+        proc = subprocess.Popen([str(bin_path), str(Path(tmp) / "wait.sock")])
         time.sleep(0.05)
         os.kill(proc.pid, signal.SIGINT)
         status = proc.wait(timeout=5)
         if status != 130:
             raise SystemExit(f"first SIGINT expected 130, got {status}")
 
-        proc = subprocess.Popen([str(bin_path)])
+        proc = subprocess.Popen([str(bin_path), str(Path(tmp) / "wait.sock")])
         time.sleep(0.05)
         os.kill(proc.pid, signal.SIGINT)
         time.sleep(0.05)

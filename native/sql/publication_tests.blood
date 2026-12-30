@@ -2,7 +2,7 @@ namespace sql
 
 test "a successful dump is published only after the producer finishes" {
     provide { std.sys.SystemFs } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-publish")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("sql-publish")? }
         defer dir.close_quiet()
         let path = dir.join("dump.sql")?
         let destination = inspect_export(path)?
@@ -19,7 +19,7 @@ test "a successful dump is published only after the producer finishes" {
 
 test "a failed or cancelled producer leaves the confirmed original and no partial file" {
     provide { std.sys.SystemFs } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-original")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("sql-original")? }
         defer dir.close_quiet()
         let path = dir.join("dump.sql")?
         std.sys.write_text(path, "original")?
@@ -39,7 +39,7 @@ test "a failed or cancelled producer leaves the confirmed original and no partia
 
 test "an export without overwrite approval cannot replace a file created during streaming" {
     provide { std.sys.SystemFs } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-arrival")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("sql-arrival")? }
         defer dir.close_quiet()
         let path = dir.join("dump.sql")?
         let destination = inspect_export(path)?
@@ -56,7 +56,7 @@ test "an export without overwrite approval cannot replace a file created during 
 
 test "a malformed PostgreSQL completion marker cannot replace a confirmed export" {
     provide { std.sys.SystemFs } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-truncated")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("sql-truncated")? }
         defer dir.close_quiet()
         let path = dir.join("dump.sql")?
         std.sys.write_text(path, "original")?
@@ -74,7 +74,7 @@ test "a malformed PostgreSQL completion marker cannot replace a confirmed export
 
 test "a complete PostgreSQL export publishes all bytes across a split completion marker" {
     provide { std.sys.SystemFs } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "sql-complete")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("sql-complete")? }
         defer dir.close_quiet()
         let path = dir.join("dump.sql")?
         let destination = inspect_export(path)?
@@ -93,7 +93,7 @@ test "a complete PostgreSQL export publishes all bytes across a split completion
 
 test "MongoDB export requires the closing block even when a prefix ends on a block boundary" {
     provide { std.sys.SystemFs } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "mongo-archive")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("mongo-archive")? }
         defer dir.close_quiet()
         let path = dir.join("dump.archive")?
         let archive = std.sys.Fs.read("../plugins/sql/test/fixtures/mongo-archive/empty.archive")?
@@ -123,7 +123,7 @@ test "MongoDB export requires the closing block even when a prefix ends on a blo
 
 test "MariaDB's defaults follow the dump header without altering the rest of the stream" {
     provide { std.sys.SystemFs } {
-        let dir = std.test.TempDir.new_in("/tmp/opencode", "maria-preamble")?
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("maria-preamble")? }
         defer dir.close_quiet()
         let path = dir.join("dump.sql")?
         let writer = DumpWriter.new(ExportFormat { compression: .Plain, sqlite_copy: false }, .None, .Mariadb)?

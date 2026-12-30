@@ -462,11 +462,10 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len) {
 PRELOAD = None
 
 
-def build_preload():
+def build_preload(folder: Path):
     compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
     if compiler is None or sys.platform != "linux":
         return None
-    folder = Path(tempfile.mkdtemp(dir="/tmp/opencode", prefix="doctor-preload-"))
     source = folder / "noconnect.c"
     library = folder / "noconnect.so"
     source.write_text(PRELOAD_C)
@@ -525,7 +524,8 @@ def stop_listener(proc):
 
 
 def invoke(binary: Path, name: str, spec: dict, fmt: str):
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="doctor-oracle-") as folder:
+    # Reports cut long messages at a fixed width, so this path stays as long as in the stored answers.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="doctor-oracle-compared-") as folder:
         root = Path(folder)
         home = root / "home"
         home.mkdir()
@@ -631,23 +631,19 @@ def collect(binary: Path) -> dict:
 
 
 
-def prepare_preload():
-    global PRELOAD
-    PRELOAD = build_preload()
-
-
 def main():
+    global PRELOAD
     if len(sys.argv) != 3 or sys.argv[1] not in {"check", "generate"}:
         raise SystemExit(__doc__)
-    prepare_preload()
     binary = Path(sys.argv[2]).resolve(strict=True)
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="doctor-preload-") as folder:
+        PRELOAD = build_preload(Path(folder))
+        found = collect(binary)
     if sys.argv[1] == "generate":
-        answers = collect(binary)
-        ANSWERS.write_text(json.dumps(answers, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-        print(f"Captured {len(answers)} reference doctor cases")
+        ANSWERS.write_text(json.dumps(found, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"Captured {len(found)} reference doctor cases")
         return 0
     wanted = json.loads(ANSWERS.read_text(encoding="utf-8"))
-    found = collect(binary)
     if wanted.keys() != found.keys():
         raise SystemExit("Doctor scenario inventory changed; recapture from the reference")
     wrong = []

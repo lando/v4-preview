@@ -49,11 +49,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/only-mailpit/data/global",
+    "root": "/srv/lando/only-mailpit/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/only-mailpit/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/only-mailpit/data",
-      "ownerKey": "d7b6997722dbc4dca708f6ef3830d536e1eb0171478fff48accce774a6edf745",
+      "appRoot": "/srv/lando/only-mailpit/data/global",
+      "dataRoot": "/srv/lando/only-mailpit/data",
+      "ownerKey": "d370454769e44583fe61704013e99dae5c295eecafa68eda3688a8e76ba6a1d8",
       "dataName": "global"
     },
     "provider": "lando",
@@ -85,7 +85,7 @@
         "mounts": [
           {
             "type": "bind",
-            "source": "/tmp/opencode/global-fixtures/only-mailpit/data/certs/services/d7b6997722dbc4dca708f6ef3830d536e1eb0171478fff48accce774a6edf745/lando-local-ca.pem",
+            "source": "/srv/lando/only-mailpit/data/certs/services/d370454769e44583fe61704013e99dae5c295eecafa68eda3688a8e76ba6a1d8/lando-local-ca.pem",
             "target": "/etc/lando/certs/lando-local-ca.pem",
             "readOnly": true,
             "createHostPath": false,
@@ -141,7 +141,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:28:38.767Z",
-          "source": "/tmp/opencode/global-fixtures/only-mailpit/data/global/.lando.yml",
+          "source": "/srv/lando/only-mailpit/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -174,7 +174,7 @@
     "networking": {
       "perAppBridge": null,
       "sharedNetworkMembership": {
-        "name": "lando_bridge_3d24b7f7e35ca5d6",
+        "name": "lando_bridge_bc6c094064d63671",
         "aliases": {
           "mailpit": [
             "mailpit.global.internal"
@@ -195,7 +195,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:28:38.767Z",
-      "source": "/tmp/opencode/global-fixtures/only-mailpit/data/global/.lando.yml",
+      "source": "/srv/lando/only-mailpit/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

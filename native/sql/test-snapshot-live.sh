@@ -5,9 +5,9 @@ native=$(realpath "$1")
 reference=$(realpath "$2")
 name=${3:-sql-snapshot-$(date +%s)-$$}
 [[ $name =~ ^[a-z0-9-]+$ ]]
-engine=/tmp/opencode/bl-eng-$name
+engine=$HOME/.local/opt/bl/e/$name
 socket=$engine/.local/share/lando/runtime/run/podman.sock
-run() { sh /tmp/opencode/bl-env.sh "$engine" "$@"; }
+run() { sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" "$@"; }
 cleanup() {
     if [[ -S "$socket" ]]; then
         (cd "$engine"; run "$reference" poweroff --format=json >poweroff-native-snapshot-test.json)

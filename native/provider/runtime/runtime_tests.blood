@@ -231,17 +231,17 @@ test "readiness probes give the create fingerprints the reference computes" {
         let labels = Map.new<str, str>()
         let listener = plan.TcpListener { port: plan.Port.checked(5672)?, names: ["amqp"], primary: true }
         let cases: Vec<(plan.HealthcheckPlanKind, str)> = [
-            (.Command { command: .Argv { value: ["true"] } }, "7aae6a04cb41f9ae717c7e45fed019ccf340d86072ce9d48d8d3a5d2c8a36617"),
-            (.Tcp { dial: .Listener { listener: listener.clone() } }, "c924a621c874190f642087bf78cf39dd4f138a665e7040623b9f3849466cd8cf"),
+            (.Command { command: .Argv { value: ["true"] } }, "6d73b888578fea3d1043f857eb5394ac7b7c31df42df541768548a900fe4267a"),
+            (.Tcp { dial: .Listener { listener: listener.clone() } }, "e8a9f6380c440332ac54f3d72a70ae0e01215711818257c6d15164da973319df"),
             (.Tcp { dial: .Listener { listener }, command: .Some(.Argv { value: ["rabbitmq-diagnostics", "-q", "ping"] }) },
-                "8c8a5dafec8728fc2b0a90d023accd692c9f856d6663daad05499e1f02ff7c49"),
-            (.Tcp { dial: .Port { port: plan.Port.checked(5672)? } }, "3446edabc7b69d7afaa583ab27832d9f31f4b677957d7ad659d76c382fda132b"),
+                "cc02e95f168c50785b5660e45d855ed5dd728735068cf8d033f5b3a833d2ec39"),
+            (.Tcp { dial: .Port { port: plan.Port.checked(5672)? } }, "b9337817f2d669b99cc45eedd51661cfc6a568392920e8ef60075d6c51c4d33b"),
             (.Http { url: plan.ProbeUrl.checked("http://localhost:3000/ready")? },
-                "7b5f18c7b3a3db49dfacb5cd61e1d0e45a63f09da5f48ef5a9c6aaf13daa5c10"),
-            (.None {}, "43b8ff7bb7e05311cff343e350d476009392b0ea91f5d46058d51f9336db59a7"),
+                "50bb1c67e09faf70b4b57ed4373150da2ab65fc7ba53ba4305ef862a468e91cf"),
+            (.None {}, "af99331c03746841a0ccd546dae903e69bfd6420450cfc2e05f8ac7be538486a"),
         ]
         assert sha256_hex(create_projection_json(app, service, labels)?) ==
-            "08fa69359082f7c01db2062ff673f058b2020344d98410ab5c2b2307b83a6cb4"
+            "249e7147f25a590bddefbd9eccc1d17f681d665c92174bdff1a5f132e7127449"
         for case in cases {
             service.readiness = .Some(plan.HealthcheckPlan {
                 kind: case.0.clone(), interval_seconds: 10.0, timeout_seconds: 5.0, retries: 5, start_period_seconds: .Some(30.0),

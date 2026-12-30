@@ -166,7 +166,7 @@ def compare_fixtures(binaries: tuple[Path, ...], work: Path) -> int:
 
 
 def main(binaries: tuple[Path, ...]) -> None:
-    with tempfile.TemporaryDirectory(prefix="translate-detect-", dir="/tmp/opencode") as folder:
+    with tempfile.TemporaryDirectory(prefix="translate-detect-", dir="/tmp") as folder:
         work = Path(folder)
         home = work / "home"
         home.mkdir()

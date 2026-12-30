@@ -9,11 +9,10 @@ services:
     type: postgres:17
 "
 
-/// Plan a Landofile in a throwaway directory, as every command does.
+/// Plan a Landofile in a throwaway directory, as every command does. The test runner removes the directory.
 fn planned(name: str, landofile: str) -> (state.Paths, plan.AppPlan)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure, std.sys.IoError } {
-    let root = "/tmp/opencode/platform/ops-$name"
-    let _ = try std.sys.Fs.remove_tree(root)
+    let root = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("ops-$name")?.keep() }
     std.sys.Fs.make_dir_all("$root/app")?
     std.sys.write_text("$root/app/.lando.yml", landofile)?
     let paths = state.paths_for(state.Roots {
@@ -317,7 +316,9 @@ test "a second folder may not take a name in use, and is offered a free one" {
 
 test "list takes a folder, a relative folder, or part of a path" {
     provide { std.sys.SystemFs, std.sys.Env.Test } {
-        let top = "/tmp/opencode/platform/ops-list"
+        let dir = provide { std.sys.SystemEnv } { std.test.TempDir.with_prefix("ops-list")? }
+        defer dir.close_quiet()
+        let top = dir.path()
         std.sys.Fs.make_dir_all("$top/shop/web")?
         std.sys.Fs.make_dir_all("$top/shopping")?
         assert path_matches("", "$top/shop", top)

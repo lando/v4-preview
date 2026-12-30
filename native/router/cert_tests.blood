@@ -3,24 +3,24 @@ namespace router
 
 test "setup creates a shared root once and never replaces an existing one" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
-        let dir = create_temp_dir("router-cert-root-")?
-        defer remove_temp_dir(dir)
-        let first = ensure_root(dir.path, "tester", "host")?
+        let dir = std.test.TempDir.with_prefix("router-cert-root")?
+        defer dir.close_quiet()
+        let first = ensure_root(dir.path(), "tester", "host")?
         assert first.starts_with("-----BEGIN CERTIFICATE-----")
-        assert std.sys.Fs.exists("${dir.path}/rootCA.pem")?
-        let second = ensure_root(dir.path, "other", "otherhost")?
+        assert std.sys.Fs.exists("${dir.path()}/rootCA.pem")?
+        let second = ensure_root(dir.path(), "other", "otherhost")?
         assert second == first
     }
 }
 
 test "issued leaves cover names, usages and lifetime and verify against the shared root" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
-        let dir = create_temp_dir("router-cert-issue-")?
-        defer remove_temp_dir(dir)
-        let root = ensure_root(dir.path, "tester", "host")?
+        let dir = std.test.TempDir.with_prefix("router-cert-issue")?
+        defer dir.close_quiet()
+        let root = ensure_root(dir.path(), "tester", "host")?
         let now = std.sys.Clock.wall().ns / 1000000
         let spec = CertificateSpec { cn: "web.app.lndo.site", sans: ["web.app.lndo.site", "*.app.lndo.site"] }
-        let issued = issue_leaf(dir.path, spec.clone(), now)?
+        let issued = issue_leaf(dir.path(), spec.clone(), now)?
         let material = issued.0
         let names = requested_names(spec)
         assert certificate_pair_is_current(material.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
@@ -34,13 +34,13 @@ test "issued leaves cover names, usages and lifetime and verify against the shar
         assert !certificate_pair_is_current(material.clone(), names.clone(), late, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
         // A wrong private key is rejected.
         let other_spec = CertificateSpec { cn: "other.lndo.site", sans: ["other.lndo.site"] }
-        let other = issue_leaf(dir.path, other_spec, now)?
+        let other = issue_leaf(dir.path(), other_spec, now)?
         let mixed = CertificateMaterial { certificate: material.certificate.clone(), private_key: other.0.private_key.clone() }
         assert !certificate_pair_is_current(mixed, names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
         // A different root rejects the leaf.
-        let dir2 = create_temp_dir("router-cert-other-")?
-        defer remove_temp_dir(dir2)
-        let root2 = ensure_root(dir2.path, "tester", "host")?
+        let dir2 = std.test.TempDir.with_prefix("router-cert-other")?
+        defer dir2.close_quiet()
+        let root2 = ensure_root(dir2.path(), "tester", "host")?
         assert !certificate_pair_is_current(material.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root2.clone()))
         // Issuance itself rejects nothing; the checked result verifies.
         assert CertificateCrypto.verify(material.certificate.clone(), root.clone(), now)
@@ -49,19 +49,19 @@ test "issued leaves cover names, usages and lifetime and verify against the shar
 
 test "prepare reuses a current pair without issuance and reissues expired or wrong-name pairs" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
-        let dir = create_temp_dir("router-cert-prepare-")?
-        defer remove_temp_dir(dir)
-        let root = ensure_root(dir.path, "tester", "host")?
+        let dir = std.test.TempDir.with_prefix("router-cert-prepare")?
+        defer dir.close_quiet()
+        let root = ensure_root(dir.path(), "tester", "host")?
         let now = std.sys.Clock.wall().ns / 1000000
         let spec = CertificateSpec { cn: "app.demo.lndo.site", sans: ["app.demo.lndo.site"] }
         let request = CertificateRequest {
-            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            spec: spec.clone(), caroot: dir.path(), root: root.clone(), subject: "router owner demo",
             existing: Option.None, now_ms: now,
         }
         let first = prepare_certificate_pair(request)?
         assert first.source == .Issued
         let reused_request = CertificateRequest {
-            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            spec: spec.clone(), caroot: dir.path(), root: root.clone(), subject: "router owner demo",
             existing: Option.Some(CertificateMaterial { certificate: first.certificate.clone(), private_key: first.private_key.clone() }),
             now_ms: now,
         }
@@ -71,7 +71,7 @@ test "prepare reuses a current pair without issuance and reissues expired or wro
         // Expired pair is issued fresh.
         let late = now + 900 * 24 * 60 * 60 * 1000
         let expired_request = CertificateRequest {
-            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            spec: spec.clone(), caroot: dir.path(), root: root.clone(), subject: "router owner demo",
             existing: Option.Some(CertificateMaterial { certificate: first.certificate.clone(), private_key: first.private_key.clone() }),
             now_ms: late,
         }
@@ -81,7 +81,7 @@ test "prepare reuses a current pair without issuance and reissues expired or wro
         // Wrong name is issued fresh.
         let wrong_spec = CertificateSpec { cn: "renamed.demo.lndo.site", sans: ["renamed.demo.lndo.site"] }
         let wrong_request = CertificateRequest {
-            spec: wrong_spec, caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            spec: wrong_spec, caroot: dir.path(), root: root.clone(), subject: "router owner demo",
             existing: Option.Some(CertificateMaterial { certificate: first.certificate.clone(), private_key: first.private_key.clone() }),
             now_ms: now,
         }
@@ -175,11 +175,11 @@ test "prepare_service_tls binds owner, certificate request and planned leaf sour
 
 test "genuinely expired pair is reissued while a current pair is reused" {
     provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, MbedTlsCrypto } {
-        let dir = create_temp_dir("router-cert-expired-")?
-        defer remove_temp_dir(dir)
-        let root = ensure_root(dir.path, "tester", "host")?
+        let dir = std.test.TempDir.with_prefix("router-cert-expired")?
+        defer dir.close_quiet()
+        let root = ensure_root(dir.path(), "tester", "host")?
         let spec = CertificateSpec { cn: "old.demo.lndo.site", sans: ["old.demo.lndo.site"] }
-        let root_key = std.sys.Fs.read_text("${dir.path}/rootCA-key.pem")?
+        let root_key = std.sys.Fs.read_text("${dir.path()}/rootCA-key.pem")?
         let start_ms = (std.time.parse_rfc3339("2024-01-01T00:00:00Z") ?? std.time.Timestamp { ns: 0 }).ns / 1000000
         let end_ms = (std.time.parse_rfc3339("2024-02-01T00:00:00Z") ?? std.time.Timestamp { ns: 0 }).ns / 1000000
         let issued_old = CertificateCrypto.issue_leaf(root.clone(), root_key, spec.clone(), "test@host", start_ms, end_ms)?
@@ -188,7 +188,7 @@ test "genuinely expired pair is reissued while a current pair is reused" {
         let names = requested_names(spec.clone())
         assert !certificate_pair_is_current(expired.0.clone(), names.clone(), now, LEAF_RENEWAL_MARGIN_MS, Option.Some(root.clone()))
         let request = CertificateRequest {
-            spec: spec.clone(), caroot: dir.path.clone(), root: root.clone(), subject: "router owner demo",
+            spec: spec.clone(), caroot: dir.path(), root: root.clone(), subject: "router owner demo",
             existing: Option.Some(expired.0.clone()), now_ms: now,
         }
         let reissued = prepare_certificate_pair(request)?

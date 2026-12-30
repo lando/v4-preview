@@ -132,7 +132,7 @@
  "app:checkpoint:remove/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "A nonempty reference argument is required.\n  ↳ Run `lando help app:checkpoint:remove` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:checkpoint:remove\ntarget: app:checkpoint:remove\nfield: reference\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "A nonempty reference argument is required.\n  ↳ Run `lando help app:checkpoint:remove` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:checkpoint:remove\ntarget: app:checkpoint:remove\nfield: reference\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "app:checkpoint:remove"
   ]
@@ -168,7 +168,7 @@
  "app:checkpoint:restore/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "A nonempty reference argument is required.\n  ↳ Run `lando help app:checkpoint:restore` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:checkpoint:restore\ntarget: app:checkpoint:restore\nfield: reference\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "A nonempty reference argument is required.\n  ↳ Run `lando help app:checkpoint:restore` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:checkpoint:restore\ntarget: app:checkpoint:restore\nfield: reference\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "app:checkpoint:restore"
   ]
@@ -213,7 +213,7 @@
  "app:worktree:create/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "A nonempty name argument is required.\n  ↳ Run `lando help app:worktree:create` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:worktree:create\ntarget: app:worktree:create\nfield: name\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "A nonempty name argument is required.\n  ↳ Run `lando help app:worktree:create` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:worktree:create\ntarget: app:worktree:create\nfield: name\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "app:worktree:create"
   ]
@@ -258,7 +258,7 @@
  "app:worktree:destroy/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "A nonempty name argument is required.\n  ↳ Run `lando help app:worktree:destroy` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:worktree:destroy\ntarget: app:worktree:destroy\nfield: name\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "A nonempty name argument is required.\n  ↳ Run `lando help app:worktree:destroy` for the supported arguments.\ncode: CommandInputValidationError\ncommandId: app:worktree:destroy\ntarget: app:worktree:destroy\nfield: name\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "app:worktree:destroy"
   ]
@@ -1821,7 +1821,7 @@
  "apps:create/unknown": {
   "code": 1,
   "out": "",
-  "err": "No bundled template is named \"--not-a-lando-flag\".\n  ↳ Run `lando templates` to list templates.\ncode: TemplateSourceError\ncommandId: apps:create\nkind: unknown-template\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "No bundled template is named \"--not-a-lando-flag\".\n  ↳ Run `lando templates` to list templates.\ncode: TemplateSourceError\ncommandId: apps:create\nkind: unknown-template\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "apps:create",
    "--not-a-lando-flag"
@@ -1979,7 +1979,7 @@
  "apps:scratch:destroy/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "A scratch app id or name is required.\n  ↳ Pass a scratch id or the --name it was started with, e.g. `lando apps:scratch:info scratch-my-app-abc123`.\ncode: ScratchAppIdInvalidError\ncommandId: apps:scratch:destroy\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "A scratch app id or name is required.\n  ↳ Pass a scratch id or the --name it was started with, e.g. `lando apps:scratch:info scratch-my-app-abc123`.\ncode: ScratchAppIdInvalidError\ncommandId: apps:scratch:destroy\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "apps:scratch:destroy"
   ]
@@ -2210,7 +2210,7 @@
  "apps:scratch:stop/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "A scratch app id or name is required.\n  ↳ Pass a scratch id or the --name it was started with, e.g. `lando apps:scratch:info scratch-my-app-abc123`.\ncode: ScratchAppIdInvalidError\ncommandId: apps:scratch:stop\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "A scratch app id or name is required.\n  ↳ Pass a scratch id or the --name it was started with, e.g. `lando apps:scratch:info scratch-my-app-abc123`.\ncode: ScratchAppIdInvalidError\ncommandId: apps:scratch:stop\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "apps:scratch:stop"
   ]
@@ -2506,7 +2506,7 @@
  "meta:global:config:set/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "`lando global:config set` requires a <key.path> and a <value>.\n  ↳ Usage: `lando global:config set <key.path> <value> [--type ...]`.\ncode: LandofileWriteValidationError\ncommandId: meta:global:config:set\nfile: /tmp/opencode/tmpx8uj73ps/data/global/.lando.yml\nissues: \nMissing key path or value.\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "`lando global:config set` requires a <key.path> and a <value>.\n  ↳ Usage: `lando global:config set <key.path> <value> [--type ...]`.\ncode: LandofileWriteValidationError\ncommandId: meta:global:config:set\nfile: <tmp>/data/global/.lando.yml\nissues: \nMissing key path or value.\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:global:config:set"
   ]
@@ -2551,7 +2551,7 @@
  "meta:global:config:unset/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "`lando global:config unset` requires a <key.path>.\n  ↳ Usage: `lando global:config unset <key.path>`.\ncode: LandofileWriteValidationError\ncommandId: meta:global:config:unset\nfile: /tmp/opencode/tmpx8uj73ps/data/global/.lando.yml\nissues: \nMissing key path.\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "`lando global:config unset` requires a <key.path>.\n  ↳ Usage: `lando global:config unset <key.path>`.\ncode: LandofileWriteValidationError\ncommandId: meta:global:config:unset\nfile: <tmp>/data/global/.lando.yml\nissues: \nMissing key path.\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:global:config:unset"
   ]
@@ -3172,7 +3172,7 @@
  "meta:plugin:test/unknown": {
   "code": 1,
   "out": "",
-  "err": "No plugin package.json found from /tmp/opencode/tmpx8uj73ps/app.\n  ↳ Run meta:plugin:test from a directory containing the plugin package.json.\ncode: PluginManifestError\ncommandId: meta:plugin:test\nissues: \nRun meta:plugin:test from inside a Lando plugin package.\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "No plugin package.json found from <tmp>/app.\n  ↳ Run meta:plugin:test from a directory containing the plugin package.json.\ncode: PluginManifestError\ncommandId: meta:plugin:test\nissues: \nRun meta:plugin:test from inside a Lando plugin package.\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:plugin:test",
    "--not-a-lando-flag"
@@ -3180,7 +3180,7 @@
  },
  "meta:plugin:test/json": {
   "code": 1,
-  "out": "{\"apiVersion\":\"v4\",\"command\":\"meta:plugin:test\",\"ok\":false,\"error\":{\"_tag\":\"PluginManifestError\",\"message\":\"No plugin package.json found from /tmp/opencode/tmpx8uj73ps/app.\",\"remediation\":\"Run meta:plugin:test from a directory containing the plugin package.json.\",\"issues\":[{\"path\":[],\"message\":\"Run meta:plugin:test from inside a Lando plugin package.\"}]},\"warnings\":[],\"deprecations\":[]}\n",
+  "out": "{\"apiVersion\":\"v4\",\"command\":\"meta:plugin:test\",\"ok\":false,\"error\":{\"_tag\":\"PluginManifestError\",\"message\":\"No plugin package.json found from <tmp>/app.\",\"remediation\":\"Run meta:plugin:test from a directory containing the plugin package.json.\",\"issues\":[{\"path\":[],\"message\":\"Run meta:plugin:test from inside a Lando plugin package.\"}]},\"warnings\":[],\"deprecations\":[]}\n",
   "err": "",
   "argv": [
    "meta:plugin:test",
@@ -3219,7 +3219,7 @@
  "meta:plugin:trust/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "Invalid plugin name: \n  ↳ Pass an npm plugin package name, e.g. `lando plugin:trust @lando/plugin-php`.\ncode: CommandInputValidationError\ncommandId: meta:plugin:trust\ntarget: meta:plugin:trust\nfield: action\nkind: arg\nreason: invalid\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "Invalid plugin name: \n  ↳ Pass an npm plugin package name, e.g. `lando plugin:trust @lando/plugin-php`.\ncode: CommandInputValidationError\ncommandId: meta:plugin:trust\ntarget: meta:plugin:trust\nfield: action\nkind: arg\nreason: invalid\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:plugin:trust"
   ]
@@ -3255,7 +3255,7 @@
  "meta:plugin:trust-authoring-root/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "Plugin authoring root must be an absolute path: \n  ↳ Pass an absolute path, e.g. `lando plugin:trust-authoring-root /home/me/plugin`.\ncode: CommandInputValidationError\ncommandId: meta:plugin:trust-authoring-root\ntarget: meta:plugin:trust-authoring-root\nfield: path\nkind: arg\nreason: invalid\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "Plugin authoring root must be an absolute path: \n  ↳ Pass an absolute path, e.g. `lando plugin:trust-authoring-root /home/me/plugin`.\ncode: CommandInputValidationError\ncommandId: meta:plugin:trust-authoring-root\ntarget: meta:plugin:trust-authoring-root\nfield: path\nkind: arg\nreason: invalid\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:plugin:trust-authoring-root"
   ]
@@ -3327,7 +3327,7 @@
  "meta:recipes:describe/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "recipes:describe requires a recipe ref.\n  ↳ Example: lando recipes:describe lamp\ncode: NotImplementedError\ncommandId: meta:recipes:describe\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "recipes:describe requires a recipe ref.\n  ↳ Example: lando recipes:describe lamp\ncode: NotImplementedError\ncommandId: meta:recipes:describe\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:recipes:describe"
   ]
@@ -3455,7 +3455,7 @@
  "meta:templates:validate/unknown": {
   "code": 1,
   "out": "",
-  "err": "No bundled template is named \"--not-a-lando-flag\".\n  ↳ Run `lando templates` to list templates.\ncode: TemplateSourceError\ncommandId: meta:templates:validate\nkind: unknown-template\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "No bundled template is named \"--not-a-lando-flag\".\n  ↳ Run `lando templates` to list templates.\ncode: TemplateSourceError\ncommandId: meta:templates:validate\nkind: unknown-template\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:templates:validate",
    "--not-a-lando-flag"
@@ -3539,7 +3539,7 @@
  "meta:recipes:validate/missing-arg": {
   "code": 1,
   "out": "",
-  "err": "recipes:validate requires a recipe path.\n  ↳ Example: lando recipes:validate ./\ncode: NotImplementedError\ncommandId: meta:recipes:validate\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "recipes:validate requires a recipe path.\n  ↳ Example: lando recipes:validate ./\ncode: NotImplementedError\ncommandId: meta:recipes:validate\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:recipes:validate"
   ]
@@ -3853,7 +3853,7 @@
  "meta:x/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "meta:x requires a package spec as the first positional argument.\n  ↳ Example: lando x prettier\ncode: CommandInputValidationError\ncommandId: meta:x\ntarget: meta:x\nfield: spec\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "meta:x requires a package spec as the first positional argument.\n  ↳ Example: lando x prettier\ncode: CommandInputValidationError\ncommandId: meta:x\ntarget: meta:x\nfield: spec\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "meta:x"
   ]
@@ -3963,7 +3963,7 @@
  "db:import/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "Missing required argument file for db:import.\n  ↳ Provide file.\ncode: CommandInputValidationError\ncommandId: db:import\ntarget: db:import\nfield: file\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "Missing required argument file for db:import.\n  ↳ Provide file.\ncode: CommandInputValidationError\ncommandId: db:import\ntarget: db:import\nfield: file\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "db:import"
   ]
@@ -4156,7 +4156,7 @@
  "db:restore/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "Missing required argument snapshot for db:restore.\n  ↳ Provide snapshot.\ncode: CommandInputValidationError\ncommandId: db:restore\ntarget: db:restore\nfield: snapshot\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "Missing required argument snapshot for db:restore.\n  ↳ Provide snapshot.\ncode: CommandInputValidationError\ncommandId: db:restore\ntarget: db:restore\nfield: snapshot\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "db:restore"
   ]
@@ -4349,7 +4349,7 @@
  "schedule:run/missing-arg": {
   "code": 2,
   "out": "",
-  "err": "Missing required argument name for schedule:run.\n  ↳ Provide name.\ncode: CommandInputValidationError\ncommandId: schedule:run\ntarget: schedule:run\nfield: name\nkind: arg\nreason: required\nlogsDir: /tmp/opencode/tmpx8uj73ps/cache/logs\ncacheDir: /tmp/opencode/tmpx8uj73ps/cache\n",
+  "err": "Missing required argument name for schedule:run.\n  ↳ Provide name.\ncode: CommandInputValidationError\ncommandId: schedule:run\ntarget: schedule:run\nfield: name\nkind: arg\nreason: required\nlogsDir: <ROOT>/cache/logs\ncacheDir: <ROOT>/cache\n",
   "argv": [
    "schedule:run"
   ]

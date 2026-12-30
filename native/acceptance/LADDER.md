@@ -10,12 +10,12 @@ same apps.
 ```sh
 # 1. Materialize the common corpus and reference oracles (83 apps).
 native/acceptance/ladder corpus \
-  --out /tmp/opencode/acceptance/corpus \
+  --out /path/to/corpus \
   --recipes-from "$HOME/projects/core4-worktrees/bl-oracle/recipes/apps"
 
 # 2. Merge stage results. JSON is on stdout; the short table is on stderr.
-native/acceptance/ladder run --corpus /tmp/opencode/acceptance/corpus \
-  --out /tmp/opencode/acceptance/corpus/ladder.json
+native/acceptance/ladder run --corpus /path/to/corpus \
+  --out /path/to/corpus/ladder.json
 
 # Run the four registered adapters against binaries from chosen branches.
 native/acceptance/ladder run --corpus DIR \

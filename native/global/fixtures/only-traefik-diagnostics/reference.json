@@ -46,11 +46,11 @@
     "id": "global",
     "name": "global",
     "slug": "global",
-    "root": "/tmp/opencode/global-fixtures/only-traefik-diagnostics/data/global",
+    "root": "/srv/lando/only-traefik-diagnostics/data/global",
     "identity": {
-      "appRoot": "/tmp/opencode/global-fixtures/only-traefik-diagnostics/data/global",
-      "dataRoot": "/tmp/opencode/global-fixtures/only-traefik-diagnostics/data",
-      "ownerKey": "0b02ca85e508fe8b0e7126506202eeaf85cb43f958b5a0ee8991c0e5e2284a06",
+      "appRoot": "/srv/lando/only-traefik-diagnostics/data/global",
+      "dataRoot": "/srv/lando/only-traefik-diagnostics/data",
+      "ownerKey": "2e4d0c226610e97771611bf6b424f25fb35391d745ba8063121eb51cbabbc335",
       "dataName": "global"
     },
     "provider": "lando",
@@ -123,7 +123,7 @@
         ],
         "metadata": {
           "resolvedAt": "2026-12-30T12:28:51.592Z",
-          "source": "/tmp/opencode/global-fixtures/only-traefik-diagnostics/data/global/.lando.yml",
+          "source": "/srv/lando/only-traefik-diagnostics/data/global/.lando.yml",
           "runtime": 4
         },
         "extensions": {
@@ -143,7 +143,7 @@
     "networking": {
       "perAppBridge": null,
       "sharedNetworkMembership": {
-        "name": "lando_bridge_8ba3714f01ce0833",
+        "name": "lando_bridge_a9e3eb170bc7aa47",
         "aliases": {
           "traefik-diagnostics": [
             "traefik-diagnostics.global.internal"
@@ -164,7 +164,7 @@
     },
     "metadata": {
       "resolvedAt": "2026-12-30T12:28:51.592Z",
-      "source": "/tmp/opencode/global-fixtures/only-traefik-diagnostics/data/global/.lando.yml",
+      "source": "/srv/lando/only-traefik-diagnostics/data/global/.lando.yml",
       "runtime": 4
     },
     "extensions": {

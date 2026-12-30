@@ -146,7 +146,7 @@ def prepare(work: Path, shim: Path, name: str) -> Batch:
 
 
 def verify(binaries: tuple[Path, ...]) -> None:
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="translate-recovery-") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="translate-recovery-") as tmp:
         root = Path(tmp)
         shim = root / "interrupt.so"
         source = Path(__file__).with_name("init-crash.c")

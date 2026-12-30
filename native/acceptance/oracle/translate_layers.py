@@ -240,7 +240,7 @@ def verify_php_review(binaries: tuple[Path, ...], root: Path) -> None:
 
 
 def verify(binaries: tuple[Path, ...]) -> None:
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode", prefix="translate-layers-") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="translate-layers-") as tmp:
         root = Path(tmp)
         app = App(root / "app", root / "home")
         app.home.mkdir()

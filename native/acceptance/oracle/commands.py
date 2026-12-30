@@ -5,7 +5,7 @@
 # ///
 """Run the catalog offline against a compiled reference.
 
-  python3 native/acceptance/oracle/commands.py NATIVE [REFERENCE]
+  python3 native/acceptance/oracle/commands.py NATIVE [REFERENCE [REPORT.json]]
 
 Remove cases from commands-known.txt when they match. New differences and stale
 exceptions fail the run. A wrong success fails even for a known case.
@@ -30,8 +30,6 @@ from typing import Final, Literal
 from uuid import UUID
 
 HERE: Final = Path(__file__).resolve().parent
-SCRATCH: Final = Path("/tmp/opencode/bl-cli")
-REPORT: Final = SCRATCH / "commands.json"
 KNOWN: Final = HERE / "commands-known.txt"
 REFERENCE: Final = HERE.parents[3] / "ts-oracle-main/core/dist/lando"
 TIMESTAMP: Final = re.compile(rb"\d{4}-\d\d-\d\dT[\d:.]+Z")
@@ -251,21 +249,20 @@ def compare(probe: Probe, reference: Observation, native: Observation) -> str:
     return "wrong-error"
 
 
-def main(native: Path, reference: Path) -> int:
+def main(native: Path, reference: Path, report: Path | None) -> int:
     subprocess.run(["unshare", "-cn", "true"], check=True)
     catalog = json.loads((HERE.parents[1] / "catalog.json").read_text())["commandsMeta"]
     jobs = [Probe(command, context, style) for command in sorted(catalog)
             for context in ("app", "empty") for style in ("json", "text")]
     jobs.extend(Probe("app:config", "app", "json", source) for source in ("resolved", "raw", "merged"))
     known = set(KNOWN.read_text().splitlines())
-    SCRATCH.mkdir(parents=True, exist_ok=True)
-    subprocess.run([*offline("meta:install", native, SCRATCH), "true"], check=True)
     counts: Counter[str] = Counter()
     differences: dict[str, str] = {}
     rows = {}
     init_ids: set[str] = set()
-    with tempfile.TemporaryDirectory(prefix="commands-", dir=SCRATCH) as directory:
+    with tempfile.TemporaryDirectory(prefix="commands-", dir="/tmp") as directory:
         scratch = Path(directory)
+        subprocess.run([*offline("meta:install", native, scratch), "true"], check=True)
 
         def observe(probe: Probe) -> tuple[Run, Run]:
             root = scratch / probe.key().replace(":", "-")  # no installer puts a directory with a colon on PATH
@@ -284,7 +281,8 @@ def main(native: Path, reference: Path) -> int:
                 rows[key] = {"verdict": verdict, "reference": asdict(ref.observed), "native": asdict(nat.observed)}
                 if verdict != "equal" and not verdict.startswith(("intentional:", "not-yours:")):
                     differences[key] = verdict
-    REPORT.write_text(json.dumps(rows) + "\n")
+    if report is not None:
+        report.write_text(json.dumps(rows) + "\n")
     print(dict(sorted(counts.items())))
     for row in sorted(differences.keys() - known):
         print(f"new: {row} {differences[row]}")
@@ -296,7 +294,8 @@ def main(native: Path, reference: Path) -> int:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
+    if len(sys.argv) not in (2, 3, 4):
         sys.exit(__doc__)
     sys.exit(main(Path(sys.argv[1]).resolve(strict=True),
-                  (Path(sys.argv[2]) if len(sys.argv) == 3 else REFERENCE).resolve(strict=True)))
+                  (Path(sys.argv[2]) if len(sys.argv) > 2 else REFERENCE).resolve(strict=True),
+                  Path(sys.argv[3]) if len(sys.argv) > 3 else None))

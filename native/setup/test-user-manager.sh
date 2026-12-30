@@ -2,6 +2,7 @@
 set -euo pipefail
 umask 022
 cd -- "$(dirname -- "$0")/.."
+. setup/scratch.sh
 
 if [[ ${1:-} != --isolated ]]; then
     mirror=$(realpath -- "${1:?pass a source cache mirror}")
@@ -18,7 +19,8 @@ mirror=${3:?pass a source cache mirror}
 mount -t tmpfs -o mode=0755 tmpfs /run/user
 mount -t tmpfs -o mode=0755 tmpfs /etc/systemd/system
 mount -t tmpfs -o mode=0755 tmpfs /var/lib/systemd/linger
-home=$(mktemp -d /tmp/opencode/bl-linger.XXXXXXXX)
+home=$(mktemp -d /tmp/bl-linger.XXXXXXXX)
+trap 'remove_scratch "$home"' EXIT
 mkdir -p "$home/bin" "$home/tools" "$home/.cache/lando"
 cp -a -- "$mirror/sources" "$home/.cache/lando/sources"
 printf 'root:100000:65536\n' > "$home/ranges"

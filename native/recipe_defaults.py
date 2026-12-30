@@ -124,7 +124,7 @@ def generate(checkout):
 
 
 def init_manifest(checkout):
-    with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
         env = dict(PATH=os.environ["PATH"], TMPDIR=tmp, HOME=tmp, IDS=json.dumps(IDS), INIT="1")
         return json.loads(subprocess.check_output(["bun", "-e", EXTRACT], cwd=checkout, env=env))
 

@@ -4,10 +4,10 @@ set -euo pipefail
 native=$(realpath "$1")
 reference=$(realpath "$2")
 name=sql-export-$(date +%s)-$$
-engine=/tmp/opencode/bl-eng-$name
+engine=$HOME/.local/opt/bl/e/$name
 test ! -e "$engine"
 
-run() { sh /tmp/opencode/bl-env.sh "$engine" "$@"; }
+run() { sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" "$@"; }
 cleanup() {
     if [[ -S "$engine/.local/share/lando/runtime/run/podman.sock" ]]; then
         (cd "$engine"; run "$reference" poweroff --format=json >poweroff.json) || return
@@ -92,7 +92,7 @@ round_trip mongo mongodb:7 \
     output=$engine/cancel/previous.sql
     printf 'previous dump\n' >"$output"
     exec_capture=$engine/cancel.json
-    (exec sh /tmp/opencode/bl-env.sh "$engine" "$native" db:export "$output" --yes --format=json >"$exec_capture") &
+    (exec sh "$HOME/.local/opt/bl/tools/bl-env.sh" "$engine" "$native" db:export "$output" --yes --format=json >"$exec_capture") &
     child=$!
     deadline=$((SECONDS + 20))
     staged=
