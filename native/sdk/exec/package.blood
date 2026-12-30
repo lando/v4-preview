@@ -1,0 +1,11 @@
+Package {
+    name: "sdk_exec"
+    caps: [.Fs, .Net, .Random, .Stdio, .Env]
+    deps: [
+        Dep { name: "sdk", caps: [] }
+        Dep { name: "plan", caps: [] }
+        Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }
+        Dep { name: "engineapi", caps: [.Net] }
+        Dep { name: "ui", caps: [.Stdio, .Env] }
+    ]
+}

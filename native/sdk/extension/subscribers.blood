@@ -46,8 +46,10 @@ pub fn Plugins.notify(plugins: Plugins, event: PluginEvent) -> Vec<str>
         let sub = package.manifest.subscribers[listener.index]
         if sub.exec is .Some(exec) {
             let owner = RequestOwner { name: package.manifest.name.clone(), digest: package.digest.clone(),
-                command: sub.id.clone() }
-            let _ = PluginBroker.perform(owner, .Exec(exec.clone()))?
+                command: sub.id.clone(), subscriber: true }
+            let reply = PluginBroker.perform(owner, .Exec(exec.clone()))?
+            let result = std.json.decode<ServiceOutput>(reply.encode()) ?? fail .Execution
+            if result.exitCode != 0 { fail .Execution }
         } else {
             let input = StepInput { kind: "event", subscriber: sub.id.clone(), command: event.command.clone(),
                 event: .Some(event.clone()), format: "json" }

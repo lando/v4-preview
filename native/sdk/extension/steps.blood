@@ -19,7 +19,20 @@ pub struct DeclaredRequest {
 
 pub enum HostAction { Exec(ServiceArgv), Read(ProjectRead), AppInfo }
 
-pub struct RequestOwner { pub name: str, pub digest: str, pub command: str }
+pub struct RequestOwner { pub name: str, pub digest: str, pub command: str, pub subscriber: bool = false }
+
+@derive(std.Json)
+pub struct ServiceOutput { pub exitCode: i64, pub stdout: str, pub stderr: str }
+
+pub service ServiceExec {
+    fn run(root: str, owner: RequestOwner, request: ServiceArgv) -> ServiceOutput fails { PluginError };
+}
+
+pub layer UnboundServices: ServiceExec {
+    fn run(root: str, owner: RequestOwner, request: ServiceArgv) -> ServiceOutput fails { PluginError } {
+        fail .Capability
+    }
+}
 
 pub service PluginBroker {
     fn perform(owner: RequestOwner, action: HostAction) -> std.json.Value fails { PluginError };

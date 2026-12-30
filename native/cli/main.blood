@@ -25,7 +25,7 @@ fn canonical(token: str) -> str {
 
 fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response
     needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
-        InstalledRegistry, sdk.PluginStore, sdk.PluginWorker } {
+        InstalledRegistry, sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -190,7 +190,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview(request) }
     } else {
         provide { EnvironmentNames, RawObservation, WorktreeGit, InstalledRegistry, PluginStorage,
-            SdkEvaluator, SupervisedWorker } { dispatch(args, host) }
+            SdkEvaluator, SupervisedWorker, sdk.UnboundServices } { dispatch(args, host) }
     }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }

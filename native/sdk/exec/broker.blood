@@ -1,0 +1,27 @@
+namespace sdk_exec
+
+// Only the host can bind an invocation to a provider and an applied record.
+// No worker request contains a socket, a plan or a choice of execution user.
+pub struct Target {
+    pub client: provider_runtime.Client
+    pub applied: plan.AppliedAppPlan
+    pub control: engineapi.Control
+    pub redactor: ui.Redactor
+}
+
+pub layer AppliedServices(target: view Target, approval: view sdk.RequestOwner): sdk.ServiceExec
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    fn run(root: str, owner: sdk.RequestOwner, request: sdk.ServiceArgv) -> sdk.ServiceOutput fails { sdk.PluginError } {
+        if approval.name != owner.name || approval.digest != owner.digest ||
+            approval.command != owner.command || approval.subscriber != owner.subscriber { fail .Capability }
+        let identity = target.applied.identity ?? fail .Capability
+        if root != target.applied.root || root != identity.app_root || identity.data_root.is_none() { fail .Capability }
+        let service = target.applied.services.get_view(request.service) ?? fail .Capability
+        if service.name != request.service { fail .Capability }
+        let result = provider_runtime.exec_command(target.client, target.applied, request.service, request.argv,
+            "", .None, .None, target.control) ?? fail .Execution
+        if result.stdout.len() + result.stderr.len() > 32768 { fail .Limit }
+        sdk.ServiceOutput { exitCode: result.exit_code, stdout: target.redactor.text(result.stdout),
+            stderr: target.redactor.text(result.stderr) }
+    }
+}

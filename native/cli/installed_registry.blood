@@ -8,10 +8,14 @@ extern service InstalledRegistry {
     fn capture(path: [u8], directory_only: u64, mut bytes: [u8]) -> u64 = "lando_plugin_capture"
 }
 
+priv fn plugin_app_root(roots: sdk.PluginRoots) -> str fails { sdk.PluginError } {
+    let dir = std.path.parent(roots.app ?? fail .Document) ?? fail .Document
+    std.path.parent(dir) ?? fail .Document
+}
+
 priv fn plugin_project(roots: sdk.PluginRoots, path: str, limit: u64) -> Option<str>
     needs { InstalledRegistry } fails { sdk.PluginError } {
-    let dir = std.path.parent(roots.app ?? fail .Document) ?? fail .Document
-    let root = std.path.parent(dir) ?? fail .Document
+    let root = plugin_app_root(roots)?
     let bytes = std.bytes.Bytes.zeroed(limit)
     let size = InstalledRegistry.project(root, path, mut bytes.slice_mut(0, bytes.len()))
     if size == 0 || size > bytes.len() + 2 { fail .Document }
@@ -43,7 +47,7 @@ priv fn resolver_host() -> sdk.ResolverHost needs { InstalledRegistry } fails { 
         uid: "$uid", gid: "$gid" }
 }
 
-priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { InstalledRegistry } {
+priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { InstalledRegistry, sdk.ServiceExec } {
     fn perform(owner: sdk.RequestOwner, action: sdk.HostAction) -> std.json.Value fails { sdk.PluginError } {
         match action {
             .Read(file) => .Str(ui.redactor([]).text(plugin_project(roots, file.path, file.maxBytes)? ?? fail .Document)),
@@ -57,7 +61,10 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
                 let result = ProjectInfo { name: doc.nodes[name].text.clone(), services: doc.nodes[services].keys.clone() }
                 std.json.decode<std.json.Value>(std.json.encode(result)) ?? fail .Document
             },
-            .Exec(_) => fail .Capability,
+            .Exec(run) => {
+                let result = sdk.ServiceExec.run(plugin_app_root(roots)?, owner, run)?
+                std.json.Value.parse(std.json.encode(result)) ?? fail .Execution
+            },
         }
     }
 }

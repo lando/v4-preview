@@ -116,7 +116,7 @@ priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> supp
 }
 
 priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Env, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
+    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
     if target.starts_with("meta:plugin:") {
         let opts = plugin_options(target, inv.rest)?
         let result = manage_plugin(target, plugin_roots()?, opts)?
@@ -165,7 +165,7 @@ priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option
 }
 
 fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
-    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Env, std.sys.Fs, InstalledRegistry } {
+    needs { sdk.PluginStore, sdk.PluginWorker, sdk.ServiceExec, std.sys.Env, std.sys.Fs, InstalledRegistry } {
     if inv.version || !inv.fields.is_empty() || inv.format != "text" && inv.format != "json" { return .None }
     let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
     if indirect && inv.rest.len() != 1 { return .None }
