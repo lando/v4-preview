@@ -1,0 +1,249 @@
+namespace lando
+
+const POWER_OFF: str = "apps:poweroff"
+
+@derive(std.Json)
+priv struct PoweredOffApp {
+    kind: str,
+    appId: str,
+    appRoot: str,
+    providerId: str,
+    outcome: str,
+    @std.Json(omit_empty)
+    servicesStopped: Option<Vec<str>> = .None,
+    @std.Json(omit_empty)
+    landofileEvents: Option<ops.EventsReceipt> = .None,
+    @std.Json(omit_empty)
+    shutdownObservations: Option<Vec<ops.ShutdownObservation>> = .None,
+}
+
+priv fn poweroff_app(target: ops.PoweroffTarget, outcome: str) -> PoweredOffApp {
+    PoweredOffApp { kind: target.kind.clone(), appId: target.appId.clone(), appRoot: target.appRoot.clone(),
+        providerId: target.providerId.clone(), outcome: outcome.clone() }
+}
+
+@derive(std.Json)
+priv struct PoweroffProcess {
+    plugin: str,
+    @std.Json(omit_empty)
+    pid: Option<u64> = .None,
+    @std.Json(omit_empty)
+    executable: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct PoweroffBackground {
+    stopped: Vec<PoweroffProcess> = [],
+    notStopped: Vec<PoweroffProcess> = [],
+}
+
+@derive(std.Json)
+priv struct PoweroffResult {
+    apps: Vec<PoweredOffApp> = [],
+    keptGlobalApp: bool,
+    keptScratchApps: u64,
+    backgroundServices: PoweroffBackground = PoweroffBackground {},
+}
+
+// This is the admission boundary for future scratch destruction.
+priv fn admit_poweroff_scratch(paths: state.Paths, observed: Vec<str>, keep: bool) -> Result<u64, ui.TaggedError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let unreadable = ui.TaggedError { tag: "ScratchAppError", message: "The scratch app registry could not be read.",
+        remediation: "Check the scratch app registry and its permissions, then retry `lando poweroff`." }
+    let records = read_scratch_registry(paths) ?? return .Err(unreadable)
+    let ids = observed.clone()
+    for entry in records {
+        if entry.id.is_empty() || !std.path.is_abs(entry.rootPath) || !(entry.isolate is "full" | "baked" | "cwd") { return .Err(unreadable) }
+        if !ids.contains(entry.id) { ids.push(entry.id.clone()) }
+    }
+    if keep || ids.is_empty() { return .Ok(ids.len()) }
+    ids.sort()
+    .Err(ui.TaggedError { tag: "NativeUnsupportedError",
+        message: "Deleting scratch apps is not supported in this build: ${std.text.join(ids, ", ")}.",
+        remediation: "Run `lando poweroff --keep-scratch` to stop other apps without deleting these scratch apps." })
+}
+
+priv fn pending_starts(inventory: MissingInventory) -> Vec<ops.PoweroffTarget> {
+    let out = Vec.new<ops.PoweroffTarget>()
+    for root in inventory.roots.keys_view() {
+        let row = inventory.roots.lookup(root) ?? continue
+        for journal in row.journals {
+            let .Some(app) = provider_runtime.jstr(journal, "appId") else { continue }
+            let .Some(provider) = provider_runtime.jstr(journal, "providerId") else { continue }
+            out.push(ops.PoweroffTarget { kind: "user", appId: app, appRoot: root.clone(), providerId: provider })
+        }
+    }
+    out
+}
+
+fn poweroff_command(inv: Invocation) -> support.Response
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Unix, std.sys.Random,
+        engineapi.UnixConnector, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost, HostSignals } {
+    let spec = load_spec(POWER_OFF) ?? return not_implemented(POWER_OFF, inv)
+    if !format_allowed(spec, inv.format) { return unsupported_format(POWER_OFF, inv) }
+    let input = parse_command(spec, inv.rest)
+    if !input.positionals.is_empty() { return argument_error(POWER_OFF, inv.command, input.positionals[0], inv) }
+    if inv.json_list { return present(.Keys { keys: spec.result_keys.clone() }, inv) }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(POWER_OFF, inv, error),
+    }
+    let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() }
+    let journals = MissingInventory { report: AppsGcReport { prune: false } }
+    scan_gc_journals(paths, .None, mut journals)
+    let inventory = ops.poweroff_inventory(paths, version(), pending_starts(journals), token)
+    let kept = match admit_poweroff_scratch(paths, inventory.scratch_ids, is_set(input, "keep-scratch")) {
+        .Ok(count) => count,
+        .Err(error) if error.tag == "NativeUnsupportedError" =>
+            return cli_failure(POWER_OFF, inv, cli_report(POWER_OFF, ui.Failure {
+                code: error.tag.clone(), body: error.message.clone(), remediation: error.remediation.clone(),
+            }), 2),
+        .Err(error) => return maintenance_error(inv, error),
+    }
+    let result = PoweroffResult { keptGlobalApp: is_set(input, "keep-global"), keptScratchApps: kept }
+    let failures = inventory.failures.clone()
+    for bad in journals.report.unreadableJournals {
+        let target = ops.PoweroffTarget { kind: "user", appId: bad.path.clone(), appRoot: "", providerId: "journals" }
+        failures.push(target.failure("ProviderUnavailableError",
+            "The accelerated-start journal ${bad.path} could not be read (${bad._tag}): ${bad.message}", bad.remediation))
+    }
+    let warnings = Vec.new<ops.Warning>()
+    for target in inventory.users {
+        match try ops.stop_observed(paths, version(), target, token) {
+            .Ok(done) => {
+                let app = poweroff_app(target, done.value.outcome)
+                app.appId = done.value.app.clone()
+                app.servicesStopped = .Some(done.value.services_stopped.clone())
+                app.landofileEvents = done.value.landofile_events.clone()
+                app.shutdownObservations = done.value.shutdown_observations.clone()
+                result.apps.push(app)
+                for warning in done.warnings { warnings.push(warning.clone()) }
+            },
+            .Err(.Cancelled) => return ops_failure(POWER_OFF, .Cancelled, "", inv),
+            .Err(error) => failures.push(target.failure(error.tag(), error.message(), error.remediation())),
+        }
+    }
+    if result.keptGlobalApp {
+        result.apps.push(poweroff_app(ops.PoweroffTarget { kind: "global", appId: "global", appRoot: "", providerId: "global" }, "skipped"))
+    } else {
+        poweroff_global(paths, inventory.globals, mut result.apps, mut failures)
+    }
+    if !failures.is_empty() {
+        let count = if failures.len() == 1 { "one app" } else { "${failures.len()} apps" }
+        return maintenance_error(inv, ui.TaggedError { tag: "PoweroffStopError", message: "Failed to power off $count.",
+            remediation: "Resolve each reported failure and retry `lando poweroff`; the managed runtime was left running.",
+            extra: [
+                ("apps", json_value(std.json.encode(result.apps))),
+                ("failures", json_value(std.json.encode(failures))),
+                ("keptGlobalApp", .Bool(result.keptGlobalApp)),
+                ("keptScratchApps", std.json.Value.from_i64(kept.to_i64())),
+            ],
+        })
+    }
+    if !result.keptGlobalApp && kept == 0 {
+        result.backgroundServices = poweroff_background(paths, mut warnings)
+    }
+    completed(POWER_OFF, std.json.encode(result), poweroff_text(result), warnings, inv)
+}
+
+priv fn poweroff_global(paths: state.Paths, observed: Vec<ops.PoweroffTarget>, mut apps: Vec<PoweredOffApp>, mut failures: Vec<ops.PoweroffFailure>)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
+        engineapi.UnixConnector, state.StateHost } {
+    let ctx = globalapp.runtime_ensure_context(paths, state.Env.from_process(), version())
+    let target = ops.PoweroffTarget { kind: "global", appId: "global", appRoot: "", providerId: "global" }
+    let placement = match globalapp.resolve_global_placement(globalapp.global_placement_context(ctx), true) {
+        .Ok(value) => value,
+        .Err(error) => {
+            failures.push(target.failure(error.tag, error.message, error.remediation))
+            apps.push(poweroff_app(target, "skipped"))
+            return
+        },
+    }
+    target.providerId = placement.realized ?? placement.desired
+    target.appRoot = paths.global_app_root.clone()
+    let matching = observed.filter { row => row.providerId == target.providerId }
+    if matching.len() == 1 { target.appRoot = matching[0].appRoot.clone() }
+    if matching.len() > 1 {
+        failures.push(target.failure("AppResolveError", "The global app has multiple discovered roots.",
+            "Resolve the conflicting global app roots on the provider, then retry `lando poweroff`."))
+    }
+    if !failures.is_empty() { apps.push(poweroff_app(target, "skipped")); return }
+    if !matching.is_empty() && target.providerId != "lando" {
+        failures.push(target.failure("NativeUnsupportedError", "Stopping the global app on ${target.providerId} is not supported in this build.",
+            "Stop the global services through their owning provider, then retry `lando poweroff`."))
+    } else if !matching.is_empty() && placement.plan is .Some(record) && record.root == target.appRoot {
+        match globalapp.stop_global_app(ctx, [], .Some(record)) {
+            .Ok(done) => {
+                let app = poweroff_app(target, done.outcome)
+                app.servicesStopped = .Some(done.services_stopped.clone())
+                if !done.observations.is_empty() {
+                    app.shutdownObservations = .Some([ops.ShutdownObservation {
+                        app_id: "global", provider_id: target.providerId.clone(), service: obs.service.clone(),
+                        container_id: obs.container_id.clone(), status: obs.status.clone(),
+                        oom_killed: .Some(false), exit_code: .Some(obs.exit_code),
+                    } for obs in done.observations])
+                }
+                apps.push(app)
+            },
+            .Err(error) => failures.push(target.failure(error.tag, error.message, error.remediation)),
+        }
+    } else if !matching.is_empty() {
+        failures.push(target.failure("NativeUnsupportedError", "Stopping a global app without its matching applied plan is not supported in this build.",
+            "Restore the applied plan for the global app, then retry `lando poweroff`."))
+    } else {
+        let app = poweroff_app(target, "unchanged")
+        app.servicesStopped = .Some([])
+        apps.push(app)
+    }
+}
+
+priv fn poweroff_background(paths: state.Paths, mut warnings: Vec<ops.Warning>) -> PoweroffBackground
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } {
+    let result = PoweroffBackground {}
+    if (try router.stop_all_workers(paths.roots.user_data_root)) is .Err(_) {
+        warnings.push(ops.Warning { code: "LANDO_WORKER_SHUTDOWN_FAILED", message: "Lando could not verify and stop all app workers.",
+            remediation: "Check worker ownership and retry `lando poweroff`." })
+    }
+    match setup.shutdown(setup.ManagedTarget.for_host(paths, state.current_host(), false)) {
+        .Ok(shutdown) => {
+            let pid = shutdown.pid.map { move pid => pid.to_u64() }
+            match shutdown.state {
+                "stopped" => result.stopped.push(PoweroffProcess { plugin: "@lando/provider-lando", pid }),
+                "running" => result.notStopped.push(PoweroffProcess { plugin: "@lando/provider-lando", pid,
+                    executable: .Some("${paths.runtime_bin_dir}/podman") }),
+                _ => {},
+            }
+        },
+        .Err(error) => {
+            result.notStopped.push(PoweroffProcess { plugin: "@lando/provider-lando", executable: .Some("${paths.runtime_bin_dir}/podman") })
+            warnings.push(ops.Warning { code: "LANDO_RUNTIME_SHUTDOWN_FAILED", message: error.message(), remediation: error.remediation() })
+        },
+    }
+    result
+}
+
+priv fn poweroff_text(result: PoweroffResult) -> str {
+    let lines = Vec.new<str>()
+    for pair in [("stopped", "Powered off"), ("unchanged", "Nothing to stop")] {
+        let labels = Vec.new<str>()
+        for app in result.apps {
+            if app.outcome != pair.0 { continue }
+            let duplicate = result.apps.filter { item => item.appId == app.appId }.len() > 1
+            labels.push(if duplicate && !app.appRoot.is_empty() { "${app.appId} (${app.appRoot})" } else { app.appId.clone() })
+        }
+        if !labels.is_empty() { lines.push("${pair.1}: ${std.text.join(labels, ", ")}") }
+    }
+    if lines.is_empty() { lines.push("No Lando apps to power off.") }
+    if result.keptGlobalApp { lines.push("kept global app running") }
+    if result.keptScratchApps > 0 {
+        let plural = if result.keptScratchApps == 1 { "" } else { "s" }
+        lines.push("kept ${result.keptScratchApps} scratch app$plural running")
+    }
+    if !result.backgroundServices.stopped.is_empty() { lines.push("Stopped Lando's background services") }
+    for process in result.backgroundServices.notStopped {
+        let executable = process.executable ?? "Podman"
+        let label = if process.pid is .Some(pid) { "$executable (process $pid)" } else { executable.clone() }
+        lines.push("Warning: $label is still running. End it, then run `lando poweroff` again.")
+    }
+    std.text.join(lines, "\n")
+}
