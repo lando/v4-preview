@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from acceptance.oracle.uninstall import compare, observations
+
 
 def command(home: Path, *args: str, status: int = 0) -> str:
     run = subprocess.run(
@@ -138,6 +140,15 @@ def uninstall(home: Path) -> None:
     binary.write_bytes(b"other")
     changed = json.loads(command(home, "uninstall", "--yes", status=1))
     assert changed["result"]["failed"] and binary.read_bytes() == b"other" and record.exists()
+    report = data / "uninstall/report.json"
+    assert changed["result"]["reportPath"] == str(report)
+    assert changed["result"]["steps"][-2]["detail"].startswith("digest-mismatch:")
+    assert json.loads(report.read_text())["steps"] == changed["result"]["steps"]
+    report.unlink()
+    report.symlink_to(keep)
+    unavailable = json.loads(command(home, "uninstall", "--yes", status=1))
+    assert "reportPath" not in unavailable["result"] and keep.read_bytes() == b"retain"
+    report.unlink()
     target = home / "foreign"
     target.write_bytes(b"owned")
     binary.unlink()
@@ -182,3 +193,10 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         uninstall(Path(root).resolve())
     print("Uninstall preview, contention, changed files, ownership and resume passed")
+    if sys.platform == "linux":
+        compare(Path(sys.argv[1]).resolve(), (
+            "norecord", "ok", "edited", "symlink", "gone", "outside",
+            "traverse", "hardlink", "badjson", "worldwrite",
+        ), (("--dry-run",), (), ("--yes",), ("--keep-data", "--yes", "--format=json")))
+        observations(Path(sys.argv[1]).resolve())
+        print("40 uninstall reference cases and Git, shell and CA observations passed")

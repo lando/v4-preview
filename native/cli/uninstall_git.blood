@@ -1,0 +1,126 @@
+namespace lando
+
+@derive(Copy)
+enum IgnoreBlock { Absent, Owned, Modified, Foreign }
+
+fn ignore_block(content: str, owner: str) -> IgnoreBlock {
+    let begin = "# >>> LANDO4 gitignore"
+    let end = "# <<< LANDO4 gitignore <<<"
+    let start = std.text.find(content, begin) ?? return if content.contains(end) { .Modified } else { .Absent }
+    let finish = std.text.find(content, "$end\n") ?? return .Modified
+    if finish <= start || (start > 0 && content.byte(start - 1) != 10) ||
+        start != (std.text.rfind(content, begin) ?? return .Modified) ||
+        finish != (std.text.rfind(content, end) ?? return .Modified) { return .Modified }
+    let newline = std.text.find_from(content, "\n", start) ?? return .Modified
+    if newline >= finish { return .Modified }
+    let stamp = std.text.split(content[start..newline].clone(), " ")
+    if stamp.len() != 7 || stamp[6] != ">>>" || !install_digest(stamp[4]) || !install_digest(stamp[5]) ||
+        content[start..newline] != "$begin ${stamp[4]} ${stamp[5]} >>>" { return .Modified }
+    if stamp[4] != owner { return .Foreign }
+    let body = content[newline+1..finish].clone()
+    let lines = std.text.split(body, "\n")
+    let expected = ""
+    for pattern in [".lando.local.yml", ".lando.local.ts", ".lando.user.yml", ".lando.user.ts"] {
+        if lines.contains(pattern) { expected.push("$pattern\n") }
+    }
+    if expected.is_empty() || expected != body { return .Modified }
+    if stamp[5] == std.enc.hex_str(std.crypto.sha256("$owner$body")) ||
+        (start > 0 && stamp[5] == std.enc.hex_str(std.crypto.sha256("$owner\n$body"))) { return .Owned }
+    .Modified
+}
+
+// Never let repository config or inherited Git selectors choose a global file.
+fn excludes_path(env: state.Env, home: str, config: str) -> Option<str>
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let flavor = std.path.host_flavor()
+    for dir in [home.clone(), config.clone(), env.get("GIT_CONFIG_GLOBAL") ?? home.clone()] {
+        if !std.path.is_abs_in(flavor, dir) || std.path.normalize_in(flavor, dir) != dir ||
+            dir.contains("\n") || dir.contains("\r") { return .None }
+    }
+    let git = std.sys.which("git", .BinaryOnly) ?? return .None
+    if !std.path.is_abs_in(flavor, git) || std.path.normalize_in(flavor, git) != git { return .None }
+    let path = env.get_non_empty("PATH") ?? return .None
+    let vars: Vec<str> = ["HOME=$home", "XDG_CONFIG_HOME=$config", "PATH=$path"]
+    for name in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "SystemRoot"] {
+        if env.get_non_empty(name) is .Some(value) { vars.push("$name=$value") }
+    }
+    let cmd = std.sys.Command {
+        program: git, cwd: "/", env: .Some(vars), timeout_ns: 2_000_000_000,
+        stdout: .Capture, stderr: .Capture,
+        args: ["config", "--null", "--show-scope", "--show-origin", "--includes", "--path", "--get", "core.excludesFile"],
+    }
+    let out = std.sys.run_bytes(cmd, 65536) ?? return .None
+    if out.timed_out || out.truncated || out.spawn.is_some() || !out.stderr.is_empty() { return .None }
+    let text = std.bytes.to_str(out.stdout.view_of()) ?? return .None
+    match out.status {
+        .Code { code } => {
+            if code == 1 && text.is_empty() { return .Some(std.path.join(config, "git/ignore")) }
+            if code != 0 { return .None }
+        },
+        .Unknown | .Signal { .. } => return .None,
+    }
+    let parts = std.text.split(text, "\0")
+    if parts.len() != 4 || parts[0] != "global" || !parts[1].starts_with("file:") ||
+        !parts[3].is_empty() || !std.path.is_abs_in(std.path.host_flavor(), parts[2]) ||
+        parts[2].contains("\n") || parts[2].contains("\r") { return .None }
+    .Some(parts[2].clone())
+}
+
+fn ignore_content(path: str, base: str) -> Option<str> needs { std.sys.Fs, state.StateHost } {
+    if !path.starts_with("$base/") || std.path.normalize(path) != path || path.contains("/.git/") { return .None }
+    let parent = std.path.parent(path) ?? return .None
+    while parent.starts_with(base) {
+        match try install_stat(parent) {
+            .Err(_) => return .None,
+            .Ok(.Some(info)) => {
+                if info.kind != .Dir || state.own_dir(parent) is .Err(_) ||
+                    !((try install_stat(std.path.join(parent, ".git"))) is .Ok(.None)) { return .None }
+            },
+            .Ok(.None) => (),
+        }
+        if parent == base { break }
+        parent = std.path.parent(parent) ?? return .None
+    }
+    match try install_stat(path) {
+        .Ok(.None) => .Some(""),
+        .Err(_) => .None,
+        .Ok(.Some(st)) => {
+            if st.kind != .File || st.nlink != 1 || (st.mode & 0o022) != 0 { return .None }
+            let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? return .None
+            defer std.sys.Fs.close_quiet(move fd)
+            if state.StateHost.fd_owner(std.os.Fd.borrow(fd).raw_fd()) != 0 { return .None }
+            let bytes = std.sys.Fs.read_regular_bounded_fd(fd, 1_048_576) ?? return .None
+            .Some(bytes.to_str() ?? return .None)
+        },
+    }
+}
+
+fn uninstall_git(paths: state.Paths, env: state.Env) -> UninstallStep
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, state.StateHost } {
+    let step = UninstallStep { id: "git-global-ignore", label: "global Git ignore rules", destructive: false,
+        target: "Git global excludes file", detail: "Could not verify the global Git ignore file. Review it manually." }
+    let home = state.resolve_host_home(env)
+    let config = env.get_non_empty("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
+    let path = excludes_path(env, home, config) ?? return step
+    step.target = path.clone()
+    let base = if path.starts_with("$home/") { home.clone() } else { config.clone() }
+    let content = ignore_content(path, base) ?? return step
+    let data = paths.roots.user_data_root
+    let root = match try std.sys.Fs.resolve(data) {
+        .Ok(canonical) => canonical,
+        .Err(e) => if e.kind is .NotFound { data.clone() } else { return step },
+    }
+    match ignore_block(content, std.enc.hex_str(std.crypto.sha256(root))) {
+        .Absent => step.detail = "No Lando Git ignore block is present.",
+        .Owned => step.detail = "Preserve the Git ignore block unless purging.",
+        .Foreign => {
+            step.status = "user-owned"
+            step.detail = "Leave another installation's Git ignore block in place."
+        },
+        .Modified => {
+            step.status = "manual"
+            step.detail = "The Lando Git ignore block was edited. Review it manually."
+        },
+    }
+    step
+}
