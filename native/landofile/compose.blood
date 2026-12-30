@@ -136,12 +136,56 @@ priv fn apply_variants(mut doc: config.Document, body: u64, variants: u64, scope
     out
 }
 
+priv fn check_variants(doc: config.Document, id: u64, file: str) fails { Error } {
+    if doc.nodes[id].kind != .Array {
+        fail Error.validation(file, "variants", "Expected array", "Use a sequence.")
+    }
+    let items = doc.nodes[id].children.clone()
+    for i in 0..items.len() {
+        let entry = items[i]
+        let node = doc.nodes[entry]
+        if node.kind != .Object {
+            fail Error.validation(file, "variants[$i]", "Expected object", "Use a mapping with when and config.")
+        }
+        let keys = node.keys.clone()
+        let has_config = false
+        for key in keys {
+            if key == "config" { has_config = true }
+            else if key != "when" {
+                fail Error {
+                    tag: "LandofileValidationError",
+                    message: "Expected no excess property",
+                    remediation: "Remove the unknown key \"$key\"; it is not part of the canonical Landofile schema.",
+                    path: "variants[$i].$key",
+                    file: file.clone(),
+                    layer: node.layer.clone(),
+                    line: node.line,
+                    column: node.column,
+                }
+            }
+        }
+        if !has_config {
+            fail Error {
+                tag: "LandofileValidationError",
+                message: "Missing key",
+                remediation: "Add the required \"config\" field.",
+                path: "variants[$i].config",
+                file: file.clone(),
+                layer: node.layer.clone(),
+                line: node.line,
+                column: node.column,
+            }
+        }
+    }
+}
+
 priv fn compose_source(mut doc: config.Document, root: u64, file: str, layer: str, env: Scope, depth: u64) -> u64 needs { std.sys.Fs } fails { Error } {
     if depth > 32 {
         fail Error.unsupported(file, "includes", "Landofile includes exceed the maximum depth of 32.")
     }
     let includes = doc.get(root, "includes")
     let variants = doc.get(root, "variants")
+    if variants is .Some(id) { check_variants(doc, id, file)? }
     let body = root
     if variants.is_some() { body = drop_key(mut doc, body, "variants") }
     if includes.is_some() { body = drop_key(mut doc, body, "includes") }
@@ -181,13 +225,23 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     let scope = recipe_from_arena(doc, root)
     scope.env = env.env.clone()
     let pending: Vec<Site> = []
-    let evaluated = eval_sites(mut doc, root, scope, [], mut pending)?
+    let issues: Vec<Error> = []
+    let evaluated = eval_sites(mut doc, root, scope, [], mut pending, mut issues)?
+    if issues.len() > 0 {
+        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+    }
     let named = ensure_name(mut doc, evaluated, folder)
-    let decoded = config.order_fields(mut doc, decoded_root(mut doc, named)?)
+    let report = config.Diagnostics {}
+    let decoded = config.inspect(mut doc, named, mut report)
+    for item in report.issues { issues.push(Error.from_config(item)) }
+    if issues.len() > 0 || decoded.is_none() {
+        return Document { root: folder.clone(), file: file.clone(), pending, sources, dependencies: deps, issues }
+    }
+    let ordered = config.order_fields(mut doc, decoded ?? named)
     let origins = Origins {}
-    collect_origins(doc, decoded, [], mut origins)
+    collect_origins(doc, ordered, [], mut origins)
     Document {
-        value: from_config(doc, decoded),
+        value: from_config(doc, ordered),
         root: folder.clone(),
         file: file.clone(),
         origins,
@@ -197,15 +251,20 @@ priv fn finish(mut doc: config.Document, root: u64, env: Scope, folder: str, fil
     }
 }
 
+priv fn require_clean(move doc: Document) -> Document fails { Error } {
+    if doc.issues.len() > 0 { fail doc.issues[0].clone() }
+    doc
+}
+
 pub fn compile_yaml(file: str, content: str, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
     if file.ends_with(".ts") { fail Error.typescript(file) }
     let doc = config.document()
     let parsed = parsed_root(mut doc, file, "canonical", content)?
     let composed = compose_source(mut doc, parsed, file, "canonical", env, 0)?
     let digest = layer_digest(content)
-    finish(mut doc, composed, env, folder, file,
+    require_clean(move finish(mut doc, composed, env, folder, file,
         move [AuthoredSource { file: file.clone(), layer: .Canonical, digest: digest.clone() }],
-        move [.LocalFile { path: file.clone(), digest }])?
+        move [.LocalFile { path: file.clone(), digest }])?)?
 }
 
 pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, folder: str, env: Scope) -> Document needs { std.sys.Fs } fails { Error } {
@@ -228,7 +287,7 @@ pub fn compile_layers(files: Vec<str>, layers: Vec<str>, contents: Vec<str>, fol
         fail Error.syntax(folder, "No eligible Landofile layer found at $folder.", "Specify a directory containing a Landofile.")
     }
     let file = if files.len() > 0 { files[files.len()-1].clone() } else { folder.clone() }
-    finish(mut doc, current, env, folder, file, move sources, move deps)?
+    require_clean(move finish(mut doc, current, env, folder, file, move sources, move deps)?)?
 }
 
 pub fn env_from_names(names: Vec<str>) -> Scope needs { std.sys.Env } {

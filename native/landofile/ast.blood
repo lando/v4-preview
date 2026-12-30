@@ -17,6 +17,7 @@ pub enum Seg {
 pub enum Piece {
     Text(str),
     Code(Expr),
+    Shell { name: str, operator: str = "plain" },
 }
 
 pub struct Template {

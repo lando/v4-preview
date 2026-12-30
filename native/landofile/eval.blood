@@ -320,6 +320,7 @@ pub fn eval_template(tpl: Template, scope: Scope) -> std.json.Value fails { Erro
         match piece {
             .Text(s) => out.push(s),
             .Code(expr) => out.push(as_text(eval_expr(expr, scope)?)),
+            .Shell { name, .. } => fail helper_err(name, "Shell parameters do not run in {{ }} evaluation."),
         }
     }
     json_str(out)
@@ -355,7 +356,7 @@ pub fn deferred_scopes(expr: Expr) -> bool {
     match expr {
         .Literal(_) => false,
         .Path { head, .. } => head == "app" || head == "router" || head == "service" || head == "services" ||
-            head == "args" || head == "flags" || head == "secrets",
+            invoke_scope(head) || head == "secrets",
         .Call { args, .. } => {
             for a in args { if deferred_scopes(a) { return true } }
             false
@@ -370,6 +371,126 @@ pub fn template_deferred(tpl: Template) -> bool {
     for piece in tpl.pieces {
         if piece is .Code(expr) && deferred_scopes(expr) { return true }
     }
+    false
+}
+
+priv fn load_scope(head: str) -> bool { head == "recipe" || head == "env" }
+
+priv fn invoke_scope(head: str) -> bool {
+    head == "vars" || head == "args" || head == "flags" || head == "event" ||
+        head == "item" || head == "key" || head == "raw" || head == "task"
+}
+
+priv fn expr_load_only(expr: Expr) -> bool {
+    match expr {
+        .Literal(_) => true,
+        .Path { head, segs } => {
+            if !load_scope(head) { return false }
+            for seg in segs {
+                if seg is .Dyn(inner) && !expr_load_only(std.Box.get(inner)) { return false }
+            }
+            true
+        },
+        .Call { args, .. } => {
+            for a in args { if !expr_load_only(a) { return false } }
+            true
+        },
+        .Cond { pred, yes, no } =>
+            expr_load_only(std.Box.get(pred)) && expr_load_only(std.Box.get(yes)) &&
+                expr_load_only(std.Box.get(no)),
+    }
+}
+
+pub fn template_load_only(tpl: Template) -> bool {
+    for piece in tpl.pieces {
+        match piece {
+            .Text(_) => {},
+            .Code(expr) => if !expr_load_only(expr) { return false },
+            .Shell { .. } => return false,
+        }
+    }
+    true
+}
+
+pub fn template_has_shell(tpl: Template) -> bool {
+    for piece in tpl.pieces {
+        if piece is .Shell { .. } { return true }
+    }
+    false
+}
+
+pub fn first_shell(tpl: Template) -> Option<Piece> {
+    for piece in tpl.pieces {
+        if piece is .Shell { .. } { return .Some(piece.clone()) }
+    }
+    .None
+}
+
+pub fn executable_path(path: Vec<PathPart>) -> bool {
+    if path.is_empty() { return false }
+    if path[0] is .Key("events") {
+        return path.len() >= 3 && path[1] is .Key(_) && path[2] is .Index(_)
+    }
+    if path[0] is .Key("includes") {
+        return path.len() >= 3 && path[2] is .Key("vars")
+    }
+    if path[0] is .Key("tooling") {
+        if path.len() < 2 { return true }
+        if path.len() < 3 { return true }
+        if path[2] is .Key(k) {
+            return k == "cmd" || k == "cmds" || k == "service" || k == "dir" || k == "user" ||
+                k == "env" || k == "vars" || k == "if"
+        }
+        return true
+    }
+    if path[0] is .Key("toolingDefaults") {
+        if path.len() < 2 { return true }
+        if path[1] is .Key(k) {
+            return k == "cmd" || k == "cmds" || k == "service" || k == "dir" || k == "user" ||
+                k == "env" || k == "vars" || k == "if"
+        }
+    }
+    false
+}
+
+priv fn known_scope(head: str) -> bool {
+    load_scope(head) || invoke_scope(head) || head == "app" || head == "router" || head == "service" ||
+        head == "services" || head == "secrets" || head == "host" || head == "paths" || head == "global" ||
+        head == "plugin" || head == "info" || head == "globalServices" || head == "sources" ||
+        head == "generates" || head == "checksum" || head == "timestamp" || head == "answers" ||
+        head == "destination" || head == "cwd"
+}
+
+priv fn collect_heads(expr: Expr, mut heads: Vec<str>) {
+    match expr {
+        .Literal(_) => {},
+        .Path { head, segs } => {
+            if !heads.contains(head) { heads.push(head.clone()) }
+            for seg in segs {
+                if seg is .Dyn(inner) { collect_heads(std.Box.get(inner), mut heads) }
+            }
+        },
+        .Call { args, .. } => { for a in args { collect_heads(a, mut heads) } },
+        .Cond { pred, yes, no } => {
+            collect_heads(std.Box.get(pred), mut heads)
+            collect_heads(std.Box.get(yes), mut heads)
+            collect_heads(std.Box.get(no), mut heads)
+        },
+    }
+}
+
+pub fn template_heads(tpl: Template) -> Vec<str> {
+    let heads: Vec<str> = []
+    for piece in tpl.pieces {
+        if piece is .Code(expr) { collect_heads(expr, mut heads) }
+    }
+    heads
+}
+
+pub fn admitted_head(head: str, path: Vec<PathPart>) -> bool {
+    if load_scope(head) || head == "app" || head == "router" || head == "services" { return true }
+    if head == "service" { return true }
+    if invoke_scope(head) { return executable_path(path) }
     false
 }
 
@@ -413,7 +534,7 @@ priv fn first_deferred_phase(expr: Expr) -> Phase {
     match expr {
         .Literal(_) => .Load,
         .Path { head, segs } => {
-            if head == "args" || head == "flags" { return .Invoke }
+            if invoke_scope(head) { return .Invoke }
             if head == "app" || head == "router" || head == "secrets" { return .Identity }
             if head == "service" || head == "services" { return .Service }
             for seg in segs {

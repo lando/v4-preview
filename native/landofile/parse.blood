@@ -6,7 +6,13 @@ priv struct Parser {
 }
 
 priv fn Parser.fail(p: Parser, message: str) -> Error {
-    Error.syntax("", message, "Fix the {{ }} expression, or write {{{{ to keep {{ as text.")
+    Error {
+        tag: "LandofileValidationError",
+        message: message.clone(),
+        remediation: "Fix the {{ }} expression, or write {{{{ to keep {{ as text.",
+        line: p.tok.line,
+        column: p.tok.column,
+    }
 }
 
 priv fn Parser.advance(mut p: Parser) fails { Error } {
@@ -279,6 +285,50 @@ priv fn scan_code(source: str, start: u64) -> u64 fails { Error } {
         "Close the {{ }} expression, or write {{{{ to keep {{ as text.")
 }
 
+priv fn parse_shell_piece(text: str, start: u64) -> Piece fails { Error } {
+    let i = start + 2
+    let body_start = i
+    while i < text.len() && text.byte(i) != '}' { i += 1 }
+    if i >= text.len() {
+        fail Error.syntax("", "Unterminated shell parameter expression.",
+            "Lando reads $${...} as an expression. Write $$$${...} to keep the text as written.")
+    }
+    let content = text[body_start..i].clone()
+    if content.starts_with("secret:") {
+        fail Error.syntax("", "Secret references must include a key.", "Name the secret after secret:.")
+    }
+    let n = 0u64
+    if n < content.len() {
+        let b = content.byte(0)
+        if !(b == '_' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z') {
+            fail Error.syntax("", "Shell parameter names must be identifiers.",
+                "Lando reads $${...} as an expression. Write $$$${...} to keep the text as written.")
+        }
+        n = 1
+        while n < content.len() {
+            let c = content.byte(n)
+            if c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' { n += 1 }
+            else { break }
+        }
+    } else {
+        fail Error.syntax("", "Shell parameter names must be identifiers.",
+            "Lando reads $${...} as an expression. Write $$$${...} to keep the text as written.")
+    }
+    let name = content[0..n].clone()
+    let rest = content[n..content.len()].clone()
+    let operator = if rest.is_empty() { "plain" }
+        else if rest.starts_with(":-") { "default-empty" }
+        else if rest.starts_with("-") { "default-unset" }
+        else if rest.starts_with(":?") { "error" }
+        else if rest.starts_with(":+") { "alt" }
+        else { "other" }
+    if operator == "other" {
+        fail Error.syntax("", "Unsupported shell parameter operator.",
+            "Lando reads $${...} as an expression. Write $$$${...} to keep the text as written.")
+    }
+    .Shell { name, operator }
+}
+
 pub fn parse_template(text: str) -> Template fails { Error } {
     let pieces: Vec<Piece> = []
     let i = 0u64
@@ -289,9 +339,9 @@ pub fn parse_template(text: str) -> Template fails { Error } {
             i += 4
             continue
         }
-        if text.matches_at(i, "$$$$") {
-            pieces.push(.Text("$"))
-            i += 2
+        if text.matches_at(i, "$$$${") {
+            pieces.push(.Text("$${"))
+            i += 3
             continue
         }
         if text.matches_at(i, "{{") {
@@ -302,14 +352,15 @@ pub fn parse_template(text: str) -> Template fails { Error } {
             continue
         }
         if text.matches_at(i, "$${") {
-            pieces.push(.Text("$${"))
-            i += 3
+            pieces.push(parse_shell_piece(text, i)?)
+            while i < text.len() && text.byte(i) != '}' { i += 1 }
+            if i < text.len() { i += 1 }
             continue
         }
         let start = i
         i += 1
         while i < text.len() {
-            if text.matches_at(i, "{{") || text.matches_at(i, "$${") || text.matches_at(i, "$$$$") { break }
+            if text.matches_at(i, "{{") || text.matches_at(i, "$$$${") || text.matches_at(i, "$${") { break }
             i += 1
         }
         pieces.push(.Text(text[start..i].clone()))
