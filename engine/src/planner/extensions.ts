@@ -13,8 +13,12 @@ import type { AppFeatureServiceDraft } from "../services/app-feature.ts";
 import type { DraftServicePlan, PreFinalizationServicePlan } from "../services/draft.ts";
 import { pickDraftOptionalServicePlanFields, sortRecord } from "../services/draft.ts";
 import { readStorageOwnership } from "../services/storage-ownership.ts";
+import {
+  SERVICE_FEATURES_EXTENSION_KEY,
+  type ServiceFeaturesExtension,
+} from "./service-features-extension.ts";
 
-export const SERVICE_FEATURES_EXTENSION_KEY = "@lando/core/service-features";
+export { SERVICE_FEATURES_EXTENSION_KEY } from "./service-features-extension.ts";
 
 type NormalizedBuildStep = Exclude<ArtifactBuildScriptStep, string>;
 
@@ -248,6 +252,6 @@ const servicePlanExtensionsFromDraft = (
         const user = authoredUser ?? (step.phase === "app" ? undefined : draft.user);
         return { ...step, ...(user === undefined ? {} : { user }) };
       }),
-    },
+    } satisfies typeof ServiceFeaturesExtension.Type,
   };
 };

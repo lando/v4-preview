@@ -29,3 +29,22 @@ The native test gate does not need Bun.
 - The SDK's numeric-last-label and TLS wildcard rules belong to planning, not
   persisted route shape. This package checks the wire hostname grammar and
   certificate identities but does not re-plan the route.
+
+## Admission differential
+
+In the 4,913-plan mutation replay, native and `CurrentExecutableAppPlan` agreed
+on 4,866 cases. Native did not admit any plan refused by the SDK. Of the 47
+cases the SDK's schema alone admits:
+
+| Cases | Native refusal | Verified reference behavior |
+| ---: | --- | --- |
+| 40 | Empty or non-absolute mount destination | The planner's `parseContainerDestination` refuses all 40 targets. The already-assembled plans passed `validateAppPlan`, `validateServiceProbes`, and both container-provider preflight checks. Do not assume the reference revalidates mount destinations if callers bypass planning. |
+| 1 | Command probe without `command` | `validateServiceProbes` and both container-provider preflight checks refuse the same plan before mutation. Native refuses at decode to keep the command variant valid. |
+| 1 | A removed route leaves an index outside the route table | The reference preflight checks accepted the mutated plan. The native admission check prevents a service reference from naming a missing route. |
+| 5 | Negative or fractional route index | The reference preflight checks accepted these plans. `RouteRef.index` is a nonnegative integer in the native public type; admitting these values while retaining them on the wire would require changing that contract. |
+
+The mount and route checks are intentional native safeguards, not claims of
+later reference rejection. For the route cases, the global recorded-plan
+composer rejects missing references, but the ordinary user-app checks used
+above do not. The plan fixtures do not exercise container creation, and no
+engine mutation is part of this comparison.

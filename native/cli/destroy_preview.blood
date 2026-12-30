@@ -1,8 +1,10 @@
 namespace lando
 
-fn destroy_preview_args(args: Vec<str>) -> bool {
-    args.len() == 3 && (args[0] == "app:destroy" || args[0] == "destroy") &&
-        args.contains("--dry-run") && args.contains("--format=json")
+fn destroy_preview_args(inv: Invocation) -> bool {
+    if canonical(inv.command) != "app:destroy" || inv.format != "json" || inv.help || inv.version {
+        return false
+    }
+    inv.rest == ["--dry-run"] || inv.rest.len() == 1 && inv.rest[0] == "--dry-run"
 }
 
 fn preview_roots(root: str, app_info: bool) -> Option<Vec<str>> needs { CompletionSymbols, std.sys.Env } {

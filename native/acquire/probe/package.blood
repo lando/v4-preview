@@ -1,0 +1,10 @@
+Package {
+    name: "acquire_probe"
+    entry: "acquire_probe.main"
+    caps: [.Stdio, .Env, .Net, .Fs, .Random, .Clock, .Process]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
+    ]
+}

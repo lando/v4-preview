@@ -171,10 +171,12 @@ class Generator:
         overrides = VARIANTS.get(name)
         if overrides and labels != set(overrides.values()):
             raise GenerationError(f"{name} is missing a known branch")
-        self.models[name] = f"pub enum {name} {{\n" + "\n".join(
+        wire_name = "EffectiveToolingWire" if name == "EffectiveTooling" else name
+        visibility = "priv" if wire_name != name else "pub"
+        self.models[name] = f"{visibility} enum {wire_name} {{\n" + "\n".join(
             f"    {label} {{ value: {typ} }}," for label, typ, _ in parts
         ) + "\n}"
-        self.codec(name, union_reader(name, parts, tag), "\n".join([
+        self.codec(wire_name, union_reader(name, parts, tag), "\n".join([
             "        match x {",
             *(f"            .{label}(value) => Wire.write(value, mut w)," for label, _, _ in parts),
             "        }",
@@ -217,7 +219,8 @@ class Generator:
         else:
             typ = PAYLOADS.get(hint, hint)
             fixed = {key: values[0] for key in entries(body.get("required", []))
-                     if isinstance(key, str) and len(values := entries(schema(props[key]).get("enum", []))) == 1}
+                     if isinstance(key, str) and key not in {"version", "valueModel", "runtime"}
+                     and len(values := entries(schema(props[key]).get("enum", []))) == 1}
             self.record(typ, body, fixed)
         return label, typ, body
 

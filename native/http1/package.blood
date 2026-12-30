@@ -1,0 +1,8 @@
+Package {
+    name: "http1"
+    caps: []
+    ffi: Ffi {
+        symbols: ["lando_http1_*"]
+        common: Link { c_sources: ["api.c", "http.c", "llhttp.c", "response.c"] }
+    }
+}

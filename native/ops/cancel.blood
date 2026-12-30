@@ -1,0 +1,23 @@
+namespace ops
+
+pub service Cancel {
+    fn requested() -> bool;
+    fn name() -> str;
+}
+
+layer Never: Cancel {
+    fn requested() -> bool { false }
+    fn name() -> str { "" }
+}
+
+layer Flag(flag: std.sync.Atomic<u32>): Cancel {
+    fn requested() -> bool { flag.load(.Relaxed) != 0 }
+    fn name() -> str {
+        match flag.load(.Relaxed) {
+            2 => "SIGINT",
+            15 => "SIGTERM",
+            1 => "SIGHUP",
+            _ => "",
+        }
+    }
+}

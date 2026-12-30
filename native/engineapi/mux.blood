@@ -1,0 +1,48 @@
+namespace engineapi
+
+@derive(Eq, Show)
+pub struct Frame {
+    pub stream: u64,
+    pub data: Vec<u8>,
+}
+
+// Decodes Docker's 8-byte multiplexed stream framing, choosing raw mode when a
+// log stream does not start with a stdout/stderr frame header.
+pub struct Multiplexer {
+    pending: std.bytes.Bytes,
+    mode: u8,
+}
+
+pub fn Multiplexer.new() -> Multiplexer {
+    Multiplexer { pending: std.bytes.Bytes.new(), mode: 0 }
+}
+
+pub fn Multiplexer.feed(mut m: Multiplexer, chunk: [u8], mut out: Vec<Frame>) {
+    if chunk.is_empty() { return }
+    if m.mode == 0 {
+        let first = chunk[0]
+        m.mode = if first == 1 || first == 2 { 1 } else { 2 }
+    }
+    if m.mode == 2 {
+        let data = Vec.with_capacity<u8>(chunk.len())
+        data.push_bytes(chunk)
+        out.push(Frame { stream: 1, data })
+        return
+    }
+    m.pending.push_bytes(chunk)
+    loop {
+        let length = m.pending.len()
+        if length < 8 { break }
+        let bytes = m.pending.view_of()
+        let stream = bytes[0].to_u64()
+        let size = bytes[4].to_u64() * 16777216 + bytes[5].to_u64() * 65536 +
+            bytes[6].to_u64() * 256 + bytes[7].to_u64()
+        if length < 8 + size { break }
+        let data = Vec.with_capacity<u8>(size)
+        data.push_bytes(bytes[8..8 + size])
+        m.pending.consume(8 + size)
+        if stream == 1 || stream == 2 {
+            out.push(Frame { stream, data })
+        }
+    }
+}

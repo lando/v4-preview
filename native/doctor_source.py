@@ -23,7 +23,21 @@ def stage_doctor(workspace):
         source = manifest.read_text()
         if source.count(link) != 1:
             raise SystemExit("Review doctor transport link configuration")
-        manifest.write_text(source.replace(link, link.replace("common:", "linux:") +
+        shared = local / "http1"
+        if shared.is_symlink():
+            raise SystemExit("Refusing symlinked HTTP staging directory")
+        shared.mkdir(exist_ok=True)
+        sources = [stage / name for name in ("llhttp.h", "api.c", "http.c", "llhttp.c")]
+        for path in [*sources, *(workspace / "http1").iterdir()]:
+            target = shared / path.name
+            if target.is_symlink():
+                raise SystemExit(f"Refusing symlinked HTTP source {target}")
+            data = path.read_bytes()
+            if not target.is_file() or target.read_bytes() != data:
+                target.unlink(missing_ok=True)
+                target.write_bytes(data)
+        manifest.write_text(source.replace("ffi: Ffi", 'deps: [Dep { name: "http1", caps: [], allow_ffi: true }]\n    ffi: Ffi').replace(
+            link, 'linux: Link { c_sources: ["info.c", "framing.c"] }' +
             '\n        macos: Link { c_sources: ["doctor_transport_stub.c"] }'
             '\n        windows: Link { c_sources: ["doctor_transport_stub.c"] }'))
         (stage / "doctor_transport_stub.c").write_bytes(

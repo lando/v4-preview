@@ -1,0 +1,214 @@
+namespace landofile
+
+@derive(Copy, Eq, Show)
+pub enum Layer { Base, Dist, Upstream, Canonical, Local, User }
+
+pub fn Layer.from_name(name: str) -> Layer {
+    match name {
+        "base" => .Base,
+        "dist" => .Dist,
+        "upstream" => .Upstream,
+        "local" => .Local,
+        "user" => .User,
+        _ => .Canonical,
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Load, Identity, Service, Invoke }
+
+pub enum PathPart {
+    Key(str),
+    Index(u64),
+}
+
+pub fn format_path(path: Vec<PathPart>) -> str {
+    let out = ""
+    for part in path {
+        match part {
+            .Key(key) => {
+                if !out.is_empty() { out.push(".") }
+                out.push(key)
+            },
+            .Index(i) => out.push("[$i]"),
+        }
+    }
+    out
+}
+
+priv fn parse_path(text: str) -> Vec<PathPart> {
+    let parts: Vec<PathPart> = []
+    if text.is_empty() { return parts }
+    let i = 0u64
+    while i < text.len() {
+        if text.byte(i) == '[' {
+            i += 1
+            let start = i
+            while i < text.len() && text.byte(i) != ']' { i += 1 }
+            let n = std.num.parse_u64(text[start..i].clone()) ?? 0
+            parts.push(.Index(n))
+            if i < text.len() { i += 1 }
+            continue
+        }
+        if text.byte(i) == '.' { i += 1 }
+        let start = i
+        while i < text.len() && text.byte(i) != '.' && text.byte(i) != '[' { i += 1 }
+        if start < i { parts.push(.Key(text[start..i].clone())) }
+    }
+    parts
+}
+
+pub struct Origin {
+    pub source_id: str,
+    pub layer: Layer,
+    pub file: str,
+    pub authored_path: Vec<PathPart> = [],
+    pub line: u64 = 0,
+    pub column: u64 = 0,
+}
+
+pub struct ValueOrigin {
+    pub value: Origin,
+    pub key: Origin,
+}
+
+pub struct OriginEntry {
+    pub path: Vec<PathPart>,
+    pub value: Origin,
+    pub key: Origin,
+}
+
+pub struct Origins {
+    pub entries: Vec<OriginEntry> = [],
+}
+
+priv fn lookup_origin(origins: Origins, path: Vec<PathPart>) -> Option<ValueOrigin> {
+    for entry in origins.entries {
+        if path_eq(entry.path, path) {
+            return .Some(ValueOrigin { value: entry.value.clone(), key: entry.key.clone() })
+        }
+    }
+    .None
+}
+
+priv fn path_eq(a: Vec<PathPart>, b: Vec<PathPart>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        match (a[i], b[i]) {
+            (.Key(x), .Key(y)) => if x != y { return false },
+            (.Index(x), .Index(y)) => if x != y { return false },
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub struct Site {
+    pub id: str,
+    pub origin: Origin,
+    pub destination: Vec<PathPart> = [],
+    pub template: Template,
+    pub phase: Phase = .Load,
+}
+
+pub struct Snapshot {
+    pub generation: str = "",
+    pub sources: Vec<AuthoredSource> = [],
+}
+
+pub struct AuthoredSource {
+    pub file: str,
+    pub layer: Layer,
+    pub digest: str = "",
+}
+
+pub struct CandidateFile {
+    pub path: str,
+    pub bytes: str,
+}
+
+pub enum ProjectInput {
+    OnDisk { root: str },
+    Replacement { root: str, file: str, bytes: str, snapshot: Snapshot },
+    Candidate { root: str, files: Vec<CandidateFile> },
+}
+
+@derive(Copy, Eq, Show)
+pub enum ReadKind { NotFound, Permission, Encoding, Changed, Io }
+
+pub enum Gap {
+    HostEnvironment { name: str, path: Vec<PathPart>, origin: Origin },
+    ProjectApproval { origin: Origin },
+    Unreadable { path: str, kind: ReadKind },
+    RemoteInclude { source: str, site: Vec<PathPart> },
+    ScriptLandofile { file: str, layer: Layer },
+    WholeFileTemplate { file: str, engine: str },
+    Unsupported { construct: str, site: Vec<PathPart>, origin: Origin },
+    PendingSite { path: Vec<PathPart>, phase: Phase, origin: Origin },
+}
+
+pub enum Dependency {
+    HostEnvironment { name: str },
+    LocalFile { path: str, digest: str },
+    Include { source: str },
+}
+
+pub struct LoadScoped {
+    pub root: str,
+    pub entry_file: str,
+    pub document: std.json.Value,
+    pub origins: Origins = Origins {},
+    pub pending: Vec<Site> = [],
+    pub dependencies: Vec<Dependency> = [],
+}
+
+pub struct Issue {
+    pub tag: str = "",
+    pub message: str = "",
+    pub reason: str = "",
+    pub suggestion: str = "",
+    pub path: Vec<PathPart> = [],
+    pub authored_path: Vec<PathPart> = [],
+    pub file: str = "",
+    pub layer: Layer = .Canonical,
+    pub line: u64 = 0,
+    pub column: u64 = 0,
+    pub related: Vec<Origin> = [],
+}
+
+pub fn Issue.from_error(err: Error) -> Issue {
+    Issue {
+        tag: err.tag.clone(),
+        message: err.message.clone(),
+        suggestion: err.remediation.clone(),
+        path: parse_path(err.path),
+        authored_path: parse_path(err.path),
+        file: err.file.clone(),
+        layer: Layer.from_name(err.layer),
+        line: err.line,
+        column: err.column,
+    }
+}
+
+pub enum Outcome {
+    Ready(LoadScoped),
+    Blocked { gaps: Vec<Gap> },
+    Invalid { issues: Vec<Issue> },
+}
+
+pub struct LoadReport {
+    pub authored_sources: Vec<AuthoredSource> = [],
+    pub issues: Vec<Issue> = [],
+    pub outcome: Outcome,
+}
+
+priv fn scoped_from_document(doc: Document) -> Outcome {
+    .Ready(LoadScoped {
+        root: doc.root.clone(),
+        entry_file: doc.file.clone(),
+        document: doc.value.clone(),
+        origins: doc.origins.clone(),
+        pending: doc.pending.clone(),
+        dependencies: doc.dependencies.clone(),
+    })
+}
