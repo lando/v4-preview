@@ -112,7 +112,7 @@ fn run_bundled_init(inv: Invocation) -> Option<u8>
         input.values("interactive").get_cloned(0) != .Some("false") {
         return .Some(init_unavailable(inv, recipe, "interactive prompts are not available; supply --yes or --no-interactive."))
     }
-    let supported: Vec<str> = ["yes", "recipe", "name", "answer", "answers", "option", "interactive", "trust"]
+    let supported: Vec<str> = ["yes", "recipe", "name", "answer", "answers", "option", "interactive", "trust", "agent-skills"]
     for flag in input.flags { if !supported.contains(flag.name) { return .None } }
     let .Ok(rows) = try std.json.decode<Vec<InitManifest>>(recipe_init_manifest()) else { return .Some(2) }
     let host = state.current_host()
@@ -269,8 +269,13 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
         for i in 1..rendered.files.len() { skipped.push(rendered.files[i].path.clone()) }
         rendered.files = [rendered.files[0].clone()]
     }
-    let published = InitPublished { name, directory, answers: answers.result, rendered, skipped, id: std.text.from_utf8_lossy(uuid[..]) }
-    render_init_output(inv, published, std.time.Timer.elapsed_ms(timer))
+    let render_elapsed = std.time.Timer.elapsed_ms(timer)
+    let skills: Option<SkillInstall> = if input.values("agent-skills").get_cloned(0) is .Some("true") {
+        try { .Some(install_init_skill(root)?) } catch { error => return skill_failure(inv, root, error) }
+    } else { .None }
+    let published = InitPublished { name, directory, answers: answers.result, rendered, skipped,
+        id: std.text.from_utf8_lossy(uuid[..]), skills }
+    render_init_output(inv, published, render_elapsed)
 }
 
 priv fn init_transaction_remediation() -> str {

@@ -58,3 +58,17 @@ Port shared invocation consent and safe host Git observation before dependent
 Workspace reads and lifecycle mutations. Qualify read-only inspection and
 destroy previews before wiring any state change. Gate checkpoint, recovery and
 cleanup changes on engine identity, live-use tracking and journal failure tests.
+
+## Preserve legacy agent skill files
+
+For `init --agent-skills`, Native treats a changed skill with an ownership
+marker but no digest like a digest mismatch: it preserves the file, reports
+the `conflict` action, and exits 0. TypeScript's
+[`decideFileMode`](../managed-file/src/decisions.ts#L120) treats a missing
+digest as proof of ownership and replaces the file without a backup.
+
+```sh
+cd "$(mktemp -d)" && mkdir -p .agents/skills/lando
+printf '%s\n' '# lando-generated:lando:agent-skills:skill owner=lando%3Aagent-skills' 'My local notes' > .agents/skills/lando/SKILL.md
+lando init --agent-skills --yes --format=json && cat .agents/skills/lando/SKILL.md
+```

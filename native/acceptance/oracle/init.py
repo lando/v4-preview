@@ -120,6 +120,8 @@ def cases() -> list[Case]:
         ("nested", "empty", "", "a/b c/d", ["a/b c/d", "--format=json"]),
         ("yaml", "empty", "", ".", ["--format=yaml"]),
         ("unknown-projection", "rails", "", ".", ["--json=recipe,destination"]),
+        ("skills-json", "empty", "", ".", ["--agent-skills", "--format=json"]),
+        ("skills-text", "hugo", "", ".", ["--agent-skills", "--format=text"]),
     ):
         rows.append({"recipe": recipe, "name": f"{recipe}/home/{name}", "seed": "",
                      "setup": setup, "home_app": app, "argv": ["init", f"--recipe={recipe}", *flags]})
@@ -208,9 +210,9 @@ def invoke(binary: Path, case: Case, scratch: Path) -> Run:
             assert UUID(receipt_id).version == 4 and str(UUID(receipt_id)) == receipt_id, case["name"]
             assert stdout.count(receipt_id) == 1, case["name"]
             stdout = stdout.replace(receipt_id, "<UUIDv4>", 1)
-        if proc.returncode == 0 and case["name"].endswith("/text"):
+        if proc.returncode == 0 and "--format=text" in case["argv"]:
             # Progress timestamps measure this invocation, not a recipe result.
-            stderr = re.sub(r"(?m)^((?:\[render\] ✓ complete|▶ Initialized)[^\n]*) "
+            stderr = re.sub(r"(?m)^((?:\[render\] ✓ complete|\[agentskills\] ✓ complete|▶ Initialized)[^\n]*) "
                             r"\((?:\d+ms|\d+(?:\.\d+)?s)\)$", r"\1 (<elapsed>)", stderr)
         answer: Answer = {
             "argv": case["argv"], "code": proc.returncode,

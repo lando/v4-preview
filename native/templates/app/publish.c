@@ -649,3 +649,132 @@ done:
     return 1;
 #endif
 }
+
+#if defined(__linux__)
+enum { SKILL_ABSENT, SKILL_IO, SKILL_PATH, SKILL_STALE, SKILL_PRESENT };
+static const char skill_name[] = "SKILL.md";
+static const char *const skill_parts[] = {".agents", "skills", "lando"};
+
+static int skill_parent(const char *root, bool create) {
+    int dir = open_init_directory(root, 0);
+    for (size_t i = 0; dir >= 0 && i < sizeof skill_parts / sizeof *skill_parts; i++) {
+        int next = openat(dir, skill_parts[i], DIR_FLAGS);
+        if (next < 0 && errno == ENOENT && create) {
+            struct stat st;
+            if (!fstat(dir, &st) && (!mkdirat(dir, skill_parts[i], st.st_mode & 0777) || errno == EEXIST))
+                next = openat(dir, skill_parts[i], DIR_FLAGS);
+        }
+        close(dir);
+        dir = next;
+    }
+    return dir;
+}
+
+static uint64_t skill_parent_error(void) {
+    if (errno == ENOENT) return SKILL_ABSENT;
+    if (errno == ENOTDIR || errno == ELOOP) return SKILL_PATH;
+    return SKILL_IO;
+}
+
+static int skill_leaf(int dir) {
+    return openat(dir, skill_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+}
+
+static bool skill_parent_current(const char *path, int dir) {
+    int current = skill_parent(path, false);
+    if (current < 0) return false;
+    struct stat a, b;
+    bool same = !fstat(dir, &a) && !fstat(current, &b) &&
+        a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    close(current);
+    return same;
+}
+#endif
+
+uint64_t lando_template_skill_read_v1(const uint8_t *root, size_t root_len, uint8_t *out, size_t capacity) {
+#if defined(__linux__)
+    char path[PATH_MAX] = {0};
+    if (root_len >= sizeof path || memchr(root, 0, root_len)) return SKILL_PATH;
+    memcpy(path, root, root_len);
+    int dir = skill_parent(path, false);
+    if (dir < 0) return skill_parent_error();
+    int fd = skill_leaf(dir);
+    uint64_t result = SKILL_IO;
+    if (fd < 0) {
+        result = errno == ENOENT ? SKILL_ABSENT : errno == ELOOP ? SKILL_STALE : SKILL_IO;
+    } else {
+        struct stat st;
+        uint8_t extra;
+        if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 0) {
+            size_t size = (size_t)st.st_size;
+            result = SKILL_STALE;
+            if (!capacity || (size == capacity && exact_bytes(fd, out, size) &&
+                read(fd, &extra, 1) == 0 && skill_parent_current(path, dir) && same_directory(dir, skill_name, fd)))
+                result = SKILL_PRESENT + size;
+        }
+        close(fd);
+    }
+    close(dir);
+    return result;
+#else
+    (void)root; (void)root_len; (void)out; (void)capacity;
+    return 1;
+#endif
+}
+
+uint64_t lando_template_skill_write_v1(const uint8_t *root, size_t root_len,
+    const uint8_t *before, size_t before_len, const uint8_t *after, size_t after_len, uint64_t replace) {
+#if defined(__linux__)
+    char path[PATH_MAX] = {0};
+    if (root_len >= sizeof path || memchr(root, 0, root_len)) return SKILL_PATH;
+    memcpy(path, root, root_len);
+    int dir = skill_parent(path, true);
+    if (dir < 0) return skill_parent_error();
+    int current = -1, staged = -1;
+    uint64_t result = SKILL_IO;
+    mode_t mode = 0644;
+    if (replace) {
+        current = skill_leaf(dir);
+        struct stat st;
+        if (current < 0 || fstat(current, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+            (uint64_t)st.st_size != before_len) {
+            result = SKILL_STALE;
+            goto done;
+        }
+        mode = st.st_mode & 0777;
+    }
+    staged = openat(dir, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
+    if (staged < 0 || !write_mode(staged, after, after_len, mode)) goto done;
+    if (!skill_parent_current(path, dir)) { result = SKILL_PATH; goto done; }
+    if (replace) {
+        uint8_t token[36], buffer[4096];
+        char pending[sizeof ".lando-skill." + sizeof token];
+        if (!random_uuid(token)) goto done;
+        snprintf(pending, sizeof pending, ".lando-skill.%.*s", (int)sizeof token, (const char *)token);
+        if (linkat(staged, "", dir, pending, AT_EMPTY_PATH)) goto done;
+        size_t checked = 0;
+        for (; checked < before_len;) {
+            size_t size = before_len - checked;
+            if (size > sizeof buffer) size = sizeof buffer;
+            if (!exact_bytes(current, buffer, size) || memcmp(buffer, before + checked, size)) break;
+            checked += size;
+        }
+        if (checked != before_len || read(current, buffer, 1) != 0 ||
+            !same_directory(dir, skill_name, current) || !skill_parent_current(path, dir)) result = SKILL_STALE;
+        else if (!renameat(dir, pending, dir, skill_name) && !fsync(dir)) result = SKILL_PRESENT;
+        if (same_directory(dir, pending, staged)) unlinkat(dir, pending, 0);
+    } else if (!linkat(staged, "", dir, skill_name, AT_EMPTY_PATH)) {
+        if (!fsync(dir)) result = SKILL_PRESENT;
+    } else if (errno == EEXIST) {
+        result = SKILL_STALE;
+    }
+done:
+    if (staged >= 0) close(staged);
+    if (current >= 0) close(current);
+    close(dir);
+    return result;
+#else
+    (void)root; (void)root_len; (void)before; (void)before_len; (void)after; (void)after_len; (void)replace;
+    return 1;
+#endif
+}

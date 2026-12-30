@@ -10,6 +10,9 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
     workspace = Path(tmp) / "native"
     workspace.mkdir()
     shutil.copy(ROOT.parent / ".bun-version", tmp)
+    skill_pack = Path("engine/src/operations/agent-skills-pack.ts")
+    (Path(tmp) / skill_pack.parent).mkdir(parents=True)
+    shutil.copy(ROOT.parent / skill_pack, Path(tmp) / skill_pack)
     for file in ["catalog.json", "configure.py", "doctor_source.py", "package.lock", "recipe_catalog.py", "recipe_catalog.json",
                  "recipe_defaults.py", "recipe_defaults.json", "recipe_init_manifest.json",
                  "template_catalog.py", "template_metadata.json"]:
