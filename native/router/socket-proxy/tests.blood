@@ -1,0 +1,105 @@
+namespace socket_proxy
+
+fn fixture_units() -> Units {
+    Units { http_socket: .Absent, http_service: .Absent, https_socket: .Absent,
+        https_service: .Absent, polkit: .Absent }
+}
+
+fn fixture_snapshot(units: Units, instance: str, hop: PortState) -> Snapshot {
+    let ports = Map.new<u16, PortState>()
+    ports.insert(80, .Denied)
+    ports.insert(443, .Denied)
+    ports.insert(38080, hop)
+    ports.insert(48080, .Free)
+    ports.insert(38443, .Free)
+    Snapshot {
+        engine: Engine { provider: "lando", fingerprint: "same-data-root", instance: instance.clone(), rootless: true },
+        units: units.clone(),
+        ports,
+        proxyd: .Some("/usr/lib/systemd/systemd-socket-proxyd"),
+        systemd: true,
+    }
+}
+
+layer FixtureHost(snapshot: Snapshot): Host {
+    fn inspect(request: Request) -> Snapshot fails { Failure } { snapshot.clone() }
+    fn owner_exists(path: str) -> bool fails { Failure } { true }
+}
+
+layer CountingRunner(calls: std.sync.Shared<std.sync.Atomic<u32>>): Runner {
+    fn install(command: CheckedCommand) fails { Failure } {
+        let _ = calls.with({ count => count.fetch_add(1, .Relaxed) })
+        let argv = command.argv()
+        assert argv.len() == 3 && argv[0] == "/bin/sh" && argv[1] == "-c"
+        assert argv[2].contains("ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:38080")
+    }
+}
+
+test "a changed engine or hop cannot reach the runner after approval" {
+    let request = Request { root: "/home/test/lando", user: "test" }
+    let original = fixture_snapshot(fixture_units(), "podman-pid-A", .Free)
+    let .Some(proposal) = provide { FixtureHost(original) } { plan(request)? } else {
+        assert false
+        return
+    }
+    let approved = approve(proposal, .YesFlag)?
+    let calls = std.sync.Shared.new_atomic(0u32)
+    defer std.sync.Shared.release_atomic(move calls)
+    let later = fixture_snapshot(fixture_units(), "podman-pid-A", .Occupied)
+    provide { FixtureHost(later), CountingRunner(calls) } {
+        assert (try apply(approved)) is .Err(.Changed)
+    }
+    let replaced = fixture_snapshot(fixture_units(), "podman-pid-B", .Free)
+    provide { FixtureHost(replaced), CountingRunner(calls) } {
+        assert (try apply(approved)) is .Err(.Changed)
+    }
+    let foreign = Units { http_socket: .Regular("# external unit\n"), http_service: .Absent,
+        https_socket: .Absent, https_service: .Absent, polkit: .Absent }
+    let modified = fixture_snapshot(foreign, "podman-pid-A", .Free)
+    provide { FixtureHost(modified), CountingRunner(calls) } {
+        assert (try apply(approved)) is .Err(.Changed)
+    }
+    assert calls.with({ count => count.load(.Relaxed) }) == 0
+    provide { FixtureHost(original), CountingRunner(calls) } { apply(approved)? }
+    assert calls.with({ count => count.load(.Relaxed) }) == 1
+}
+
+test "unmarked and unsafe units are refused before they can be approved" {
+    let request = Request { root: "/home/test/lando", user: "test" }
+    for artifact in [Artifact.Regular("unmarked"), Artifact.Unsafe] {
+        let units = Units { http_socket: artifact.clone(), http_service: .Absent,
+            https_socket: .Absent, https_service: .Absent, polkit: .Absent }
+        let snapshot = fixture_snapshot(units, "podman-pid-A", .Free)
+        assert (provide { FixtureHost(snapshot) } { try plan(request) }) is .Err(.ForeignUnit)
+    }
+}
+
+test "another data root's stamped helper is not offered for takeover" {
+    let request = Request { root: "/home/test/lando", user: "test" }
+    let units = Units {
+        http_socket: .Regular("# lando-proxy-socket-helper\n# lando-data-root: \"/home/other/lando\"\n"),
+        http_service: .Absent, https_socket: .Absent, https_service: .Absent, polkit: .Absent,
+    }
+    let snapshot = fixture_snapshot(units, "podman-pid-A", .Free)
+    assert (provide { FixtureHost(snapshot) } { try plan(request) }) is .Err(.ForeignUnit)
+}
+
+test "unattributed legacy units need terminal consent and are never run with yes" {
+    let request = Request { root: "/home/test/lando", user: "test" }
+    let units = Units { http_socket: .Regular("# lando-proxy-socket-helper\n"), http_service: .Absent,
+        https_socket: .Absent, https_service: .Absent, polkit: .Absent }
+    let snapshot = fixture_snapshot(units, "podman-pid-A", .Free)
+    let .Some(proposal) = provide { FixtureHost(snapshot) } { plan(request)? } else {
+        assert false
+        return
+    }
+    let calls = std.sync.Shared.new_atomic(0u32)
+    defer std.sync.Shared.release_atomic(move calls)
+    provide { FixtureHost(snapshot), CountingRunner(calls) } {
+        assert (try { apply(approve(proposal, .YesFlag)?)? }) is .Err(.LegacyUnit)
+        assert (try { apply(approve(proposal, .Decline)?)? }) is .Err(.NotApproved)
+        assert calls.with({ count => count.load(.Relaxed) }) == 0
+        apply(approve(proposal, .Terminal)?)?
+        assert calls.with({ count => count.load(.Relaxed) }) == 1
+    }
+}

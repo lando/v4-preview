@@ -184,3 +184,20 @@ fn managed_identity(proof: ManagedEngine) -> EngineIdentity needs { std.sys.Fs }
     let fingerprint = identity_fingerprint(["podman", name, storage])
     EngineIdentity { fingerprint, endpoint: proof.paths.provider_socket_path.clone() }
 }
+
+pub struct ManagedEngineObservation {
+    pub fingerprint: str,
+    pub instance: str,
+    pub rootless: bool,
+}
+
+pub fn observe_managed_engine(paths: state.Paths) -> ManagedEngineObservation
+    needs { std.sys.Fs, std.sys.Unix, std.sys.Net } fails { Failure } {
+    let proof = verify_managed(paths)?
+    let identity = managed_identity(proof)?
+    ManagedEngineObservation {
+        fingerprint: identity.fingerprint,
+        instance: "${proof.launch.pid}:${proof.launch.start}:${proof.serving.pid}:${proof.serving.start}:${proof.socket.dev}:${proof.socket.inode}:${proof.socket.inode_hi}:${proof.record.digest}",
+        rootless: proof.peer.uid != 0,
+    }
+}

@@ -1,0 +1,231 @@
+namespace socket_proxy
+
+@derive(Copy, Eq, Show)
+pub enum PortState { Free, Denied, Occupied, RouterOwned, HelperOwned, Unknown }
+
+@derive(Eq)
+pub struct Engine {
+    pub provider: str,
+    pub fingerprint: str,
+    pub instance: str,
+    pub rootless: bool,
+}
+
+pub enum Artifact {
+    Absent,
+    Regular(str),
+    Unsafe,
+    Unreadable,
+}
+
+pub struct Units {
+    pub http_socket: Artifact,
+    pub http_service: Artifact,
+    pub https_socket: Artifact,
+    pub https_service: Artifact,
+    pub polkit: Artifact,
+}
+
+pub struct Request {
+    pub root: str,
+    pub user: str,
+    pub bind_address: str = "127.0.0.1",
+    pub http: u16 = 80,
+    pub https: u16 = 443,
+    pub http_hops: Vec<u16> = [38080, 48080, 58080],
+    pub https_hops: Vec<u16> = [38443, 48443, 58443],
+}
+
+pub struct Snapshot {
+    pub engine: Engine,
+    pub units: Units,
+    pub ports: Map<u16, PortState>,
+    pub proxyd: Option<str>,
+    pub systemd: bool,
+    pub engine_denied: bool = false,
+}
+
+pub service Host {
+    fn inspect(request: Request) -> Snapshot fails { Failure }
+    fn owner_exists(path: str) -> bool fails { Failure }
+}
+
+pub service Runner {
+    fn install(command: CheckedCommand) fails { Failure }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Failure { NotObserved, InvalidRequest, ForeignUnit, LegacyUnit, NoHops, Changed, NotApproved, InstallFailed }
+
+pub fn Failure.message(error: Failure) -> str {
+    match error {
+        .NotObserved => "Lando could not prove the port helper's host state.",
+        .InvalidRequest => "The port helper request cannot be represented safely.",
+        .ForeignUnit => "Lando cannot use the port helper because its files belong to another install or their ownership could not be proven.",
+        .LegacyUnit => "Lando cannot use the port helper from an older Lando build.",
+        .NoHops => "No proven free router hop pair is available.",
+        .Changed => "The engine, ports, or helper files changed after approval. Lando changed nothing.",
+        .NotApproved => "The port helper change was not approved.",
+        .InstallFailed => "Installing the port helper failed.",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Consent { Standard, InteractiveOnly }
+
+@derive(Copy, Eq, Show)
+pub enum Decision { Decline, YesFlag, Terminal }
+
+@derive(Eq)
+enum Ownership { Absent, Owned, RemovedOwner(str), Legacy }
+
+@derive(Eq)
+enum Stamp { Missing, Owner(str), Unreadable }
+
+pub struct Proposal {
+    priv request: Request,
+    priv engine: Engine,
+    priv ports: Map<u16, PortState>,
+    priv http_target: u16,
+    priv https_target: u16,
+    priv consent: Consent,
+    priv script: str,
+}
+
+pub struct ApprovedProposal {
+    priv proposal: Proposal,
+}
+
+pub struct CheckedCommand {
+    priv script: str,
+}
+
+pub fn Proposal.consent(proposal: Proposal) -> Consent { proposal.consent }
+
+pub fn Proposal.argv(proposal: Proposal) -> Vec<str> { ["/bin/sh", "-c", proposal.script.clone()] }
+
+pub fn CheckedCommand.argv(command: CheckedCommand) -> Vec<str> { ["/bin/sh", "-c", command.script.clone()] }
+
+pub fn approve(proposal: Proposal, decision: Decision) -> ApprovedProposal fails { Failure } {
+    match decision {
+        .Decline => fail .NotApproved,
+        .YesFlag if proposal.consent is .InteractiveOnly => fail .LegacyUnit,
+        .YesFlag | .Terminal => ApprovedProposal { proposal: proposal.clone() },
+    }
+}
+
+pub fn apply(approved: ApprovedProposal) needs { Host, Runner } fails { Failure } {
+    let prior = approved.proposal
+    let .Ok(.Some(fresh)) = try plan(prior.request) else { fail .Changed }
+    if fresh.engine != prior.engine || fresh.ports != prior.ports || fresh.consent != prior.consent ||
+        fresh.http_target != prior.http_target || fresh.https_target != prior.https_target ||
+        fresh.script != prior.script { fail .Changed }
+    Runner.install(CheckedCommand { script: fresh.script.clone() })?
+}
+
+fn stamp(content: str, polkit: bool) -> Stamp fails { Failure } {
+    let marker = if polkit { "// lando-proxy-socket-helper" } else { "# lando-proxy-socket-helper" }
+    let prefix = if polkit { "// lando-data-root:" } else { "# lando-data-root:" }
+    let marked = false
+    let owner: Option<str> = .None
+    for line in content.split("\n") {
+        if line == marker { marked = true }
+        if !line.starts_with("# lando-data-root:") && !line.starts_with("// lando-data-root:") { continue }
+        if owner.is_some() || !line.starts_with(prefix) { fail .ForeignUnit }
+        let raw = line[prefix.len()..].trim()
+        let root = std.json.decode<str>(raw) ?? fail .ForeignUnit
+        if !root.starts_with("/") || root.contains("\0") { fail .ForeignUnit }
+        owner = .Some(root)
+    }
+    if !marked { fail .ForeignUnit }
+    if owner is .Some(root) { .Owner(root) } else { .Missing }
+}
+
+fn classify(request: Request, units: Units) -> Ownership needs { Host } fails { Failure } {
+    let all = artifacts(units)
+    let seen: Option<Stamp> = .None
+    for i in 0..all.len() {
+        let value: Stamp = match all[i] {
+            .Absent => continue,
+            .Regular(text) => stamp(text, i == 4)?,
+            .Unreadable if i == 4 => .Unreadable,
+            .Unsafe | .Unreadable => fail .ForeignUnit,
+        }
+        if value is .Unreadable {
+            if seen.is_none() { fail .ForeignUnit }
+            continue
+        }
+        if seen is .Some(previous) && previous != value { fail .ForeignUnit }
+        seen = .Some(value.clone())
+    }
+    match seen {
+        .None => .Absent,
+        .Some(.Owner(root)) if root == request.root => .Owned,
+        .Some(.Owner(root)) => {
+            if Host.owner_exists(root)? { fail .ForeignUnit }
+            .RemovedOwner(root.clone())
+        },
+        .Some(.Missing) => .Legacy,
+        .Some(.Unreadable) => fail .ForeignUnit,
+    }
+}
+
+fn valid_account(user: str) -> bool {
+    if user.is_empty() { return false }
+    for c in user.chars() {
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95 || c == 45 || c == 46) {
+            return false
+        }
+    }
+    true
+}
+
+fn state_at(ports: Map<u16, PortState>, port: u16) -> PortState { ports.lookup(port) ?? .Unknown }
+
+fn first_hop(ports: Map<u16, PortState>, candidates: Vec<u16>, excluded: u16) -> u16 fails { Failure } {
+    for port in candidates {
+        if port == 0 || port == 80 || port == 443 || port == excluded { continue }
+        let state = state_at(ports, port)
+        if state is .Free || state is .RouterOwned { return port }
+    }
+    fail .NoHops
+}
+
+pub fn plan(request: Request) -> Option<Proposal> needs { Host } fails { Failure } {
+    if request.bind_address != "127.0.0.1" || request.http != 80 || request.https != 443 { return .None }
+    if !valid_account(request.user) || !request.root.starts_with("/") || request.root.contains("\0") {
+        fail .InvalidRequest
+    }
+    let facts = Host.inspect(request)?
+    if !facts.systemd { return .None }
+    let ownership = classify(request, facts.units)?
+    if facts.engine.provider.is_empty() || facts.engine.fingerprint.is_empty() || facts.engine.instance.is_empty() {
+        fail .NotObserved
+    }
+    if !facts.engine.rootless && !facts.engine_denied { return .None }
+    let low_http = state_at(facts.ports, request.http)
+    let low_https = state_at(facts.ports, request.https)
+    let takeover = ownership is .Legacy || ownership is .RemovedOwner(_)
+    if low_http is .Unknown || low_https is .Unknown || low_http is .Occupied || low_https is .Occupied {
+        fail .NotObserved
+    }
+    let served = low_http is .HelperOwned && low_https is .HelperOwned
+    // A running owned helper is not a reason to rewrite it. Retargeting needs
+    // evidence about its current hops, not just free alternative ports.
+    if ownership is .Owned && served { return .None }
+    if !(low_http is .Denied || low_https is .Denied || facts.engine_denied || takeover) { return .None }
+    let http_target = first_hop(facts.ports, request.http_hops, 0)?
+    let https_target = first_hop(facts.ports, request.https_hops, http_target)?
+    let .Some(proxyd) = facts.proxyd else { fail .NotObserved }
+    if proxyd != "/usr/lib/systemd/systemd-socket-proxyd" && proxyd != "/lib/systemd/systemd-socket-proxyd" {
+        fail .InvalidRequest
+    }
+    let script = install_script(Install {
+        request: request.clone(), ownership: ownership.clone(), facts: facts.units.clone(),
+        proxyd: proxyd.clone(), http_target, https_target,
+    })?
+    .Some(Proposal {
+        request: request.clone(), engine: facts.engine.clone(), ports: facts.ports.clone(),
+        http_target, https_target, consent: if ownership is .Legacy { .InteractiveOnly } else { .Standard }, script,
+    })
+}

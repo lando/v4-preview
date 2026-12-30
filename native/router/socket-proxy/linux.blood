@@ -1,0 +1,132 @@
+namespace socket_proxy
+
+fn observe_engine(paths: state.Paths) -> Engine
+    needs { std.sys.Unix, std.sys.Net, std.sys.Fs } fails { Failure } {
+    let engine = provider_runtime.observe_managed_engine(paths) ?? fail .NotObserved
+    Engine {
+        provider: "lando",
+        fingerprint: engine.fingerprint,
+        instance: engine.instance,
+        rootless: engine.rootless,
+    }
+}
+
+fn artifact_at(path: str) -> Artifact needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Err(error) if error.kind is .NotFound => .Absent,
+        .Err(error) if error.kind is .Denied => .Unreadable,
+        .Err(_) => .Unsafe,
+        .Ok(info) if info.kind is .File => match try std.sys.Fs.read_regular_bounded_nofollow(path, 65_536) {
+            .Ok(bytes) => match try std.bytes.to_str(bytes) {
+                .Ok(text) => .Regular(text),
+                .Err(_) => .Unsafe,
+            },
+            .Err(error) if error.kind is .Denied => .Unreadable,
+            .Err(_) => .Unsafe,
+        },
+        .Ok(_) => .Unsafe,
+    }
+}
+
+fn helper_listens(unit: str, fragment: str, port: u16) -> bool needs { std.sys.Process } {
+    let result: Option<std.sys.Output> = try { .Some(platform.capture("/usr/bin/systemctl", ["show", "--no-pager",
+        "--property=ActiveState,SubState,Listen,FragmentPath,DropInPaths,NeedDaemonReload", unit.clone()],
+        "/", [], 2_000_000_000)?) } catch {
+        std.sys.IoError { .. } => .None,
+        platform.CaptureOverflow.Stdout | platform.CaptureOverflow.Stderr | platform.CaptureOverflow.Unknown => .None,
+    }
+    let .Some(out) = result else { return false }
+    if !(out.status is .Code { code: 0 }) { return false }
+    let lines = out.stdout.split("\n")
+    lines.contains("ActiveState=active") && lines.contains("SubState=listening") &&
+        lines.contains("Listen=127.0.0.1:$port (Stream)") && lines.contains("FragmentPath=$fragment") &&
+        lines.contains("DropInPaths=") && lines.contains("NeedDaemonReload=no")
+}
+
+fn bind_state(port: u16) -> PortState needs { std.sys.Net } {
+    let address = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127, 0, 0, 1]), port)
+    match try std.sys.Net.listen(address, std.sys.ListenOptions { reuse_addr: false }) {
+        .Ok(fd) => { std.sys.Net.close_quiet(move fd); .Free },
+        .Err(error) => match error.kind {
+            .Denied | .NotPermitted => .Denied,
+            .Other { code } if code == std.os.EADDRINUSE => .Occupied,
+            _ => .Unknown,
+        },
+    }
+}
+
+fn listening_in(table: str, port: u16) -> Option<bool> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(table) ?? return .None
+    for row in text.split("\n") {
+        let fields = std.text.split_whitespace(row)
+        if fields.len() < 4 || fields[3] != "0A" { continue }
+        let address = std.text.rsplit_once(fields[1], ":") ?? return .None
+        let decoded = std.enc.hex_decode_vec(std.text.ascii_lower_str(address.after)) ?? return .None
+        if decoded.len() != 2 { return .None }
+        if (decoded[0].to_u16() << 8) + decoded[1].to_u16() == port { return .Some(true) }
+    }
+    .Some(false)
+}
+
+fn preferred_state(port: u16, unit: str, path: str) -> PortState
+    needs { std.sys.Net, std.sys.Process, std.sys.Fs } {
+    let bound = bind_state(port)
+    if (bound is .Occupied || bound is .Denied) && helper_listens(unit, path, port) { return .HelperOwned }
+    // The kernel can deny the bind before checking for an existing listener.
+    if bound is .Denied {
+        return match (listening_in("/proc/net/tcp", port), listening_in("/proc/net/tcp6", port)) {
+            (.Some(true), _) | (_, .Some(true)) => .Occupied,
+            (.Some(false), .Some(false)) => .Denied,
+            _ => .Unknown,
+        }
+    }
+    bound
+}
+
+pub layer LinuxHost(installation: state.Paths): Host
+    needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Process } {
+    fn inspect(request: Request) -> Snapshot fails { Failure } {
+        let canonical = std.sys.Fs.resolve(installation.roots.user_data_root) ?? fail .NotObserved
+        if canonical != request.root { fail .Changed }
+        let engine = observe_engine(installation)?
+        let paths = artifact_paths()
+        let units = Units {
+            http_socket: artifact_at(paths[0]), http_service: artifact_at(paths[1]),
+            https_socket: artifact_at(paths[2]), https_service: artifact_at(paths[3]), polkit: artifact_at(paths[4]),
+        }
+        let ports = Map.new<u16, PortState>()
+        ports.insert(request.http, preferred_state(request.http, "lando-proxy-http.socket", paths[0]))
+        ports.insert(request.https, preferred_state(request.https, "lando-proxy-https.socket", paths[2]))
+        for hops in [request.http_hops.clone(), request.https_hops.clone()] {
+            for port in hops {
+                if !ports.contains(port) { ports.insert(port, bind_state(port)) }
+            }
+        }
+        let proxyd: Option<str> = for candidate in ["/usr/lib/systemd/systemd-socket-proxyd", "/lib/systemd/systemd-socket-proxyd"] {
+            if (try std.sys.Fs.stat(candidate)) is .Ok(info) && info.kind is .File && (info.mode & 73u16) != 0 {
+                break .Some(candidate.clone())
+            }
+        } else { .None }
+        // Also reject a replacement while we were looking at the host.
+        if observe_engine(installation)? != engine { fail .Changed }
+        Snapshot { engine, ports, units, proxyd, systemd: (std.sys.Fs.exists("/run/systemd/system") ?? false) }
+    }
+
+    fn owner_exists(path: str) -> bool fails { Failure } {
+        match try std.sys.Fs.lstat(path) {
+            .Ok(_) => true,
+            .Err(error) if error.kind is .NotFound => false,
+            .Err(_) => fail .NotObserved,
+        }
+    }
+}
+
+test "a real loopback listener is observed as occupied" {
+    provide { std.sys.Net.Live } {
+        let address = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_octets([127, 0, 0, 1]), 0)
+        let listener = std.sys.Net.listen(address, std.sys.ListenOptions { reuse_addr: false })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        assert bind_state(port) == .Occupied
+    }
+}
