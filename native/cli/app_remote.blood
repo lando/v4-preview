@@ -1,0 +1,78 @@
+namespace lando
+
+fn app_remote(id: str, inv: Invocation) -> support.Response needs {
+    std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, ConfigEditFiles, EnvironmentNames, state.StateHost } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    let remote = input.values("remote").get_cloned(0)
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(value) => value,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(value) => value,
+        .Err(error) => return error,
+    }
+    try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+        error => return app_load_failure(id, inv, root, error),
+    }
+    let report = landofile.load(.OnDisk { root: root.clone() })
+    let .Ready(app) = report.outcome else { return unsupported(inv) }
+    for dep in app.dependencies {
+        if dep is .HostEnvironment(name) && std.sys.Env.var(name).is_some() { return unsupported(inv) }
+    }
+    let redacted = ui.redactor([]).value(app.document) ?? return unsupported(inv)
+    if id == "app:remote:list" { return remote_list(id, inv, redacted, remote) }
+    if !edit_environment() { return unsupported(inv) }
+    let name = input.positionals.get_cloned(0) ?? (remote ?? "default")
+    let source_name = input.positionals.get_cloned(1) ?? "local"
+    let config = std.json.object()
+    config.push("source", .Str(source_name))
+    let config = config.finish()
+    for part in input.values("set") {
+        let eq = part.find("=") ?? 0
+        if eq == 0 { continue }
+        config = landofile.object_put(config, part[..eq].clone(), .Str(part[eq+1..part.len()].clone()))
+    }
+    let .Some(source) = edit_source(root) else { return unsupported(inv) }
+    for body in [source.canonical.clone(), source.local.clone()] {
+        let .Some(tree) = edit_authored(body) else { return unsupported(inv) }
+        if landofile.object_get(tree, "variants").is_some() || landofile.object_get(tree, "includes").is_some() {
+            return unsupported(inv)
+        }
+    }
+    let key = "remotes[${std.json.encode(name)}]"
+    if config_selector(edit_authored(source.local) ?? .Null, key) is .Ok(.Some(_)) { return unsupported(inv) }
+    let file = std.path.join(root, ".lando.yml")
+    let write = ConfigWrite { root, file: file.clone(), local: false, dry: false, source }
+    let .Some(candidate) = key_candidate(write, "set", key, .Set(config)) else {
+        return write_rejected(id, inv, file, "The remote is not valid for the Landofile.")
+    }
+    let safe_name = ui.redactor([]).text(name)
+    let result = std.json.object()
+    result.push("app", .Str((landofile.object_get(redacted, "name") ?? .Null).as_str() ?? "app"))
+    result.push("remote", .Str(safe_name.clone()))
+    result.push("file", .Str(file))
+    result.push("config", candidate.value ?? .Null)
+    if settle_config_write(id, inv, write, candidate) is .Some(error) { return error }
+    safe_config_result(id, inv, result.finish(), "added: $safe_name")
+}
+
+priv fn remote_list(id: str, inv: Invocation, document: std.json.Value, remote: Option<str>) -> support.Response {
+    let rows = std.buf.new<std.json.Value>()
+    let lines: Vec<str> = []
+    if landofile.object_get(document, "remotes") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            let name = keys[i]
+            if remote is .Some(wanted) && wanted != name { continue }
+            let .Some(source) = (landofile.object_get(values[i], "source") ?? .Null).as_str() else { return unsupported(inv) }
+            let row = std.json.object()
+            row.push("name", .Str(name.clone()))
+            row.push("config", values[i].clone())
+            rows.push(row.finish())
+            lines.push("${ui.escape_diagnostic(name)}\t${ui.escape_diagnostic(source)}")
+        }
+    }
+    safe_config_result(id, inv, .List(rows), if lines.is_empty() { "No remotes configured." } else { std.text.join(lines, "\n") })
+}

@@ -1,0 +1,11 @@
+name: service-reads
+services:
+  web:
+    type: node:22
+    working_dir: "/srv/{{ services.db.creds.user }}"
+    labels: { database: "{{ services.db.creds.database }}" }
+    extra_hosts: ["db.test:{{ services.db.port }}"]
+    stop_signal: "{{ default(services.none.port, 'SIGINT') }}"
+    logging: { driver: "json-file", options: { tag: "{{ services.db.port }}" } }
+  db: { type: postgres, creds: { user: reader } }
+  copy: { type: mysql, creds: { user: "{{ services.db.creds.user }}" } }

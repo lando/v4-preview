@@ -27,6 +27,10 @@ case "$*" in
         touch "$HOME/ticket";;
     '-k') rm -f "$HOME/ticket";;
     *)
+        if [ "$1" = '-A' ] && [ ! -f "$HOME/ticket" ]; then
+            test "$("$SUDO_ASKPASS")" = fixture-secret
+            touch "$HOME/ticket"
+        fi
         test -f "$HOME/ticket"
         case "$3" in
             /usr/bin/tee)
@@ -86,25 +90,39 @@ def drive(home: Path, answers: tuple[bytes, ...]) -> tuple[int, bytes]:
         os.close(master)
 
 
-for name, answers, expires, expected in [
-    ("password", (b"fixture-secret\n",), False, 0),
-    ("wrong password", (b"wrong\n",), False, 1),
-    ("Ctrl-C before installation", (b"\x03",), False, 130),
-    ("askpass", (), False, 0),
-    ("ticket expiry after writing the anchor", (b"fixture-secret\n", b"fixture-secret\n"), True, 0),
+for name, answers, cached, expires, expected in [
+    ("password", (b"fixture-secret\n",), False, False, 0),
+    ("wrong password", (b"wrong\n",), False, False, 1),
+    ("Ctrl-C before installation", (b"\x03",), False, False, 130),
+    ("askpass", (), False, False, 0),
+    ("ticket expiry after writing the anchor", (b"fixture-secret\n", b"fixture-secret\n"), False, True, 0),
+    ("pre-existing ticket stays valid", (), True, False, 0),
+    ("pre-existing ticket expires on the terminal", (b"fixture-secret\n",), True, True, 0),
+    ("pre-existing ticket expires with askpass", (), True, True, 0),
 ]:
     with TemporaryDirectory(dir="/tmp/opencode", prefix="bl-sudo-pty-") as directory:
         home = Path(directory)
+        if cached:
+            (home / "ticket").touch()
         if expires:
             (home / "expire-after-tee").touch()
         status, output = drive(home, answers)
         assert status == expected, (name, status, output)
-        assert not (home / "ticket").exists(), name
+        assert (home / "ticket").exists() == (cached and not expires), name
+        if cached:
+            argv = (home / "argv").read_text().splitlines()
+            assert argv.count("-k") == int(expires), (name, argv)
+            if expires:
+                write_index = next(i for i, args in enumerate(argv) if "/usr/bin/tee" in args)
+                refresh, renewal = argv[write_index + 1:write_index + 3]
+                assert refresh == "-n -v", argv
+                assert renewal == "-v" if answers else renewal.startswith("-A -- /usr/bin/chmod "), argv
         if status == 0:
             assert (home / "refreshed").exists(), name
             assert (home / "anchor.pem").read_bytes() == (home / ".local/share/mkcert/rootCA.pem").read_bytes()
         else:
             assert not (home / "anchor.pem").exists(), name
-            assert not (home / ".local").exists(), name
+            left = [str(path.relative_to(home)) for path in (home / ".local").rglob("*") if not path.is_dir()]
+            assert left == [".local/share/lando/in-use.lck"], (name, left)
         print(f"{name}: passed")
 PY

@@ -6,6 +6,13 @@ pub struct Mark {
     pub column: u64 = 1,
 }
 
+@derive(Copy)
+priv struct SourceSpan {
+    at: Mark,
+    start: u64,
+    end: u64,
+}
+
 // yaml.Doc exposes preorder ids and decoded scalars but no source offsets.
 // Follow its structure with one forward cursor. Columns count UTF-16 units
 // like the SDK, even though Blood addresses strings by byte.
@@ -13,9 +20,16 @@ priv struct SourceCursor {
     text: view str,
     file: str,
     layer: str,
+    mode: ParseMode = .Canonical,
     pos: u64 = 0,
     here: Mark = Mark {},
-    locations: Vec<Mark> = Vec.new<Mark>(),
+    locations: Vec<SourceSpan> = Vec.new<SourceSpan>(),
+}
+
+priv fn SourceCursor.point(mut c: SourceCursor) -> u64 {
+    let index = c.locations.len()
+    c.locations.push(SourceSpan { at: c.here, start: c.pos, end: c.pos })
+    index
 }
 
 priv fn SourceCursor.peek(c: SourceCursor) -> u8 {
@@ -124,7 +138,7 @@ priv fn SourceCursor.scalar(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId
         .Literal | .Folded => c.block(column)?,
         .Plain => {
             let s = tree.as_str(id) ?? ""
-            if key && !plain_key(s) { fail c.malformed() }
+            if c.mode == .Canonical && key && !plain_key(s) { fail c.malformed() }
             for i in 0..s.len() {
                 if c.peek() != s.byte(i) { fail c.malformed() }
                 c.step()
@@ -149,9 +163,10 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
         let value = child
         if mapping {
             if tree.kind(child) != .Scalar || tree.tag(child).is_some() || tree.anchor(child).is_some() { fail c.malformed() }
-            c.locations.push(entry)
+            let key = c.point()
             c.scalar(tree, child, entry.column, true)?
-            if flow { c.spaces() }
+            c.locations[key].end = c.pos
+            if flow || c.mode == .Legacy { c.spaces() }
             if c.peek() != ':' { fail c.malformed() }
             c.step()
             let .Some(v) = tree.next_child(id, child) else { fail c.malformed() }
@@ -160,7 +175,7 @@ priv fn SourceCursor.collection(mut c: SourceCursor, tree: yaml.Doc, id: yaml.No
             if c.peek() != '-' { fail c.malformed() }
             c.step()
             c.spaces()
-            if c.peek() == 0 || c.peek() == '\n' || c.peek() == '\r' || c.peek() == '#' {
+            if c.mode == .Canonical && (c.peek() == 0 || c.peek() == '\n' || c.peek() == '\r' || c.peek() == '#') {
                 let line = entry.line
                 fail c.problem(entry, "A list item needs its value on the - line at line $line",
                     "Write the item's first key or its value after the -.")
@@ -198,12 +213,12 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
             fail c.problem(c.here, "Missing value in an inline mapping.",
                 "Write each entry as key: value with a space after the colon, and null for an empty value.")
         }
-        c.locations.push(c.here)
+        let _ = c.point()
         return
     }
     let source_line = c.here.line
     c.skip()
-    if !flow && c.here.line > source_line {
+    if c.mode == .Canonical && !flow && c.here.line > source_line {
         if tree.kind(id) == .Seq && !tree.is_flow(id) && c.here.column <= column {
             let line = c.here.line
             let file = c.file
@@ -211,19 +226,22 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
         }
         if c.peek() == '&' || tree.kind(id) == .Scalar { fail c.malformed() }
     }
-    c.locations.push(c.here)
+    let node = c.point()
     while c.peek() == '&' || c.peek() == '!' {
         if c.peek() == '!' {
             let start = c.pos
             let at = c.here
             c.reference()
             let tag = c.text[start..c.pos]
-            if flow || (tag != "!override" && tag != "!reset") {
+            if c.mode == .Canonical && (flow || (tag != "!override" && tag != "!reset")) {
                 fail c.problem(at, "YAML tags are supported only as !override or !reset on the values of block mapping keys.",
                     "Write the mapping as an indented block and tag the key's value, or !override the containing value.")
             }
         } else { c.reference() }
-        if empty { return }
+        if empty {
+            c.locations[node].end = c.pos
+            return
+        }
         c.skip()
     }
     match tree.kind(id) {
@@ -232,10 +250,11 @@ priv fn SourceCursor.value(mut c: SourceCursor, tree: yaml.Doc, id: yaml.NodeId,
         .Alias => c.reference(),
         .Doc => fail c.malformed(),
     }
+    c.locations[node].end = c.pos
 }
 
-pub fn marks(tree: yaml.Doc, content: str, file: str, layer: str) -> Vec<Mark> fails { Diagnostic } {
-    let c = SourceCursor { text: content, file: file.clone(), layer: layer.clone() }
+priv fn source_spans(tree: yaml.Doc, content: str, file: str, layer: str, mode: ParseMode) -> Vec<SourceSpan> fails { Diagnostic } {
+    let c = SourceCursor { text: content, file: file.clone(), layer: layer.clone(), mode }
     if content.len() >= 3 && content.byte(0) == 239 && content.byte(1) == 187 && content.byte(2) == 191 { c.pos = 3 }
     c.skip()
     if c.here.column != 1 && c.peek() != 0 {
@@ -243,12 +262,20 @@ pub fn marks(tree: yaml.Doc, content: str, file: str, layer: str) -> Vec<Mark> f
         fail c.problem(c.here, "Malformed YAML indentation at line $line", "Correct the YAML syntax in $file at line $line.")
     }
     if tree.doc_count() > 0 {
-        c.locations.push(c.here)
+        let _ = c.point()
         if tree.root_id() is .Some(root) { c.value(tree, root, 1, false)? }
     }
     c.skip()
     if c.peek() != 0 || c.locations.len() != tree.node_count() { fail c.malformed() }
     move c.locations
+}
+
+pub fn marks(tree: yaml.Doc, content: str, file: str, layer: str) -> Vec<Mark> fails { Diagnostic } {
+    document_marks(tree, content, file, layer, .Canonical)?
+}
+
+priv fn document_marks(tree: yaml.Doc, content: str, file: str, layer: str, mode: ParseMode) -> Vec<Mark> fails { Diagnostic } {
+    [span.at for span in source_spans(tree, content, file, layer, mode)?]
 }
 
 fn check_lines(content: str, node: Node) fails { Diagnostic } {

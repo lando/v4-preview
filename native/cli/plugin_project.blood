@@ -1,0 +1,100 @@
+namespace lando
+
+shareable extern service ProjectReader {
+    fn project(root: [u8], path: [u8], mut bytes: [u8]) -> u64 = "lando_plugin_project"
+}
+
+priv fn plugin_app_root(roots: sdk.PluginRoots) -> str fails { sdk.PluginError } {
+    let dir = std.path.parent(roots.app ?? fail .Document) ?? fail .Document
+    std.path.parent(dir) ?? fail .Document
+}
+
+priv fn project_bytes(root: str, path: str, limit: u64) -> Option<Vec<u8>>
+    needs { ProjectReader } fails { sdk.PluginError } {
+    let bytes = std.bytes.Bytes.zeroed(limit)
+    let size = ProjectReader.project(root, path, mut bytes.slice_mut(0, bytes.len()))
+    if size == 0 || size > bytes.len() + 2 { fail .Document }
+    if size == 1 { return .None }
+    bytes.truncate(size - 2)
+    .Some(bytes.into_vec())
+}
+
+priv fn plugin_project(root: str, path: str, limit: u64) -> Option<str>
+    needs { ProjectReader } fails { sdk.PluginError } {
+    let .Some(bytes) = project_bytes(root, path, limit)? else { return .None }
+    .Some(std.bytes.to_str(bytes) ?? fail .Document)
+}
+
+// The Landofile reader opens the resolved path with no-follow. Reject
+// redirection before that open, even if the link stays inside the app.
+priv layer ProjectSources(move root: str, move data: str): std.sys.Fs needs { std.sys.Fs, ProjectReader } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        let physical = std.sys.Fs.resolve(path)?
+        // The journal resolves its data root separately from project inputs.
+        let journal = path == data || data.starts_with("$path/")
+        if !journal && (physical != path || path != root && !path.starts_with("$root/")) {
+            fail std.sys.IoError { kind: .Denied, path: path.clone() }
+        }
+        physical
+    }
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let prefix = "$root/"
+        if path.starts_with(prefix) {
+            if (try project_bytes(root, path[prefix.len()..].clone(), 1048576)) is .Ok(.Some(bytes)) { return bytes }
+        }
+        fail std.sys.IoError { kind: .Denied, path: path.clone() }
+    }
+    ..
+}
+
+// A package name selects data, not authority. Only the user consent store
+// can activate the selected digest for this canonical root.
+priv fn project_roots(move roots: sdk.PluginRoots) -> sdk.PluginRoots
+    needs { ProjectReader, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
+    if roots.app.is_none() { return roots }
+    project_source(move roots)?.0
+}
+
+priv fn project_source(move roots: sdk.PluginRoots) -> (sdk.PluginRoots, landofile.LoadScoped)
+    needs { ProjectReader, std.sys.Fs, std.sys.Env, state.StateHost } fails { sdk.PluginError } {
+    roots.project = plugin_app_root(roots)?
+    let data = std.path.parent(roots.user) ?? fail .Scope
+    let report = provide { ProjectSources(roots.project.clone(), data) } { landofile.load(.OnDisk { root: roots.project.clone() }) }
+    let .Ready(loaded) = report.outcome else { fail .Document }
+    for dependency in loaded.dependencies {
+        match dependency {
+            .LocalFile { .. } => {},
+            .HostEnvironment { .. } | .Include { .. } => fail .Capability,
+        }
+    }
+    if landofile.object_get(loaded.document, "x-lando-plugins") is .Some(raw) {
+        let names = std.json.decode<Vec<str>>(raw.encode()) ?? fail .Document
+        for name in names {
+            if name.trim().is_empty() || roots.selected.contains(name) { fail .Document }
+            roots.selected.push(name.clone())
+        }
+    }
+    if landofile.object_get(loaded.document, "x-lando-post-start") is .Some(raw) {
+        roots.tasks = std.json.decode<Vec<str>>(raw.encode()) ?? fail .Document
+        if roots.tasks.len() > 16 { fail .Limit }
+    }
+    let document = landofile.object_remove(loaded.document, "x-lando-plugins")
+    roots.document = .Some(landofile.object_remove(document, "x-lando-post-start"))
+    (roots, loaded)
+}
+
+priv fn plugin_document(roots: sdk.PluginRoots) -> std.json.Value fails { sdk.PluginError } {
+    roots.document.clone() ?? fail .Document
+}
+
+// Ordinary projects use the lifecycle loader. It must reject a selection
+// that could not be loaded through the stricter plugin source boundary.
+priv fn selected_source() -> Option<(trust.ProjectRoot, sdk.PluginRoots, landofile.LoadScoped)>
+    needs { ProjectReader, InstalledRegistry, std.sys.Fs, std.sys.Env, state.StateHost } {
+    let base = plugin_roots() ?? return .None
+    let path = plugin_app_root(base) ?? return .None
+    let .Ok(pin) = trust.observe_project_root(path) else { return .None }
+    let (roots, document) = project_source(move base) ?? return .None
+    if roots.selected.is_empty() && roots.tasks.is_empty() { return .None }
+    .Some((pin, roots, document))
+}

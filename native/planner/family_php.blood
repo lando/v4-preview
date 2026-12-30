@@ -312,7 +312,7 @@ fn php_add_apache_build_steps(config: ServiceConfig, tls_enabled: bool, mut draf
 }
 
 fn php_add_ini_and_config_mounts(ctx: PlannerContext, config: ServiceConfig, version: str, policy: PhpPolicy, xdebug: PhpXdebugChoice, mut draft: ServiceDraft) {
-    let ini = php_ini_render("", config.ini.clone(), policy.artifact_source.clone(), policy.base_reason.clone())
+    let ini = php_ini_render("", config.ini.clone(), policy.base_reason.clone())
     if ini.has_value {
         let _ = add_inline_file(mut draft, php_settings_ini_path(), ini.text)
     }
@@ -616,7 +616,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
             return .Err(unused_allow_override(draft.name))
         }
     }
-    let ini = php_ini_render(draft.name.clone(), config.ini.clone(), policy.artifact_source.clone(), policy.base_reason.clone())
+    let ini = php_ini_render(draft.name.clone(), config.ini.clone(), policy.base_reason.clone())
     match ini.issue {
         .Some(issue) => return .Err(issue),
         .None => {},
@@ -636,7 +636,7 @@ fn php_resolve_inner(ctx: PlannerContext, config: ServiceConfig, mut draft: Serv
             }
         }
     }
-    let config_file = php_config_file(draft.name.clone(), config.config_files.clone(), policy.artifact_source.clone())?
+    let config_file = php_config_file(draft.name.clone(), config.config_files.clone(), policy.base_reason.clone())?
     if ini.has_value {
         mount_target_free(config, ["services", draft.name.clone(), "ini"], php_settings_ini_path(), "writes this service's ini: settings",
             "Mount individual files into /usr/local/etc/php/conf.d instead of the directory, or move these settings into your own mounted file and remove ini:.")?

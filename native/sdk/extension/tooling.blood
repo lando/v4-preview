@@ -1,0 +1,82 @@
+namespace sdk
+
+pub struct ServiceAction {
+    pub owner: RequestOwner
+    pub exec: ServiceArgv
+    pub user: Option<str> = .None
+    pub dir: Option<str> = .None
+    pub effect: str
+    pub tooling: bool = false
+}
+
+pub fn RequestOwner.service_action(owner: RequestOwner, kind: str, request: DeclaredRequest)
+    -> ServiceAction fails { PluginError } {
+    ServiceAction { owner: owner.clone(), exec: request.exec.clone() ?? fail .Capability,
+        effect: effect(kind, owner.command, request, owner.target).digest }
+}
+
+pub fn ServiceAction.check(action: ServiceAction, plugins: Plugins) needs { PluginStore } fails { PluginError } {
+    plugins.recheck(action.owner)?
+    let key = action.owner.registration ?? fail .Untrusted
+    if !PluginStore.approved(key, .Effects { app: action.owner.project.clone(), digest: action.effect.clone(),
+        target: action.owner.target.clone() })? {
+        fail .Capability
+    }
+}
+
+pub fn ServiceAction.approve_tool(action: ServiceAction, edit: Edit) needs { PluginStore } fails { PluginError } {
+    let key = action.owner.registration ?? fail .Untrusted
+    let .Grant { digest, approval } = edit.action else { fail .Arguments }
+    let .Effects { app, digest: grant, target } = approval else { fail .Arguments }
+    if edit.scope != key.scope || edit.name != key.name || digest != key.digest ||
+        grant != action.effect || app != action.owner.project || target != action.owner.target { fail .Capability }
+    PluginStore.approve(key, approval)?
+}
+
+@derive(std.Json)
+priv struct ToolGrant {
+    kind: str = "tooling"
+    owner: str
+    name: str
+    exec: ServiceArgv
+    user: Option<str>
+    dir: Option<str>
+}
+
+pub fn ServiceAction.review(action: ServiceAction) -> std.json.Value fails { PluginError } {
+    let item = std.json.object()
+    item.push("owner", .Str(action.owner.name.clone()))
+    item.push("effect", .Str(action.effect.clone()))
+    item.push("exec", std.json.Value.parse(std.json.encode(action.exec)) ?? fail .Document)
+    if action.user is .Some(user) { item.push("user", .Str(user.clone())) }
+    if action.dir is .Some(dir) { item.push("dir", .Str(dir.clone())) }
+    item.finish()
+}
+
+priv fn add_tools(package: PackageSnapshot, service: str, defaults: ServiceDefaults, mut tools: Vec<ServiceAction>) {
+    for tool in defaults.tooling {
+        let owner = request_owner(package, tool.name)
+        let item = ToolGrant { owner: owner.name.clone(), name: tool.name.clone(),
+            exec: ServiceArgv { service: service.clone(), argv: tool.cmd.clone() },
+            user: tool.user.clone(), dir: tool.dir.clone() }
+        let digest = std.enc.hex_str(std.crypto.sha256("${owner.target}${std.json.encode(item)}"))
+        tools.push(ServiceAction { owner, exec: item.exec, user: item.user, dir: item.dir, effect: digest, tooling: true })
+    }
+}
+
+// Use the already materialized edits. Resolving a worker a second time here
+// could authorize different bytes from the ones that won planning.
+pub fn Plugins.tools(plugins: Plugins, service: str, view: ContributionView) -> Vec<ServiceAction> {
+    let tools = Vec.new<ServiceAction>()
+    for row in plugins.selected {
+        if !row.info.active { continue }
+        if row.info.services.contains(view.typeId) {
+            if view.defaults is .Some(defaults) { add_tools(row.package, service, defaults, mut tools) }
+            for feature in view.serviceFeatures { add_tools(row.package, service, feature.defaults, mut tools) }
+        }
+        for feature in view.appFeatures {
+            if row.info.features.contains(feature.id) { add_tools(row.package, service, feature.defaults, mut tools) }
+        }
+    }
+    tools
+}

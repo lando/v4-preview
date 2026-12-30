@@ -50,7 +50,8 @@ fn doctor_ndjson(report: doctor.Report, completion: doctor.Completion) -> str {
 }
 
 fn doctor(id: str, inv: Invocation) -> support.Response needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio,
+    std.os.Libc, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Dns, state.StateHost } {
     let .Some(spec) = load_spec("meta:doctor") else { return not_implemented(id, inv) }
     if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
     let input = parse_command(spec, inv.rest)
@@ -85,6 +86,7 @@ fn doctor(id: str, inv: Invocation) -> support.Response needs {
         sections: sections.clone(),
         provider,
         fix: doctor_flag_true(input, "fix"),
+        terminal: std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2),
         app: doctor_flag_true(input, "app"),
         deprecations: doctor_flag_true(input, "deprecations"),
         all: doctor_flag_true(input, "all"),

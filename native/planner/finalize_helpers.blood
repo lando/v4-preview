@@ -74,12 +74,13 @@ fn build_step_value(step: BuildStepSpec) -> std.json.Value {
                     ("contextName", json_str(value.context_name)),
                     ("destination", json_str(value.destination)),
                 ])),
-                .Git { value } => items.push(json_object([
-                    ("kind", json_str("git")),
-                    ("url", json_str(value.url)),
-                    ("contextName", json_str(value.context_name)),
-                    ("destination", json_str(value.destination)),
-                ])),
+                .Git { value } => {
+                    let source: Vec<(str, std.json.Value)> = [("kind", json_str("git")), ("url", json_str(value.url))]
+                    if value.r#ref is .Some(name) { source.push(("ref", json_str(name))) }
+                    source.push(("contextName", json_str(value.context_name)))
+                    source.push(("destination", json_str(value.destination)))
+                    items.push(json_object(source))
+                },
             }
         }
         fields.push(("acquisitions", json_array(items)))

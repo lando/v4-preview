@@ -1,0 +1,5 @@
+name: reading-order
+services:
+  a: { type: node:22, environment: { USER_OF_DB: "{{ services.b.creds.user }}", FROM: "{{ services.b.connectionUrl }}" } }
+  b: { type: postgres, creds: { user: "{{ services.c.creds.user }}x" } }
+  c: { type: postgres, creds: { user: "{{ app.name }}" } }

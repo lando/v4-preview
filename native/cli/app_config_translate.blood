@@ -1,0 +1,155 @@
+namespace lando
+
+@derive(std.Json)
+priv struct TranslateCodec {
+    id: str,
+    summary: str,
+    inputKinds: Vec<str>,
+}
+
+priv fn translate_codecs() -> Vec<TranslateCodec> {
+    [
+        TranslateCodec { id: "lando4", summary: "Canonical v4 Landofile YAML decoder and expression-aware encoder.", inputKinds: ["lando4"] },
+        TranslateCodec { id: "lando3", summary: "Lando 3 Landofile set decoder.", inputKinds: ["lando3"] },
+    ]
+}
+
+priv fn list_translate_codecs(id: str, inv: Invocation) -> support.Response {
+    let codecs = translate_codecs()
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("mode", "list")
+    out.field("translators", codecs)
+    out.end_object()
+    let text = ["${codec.id}\t${std.text.join(codec.inputKinds, ", ")}\t${codec.summary}" for codec in codecs]
+    let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }
+    safe_config_result(id, inv, payload, std.text.join(text, "\n"))
+}
+
+fn translate_failure(id: str, inv: Invocation, error: landofile.TranslationSourceError) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "ConfigTranslateError", body: error.message.clone(), remediation: error.remediation.clone(),
+    }), 1)
+}
+
+@derive(std.Json)
+priv struct TranslateMatch {
+    translator: str,
+    sourceIds: Vec<str>,
+    confidence: str,
+    summary: str,
+}
+
+priv fn show_translate_detection(id: str, inv: Invocation, path: str, sources: Vec<landofile.TranslationSource>) -> support.Response {
+    let detection = landofile.detect_translation(sources)
+    let matches: Vec<TranslateMatch> = []
+    if !detection.canonical.is_empty() {
+        matches.push(TranslateMatch {
+            translator: "lando4", sourceIds: detection.canonical.clone(),
+            confidence: if detection.canonical_marked { "exact" } else { "likely" },
+            summary: translate_codecs()[0].summary.clone(),
+        })
+    }
+    if !detection.legacy.is_empty() {
+        let signals = detection.legacy_signals
+        let exact = signals.any { signal => !(signal is "compose" | "plugin-dirs" | "plugins" | "excludes") }
+        let summary = if signals.is_empty() { "Lando 3 can read these files, but nothing in them is only Lando 3." }
+            else { "Lando 3 signals: ${std.text.join(signals, ", ")}." }
+        matches.push(TranslateMatch {
+            translator: "lando3", sourceIds: detection.legacy.clone(),
+            confidence: if exact { "exact" } else if signals.is_empty() { "possible" } else { "likely" },
+            summary,
+        })
+    }
+    let out = std.json.Writer.new()
+    out.begin_object()
+    out.field_str("mode", "detect")
+    out.field_str("inputPath", path)
+    out.field("files", [source.name.clone() for source in sources])
+    out.field("matches", matches)
+    out.end_object()
+    let text = ["${row.translator}\t${row.confidence}\t${std.text.join(row.sourceIds, ", ")}" for row in matches]
+    let .Ok(payload) = try std.json.Value.parse(out.finish()) else { return not_implemented(id, inv) }
+    safe_config_result(id, inv, payload,
+        if text.is_empty() { "No config translator matches detected." } else { std.text.join(text, "\n") })
+}
+
+priv fn translate_form_conflict(id: str, inv: Invocation, layer: str, yaml: str, typescript: str) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "LandofileFormConflictError",
+        body: "Both $yaml and $typescript are present for the $layer Landofile layer.",
+        remediation: "Remove either $yaml or $typescript; each layer accepts exactly one form.",
+        extra: [ui.Detail { key: "layer", value: layer.clone() },
+            ui.Detail { key: "yamlPath", value: yaml.clone() },
+            ui.Detail { key: "typescriptPath", value: typescript.clone() }],
+    }), 1)
+}
+
+fn app_config_translate(id: str, inv: Invocation) -> support.Response
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Some(spec) = load_spec(id) else { return not_implemented(id, inv) }
+    if !format_allowed(spec, inv.format) { return unsupported_format(id, inv) }
+    let input = parse_command(spec, inv.rest)
+    if inv.json_list && !inv.has_jq { return present(.Keys { keys: schema_keys(id) }, inv) }
+    if input.values("list").contains("true") { return list_translate_codecs(id, inv) }
+    let paths = match installation_paths(["userDataRoot"]) {
+        .Ok(paths) => paths,
+        .Err(error) => return installation_root_failure(id, inv, error),
+    }
+    let root = match config_app_root(id, inv, paths) {
+        .Ok(root) => root,
+        .Err(error) => return error,
+    }
+    let write = input.values("write").contains("true")
+    let path = match landofile.translation_entry(root) {
+        .Path(path) => path,
+        .Conflict { layer, yaml, typescript } => return translate_form_conflict(id, inv, layer, yaml, typescript),
+        .Missing => return not_implemented(id, inv),
+    }
+    if write {
+        try { landofile.recover_project(root, paths.roots.user_data_root)? } catch {
+            error => return app_load_failure(id, inv, root, error),
+        }
+    }
+    let sources = try { landofile.translation_sources(root, input.values("file"))? } catch {
+        landofile.TranslationSourceError { message, remediation } =>
+            return translate_failure(id, inv, landofile.TranslationSourceError { message, remediation }),
+        landofile.Error { tag, message, remediation, file, layer, line, column, path, expression } =>
+            return app_load_failure(id, inv, root, landofile.Error { tag, message, remediation, file, layer, line, column, path, expression }),
+    }
+    if input.values("detect").contains("true") { return show_translate_detection(id, inv, path, sources) }
+    let target = input.values("to").get_cloned(0) ?? "lando4"
+    if target != "lando4" {
+        return translate_failure(id, inv, landofile.TranslationSourceError {
+            message: "Invalid --to target ${std.json.encode(target)}: an encoder is required.",
+            remediation: "Choose --to from: lando4.",
+        })
+    }
+    let from = input.values("from").get_cloned(0)
+    if from is .Some(from) {
+        if !(translate_codecs().any { codec => codec.id == from }) {
+            return translate_failure(id, inv, landofile.TranslationSourceError {
+                message: "No config translator with id ${std.json.encode(from)} is registered.",
+                remediation: "Choose an explicit translator with one of: --from lando4, --from lando3.",
+            })
+        }
+    }
+    if !input.values("file").is_empty() {
+        return not_implemented(id, inv)
+    }
+    let selected = from ?? (if landofile.detect_translation(sources).legacy_signals.is_empty() { "lando4" } else { "lando3" })
+    if selected != "lando3" { return not_implemented(id, inv) }
+    match plan_legacy_preview(root, sources) {
+        .Ready(plan) => if write { write_legacy_translation(id, inv, path, paths.roots.user_data_root, plan, sources) }
+            else { show_legacy_preview(id, inv, path, sources, plan) },
+        .RecipeRefused(error) => show_legacy_recipe_refusal(id, inv, error),
+        .Unported(file) => cli_failure(id, inv, cli_report(id, ui.Failure {
+            code: "NativeTranslationUnsupportedError",
+            body: "Native conversion cannot yet translate $file.",
+            remediation: "Use the TypeScript Lando CLI for this conversion. No project files were changed.",
+            extra: [ui.Detail { key: "file", value: file }],
+        }), 2),
+    }
+}

@@ -1,0 +1,151 @@
+namespace landofile
+
+pub struct TranslationDetection {
+    pub canonical: Vec<str> = [],
+    pub canonical_marked: bool = false,
+    pub legacy: Vec<str> = [],
+    pub legacy_signals: Vec<str> = [],
+}
+
+priv fn add_translation_signal(mut signals: Vec<str>, name: str) {
+    if !signals.contains(name) { signals.push(name.clone()) }
+}
+
+priv fn legacy_mapping(doc: config.Document, id: u64) -> bool {
+    doc.nodes[id].kind == .Object && doc.nodes[id].directive.is_empty()
+}
+
+priv fn legacy_members(doc: config.Document, id: u64, key: str) -> Vec<u64> {
+    let .Some(group) = doc.get(id, key) else { return [] }
+    if !legacy_mapping(doc, group) { return [] }
+    [child for child in doc.nodes[group].children if legacy_mapping(doc, child)]
+}
+
+priv fn legacy_text(doc: config.Document, id: Option<u64>) -> Option<str> {
+    let .Some(child) = id else { return .None }
+    let node = doc.nodes[child]
+    if node.kind == .String && node.directive.is_empty() { .Some(node.text.clone()) } else { .None }
+}
+
+priv fn translation_service_command(doc: config.Document, id: u64) -> bool {
+    if !legacy_mapping(doc, id) || doc.nodes[id].children.len() != 1 { return false }
+    let command = doc.nodes[doc.nodes[id].children[0]]
+    command.kind == .String && (command.directive is "" | "!load" | "!import")
+}
+
+priv fn legacy_version_range(doc: config.Document, root: u64) -> bool {
+    let .Some(id) = doc.get(root, "lando") else { return false }
+    let node = doc.nodes[id]
+    node.directive.is_empty() && (node.kind is .String | .Number)
+}
+
+priv fn legacy_translation_signals(doc: config.Document, root: u64) -> Vec<str> {
+    let signals: Vec<str> = []
+    if !legacy_mapping(doc, root) { return signals }
+    let marked = legacy_version_range(doc, root)
+    let has_routes = false
+    for service in legacy_members(doc, root, "services") {
+        let api = doc.get(service, "api")
+        let api3 = api is .Some(id) && doc.nodes[id].kind == .Number &&
+            doc.nodes[id].directive.is_empty() && doc.nodes[id].text == "3"
+        let kind = legacy_text(doc, doc.get(service, "type")) ?? ""
+        if api3 { add_translation_signal(mut signals, "service-api-3") }
+        if kind == "l337" { add_translation_signal(mut signals, "l337") }
+        if (api3 || api.is_none()) && (kind is "lando" | "compose") &&
+            doc.get(service, "services") is .Some(nested) && legacy_mapping(doc, nested) {
+            add_translation_signal(mut signals, "nested-services")
+        }
+        if !marked && doc.get(service, "ports") is .Some(ports) &&
+            doc.nodes[ports].kind == .Array && doc.nodes[ports].directive.is_empty() {
+            for port in doc.nodes[ports].children {
+                if legacy_text(doc, .Some(port)) is .Some(text) && (text.ends_with("/http") || text.ends_with("/https")) {
+                    add_translation_signal(mut signals, "http-port")
+                }
+            }
+        }
+        for (key, signal) in [
+            ("overrides", "service-overrides"), ("build_as_root", "build-as-root"),
+            ("run_as_root", "run-as-root"), ("build_internal", "build-internal"),
+            ("run_internal", "run-internal"), ("portforward", "service-portforward"),
+        ] {
+            if doc.get(service, key).is_some() { add_translation_signal(mut signals, signal) }
+        }
+        if doc.get(service, "routes").is_some() { has_routes = true }
+    }
+    for tool in legacy_members(doc, root, "tooling") {
+        if doc.get(tool, "options").is_some() { add_translation_signal(mut signals, "tooling-options") }
+        if doc.get(tool, "cmd") is .Some(cmd) {
+            let node = doc.nodes[cmd]
+            if node.kind == .Array && node.directive.is_empty() && !node.children.is_empty() &&
+                (node.children.all { child => translation_service_command(doc, child) }) {
+                add_translation_signal(mut signals, "tooling-service-commands")
+            }
+        }
+    }
+    for (key, signal) in [("compose", "compose"), ("pluginDirs", "plugin-dirs"), ("plugins", "plugins"), ("excludes", "excludes")] {
+        if doc.get(root, key).is_some() { signals.push(signal.clone()) }
+    }
+    if !marked && !has_routes && doc.get(root, "proxy").is_some() { signals.push("proxy") }
+    let has_config = doc.get(root, "config") is .Some(id) && legacy_mapping(doc, id)
+    if legacy_text(doc, doc.get(root, "recipe")).is_some() && (!marked || has_config || !signals.is_empty()) {
+        signals.push("recipe-name")
+    }
+    signals
+}
+
+pub fn detect_translation(sources: Vec<TranslationSource>) -> TranslationDetection {
+    let detection = TranslationDetection {}
+    let broken_canonical = false
+    let legacy_choices: Vec<(str, Vec<str>)> = []
+    let mixed = false
+    let recipe_settings = false
+    for source in sources {
+        let is_v4_layer = is_translation_layer(source.name, false)
+        let is_v3_layer = is_translation_layer(source.name, true)
+        if !is_v4_layer && !is_v3_layer { continue }
+        let doc = config.document()
+        let parsed: Option<u64> = try config.parse(mut doc, source.name, "canonical", source.text)
+        let legacy: Option<u64> = if parsed.is_some() { parsed } else {
+            doc = config.document()
+            try config.parse_legacy(mut doc, source.name, "canonical", source.text)
+        }
+        let valid = false
+        let has_version = false
+        let explicit_v4 = source.text.starts_with(r#"# yaml-language-server: $schema=https://lando.github.io/v4-preview/schemas/landofile.schema.json"#)
+        let signals: Vec<str> = []
+        if legacy is .Some(id) {
+            let value = from_config(doc, id)
+            signals = legacy_translation_signals(doc, id)
+            let recipe = object_get(value, "recipe") ?? .Null
+            let version = object_get(value, "lando") ?? .Null
+            has_version = object_has(value, "lando")
+            explicit_v4 = explicit_v4 || (object_get(recipe, "id") ?? .Null).as_str().is_some() ||
+                ((version is .Str(_) | .Number(_)) && signals.is_empty() && !object_has(value, "config"))
+            if source.name == ".lando.recipe.yml" && !object_keys(value).is_empty() { recipe_settings = true }
+        }
+        if parsed is .Some(id) { valid = (try config.decode(mut doc, id)).is_ok() }
+        if is_v4_layer {
+            if !valid { broken_canonical = true }
+            else {
+                detection.canonical.push(source.name.clone())
+                detection.canonical_marked = detection.canonical_marked || has_version
+            }
+        }
+        if !is_v3_layer { continue }
+        if source.name == ".lando.recipe.yml" {
+            if legacy.is_some() { signals.push("recipe-layer") }
+            else { recipe_settings = true }
+        } else if explicit_v4 {
+            mixed = true
+            continue
+        }
+        legacy_choices.push((source.name.clone(), signals))
+    }
+    if broken_canonical { detection.canonical = []; detection.canonical_marked = false }
+    for (name, signals) in legacy_choices {
+        if mixed && signals.is_empty() && !(name == ".lando.dist.yml" && recipe_settings) { continue }
+        detection.legacy.push(name.clone())
+        for signal in signals { add_translation_signal(mut detection.legacy_signals, signal) }
+    }
+    detection
+}

@@ -1,0 +1,3 @@
+name: host-readiness-syntax
+services:
+  web: { type: node:22, readiness: { target: host, command: "for i in 1 2; do true; done" } }

@@ -20,6 +20,9 @@ pub struct PlannerContext {
     // The entries of the app's top-level `configs` and `secrets`.
     pub configs: Option<std.json.Value> = .None,
     pub secrets: Option<std.json.Value> = .None,
+    // Whether services use the user's own SSH agent, and its GPG agent.
+    pub host_ssh_agent: bool = false,
+    pub gpg_forward: bool = false,
 }
 
 pub struct FeatureSpec {
@@ -293,7 +296,7 @@ pub fn mark_core_consumed_fields(mut draft: ServiceDraft) {
         "type", "image", "command", "entrypoint", "port", "appMount", "routes",
         "depends_on", "build", "user", "working_dir", "projectUser", "mounts",
         "ports", "environment", "storage", "volumes", "home", "tls",
-        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks",
+        "dotenv", "endpoints", "scanner", "readiness", "healthcheck", "from", "schedule", "sqlite", "extraArgs", "configFiles", "init", "pull_policy", "expose", "tmpfs", "configs", "secrets", "networks", "outboundProxy",
     ] {
         use_field(mut draft, field)
     }
@@ -377,18 +380,20 @@ pub fn planner_context(document: Document, loaded: landofile.LoadScoped, move ho
         repo_group_key: config.repo_group_key, source: loaded.entry_file.clone(), resolved_at: config.resolved_at,
         files: config.files, capabilities, provider, router_enabled,
         configs: document.configs.clone(), secrets: document.secrets.clone(),
+        host_ssh_agent: object_str(document.ssh_agent ?? json_null(), "mode") == .Some("host"),
+        gpg_forward: object_field(document.gpg_agent ?? json_null(), "forward") == .Some(.Bool { value: true }),
     }
 }
 
-pub fn command_from_value(value: Option<std.json.Value>, port: u64) -> Option<plan.CommandSpec> {
+pub fn command_from_value(value: Option<std.json.Value>) -> Option<plan.CommandSpec> {
     let .Some(raw) = value else { return .None }
     match raw {
-        .Str { value: text } => .Some(.Shell { value: apply_service_template(text, port) }),
+        .Str { value: text } => .Some(.Shell { value: text.clone() }),
         .List { items } => {
             let argv = Vec.new<str>()
             for item in items.view_of() {
                 match item {
-                    .Str { value: text } => argv.push(apply_service_template(text, port)),
+                    .Str { value: text } => argv.push(text.clone()),
                     _ => {},
                 }
             }
@@ -468,9 +473,9 @@ pub fn require_named_port(path: Vec<str>, value: i64) -> std.Result<plan.Port, I
 }
 
 pub fn prepare_authored_process(port: u64, mut draft: ServiceDraft) -> std.Result<(), Issue> {
-    if command_from_value(draft.config.command, port) is .Some(command) {
+    if command_from_value(draft.config.command) is .Some(command) {
         draft.authored_command = .Some(lower_launcher(draft, command)?)
     }
-    draft.authored_entrypoint = command_from_value(draft.config.entrypoint, port)
+    draft.authored_entrypoint = command_from_value(draft.config.entrypoint)
     .Ok(())
 }

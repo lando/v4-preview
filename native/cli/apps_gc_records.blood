@@ -1,0 +1,114 @@
+namespace lando
+
+@derive(std.Json)
+struct UnreadableJournal {
+    path: str
+    _tag: str = "StateStoreError"
+    message: str = "The accelerated-start journal could not be read (decode)."
+    remediation: str = "Restore the original journal before retrying cleanup."
+}
+
+@derive(std.Json)
+priv struct StartTarget { service: str, mountKey: str, volumeName: str, helperSpecDigest: str }
+@derive(std.Json)
+priv struct StartSession { name: str, specDigest: str }
+@derive(std.Json)
+priv struct StartJournal {
+    appRoot: str
+    appId: str
+    providerId: str
+    engineId: str
+    mountPlanDigest: str
+    phase: str
+    attemptId: str
+    targets: Vec<StartTarget>
+    sessions: Vec<StartSession>
+    services: Option<Vec<str>> = .None
+    parkedServices: Option<Vec<str>> = .None
+}
+
+fn scan_gc_journals(paths: state.Paths, selected: Option<str>, mut inventory: MissingInventory)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let dir = "${paths.roots.user_data_root}/accelerated-starts"
+    if (try install_stat(dir)) is .Ok(.None) { return }
+    if !gc_directory(dir) { inventory.report.unreadableJournals.push(UnreadableJournal { path: dir }); return }
+    let entries = std.sys.Fs.list(dir) ?? {
+        inventory.report.unreadableJournals.push(UnreadableJournal { path: dir })
+        return
+    }
+    for entry in entries {
+        let key = std.text.strip_suffix(entry.name, ".json") ?? continue
+        if !install_digest(key) { continue }
+        let bad = UnreadableJournal { path: "$dir/${entry.name}" }
+        let .Ok(.Some(raw)) = state.accelerated_start_bucket(paths, key).read() else {
+            inventory.report.unreadableJournals.push(bad)
+            continue
+        }
+        let text = state.encode_json(raw)
+        let journal = std.json.decode<StartJournal>(text) ?? {
+            inventory.report.unreadableJournals.push(bad)
+            continue
+        }
+        let addr: Vec<str> = ["user", journal.appRoot.clone()]
+        if journal.appId == "global" || selected.is_some() && selected != .Some(journal.providerId.clone()) { continue }
+        let services = journal.services ?? []
+        if !std.path.is_abs(journal.appRoot) || journal.appId.is_empty() || journal.attemptId.is_empty() ||
+            !(journal.phase is "completed" | "sessions-ready" | "preparing" | "apply-intent") ||
+            (journal.parkedServices is .Some(parked) && (parked.is_empty() || (parked.any { service => !services.contains(service) }))) ||
+            key != planner.sha256_hex(std.json.encode(std.json.encode(addr))) {
+            inventory.report.unreadableJournals.push(bad)
+            continue
+        }
+        if journal.phase == "completed" {
+            inventory.completed.insert(key.clone(), raw)
+            continue
+        }
+        let observed = inventory.report.scans.any { scan => scan.providerId == journal.providerId && scan.complete }
+        let row = missing_app(inventory, journal.appRoot, journal.appId, journal.providerId, observed)
+        row.journals.push(std.json.Value.parse(text) ?? continue)
+        if !journal.targets.is_empty() { row.fileSyncCopiesRemovable = false }
+        inventory.roots.insert(journal.appRoot.clone(), row)
+    }
+}
+
+fn sweep_gc_journals(paths: state.Paths, inventory: MissingInventory, mut report: AppsGcReport)
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let dir = "${paths.roots.user_data_root}/accelerated-starts"
+    for key in inventory.completed.keys_view() {
+        let expected = inventory.completed.lookup(key) ?? continue
+        if !gc_directory(dir) { report.unreadableJournals.push(UnreadableJournal { path: dir }); return }
+        let swept = false
+        let changed = state.accelerated_start_bucket(paths, key).mutate { current =>
+            if current is .Some(value) && state.json_eq(value, expected) {
+                swept = true
+                return state.Change.Remove
+            }
+            state.Change.Keep
+        }
+        if changed.is_err() { report.unreadableJournals.push(UnreadableJournal { path: "$dir/$key.json" }) }
+        else if swept { report.completedJournalsRemoved += 1 }
+    }
+}
+
+fn scan_gc_caches(paths: state.Paths, mut inventory: MissingInventory) needs { std.sys.Fs, state.StateHost } {
+    let dir = "${paths.roots.user_cache_root}/apps"
+    if !gc_directory(dir) { return }
+    let entries = std.sys.Fs.list(dir) ?? return
+    for entry in entries {
+        let base = "$dir/${entry.name}"
+        if !gc_directory(base) { continue }
+        let path = "$base/commands.bin"
+        let info = std.sys.Fs.lstat(path) ?? continue
+        if info.kind != .File || info.nlink != 1 || (info.mode & 0o022) != 0 { continue }
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 16_777_216) ?? continue
+        let index = cache.decode(bytes.into_vec()) ?? continue
+        let root = std.path.parent(index.file) ?? continue
+        if !ops.missing_root(paths, root) || !entry.name.ends_with("-${cache.app_root_fingerprint(root)}") { continue }
+        let row = missing_app(inventory, root, planner.normalize_app_slug(index.name, root), "", true)
+        row.appCaches = true
+        let files = inventory.caches.lookup(root) ?? []
+        files.push(PurgeItem { path, info, step: "app-cache" })
+        inventory.caches.insert(root.clone(), files)
+        inventory.roots.insert(root, row)
+    }
+}

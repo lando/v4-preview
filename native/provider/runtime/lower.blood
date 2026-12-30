@@ -169,15 +169,32 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
         .Some(value) => value,
         .None => return .None,
     }
+    if hc.kind is .None { return .Some(std.json.encode(HealthcheckWire { Test: ["NONE"] })) }
+    let checks = Vec.new<str>()
+    checks.push("CMD")
+    for part in probe_argv(plan, service, hc)? { checks.push(part.clone()) }
+    let timing = HealthcheckWire {
+        Test: checks,
+        Interval: .Some(duration_ns(hc.interval_seconds)?),
+        Timeout: .Some(duration_ns(hc.timeout_seconds)?),
+        Retries: .Some(hc.retries),
+        StartPeriod: match hc.start_period_seconds {
+            .Some(seconds) => .Some(duration_ns(seconds)?),
+            .None => .None,
+        },
+    }
+    .Some(std.json.encode(timing))
+}
+
+fn probe_argv(plan: plan.AppPlanBase, service: plan.ServicePlan, hc: plan.HealthcheckPlan) -> Vec<str> fails { Failure } {
     if hc.execution_target is .Some(.Host) || hc.user.is_some() || hc.start_interval_seconds.is_some() {
-        fail Failure.Unsupported { feature: "Service ${service.name} uses an unimplemented healthcheck setting.".clone() }
+        fail Failure.Unsupported { feature: "Service ${service.name} uses an unimplemented probe setting.".clone() }
     }
     let checks = Vec.new<str>()
     match hc.kind {
-        .None => return .Some(std.json.encode(HealthcheckWire { Test: ["NONE"] })),
+        .None => return [],
         .Command { command, target } => {
             if target.is_some() { fail Failure.Unsupported { feature: "command healthcheck listener target" } }
-            checks.push("CMD")
             for part in command_argv(command) { checks.push(part.clone()) }
         },
         .Tcp { dial, command } => {
@@ -194,7 +211,6 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
                 .Listener { listener } => listener.port.number(),
             }
             let timeout = number_text(hc.timeout_seconds)
-            checks.push("CMD")
             checks.push(CONTAINER_HELPER_PROBE.clone())
             checks.push("probe-tcp")
             checks.push("--host")
@@ -210,7 +226,6 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
         },
         .Http { url } => {
             let timeout = number_text(hc.timeout_seconds)
-            checks.push("CMD")
             checks.push(CONTAINER_HELPER_PROBE.clone())
             checks.push("probe-http")
             checks.push("--url")
@@ -219,17 +234,7 @@ fn encoded_healthcheck(plan: plan.AppPlanBase, service: plan.ServicePlan) -> Opt
             checks.push(timeout)
         },
     }
-    let timing = HealthcheckWire {
-        Test: checks,
-        Interval: .Some(duration_ns(hc.interval_seconds)?),
-        Timeout: .Some(duration_ns(hc.timeout_seconds)?),
-        Retries: .Some(hc.retries),
-        StartPeriod: match hc.start_period_seconds {
-            .Some(seconds) => .Some(duration_ns(seconds)?),
-            .None => .None,
-        },
-    }
-    .Some(std.json.encode(timing))
+    checks
 }
 
 fn duration_ns(seconds: f64) -> u64 fails { Failure } {

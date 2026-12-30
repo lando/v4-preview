@@ -60,7 +60,7 @@ fn valkey_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     .Ok(())
 }
 
-fn valkey_claims() -> Vec<str> { ["creds", "persist", "healthcheck", "readiness", "home"] }
+fn valkey_claims() -> Vec<str> { ["persist", "healthcheck", "readiness", "home"] }
 pub fn valkey_family() -> Family {
     Family { id: "valkey", base: "lando", claims: valkey_claims, resolve: valkey_family_resolve }
 }

@@ -395,7 +395,7 @@ fn validate_create_identity(service: plan.ServicePlan) fails { Failure } {
     if service.environment.len() != env_of_service(service).len() {
         fail Failure.InvalidPlan { message: "Service ${service.name} has unresolved environment values.".clone() }
     }
-    if service.parked.is_some() || service.dotenv.is_some() || service.readiness.is_some() ||
+    if service.parked.is_some() || service.dotenv.is_some() ||
         service.secret_files.is_some() || service.extensions.contains("@lando/core/build-prepare") {
         fail Failure.Unsupported { feature: "Service ${service.name} uses an unimplemented create setting.".clone() }
     }

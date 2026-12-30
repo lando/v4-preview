@@ -1,0 +1,76 @@
+namespace lando
+
+@derive(Copy, Eq)
+priv enum LegacyRecipeKind { Bundled, Hosting, Unknown, NonString, UnavailableMajor }
+
+@derive(std.Json)
+priv struct LegacyRecipeRefusal {
+    recipeId: str,
+    sourceLayer: str,
+    keyPath: Vec<str> = ["recipe"],
+    reason: str,
+    _tag: str = "Lando3UnsupportedRecipeError",
+    message: str,
+    remediation: str = "Run the app with Lando 3 or replace the recipe with explicit v4 services before conversion.",
+}
+
+priv fn legacy_recipe_kind(node: config.Node) -> LegacyRecipeKind {
+    if node.kind != .String || !node.directive.is_empty() { return .NonString }
+    match node.text {
+        "acquia" | "lagoon" | "pantheon" | "platformsh" | "upsun" => .Hosting,
+        "drupal6" => .UnavailableMajor,
+        "backdrop" | "drupal" | "drupal7" | "drupal8" | "drupal9" | "drupal10" | "drupal11" |
+        "joomla" | "lamp" | "laravel" | "lemp" | "mean" | "symfony" | "wordpress" => .Bundled,
+        _ => .Unknown,
+    }
+}
+
+priv fn describe_legacy_recipe(node: config.Node) -> str {
+    if !node.directive.is_empty() { return node.directive.clone() }
+    match node.kind {
+        .Object => "mapping",
+        .Array => "sequence",
+        .Null => "null",
+        .Bool | .Number | .String => node.text.clone(),
+    }
+}
+
+fn legacy_recipe_refusal(doc: config.Document, root: u64, layer: str) -> Option<LegacyRecipeRefusal> {
+    let .Some(index) = doc.get(root, "recipe") else { return .None }
+    let node = doc.nodes[index]
+    let id = describe_legacy_recipe(node)
+    let (reason, message) = match legacy_recipe_kind(node) {
+        .Bundled => return .None,
+        .Hosting => ("hoster", "recipe $id is a hosting-platform recipe with no Lando 4 counterpart."),
+        .Unknown => ("unknown", "recipe $id is not a Lando 3 recipe that Lando 4 can convert."),
+        .NonString => ("non-string", "recipe must be a plain string id."),
+        .UnavailableMajor => ("no-v4-version", "recipe $id targets a major version Lando 4 does not ship."),
+    }
+    .Some(LegacyRecipeRefusal { recipeId: id, sourceLayer: layer.clone(), reason, message })
+}
+
+fn show_legacy_recipe_refusal(id: str, inv: Invocation, error: LegacyRecipeRefusal) -> support.Response
+    needs { std.sys.Fs, std.sys.Env } {
+    if inv.format == "json" {
+        let out = std.json.Writer.new()
+        out.begin_object()
+        out.field_str("_tag", "ConfigTranslateError")
+        out.field_str("message", error.message)
+        out.field_str("remediation", error.remediation)
+        out.field_str("translator", "lando3")
+        out.field("cause", error)
+        out.end_object()
+        return support.Response { status: 1, text: support.envelope(id, false, ui.redactor([]).text(out.finish())) }
+    }
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "ConfigTranslateError", body: error.message.clone(), remediation: error.remediation.clone(),
+        extra: [
+            ui.Detail { key: "cause", value: error._tag.clone() },
+            ui.Detail { key: "recipeId", value: error.recipeId.clone() },
+            ui.Detail { key: "sourceLayer", value: error.sourceLayer.clone() },
+            ui.Detail { key: "keyPath", value: "recipe" },
+            ui.Detail { key: "reason", value: error.reason.clone() },
+            ui.Detail { key: "translator", value: "lando3" },
+        ],
+    }), 1)
+}

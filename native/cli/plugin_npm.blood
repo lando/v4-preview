@@ -1,0 +1,59 @@
+namespace lando
+
+struct PluginRegistry { url: str, bearer: Option<str> = .None }
+
+// Only the user's npm configuration can supply credentials. In particular,
+// never read the project's .npmrc or forward a bare token to an arbitrary URL.
+fn plugin_registry(name: str, opts: PluginOptions) -> PluginRegistry
+    needs { std.sys.Env, std.sys.Fs } fails { acquire.Failure } {
+    let env = state.Env.from_process()
+    let home = state.resolve_host_home(env)
+    let file = env.get_non_empty("npm_config_userconfig") ?? env.get_non_empty("NPM_CONFIG_USERCONFIG") ?? "$home/.npmrc"
+    if file.starts_with("~/") { file = std.path.join(home, file[2..].clone()) }
+    if !std.path.is_abs(file) { fail .InvalidLocator }
+    let config = Map.new<str, str>()
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(file, 1_048_576) catch {
+        std.sys.IoError { kind: .NotFound, .. } => std.bytes.Bytes.new(),
+        _ => fail .Cache,
+    }
+    let text = std.bytes.to_str(bytes.view_of()) ?? fail .InvalidLocator
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.starts_with("[") { break }
+        if line.starts_with(";") || line.starts_with("#") { continue }
+        let pair = std.text.split_once(line, "=") ?? continue
+        let value = pair.after.trim()
+        if value.len() >= 2 && (value.starts_with("\"") && value.ends_with("\"") ||
+            value.starts_with("'") && value.ends_with("'")) { value = value[1..value.len()-1].clone() }
+        config.insert(pair.before.trim(), value)
+    }
+    for (key, value) in env.vars() {
+        if !std.text.ascii_lower_str(key).starts_with("npm_config_") || value.is_empty() { continue }
+        let raw = key[11..].clone()
+        config.insert(if raw.starts_with("//") { raw.clone() } else { std.text.ascii_lower_str(raw) }, value.clone())
+    }
+    let url = config.lookup("registry") ?? "https://registry.npmjs.org/"
+    if name.starts_with("@") {
+        let scope = std.text.split_once(name, "/") ?? fail .InvalidLocator
+        if config.lookup("${scope.before}:registry") is .Some(selected) { url = selected.clone() }
+    }
+    if opts.registry is .Some(selected) { url = selected.clone() }
+    if opts.offline { return PluginRegistry { url } }
+    let parsed = std.url.parse(url) ?? fail .InvalidLocator
+    if parsed.scheme != "https" || parsed.host.is_empty() || !parsed.userinfo.is_empty() ||
+        parsed.query.is_some() || parsed.fragment.is_some() { fail .InvalidLocator }
+    let host = std.text.strip_prefix(parsed.origin(), "https:") ?? fail .InvalidLocator
+    let path = if parsed.path.ends_with("/") { parsed.path.clone() } else { "${parsed.path}/" }
+    while !path.is_empty() {
+        if config.lookup("$host$path:_authToken") is .Some(raw) {
+            let token = if raw.starts_with(r#"${"#) && raw.ends_with("}") {
+                env.get_non_empty(raw[2..raw.len()-1]) ?? fail .InvalidLocator
+            } else { raw.clone() }
+            if token.is_empty() || token.contains(r#"${"#) || token.contains("\r") || token.contains("\n") { fail .InvalidLocator }
+            return PluginRegistry { url, bearer: .Some(token) }
+        }
+        let slash = std.text.rfind(path[..path.len()-1], "/") ?? break
+        path = path[..slash+1].clone()
+    }
+    PluginRegistry { url }
+}

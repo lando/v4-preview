@@ -147,8 +147,10 @@ fn host_agent_socket(env: state.Env, config_tree: state.Json) -> (str, Option<st
 }
 
 pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: state.Host, env: state.Env,
-    options: DoctorOptions) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns } {
+    options: DoctorOptions) -> SectionResult needs { std.sys.Fs, std.sys.Env, std.os.Libc, std.sys.Net, std.sys.Dns,
+    std.sys.Poll, engineapi.UnixConnector, std.sys.Clock, std.sys.Process, state.StateHost } {
     let findings: Vec<Finding> = []
+    let skipped = Vec.new<Skip>()
     let port_helper = config_bool(config_tree.clone(), ["router", "portHelper"].to_vec()) ?? true
     let default_router = config_str(config_tree.clone(), ["defaultRouter"].to_vec())
     let mut_router_unavailable: Option<RouterUnavailable> = .None
@@ -159,23 +161,62 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
             proxy_id: id.clone(),
         })
     }
-    findings.push(at("subsystems", router_subsystem_check(RouterFacts {
-        fix: options.fix,
-        unavailable: mut_router_unavailable,
-        subsystem_id: "traefik",
-        state: .Some("stopped"),
-        port_helper,
-    })))
-    let mode = config_str(config_tree.clone(), ["sshAgent", "mode"].to_vec()) ?? "managed"
-    if mode == "managed" {
-        findings.push(at("subsystems", ssh_subsystem_check(SshFacts {
-            fix: options.fix,
-            mode: "managed",
-            subsystem_id: "sidecar",
-            upstream_source: "managed",
-            upstream_reachable: false,
-            delivery: "bind-directory",
+    let idle = setup.prove_managed_idle(paths)
+    let runtime = managed_runtime(paths)
+    if mut_router_unavailable.is_some() {
+        findings.push(at("subsystems", router_subsystem_check(RouterFacts {
+            fix: options.fix, unavailable: mut_router_unavailable, port_helper,
         })))
+    } else if idle {
+        skipped.push(Skip { section: "subsystems", check: .Some("router"),
+            reason: "Provider lando holding the global app is idle; readiness was not inspected." })
+    } else {
+        let facts = RouterFacts { fix: options.fix, port_helper }
+        match router_runtime_state(paths, runtime) {
+            .Observed(value) => {
+                facts.state = .Some(value.clone())
+                let finding = router_subsystem_check(facts)
+                for field in router_acquisition_context(paths, value == "running") { finding.context.push(field.clone()) }
+                if options.fix && finding.status != "pass" {
+                    skipped.push(Skip { section: "subsystems", check: .Some("router.setup"),
+                        reason: "Not available: native doctor cannot provision the global router." })
+                }
+                findings.push(at("subsystems", finding))
+            },
+            .Absent => {
+                facts.state = .Some("stopped")
+                if options.fix {
+                    skipped.push(Skip { section: "subsystems", check: .Some("router.setup"),
+                        reason: "Not available: native doctor cannot provision the global router." })
+                }
+                findings.push(at("subsystems", router_subsystem_check(facts)))
+            },
+            .NotPorted(reason) => skipped.push(unchecked("subsystems", "router", reason)),
+        }
+    }
+    let mode = config_str(config_tree.clone(), ["sshAgent", "mode"].to_vec()) ?? "managed"
+    if mode == "managed" && idle {
+        skipped.push(Skip { section: "subsystems", check: .Some("ssh-sidecar"),
+            reason: "Provider lando holding the global app is idle; readiness was not inspected." })
+    } else if mode == "managed" {
+        match managed_ssh_facts(paths, runtime, options.fix) {
+            .Observed(facts) => {
+                let finding = ssh_subsystem_check(facts)
+                if options.fix && finding.status != "pass" {
+                    skipped.push(Skip { section: "subsystems", check: .Some("ssh.setup"),
+                        reason: "Not available: native doctor cannot provision the global SSH sidecar." })
+                }
+                findings.push(at("subsystems", finding))
+            },
+            .Absent => {
+                if options.fix {
+                    skipped.push(Skip { section: "subsystems", check: .Some("ssh.setup"),
+                        reason: "Not available: native doctor cannot provision the global SSH sidecar." })
+                }
+                findings.push(at("subsystems", ssh_subsystem_check(SshFacts { fix: options.fix })))
+            },
+            .NotPorted(reason) => skipped.push(unchecked("subsystems", "ssh", reason)),
+        }
     } else {
         let host_agent = host_agent_socket(env.clone(), config_tree.clone())
         findings.push(at("subsystems", ssh_subsystem_check(SshFacts {
@@ -200,7 +241,7 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
         base_domain,
         addresses,
     })))
-    let skipped: Vec<Skip> = [
+    for skip in [
         Skip {
             section: "subsystems",
             check: .Some("healthcheck"),
@@ -211,7 +252,7 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
             check: .Some("scanner"),
             reason: "No app endpoints were inspected against a selected available provider. Endpoint scanning runs after lando start.",
         },
-    ]
+    ] { skipped.push(skip.clone()) }
     SectionResult { findings, skipped }
 }
 
@@ -946,7 +987,8 @@ pub fn observe_legacy_catalogs(paths: state.Paths) -> LegacyCatalogsFacts needs 
     LegacyCatalogsFacts { paths: found, error: .None }
 }
 
-pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemWatchFacts needs { std.sys.Fs, std.sys.Clock, std.sys.Process } {
+pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemWatchFacts
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc } {
     let platform = host_platform_name(host)
     let mut_watches = "unavailable:ENOENT"
     let mut_instances = "unavailable:ENOENT"
@@ -963,9 +1005,9 @@ pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemW
     let allocation_stage = "complete"
     let errno = "none"
     let cleanup = "complete"
-    match try std.sys.Fs.make_dir_all(probe.clone()) {
+    match try std.sys.Fs.create_dir_mode(probe, 0o700) {
         .Ok(_) => {
-            if (try std.sys.Fs.remove_tree(probe.clone())).is_err() {
+            if (try std.os.rmdir(probe)).is_err() {
                 return FilesystemWatchFacts {
                     platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
                     max_queued_events: mut_queue, allocation_stage: "cleanup",
@@ -975,10 +1017,17 @@ pub fn observe_filesystem_watch(host: state.Host, env: state.Env) -> FilesystemW
             }
         },
         .Err(error) => {
-            let code = if error.kind is .Denied { "EACCES" }
-                else if error.kind is .NotFound { "ENOENT" }
-                else if error.kind is .Exists { "EEXIST" }
-                else { "UNKNOWN" }
+            let code = match error.kind {
+                .Denied => "EACCES",
+                .NotPermitted => "EPERM",
+                .NotFound => "ENOENT",
+                .NotDir => "ENOTDIR",
+                .Exists => "EEXIST",
+                .Other { code } if code == std.os.ENOSPC => "ENOSPC",
+                .Other { code } if code == std.os.EMFILE => "EMFILE",
+                .Other { code } if code == std.os.ENFILE => "ENFILE",
+                _ => "UNKNOWN",
+            }
             return FilesystemWatchFacts {
                 platform, max_user_watches: mut_watches, max_user_instances: mut_instances,
                 max_queued_events: mut_queue, allocation_stage: "setup",

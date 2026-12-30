@@ -39,7 +39,7 @@ fn install_stat(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } fails { 
     }
 }
 
-priv fn same_install_file(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+fn same_install_file(a: std.sys.Stat, b: std.sys.Stat) -> bool {
     a.kind == .File && b.kind == .File && a.dev == b.dev && a.inode == b.inode &&
         a.inode_hi == b.inode_hi && a.len == b.len && a.modified.ns == b.modified.ns
 }
@@ -64,6 +64,13 @@ priv fn verify_install_file(path: str, expected: std.sys.Stat, builds: Vec<Insta
         if build.size == expected.len { candidates.push(build.sha256.clone()) }
     }
     if candidates.is_empty() { fail .Size }
+    let digest = stable_file_digest(path, expected)?
+    if !candidates.contains(digest) { fail .Digest }
+    digest
+}
+
+fn stable_file_digest(path: str, expected: std.sys.Stat) -> str
+    needs { std.sys.Fs, fetch.Native } fails { InstallProblem } {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch {
         std.sys.IoError { kind: .Denied, .. } => fail .Denied,
         _ => fail .Changed,
@@ -86,7 +93,6 @@ priv fn verify_install_file(path: str, expected: std.sys.Stat, builds: Vec<Insta
     let digest = fetch.sha256_finish(mut hash) ?? fail .Changed
     if !same_install_file(before, after) || before.changed.ns != after.changed.ns ||
         !same_install_file(after, std.sys.Fs.lstat(path) ?? fail .Changed) { fail .Changed }
-    if !candidates.contains(digest) { fail .Digest }
     digest
 }
 

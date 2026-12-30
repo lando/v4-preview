@@ -82,24 +82,31 @@ def compare(native, reference, fixture_parent):
 
 
 def override_modes(native, reference, fixture_parent):
-    with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=fixture_parent) as folder:
-        app, env = isolate(Path(folder))
-        assert invoke(reference, app, env, INIT, umask=0o022)[0] == 0
-        expected = (app / ".lando.yml").read_bytes()
-        results = []
-        for binary, mode in ((native, 0o600), (reference, 0o644)):
-            local = app / ".lando.local.yml"
-            result = invoke(binary, app, env, SET, umask=0o022)
-            assert local.stat().st_mode & 0o777 == mode and local.read_bytes() == b"name: shop-feature\n"
-            read = invoke(binary, app, env, GET, umask=0o022)
-            unset = invoke(binary, app, env, UNSET, umask=0o022)
-            results.append((result, read, unset))
-            assert local.stat().st_mode & 0o777 == mode
-            assert local.read_bytes() == b""
-            assert (app / ".lando.yml").read_bytes() == expected
-            local.unlink()
-        assert results[0] == results[1] and all(result[0] == 0 for result in results[0])
-    print("Under umask 022, the native override is deliberately 0600 and the reference override is 0644")
+    for project_mode in (0o700, 0o755):
+        with tempfile.TemporaryDirectory(prefix="lando-edit-", dir=fixture_parent) as folder:
+            app, env = isolate(Path(folder))
+            app.chmod(project_mode)
+            assert invoke(reference, app, env, INIT, umask=0o022)[0] == 0
+            expected = (app / ".lando.yml").read_bytes()
+            for original_mode in (None, 0o640, 0o644):
+                results = []
+                for binary, created_mode in ((native, 0o600), (reference, 0o644)):
+                    local = app / ".lando.local.yml"
+                    if original_mode is not None:
+                        local.write_bytes(b"name: old\n")
+                        local.chmod(original_mode)
+                    mode = original_mode if original_mode is not None else created_mode
+                    result = invoke(binary, app, env, SET, umask=0o022)
+                    assert local.stat().st_mode & 0o777 == mode and local.read_bytes() == b"name: shop-feature\n"
+                    read = invoke(binary, app, env, GET, umask=0o022)
+                    unset = invoke(binary, app, env, UNSET, umask=0o022)
+                    results.append((result, read, unset))
+                    assert local.stat().st_mode & 0o777 == mode
+                    assert local.read_bytes() == b""
+                    assert (app / ".lando.yml").read_bytes() == expected
+                    local.unlink()
+                assert results[0] == results[1] and all(result[0] == 0 for result in results[0])
+    print("0700 and 0755 projects preserve existing modes; new native overrides are deliberately 0600")
 
 
 def refusal(native, change, args=SET, env_update=None):
@@ -121,20 +128,14 @@ def controls(native):
     refusal(native, lambda _, app: (app / ".env").write_bytes(CANARY))
     refusal(native, lambda _, app: (app / ".lando.local.yml").symlink_to(".lando.yml"))
     refusal(native, lambda _, app: (app / ".lando.local.yml").hardlink_to(app / ".lando.yml"))
-    def public_override(_, app):
-        target = app / ".lando.local.yml"
-        target.write_text("name: old\n")
-        target.chmod(0o644)
-
-    refusal(native, public_override)
     refusal(native, lambda _, app: (app / ".lando.yml").write_bytes(b"secret: " + CANARY))
     refusal(native, lambda _, app: (app / ".lando.yml").write_text("name: one\nname: two\n"))
-    refusal(native, lambda _, app: app.chmod(0o755))
+    refusal(native, lambda _, app: app.chmod(0o757))
     refusal(native, lambda _, app: (app / ".lando.yml").chmod(0o666))
     refusal(native, lambda *_: None, args=SET[:3] + ["password-" + CANARY.decode()] + SET[4:])
     refusal(native, lambda *_: None, args=SET[:-2] + ["--" + CANARY.decode(), "--format=json"])
     refusal(native, lambda *_: None, env_update={"LANDO_PRIVATE_HINT": CANARY.decode()})
-    print("12 stale-shape, unsafe path, ownership mode, unknown input and nondisclosure refusals")
+    print("11 stale-shape, unsafe path, ownership mode, unknown input and nondisclosure refusals")
 
 
 def stale(native):
@@ -162,8 +163,8 @@ int fsync(int fd) {
 """
         subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", hook],
                        input=source.encode(), check=True)
-        status, _, _ = invoke(native, app, env | {"LD_PRELOAD": str(hook)}, SET)
-        assert status == 2
+        status, out, err = invoke(native, app, env | {"LD_PRELOAD": str(hook)}, SET)
+        assert status == 1 and not err and json.loads(out)["error"]["_tag"] == "ConfigWriteConflictError"
         assert local.read_bytes() == b"name: concurrent\n"
         assert canonical.read_bytes() == b"name: shop\n"
         assert sorted(p.name for p in app.iterdir()) == [".lando.local.yml", ".lando.yml"]

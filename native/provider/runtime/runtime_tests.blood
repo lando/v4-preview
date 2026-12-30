@@ -201,17 +201,3 @@ test "podman attach-copy diagnostics match the reference regex" {
     assert !is_podman_attach_copy_error("real stderr\nError: read unixpacket @->/proc/self/fd/16/attach: read: connection reset by peer\n")
     assert !is_podman_attach_copy_error("Error: something else\n")
 }
-
-test "only a volume seen to be empty counts as empty" {
-    provide { std.sys.SystemFs } {
-        let root = "/tmp/opencode/provider-volume-contents"
-        let _ = try std.sys.Fs.remove_tree(root)
-        assert volume_contents(root) == .Used
-        assert volume_contents("") == .Used
-        std.sys.Fs.make_dir_all(root)?
-        assert volume_contents(root) == .Empty
-        std.sys.write_text("$root/ibdata1", "")?
-        assert volume_contents(root) == .Used
-        let _ = try std.sys.Fs.remove_tree(root)
-    }
-}

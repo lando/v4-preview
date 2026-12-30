@@ -1,0 +1,61 @@
+namespace sdk
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct NotifyConfig {
+    pub enabled: bool = true
+    pub thresholdMs: u64 = 15000
+    pub commands: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct CommandTerminal {
+    pub commandId: str
+    pub durationMs: u64
+    @std.Json(omit_empty) pub failureTag: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct TerminalStep { kind: str = "command-terminal", event: CommandTerminal, config: NotifyConfig }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Notification {
+    _tag: str
+    title: str
+    @std.Json(omit_empty) body: Option<str> = .None
+    @std.Json(omit_empty) urgency: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct RenderIntent { notification: Option<Notification> = .None }
+
+priv fn notification(wire: str) -> Option<std.json.Value> fails { PluginError } {
+    let reply = std.json.decode<RenderIntent>(wire) ?? fail .Execution
+    let .Some(item) = reply.notification else { return .None }
+    if item._tag != "notify.desktop" || !public_text(item.title) || item.title.len() > 256 { fail .Execution }
+    if item.body is .Some(body) && (body.len() > 4096 || !public_text(body)) { fail .Execution }
+    if item.urgency is .Some(level) && !among(level, ["info", "success", "failure"]) { fail .Execution }
+    .Some(std.json.Value.parse(std.json.encode(item)) ?? fail .Execution)
+}
+
+// Observers receive neither argv nor the command result. They cannot request
+// effects, select another event or replace the operation's outcome.
+pub fn Plugins.terminal(plugins: Plugins, event: CommandTerminal, config: NotifyConfig)
+    -> Vec<std.json.Value> needs { PluginWorker } fails { PluginError } {
+    if config.thresholdMs > 3600000 || config.commands.len() > 128 { fail .Scope }
+    for id in config.commands {
+        if id.len() > 128 || !id.contains(":") { fail .Scope }
+        for part in id.split(":") { if !token(part) { fail .Scope } }
+    }
+    let input = std.json.encode(TerminalStep { event: event.clone(), config: config.clone() })
+    let items = Vec.new<std.json.Value>()
+    for row in plugins.selected {
+        if !row.info.active || !row.info.commandTerminal { continue }
+        let owner = request_owner(row.package, event.commandId)
+        let wire = checked_worker(owner, row.package.source, input) ?? continue
+        if (try notification(wire)) is .Ok(.Some(item)) { items.push(item) }
+    }
+    items
+}

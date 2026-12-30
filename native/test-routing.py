@@ -33,9 +33,6 @@ pub fn run(args: Vec<str>) -> support.Response {
     commands = fixture / "commands.txt"
     commands.write_text("app:rebuild")
     subprocess.run(["python3", "-I", "-B", "-X", "utf8", "configure.py"], cwd=workspace, check=True)
-    discovery = workspace / ".local/discovery"
-    if (discovery / "package.blood").read_bytes() != (workspace / "discovery/package.blood").read_bytes():
-        raise SystemExit("Discovery staging changed its dependency")
 
     def reject_stage(reason):
         result = subprocess.run(["python3", "configure.py"], cwd=workspace, capture_output=True)

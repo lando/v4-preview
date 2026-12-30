@@ -58,6 +58,7 @@ struct ImageConfig {
     Entrypoint: Option<Vec<str>> = .None
     User: Option<str> = .None
     Labels: Option<Map<str, str>> = .None
+    Env: Option<Vec<str>> = .None
 }
 
 @derive(std.Json)
@@ -120,6 +121,7 @@ struct ContainerNetworkSettings {
 @derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
+    Image: str = ""
     Name: str = ""
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
@@ -383,7 +385,7 @@ fn create_container(client: Client, name: str, request: ContainerRequest, contro
     -> str needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let path = engineapi.path_with_query(engineapi.build_path(["containers", "create"]),
         [("name", name.clone())])
-    let client = clone_client(client)
+    let client = client.clone()
     client.docker_gateway_priority = client.docker_gateway_priority && request.gateway_priority
     let response = post_json(client, path, request.body, control, "container.create")?
     if response.status != 201 && response.status != 200 {
@@ -436,7 +438,10 @@ fn start_container(client: Client, reference: str, control: engineapi.Control)
 
 fn remove_container_by_id(client: Client, id: str, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
-    let response = delete(client, engineapi.path_with_query(engineapi.build_path(["containers", id.clone()]), [("force", "true"), ("v", "true")]), control, "container.remove")?
+    check_purge_scope(client, .Container, id, control)?
+    let path = container_path(id)
+    let response = delete(client, if client.purge_scope.is_some() { path }
+        else { engineapi.path_with_query(path, [("force", "true"), ("v", "true")]) }, control, "container.remove")?
     if response.status == 200 || response.status == 204 || response.status == 404 { return }
     fail Failure.Http { operation: "container.remove", status: response.status, body: std.Redacted.new(body_text(response)) }
 }
@@ -838,16 +843,14 @@ fn wait_healthy(client: Client, plan: plan.AppPlanBase, service: plan.ServicePla
         match inspect {
             .Some(found) => match found.State {
                 .Some(state) => {
+                    if !state.Running && state.Status != "created" {
+                        fail startup_exit(client, plan, service, state.ExitCode, control)
+                    }
                     if state.Health is .Some(health) {
                         if health.Status == "healthy" { return }
                         if health.Status == "unhealthy" {
                             fail Failure.Refused { message: "Service ${service.name} reported unhealthy.".clone() }
                         }
-                        if !state.Running && state.Status != "created" {
-                            fail Failure.Refused { message: "Service ${service.name} exited before becoming healthy (exit ${state.ExitCode}).".clone() }
-                        }
-                    } else if !state.Running && state.Status != "created" {
-                        fail Failure.Refused { message: "Service ${service.name} exited during startup (exit ${state.ExitCode}).".clone() }
                     } else {
                         return
                     }
@@ -946,6 +949,12 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
             append_helper_mounts(mut service, root)?
         }
         let _projection = create_projection_json(plan, service, create_labels(plan, service)?)?
+        if service.readiness is .Some(probe) {
+            let _argv = probe_argv(plan, service, probe)?
+            let _timeout = duration_ns(probe.timeout_seconds)?
+            let _interval = duration_ns(probe.interval_seconds)?
+            let _grace = duration_ns(probe.start_period_seconds ?? 0.0)?
+        }
         let build_features = features_of(service)?
         let step_index = 0u64
         for step in build_features.buildSteps {
@@ -1112,6 +1121,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
             wait_completed(client, service, container_id, control)?
         } else {
             wait_healthy(client, plan, service, container_id, control)?
+            wait_ready(client, plan, service, container_id, control)?
         }
         report.services.push(service.name)
         applied.insert(service_name.clone(), prepared_service)
@@ -1265,6 +1275,7 @@ fn service_health_completes(plan: plan.AppPlanBase, service_name: str) -> bool {
 
 fn stop_container(client: Client, reference: str, control: engineapi.Control)
     -> () needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    check_purge_scope(client, .Container, reference, control)?
     let response = post_empty(client, engineapi.path_with_query(engineapi.build_path(["containers", reference.clone(), "stop"]), []), control, "container.stop")?
     if response.status == 204 || response.status == 304 || response.status == 200 || response.status == 404 { return }
     fail Failure.Http { operation: "container.stop", status: response.status, body: std.Redacted.new(body_text(response)) }

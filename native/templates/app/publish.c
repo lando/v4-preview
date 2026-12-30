@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #elif defined(__APPLE__)
 #include "darwin_preview.h"
 #endif
@@ -442,6 +443,17 @@ static int skill_leaf(int dir) {
     return openat(dir, skill_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
 }
 
+static bool skill_bytes_match(int fd, const uint8_t *before, size_t size) {
+    uint8_t buffer[4096];
+    while (size) {
+        size_t part = size < sizeof buffer ? size : sizeof buffer;
+        if (!exact_bytes(fd, buffer, part) || memcmp(buffer, before, part)) return false;
+        before += part;
+        size -= part;
+    }
+    return read(fd, buffer, 1) == 0;
+}
+
 static bool skill_parent_current(const char *path, int dir) {
     int current = skill_parent(path, false);
     if (current < 0) return false;
@@ -488,13 +500,14 @@ uint64_t lando_template_skill_write_v1(const uint8_t *root, size_t root_len,
     const uint8_t *before, size_t before_len, const uint8_t *after, size_t after_len, uint64_t replace) {
 #if defined(__linux__)
     char path[PATH_MAX] = {0};
-    if (root_len >= sizeof path || memchr(root, 0, root_len)) return SKILL_PATH;
+    if (root_len >= sizeof path || memchr(root, 0, root_len) || replace > 2) return SKILL_PATH;
     memcpy(path, root, root_len);
-    int dir = skill_parent(path, true);
+    int dir = skill_parent(path, !replace);
     if (dir < 0) return skill_parent_error();
     int current = -1, staged = -1;
     uint64_t result = SKILL_IO;
     mode_t mode = 0644;
+    if (flock(dir, LOCK_EX | LOCK_NB)) goto done;
     if (replace) {
         current = skill_leaf(dir);
         struct stat st;
@@ -504,24 +517,30 @@ uint64_t lando_template_skill_write_v1(const uint8_t *root, size_t root_len,
             goto done;
         }
         mode = st.st_mode & 0777;
+        if (replace == 2) {
+            struct stat parent;
+            if (fstat(dir, &parent) || parent.st_uid != geteuid() || (parent.st_mode & 0022) ||
+                st.st_uid != geteuid() || st.st_nlink != 1 || (st.st_mode & 0022)) {
+                result = SKILL_PATH;
+            } else if (!skill_bytes_match(current, before, before_len) ||
+                       !same_directory(dir, skill_name, current) || !skill_parent_current(path, dir)) {
+                result = SKILL_STALE;
+            } else if (!unlinkat(dir, skill_name, 0) && !fsync(dir)) {
+                result = SKILL_PRESENT;
+            }
+            goto done;
+        }
     }
     staged = openat(dir, ".", O_TMPFILE | O_WRONLY | O_CLOEXEC, 0600);
     if (staged < 0 || !write_mode(staged, after, after_len, mode)) goto done;
     if (!skill_parent_current(path, dir)) { result = SKILL_PATH; goto done; }
     if (replace) {
-        uint8_t token[36], buffer[4096];
+        uint8_t token[36];
         char pending[sizeof ".lando-skill." + sizeof token];
         if (!random_uuid(token)) goto done;
         snprintf(pending, sizeof pending, ".lando-skill.%.*s", (int)sizeof token, (const char *)token);
         if (linkat(staged, "", dir, pending, AT_EMPTY_PATH)) goto done;
-        size_t checked = 0;
-        for (; checked < before_len;) {
-            size_t size = before_len - checked;
-            if (size > sizeof buffer) size = sizeof buffer;
-            if (!exact_bytes(current, buffer, size) || memcmp(buffer, before + checked, size)) break;
-            checked += size;
-        }
-        if (checked != before_len || read(current, buffer, 1) != 0 ||
+        if (!skill_bytes_match(current, before, before_len) ||
             !same_directory(dir, skill_name, current) || !skill_parent_current(path, dir)) result = SKILL_STALE;
         else if (!renameat(dir, pending, dir, skill_name) && !fsync(dir)) result = SKILL_PRESENT;
         if (same_directory(dir, pending, staged)) unlinkat(dir, pending, 0);
