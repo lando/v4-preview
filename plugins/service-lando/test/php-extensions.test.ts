@@ -220,6 +220,31 @@ describe("PHP extensions", () => {
     expect(extensionsStep(copy)?.command).toBe(extensionsStep(original)?.command);
   });
 
+  test("compile yaml on PHP 8.6 from the GitHub commit that replaces zval_dtor", async () => {
+    const step = extensionsStep(await planWeb({ type: "php:8.6", extensions: ["yaml"] }));
+    const acquisition = step?.acquisitions?.[0];
+    expect(acquisition?.kind === "file" && acquisition.url).toBe(
+      "https://github.com/php/pecl-file_formats-yaml/archive/a7a3b8680b8fbf0895fd63371a0ffc1305b1a5b8.tar.gz",
+    );
+    expect(acquisition?.kind === "file" && acquisition.sha256).toBe(
+      "1c7ebc548f8de820a86893f13b8d7890756f6e4a552234e545362237e3bbead8",
+    );
+    expect(String(step?.command)).toContain(
+      "mkdir -p /tmp/yaml-2.3.0 && tar -xzf /tmp/lando-yaml-2.3.0.tgz -C /tmp/yaml-2.3.0 --strip-components=1",
+    );
+  });
+
+  test("keep the PECL yaml tarball and unpack on PHP 8.5", async () => {
+    const step = extensionsStep(await planWeb({ type: "php:8.5", extensions: ["yaml"] }));
+    const acquisition = step?.acquisitions?.[0];
+    expect(acquisition?.kind === "file" && acquisition.url).toBe("https://pecl.php.net/get/yaml-2.3.0.tgz");
+    expect(acquisition?.kind === "file" && acquisition.sha256).toBe(
+      "bc8404807a3a4dc896b310af21a7f8063aa238424ff77f27eb6ffa88b5874b8a",
+    );
+    expect(String(step?.command)).toContain("tar -xzf /tmp/lando-yaml-2.3.0.tgz -C /tmp");
+    expect(String(step?.command)).not.toContain("--strip-components");
+  });
+
   test.each([...SUPPORTED_PHP_VERSIONS])("plan every extension PHP %s supports", async (version) => {
     // Given
     const extensions = installablePhpExtensions(version);
@@ -252,6 +277,27 @@ describe("PHP extension mistakes", () => {
     expect(unrelated?.suggestion).toContain("imagick, ");
     expect(unrelated?.suggestion).toContain("build.artifact");
     expect(upperCase?.suggestion).toBe('Write "soap".');
+  });
+
+  test("refuse uploadprogress on PHP 8.6 because INI_BOOL is gone", async () => {
+    expect(installablePhpExtensions("8.6")).not.toContain("uploadprogress");
+    const issues = await refusal({ type: "php:8.6", extensions: ["uploadprogress"] });
+    expect(issues).toEqual([
+      {
+        path: ["extensions", 0],
+        reason: "extensions.unsupported-version",
+        message:
+          'The PHP extension "uploadprogress" cannot be used on PHP 8.6. PECL 2.0.2 calls INI_BOOL, which PHP 8.6 removed, and there is no fixed release.',
+        suggestion: 'Remove "uploadprogress", or set type to php:8.5.',
+      },
+    ]);
+  });
+
+  test("still plan uploadprogress on PHP 8.5", async () => {
+    const step = extensionsStep(await planWeb({ type: "php:8.5", extensions: ["uploadprogress"] }));
+    expect(step?.acquisitions?.map((file) => file.kind === "file" && file.url)).toEqual([
+      "https://pecl.php.net/get/uploadprogress-2.0.2.tgz",
+    ]);
   });
 
   test("name the PHP versions that have an extension this one lacks", () => {

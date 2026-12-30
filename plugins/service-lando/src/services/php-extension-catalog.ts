@@ -73,6 +73,7 @@ const RECIPES = {
   sysvsem: { core: ALL },
   sysvshm: { core: ALL },
   tidy: { core: ALL, apt: ["libtidy-dev"] },
+  // PHP 8.6 removed INI_BOOL, which PECL 2.0.2 still calls. There is no fixed release.
   uploadprogress: {},
   uuid: { apt: ["uuid-dev"] },
   xhprof: { sourceDir: "extension" },
@@ -159,6 +160,8 @@ export interface PhpExtensionRelease {
   readonly url: string;
   readonly sha256: string;
   readonly php: ReadonlyArray<string>;
+  /** Unpack the archive's single top-level directory. GitHub commit archives need this. */
+  readonly stripRoot?: boolean;
 }
 
 const RELEASES: Readonly<Record<string, ReadonlyArray<PhpExtensionRelease>>> = pins.extensions;

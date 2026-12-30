@@ -5,6 +5,11 @@ export interface PeclBuild {
   readonly configure?: ReadonlyArray<string>;
   /** Where the tarball keeps the extension's source, when not at its top level. */
   readonly sourceDir?: string;
+  /**
+   * Unpack the archive's single top-level directory into `/tmp/<name>-<version>`. GitHub commit
+   * archives need this; PECL release tarballs already extract to that path.
+   */
+  readonly stripRoot?: true;
   /** File name in PHP's scan directory; the official helper's own name when omitted. */
   readonly iniName?: string;
 }
@@ -21,8 +26,12 @@ export const peclTarballPath = ({ name, version }: Pick<PeclBuild, "name" | "ver
 export const peclBuildCommands = (build: PeclBuild): ReadonlyArray<string> => {
   const source = `/tmp/${build.name}-${build.version}`;
   const configure = ["./configure", ...(build.configure ?? [])].join(" ");
+  const extract =
+    build.stripRoot === true
+      ? `mkdir -p ${source} && tar -xzf ${peclTarballPath(build)} -C ${source} --strip-components=1`
+      : `tar -xzf ${peclTarballPath(build)} -C /tmp`;
   return [
-    `tar -xzf ${peclTarballPath(build)} -C /tmp`,
+    extract,
     `( cd ${build.sourceDir === undefined ? source : `${source}/${build.sourceDir}`} && phpize && ${configure} && make -j"$(nproc)" && strip --strip-unneeded modules/*.so && make install )`,
     `docker-php-ext-enable ${build.iniName === undefined ? "" : `--ini-name ${build.iniName} `}${build.name}`,
     `rm -rf ${peclTarballPath(build)} ${source}`,

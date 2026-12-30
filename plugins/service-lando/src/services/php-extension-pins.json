@@ -124,7 +124,7 @@
         "version": "2.0.2",
         "sha256": "2c63ce727340121044365f0fd83babd60dfa785fa5979fae2520b25dad814226",
         "url": "https://pecl.php.net/get/uploadprogress-2.0.2.tgz",
-        "php": ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
+        "php": ["8.1", "8.2", "8.3", "8.4", "8.5"]
       }
     ],
     "uuid": [
@@ -148,7 +148,14 @@
         "version": "2.3.0",
         "sha256": "bc8404807a3a4dc896b310af21a7f8063aa238424ff77f27eb6ffa88b5874b8a",
         "url": "https://pecl.php.net/get/yaml-2.3.0.tgz",
-        "php": ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
+        "php": ["8.1", "8.2", "8.3", "8.4", "8.5"]
+      },
+      {
+        "version": "2.3.0",
+        "sha256": "1c7ebc548f8de820a86893f13b8d7890756f6e4a552234e545362237e3bbead8",
+        "url": "https://github.com/php/pecl-file_formats-yaml/archive/a7a3b8680b8fbf0895fd63371a0ffc1305b1a5b8.tar.gz",
+        "stripRoot": true,
+        "php": ["8.6"]
       }
     ]
   },
@@ -170,6 +177,9 @@
     },
     "rdkafka": {
       "8.6": "6.0.5"
+    },
+    "uploadprogress": {
+      "8.6": "2.0.2"
     }
   }
 }

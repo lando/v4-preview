@@ -21,10 +21,20 @@ const PhpExtensionPin = Schema.Struct({
   version: Schema.String.check(Schema.isPattern(PECL_RELEASE_VERSION)),
   sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/u)),
   url: Schema.String,
+  /**
+   * Unpack the archive's single top-level directory into `/tmp/<name>-<version>`. GitHub commit
+   * archives need this; omit it on PECL release tarballs.
+   */
+  stripRoot: Schema.optionalKey(Schema.Literal(true)),
   /** PHP versions that use this release. */
   php: Schema.Array(PhpLine),
 });
 export type PhpExtensionPin = typeof PhpExtensionPin.Type;
+
+/** Group pins that are the same tarball and unpack, even when they share a version string. */
+export const phpExtensionPinIdentity = (
+  pin: Pick<PhpExtensionPin, "version" | "sha256" | "url" | "stripRoot">,
+): string => JSON.stringify([pin.version, pin.sha256, pin.url, pin.stripRoot === true]);
 
 export const PhpExtensionPins = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -64,7 +74,10 @@ export const changedPhpExtensionPins = (
       .flatMap((after) => after.php.map((php) => ({ name, php, before: pinFor(baseline, name, php), after })))
       .filter(
         ({ before, after }) =>
-          before?.version !== after.version || before.sha256 !== after.sha256 || before.url !== after.url,
+          before?.version !== after.version ||
+          before.sha256 !== after.sha256 ||
+          before.url !== after.url ||
+          before.stripRoot !== after.stripRoot,
       )
       .sort((left, right) => left.php.localeCompare(right.php)),
   );

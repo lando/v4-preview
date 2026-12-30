@@ -48,6 +48,7 @@ The [PHP extension reference](../../reference/php-extensions.mdx) lists every na
 - A name PHP already loads, such as `mbstring`, is accepted and changes nothing, so you can list everything your `composer.json` requires without checking which ones are built in.
 - Xdebug and XHProf have their own keys, because they need more than the extension. Use [`xdebug:`](#turn-on-xdebug) and [`xhprof:`](../tooling/xhprof-xhgui.mdx).
 - Some extensions have no release for the newest PHP version yet. Lando tells you which versions have the one you asked for.
+- `uploadprogress` cannot be used on PHP 8.6. PECL 2.0.2 calls `INI_BOOL`, which PHP 8.6 removed, and there is no fixed release. Use PHP 8.5, or leave it off.
 
 ### Add an extension on your machine only
 
@@ -106,6 +107,7 @@ Lando checks the list before it builds anything. `lando app:config:lint` and `la
 | `"ext-redis" is not a PHP extension Lando knows.` with `Write "redis".` | Use the name without the `ext-` or `php-` prefix. |
 | `"rediss" is not a PHP extension Lando knows.` with `Did you mean "redis"?` | Fix the spelling. The message lists what Lando can install on your PHP version. If your extension isn't there, [install it with a build step](#install-an-extension-lando-doesnt-list). |
 | `The PHP extension "<name>" is not available on PHP <version>.` | Remove it, or set `type:` to one of the versions the message lists. |
+| `The PHP extension "uploadprogress" cannot be used on PHP 8.6.` | Remove it, or set `type:` to `php:8.5`. PHP 8.6 removed `INI_BOOL`, which PECL 2.0.2 still calls, and there is no fixed release. |
 | `Lando installs Xdebug through xdebug:, not extensions:.` | Remove `xdebug` from the list and set `xdebug: true`. |
 | `This PHP service sets its own image, so Lando does not install PHP extensions in it.` | Install the extensions in your image or Dockerfile and remove `extensions:`, or remove `image:` (or the build context) to use Lando's PHP image. |
 
@@ -591,6 +593,17 @@ Separate checks build the extension examples on real containers.
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"message\":\\s*\"Lando installs Xdebug through xdebug:, not extensions:\\.\"" } }} />
       <Run command="lando start" expectExit={1} />
       <Verify errorTag="LandofileValidationError" expect={{ regex: "invalid values" }} />
+    </Step>
+    <Step name="cleanup"><Cleanup /></Step>
+  </Scenario>
+
+  <Scenario id="extensions-php86-uploadprogress" render={false} reason="uploadprogress is refused on PHP 8.6 because PECL 2.0.2 calls INI_BOOL, which PHP 8.6 removed">
+    <Step name="refuse">
+      <UseFixture name="extensions" />
+      <Run command="lando app:config:set services.app.type php:8.6" />
+      <Run command={`lando app:config:set services.app.extensions '["uploadprogress"]' --type json`} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "The PHP extension \\\\\"uploadprogress\\\\\" cannot be used on PHP 8\\.6\\. PECL 2\\.0\\.2 calls INI_BOOL, which PHP 8\\.6 removed, and there is no fixed release\\." } }} />
+      <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "Remove \\\\\"uploadprogress\\\\\", or set type to php:8\\.5\\." } }} />
     </Step>
     <Step name="cleanup"><Cleanup /></Step>
   </Scenario>
