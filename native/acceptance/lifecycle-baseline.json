@@ -1,0 +1,3860 @@
+{
+  "binary": "/home/aaron/projects/core4-worktrees/ts-oracle-main/core/dist/lando",
+  "engine_home": "/tmp/opencode/bl-eng-acceptance",
+  "recipes": [
+    "hugo",
+    "node-ts",
+    "lamp",
+    "django",
+    "wordpress"
+  ],
+  "measured": true,
+  "wall_seconds_total": 328.62,
+  "apps": {
+    "acc-hugo": {
+      "http": {
+        "name": "http",
+        "wall_ms": 46.65,
+        "peak_kib": null,
+        "code": 0,
+        "ok": true,
+        "url": "https://builder.acc-hugo.lndo.site:4444",
+        "status": 200,
+        "service": "builder",
+        "body_bytes": 5827,
+        "inventory": {
+          "ok": true,
+          "problems": [],
+          "counts": {
+            "containers": 2,
+            "networks": 1,
+            "volumes": 2
+          }
+        }
+      },
+      "retained_path": "/root/.acceptance-retained",
+      "steps": [
+        {
+          "name": "init",
+          "argv": [
+            "init",
+            ".",
+            "--recipe",
+            "hugo",
+            "--name",
+            "acc-hugo",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 300.8,
+          "peak_kib": 193416,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 4748,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        },
+        {
+          "name": "start",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 5497.1,
+          "peak_kib": 267880,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 146839,
+          "stderr_bytes": 0,
+          "events": 105
+        },
+        {
+          "name": "info",
+          "argv": [
+            "info",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 282.43,
+          "peak_kib": 183436,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 7155,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "exec",
+          "argv": [
+            "exec",
+            "-s",
+            "builder",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-exec-ok"
+          ],
+          "code": 0,
+          "wall_ms": 287.06,
+          "peak_kib": 175140,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 19,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "logs",
+          "argv": [
+            "logs",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 204.85,
+          "peak_kib": 156536,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 12656,
+          "stderr_bytes": 0,
+          "events": 2,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "http",
+          "wall_ms": 46.65,
+          "peak_kib": null,
+          "code": 0,
+          "ok": true,
+          "url": "https://builder.acc-hugo.lndo.site:4444",
+          "status": 200,
+          "service": "builder",
+          "body_bytes": 5827,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "write-retained",
+          "argv": [
+            "exec",
+            "-s",
+            "builder",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-retained-acc-hugo-3303419 > /root/.acceptance-retained && cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 305.98,
+          "peak_kib": 176044,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "restart",
+          "argv": [
+            "restart",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 6196.79,
+          "peak_kib": 289692,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 2544,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "after-restart-read",
+          "argv": [
+            "exec",
+            "-s",
+            "builder",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 404.68,
+          "peak_kib": 173368,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "rebuild",
+          "argv": [
+            "rebuild",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 7480.16,
+          "peak_kib": 296824,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 161133,
+          "stderr_bytes": 0,
+          "events": 159,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "after-rebuild-read",
+          "argv": [
+            "exec",
+            "-s",
+            "builder",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 328.79,
+          "peak_kib": 176048,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "stop",
+          "argv": [
+            "stop",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 2352.31,
+          "peak_kib": 175052,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 999,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "start-again",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 4264.82,
+          "peak_kib": 319996,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 148347,
+          "stderr_bytes": 0,
+          "events": 110,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "after-start-again-read",
+          "argv": [
+            "exec",
+            "-s",
+            "builder",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 304.09,
+          "peak_kib": 175648,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "destroy",
+          "argv": [
+            "destroy",
+            "--yes",
+            "--volumes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 4985.21,
+          "peak_kib": 171572,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1108,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        }
+      ],
+      "pass": true,
+      "primary": "builder",
+      "services": [
+        "builder",
+        "web"
+      ],
+      "completed_services": []
+    },
+    "acc-node-ts": {
+      "http": {
+        "name": "http",
+        "wall_ms": 43.74,
+        "peak_kib": null,
+        "code": 0,
+        "ok": true,
+        "url": "https://acc-node-ts.lndo.site:4444",
+        "status": 200,
+        "service": "web",
+        "body_bytes": 30,
+        "inventory": {
+          "ok": true,
+          "problems": [],
+          "counts": {
+            "containers": 1,
+            "networks": 1,
+            "volumes": 2
+          }
+        }
+      },
+      "retained_path": "/root/.acceptance-retained",
+      "steps": [
+        {
+          "name": "init",
+          "argv": [
+            "init",
+            ".",
+            "--recipe",
+            "node-ts",
+            "--name",
+            "acc-node-ts",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 353.66,
+          "peak_kib": 186240,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1557,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        },
+        {
+          "name": "start",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 5246.16,
+          "peak_kib": 272436,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 126327,
+          "stderr_bytes": 0,
+          "events": 98
+        },
+        {
+          "name": "info",
+          "argv": [
+            "info",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 266.15,
+          "peak_kib": 180020,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 3751,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "exec",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-exec-ok"
+          ],
+          "code": 0,
+          "wall_ms": 315.74,
+          "peak_kib": 172468,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 19,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "logs",
+          "argv": [
+            "logs",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 195.32,
+          "peak_kib": 151496,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1073,
+          "stderr_bytes": 0,
+          "events": 2,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "http",
+          "wall_ms": 43.74,
+          "peak_kib": null,
+          "code": 0,
+          "ok": true,
+          "url": "https://acc-node-ts.lndo.site:4444",
+          "status": 200,
+          "service": "web",
+          "body_bytes": 30,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "write-retained",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-retained-acc-node-ts-3303419 > /root/.acceptance-retained && cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 312.88,
+          "peak_kib": 174068,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 40,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "restart",
+          "argv": [
+            "restart",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 5104.72,
+          "peak_kib": 312996,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1604,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "after-restart-read",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 300.44,
+          "peak_kib": 176432,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 40,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "rebuild",
+          "argv": [
+            "rebuild",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 6285.13,
+          "peak_kib": 287264,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 130346,
+          "stderr_bytes": 0,
+          "events": 113,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "after-rebuild-read",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 280.21,
+          "peak_kib": 173744,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 40,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "stop",
+          "argv": [
+            "stop",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 1956.03,
+          "peak_kib": 164220,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 627,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "start-again",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 3934.29,
+          "peak_kib": 303044,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 123887,
+          "stderr_bytes": 0,
+          "events": 87,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 1,
+              "networks": 1,
+              "volumes": 2
+            }
+          }
+        },
+        {
+          "name": "after-start-again-read",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 291.12,
+          "peak_kib": 173108,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 40,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "destroy",
+          "argv": [
+            "destroy",
+            "--yes",
+            "--volumes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 4415.38,
+          "peak_kib": 169204,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 736,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        }
+      ],
+      "pass": true,
+      "primary": "web",
+      "services": [
+        "web"
+      ],
+      "completed_services": []
+    },
+    "acc-lamp": {
+      "http": {
+        "name": "http",
+        "wall_ms": 47.46,
+        "peak_kib": null,
+        "code": 0,
+        "ok": true,
+        "url": "https://acc-lamp.lndo.site:4444",
+        "status": 200,
+        "service": "appserver",
+        "body_bytes": 16,
+        "inventory": {
+          "ok": true,
+          "problems": [],
+          "counts": {
+            "containers": 2,
+            "networks": 1,
+            "volumes": 3
+          }
+        }
+      },
+      "retained_path": "/var/www/.acceptance-retained",
+      "steps": [
+        {
+          "name": "init",
+          "argv": [
+            "init",
+            ".",
+            "--recipe",
+            "lamp",
+            "--name",
+            "acc-lamp",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 273.0,
+          "peak_kib": 194000,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 2874,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        },
+        {
+          "name": "start",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 14175.77,
+          "peak_kib": 316080,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 216167,
+          "stderr_bytes": 0,
+          "events": 116
+        },
+        {
+          "name": "info",
+          "argv": [
+            "info",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 251.96,
+          "peak_kib": 190836,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 8153,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "exec",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-exec-ok"
+          ],
+          "code": 0,
+          "wall_ms": 279.67,
+          "peak_kib": 178992,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 19,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "logs",
+          "argv": [
+            "logs",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 1250.72,
+          "peak_kib": 172528,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 28866,
+          "stderr_bytes": 0,
+          "events": 2,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "http",
+          "wall_ms": 47.46,
+          "peak_kib": null,
+          "code": 0,
+          "ok": true,
+          "url": "https://acc-lamp.lndo.site:4444",
+          "status": 200,
+          "service": "appserver",
+          "body_bytes": 16,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "write-retained",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-retained-acc-lamp-3303419 > /var/www/.acceptance-retained && cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 253.96,
+          "peak_kib": 179036,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "restart",
+          "argv": [
+            "restart",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 11848.67,
+          "peak_kib": 300760,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 2334,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "after-restart-read",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 288.81,
+          "peak_kib": 179708,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "rebuild",
+          "argv": [
+            "rebuild",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 17752.16,
+          "peak_kib": 306132,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 238661,
+          "stderr_bytes": 0,
+          "events": 194,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "after-rebuild-read",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 284.53,
+          "peak_kib": 178288,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "stop",
+          "argv": [
+            "stop",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 7995.39,
+          "peak_kib": 175268,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1021,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "start-again",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 6562.55,
+          "peak_kib": 284800,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 216135,
+          "stderr_bytes": 0,
+          "events": 114,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "after-start-again-read",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 449.92,
+          "peak_kib": 175204,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 37,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "destroy",
+          "argv": [
+            "destroy",
+            "--yes",
+            "--volumes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 11428.95,
+          "peak_kib": 175108,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1130,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        }
+      ],
+      "pass": true,
+      "primary": "appserver",
+      "services": [
+        "appserver",
+        "database"
+      ],
+      "completed_services": []
+    },
+    "acc-django": {
+      "http": {
+        "name": "http",
+        "wall_ms": 51.13,
+        "peak_kib": null,
+        "code": 0,
+        "ok": true,
+        "url": "https://acc-django.lndo.site:4444",
+        "status": 200,
+        "service": "web",
+        "body_bytes": 18,
+        "inventory": {
+          "ok": true,
+          "problems": [],
+          "counts": {
+            "containers": 4,
+            "networks": 1,
+            "volumes": 7
+          }
+        }
+      },
+      "retained_path": "/root/.acceptance-retained",
+      "steps": [
+        {
+          "name": "init",
+          "argv": [
+            "init",
+            ".",
+            "--recipe",
+            "django",
+            "--name",
+            "acc-django",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 259.14,
+          "peak_kib": 198644,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 3250,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        },
+        {
+          "name": "start",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 10998.24,
+          "peak_kib": 317660,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 246357,
+          "stderr_bytes": 0,
+          "events": 132
+        },
+        {
+          "name": "info",
+          "argv": [
+            "info",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 252.96,
+          "peak_kib": 193972,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 11196,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "exec",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-exec-ok"
+          ],
+          "code": 0,
+          "wall_ms": 269.55,
+          "peak_kib": 180272,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 19,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "logs",
+          "argv": [
+            "logs",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 206.17,
+          "peak_kib": 168048,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 39402,
+          "stderr_bytes": 0,
+          "events": 2,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "http",
+          "wall_ms": 51.13,
+          "peak_kib": null,
+          "code": 0,
+          "ok": true,
+          "url": "https://acc-django.lndo.site:4444",
+          "status": 200,
+          "service": "web",
+          "body_bytes": 18,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "write-retained",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-retained-acc-django-3303419 > /root/.acceptance-retained && cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 270.07,
+          "peak_kib": 180864,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 39,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "restart",
+          "argv": [
+            "restart",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 6138.84,
+          "peak_kib": 286012,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 2740,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "after-restart-read",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 298.82,
+          "peak_kib": 182516,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 39,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "rebuild",
+          "argv": [
+            "rebuild",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 11414.21,
+          "peak_kib": 289308,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 272903,
+          "stderr_bytes": 0,
+          "events": 232,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "after-rebuild-read",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 307.44,
+          "peak_kib": 180668,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 39,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "stop",
+          "argv": [
+            "stop",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 2090.06,
+          "peak_kib": 176784,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1716,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "start-again",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 5518.72,
+          "peak_kib": 319236,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 245642,
+          "stderr_bytes": 0,
+          "events": 126,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 4,
+              "networks": 1,
+              "volumes": 7
+            }
+          }
+        },
+        {
+          "name": "after-start-again-read",
+          "argv": [
+            "exec",
+            "-s",
+            "web",
+            "--",
+            "sh",
+            "-c",
+            "cat /root/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 265.93,
+          "peak_kib": 181808,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 39,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "destroy",
+          "argv": [
+            "destroy",
+            "--yes",
+            "--volumes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 4489.46,
+          "peak_kib": 178376,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1830,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        }
+      ],
+      "pass": true,
+      "primary": "web",
+      "services": [
+        "cache",
+        "web",
+        "database",
+        "python-env"
+      ],
+      "completed_services": [
+        "python-env"
+      ]
+    },
+    "acc-wordpress": {
+      "http": {
+        "name": "http",
+        "wall_ms": 46.34,
+        "peak_kib": null,
+        "code": 0,
+        "ok": true,
+        "url": "https://acc-wordpress.lndo.site:4444",
+        "status": 200,
+        "service": "appserver",
+        "body_bytes": 21,
+        "inventory": {
+          "ok": true,
+          "problems": [],
+          "counts": {
+            "containers": 2,
+            "networks": 1,
+            "volumes": 3
+          }
+        }
+      },
+      "retained_path": "/var/www/.acceptance-retained",
+      "steps": [
+        {
+          "name": "init",
+          "argv": [
+            "init",
+            ".",
+            "--recipe",
+            "wordpress",
+            "--name",
+            "acc-wordpress",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 277.58,
+          "peak_kib": 213080,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 4705,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        },
+        {
+          "name": "start",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 51416.2,
+          "peak_kib": 295476,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 348533,
+          "stderr_bytes": 0,
+          "events": 608
+        },
+        {
+          "name": "info",
+          "argv": [
+            "info",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 245.25,
+          "peak_kib": 193740,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 8399,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "exec",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-exec-ok"
+          ],
+          "code": 0,
+          "wall_ms": 279.08,
+          "peak_kib": 183296,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 19,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "logs",
+          "argv": [
+            "logs",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 1217.63,
+          "peak_kib": 173216,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 29829,
+          "stderr_bytes": 0,
+          "events": 2,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "http",
+          "wall_ms": 46.34,
+          "peak_kib": null,
+          "code": 0,
+          "ok": true,
+          "url": "https://acc-wordpress.lndo.site:4444",
+          "status": 200,
+          "service": "appserver",
+          "body_bytes": 21,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "write-retained",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "echo acceptance-retained-acc-wordpress-3303419 > /var/www/.acceptance-retained && cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 286.05,
+          "peak_kib": 182828,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 42,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "restart",
+          "argv": [
+            "restart",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 13380.82,
+          "peak_kib": 279624,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 2364,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "after-restart-read",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 370.14,
+          "peak_kib": 180084,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 42,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "rebuild",
+          "argv": [
+            "rebuild",
+            "--yes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 16784.5,
+          "peak_kib": 306992,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 261658,
+          "stderr_bytes": 0,
+          "events": 198,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "after-rebuild-read",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 313.03,
+          "peak_kib": 183088,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 42,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "stop",
+          "argv": [
+            "stop",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 7984.06,
+          "peak_kib": 175496,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1036,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "start-again",
+          "argv": [
+            "start",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 4577.26,
+          "peak_kib": 289680,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 234168,
+          "stderr_bytes": 0,
+          "events": 96,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 2,
+              "networks": 1,
+              "volumes": 3
+            }
+          }
+        },
+        {
+          "name": "after-start-again-read",
+          "argv": [
+            "exec",
+            "-s",
+            "appserver",
+            "--",
+            "sh",
+            "-c",
+            "cat /var/www/.acceptance-retained"
+          ],
+          "code": 0,
+          "wall_ms": 303.03,
+          "peak_kib": 183348,
+          "ok": true,
+          "envelope_ok": null,
+          "error": null,
+          "stdout_bytes": 42,
+          "stderr_bytes": 0,
+          "events": 0
+        },
+        {
+          "name": "destroy",
+          "argv": [
+            "destroy",
+            "--yes",
+            "--volumes",
+            "--format=json"
+          ],
+          "code": 0,
+          "wall_ms": 10841.96,
+          "peak_kib": 175796,
+          "ok": true,
+          "envelope_ok": true,
+          "error": null,
+          "stdout_bytes": 1145,
+          "stderr_bytes": 0,
+          "events": 0,
+          "inventory": {
+            "ok": true,
+            "problems": [],
+            "counts": {
+              "containers": 0,
+              "networks": 0,
+              "volumes": 0
+            }
+          }
+        }
+      ],
+      "pass": true,
+      "primary": "appserver",
+      "services": [
+        "appserver",
+        "database"
+      ],
+      "completed_services": []
+    }
+  },
+  "steps": [
+    {
+      "name": "init",
+      "argv": [
+        "init",
+        ".",
+        "--recipe",
+        "hugo",
+        "--name",
+        "acc-hugo",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 300.8,
+      "peak_kib": 193416,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 4748,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "start",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 5497.1,
+      "peak_kib": 267880,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 146839,
+      "stderr_bytes": 0,
+      "events": 105
+    },
+    {
+      "name": "info",
+      "argv": [
+        "info",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 282.43,
+      "peak_kib": 183436,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 7155,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "exec",
+      "argv": [
+        "exec",
+        "-s",
+        "builder",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-exec-ok"
+      ],
+      "code": 0,
+      "wall_ms": 287.06,
+      "peak_kib": 175140,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 19,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "logs",
+      "argv": [
+        "logs",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 204.85,
+      "peak_kib": 156536,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 12656,
+      "stderr_bytes": 0,
+      "events": 2,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "http",
+      "wall_ms": 46.65,
+      "peak_kib": null,
+      "code": 0,
+      "ok": true,
+      "url": "https://builder.acc-hugo.lndo.site:4444",
+      "status": 200,
+      "service": "builder",
+      "body_bytes": 5827,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "write-retained",
+      "argv": [
+        "exec",
+        "-s",
+        "builder",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-retained-acc-hugo-3303419 > /root/.acceptance-retained && cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 305.98,
+      "peak_kib": 176044,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "restart",
+      "argv": [
+        "restart",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 6196.79,
+      "peak_kib": 289692,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 2544,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "after-restart-read",
+      "argv": [
+        "exec",
+        "-s",
+        "builder",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 404.68,
+      "peak_kib": 173368,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "rebuild",
+      "argv": [
+        "rebuild",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 7480.16,
+      "peak_kib": 296824,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 161133,
+      "stderr_bytes": 0,
+      "events": 159,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "after-rebuild-read",
+      "argv": [
+        "exec",
+        "-s",
+        "builder",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 328.79,
+      "peak_kib": 176048,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "stop",
+      "argv": [
+        "stop",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 2352.31,
+      "peak_kib": 175052,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 999,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "start-again",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 4264.82,
+      "peak_kib": 319996,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 148347,
+      "stderr_bytes": 0,
+      "events": 110,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "after-start-again-read",
+      "argv": [
+        "exec",
+        "-s",
+        "builder",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 304.09,
+      "peak_kib": 175648,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "destroy",
+      "argv": [
+        "destroy",
+        "--yes",
+        "--volumes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 4985.21,
+      "peak_kib": 171572,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1108,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "init",
+      "argv": [
+        "init",
+        ".",
+        "--recipe",
+        "node-ts",
+        "--name",
+        "acc-node-ts",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 353.66,
+      "peak_kib": 186240,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1557,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "start",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 5246.16,
+      "peak_kib": 272436,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 126327,
+      "stderr_bytes": 0,
+      "events": 98
+    },
+    {
+      "name": "info",
+      "argv": [
+        "info",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 266.15,
+      "peak_kib": 180020,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 3751,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "exec",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-exec-ok"
+      ],
+      "code": 0,
+      "wall_ms": 315.74,
+      "peak_kib": 172468,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 19,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "logs",
+      "argv": [
+        "logs",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 195.32,
+      "peak_kib": 151496,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1073,
+      "stderr_bytes": 0,
+      "events": 2,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "http",
+      "wall_ms": 43.74,
+      "peak_kib": null,
+      "code": 0,
+      "ok": true,
+      "url": "https://acc-node-ts.lndo.site:4444",
+      "status": 200,
+      "service": "web",
+      "body_bytes": 30,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "write-retained",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-retained-acc-node-ts-3303419 > /root/.acceptance-retained && cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 312.88,
+      "peak_kib": 174068,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 40,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "restart",
+      "argv": [
+        "restart",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 5104.72,
+      "peak_kib": 312996,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1604,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "after-restart-read",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 300.44,
+      "peak_kib": 176432,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 40,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "rebuild",
+      "argv": [
+        "rebuild",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 6285.13,
+      "peak_kib": 287264,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 130346,
+      "stderr_bytes": 0,
+      "events": 113,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "after-rebuild-read",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 280.21,
+      "peak_kib": 173744,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 40,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "stop",
+      "argv": [
+        "stop",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 1956.03,
+      "peak_kib": 164220,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 627,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "start-again",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 3934.29,
+      "peak_kib": 303044,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 123887,
+      "stderr_bytes": 0,
+      "events": 87,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 1,
+          "networks": 1,
+          "volumes": 2
+        }
+      }
+    },
+    {
+      "name": "after-start-again-read",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 291.12,
+      "peak_kib": 173108,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 40,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "destroy",
+      "argv": [
+        "destroy",
+        "--yes",
+        "--volumes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 4415.38,
+      "peak_kib": 169204,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 736,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "init",
+      "argv": [
+        "init",
+        ".",
+        "--recipe",
+        "lamp",
+        "--name",
+        "acc-lamp",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 273.0,
+      "peak_kib": 194000,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 2874,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "start",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 14175.77,
+      "peak_kib": 316080,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 216167,
+      "stderr_bytes": 0,
+      "events": 116
+    },
+    {
+      "name": "info",
+      "argv": [
+        "info",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 251.96,
+      "peak_kib": 190836,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 8153,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "exec",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-exec-ok"
+      ],
+      "code": 0,
+      "wall_ms": 279.67,
+      "peak_kib": 178992,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 19,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "logs",
+      "argv": [
+        "logs",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 1250.72,
+      "peak_kib": 172528,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 28866,
+      "stderr_bytes": 0,
+      "events": 2,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "http",
+      "wall_ms": 47.46,
+      "peak_kib": null,
+      "code": 0,
+      "ok": true,
+      "url": "https://acc-lamp.lndo.site:4444",
+      "status": 200,
+      "service": "appserver",
+      "body_bytes": 16,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "write-retained",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-retained-acc-lamp-3303419 > /var/www/.acceptance-retained && cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 253.96,
+      "peak_kib": 179036,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "restart",
+      "argv": [
+        "restart",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 11848.67,
+      "peak_kib": 300760,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 2334,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "after-restart-read",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 288.81,
+      "peak_kib": 179708,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "rebuild",
+      "argv": [
+        "rebuild",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 17752.16,
+      "peak_kib": 306132,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 238661,
+      "stderr_bytes": 0,
+      "events": 194,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "after-rebuild-read",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 284.53,
+      "peak_kib": 178288,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "stop",
+      "argv": [
+        "stop",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 7995.39,
+      "peak_kib": 175268,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1021,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "start-again",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 6562.55,
+      "peak_kib": 284800,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 216135,
+      "stderr_bytes": 0,
+      "events": 114,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "after-start-again-read",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 449.92,
+      "peak_kib": 175204,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 37,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "destroy",
+      "argv": [
+        "destroy",
+        "--yes",
+        "--volumes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 11428.95,
+      "peak_kib": 175108,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1130,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "init",
+      "argv": [
+        "init",
+        ".",
+        "--recipe",
+        "django",
+        "--name",
+        "acc-django",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 259.14,
+      "peak_kib": 198644,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 3250,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "start",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 10998.24,
+      "peak_kib": 317660,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 246357,
+      "stderr_bytes": 0,
+      "events": 132
+    },
+    {
+      "name": "info",
+      "argv": [
+        "info",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 252.96,
+      "peak_kib": 193972,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 11196,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "exec",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-exec-ok"
+      ],
+      "code": 0,
+      "wall_ms": 269.55,
+      "peak_kib": 180272,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 19,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "logs",
+      "argv": [
+        "logs",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 206.17,
+      "peak_kib": 168048,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 39402,
+      "stderr_bytes": 0,
+      "events": 2,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "http",
+      "wall_ms": 51.13,
+      "peak_kib": null,
+      "code": 0,
+      "ok": true,
+      "url": "https://acc-django.lndo.site:4444",
+      "status": 200,
+      "service": "web",
+      "body_bytes": 18,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "write-retained",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-retained-acc-django-3303419 > /root/.acceptance-retained && cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 270.07,
+      "peak_kib": 180864,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 39,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "restart",
+      "argv": [
+        "restart",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 6138.84,
+      "peak_kib": 286012,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 2740,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "after-restart-read",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 298.82,
+      "peak_kib": 182516,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 39,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "rebuild",
+      "argv": [
+        "rebuild",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 11414.21,
+      "peak_kib": 289308,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 272903,
+      "stderr_bytes": 0,
+      "events": 232,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "after-rebuild-read",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 307.44,
+      "peak_kib": 180668,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 39,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "stop",
+      "argv": [
+        "stop",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 2090.06,
+      "peak_kib": 176784,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1716,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "start-again",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 5518.72,
+      "peak_kib": 319236,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 245642,
+      "stderr_bytes": 0,
+      "events": 126,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 4,
+          "networks": 1,
+          "volumes": 7
+        }
+      }
+    },
+    {
+      "name": "after-start-again-read",
+      "argv": [
+        "exec",
+        "-s",
+        "web",
+        "--",
+        "sh",
+        "-c",
+        "cat /root/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 265.93,
+      "peak_kib": 181808,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 39,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "destroy",
+      "argv": [
+        "destroy",
+        "--yes",
+        "--volumes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 4489.46,
+      "peak_kib": 178376,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1830,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "init",
+      "argv": [
+        "init",
+        ".",
+        "--recipe",
+        "wordpress",
+        "--name",
+        "acc-wordpress",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 277.58,
+      "peak_kib": 213080,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 4705,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    },
+    {
+      "name": "start",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 51416.2,
+      "peak_kib": 295476,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 348533,
+      "stderr_bytes": 0,
+      "events": 608
+    },
+    {
+      "name": "info",
+      "argv": [
+        "info",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 245.25,
+      "peak_kib": 193740,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 8399,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "exec",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-exec-ok"
+      ],
+      "code": 0,
+      "wall_ms": 279.08,
+      "peak_kib": 183296,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 19,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "logs",
+      "argv": [
+        "logs",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 1217.63,
+      "peak_kib": 173216,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 29829,
+      "stderr_bytes": 0,
+      "events": 2,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "http",
+      "wall_ms": 46.34,
+      "peak_kib": null,
+      "code": 0,
+      "ok": true,
+      "url": "https://acc-wordpress.lndo.site:4444",
+      "status": 200,
+      "service": "appserver",
+      "body_bytes": 21,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "write-retained",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "echo acceptance-retained-acc-wordpress-3303419 > /var/www/.acceptance-retained && cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 286.05,
+      "peak_kib": 182828,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 42,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "restart",
+      "argv": [
+        "restart",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 13380.82,
+      "peak_kib": 279624,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 2364,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "after-restart-read",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 370.14,
+      "peak_kib": 180084,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 42,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "rebuild",
+      "argv": [
+        "rebuild",
+        "--yes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 16784.5,
+      "peak_kib": 306992,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 261658,
+      "stderr_bytes": 0,
+      "events": 198,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "after-rebuild-read",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 313.03,
+      "peak_kib": 183088,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 42,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "stop",
+      "argv": [
+        "stop",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 7984.06,
+      "peak_kib": 175496,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1036,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "start-again",
+      "argv": [
+        "start",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 4577.26,
+      "peak_kib": 289680,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 234168,
+      "stderr_bytes": 0,
+      "events": 96,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 2,
+          "networks": 1,
+          "volumes": 3
+        }
+      }
+    },
+    {
+      "name": "after-start-again-read",
+      "argv": [
+        "exec",
+        "-s",
+        "appserver",
+        "--",
+        "sh",
+        "-c",
+        "cat /var/www/.acceptance-retained"
+      ],
+      "code": 0,
+      "wall_ms": 303.03,
+      "peak_kib": 183348,
+      "ok": true,
+      "envelope_ok": null,
+      "error": null,
+      "stdout_bytes": 42,
+      "stderr_bytes": 0,
+      "events": 0
+    },
+    {
+      "name": "destroy",
+      "argv": [
+        "destroy",
+        "--yes",
+        "--volumes",
+        "--format=json"
+      ],
+      "code": 0,
+      "wall_ms": 10841.96,
+      "peak_kib": 175796,
+      "ok": true,
+      "envelope_ok": true,
+      "error": null,
+      "stdout_bytes": 1145,
+      "stderr_bytes": 0,
+      "events": 0,
+      "inventory": {
+        "ok": true,
+        "problems": [],
+        "counts": {
+          "containers": 0,
+          "networks": 0,
+          "volumes": 0
+        }
+      }
+    }
+  ]
+}
