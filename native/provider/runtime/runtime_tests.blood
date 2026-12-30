@@ -246,3 +246,41 @@ test "services start by dependency depth and then by name" {
         assert service_order(app) == ["db_1", "db-1", "admin", "web", "worker"]
     }
 }
+
+test "app build steps run in dependency order, and a derived service waits for its source's steps" {
+    provide { std.sys.SystemFs } {
+        let app = plan.decode_any(std.sys.Fs.read_text("provider/runtime/fixtures/plan.json")?)?.topology()
+        let .Some(service) = app.services.lookup("web") else { assert false; return }
+        app.services = Map.new<str, plan.ServicePlan>()
+        let cases: Vec<(str, str)> = [
+            ("web", "[{\"id\":\"install\",\"phase\":\"app\",\"command\":\"a\",\"dependsOn\":[\"db:app:seed\"]},{\"phase\":\"app\",\"command\":\"b\"}]"),
+            ("db", "[{\"id\":\"seed\",\"phase\":\"app\",\"command\":\"c\"}]"),
+            ("queue", "[]"), ("job", "[]"),
+        ]
+        for case in cases {
+            service.name = case.0.clone()
+            service.depends_on = Vec.new<plan.DependencyPlan>()
+            service.extensions.insert("@lando/core/service-features", std.json.decode<std.json.Value>("{\"buildSteps\":${case.1}}")?)
+            app.services.insert(case.0.clone(), service.clone())
+        }
+        let services = Vec.new<plan.ServicePlan>()
+        for name in app.services.keys_view() { if app.services.lookup(name) is .Some(found) { services.push(found.clone()) } }
+        let ids = Vec.new<str>()
+        for step in app_step_order(services)? { ids.push(step.id.clone()) }
+        assert ids == ["db:app:seed", "web:app:install", "web:app:2"]
+        assert activation_waves(app)? == [["web", "db", "queue", "job"]]
+
+        let .Some(queue) = app.services.lookup("queue") else { assert false; return }
+        let provenance = Map.new<str, std.json.Value>()
+        provenance.insert("derivedFrom", std.json.Value.Str("web"))
+        queue.provenance = .Some(provenance)
+        queue.depends_on.push(plan.DependencyPlan { service: "job", condition: .ServiceCompletedSuccessfully, required: true })
+        app.services.insert("queue", queue.clone())
+        assert activation_waves(app)? == [["web", "db"], ["queue", "job"]]
+
+        let .Some(web) = app.services.lookup("web") else { assert false; return }
+        web.depends_on.push(plan.DependencyPlan { service: "queue", condition: .ServiceStarted, required: true })
+        app.services.insert("web", web.clone())
+        assert (try activation_waves(app)).is_err()
+    }
+}

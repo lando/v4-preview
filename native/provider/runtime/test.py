@@ -627,6 +627,74 @@ def wire_selection(probe, check):
               creates["lando-app--worker"]["Cmd"] == ["worker"], run.stderr.strip())
 
 
+def start_order(probe, check):
+    """A build step can use every service of the app, so all of them start before the first one runs."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        plan["services"]["web"]["extensions"]["@lando/core/service-features"] = {
+            "buildSteps": [{"id": "install", "phase": "app", "command": "true"}],
+        }
+        plan["services"]["worker"] = {**copy.deepcopy(plan["services"]["web"]), "name": "worker"}
+        path = Path(root) / "plan.json"
+        path.write_text(json.dumps(plan))
+        helper = Path(root) / "helper"
+        helper.write_bytes(b"helper")
+        socket = Path(root) / "e.sock"
+        with Engine(str(socket)) as engine:
+            worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+            worker.start()
+            try:
+                runs = [subprocess.run([str(probe), str(path), str(socket), "apply", f"--helper-bin={helper}"],
+                                       capture_output=True, text=True, timeout=30) for _ in range(2)]
+            finally:
+                engine.shutdown()
+                worker.join()
+            order = [row["path"].rsplit("/", 1)[1] for row in engine.requests if row["method"] == "POST"
+                     and "/containers/" in row["path"] and row["path"].endswith(("/start", "/exec"))]
+        check("every service starts before an app build step runs, and a warm start repeats none",
+              [run.returncode for run in runs] == [0, 0] and order == ["start", "start", "exec", "exec"],
+              f"{order} {runs[0].stderr.strip()[:300]}")
+
+
+def dependency_job(probe, check):
+    """A job that installs dependencies runs when a service that uses them starts, not on every warm start."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as root:
+        plan = load_plan(root)
+        web = plan["services"]["web"]
+        job = {**copy.deepcopy(web), "name": "env"}
+        job["extensions"]["@lando/core/dependency-environment"] = {"kind": "python", "consumers": ["web"]}
+        web["dependsOn"] = [{"service": "env", "condition": "service_completed_successfully", "required": True}]
+        plan["services"]["env"] = job
+        path = Path(root) / "plan.json"
+        path.write_text(json.dumps(plan))
+        applied = Path(plan["identity"]["dataRoot"]) / "plugin-state/@lando/provider-lando/applied-plans/app.json"
+        socket = Path(root) / "e.sock"
+        with Engine(str(socket), frozenset({"env"})) as engine:
+            worker = threading.Thread(target=engine.serve_forever, kwargs={"poll_interval": 0.01})
+            worker.start()
+            seen, errors = [], []
+            try:
+                for action in ("apply", "apply", "restart", "stop"):
+                    before = len(engine.requests)
+                    source = path
+                    if action == "stop":
+                        source = Path(root) / "applied.json"
+                        source.write_text(json.dumps(json.loads(applied.read_text())["data"]))
+                    run = subprocess.run([str(probe), str(source), str(socket), action],
+                                         capture_output=True, text=True, timeout=30)
+                    errors.append(run.stderr.strip()[-200:] if run.returncode else "")
+                    names = {row["Id"]: name.rsplit("--", 1)[1] for name, row in engine.containers.items()}
+                    seen.append([f"{row['path'].rsplit('/', 1)[1]} {names.get(row['path'].split('/')[-2])}"
+                                 for row in engine.requests[before:]
+                                 if row["method"] == "POST" and row["path"].endswith(("/start", "/stop"))])
+            finally:
+                engine.shutdown()
+                worker.join()
+        starts, stops = ["start env", "start web"], ["stop web", "stop env"]
+        check("a dependency job runs only when its consumer starts, and stops with it",
+              seen == [starts, [], [*stops, *starts], stops], f"{seen} {errors}")
+
+
 def main():
     blood = NATIVE / ".local/blood/blood"
     if not blood.exists():
@@ -842,6 +910,9 @@ def main():
                       creates[0]["HostConfig"].get("UsernsMode") == expected_namespace, result.stderr.strip())
             finally:
                 engine.close()
+
+    start_order(probe, check)
+    dependency_job(probe, check)
 
     # 2. object app-step form runs and unsupported form fails before any request
     plan = load_plan(app_root)

@@ -1,0 +1,249 @@
+namespace provider_runtime
+
+/// A service this apply started and has yet to settle.
+struct StartedService {
+    service: plan.ServicePlan,
+    container: str,
+    settled: bool = false,
+}
+
+struct AppStep {
+    service: str,
+    id: str,
+    depends_on: Vec<str>,
+    step: BuildStep,
+    command: AppCommand,
+}
+
+fn app_steps(service: plan.ServicePlan, advisory: bool) -> Vec<AppStep> fails { Failure } {
+    let intents = Vec.new<BuildStep>()
+    let ids = Map.new<str, str>()
+    for step in features_of(service)?.buildSteps {
+        if step.phase != "app" || step.advisory.is_some() != advisory { continue }
+        intents.push(step.clone())
+        let name = if step.id.is_empty() { "${intents.len()}" } else { step.id.clone() }
+        ids.insert(name.clone(), "${service.name}:app:${name}")
+    }
+    let steps = Vec.new<AppStep>()
+    for i in 0..intents.len() {
+        let step = intents[i].clone()
+        let name = if step.id.is_empty() { "${i + 1}" } else { step.id.clone() }
+        let depends_on = Vec.new<str>()
+        for id in step.dependsOn { depends_on.push(ids.lookup(id) ?? id.clone()) }
+        if i > 0 { depends_on.push(steps[i - 1].id.clone()) }
+        let command = app_command(service.name, step.clone(), i)?
+        steps.push(AppStep { service: service.name.clone(), id: "${service.name}:app:${name}", depends_on, step, command })
+    }
+    steps
+}
+
+/// Steps in the order they run: each after the steps it depends on, and services side by side.
+fn app_step_order(services: Vec<plan.ServicePlan>) -> Vec<AppStep> fails { Failure } {
+    let waiting = Vec.new<AppStep>()
+    for service in services { for step in app_steps(service, false)? { waiting.push(step.clone()) } }
+    let ordered = Vec.new<AppStep>()
+    while !waiting.is_empty() {
+        let ids = Set.new<str>()
+        for step in waiting { ids.insert(step.id.clone()) }
+        let later = Vec.new<AppStep>()
+        for step in waiting {
+            if step.depends_on.view_of().any({ id => ids.contains(id) }) { later.push(step.clone()) } else { ordered.push(step.clone()) }
+        }
+        if later.len() == waiting.len() {
+            fail Failure.InvalidPlan { message: "App build steps contain a dependency cycle." }
+        }
+        waiting = later
+    }
+    ordered
+}
+
+struct Wait { from: str, to: str, delay: u64 }
+
+/// Which services start together. All of them do, unless one is made `from` a service whose app
+/// build steps write files it needs: that one starts after those steps.
+fn activation_waves(topology: plan.AppPlanBase) -> Vec<Vec<str>> fails { Failure } {
+    let names = topology.services.keys_view().to_vec()
+    let waits = Vec.new<Wait>()
+    let owners = Map.new<str, str>()
+    let steps = Vec.new<AppStep>()
+    for name in names {
+        let service = topology.services.lookup(name) ?? continue
+        for step in app_steps(service, false)? {
+            owners.insert(step.id.clone(), name.clone())
+            steps.push(step.clone())
+        }
+    }
+    for name in names {
+        let service = topology.services.lookup(name) ?? continue
+        let provenance = service.provenance ?? continue
+        if provenance.contains("clonedBy") { continue }
+        let .Some(.Str(source)) = provenance.lookup("derivedFrom") else { continue }
+        if steps.view_of().any({ step => step.service == source }) {
+            waits.push(Wait { from: source.clone(), to: name.clone(), delay: 1 })
+        }
+    }
+    if waits.is_empty() { return [names] }
+    let jobs = Vec.new<str>()
+    for name in names {
+        let uses = 0u64
+        let completions = 0u64
+        for other in names {
+            let service = topology.services.lookup(other) ?? continue
+            for dep in service.depends_on {
+                if dep.service != name { continue }
+                uses += 1
+                if dep.condition is .ServiceCompletedSuccessfully { completions += 1 }
+            }
+        }
+        if uses > 0 && uses == completions { jobs.push(name.clone()) }
+        let service = topology.services.lookup(name) ?? continue
+        for dep in service.depends_on {
+            if names.contains(dep.service) { waits.push(Wait { from: dep.service.clone(), to: name.clone(), delay: 0 }) }
+        }
+    }
+    for step in steps {
+        for id in step.depends_on {
+            if owners.lookup(id) is .Some(owner) && owner != step.service {
+                waits.push(Wait { from: owner.clone(), to: step.service.clone(), delay: 0 })
+            }
+        }
+    }
+    let ranks = Map.new<str, u64>()
+    for name in names { ranks.insert(name.clone(), 0) }
+    let changed = true
+    while changed {
+        changed = false
+        for wait in waits {
+            let next = (ranks.lookup(wait.from) ?? 0) + wait.delay
+            if next >= names.len() {
+                fail Failure.InvalidPlan { message: "Lando cannot order the start of ${wait.from} and ${wait.to} because they wait for each other." }
+            }
+            if next > (ranks.lookup(wait.to) ?? 0) { ranks.insert(wait.to.clone(), next); changed = true }
+        }
+        // A job runs as late as every service that waits for it allows.
+        for job in jobs {
+            let latest: Option<u64> = .None
+            for wait in waits {
+                if wait.from != job { continue }
+                let rank = ranks.lookup(wait.to) ?? 0
+                let bound = if rank > wait.delay { rank - wait.delay } else { 0 }
+                latest = .Some(std.num.min(latest ?? bound, bound))
+            }
+            let next = latest ?? 0
+            if next > (ranks.lookup(job) ?? 0) { ranks.insert(job.clone(), next); changed = true }
+        }
+    }
+    let waves = Vec.new<Vec<str>>()
+    for rank in 0..names.len() {
+        let wave = Vec.new<str>()
+        for name in names { if ranks.lookup(name) == .Some(rank) { wave.push(name.clone()) } }
+        if !wave.is_empty() { waves.push(wave) }
+    }
+    waves
+}
+
+/// Run app build steps inside the started containers, as the user a command gets.
+fn run_app_steps(client: Client, topology: plan.AppPlanBase, started: Map<str, StartedService>, wave: Vec<str>,
+    records: BuildRecords, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Process, state.StateHost }
+    fails { Failure } {
+    let services = Vec.new<plan.ServicePlan>()
+    for name in topology.services.keys_view() {
+        if wave.contains(name) && started.lookup(name) is .Some(row) { services.push(row.service.clone()) }
+    }
+    let steps = Vec.new<AppStep>()
+    for service in services { for step in app_steps(service, true)? { steps.push(step.clone()) } }
+    for step in app_step_order(services)? { steps.push(step.clone()) }
+    for step in steps {
+        let row = started.lookup(step.service) ?? continue
+        let (user, env) = app_step_identity(row.service, step.step.clone(), step.command.clone())
+        let attempt = AppBuildAttempt {
+            service: step.service.clone(), step: step.id.clone(), container: row.container.clone(),
+            key: app_build_key(client.runtime.core_version, row.service, step.id, app_build_command(step.step, step.command, env), user),
+        }
+        if !client.runtime.refresh && app_build_cached(records, attempt)? { continue }
+        let started_at = std.sys.Clock.now()
+        let exit_code = run_supervised(client, row.service, row.container, step.command.argv, user, step.command.cwd, env, control)?
+        write_app_build(records, attempt, exit_code, (std.sys.Clock.now() - started_at).to_f64() / 1000000.0)?
+        if exit_code != 0 && step.step.advisory is .None {
+            fail Failure.Refused { message: "App build step ${step.step.id} for ${step.service} failed with exit code ${exit_code}.".clone() }
+        }
+    }
+}
+
+/// Wait until a started service is ready, or until a one-shot service completed.
+fn settle(client: Client, topology: plan.AppPlanBase, mut started: Map<str, StartedService>, name: str, control: engineapi.Control)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { Failure } {
+    let row = started.lookup(name) ?? return
+    if row.settled { return }
+    if service_health_completes(topology, name) {
+        wait_completed(client, row.service, row.container, control)?
+    } else {
+        wait_healthy(client, topology, row.service, row.container, control)?
+        wait_ready(client, topology, row.service, row.container, control)?
+    }
+    started.insert(name.clone(), StartedService { service: row.service.clone(), container: row.container.clone(), settled: true })
+}
+
+fn realized_service(client: Client, service: plan.ServicePlan, image: RealizedImage) -> plan.ServicePlan fails { Failure } {
+    let realized = with_realized_artifact(service, image.artifact, image.context_digest)?
+    if client.runtime.helper_root is .Some(root) && helper_source(realized).is_none() {
+        append_helper_mounts(mut realized, root)?
+    }
+    realized
+}
+
+@derive(std.Json)
+struct DependencyJob { consumers: Vec<str> = [] }
+
+/// Jobs that install dependencies and have nothing to do: every service that uses them keeps running.
+fn idle_jobs(client: Client, topology: plan.AppPlanBase, scope: ApplyScope, images: Map<str, RealizedImage>, control: engineapi.Control)
+    -> Set<str> needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    let idle = Set.new<str>()
+    for name in topology.services.keys_view() {
+        let service = topology.services.lookup(name) ?? continue
+        let marker = service.extensions.lookup("@lando/core/dependency-environment") ?? continue
+        let job = std.json.decode<DependencyJob>(marker.encode()) catch {
+            _ => fail Failure.InvalidPlan { message: "Dependency job $name does not name the services it runs for." }
+        }
+        let needed = client.runtime.refresh
+        for consumer in job.consumers {
+            if needed { break }
+            let user = topology.services.lookup(consumer) ?? continue
+            if scope.untouched(user).is_some() { continue }
+            let image = images.lookup(consumer) ?? fail Failure.MissingService { service: consumer.clone() }
+            let identity = create_identity(topology, realized_service(client, user, image)?)?
+            needed = match inspect_container(client, container_name(topology, consumer), control)? {
+                .Some(found) => !(found.State is .Some(state) && state.Running && created_from(found, identity)),
+                .None => true,
+            }
+        }
+        if !needed { idle.insert(name.clone()) }
+    }
+    idle
+}
+
+fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
+    images: Map<str, RealizedImage>, mut created_ids: Vec<str>)
+    -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
+        std.sys.Clock, std.sys.Process, state.StateHost }
+    fails { Failure } {
+    let report = ApplyReport {
+        services: Vec.new<str>(), created: Vec.new<str>(),
+        reused: Vec.new<str>(), started: Vec.new<str>(),
+    }
+    let applied = Map.new<str, plan.ServicePlan>()
+    let started = Map.new<str, StartedService>()
+    let idle = idle_jobs(client, plan, scope, images, control)?
+    for wave in activation_waves(plan)? {
+        start_services(client, plan, scope, wave, idle, control, images, mut created_ids, mut report, mut applied, mut started)?
+        // A build step can use every service that started, so none runs before that.
+        run_app_steps(client, plan, started, wave, records, control)?
+        for name in wave { settle(client, plan, mut started, name, control)? }
+    }
+    let ordered = Map.new<str, plan.ServicePlan>()
+    for name in plan.services.keys_view() {
+        if applied.lookup(name.clone()) is .Some(service) { ordered.insert(name.clone(), service.clone()) }
+    }
+    (report, ordered)
+}
