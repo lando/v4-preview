@@ -96,6 +96,22 @@ pub struct LauncherSpec {
     pub argv: Vec<str>,
 }
 
+pub struct DependencyEnvCache {
+    pub name: str,
+    pub target: str,
+    pub variable: str,
+}
+
+pub struct DependencyEnvIntent {
+    pub kind: str,
+    pub target: str,
+    pub identity: std.json.Value,
+    pub prepare: Vec<str>,
+    pub activation: Vec<(str, str)>,
+    pub cache: Option<DependencyEnvCache> = .None,
+    pub inputs: Option<str> = .None,
+}
+
 pub struct ServiceDraft {
     pub name: str,
     pub config: ServiceConfig,
@@ -118,6 +134,8 @@ pub struct ServiceDraft {
     pub build_steps: Vec<BuildStepSpec> = [],
     pub endpoints: Vec<EndpointSpec> = [],
     pub healthcheck: Option<plan.HealthcheckPlan> = .None,
+    pub readiness: Option<plan.HealthcheckPlan> = .None,
+    pub readiness_source: Option<plan.ServicePlanReadinessSource> = .None,
     pub listener_authority: Option<plan.ListenerAuthority> = .None,
     pub host_aliases: Vec<plan.HostAliasPlan> = [],
     pub working_directory: Option<str> = .None,
@@ -143,6 +161,7 @@ pub struct ServiceDraft {
     pub data_version: Option<plan.ServiceDataVersion> = .None,
     pub key_value_endpoint: Option<plan.KeyValueEndpoint> = .None,
     pub log_sources: Vec<plan.LogSource> = [],
+    pub dependency_environments: Vec<DependencyEnvIntent> = [],
     pub init: bool = true,
 }
 

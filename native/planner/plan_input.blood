@@ -81,6 +81,7 @@ pub struct ServiceConfig {
     pub mounts: Vec<std.json.Value> = [],
     pub home: Option<std.json.Value> = .None,
     pub healthcheck: Option<std.json.Value> = .None,
+    pub readiness: Option<std.json.Value> = .None,
     pub shm_size: Option<std.json.Value> = .None,
     pub user: Option<str> = .None,
     @std.Json(rename: "packageRoot")

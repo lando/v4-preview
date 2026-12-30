@@ -285,24 +285,46 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
             .Err(issue) => return .Err(issue),
         }
         apply_route_certificate_defaults(mut draft)
+        drafts[i] = draft
+    }
+    match evaluate_service_environments(drafts.clone()) {
+        .Ok(values) => for i in 0..drafts.len() { drafts[i] = values[i].clone() },
+        .Err(issue) => return .Err(issue),
+    }
+    for i in 0..drafts.len() {
+        let draft = drafts[i].clone()
         apply_features(ctx, mut draft)
         drafts[i] = draft
     }
-    let route_pass = compute_routes(ctx.clone(), drafts.clone())
+    let with_environments = drafts.clone()
+    let dep_groups = match prepare_dependency_environments(ctx.clone(), mut with_environments) {
+        .Ok(groups) => groups,
+        .Err(issue) => return .Err(issue),
+    }
+    let route_pass = compute_routes(ctx.clone(), with_environments.clone())
     let local_ca = route_pass.routes.len() > 0
-    apply_app_features(ctx, mut drafts)
+    apply_app_features(ctx, mut with_environments)
     let services = Map.new<str, plan.ServicePlan>()
-    for i in 0..drafts.len() {
-        let draft = drafts[i].clone()
+    for i in 0..with_environments.len() {
+        let draft = with_environments[i].clone()
         let draft_name = draft.name.clone()
         match finalize_service(ctx, mut draft, route_pass.infos[i].clone(), local_ca, resolved_at) {
             .Ok(plan_service) => services.insert(draft_name, plan_service),
             .Err(issue) => return .Err(issue),
         }
     }
-    let stores = build_stores(drafts.clone(), services.clone())
-    let file_sync_policy = build_file_sync_policy(drafts.clone())
-    let networking = build_networking(ctx.clone(), drafts.clone())
+    let finish = match finish_dependency_environments(ctx.clone(), dep_groups, with_environments.clone(), mut services) {
+        .Ok(value) => value,
+        .Err(issue) => return .Err(issue),
+    }
+    for pair in finish.services.clone() { let key = pair.0.clone()
+        let value = pair.1.clone()
+        services.insert(key, value) }
+    let all_drafts = with_environments.clone()
+    for draft in finish.drafts.clone() { all_drafts.push(draft.clone()) }
+    let stores = build_stores(all_drafts.clone(), services.clone())
+    let file_sync_policy = build_file_sync_policy(all_drafts.clone())
+    let networking = build_networking(ctx.clone(), all_drafts.clone())
     let extensions = Map.new<str, std.json.Value>()
     extensions.insert("@lando/core/ssh-agent", json_object([("mode", json_str("sidecar"))]))
     extensions.insert("@lando/core/gpg-agent", json_object([("forward", json_bool(false))]))

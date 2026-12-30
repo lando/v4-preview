@@ -1,0 +1,315 @@
+namespace planner
+
+// Evaluates service-to-service expressions in authored environments after family
+// resolution has published each peer's connection facts.
+
+struct EnvServiceFacts {
+    pub connection_url: Option<plan.EnvironmentValue>,
+    pub creds: Option<plan.ServiceCreds>,
+    pub port: Option<u64>,
+}
+
+fn uri_encode(text: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let safe = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
+            b == 45 || b == 46 || b == 95 || b == 126
+        if safe {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            out.push_byte(hex.byte(b.to_u64() / 16))
+            out.push_byte(hex.byte(b.to_u64() % 16))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn env_encode(value: plan.EnvironmentValue) -> Option<plan.EnvironmentValue> {
+    match value {
+        .String { value } => .Some(.String { value: uri_encode(value) }),
+        .SecretRef { value } => .Some(.BoundText { value: plan.BoundText {
+            _tag: .BoundText,
+            parts: [.BoundTextReference { value: plan.BoundTextReference {
+                reference: value.reference.clone(), encoding: .UriComponent,
+            } }],
+        } }),
+        .BoundText { value } => {
+            let parts = Vec.new<plan.BoundTextPart>()
+            for part in value.parts {
+                match part {
+                    .String { value } => parts.push(.String { value: uri_encode(value) }),
+                    .BoundTextReference { value } => {
+                        if value.encoding is .UriComponent { return .None }
+                        parts.push(.BoundTextReference { value: plan.BoundTextReference {
+                            reference: value.reference.clone(), encoding: .UriComponent,
+                        } })
+                    },
+                }
+            }
+            .Some(.BoundText { value: plan.BoundText { _tag: .BoundText, parts } })
+        },
+        .RouteText { .. } => .None,
+    }
+}
+
+fn env_concat(values: Vec<plan.EnvironmentValue>) -> Option<plan.EnvironmentValue> {
+    let parts = Vec.new<plan.BoundTextPart>()
+    for value in values {
+        match value {
+            .String { value } => parts.push(.String { value: value.clone() }),
+            .SecretRef { value } => parts.push(.BoundTextReference { value: plan.BoundTextReference {
+                reference: value.reference.clone(), encoding: .Raw,
+            } }),
+            .BoundText { value } => for part in value.parts { parts.push(part.clone()) },
+            .RouteText { .. } => return .None,
+        }
+    }
+    let merged = Vec.new<plan.BoundTextPart>()
+    for part in parts {
+        match part {
+            .String { value } => {
+                if value.is_empty() { continue }
+                let last = merged.len()
+                if last > 0 {
+                    if merged[last - 1] is .String { value: previous } {
+                        merged[last - 1] = .String { value: "${previous}${value}" }
+                        continue
+                    }
+                }
+                merged.push(.String { value: value.clone() })
+            },
+            .BoundTextReference { value } => merged.push(.BoundTextReference {
+                value: plan.BoundTextReference {
+                    reference: value.reference.clone(), encoding: value.encoding,
+                },
+            }),
+        }
+    }
+    if merged.len() == 0 { return .Some(.String { value: "".clone() }) }
+    if merged.len() == 1 {
+        match merged[0].clone() {
+            .String { value } => return .Some(.String { value: value.clone() }),
+            .BoundTextReference { value } => if value.encoding is .Raw {
+                return .Some(.SecretRef { value: plan.SecretRef {
+                    _tag: .SecretRef, reference: value.reference.clone(),
+                } })
+            },
+        }
+    }
+    .Some(.BoundText { value: plan.BoundText { _tag: .BoundText, parts: merged } })
+}
+
+fn database_connection_value(draft: ServiceDraft) -> Option<plan.EnvironmentValue> {
+    let .Some(.Connection { value: connection }) = draft.database else { return .None }
+    let scheme = match connection.family {
+        .Postgres => "postgresql", .Mysql => "mysql", .Mariadb => "mysql", .Mongodb => "mongodb",
+        .Mssql => return .None,
+    }
+    let query = match connection.family { .Mongodb => "?authSource=admin", _ => "" }
+    let port = port_number(connection.port)
+    let parts = Vec.new<plan.EnvironmentValue>()
+    parts.push(.String { value: "${scheme}://".clone() })
+    let .Some(user) = env_encode(.String { value: connection.creds.user.clone() }) else { return .None }
+    parts.push(user)
+    parts.push(.String { value: ":".clone() })
+    let .Some(password) = env_encode(connection.creds.password.clone()) else { return .None }
+    parts.push(password)
+    parts.push(.String { value: "@${draft.name}:${port}/".clone() })
+    let .Some(database) = env_encode(.String { value: connection.creds.database.clone() }) else { return .None }
+    parts.push(database)
+    if !query.is_empty() { parts.push(.String { value: query.clone() }) }
+    env_concat(parts)
+}
+
+fn key_value_connection_value(draft: ServiceDraft) -> Option<plan.EnvironmentValue> {
+    let .Some(endpoint) = draft.key_value_endpoint else { return .None }
+    let password: Option<plan.EnvironmentValue> = match draft.database {
+        .Some(.NonSqlCreds { value }) => .Some(value.password.clone()),
+        _ => .None,
+    }
+    let port = port_number(endpoint.port)
+    let parts = Vec.new<plan.EnvironmentValue>()
+    parts.push(.String { value: "redis://".clone() })
+    match password {
+        .Some(value) => {
+            parts.push(.String { value: ":".clone() })
+            let .Some(encoded) = env_encode(value) else { return .None }
+            parts.push(encoded)
+            parts.push(.String { value: "@".clone() })
+        },
+        .None => {},
+    }
+    parts.push(.String { value: "${draft.name}:${port}".clone() })
+    env_concat(parts)
+}
+
+fn env_service_facts(drafts: Vec<ServiceDraft>) -> Map<str, EnvServiceFacts> {
+    let facts = Map.new<str, EnvServiceFacts>()
+    for draft in drafts {
+        let connection_url = match draft.database {
+            .Some(.Connection { .. }) => database_connection_value(draft.clone()),
+            _ => key_value_connection_value(draft.clone()),
+        }
+        let creds: Option<plan.ServiceCreds> = match draft.database {
+            .Some(.Connection { value }) => .Some(value.creds.clone()),
+            .Some(.NonSqlCreds { value }) => .Some(value.clone()),
+            _ => .None,
+        }
+        let port: Option<u64> = match draft.database {
+            .Some(.Connection { value }) => .Some(port_number(value.port)),
+            _ => match draft.planned_port { .Some(value) => .Some(port_number(value)), .None => .None },
+        }
+        facts.insert(draft.name.clone(), EnvServiceFacts { connection_url, creds, port })
+    }
+    facts
+}
+
+fn env_fact_member(member: str, facts: Map<str, EnvServiceFacts>, service: str, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
+    let .Some(entry) = facts.lookup(service.clone()) else {
+        return .Err(validation_issue(path, "Service ${service} is not defined in this app.", "Name a service the app defines."))
+    }
+    if member == "connectionUrl" {
+        return match entry.connection_url {
+            .Some(value) => .Ok(value),
+            .None => .Err(validation_issue(path, "Service ${service} has no connectionUrl.", "Remove the expression or use a service that publishes a connection URL.")),
+        }
+    }
+    if member == "port" {
+        return match entry.port {
+            .Some(port) => .Ok(.String { value: "${port}".clone() }),
+            .None => .Err(validation_issue(path, "Service ${service} has no planned port.", "Set port: on service ${service}.")),
+        }
+    }
+    let .Some(creds) = entry.creds else {
+        return .Err(validation_issue(path, "Service ${service} publishes no credentials.", "Remove the expression."))
+    }
+    if member == "creds.user" { return .Ok(.String { value: creds.user.clone() }) }
+    if member == "creds.password" { return .Ok(creds.password.clone()) }
+    if member == "creds.database" { return .Ok(.String { value: creds.database.clone() }) }
+    if member == "creds.rootPassword" {
+        return match creds.root_password {
+            .Some(value) => .Ok(value),
+            .None => .Err(validation_issue(path, "Service ${service} has no root password.", "Remove the expression.")),
+        }
+    }
+    .Err(validation_issue(path, "Unsupported service expression services.${service}.${member}.", "Use services.<name>.connectionUrl, .port, or .creds.<member>."))
+}
+
+fn env_eval_expression(expr: str, draft: ServiceDraft, facts: Map<str, EnvServiceFacts>, path: Vec<str>) -> std.Result<plan.EnvironmentValue, Issue> {
+    let trimmed = expr.trim()
+    if trimmed == "service.port" {
+        return match draft.planned_port {
+            .Some(port) => .Ok(.String { value: "${port_number(port)}".clone() }),
+            .None => .Err(validation_issue(path, "Service ${draft.name} has no planned port.", "Set port: on the service.")),
+        }
+    }
+    if trimmed.starts_with("services.") {
+        let rest = trimmed["services.".len()..].clone()
+        let dot = rest.find(".") ?? rest.len()
+        if dot == 0 || dot >= rest.len() {
+            return .Err(validation_issue(path, "Unsupported service expression ${trimmed}.", "Use services.<name>.connectionUrl, .port, or .creds.<member>."))
+        }
+        let service = rest[0..dot].clone()
+        let member = rest[dot + 1..rest.len()].clone()
+        return env_fact_member(member, facts, service, path)
+    }
+    .Err(validation_issue(path, "Unsupported expression ${trimmed}.", "Use services.<name>.connectionUrl, .port, or .creds.<member>."))
+}
+
+fn env_eval_template(key: str, text: str, draft: ServiceDraft, facts: Map<str, EnvServiceFacts>) -> std.Result<plan.EnvironmentValue, Issue> {
+    let path = Vec.new<str>()
+    path.push("services"); path.push(draft.name.clone()); path.push("environment"); path.push(key.clone())
+    let parts = Vec.new<plan.EnvironmentValue>()
+    let rest = text.clone()
+    loop {
+        let open = rest.find("{{") ?? rest.len()
+        if open == rest.len() {
+            if !rest.is_empty() { parts.push(.String { value: rest.clone() }) }
+            break
+        }
+        if open > 0 { parts.push(.String { value: rest[0..open].clone() }) }
+        let tail = rest[open + 2..rest.len()].clone()
+        let close = tail.find("}}") ?? tail.len()
+        if close == tail.len() {
+            return .Err(validation_issue(path, "Environment value has an unterminated expression.", "Close the {{ expression }}."))
+        }
+        let expr = tail[0..close].clone()
+        match env_eval_expression(expr, draft.clone(), facts.clone(), path.clone()) {
+            .Ok(value) => parts.push(value),
+            .Err(issue) => return .Err(issue),
+        }
+        rest = tail[close + 2..tail.len()].clone()
+    }
+    match env_concat(parts) {
+        .Some(value) => .Ok(value),
+        .None => .Err(validation_issue(path, "Unsupported environment expression.", "Split the value into separate variables.")),
+    }
+}
+
+fn env_value_json(value: plan.EnvironmentValue) -> std.json.Value {
+    match value {
+        .String { value } => json_str(value),
+        .SecretRef { value } => json_object([
+            ("_tag", json_str("SecretRef")), ("reference", json_str(value.reference)),
+        ]),
+        .BoundText { value } => {
+            let parts = Vec.new<std.json.Value>()
+            for part in value.parts {
+                match part {
+                    .String { value } => parts.push(json_str(value)),
+                    .BoundTextReference { value } => parts.push(json_object([
+                        ("reference", json_str(value.reference)),
+                        ("encoding", json_str(if value.encoding is .UriComponent { "uri-component" } else { "raw" })),
+                    ])),
+                }
+            }
+            json_object([("_tag", json_str("BoundText")), ("parts", json_array(parts))])
+        },
+        .RouteText { value } => {
+            let parts = Vec.new<std.json.Value>()
+            for part in value.parts {
+                match part {
+                    .String { value } => parts.push(json_str(value)),
+                    .RouteUrlPart { value } => {
+                        let fields = Vec.new<(str, std.json.Value)>()
+                        fields.push(("service", json_str(value.service)))
+                        match value.member {
+                            .Some(.Hostname) => fields.push(("member", json_str("hostname"))),
+                            .Some(.Origin) => fields.push(("member", json_str("origin"))),
+                            .Some(.PublicPort) => fields.push(("member", json_str("publicPort"))),
+                            .Some(.Scheme) => fields.push(("member", json_str("scheme"))),
+                            .None => {},
+                        }
+                        if value.encoding is .UriComponent { fields.push(("encoding", json_str("uri-component"))) }
+                        parts.push(json_object(fields))
+                    },
+                }
+            }
+            json_object([("_tag", json_str("RouteText")), ("parts", json_array(parts))])
+        },
+    }
+}
+
+pub fn evaluate_service_environments(drafts: Vec<ServiceDraft>) -> std.Result<Vec<ServiceDraft>, Issue> {
+    let facts = env_service_facts(drafts.clone())
+    let out = Vec.new<ServiceDraft>()
+    for draft in drafts {
+        let updated = draft.clone()
+        let keys = Vec.new<str>()
+        for key in updated.config.environment.keys_view() { keys.push(key.clone()) }
+        for key in keys {
+            let .Some(raw) = updated.config.environment.lookup(key.clone()) else { continue }
+            let .Str { value: text } = raw else { continue }
+            if !text.contains("{{") { continue }
+            match env_eval_template(key.clone(), text.clone(), updated.clone(), facts.clone()) {
+                .Ok(value) => updated.config.environment.insert(key.clone(), env_value_json(value)),
+                .Err(issue) => return .Err(issue),
+            }
+        }
+        out.push(updated)
+    }
+    .Ok(out)
+}
