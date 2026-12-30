@@ -63,7 +63,7 @@ fn compose_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft
     draft.features.push(feature_spec("service-lando.compose", 600, apply_compose_feature))
     draft.features.push(feature_spec("lando.app-mount", 800, feature_app_mount))
     if draft.config.image is .None {
-        return .Err(validation_issue(["services".clone(), draft.name.clone(), "type".clone()], "A Compose service requires an image or build artifact.", "Set \"image:\" or \"build:\" (Compose build block)."))
+        return .Err(validation_issue(["services".clone(), draft.name.clone(), "type"], "A Compose service requires an image or build artifact.", "Set \"image:\" or \"build:\" (Compose build block)."))
     }
     let _ = ctx
     .Ok(())

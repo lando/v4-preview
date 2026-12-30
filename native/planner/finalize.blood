@@ -150,10 +150,14 @@ pub fn finalize_service(ctx: PlannerContext, mut draft: ServiceDraft, route: Opt
     for step in steps.clone() { build_values.push(build_step_value(step)) }
     let data_tree_values = Vec.new<std.json.Value>()
     for tree in draft.data_trees.clone() {
-        data_tree_values.push(json_object([
-            ("target", json_str(tree.target)),
-            ("owner", json_str(tree.owner)),
-        ]))
+        let fields = Vec.new<(str, std.json.Value)>()
+        fields.push(("target", json_str(tree.target)))
+        fields.push(("owner", json_str(tree.owner)))
+        match tree.seeded_owners {
+            .Some(owners) => fields.push(("seededOwners", json_str_array(owners))),
+            .None => {},
+        }
+        data_tree_values.push(json_object(fields))
     }
     let feature_ids = Vec.new<str>()
     for feature in draft.features.clone() { feature_ids.push(feature.id.clone()) }

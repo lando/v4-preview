@@ -45,9 +45,18 @@ pub struct DependencyConfig {
 
 @derive(std.Json)
 pub struct CredsConfig {
-    pub user: Option<str> = .None,
-    pub password: Option<str> = .None,
-    pub database: Option<str> = .None,
+    pub user: Option<std.json.Value> = .None,
+    pub password: Option<std.json.Value> = .None,
+    pub database: Option<std.json.Value> = .None,
+    @std.Json(rename: "rootPassword")
+    pub root_password: Option<std.json.Value> = .None,
+}
+
+@derive(std.Json)
+pub struct ConfigFilesConfig {
+    pub server: Option<str> = .None,
+    pub dir: Option<str> = .None,
+    pub php: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -84,6 +93,15 @@ pub struct ServiceConfig {
     pub readiness: Option<std.json.Value> = .None,
     pub shm_size: Option<std.json.Value> = .None,
     pub user: Option<str> = .None,
+    pub cnf: Option<Map<str, std.json.Value>> = .None,
+    pub conf: Option<Map<str, std.json.Value>> = .None,
+    @std.Json(rename: "configFiles")
+    pub config_files: Option<ConfigFilesConfig> = .None,
+    pub bucket: Option<str> = .None,
+    pub persist: Option<bool> = .None,
+    pub cores: Vec<str> = [],
+    @std.Json(rename: "consolePort")
+    pub console_port: Option<u64> = .None,
     @std.Json(rename: "packageRoot")
     pub package_root: Option<str> = .None,
     @std.Json(rename: "packageCache")
@@ -94,8 +112,6 @@ pub struct ServiceConfig {
     pub extra_args: Vec<std.json.Value> = [],
     pub tls: Option<std.json.Value> = .None,
     pub ini: Option<std.json.Value> = .None,
-    @std.Json(rename: "configFiles")
-    pub config_files: Option<std.json.Value> = .None,
     pub extensions: Vec<std.json.Value> = [],
     pub xdebug: Option<std.json.Value> = .None,
     pub xhprof: Option<std.json.Value> = .None,
@@ -195,10 +211,21 @@ pub fn primary_service_name(document: Document) -> str {
     ""
 }
 
+fn inferred_reference(image: str, name: str) -> bool {
+    image == name || image.starts_with("${name}:")
+}
+
 pub fn service_reference(config: ServiceConfig) -> str {
     match config.r#type {
         .Some(reference) => reference.clone(),
-        .None => "lando",
+        .None => {
+            let .Some(image) = config.image.clone() else { return "lando".clone() }
+            if inferred_reference(image.clone(), "postgres") { return "postgres".clone() }
+            if inferred_reference(image.clone(), "mysql") { return "mysql".clone() }
+            if inferred_reference(image.clone(), "mariadb") { return "mariadb".clone() }
+            if inferred_reference(image.clone(), "redis") { return "redis".clone() }
+            "lando".clone()
+        },
     }
 }
 
