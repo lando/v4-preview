@@ -331,7 +331,7 @@ priv fn start_hugo_desired(source: str) -> Option<StartDesired> {
             ui.redactor([]).text(name) != name || templates.render_init_landofile(recipe.landofile, name) != source { return .None }
         // This route requires absent installation roots, so use the bundled
         // planner's router default from engine/src/planner/naming.ts.
-        let planned: Option<app.BundledStaticWeb> = try app.bundledStaticWeb("hugo", name, "lndo.site", ["web"])
+        let planned: Option<planner.BundledStaticWeb> = try planner.bundledStaticWeb("hugo", name, "lndo.site", ["web"])
         let .Some(web) = planned else { return .None }
         let .Some(descriptor) = provider.bundledStaticDescriptor(web.service, web.artifact, web.documentRoot, web.port)
             else { return .None }
@@ -395,8 +395,8 @@ fn start_preview(request: StartPreviewRequest) -> support.Response needs { Envir
         }
         return response
     }
-    let .Ok(desired) = try app.fromStrict(source.text) else { return unsupported(inv) }
-    let ordered: Option<app.StartOrder> = try desired.startOrder()
+    let .Ok(desired) = try planner.fromStrict(source.text) else { return unsupported(inv) }
+    let ordered: Option<planner.StartOrder> = try desired.startOrder()
     let .Some(order) = ordered else { return unsupported(inv) }
     start_preview_plan(location, move boundary, move source, names, StartDesired {
         name: shape.name, services: order.declaration, stock: shape.stock,

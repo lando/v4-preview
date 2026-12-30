@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
                  "recipe_defaults.py", "recipe_defaults.json",
                  "template_catalog.py", "template_metadata.json"]:
         shutil.copy(ROOT / file, workspace)
-    for package in ["cli", "support", "ui", "sdk", "discovery", "config", "app", "templates"]:
+    for package in ["cli", "support", "ui", "sdk", "discovery", "config", "planner", "templates"]:
         shutil.copytree(ROOT / package, workspace / package,
                         ignore=shutil.ignore_patterns(".local", "dist", "__pycache__"))
 
@@ -34,7 +34,7 @@ pub fn run(args: Vec<str>) -> support.Response {
 ''')
     # Grant only this temporary consumer access to the test handler.
     (workspace / "workspace.blood").write_text(
-        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/app", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture"] }')
+        'Workspace { toolchain: "0.0.26", members: ["cli", "support", "ui", "sdk", ".local/discovery", ".local/config", ".local/configcli", ".local/planner", ".local/provider", ".local/selection", ".local/identity", ".local/doctorread", ".local/templates", "fixture"] }')
     package = workspace / "cli/package.blood"
     package.write_text(package.read_text().replace(
         "deps: [", 'deps: [Dep { name: "fixture", caps: [] }'))
@@ -51,16 +51,16 @@ pub fn run(args: Vec<str>) -> support.Response {
         if result.returncode == 0 or reason not in result.stderr:
             raise SystemExit(f"Expected staging refusal: {reason!r}")
 
-    app = workspace / ".local/app"
+    app = workspace / ".local/planner"
     if (app / "main.blood").exists() or (app / "package.blood").read_text() != (
-            'Package {\n    name: "app"\n    version: "0.1.0"\n    caps: []\n    deps: [Dep { name: "config", caps: [] }]\n}\n'):
+            'Package {\n    name: "planner"\n    version: "0.1.0"\n    caps: []\n    deps: [Dep { name: "config", caps: [] }]\n}\n'):
         raise SystemExit("App staging must grant no host access")
-    if (app / "input.blood").read_text() != (workspace / "app/input.blood.in").read_text():
+    if (app / "input.blood").read_text() != (workspace / "planner/input.blood.in").read_text():
         raise SystemExit("App must use the pure config adapter")
-    manifest = workspace / "app/package.blood"
+    manifest = workspace / "planner/package.blood"
     manifest.write_text(manifest.read_text().replace(".Stdio", ".Env"))
-    reject_stage(b"Review app inspector manifest")
-    shutil.copy(ROOT / "app/package.blood", manifest)
+    reject_stage(b"Review planner inspector manifest")
+    shutil.copy(ROOT / "planner/package.blood", manifest)
     for file, reason in [("recipe_catalog.json", b"Review bundled metadata"),
                          ("recipe_defaults.json", b"Review changed bundled recipe defaults")]:
         target = workspace / file

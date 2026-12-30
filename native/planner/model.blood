@@ -1,0 +1,126 @@
+namespace planner
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Dependency {
+    pub service: str,
+    pub condition: str = "service_started",
+    pub required: bool = true,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Variable {
+    pub key: str,
+    pub value: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Settings {
+    pub disableAppMount: bool = false,
+    pub framework: str = "",
+    pub artifactSteps: Vec<str> = [],
+    pub environment: Vec<Variable> = [],
+    pub appSteps: Vec<str> = [],
+    pub webroot: str = "",
+    pub composer: str = "",
+    pub via: str = "",
+    pub backend: str = "",
+    pub mountTarget: str = "",
+    pub allowOverride: bool = false,
+    pub uploadDirs: Vec<str> = [],
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Service {
+    pub disableEndpoints: bool = false,
+    pub settings: Option<Settings> = .None,
+    pub name: str,
+    pub reference: str,
+    pub image: str = "",
+    pub command: Vec<str> = [],
+    pub shell: str = "",
+    pub port: Option<u64> = .None,
+    pub ports: Vec<str> = [],
+    pub volumes: Vec<str> = [],
+    pub hosts: Vec<str> = [],
+    pub dependencies: Vec<Dependency> = [],
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Config {
+    pub name: str,
+    pub primary: str = "",
+    pub services: Vec<Service> = [],
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Version {
+    pub key: str,
+    pub artifact: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ReservedPort {
+    pub port: u64,
+    pub daemon: str,
+    pub purpose: str,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ServiceType {
+    pub portVariables: Vec<str> = [],
+    pub bindVariables: Vec<str> = [],
+    pub reservedPorts: Vec<ReservedPort> = [],
+    pub adapter: str = "",
+    pub canonical: str = "",
+    pub fpmImage: str = "",
+    pub fpmPort: Option<u64> = .None,
+    pub id: str,
+    pub versions: Vec<Version> = [],
+    pub defaultPort: Option<u64> = .None,
+    pub defaultImage: str = "",
+    pub readyProbe: bool = false,
+    pub dependencies: Vec<Dependency> = [],
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct PlannedService {
+    pub config: Service,
+    pub plannedPort: Option<u64>,
+    pub typeId: str,
+    pub artifact: str,
+    pub readyProbe: bool,
+    pub dependsOn: Vec<Dependency>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Plan {
+    pub name: str,
+    pub primary: str,
+    pub services: Vec<PlannedService>,
+}
+
+@derive(Show, std.Json)
+pub struct Issue {
+    pub tag: str,
+    pub path: Vec<str>,
+    pub message: str,
+    pub remediation: str,
+}
+
+fn invalid(path: Vec<str>, message: str, remediation: str) -> Issue {
+    Issue { tag: "LandofileValidationError", path: path.clone(), message: message.clone(), remediation: remediation.clone() }
+}
+
+fn unsupported(key: str, remedy: str) -> Issue {
+    Issue { tag: "Unsupported", path: [key.clone()], message: "Unsupported $key.", remediation: remedy.clone() }
+}

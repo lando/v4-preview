@@ -1,0 +1,76 @@
+namespace planner
+
+// The caller supplies one observation for the stock appserver route.
+// No assigned port is inferred from the backend or default scheme.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct WordPressRoute {
+    pub name: str,
+    pub domain: str,
+    pub hostname: str,
+    pub scheme: str,
+    pub port: u64,
+}
+
+priv fn dnsLabel(label: str) -> bool {
+    if label.is_empty() || label.len() > 63 || label.starts_with("-") || label.ends_with("-") { return false }
+    for i in 0..label.len() {
+        let c = label.byte(i)
+        if c != 45 && (c < 97 || c > 122) && (c < 48 || c > 57) { return false }
+    }
+    true
+}
+
+// The SDK excludes decimal and hexadecimal final labels from router domains.
+priv fn numericSuffix(label: str) -> bool {
+    let hex = label.starts_with("0x")
+    let start = if hex { 2u64 } else { 0u64 }
+    for i in start..label.len() {
+        let c = label.byte(i)
+        if c >= 48 && c <= 57 { continue }
+        if !hex || c < 97 || c > 102 { return false }
+    }
+    true
+}
+
+priv fn routeIssue() -> Issue {
+    unsupported("route", "Supply one matching stock WordPress HTTPS observation.")
+}
+
+priv fn wordPressProfile(route: WordPressRoute) -> Config fails { Issue } {
+    if route.scheme != "https" || route.port == 0 || route.port > 65535 ||
+        route.hostname.len() > 253 || route.domain.len() > 251 ||
+        route.name.len() > 57 || !dnsLabel(route.name) || route.name.contains("--") ||
+        route.name == "global" || route.name.starts_with("global-") || route.name.starts_with("scratch-") {
+        fail routeIssue()
+    }
+    let labels = route.domain.split(".")
+    if labels.is_empty() || numericSuffix(labels[labels.len() - 1]) { fail routeIssue() }
+    for label in labels {
+        if !dnsLabel(label) { fail routeIssue() }
+    }
+    let host = "${route.name}.${route.domain}"
+    if std.text.ascii_lower_str(route.hostname) != host { fail routeIssue() }
+    let draft = recipeDraft("wordpress", route.name, route.domain)?
+    if draft.requirements.len() != 1 { fail routeIssue() }
+    let need = draft.requirements[0]
+    if need.service != "appserver" || need.adapter != "route" || need.field != "environment.WP_HOME" {
+        fail routeIssue()
+    }
+    let config = draft.config.clone()
+    for i in 0..config.services.len() {
+        let service = config.services[i]
+        if service.name != need.service { continue }
+        if service.hosts.len() != 1 || service.hosts[0] != host { fail routeIssue() }
+        let .Some(settings) = service.settings.clone() else { fail routeIssue() }
+        let suffix = if route.port == 443 { "" } else { ":${route.port}" }
+        settings.environment.push(Variable { key: "WP_HOME", value: "https://$host$suffix" })
+        config.services[i].settings = .Some(settings)
+        return config
+    }
+    fail routeIssue()
+}
+
+pub fn inspectWordPress(route: WordPressRoute) -> RecipeView fails { Issue } {
+    recipeView(plan(wordPressProfile(route)?, builtins())?, [])?
+}
