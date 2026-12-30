@@ -568,7 +568,8 @@ fn destroy_record(engine: provider_runtime.CheckedEngine, lock: state.AppMutatio
     let images = match scope {
         .App { keep_images, .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, keep_images, cancel),
         .Missing { caches, .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, !caches, cancel),
-        .Scratch { .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, true, cancel),
+        // A scratch app never starts again, so nothing is kept for its next start.
+        .Scratch { .. } => provider_runtime.release_builds(.Some(engine.clone()), lock, record, false, cancel),
         // A purge removes the whole image store itself.
         .Purge => provider_runtime.BuiltImages {},
     }

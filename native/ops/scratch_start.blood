@@ -104,9 +104,11 @@ fn acquire_scratch(input: ScratchStart, paths: state.Paths, entry: state.Scratch
     }
     if input.keep_on_failure { fail failure.of_scratch(.Some(entry.id.clone())) }
     // The interrupted command cannot be cancelled a second time: what it made must still go.
+    // What the cleanup could not remove matters less than why the start failed.
+    let left = Vec.new<Warning>()
     let cleanup = try reap_scratch(paths, input.request.version, provider_runtime.CancelToken.none(), ScratchReap {
         id: entry.id.clone(), reason: .AcquireFailure, plan: planned.clone(), materialization_only: planned.is_none(),
-    })
+    }, mut left)
     if cleanup is .Err(error) {
         fail .Scratch {
             operation: "cleanup", scratch: .Some(entry.id.clone()), message: "Automatic cleanup for scratch app ${entry.id} reported a failure.",
