@@ -42,6 +42,10 @@ configure() {
         curl -qs --max-time 5 --unix-socket "${proxy#"$HOME"/}/sock" --header @- --data-binary "@$1" \
             --output /dev/null --write-out '%{http_code}' http://localhost/_lando/host-proxy/configure
 }
+relay_gpg() {
+    timeout 4 gpg-connect-agent --raw-socket /proc/self/fd/8/S.gpg-agent \
+        'GETINFO restricted' /bye 8< "$gpg" 2>/dev/null
+}
 check() {
     local record pid path
     for path in "$proxy/sock" "$ssh/agent.sock" "$gpg/S.gpg-agent"; do
@@ -61,7 +65,7 @@ check() {
     [[ $(stat -c %a "$proxy/credentials") == 444 ]]
     [[ $(stat -c %a "$proxy/.generation") == 444 ]]
     SSH_AUTH_SOCK="${ssh#"$HOME"/}/agent.sock" timeout 4 ssh-add -l >/dev/null 2>&1
-    timeout 4 gpg-connect-agent --raw-socket "${gpg#"$HOME"/}/S.gpg-agent" 'GETINFO restricted' /bye 2>/dev/null | grep -qx OK
+    relay_gpg | grep -qx OK
     local status=0
     LANDO_HOST_PROXY_SOCKET="${proxy#"$HOME"/}/sock" LANDO_HOST_PROXY_CREDENTIALS_FILE="$proxy/credentials" \
         timeout 5 "$proxy/../lando" info > response 2>&1 || status=$?
@@ -72,7 +76,7 @@ check
 # Replacing the extra socket after approval must not expose the unrestricted agent.
 mv "$GNUPGHOME/S.gpg-agent.extra" "$GNUPGHOME/saved-extra"
 ln -s S.gpg-agent "$GNUPGHOME/S.gpg-agent.extra"
-reply=$(timeout 4 gpg-connect-agent --raw-socket "${gpg#"$HOME"/}/S.gpg-agent" 'GETINFO restricted' /bye 2>/dev/null || :)
+reply=$(relay_gpg || :)
 [[ -z $reply ]]
 mv -T "$GNUPGHOME/saved-extra" "$GNUPGHOME/S.gpg-agent.extra"
 check
