@@ -242,7 +242,8 @@ test "a destroy keeps each service's last image for a while, and the next start 
         assert change_index(paths, .Dropped { owner: "mine", provider: "docker", keep: true })?.len() == 3
         let rows = change_index(paths, .Dropped { owner: "mine", provider: "lando", keep: true })?
         assert rows.len() == 2 && rows[0].get("releasedAt").is_none() && json_string(rows[1], "artifactRef") == .Some("image-new") && rows[1].get("releasedAt").is_some()
-        assert artifact_record(store, receipt)? is .None
+        // Another app still has the same build on record, so this one may use it too.
+        assert artifact_record(store, receipt)? is .Some(shared) && json_string(shared, "owner") == .Some("other")
         keep_build(store, last)?
         assert index_rows(read_index(paths)?, "results")?[1].get("releasedAt").is_none()
     }
