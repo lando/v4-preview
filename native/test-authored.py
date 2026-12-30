@@ -175,6 +175,28 @@ def acceptance_cases():
         yield f"numeric selector {index}", files, args
     for label, files, args, _ in cases():
         yield label, files, args
+    yield from explain_cases()
+
+
+def explain_cases():
+    rows = json.loads((ROOT / "recipe_init_manifest.json").read_text())
+    source = next(row["source"] for row in rows if row["id"] == "astro")
+    base = source.replace("name: lando-native-name-marker", "name: astro-explain").replace(
+        "  options: {}", '  options:\n    node: "lts"\n    database: "none"'
+    )
+    renamed = base.replace('    database: "none"', '    database: "none"\n  services:\n    web: frontend')
+    renamed = renamed.replace("\n  web:", "\n  frontend:").replace("services.web.hostname", "services.frontend.hostname")
+    for label, text in (
+        ("recipe-managed", base.replace("{{ recipe.node }}", "{{recipe.node}}")),
+        ("recipe-takeover", base.replace("node:{{ recipe.node }}", "node:lts")),
+        ("recipe-service-rename", renamed),
+        ("recipe-includes-blocked", base + "includes: [unreadable.yml]\n"),
+        ("recipe-identity-mismatch", base.replace("sha256:b296", "sha256:b297")),
+        ("recipe-programmatic", None),
+    ):
+        files = {".lando.yml": text} if text is not None else {".lando.ts": f"throw Error({MARKER!r})"}
+        for fmt in ("json", "text"):
+            yield label, files, ["app:config:explain", "--format", fmt]
 
 
 def expected_view(label, row):

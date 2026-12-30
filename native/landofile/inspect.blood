@@ -18,6 +18,19 @@ pub fn read_canonical_yaml(root: str) -> std.json.Value needs { std.sys.Fs } fai
     from_config(doc, parsed)
 }
 
+pub fn recipe_source_view(file: str, source: str, options: std.json.Value, retain_variants: bool)
+    -> std.json.Value fails { Error } {
+    let doc = config.document()
+    let scope = Scope { recipe: options.clone(), has_recipe: true }
+    let root = parsed_root(mut doc, file, "canonical", source, scope)?
+    if !retain_variants && doc.get(root, "variants") is .Some(variants) {
+        let body = drop_key(mut doc, root, "variants")
+        let selected = apply_variants(mut doc, body, variants, scope, file)?
+        return from_config(doc, selected)
+    }
+    from_config(doc, root)
+}
+
 pub fn authored_namespace(root: str, fold: bool) -> Vec<AuthoredLayer>
     needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let inputs = read_layers(root)?

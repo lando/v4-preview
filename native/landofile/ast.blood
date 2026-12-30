@@ -1,5 +1,6 @@
 namespace landofile
 
+@derive(Eq)
 pub enum Expr {
     Literal(std.json.Value),
     Path { head: str, segs: Vec<Seg> },
@@ -7,6 +8,7 @@ pub enum Expr {
     Cond { pred: Box<Expr>, yes: Box<Expr>, no: Box<Expr> },
 }
 
+@derive(Eq)
 pub enum Seg {
     Prop(str),
     Index(i64),
@@ -14,6 +16,7 @@ pub enum Seg {
     Dyn(Box<Expr>),
 }
 
+@derive(Eq)
 pub enum Piece {
     Text(str),
     Code(Expr),
@@ -21,6 +24,7 @@ pub enum Piece {
     Secret { name: str },
 }
 
+@derive(Eq)
 pub struct Template {
     pub whole: bool = false,
     pub pieces: Vec<Piece> = [],
