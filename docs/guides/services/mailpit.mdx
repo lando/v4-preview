@@ -103,11 +103,11 @@ PHP services selected by `mailFrom`, Lando installs a pinned `msmtp` from a
 sets PHP's `sendmail_path`. Here, `worker` keeps its existing mail configuration.
 
 Stock Lando PHP images use Bookworm. A custom `image:` qualifies when it is a
-canonical upstream PHP tag ending in `-bookworm` or `-bullseye`, for example
-`php:8.3-fpm-bookworm` or `docker.io/library/php:8.3-fpm-bookworm`. A similarly
-named image under another namespace does not prove its family. Each supported
-family has its own pin. Additive `build.artifact` and `build.app` steps alone
-keep the stock-family selection.
+canonical upstream PHP tag ending in `-bookworm`, `-bullseye`, or `-trixie`, for
+example `php:8.3-fpm-bookworm` or `docker.io/library/php:8.3-fpm-bookworm`. A
+similarly named image under another namespace does not prove its family. Each
+supported family has its own pin. Additive `build.artifact` and `build.app`
+steps alone keep the stock-family selection.
 
 If planning says it cannot pin msmtp for a PHP service, choose the recovery
 that matches the cause:
@@ -117,7 +117,7 @@ that matches the cause:
   from an official PHP image. Exclude the sender with `mailFrom: false` or a
   list of other PHP services, or use a known image **without** a replacement build.
 - `unproven-image-family`: use a canonical upstream PHP reference ending in
-  `-bookworm` or `-bullseye`, or exclude that sender with `mailFrom`.
+  `-bookworm`, `-bullseye`, or `-trixie`, or exclude that sender with `mailFrom`.
 
 The underlying `MailpitMsmtpBaseFamilyError` carries the PHP `service`, `reason`,
 and `image` when a reference is available. The CLI reports this planning failure

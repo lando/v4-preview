@@ -100,6 +100,7 @@ describe("Mailpit msmtp base family", () => {
     expect(error.feature).toBe("service-lando.mailpit.wire");
     expect(error.remediation).toContain("debian-bookworm");
     expect(error.remediation).toContain("debian-bullseye");
+    expect(error.remediation).toContain("debian-trixie");
     expect(error.remediation).toContain("mailFrom");
   });
 

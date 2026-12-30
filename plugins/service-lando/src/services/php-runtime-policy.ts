@@ -2,11 +2,30 @@ import { AppFeatureMutationConflictError } from "@lando/sdk/errors";
 import { type ServiceConfig, canonicalImageReference, sameImageReference } from "@lando/sdk/schema";
 import type { AppFeatureServiceView } from "@lando/sdk/services";
 import { Effect, Result, Schema } from "effect";
-import { type PhpVia, phpImageFor } from "./default-images.ts";
+import {
+  type PhpDebianSuite,
+  type PhpVia,
+  isPhpDebianSuite,
+  phpImageFor,
+  phpStockDebianSuite,
+} from "./default-images.ts";
 
 export const PHP_RUNTIME_POLICY_KEY = "@lando/service-lando/php-runtime-policy";
-export const PhpBaseFamily = Schema.Literals(["debian-bookworm", "debian-bullseye"]);
+export const PhpBaseFamily = Schema.Literals(["debian-bookworm", "debian-bullseye", "debian-trixie"]);
 export type PhpBaseFamily = typeof PhpBaseFamily.Type;
+
+const phpDebianFamily = (suite: PhpDebianSuite): PhpBaseFamily => `debian-${suite}`;
+
+export const phpDebianSuiteOfFamily = (family: PhpBaseFamily): PhpDebianSuite => {
+  switch (family) {
+    case "debian-bookworm":
+      return "bookworm";
+    case "debian-bullseye":
+      return "bullseye";
+    case "debian-trixie":
+      return "trixie";
+  }
+};
 
 const BaseFamilyEvidence = Schema.Union([
   Schema.Struct({
@@ -65,19 +84,19 @@ export const resolvePhpRuntimePolicy = (
   const suite =
     reference === undefined
       ? undefined
-      : /^docker\.io\/library\/php:[A-Za-z0-9][A-Za-z0-9._-]*-(bookworm|bullseye)$/u.exec(
+      : /^docker\.io\/library\/php:[A-Za-z0-9][A-Za-z0-9._-]*-(bookworm|bullseye|trixie)$/u.exec(
           canonicalImageReference(reference),
         )?.[1];
   const baseFamily: typeof BaseFamilyEvidence.Type =
     artifactSource === "context-build"
       ? { kind: "unknown", reason: "replacement-build" }
       : artifactSource === "stock"
-        ? { kind: "known", family: "debian-bookworm", evidence: "stock" }
-        : suite === undefined
+        ? { kind: "known", family: phpDebianFamily(phpStockDebianSuite(version)), evidence: "stock" }
+        : suite === undefined || !isPhpDebianSuite(suite)
           ? { kind: "unknown", reason: "unproven-image-family" }
           : {
               kind: "known",
-              family: suite === "bullseye" ? "debian-bullseye" : "debian-bookworm",
+              family: phpDebianFamily(suite),
               evidence: "canonical-reference",
             };
   return Object.freeze({

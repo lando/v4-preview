@@ -35,6 +35,8 @@ describe("msmtp base family resolution", () => {
     ["php:8.3-cli-bookworm", "debian-bookworm"],
     ["php:8.3-bookworm", "debian-bookworm"],
     ["docker.io/library/php:8.3-fpm-bookworm", "debian-bookworm"],
+    ["php:8.3-fpm-trixie", "debian-trixie"],
+    ["docker.io/library/php:8.4-cli-trixie", "debian-trixie"],
   ] as const)("canonical php tags resolve by their explicit suite suffix: %s", (image, expected) => {
     // Given / When
     const family = resolvePhpRuntimePolicy(config({ type: "php:8.3", image }), "8.3", "apache").baseFamily;
@@ -45,7 +47,6 @@ describe("msmtp base family resolution", () => {
   test.each([
     ["php:8.3-fpm-alpine"],
     ["php:8.3-alpine3.20"],
-    ["php:8.3-fpm-trixie"],
     ["my-registry.example/php:8.3-bookworm"],
     ["ghcr.io/acme/app:bookworm"],
     ["acme/php-bookworm:8.3"],
@@ -68,6 +69,8 @@ describe("msmtp pin manifest", () => {
     expect(manifest.families["debian-bookworm"].suite).toBe("bookworm");
     expect(manifest.families["debian-bullseye"].version).toBe("1.8.11-2.1");
     expect(manifest.families["debian-bullseye"].suite).toBe("bullseye");
+    expect(manifest.families["debian-trixie"].version).toBe("1.8.28-3");
+    expect(manifest.families["debian-trixie"].suite).toBe("trixie");
   });
 
   test("every pinned artifact carries a distinct checksum and a matching url", () => {
@@ -76,8 +79,8 @@ describe("msmtp pin manifest", () => {
     // When
     const checksums = new Set(artifacts.map((artifact) => artifact.sha256));
     // Then
-    expect(artifacts.length).toBe(4);
-    expect(checksums.size).toBe(4);
+    expect(artifacts.length).toBe(6);
+    expect(checksums.size).toBe(6);
     for (const artifact of artifacts) {
       expect(artifact.sha256).toMatch(/^[0-9a-f]{64}$/u);
       expect(artifact.sizeBytes).toBeGreaterThan(0);
@@ -91,6 +94,7 @@ describe("msmtp build step command", () => {
   test.each([
     ["debian-bookworm", "bookworm", "1.8.23-1", "bullseye", "1.8.11-2.1"],
     ["debian-bullseye", "bullseye", "1.8.11-2.1", "bookworm", "1.8.23-1"],
+    ["debian-trixie", "trixie", "1.8.28-3", "bookworm", "1.8.23-1"],
   ] as const)(
     "installs %s from its own pinned snapshot suite and no other",
     (family, suite, version, otherSuite, otherVersion) => {
@@ -148,6 +152,7 @@ describe("msmtp build key input", () => {
     });
     expect(input).not.toHaveProperty("families");
     expect(JSON.stringify(input)).not.toContain("bullseye");
+    expect(JSON.stringify(input)).not.toContain("trixie");
   });
 
   test("repinning one family leaves the other family's build key input untouched", () => {

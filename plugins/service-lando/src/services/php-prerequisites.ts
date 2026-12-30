@@ -1,7 +1,7 @@
 import type { ServiceBuildStepIntent } from "@lando/sdk/services";
 import { Predicate } from "effect";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
-import type { SupportedPhpVersion } from "./default-images.ts";
+import { type PhpDebianSuite, type SupportedPhpVersion, phpStockDebianSuite } from "./default-images.ts";
 import {
   PHP_COMPOSER_CACHE_TARGET,
   PHP_COMPOSER_LAUNCHER,
@@ -33,15 +33,15 @@ export type PhpComposerMajor = keyof typeof PHP_COMPOSER_MAJORS;
 
 export const PHP_COMPOSER: PhpComposerRelease = PHP_COMPOSER_RELEASES["2.10.2"];
 
-const PHP_APT_PACKAGES = [
-  "libfreetype6-dev",
+const phpAptPackages = (suite: PhpDebianSuite): ReadonlyArray<string> => [
+  suite === "trixie" ? "libfreetype-dev" : "libfreetype6-dev",
   "libicu-dev",
   "libjpeg62-turbo-dev",
   "libpng-dev",
   "libpq-dev",
   "libzip-dev",
   "unzip",
-] as const;
+];
 
 export const PHP_COMMON_EXTENSIONS = [
   "bcmath",
@@ -73,13 +73,13 @@ const PHP_APT_MANIFEST_PATH = "/usr/local/share/lando/php-apt-manifest.txt";
 const VERSIONS_WITHOUT_MBSTRING: ReadonlyArray<SupportedPhpVersion> = ["8.6"];
 
 /** Debian packages and extensions Lando adds to the official image of one PHP version. */
-const prerequisitesFor = (version: SupportedPhpVersion) =>
+const prerequisitesFor = (version: SupportedPhpVersion, suite: PhpDebianSuite) =>
   VERSIONS_WITHOUT_MBSTRING.includes(version)
     ? {
-        aptPackages: [...PHP_APT_PACKAGES, "libonig-dev"].sort(),
+        aptPackages: [...phpAptPackages(suite), "libonig-dev"].sort(),
         build: [...PHP_EXTENSIONS_TO_BUILD, "mbstring"],
       }
-    : { aptPackages: PHP_APT_PACKAGES, build: PHP_EXTENSIONS_TO_BUILD };
+    : { aptPackages: phpAptPackages(suite), build: PHP_EXTENSIONS_TO_BUILD };
 
 /**
  * Builds every extension at once from one shared source tree. `docker-php-ext-install` deletes that
@@ -101,8 +101,11 @@ const buildExtensionsCommand = (extensions: ReadonlyArray<string>): string =>
     "docker-php-source delete",
   ].join(" && ");
 
-export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string => {
-  const { aptPackages, build } = prerequisitesFor(version);
+export const phpPrerequisitesCommand = (
+  version: SupportedPhpVersion,
+  suite: PhpDebianSuite = phpStockDebianSuite(version),
+): string => {
+  const { aptPackages, build } = prerequisitesFor(version, suite);
   return [
     "set -eux",
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
@@ -141,8 +144,11 @@ export const PHP_PREREQUISITES_STEP_ID = "service-lando.php:prerequisites" as co
 
 export const PHP_COMPOSER_STEP_ID = "service-lando.php:composer" as const;
 
-export const phpPrerequisitesBuildKeyInputs = (version: SupportedPhpVersion) => ({
-  aptPackages: prerequisitesFor(version).aptPackages,
+export const phpPrerequisitesBuildKeyInputs = (
+  version: SupportedPhpVersion,
+  suite: PhpDebianSuite = phpStockDebianSuite(version),
+) => ({
+  aptPackages: prerequisitesFor(version, suite).aptPackages,
   extensions: PHP_COMMON_EXTENSIONS,
 });
 
@@ -212,13 +218,14 @@ export const assertPhpComposerCompatible = (phpVersion: string, composerValue: u
 export const phpPrerequisiteBuildSteps = (
   version: SupportedPhpVersion,
   composer: unknown = undefined,
+  suite: PhpDebianSuite = phpStockDebianSuite(version),
 ): ReadonlyArray<ServiceBuildStepIntent> => {
   const prerequisites: ServiceBuildStepIntent = {
     id: PHP_PREREQUISITES_STEP_ID,
     phase: "build",
-    command: phpPrerequisitesCommand(version),
+    command: phpPrerequisitesCommand(version, suite),
     user: "root",
-    buildKeyInputs: phpPrerequisitesBuildKeyInputs(version),
+    buildKeyInputs: phpPrerequisitesBuildKeyInputs(version, suite),
   };
   const release = resolvePhpComposer(composer);
   if (release === false) return [prerequisites];

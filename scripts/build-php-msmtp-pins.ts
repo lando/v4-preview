@@ -60,6 +60,24 @@ const MSMTP_FAMILY_PINS = {
       },
     },
   },
+  "debian-trixie": {
+    suite: "trixie",
+    snapshot: "20260101T000000Z",
+    package: "msmtp",
+    version: "1.8.28-3",
+    artifacts: {
+      amd64: {
+        file: "msmtp_1.8.28-3_amd64.deb",
+        sha256: "403822d579c8be76065bb8aafd5934ecfd2faf97f7738bb3aebe801710b787d7",
+        sizeBytes: 226084,
+      },
+      arm64: {
+        file: "msmtp_1.8.28-3_arm64.deb",
+        sha256: "da7fbc7704edf3772e584d0eae7d0f7da37156f194721c8be34ade9f05ab7236",
+        sizeBytes: 221128,
+      },
+    },
+  },
 } as const;
 
 const MsmtpArtifact = Schema.Struct({
@@ -69,7 +87,7 @@ const MsmtpArtifact = Schema.Struct({
   url: Schema.String.pipe(Schema.check(Schema.isStartingWith("https://snapshot.debian.org/archive/debian/"))),
 });
 const MsmtpFamily = Schema.Struct({
-  suite: Schema.Literals(["bookworm", "bullseye"]),
+  suite: Schema.Literals(["bookworm", "bullseye", "trixie"]),
   snapshot: Schema.String.pipe(Schema.check(Schema.isPattern(/^\d{8}T\d{6}Z$/u))),
   package: Schema.Literal("msmtp"),
   version: Schema.NonEmptyString,
@@ -77,7 +95,11 @@ const MsmtpFamily = Schema.Struct({
 });
 const MsmtpPinManifest = Schema.Struct({
   schemaVersion: Schema.Literal(1),
-  families: Schema.Struct({ "debian-bookworm": MsmtpFamily, "debian-bullseye": MsmtpFamily }),
+  families: Schema.Struct({
+    "debian-bookworm": MsmtpFamily,
+    "debian-bullseye": MsmtpFamily,
+    "debian-trixie": MsmtpFamily,
+  }),
 });
 
 const main = async (): Promise<void> => {

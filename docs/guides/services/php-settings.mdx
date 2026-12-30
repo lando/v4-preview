@@ -161,7 +161,7 @@ The other directives still come from `.lando.yml`. Run `lando restart` to apply 
 
 ## Use `ini:` with your own image
 
-`ini:` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm` or `-bullseye` images, such as `image: php:8.4-fpm-bookworm`. These images read `/usr/local/etc/php/conf.d/`.
+`ini:` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm`, `-bullseye`, or `-trixie` images, such as `image: php:8.4-fpm-bookworm`. These images read `/usr/local/etc/php/conf.d/`.
 
 Lando refuses `ini:` on any other `image:`, and on a service that builds its own image from a `build.context`, because it can't tell which directory that PHP reads. Mount your own `.ini` file into your image's scan directory with `mounts:`, or bake the settings into the image.
 

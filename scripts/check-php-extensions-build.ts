@@ -1,8 +1,11 @@
 import { resolve } from "node:path";
 import {
+  type PhpDebianSuite,
   SUPPORTED_PHP_VERSIONS,
   type SupportedPhpVersion,
+  isPhpDebianSuite,
   phpImageFor,
+  phpStockDebianSuite,
 } from "../plugins/service-lando/src/services/default-images.ts";
 import {
   type PhpExtensionName,
@@ -54,24 +57,34 @@ if ($problems !== []) { echo implode("\\n", $problems), "\\n"; exit(1); }
 
 const LIST_LOADED = `php -r 'foreach (get_loaded_extensions() as $name) { echo str_replace("zend ", "", strtolower($name)), "\\n"; }' > /tmp/lando-loaded-before`;
 
+const suiteFor = (php: SupportedPhpVersion): PhpDebianSuite => {
+  const requested = process.env.LANDO_PHP_DEBIAN_SUITE;
+  if (requested === undefined || requested === "") return phpStockDebianSuite(php);
+  if (!isPhpDebianSuite(requested)) {
+    throw new TypeError(`Unknown LANDO_PHP_DEBIAN_SUITE ${requested}. Use bookworm, bullseye, or trixie.`);
+  }
+  return requested;
+};
+
 const checkFor = (argument: string): PhpBuildCheck => {
   const [line = "", list = "", ...extra] = argument.split(":");
   if (list === "" || extra.length > 0) throw new TypeError(USAGE);
   const php = parseSupportedPhpVersion(line);
+  const suite = suiteFor(php);
   const loaded = phpLoadedExtensions(php);
   const all = list === "all";
   const names = all
-    ? installablePhpExtensions(php)
+    ? installablePhpExtensions(php, suite)
     : list.split(",").map((name) => {
         if (!isPhpExtensionName(name)) throw new TypeError(`Unknown PHP extension: ${name}`);
         return name;
       });
-  const step = phpExtensionsBuildStep(php, names);
+  const step = phpExtensionsBuildStep(php, names, suite);
   if (step === undefined) throw new TypeError(`${argument}: the PHP image already loads every one of these.`);
   return {
     subject: all ? `all ${names.length} extensions` : names.join(", "),
-    image: phpImageFor(php, "cli"),
-    ...(all ? { before: `${phpPrerequisitesCommand(php)} && ${LIST_LOADED}` } : {}),
+    image: phpImageFor(php, "cli", suite),
+    ...(all ? { before: `${phpPrerequisitesCommand(php, suite)} && ${LIST_LOADED}` } : {}),
     step,
     verify: verifySource({ php, names, loadedBefore: all ? loaded : undefined }),
   };

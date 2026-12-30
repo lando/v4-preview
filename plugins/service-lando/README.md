@@ -134,8 +134,9 @@ without a replacement build. Reason `unproven-image-family` instead calls for
 a canonical reference or sender exclusion. The error carries `service`, `reason`,
 and optional `image`; all selected senders are validated before wiring mutations.
 Canonical upstream
-`php:` images ending in `-bookworm` or `-bullseye` remain supported without a
-contextual build; additive build scripts alone do not change that selection.
+`php:` images ending in `-bookworm`, `-bullseye`, or `-trixie` remain supported
+without a contextual build; additive build scripts alone do not change that
+selection.
 
 ## Catalog boundaries
 

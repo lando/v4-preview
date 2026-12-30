@@ -322,7 +322,7 @@ Lando mounts the file read-only as `/usr/local/etc/php/conf.d/zz-config-files.in
 
 After you edit `php.ini`, run `lando restart`. The image isn't rebuilt.
 
-The path is relative to your app root, and the file has to be inside it. Like `ini:`, `configFiles.php` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm` or `-bullseye` images. With any other image, mount the file into your image's scan directory with `mounts:`.
+The path is relative to your app root, and the file has to be inside it. Like `ini:`, `configFiles.php` works on Lando's stock PHP images and official `php:<version>-<variant>-bookworm`, `-bullseye`, or `-trixie` images. With any other image, mount the file into your image's scan directory with `mounts:`.
 
 ## Replace the image
 

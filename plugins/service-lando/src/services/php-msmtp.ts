@@ -8,7 +8,7 @@ import type { PhpBaseFamily } from "./php-runtime-policy.ts";
  * own Debian snapshot and package version and is repinned independently, so
  * adding or moving one family never re-pins another.
  */
-export const MSMTP_SUPPORTED_FAMILIES = ["debian-bookworm", "debian-bullseye"] as const;
+export const MSMTP_SUPPORTED_FAMILIES = ["debian-bookworm", "debian-bullseye", "debian-trixie"] as const;
 export type MsmtpBaseFamily = PhpBaseFamily;
 
 const MsmtpArtifact = Schema.Struct({
@@ -31,6 +31,7 @@ export const MsmtpPinManifest = Schema.Struct({
   families: Schema.Struct({
     "debian-bookworm": MsmtpFamilyPinSchema,
     "debian-bullseye": MsmtpFamilyPinSchema,
+    "debian-trixie": MsmtpFamilyPinSchema,
   }),
 });
 export type MsmtpPinManifest = typeof MsmtpPinManifest.Type;

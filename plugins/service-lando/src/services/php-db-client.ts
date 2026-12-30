@@ -8,11 +8,10 @@ import { MARIADB_VERSIONS } from "./mariadb.ts";
 import { mongodbServiceType } from "./mongodb.ts";
 import { MYSQL_VERSIONS } from "./mysql.ts";
 import { phpDbClientBuildStepsForSources } from "./php-db-client-sources.ts";
+import { type PhpBaseFamily, readPhpRuntimePolicy } from "./php-runtime-policy.ts";
 import { POSTGRES_DEFAULT_VERSION, POSTGRES_VERSIONS } from "./postgres.ts";
 
 export { PHP_MONGOSH_RELEASE } from "./php-db-client-sources.ts";
-
-import { readPhpRuntimePolicy } from "./php-runtime-policy.ts";
 
 const PHP_FEATURE_ID = "service-lando.php";
 
@@ -139,8 +138,10 @@ export const detectPhpDbClients = (
   });
 };
 
-export const phpDbClientBuildSteps = (installs: ReadonlyArray<ClientInstall>) =>
-  phpDbClientBuildStepsForSources(installs);
+export const phpDbClientBuildSteps = (
+  installs: ReadonlyArray<ClientInstall>,
+  family: PhpBaseFamily = "debian-bookworm",
+) => phpDbClientBuildStepsForSources(installs, family);
 
 const installsFor = (selection: PhpDbClientSelection, detected: ReadonlyArray<ClientInstall>) => {
   switch (selection.mode) {
@@ -219,15 +220,18 @@ const describeUndecidedClient = (
 };
 
 const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatureContext) {
-  const selections = new Map<string, PhpDbClientSelection>();
+  const selections = new Map<string, { selection: PhpDbClientSelection; family: PhpBaseFamily }>();
   for (const service of ctx.selected) {
     if (!service.featureIds.includes(PHP_FEATURE_ID)) continue;
     const policy = yield* readPhpRuntimePolicy(service, ctx.featureId);
     if (policy.artifactSource === "stock")
-      selections.set(service.serviceName, yield* selectionFor(ctx.featureId, service));
+      selections.set(service.serviceName, {
+        selection: yield* selectionFor(ctx.featureId, service),
+        family: policy.baseFamily.kind === "known" ? policy.baseFamily.family : "debian-bookworm",
+      });
   }
   const automatic = [...selections]
-    .filter(([, selection]) => selection.mode === "auto")
+    .filter(([, choice]) => choice.selection.mode === "auto")
     .map(([name]) => name);
   const detected = automatic.length > 0 ? detectPhpDbClients(ctx.selected) : [];
   if ("kind" in detected) {
@@ -251,9 +255,9 @@ const applyPhpDbClient = Effect.fn("PhpDbClient.apply")(function* (ctx: AppFeatu
     });
   }
   ctx.forEachMutable((mutator) => {
-    const selection = selections.get(mutator.service.serviceName);
-    if (selection === undefined) return;
-    for (const step of phpDbClientBuildSteps(installsFor(selection, detected))) {
+    const choice = selections.get(mutator.service.serviceName);
+    if (choice === undefined) return;
+    for (const step of phpDbClientBuildSteps(installsFor(choice.selection, detected), choice.family)) {
       mutator.addBuildStep(step);
     }
   });

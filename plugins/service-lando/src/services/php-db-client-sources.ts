@@ -3,6 +3,7 @@ import { buildDownload } from "./_build-download.ts";
 import { type AptSigningKey, MARIADB_APT_KEY, MYSQL_APT_KEY, PGDG_APT_KEY } from "./php-apt-keys.ts";
 import type { PhpDbClientFamily } from "./php-db-client.ts";
 import { phpMysqlArmSource } from "./php-mysql-arm.ts";
+import type { PhpBaseFamily } from "./php-runtime-policy.ts";
 
 export const PHP_MONGOSH_RELEASE = {
   version: "2.10.0",
@@ -56,15 +57,33 @@ const mysqlComponent = (version: string): string => {
   }
 };
 
-const mysqlSource = (version: string) => {
+/**
+ * Vendor apt suites for one PHP image family. Bookworm and bullseye keep the
+ * bookworm URLs stock images already use. Trixie uses its own dist when the
+ * vendor publishes one; MariaDB 10.11/11.4 and MySQL 8.0 have no trixie build
+ * and fall back to that vendor's bookworm dist.
+ */
+const vendorAptSuite = (
+  family: PhpBaseFamily,
+  product: "mysql" | "mariadb" | "postgres",
+  version: string,
+): string => {
+  if (family !== "debian-trixie") return "bookworm";
+  if (product === "mysql" && version === "8.0") return "bookworm";
+  if (product === "mariadb" && version !== "11.8") return "bookworm";
+  return "trixie";
+};
+
+const mysqlSource = (version: string, family: PhpBaseFamily) => {
   const component = mysqlComponent(version);
-  const sourceLine = `deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian bookworm ${component}`;
-  const { command: armCommand, ...armArtifact } = phpMysqlArmSource(version);
+  const suite = vendorAptSuite(family, "mysql", version);
+  const sourceLine = `deb [signed-by=/etc/apt/keyrings/mysql.gpg] https://repo.mysql.com/apt/debian ${suite} ${component}`;
+  const { command: armCommand, ...armArtifact } = phpMysqlArmSource(version, family);
   return {
     kind: "apt" as const,
     package: "mysql-community-client",
     packageVersion: version,
-    repository: `https://repo.mysql.com/apt/debian bookworm ${component}`,
+    repository: `https://repo.mysql.com/apt/debian ${suite} ${component}`,
     signingKeyFingerprint: MYSQL_APT_KEY.fingerprint,
     architectures: ["amd64", "arm64"] as const,
     artifacts: { arm64: armArtifact },
@@ -81,35 +100,40 @@ const mysqlSource = (version: string) => {
   };
 };
 
-const mariadbSource = (version: string) => ({
-  kind: "apt" as const,
-  package: "mariadb-client",
-  packageVersion: version,
-  repository: `https://deb.mariadb.org/${version}/debian bookworm main`,
-  signingKeyFingerprint: MARIADB_APT_KEY.fingerprint,
-  command: aptCommand({
-    listName: "mariadb",
-    sourceLine: `deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/${version}/debian bookworm main`,
-    key: MARIADB_APT_KEY,
-    packageName: "mariadb-client",
-    packageSpec: `'mariadb-client=1:${version}.*'`,
-  }),
-});
+const mariadbSource = (version: string, family: PhpBaseFamily) => {
+  const suite = vendorAptSuite(family, "mariadb", version);
+  return {
+    kind: "apt" as const,
+    package: "mariadb-client",
+    packageVersion: version,
+    repository: `https://deb.mariadb.org/${version}/debian ${suite} main`,
+    signingKeyFingerprint: MARIADB_APT_KEY.fingerprint,
+    command: aptCommand({
+      listName: "mariadb",
+      sourceLine: `deb [signed-by=/etc/apt/keyrings/mariadb.gpg] https://deb.mariadb.org/${version}/debian ${suite} main`,
+      key: MARIADB_APT_KEY,
+      packageName: "mariadb-client",
+      packageSpec: `'mariadb-client=1:${version}.*'`,
+    }),
+  };
+};
 
-const postgresSource = (version: string) => ({
-  kind: "apt" as const,
-  package: `postgresql-client-${version}`,
-  packageVersion: version,
-  repository: "https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main",
-  signingKeyFingerprint: PGDG_APT_KEY.fingerprint,
-  command: aptCommand({
-    listName: "pgdg",
-    sourceLine:
-      "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main",
-    key: PGDG_APT_KEY,
-    packageName: `postgresql-client-${version}`,
-  }),
-});
+const postgresSource = (version: string, family: PhpBaseFamily) => {
+  const suite = vendorAptSuite(family, "postgres", version);
+  return {
+    kind: "apt" as const,
+    package: `postgresql-client-${version}`,
+    packageVersion: version,
+    repository: `https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
+    signingKeyFingerprint: PGDG_APT_KEY.fingerprint,
+    command: aptCommand({
+      listName: "pgdg",
+      sourceLine: `deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${suite}-pgdg main`,
+      key: PGDG_APT_KEY,
+      packageName: `postgresql-client-${version}`,
+    }),
+  };
+};
 
 const mongodbCommand = (): string => {
   const amd64 = PHP_MONGOSH_RELEASE.artifacts.amd64;
@@ -133,14 +157,14 @@ const mongodbSource = {
   command: mongodbCommand(),
 };
 
-const sourceFor = (install: ClientInstall) => {
+const sourceFor = (install: ClientInstall, family: PhpBaseFamily) => {
   switch (install.family) {
     case "mysql":
-      return mysqlSource(install.version);
+      return mysqlSource(install.version, family);
     case "mariadb":
-      return mariadbSource(install.version);
+      return mariadbSource(install.version, family);
     case "postgres":
-      return postgresSource(install.version);
+      return postgresSource(install.version, family);
     case "mongodb":
       return mongodbSource;
     default: {
@@ -152,9 +176,10 @@ const sourceFor = (install: ClientInstall) => {
 
 export const phpDbClientBuildStepsForSources = (
   installs: ReadonlyArray<ClientInstall>,
+  family: PhpBaseFamily = "debian-bookworm",
 ): ReadonlyArray<ServiceBuildStepIntent> =>
   installs.map((install) => {
-    const source = sourceFor(install);
+    const source = sourceFor(install, family);
     return {
       id: `service-lando.php:db-client:${install.family}`,
       phase: "build",

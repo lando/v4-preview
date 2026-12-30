@@ -69,7 +69,7 @@ export const mailpitWireFeature: AppFeatureDefinition = {
                   remediation:
                     family.reason === "replacement-build"
                       ? `Use a known image without a replacement build. ${exclusion}`
-                      : `Use a canonical php:<version>-<via>-bookworm (debian-bookworm) or php:<version>-<via>-bullseye (debian-bullseye) reference. ${exclusion}`,
+                      : `Use a canonical php:<version>-<via>-bookworm (debian-bookworm), php:<version>-<via>-bullseye (debian-bullseye), or php:<version>-<via>-trixie (debian-trixie) reference. ${exclusion}`,
                 }),
               );
             }
