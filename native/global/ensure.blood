@@ -27,7 +27,7 @@ pub struct EnsuredServices {
 /// publishes no routes, not even for a global service with a URL of its own.
 pub fn ensure_global_services(ctx: EnsureRuntimeContext, selection: Vec<str>) -> EnsuredServices
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
+        engineapi.UnixConnector, acquire.Sources, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
     fails { GlobalError } {
     if selection.is_empty() { return EnsuredServices {} }
     let ports = router_settings(ctx)?
@@ -38,7 +38,7 @@ pub fn ensure_global_services(ctx: EnsureRuntimeContext, selection: Vec<str>) ->
 
 fn ensure_selected(ctx: EnsureRuntimeContext, lock: state.AppMutation, ports: router.PortLists, selection: Vec<str>) -> EnsuredServices
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
+        engineapi.UnixConnector, acquire.Sources, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
     fails { GlobalError } {
     require_global_provider(ctx)?
     let loaded = load_global(ctx)?
@@ -51,7 +51,7 @@ fn ensure_selected(ctx: EnsureRuntimeContext, lock: state.AppMutation, ports: ro
 pub fn apply_groups(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: LoadedGlobal, selected: Vec<str>, operation: str)
     -> EnsuredServices
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
+        engineapi.UnixConnector, acquire.Sources, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
     fails { GlobalError } {
     let ports = router_settings(ctx)?
     let all = EnsuredServices {}
@@ -94,7 +94,7 @@ pub fn adopt_port_helper(ctx: EnsureRuntimeContext, http: u64, https: u64)
 fn apply_global(ctx: EnsureRuntimeContext, lock: state.AppMutation, loaded: LoadedGlobal, services: Vec<str>, lists: router.PortLists)
     -> EnsuredServices
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll, std.os.Libc,
-        engineapi.UnixConnector, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
+        engineapi.UnixConnector, acquire.Sources, events.Sink, helper_payload.HelperPayload, router.CertificateCrypto, state.StateHost }
     fails { GlobalError } {
     require_global_approval(ctx, loaded)?
     let applied = applied_global(ctx)?
@@ -149,7 +149,7 @@ pub fn applied_global(ctx: EnsureRuntimeContext) -> Option<plan.AppliedAppPlan>
 fn start_services(ctx: EnsureRuntimeContext, engine: provider_runtime.CheckedEngine, lock: state.AppMutation, loaded: LoadedGlobal, services: Vec<str>)
     -> provider_runtime.EnsureOutcome
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Random, std.sys.Poll,
-        engineapi.UnixConnector, events.Sink, router.CertificateCrypto, state.StateHost }
+        engineapi.UnixConnector, acquire.Sources, events.Sink, router.CertificateCrypto, state.StateHost }
     fails { StartFailure } {
     let desired = match try router.prepare_certificates(select_global_plan(loaded.plan, services), ctx.paths) {
         .Ok(value) => value,

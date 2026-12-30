@@ -6,6 +6,7 @@ Package {
         common: Link { c_sources: [] }
     }
     deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true }
         Dep { name: "plan", caps: [] }
         Dep { name: "events", caps: [.Clock] }
         Dep { name: "ui", caps: [.Env, .Stdio] }

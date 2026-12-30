@@ -30,6 +30,7 @@ pub enum Failure {
     /// The engine's socket did not take the request for `path`.
     EngineUnreachable { message: str, path: str },
     Provider { message: str, remediation: str, operation: str },
+    ArtifactBuild { provider: str, service: str, message: str, remediation: str },
     NoAppliedDatabasePlan { app: str },
     DatabaseImportExit { exit_code: i64, stderr_tail: str, snapshot: str },
     /// A database command met a restore, import or upgrade that was cut short and cannot finish it.
@@ -99,6 +100,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .ConnectUnavailable { .. } | .ManagedNotInstalled { .. } | .ProviderUnavailable { .. } | .EngineUnreachable { .. } => "ProviderUnavailableError",
         .PlacementConflict { .. } => "AppPlacementError",
         .Provider { .. } => "ProviderInternalError",
+        .ArtifactBuild { .. } => "ArtifactBuildError",
         .NoAppliedDatabasePlan { .. } => "PlanReplanRequiredError",
         .DatabaseImportExit { .. } => "DataTransferError",
         .DatabaseRecovery { .. } => "SqlRecoveryUnavailableError",
@@ -143,7 +145,7 @@ pub fn Failure.message(failure: Failure) -> str {
         .HostProxy { message, .. } | .AgentRelay { message, .. } |
         .AgentUnavailable { message, .. } | .Landofile { message, .. } | .Plan { message, .. } |
         .State { message, .. } | .Locked { message, .. } | .ProviderUnavailable { message, .. } |
-        .EngineUnreachable { message, .. } |
+        .EngineUnreachable { message, .. } | .ArtifactBuild { message, .. } |
         .Provider { message, .. } | .HelperUnavailable { message } | .Certificate { message, .. } |
         .Routes { message, .. } | .Tooling { message, .. } | .AppState { message, .. } | .Scratch { message, .. } |
         .ScratchNotFound { message, .. } | .ScratchSourceUnresolved { message, .. } => message.clone(),
@@ -188,7 +190,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .SecretsUnavailable { .. } => "Provide each listed secret, then run the command again.",
         .HostProxy { remediation, .. } | .AgentRelay { remediation, .. } |
         .AgentUnavailable { remediation, .. } | .Landofile { remediation, .. } | .Plan { remediation, .. } | .State { remediation, .. } |
-        .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } |
+        .Locked { remediation, .. } | .ProviderUnavailable { remediation, .. } | .ArtifactBuild { remediation, .. } |
         .Provider { remediation, .. } | .Certificate { remediation, .. } | .Routes { remediation, .. } |
         .Tooling { remediation, .. } | .AppState { remediation, .. } | .Scratch { remediation, .. } |
         .ScratchNotFound { remediation, .. } | .ScratchSourceUnresolved { remediation, .. } => remediation.clone(),
@@ -246,6 +248,11 @@ fn list_value(items: Vec<str>) -> std.json.Value {
 pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
     let out = Vec.new<(str, std.json.Value)>()
     match failure {
+        .ArtifactBuild { provider, service, .. } => {
+            out.push(("providerId", text_value(provider)))
+            out.push(("operation", text_value("buildArtifact")))
+            out.push(("service", text_value(service)))
+        },
         .DatabaseImportExit { exit_code, stderr_tail, snapshot } => {
             out.push(("operation", text_value("exec")))
             out.push(("exitCode", std.json.Value.from_i64(exit_code)))
@@ -506,6 +513,9 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
 
 fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure {
     match error {
+        .ArtifactBuild { provider, service, message, remediation } => return .ArtifactBuild {
+            provider: provider.clone(), service: service.clone(), message: message.clone(), remediation: remediation.clone(),
+        },
         .NotInstalled { provider } => return .ProviderNotInstalled { provider: provider.clone() },
         .ConnectUnavailable { path, dialect } => return .ConnectUnavailable { path: path.clone(), dialect },
         .ManagedNotInstalled { bin_dir, operation } => return .ManagedNotInstalled { bin_dir: bin_dir.clone(), operation: operation.clone() },

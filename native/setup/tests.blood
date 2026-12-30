@@ -226,6 +226,8 @@ test "a stopped runtime is idle only after a shutdown by Lando or a restart of t
 
 priv layer SizeProbe(seen: view std.cell.Cell<Option<u64>>): acquire.Sources needs { acquire.Sources } {
     fn file(input: acquire.Input) -> acquire.Snapshot fails { acquire.Failure } { fail .Cache }
+    fn file_observed(input: acquire.Input, history: view std.cell.Cell<fetch.RetryHistory>) -> acquire.Snapshot
+        fails { acquire.Failure } { fail .Cache }
     fn archive(input: acquire.Input) -> acquire.Snapshot fails { acquire.Failure } { fail .Cache }
     fn archive_retrying(input: acquire.Input, history: view std.cell.Cell<fetch.RetryHistory>) -> acquire.Snapshot
         fails { acquire.Failure } {

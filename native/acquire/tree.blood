@@ -7,9 +7,13 @@ priv fn sha(bytes: [u8]) -> str needs { fetch.Native } fails { Failure } {
     fetch.sha256_finish(mut h) ?? fail .Cache
 }
 
+pub fn tree_entry_prefix(relative: str, kind: str, executable: bool, size: u64) -> str {
+    "[${std.json.encode(relative)},\"$kind\",$executable,$size]\0"
+}
+
 priv fn entry(mut digest: fetch.Sha256, relative: str, kind: str, executable: bool, size: u64)
     needs { fetch.Native } fails { Failure } {
-    let prefix = "[${std.json.encode(relative)},\"$kind\",$executable,$size]\0"
+    let prefix = tree_entry_prefix(relative, kind, executable, size)
     fetch.sha256_update(mut digest, prefix) ?? fail .Cache
 }
 

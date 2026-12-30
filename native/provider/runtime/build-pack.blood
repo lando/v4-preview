@@ -1,0 +1,78 @@
+namespace provider_runtime
+
+struct InputBudget {
+    bytes: u64 = 134_217_728,
+    entries: u64 = 20_000,
+}
+
+priv fn unsafe_input() -> Failure {
+    .InvalidPlan { message: "Unable to pack verified build context: invalid, changed or oversized input." }
+}
+
+priv fn input_bytes(path: str, mut budget: InputBudget) -> (std.bytes.Bytes, bool)
+    needs { std.sys.Fs } fails { Failure } {
+    if (std.sys.Fs.resolve(path) ?? fail unsafe_input()) != path { fail unsafe_input() }
+    let fd = open_context(path)?
+    defer close_context(move fd)
+    let stat = std.sys.Fs.stat_fd(fd) ?? fail unsafe_input()
+    if stat.kind != .File || stat.len > budget.bytes { fail unsafe_input() }
+    let bytes = std.sys.Fs.read_regular_bounded_fd(fd, stat.len) ?? fail unsafe_input()
+    if bytes.len() != stat.len { fail unsafe_input() }
+    budget.bytes -= stat.len
+    (bytes, (stat.mode & 0o111) != 0)
+}
+
+fn pack_input_file(mut tar: Tar, mut budget: InputBudget, archive: str, path: str, file: plan.ServiceBuildAcquisitionFile)
+    needs { std.sys.Fs } fails { Failure } {
+    let (bytes, _) = input_bytes(path, mut budget)?
+    if std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != file.sha256 { fail unsafe_input() }
+    tar.add_bytes_owner(archive, bytes.view_of(), if file.executable { 0o755 } else { 0o644 }, 0, 0)
+}
+
+priv fn valid_tree_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 99 || name == "." || name == ".." { return false }
+    let bytes: [u8] = name
+    for b in bytes {
+        if !std.text.is_ascii_alnum(b) && !(b is 46 | 95 | 64 | 43 | 32 | 45) { return false }
+    }
+    true
+}
+
+priv fn pack_directory(mut tar: Tar, mut budget: InputBudget, mut digest: std.crypto.Sha256,
+    archive: str, dir: str, parent: str) needs { std.sys.Fs } fails { Failure } {
+    if (std.sys.Fs.resolve(dir) ?? fail unsafe_input()) != dir || budget.entries == 0 { fail unsafe_input() }
+    budget.entries -= 1
+    add_context_member(mut tar, TarMember { name: "$archive$parent", mode: 0o755 }, "")?
+    let items = std.sys.Fs.list(dir) ?? fail unsafe_input()
+    if items.len() >= budget.entries { fail unsafe_input() }
+    items.sort_by_key { item => std.utf16.utf8_to_utf16(item.name) }
+    for item in items {
+        let relative = "$parent${item.name}"
+        let name = "$archive$relative"
+        if !valid_tree_name(item.name) || name.len() > 240 || budget.entries == 0 { fail unsafe_input() }
+        let path = std.path.join(dir, item.name)
+        match item.kind {
+            .Dir => {
+                digest.update(acquire.tree_entry_prefix(relative, "dir", false, 0))
+                pack_directory(mut tar, mut budget, mut digest, archive, path, "$relative/")?
+            },
+            .File => {
+                budget.entries -= 1
+                let (bytes, executable) = input_bytes(path, mut budget)?
+                digest.update(acquire.tree_entry_prefix(relative, "file", executable, bytes.len()))
+                digest.update(bytes.view_of())
+                let mode = if executable { 0o755u64 } else { 0o644u64 }
+                add_context_member(mut tar, TarMember { name, mode }, bytes.view_of())?
+            },
+            .Symlink | .Other => fail unsafe_input(),
+        }
+    }
+}
+
+fn pack_input_tree(mut tar: Tar, mut budget: InputBudget, archive: str, root: str, expected: str)
+    needs { std.sys.Fs } fails { Failure } {
+    // Hash the exact bytes going into the tar, not a second read of the leased path.
+    let digest = std.crypto.Sha256.new()
+    pack_directory(mut tar, mut budget, mut digest, archive, root, "")?
+    if std.enc.hex_str(digest.finish()) != expected { fail unsafe_input() }
+}

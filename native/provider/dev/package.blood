@@ -4,6 +4,8 @@ Package {
     caps: [.Env, .Fs, .Net, .Random, .Stdio, .Process, .Clock]
     ffi: Ffi {}
     deps: [
+        Dep { name: "acquire", caps: [], allow_ffi: true }
+        Dep { name: "fetch", caps: [], allow_ffi: true }
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random, .Clock, .Env, .Process] }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "plan", caps: [] }

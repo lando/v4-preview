@@ -81,7 +81,7 @@ priv fn semver_triplet(s: str) -> bool {
     true
 }
 
-priv fn container_user(s: str) -> bool {
+pub fn container_user(s: str) -> bool {
     let parts = s.split(":")
     if parts.len() > 2 { return false }
     for part in parts {

@@ -639,6 +639,7 @@ def main():
     probe = Path(build.name) / "provider_dev"
     subprocess.run([str(blood), "--frozen", "build", "provider_dev.main", "--release", "-o", str(probe)],
                    cwd=NATIVE, check=True)
+    subprocess.run([sys.executable, "-B", HERE / "test_build_inputs.py", probe], cwd=NATIVE, check=True)
     app_root = tempfile.mkdtemp(dir="/tmp")
     passed = failed = 0
 

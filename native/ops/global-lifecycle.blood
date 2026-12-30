@@ -30,7 +30,7 @@ fn settle_global(ctx: globalapp.EnsureRuntimeContext, done: globalapp.Settled)
 /// `services` and what they need, or everything when it is empty.
 pub fn global_start(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, events.Sink }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let done: Result<Completed<StartResult>, Failure> = .Err(.Cancelled)
     hold_global(ctx, { lock => done = try {
@@ -45,7 +45,7 @@ pub fn global_start(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> 
 
 pub fn global_restart(ctx: globalapp.EnsureRuntimeContext) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, events.Sink }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let done: Result<Completed<StartResult>, Failure> = .Err(.Cancelled)
     hold_global(ctx, { lock => done = try {
@@ -76,7 +76,7 @@ pub fn global_rebuild_targets(ctx: globalapp.EnsureRuntimeContext) -> Vec<str>
 /// whose replacement fails gets its previous container back.
 pub fn global_rebuild(ctx: globalapp.EnsureRuntimeContext) -> Completed<GlobalRebuildResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, events.Sink }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let fresh = ctx.clone()
     fresh.refresh = true
@@ -129,7 +129,7 @@ fn routed(choice: Option<plan.RouterPlan>) -> bool { !(choice is .Some(router) &
 fn start_loaded(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, loaded: globalapp.LoadedGlobal, engine: provider_runtime.CheckedEngine,
     services: Vec<str>, operation: str) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, events.Sink }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let selected = [name.clone() for name in loaded.plan.services.keys_view()]
     if !services.is_empty() {
