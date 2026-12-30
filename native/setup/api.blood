@@ -201,9 +201,13 @@ fn apply_locked(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
 
 fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
-        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     write_readiness(plan.paths, .Applying)?
-    match apply_locked(plan) {
+    let outcome: Result<ReadyRuntime, Failure> = match ensure_local_ca() {
+        .Ok(_) => apply_locked(plan),
+        .Err(error) => .Err(error),
+    }
+    match outcome {
         .Ok(runtime) => {
             write_readiness(plan.paths, .Ready(runtime.clone()))?
             .Ok(runtime)
@@ -217,7 +221,7 @@ fn record_setup(plan: SetupPlan) -> Result<ReadyRuntime, Failure>
 
 pub fn apply_setup(approved: ApprovedSetupPlan) -> Result<ReadyRuntime, Failure>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net,
-        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources } {
+        std.sys.Poll, std.sys.Random, std.os.Libc, state.StateHost, acquire.Sources, fetch.CertificateCrypto } {
     let plan = approved.plan.clone()
     let nft_found = for directory in host_value("PATH").split(":") {
         if !directory.starts_with("/") { continue }
