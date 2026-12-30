@@ -367,7 +367,7 @@ test.each(["destroy", "prune"] as const)("a %s that stopped halfway finishes on 
           return attempts === 1 ? Effect.fail(changed()) : Effect.void;
         },
         evidence: ({ entry }) =>
-          entry.step === step ? Effect.succeed({ outcome: "incomplete" }) : undefined,
+          entry.step === step ? Effect.succeed({ outcome: "incomplete", step }) : undefined,
       });
       const remove = yield* prepareStoppedRemoval(h);
       expect(yield* Effect.result(h.run(remove))).toMatchObject({
@@ -384,6 +384,39 @@ test.each(["destroy", "prune"] as const)("a %s that stopped halfway finishes on 
     }),
   ),
 );
+
+test("a destroy whose incomplete evidence names prune stays uncertain without repeating destroy", () =>
+  check(
+    Effect.gen(function* () {
+      let attempts = 0;
+      const h = yield* fixture({
+        before: ({ entry }) => {
+          if (entry.step !== "destroy") return Effect.void;
+          attempts += 1;
+          return attempts === 1 ? Effect.fail(changed()) : Effect.void;
+        },
+        evidence: ({ entry }) =>
+          entry.step === "destroy"
+            ? Effect.succeed({ outcome: "incomplete", step: "prune" as const })
+            : undefined,
+      });
+      const remove = yield* prepareStoppedRemoval(h);
+      expect(yield* Effect.result(h.run(remove))).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          reason: "changed",
+          context: { receipt: { delivery: "unfinished", next: [{ kind: "inspect" }, { kind: "resume" }] } },
+        },
+      });
+
+      expect(yield* Effect.result(h.run(remove))).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: "outcome-unknown", context: { receipt: { delivery: "unfinished" } } },
+      });
+      expect(attempts).toBe(1);
+      expect([...h.deleted]).toEqual([]);
+    }),
+  ));
 
 test("changed after dispatch cannot settle a remove when deletion evidence is unknown", () =>
   check(

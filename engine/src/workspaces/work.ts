@@ -59,15 +59,13 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
     const narrowed = { ...command, entry: { ...entry, step: selected } };
     if (journal.pending !== undefined) {
       const evidence = yield* Effect.scoped(lifecycle.evidence(narrowed));
-      switch (evidence.outcome) {
-        case "complete":
-          return { kind: "complete", completed: evidence.completed } as const;
-        case "unknown":
-          return yield* uncertainStep();
-        case "not-applied":
-        case "incomplete":
-          break;
-      }
+      if (evidence.outcome === "complete")
+        return { kind: "complete", completed: evidence.completed } as const;
+      if (
+        evidence.outcome !== "not-applied" &&
+        !(evidence.outcome === "incomplete" && evidence.step === selected)
+      )
+        return yield* uncertainStep();
     }
     const source = context.preparation?.source;
     if (selected === "checkout" && (source === undefined || source === "recorded")) {

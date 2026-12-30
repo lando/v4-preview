@@ -59,15 +59,9 @@ export const prepareCreate = Effect.fnUntraced(function* (
           agentAllowed,
         }),
       );
-      switch (evidence.outcome) {
-        case "complete":
-          return { repository, source: "recorded" };
-        case "unknown":
-          return yield* uncertain(yield* checkpointReceipt(options.bucket, input));
-        case "not-applied":
-        case "incomplete":
-          break;
-      }
+      if (evidence.outcome === "complete") return { repository, source: "recorded" };
+      if (evidence.outcome !== "not-applied")
+        return yield* uncertain(yield* checkpointReceipt(options.bucket, input));
     }
   }
   const source = yield* options.git.probeSource(repository, intent.commit);

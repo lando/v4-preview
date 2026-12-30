@@ -196,3 +196,50 @@ test("a resumed create names the folder in its way before it asks for an upload"
       expect(yield* dispatch).toMatchObject({ completed: ["checkout", "activate"] });
     }),
   ));
+
+test.each(["checkout", "activate", "stop"] as const)(
+  "out-of-contract incomplete evidence for %s leaves the step unperformed",
+  (step) =>
+    check(
+      Effect.gen(function* () {
+        let performed = 0;
+        const h = yield* fixture({
+          before: ({ entry }) => {
+            if (entry.step !== step) return Effect.void;
+            performed += 1;
+            return performed === 1 ? Effect.fail(crash()) : Effect.void;
+          },
+          evidence: ({ entry }) =>
+            entry.step === step
+              ? Effect.succeed({ outcome: "incomplete", step: "destroy" as const })
+              : undefined,
+        });
+        const intent =
+          step === "stop"
+            ? (() => {
+                const create = h.create("one");
+                return {
+                  workspaceId: create.workspaceId,
+                  name: create.name,
+                  machine: create.machine,
+                  scope: create.scope,
+                  method: "stop" as const,
+                  requestId: "stop-one",
+                  generation: 1,
+                };
+              })()
+            : h.create("one");
+        if (step === "stop") yield* h.run(h.create("one"));
+
+        expect(yield* Effect.result(h.run(intent))).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "StateStoreError", reason: "io" },
+        });
+        expect(yield* Effect.result(h.run(intent))).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "WorkspaceUncertainError", reason: "outcome-unknown" },
+        });
+        expect(performed).toBe(1);
+      }),
+    ),
+);

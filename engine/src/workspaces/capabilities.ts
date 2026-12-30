@@ -85,10 +85,12 @@ export type StopEvidence =
   | { readonly outcome: "unknown" | "not-applied" }
   | { readonly outcome: "complete"; readonly completed: CompletedStep };
 /**
- * "not-applied": the step never began. "incomplete": it began, nothing of it still runs, and running
- * it again finishes it.
+ * "not-applied": the step never began. "incomplete": the named destroy or prune began, nothing of it
+ * still runs, and running it again finishes it.
  */
-export type StepEvidence = StopEvidence | { readonly outcome: "incomplete" };
+export type StepEvidence =
+  | StopEvidence
+  | { readonly outcome: "incomplete"; readonly step: "destroy" | "prune" };
 
 export type StepCommand<S extends WorkspaceStep> = {
   readonly entry: JournalEntry & { readonly step: S };
