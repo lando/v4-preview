@@ -73,6 +73,15 @@ instead of starting another runtime. Run `bun` or `bun x` directly.
 | #4274 | yes - `extensions: [brotli]` on PHP services | Add brotli to the PHP extension catalog | Planner. Ported by `planner/generate_plan_data.mjs --write`, which reads the reference catalog. |
 | #4493 | yes, on Windows - a program named without a path is looked up on `PATH`, never in the project folder | Look up host programs on PATH only on Windows | Platform. Not ported. Every native host-program lookup on Windows must skip the working directory; prove it with a planted `git.exe` in the project. |
 | #4494 | no - hidden `apps:workspace:create` | Create a local workspace and start its app | App and Platform. Not ported. Lands with the other `apps:workspace:*` commands, including the refusal of `--trust-project` with `--request`. |
+| #4479 | no - internal workspace records | Record when Workspaces apply no resource ceiling | App. Not ported. Belongs to the workspace engine, which has no native part yet. |
+| #4480 | no - internal workspace budget | Use all detected CPUs for the default Workspace budget | App. Not ported. Lands with the `apps:workspace:*` commands. |
+| #4481 | no - internal workspace start | Let a new workspace start finish a partial workspace | App. Not ported. Lands with the `apps:workspace:*` commands. |
+| #4483 | no - internal workspace repositories | Build workspace repositories privately and prepare them before publishing | App. Not ported. Lands with the `apps:workspace:*` commands. |
+| #4484 | yes - tooling, aliases and plugin commands cannot take `workspace` or a `workspace:*` name, and the refusals say "is reserved for ..." | Reserve workspace command names | Planner, CLI and SDK. Not ported. Native accepts `tooling.workspace` today, in `app:config:lint` and when it plans. |
+| #4487 | no - hidden `apps:workspace:list` and `apps:workspace:status` | Add live workspace list and status reads | App and CLI. Not ported. Lands with the other `apps:workspace:*` commands. |
+| #4488 | no - internal workspace engine | Add workspace local engine adapters and source checks | App. Not ported. Lands with the `apps:workspace:*` commands. |
+| #4489 | no - tests only | Make two MCP tests wait for the command to start | Nothing to port. |
+| #4495 | yes, in one place - an `events:` step cannot run `apps:workspace:start` or `apps:workspace:stop` | Add hidden local workspace start and stop | Planner for the event refusal; App for the hidden commands. Not ported. |
 
 ## Reference qualification
 
