@@ -1,10 +1,28 @@
 namespace provider_runtime
 
-fn database_helper_labels(database: DatabaseVolume, provider: str) -> str
+struct DatabaseHelperOwner {
+    machine: str,
+    domain: str,
+    pid: u64,
+    start: str,
+    boot: str,
+}
+
+priv fn process_start_token(stat: str) -> Option<str> {
+    let close = last_index(stat, ")")
+    if close < 0 { return .None }
+    let fields = stat[close.to_u64() + 1..stat.len()].trim().split(" ").filter { part => !part.is_empty() }
+    if fields.len() <= 19 { return .None }
+    let start: Option<u64> = try std.num.parse_u64(fields[19])
+    if start.is_none() { return .None }
+    .Some(fields[19].clone())
+}
+
+priv fn database_helper_owner() -> DatabaseHelperOwner
     needs { std.sys.Fs, std.sys.Process } fails { Failure } {
-    let pid = std.text.show(std.sys.Process.pid())
+    let pid = std.sys.Process.pid().to_u64()
     let pid_domain = std.sys.Fs.read_link("/proc/self/ns/pid") ?? fail helper_identity_refusal()
-    if (std.sys.Fs.read_link("/proc/self") ?? "") != pid || pid_domain.is_empty() {
+    if (std.sys.Fs.read_link("/proc/self") ?? "") != std.text.show(pid) || pid_domain.is_empty() {
         fail helper_identity_refusal()
     }
     let machine_id = std.sys.Fs.read_text("/etc/machine-id") ?? std.sys.Fs.read_text("/var/lib/dbus/machine-id") ??
@@ -12,25 +30,49 @@ fn database_helper_labels(database: DatabaseVolume, provider: str) -> str
     let machine = machine_id.trim()
     if machine.is_empty() { fail helper_identity_refusal() }
     let stat = std.sys.Fs.read_text("/proc/self/stat") ?? fail helper_identity_refusal()
-    let close = last_index(stat, ")")
-    if close < 0 { fail helper_identity_refusal() }
-    let fields = stat[close.to_u64() + 1..stat.len()].trim().split(" ").filter { part => !part.is_empty() }
-    if fields.len() <= 19 { fail helper_identity_refusal() }
-    let start: Option<u64> = try std.num.parse_u64(fields[19])
-    if start.is_none() { fail helper_identity_refusal() }
+    let start = process_start_token(stat) ?? fail helper_identity_refusal()
+    let boot = std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? ""
+    DatabaseHelperOwner { machine: sha256_hex(machine)[0..32].clone(), domain: pid_domain, pid, start, boot: boot.trim().clone() }
+}
+
+fn database_helper_labels(store: str, provider: str) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { Failure } {
+    let owner = database_helper_owner()?
     let labels: Vec<(str, str)> = [
         (ROLE_LABEL, q("data-helper")),
         (PROVIDER_LABEL, q(provider)),
         ("dev.lando.helper-lifecycle", q("process")),
-        ("dev.lando.helper-owner-machine", q(sha256_hex(machine)[0..32])),
-        ("dev.lando.helper-owner-pid-domain", q(pid_domain)),
-        ("dev.lando.helper-owner-pid", q(pid)),
-        ("dev.lando.helper-owner-start", q(fields[19])),
-        (STORE_LABEL, q(database.store().name)),
+        ("dev.lando.helper-owner-machine", q(owner.machine)),
+        ("dev.lando.helper-owner-pid-domain", q(owner.domain)),
+        ("dev.lando.helper-owner-pid", q(std.text.show(owner.pid))),
+        ("dev.lando.helper-owner-start", q(owner.start)),
+        (STORE_LABEL, q(store)),
     ]
-    let boot = std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? ""
-    if !boot.trim().is_empty() { labels.push(("dev.lando.helper-owner-boot", q(boot.trim()))) }
+    if !owner.boot.is_empty() { labels.push(("dev.lando.helper-owner-boot", q(owner.boot))) }
     json_object(labels)
+}
+
+fn abandoned_database_helper(container: ContainerInspect, provider: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let labels = container.Config.clone().and_then({ move config => config.Labels }) ?? return false
+    if labels.lookup(ROLE_LABEL) != .Some("data-helper") || labels.lookup(PROVIDER_LABEL) != .Some(provider.clone()) ||
+        labels.lookup("dev.lando.helper-lifecycle") != .Some("process") { return false }
+    let local = database_helper_owner() ?? return false
+    if labels.lookup("dev.lando.helper-owner-machine") != .Some(local.machine.clone()) { return false }
+    let pid_text = labels.lookup("dev.lando.helper-owner-pid") ?? return false
+    let pid = std.num.parse_u64(pid_text) ?? return false
+    let start = labels.lookup("dev.lando.helper-owner-start") ?? return false
+    let domain = labels.lookup("dev.lando.helper-owner-pid-domain") ?? return false
+    if pid == 0 || pid > 2147483647 || start.is_empty() || domain.is_empty() { return false }
+    if labels.lookup("dev.lando.helper-owner-boot") is .Some(boot) &&
+        !boot.is_empty() && !local.boot.is_empty() && boot != local.boot { return true }
+    if domain != local.domain { return false }
+    if pid == local.pid { return start != local.start }
+    match try std.sys.Process.kill(pid, 0) {
+        .Err(error) => return error.code == std.os.ESRCH,
+        .Ok(_) => {},
+    }
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? return false
+    process_start_token(stat) is .Some(current) && current != start
 }
 
 priv fn helper_identity_refusal() -> Failure {

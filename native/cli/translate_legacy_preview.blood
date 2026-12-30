@@ -77,7 +77,7 @@ priv fn lower_literal_layer(doc: config.Document, parsed: config.ParsedSource, f
                 let services = landofile.json_object()
                 for i in 0..node.keys.len() {
                     let input = CatalogServiceInput { file: file.clone(), name: node.keys[i].clone(), index: node.children[i] }
-                    let lowered = lower_literal_raw(doc, parsed, input) ??
+                    let lowered = lower_literal_api4(doc, parsed, input) ?? lower_literal_raw(doc, parsed, input) ??
                         lower_literal_catalog(doc, parsed, input) ?? return .None
                     services = landofile.object_put(services, node.keys[i], lowered.output)
                     for note in lowered.notes { notes.push(note.clone()) }
@@ -91,11 +91,12 @@ priv fn lower_literal_layer(doc: config.Document, parsed: config.ParsedSource, f
                 value = landofile.object_put(value, "tooling", lowered.value)
                 for note in lowered.notes { notes.push(note.clone()) }
             },
-            "plugins" | "pluginDirs" => {},
+            "plugins" | "pluginDirs" | "proxy" => {},
             _ => return .None,
         }
     }
-    .Some(LiteralLayer { value, notes, version_note: legacy_version_note(file, changes) })
+    let translated = lower_api4_proxy(doc, parsed, file, value, mut notes) ?? return .None
+    .Some(LiteralLayer { value: translated, notes, version_note: legacy_version_note(file, changes) })
 }
 
 fn plan_legacy_preview(root: str, sources: Vec<landofile.TranslationSource>) -> LegacyPreview needs { std.sys.Fs } {

@@ -277,6 +277,8 @@ struct RealizedImage {
     config: Option<ImageConfig> = .None,
     context_digest: Option<str> = .None,
     stale: Option<StaleImage> = .None,
+    /// This command built it.
+    built: bool = false,
 }
 
 /// A refresh that kept the local copy because the registry did not answer.
@@ -335,7 +337,7 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
         source = .Some(local.clone())
         artifact_json(.Some(.Ref { value: local.artifact }))
     }
-    let lock = acquire_build_lock(records)?
+    let lock = acquire_build_lock(records.paths)?
     defer lock.release()
     let started_at = std.sys.Clock.now()
     let cache_root = match state.canonical_missing_app_root(records.paths.roots.user_cache_root) {
@@ -365,7 +367,7 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
         let owned = local.Config.clone().and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
         if owned != .Some(store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
         if (context.is_some() || receipt.sourceArtifactDigest.is_some()) && !client.runtime.refresh &&
-            !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
+            !(service.pull_policy is .Some(.Build)) && reuse_artifact_build(records, receipt)? {
             built.config = local.Config
             return built
         }
@@ -431,6 +433,7 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
     receipt.durationMs = (std.sys.Clock.now() - started_at).to_f64() / 1000000.0
     receipt.completedAt = std.time.format_rfc3339(std.sys.Clock.wall())
     write_artifact_build(records, receipt)?
+    built.built = true
     built
 }
 

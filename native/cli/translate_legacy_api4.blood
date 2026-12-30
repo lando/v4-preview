@@ -1,0 +1,124 @@
+namespace lando
+
+fn api4_text(node: config.Node) -> Option<str> {
+    if node.kind != .String || !node.directive.is_empty() || node.text.contains("{{") || node.text.contains("$") {
+        return .None
+    }
+    .Some(node.text.clone())
+}
+
+priv fn api4_port(text: str) -> Option<u64> {
+    if text.is_empty() { return .None }
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return .None } }
+    let port = std.num.parse_u64(text) ?? return .None
+    if port == 0 || port > 65535 { return .None }
+    .Some(port)
+}
+
+priv fn api4_endpoints(doc: config.Document, index: u64) -> Option<std.json.Value> {
+    let list = doc.nodes[index]
+    if list.kind != .Array || list.children.is_empty() { return .None }
+    let endpoints: Vec<std.json.Value> = []
+    for child in list.children {
+        let text = api4_text(doc.nodes[child]) ?? return .None
+        let pair = text.split("/")
+        if pair.len() != 2 || !(pair[1] is "http" | "https" | "tcp" | "udp") { return .None }
+        let ports = pair[0].split(":")
+        if ports.len() > 2 { return .None }
+        let port = api4_port(ports[ports.len() - 1]) ?? return .None
+        let publication = landofile.json_object()
+        if ports.len() == 2 && ports[0] != "0" && !ports[0].is_empty() {
+            let host = api4_port(ports[0]) ?? return .None
+            publication = landofile.object_put(publication, "hostPort", landofile.json_u64(host))
+        }
+        let endpoint = std.json.object()
+        endpoint.push("kind", .Str("published"))
+        endpoint.push("port", landofile.json_u64(port))
+        endpoint.push("protocol", .Str(pair[1].clone()))
+        endpoint.push("publication", publication)
+        endpoints.push(endpoint.finish())
+    }
+    .Some(.List(move endpoints.items))
+}
+
+priv fn api4_build(doc: config.Document, index: u64) -> Option<std.json.Value> {
+    let build = doc.nodes[index]
+    if build.kind != .Object || build.keys != ["app"] { return .None }
+    let run = api4_text(doc.nodes[build.children[0]]) ?? return .None
+    if run.is_empty() { return .None }
+    let steps: Vec<std.json.Value> = [landofile.object_put(landofile.json_object(), "run", .Str(run))]
+    .Some(landofile.object_put(landofile.json_object(), "app", .List(move steps.items)))
+}
+
+fn lower_literal_api4(doc: config.Document, parsed: config.ParsedSource, input: CatalogServiceInput) -> Option<CatalogServiceTranslation> {
+    let node = doc.nodes[input.index]
+    if node.kind != .Object || !node.directive.is_empty() { return .None }
+    let api = doc.get(input.index, "api") ?? return .None
+    if doc.nodes[api].kind != .Number || doc.nodes[api].text != "4" || !doc.nodes[api].directive.is_empty() { return .None }
+    let output = landofile.json_object()
+    let notes: Vec<TranslateDiagnostic> = []
+    for i in 0..node.keys.len() {
+        let key = node.keys[i]
+        let index = node.children[i]
+        let field = doc.nodes[index]
+        if !field.directive.is_empty() { return .None }
+        if key == "api" { continue }
+        if key == "image" {
+            let text = api4_text(field) ?? return .None
+            output = landofile.object_put(output, "image", .Str(text))
+            output = landofile.object_put(output, "type", .Str("lando"))
+            continue
+        }
+        let range = parsed.entry(index) ?? return .None
+        let note = TranslateDiagnostic {
+            kind: "rewritten", sourceId: input.file.clone(),
+            keyPath: [.Key("services"), .Key(input.name.clone()), .Key(key.clone())], span: .Some(legacy_span(range)),
+            message: "", remediation: "",
+        }
+        match key {
+            "user" => {
+                let text = api4_text(field) ?? return .None
+                output = landofile.object_put(output, key, .Str(text))
+            },
+            "scanner" if field.kind == .Bool && field.text == "false" => {
+                output = landofile.object_put(output, key, .Bool(false))
+            },
+            "ports" => {
+                let endpoints = api4_endpoints(doc, index) ?? return .None
+                output = landofile.object_put(output, "endpoints", endpoints)
+                note.message = "This setting was rewritten to Lando 4 authoring fields."
+                note.remediation = "Review the generated field before starting the service."
+                notes.push(note)
+            },
+            "build" => {
+                let build = api4_build(doc, index) ?? return .None
+                output = landofile.object_put(output, key, build)
+                note.message = "Build and run phases collapsed into ordered artifact and app steps: root before user, internal before authored commands."
+                note.remediation = "Review the ordered steps and their users before building the app."
+                notes.push(note)
+            },
+            "command" | "entrypoint" => {
+                let text = api4_text(field) ?? return .None
+                if text.is_empty() || text.contains("\n") || text.contains("'") ||
+                    text.contains("\"") || text.contains("\\") || text.contains("`") { return .None }
+                let split = planner.split_compose_command(text) ?? return .None
+                if split.truncated || split.argv.is_empty() { return .None }
+                let argv = split.argv.map { word => std.json.Value.Str(word.clone()) }
+                output = landofile.object_put(output, key, .List(move argv.items))
+                note.message = "Split single-line $key into arguments as Lando 3 did, so it runs without a shell."
+                note.remediation = "Keep the argument list; a Lando 4 string command runs as a shell script."
+                notes.push(note)
+            },
+            _ => return .None,
+        }
+    }
+    if !landofile.object_has(output, "image") { return .None }
+    let tls = landofile.object_put(landofile.json_object(), "cert", .Bool(true))
+    output = landofile.object_put(output, "tls", tls)
+    notes.push(TranslateDiagnostic {
+        kind: "needs-review", sourceId: input.file.clone(), keyPath: [.Key("services"), .Key(input.name.clone())],
+        message: "Lando 4 won't automatically keep files in the ${input.name} service's home directory across rebuilds: it uses a custom image.",
+        remediation: "Back up any files you need from the Lando 3 home before switching. Set services.${input.name}.home.path in the converted Landofile to the user's absolute home path.",
+    })
+    .Some(CatalogServiceTranslation { output, notes, change: .None })
+}

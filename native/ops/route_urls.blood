@@ -1,0 +1,104 @@
+namespace ops
+
+/// The text given to the runtime and the authorities publication must confirm.
+pub struct PreparedRouteUrls {
+    pub bindings: Map<str, provider_runtime.RouteBindings> = Map.new<str, provider_runtime.RouteBindings>(),
+    facts: Map<str, router.RouteFacts> = Map.new<str, router.RouteFacts>(),
+}
+
+fn unsupported_authority(service: str) -> Failure {
+    .RouteUrl { service: service.clone(), reason: "router-unsupported",
+        message: "No router authority was prepared for $service.",
+        remediation: "Select a router that reports its published authorities and run `lando start`." }
+}
+
+fn authorized_facts(routes: Vec<plan.RoutePlan>, service: str, authorities: Vec<(str, str, u64)>) -> router.RouteFacts fails { Failure } {
+    let route = router.primary_concrete_route(routes, service) ?? fail Failure.RouteUrl {
+        service: service.clone(), reason: "no-route", message: "No concrete published route for $service.",
+        remediation: "Add a route with a concrete hostname or run `lando start` to publish the app's desired routes.",
+    }
+    let scheme = router.route_url_scheme(route)
+    let host = std.text.ascii_lower_str(route.hostname)
+    for (protocol, hostname, port) in authorities {
+        if protocol == scheme && std.text.ascii_lower_str(hostname) == host { return router.route_facts(route, port) }
+    }
+    fail unsupported_authority(service)
+}
+
+fn fact_text(facts: router.RouteFacts, fact: plan.PublicRouteFact) -> str {
+    match fact {
+        .Url => facts.url.clone(),
+        .Hostname => facts.hostname.clone(),
+        .Origin => facts.origin.clone(),
+        .PublicPort => facts.public_port.clone(),
+        .Scheme => facts.scheme.clone(),
+    }
+}
+
+fn lower_route_text(text: plan.RouteText, facts: Map<str, router.RouteFacts>) -> str fails { Failure } {
+    let out = ""
+    for part in text.parts {
+        match part {
+            .String(value) => out.push(value),
+            .RouteUrlPart(read) => {
+                let target = facts.lookup(read.service) ?? fail unsupported_authority(read.service)
+                let value = fact_text(target, read.fact())
+                out.push(match read.encoding { .Raw => value, .UriComponent => planner.encode_uri_component(value) })
+            },
+        }
+    }
+    out
+}
+
+/// Resolve against the router's acquisition, not the service listener or the preferred ports.
+pub fn prepare_route_url_bindings(desired: plan.AppPlan, paths: state.Paths, running: bool) -> PreparedRouteUrls
+    needs { router.RouteProof } fails { Failure } {
+    let authorities = Vec.new<(str, str, u64)>()
+    if running && desired.services.keys_view().any({ name =>
+        let service = desired.services.get_view(name) ?? return false
+        service.environment.entries().any { entry => entry.1 is .RouteText(_) }
+    }) {
+        if router.RouteProof.advertised(router.route_paths(global_app_root(paths))) is .Ok(ports) {
+            authorities = router.authorities_for(desired.routes, ports)
+        }
+    }
+    bind_route_urls(desired, authorities)?
+}
+
+fn bind_route_urls(desired: plan.AppPlan, authorities: Vec<(str, str, u64)>) -> PreparedRouteUrls fails { Failure } {
+    let proof = PreparedRouteUrls {}
+    for name in desired.services.keys_view() {
+        let service = desired.services.get_view(name) ?? continue
+        let targets = Vec.new<str>()
+        let environment = Map.new<str, str>()
+        for (key, value) in service.environment.entries() {
+            let .RouteText(text) = value else { continue }
+            for part in text.parts {
+                let .RouteUrlPart(read) = part else { continue }
+                if !targets.contains(read.service) { targets.push(read.service.clone()) }
+                if !proof.facts.contains(read.service) {
+                    proof.facts.insert(read.service.clone(), authorized_facts(desired.routes, read.service, authorities)?)
+                }
+            }
+            environment.insert(key.clone(), lower_route_text(text, proof.facts)?)
+        }
+        if environment.is_empty() { continue }
+        let evidence = std.json.object()
+        for target in targets {
+            let facts = proof.facts.lookup(target) ?? fail unsupported_authority(target)
+            evidence.push(target, text_value(facts.url))
+        }
+        proof.bindings.insert(name.clone(), provider_runtime.RouteBindings { environment, evidence: evidence.finish() })
+    }
+    proof
+}
+
+pub fn PreparedRouteUrls.verify(proof: PreparedRouteUrls, authorities: Vec<(str, str, u64)>) fails { Failure } {
+    for (service, expected) in proof.facts.entries() {
+        if authorities.any({ actual => actual.0 == expected.scheme && std.text.ascii_lower_str(actual.1) == expected.hostname &&
+            "${actual.2}" == expected.public_port }) { continue }
+        fail .RouteUrl { reason: "authority-changed", service: service.clone(),
+            message: "The published router authority for $service changed during activation.",
+            remediation: "The published router authority changed during activation. Rerun the same command; Lando recreates services whose bound environment values changed." }
+    }
+}

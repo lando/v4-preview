@@ -1142,7 +1142,7 @@ fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
 /// Get everything `desired` needs before anything of the app changes: images are
 /// pulled or built here. `selection` limits this and the apply to those services.
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
-    move secrets: Option<trust.BuildSecretAccess>)
+    move secrets: Option<trust.BuildSecretAccess>, route_urls: Map<str, RouteBindings> = Map.new<str, RouteBindings>())
     -> PreparedApply needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random, std.sys.Clock,
         std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
     let client = engine_client(engine, token)?
@@ -1164,6 +1164,7 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
             }
         }
     }
+    lower_route_urls(mut topology, mut current, route_urls)
     let has_context = topology.services.keys_view().any { name =>
         topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
     }
@@ -1235,6 +1236,7 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
     match try {
         let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, mut created_ids)?
         let record = prepared.record.clone()
+        record_route_urls(prepared, mut realized)
         record.services = realized
         persist_applied(locked, record)?
         ApplyOutcome {

@@ -1,0 +1,95 @@
+namespace setup
+
+/// Why someone other than `owner`, `user` and root can write an entry with this
+/// mode and group, by the rule every state write uses. A sticky directory is
+/// the caller's exemption.
+pub fn write_refusal(mode: u32, owner: u32, user: u32, gid: u32) -> Option<str> needs { state.StateHost } {
+    match state.StateHost.write_access(mode, gid, owner, user) {
+        0 => .None,
+        1 => .Some("world-writable"),
+        2 => .Some("shared-group-writable"),
+        _ => .Some("group-unproven"),
+    }
+}
+
+pub struct AccessRefusal {
+    pub reason: str,
+    pub path: str,
+    /// Absent for a link, whose own mode means nothing.
+    pub mode: Option<u32> = .None,
+}
+
+pub enum FolderWalk {
+    /// Every folder on the way is private. This is the path without links.
+    Private(str),
+    Missing,
+    Refused(AccessRefusal),
+}
+
+const MAX_LINKS: u64 = 40
+
+/// Follow a path from `/` as the kernel would, and refuse the deepest folder or
+/// link that another user owns or could write. Links of the user and root are
+/// followed, because a home below one is common.
+pub fn walk_private_folders(start: str, user: u32) -> FolderWalk needs { std.sys.Fs, std.os.Libc, state.StateHost } {
+    let physical = "/"
+    let left = start.split("/")
+    let links = 0u64
+    let refusal: Option<AccessRefusal> = .None
+    match folder_refusal("/", user) { .Ok(found) => refusal = found, .Err(error) => return .Refused(error) }
+    let at = 0u64
+    while at < left.len() {
+        let part = left[at].clone()
+        at += 1
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { physical = std.path.parent(physical) ?? "/"; continue }
+        let path = if physical == "/" { "/$part" } else { "$physical/$part" }
+        if path == "/proc" { return .Refused(AccessRefusal { reason: "symlink", path }) }
+        let stat = match try std.os.lstat_bytes(path) {
+            .Ok(stat) => stat,
+            .Err(_) => {
+                if !((try std.sys.Fs.lstat(path)) is .Err(error) && error.kind is .NotFound) {
+                    return .Refused(AccessRefusal { reason: "unreadable", path })
+                }
+                return if refusal is .Some(found) { .Refused(found) } else { .Missing }
+            },
+        }
+        if std.sys.stat_mode(stat).to_u32() & 0o170000 == 0o120000 {
+            let owner = std.sys.stat_uid(stat)
+            if owner != 0 && owner != user { refusal = .Some(AccessRefusal { reason: "foreign-owner", path: path.clone() }) }
+            links += 1
+            let target: Option<str> = if links > MAX_LINKS { .None } else { (try std.sys.Fs.read_link(path)).ok() }
+            let .Some(target) = target else {
+                if refusal is .Some(found) && found.path == path { return .Refused(found) }
+                return .Refused(AccessRefusal { reason: "symlink", path })
+            }
+            if target.starts_with("/") { physical = "/" }
+            let next = target.split("/")
+            for i in at..left.len() { next.push(left[i].clone()) }
+            left = next
+            at = 0
+            continue
+        }
+        match folder_refusal(path, user) {
+            .Ok(.Some(found)) => refusal = .Some(found),
+            .Ok(.None) => {},
+            .Err(error) => return .Refused(error),
+        }
+        physical = path
+    }
+    if refusal is .Some(found) { .Refused(found) } else { .Private(physical) }
+}
+
+/// Why this folder is not private, or an error when it is no folder at all.
+fn folder_refusal(path: str, user: u32) -> Result<Option<AccessRefusal>, AccessRefusal> needs { std.sys.Fs, std.os.Libc, state.StateHost } {
+    let .Ok(stat) = try std.os.lstat_bytes(path) else { return .Err(AccessRefusal { reason: "unreadable", path: path.clone() }) }
+    let mode = std.sys.stat_mode(stat).to_u32()
+    let owner = std.sys.stat_uid(stat)
+    if mode & 0o170000 != 0o040000 {
+        return .Err(AccessRefusal { reason: "not-directory", path: path.clone(), mode: .Some(mode) })
+    }
+    let reason: Option<str> = if owner != 0 && owner != user { .Some("foreign-owner") }
+        else if mode & 0o1000 != 0 { .None }
+        else { write_refusal(mode, owner, user, std.sys.stat_gid(stat)) }
+    .Ok(if reason is .Some(why) { .Some(AccessRefusal { reason: why, path: path.clone(), mode: .Some(mode) }) } else { .None })
+}
