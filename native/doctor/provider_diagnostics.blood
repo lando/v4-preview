@@ -55,10 +55,10 @@ fn oom_finding(event: provider_runtime.OomEvent) -> Finding {
     }), "oom-killed"), subject))
 }
 
-fn observe_oom(paths: state.Paths) -> Observation<Vec<provider_runtime.OomEvent>>
+fn observe_oom(paths: state.Paths, ends: u64) -> Observation<Vec<provider_runtime.OomEvent>>
     needs { std.sys.Fs, std.os.Libc, std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
-    match managed_runtime(paths) {
-        .Observed(engine) => match try provider_runtime.recent_oom_events(engine, .{ deadline_ms: 1500 }) {
+    match managed_runtime(paths, ends) {
+        .Observed(engine) => match try provider_runtime.recent_oom_events(engine, provider_runtime.CancelToken.before(ends)) {
             .Ok(events) => .Observed(events.clone()),
             .Err(_) => .NotPorted("Container died events could not be inventoried."),
         },

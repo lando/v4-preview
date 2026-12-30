@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Pass an idle, disposable Lando home provisioned with the managed Linux bundle.
+# Pass an idle engine home that `new-engine.sh NAME` made, which prints its path.
 lab=$(realpath -- "${1:?disposable engine home}")
 reference=$(realpath -- "${2:?reference binary}")
 native=$(realpath -- "${3:?native binary}")
-case "$lab" in /tmp/opencode/bl-eng-*) ;; *) exit 2 ;; esac
-[[ $lab != /tmp/opencode/bl-eng-fresh2 ]] || exit 2
+[[ ${lab%/*} = "$HOME/.local/opt/bl/e" ]] || { echo 'Not an engine home made by new-engine.sh.' >&2; exit 2; }
 [[ -d "$lab/apps" && -x $reference && -x $native && ${reference##*/} = lando && ${native##*/} = lando ]] || exit 2
 data=$lab/.local/share/lando
 socket=$data/runtime/run/podman.sock
