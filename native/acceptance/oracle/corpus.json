@@ -321,11 +321,110 @@
   },
   "answer": "{\"name\": \"hostnames\", \"networks\": {\"shared\": {}}, \"services\": {\"web\": {\"type\": \"node:22\", \"port\": 80, \"tls\": {\"cert\": true}, \"hostnames\": [\"api.test\", \"Web.Test\"]}, \"more\": {\"command\": \"sleep 1\", \"from\": \"web\"}}}"
  },
+ "case/json-values": {
+  "files": {
+   ".lando.yml": "name: json-values\nservices:\n  web:\n    type: node:22\n    environment: \"{{ load('data.json') }}\"\n  worker:\n    type: node:22\n    environment:\n      INLINE: '{{ json(fromJson(\"{\\\"a\\\": 1, \\\"b\\\": {\\\"c\\\": 1, \\\"c\\\": 2.0}, \\\"a\\\": 3}\")) }}'\n      REPEATED: '{{ fromJson(\"{\\\"a\\\": 1, \\\"a\\\": \\\"last\\\"}\").a }}'\n",
+   "data.json": "{\"PORT\": 1e3, \"MODE\": \"first\", \"RATE\": 2.50, \"MODE\": \"last\", \"PORT\": 8.08e3}\n"
+  },
+  "answer": "{\"name\": \"json-values\", \"services\": {\"web\": {\"type\": \"node:22\", \"environment\": {\"PORT\": \"8080\", \"MODE\": \"last\", \"RATE\": \"2.5\"}}, \"worker\": {\"type\": \"node:22\", \"environment\": {\"INLINE\": \"{\\\"a\\\":3,\\\"b\\\":{\\\"c\\\":2}}\", \"REPEATED\": \"last\"}}}}"
+ },
  "case/listrep": {
   "files": {
    ".lando.yml": "name: listrep\nservices:\n  web:\n    type: node:22\n    command: [echo, old]\nvariants:\n  - when: true\n    config:\n      services:\n        web:\n          command: [echo, new]\n"
   },
   "answer": "{\"name\": \"listrep\", \"services\": {\"web\": {\"type\": \"node:22\", \"command\": [\"echo\", \"new\"]}}}"
+ },
+ "case/node-manager-disagree": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"packageManager\": \"pnpm@9.1.0\", \"devEngines\": {\"packageManager\": {\"name\": \"pnpm\", \"version\": \"^10\"}}}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-manager-globals": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n    globals: {yarn: \"1.22.4\"}\n",
+   "package.json": "{\"packageManager\": \"yarn@1.22.22\"}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\", \"globals\": {\"yarn\": \"1.22.4\"}}}}"
+ },
+ "case/node-manager-hash": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"packageManager\": \"pnpm@9.1.0+sha512.abc\"}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-manager-invalid": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"packageManager\": \"pnpm\"}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-manager-old-yarn": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"packageManager\": \"yarn@2.4.0\"}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-manager-open-engines": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"devEngines\": {\"packageManager\": {\"name\": \"pnpm\", \"version\": \"^9\"}}}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-manager-range": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"packageManager\": \"pnpm@^9\"}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-manager-two": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"packageManager\": \"pnpm@9.1.0\", \"devEngines\": {\"packageManager\": {\"name\": \"yarn\", \"version\": \"4.5.3\"}}}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-manager-unknown": {
+  "files": {
+   ".lando.yml": "name: app\nservices:\n  app:\n    type: node:22\n",
+   "package.json": "{\"packageManager\": \"deno@2.0.0\"}\n"
+  },
+  "answer": "{\"name\": \"app\", \"services\": {\"app\": {\"type\": \"node:22\"}}}"
+ },
+ "case/node-managers": {
+  "files": {
+   ".lando.yml": "name: node-managers\nservices:\n  npm:\n    type: node:22\n    packageRoot: apps/npm\n  npm-range:\n    type: node:22\n    packageRoot: apps/npm-range\n  npm-hash:\n    type: node:22\n    packageRoot: apps/npm-hash\n  pnpm:\n    type: node:22\n    packageRoot: apps/pnpm\n  pnpm-hash:\n    type: node:22\n    packageRoot: apps/pnpm-hash\n  pnpm-eleven:\n    type: node:22\n    packageRoot: apps/pnpm-eleven\n  yarn:\n    type: node:22\n    packageRoot: apps/yarn\n  yarn-hash:\n    type: node:22\n    packageRoot: apps/yarn-hash\n  berry:\n    type: node:22\n    packageRoot: apps/berry\n  berry-hash:\n    type: node:22\n    packageRoot: apps/berry-hash\n  berry-modules:\n    type: node:22\n    packageRoot: apps/berry-modules\n  berry-pnp:\n    type: node:22\n    packageRoot: apps/berry-pnp\n  bun:\n    type: node:22\n    packageRoot: apps/bun\n  engines:\n    type: node:22\n    packageRoot: apps/engines\n  both:\n    type: node:22\n    packageRoot: apps/both\n  warned:\n    type: node:22\n    packageRoot: apps/warned\n  workspace:\n    type: node:22\n    packageRoot: apps/workspace\n  globals:\n    type: node:22\n    packageRoot: apps/globals\n    globals: {yarn: \"1.22.22\", \"@angular/cli\": latest}\n  repeated:\n    type: node:22\n    packageRoot: apps/repeated\n",
+   ".yarnrc.yml": "nodeLinker: pnpm\n",
+   "apps/berry/package.json": "{\"packageManager\": \"yarn@4.5.3\"}\n",
+   "apps/berry-hash/package.json": "{\"packageManager\": \"yarn@4.5.3+sha224.0123456789abcdef0123456789abcdef0123456789abcdef01234567\"}\n",
+   "apps/berry-modules/.yarnrc.yml": "nodeLinker: node-modules\n",
+   "apps/berry-modules/package.json": "{\"packageManager\": \"yarn@4.5.3\"}\n",
+   "apps/berry-pnp/.yarnrc.yml": "nodeLinker: pnp\n",
+   "apps/berry-pnp/package.json": "{\"packageManager\": \"yarn@4.5.3\"}\n",
+   "apps/both/package.json": "{\"packageManager\": \"pnpm@9.1.0\", \"devEngines\": {\"packageManager\": {\"name\": \"pnpm\", \"version\": \">=9 <10\"}}}\n",
+   "apps/bun/package.json": "{\"packageManager\": \"bun@1.2.0\"}\n",
+   "apps/engines/package.json": "{\"devEngines\": {\"packageManager\": {\"name\": \"pnpm\", \"version\": \"10.0.0\"}}}\n",
+   "apps/globals/package.json": "{\"packageManager\": \"yarn@1.22.22\"}\n",
+   "apps/npm/package.json": "{\"packageManager\": \"npm@10.9.2\"}\n",
+   "apps/npm-hash/package.json": "{\"packageManager\": \"npm@10.9.2+sha512.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}\n",
+   "apps/npm-range/package.json": "{\"packageManager\": \"npm@^10 || ^11\"}\n",
+   "apps/pnpm/package.json": "{\"packageManager\": \"pnpm@9.1.0\"}\n",
+   "apps/pnpm-eleven/package.json": "{\"packageManager\": \"pnpm@11.0.0-beta.1\"}\n",
+   "apps/pnpm-hash/package.json": "{\"packageManager\": \"pnpm@9.1.0+sha512.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}\n",
+   "apps/repeated/package.json": "{\"packageManager\": \"pnpm\", \"packageManager\": \"pnpm@9.1.0\"}\n",
+   "apps/warned/package.json": "{\"packageManager\": \"pnpm@9.1.0\", \"devEngines\": {\"packageManager\": {\"name\": \"yarn\", \"version\": \"^4\", \"onFail\": \"warn\"}}}\n",
+   "apps/workspace/package.json": "{\"name\": \"workspace\"}\n",
+   "apps/yarn/package.json": "{\"packageManager\": \"yarn@1.22.22\"}\n",
+   "apps/yarn-hash/package.json": "{\"packageManager\": \"yarn@1.22.22+sha256.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}\n",
+   "package.json": "{\"packageManager\": \"yarn@4.5.3\"}\n"
+  },
+  "answer": "{\"name\": \"node-managers\", \"services\": {\"npm\": {\"type\": \"node:22\", \"packageRoot\": \"apps/npm\"}, \"npm-range\": {\"type\": \"node:22\", \"packageRoot\": \"apps/npm-range\"}, \"npm-hash\": {\"type\": \"node:22\", \"packageRoot\": \"apps/npm-hash\"}, \"pnpm\": {\"type\": \"node:22\", \"packageRoot\": \"apps/pnpm\"}, \"pnpm-hash\": {\"type\": \"node:22\", \"packageRoot\": \"apps/pnpm-hash\"}, \"pnpm-eleven\": {\"type\": \"node:22\", \"packageRoot\": \"apps/pnpm-eleven\"}, \"yarn\": {\"type\": \"node:22\", \"packageRoot\": \"apps/yarn\"}, \"yarn-hash\": {\"type\": \"node:22\", \"packageRoot\": \"apps/yarn-hash\"}, \"berry\": {\"type\": \"node:22\", \"packageRoot\": \"apps/berry\"}, \"berry-hash\": {\"type\": \"node:22\", \"packageRoot\": \"apps/berry-hash\"}, \"berry-modules\": {\"type\": \"node:22\", \"packageRoot\": \"apps/berry-modules\"}, \"berry-pnp\": {\"type\": \"node:22\", \"packageRoot\": \"apps/berry-pnp\"}, \"bun\": {\"type\": \"node:22\", \"packageRoot\": \"apps/bun\"}, \"engines\": {\"type\": \"node:22\", \"packageRoot\": \"apps/engines\"}, \"both\": {\"type\": \"node:22\", \"packageRoot\": \"apps/both\"}, \"warned\": {\"type\": \"node:22\", \"packageRoot\": \"apps/warned\"}, \"workspace\": {\"type\": \"node:22\", \"packageRoot\": \"apps/workspace\"}, \"globals\": {\"type\": \"node:22\", \"packageRoot\": \"apps/globals\", \"globals\": {\"yarn\": \"1.22.22\", \"@angular/cli\": \"latest\"}}, \"repeated\": {\"type\": \"node:22\", \"packageRoot\": \"apps/repeated\"}}}"
  },
  "case/reading-order": {
   "files": {

@@ -1,0 +1,284 @@
+namespace config
+
+// npm's strict semver: what a version is, which ranges are valid and what they
+// allow. Ranges are rewritten in npm's order, because odd spellings such as
+// `^= 4` are valid only by that order.
+
+const MAX_SAFE: u64 = 9007199254740991
+
+pub struct Version {
+    pub numbers: [u64; 3],
+    priv pre: Vec<str>,
+}
+
+priv struct Comparator { op: str, version: Version }
+
+// A version that can leave out its later parts, or give them as `x` or `*`.
+priv struct Partial { parts: Vec<str>, pre: str }
+
+/// Whitespace as JavaScript knows it.
+pub fn is_js_space(c: std.text.Char) -> bool { c == 0xFEFF || c != 0x85 && std.text.is_whitespace(c) }
+
+// The words of `text`, by the whitespace JavaScript knows.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    let at = 0u64
+    while at < text.len() {
+        let next = std.text.decode_char(text, at)
+        if !is_js_space(next.c) { word.push(text[at..at + next.len]) }
+        else if !word.is_empty() { out.push(word.clone()); word = "" }
+        at += next.len
+    }
+    if !word.is_empty() { out.push(word) }
+    out
+}
+
+priv fn plain_number(text: str) -> bool { decimal_digits(text) && (text.len() == 1 || !text.starts_with("0")) }
+
+priv fn safe_number(text: str) -> Option<u64> {
+    if !plain_number(text) || text.len() > 16 { return .None }
+    let value = std.num.parse_u64(text) ?? return .None
+    if value > MAX_SAFE { .None } else { .Some(value) }
+}
+
+priv fn prerelease(text: str) -> bool {
+    for part in text.split(".") {
+        if !identifier_chars(part, "-") || decimal_digits(part) && !plain_number(part) { return false }
+    }
+    true
+}
+
+/// Reads a full version. Spaces around it, a leading `v` and a build suffix are allowed.
+pub fn Version.parse(text: str) -> Option<Version> {
+    if text.len() > 256 { return .None }
+    let found = words(text)
+    if found.len() != 1 { return .None }
+    let body = if found[0].starts_with("v") { found[0][1..].clone() } else { found[0].clone() }
+    let plus = body.find("+") ?? body.len()
+    if plus < body.len() && !version_parts(body[plus + 1..]) { return .None }
+    let dash = body[..plus].find("-") ?? plus
+    if dash < plus && !prerelease(body[dash + 1..plus]) { return .None }
+    let parts = body[..dash].clone().split(".")
+    if parts.len() != 3 { return .None }
+    let numbers = [0u64, 0u64, 0u64]
+    for i in 0..3 { numbers[i] = safe_number(parts[i]) ?? return .None }
+    let pre: Vec<str> = if dash < plus { body[dash + 1..plus].clone().split(".") } else { [] }
+    .Some(Version { numbers, pre })
+}
+
+/// Whether `text` is one version, written as npm itself writes it.
+pub fn exact_version(text: str) -> bool {
+    !text.is_empty() && std.text.is_ascii_digit(text.byte(0)) && !text.contains("+") &&
+        words(text)[0] == text && Version.parse(text).is_some()
+}
+
+priv fn compare_part(left: str, right: str) -> Ordering {
+    let (a, b) = (decimal_digits(left), decimal_digits(right))
+    if a && b {
+        let (x, y) = (std.num.parse_f64(left) ?? 0.0, std.num.parse_f64(right) ?? 0.0)
+        return if x < y { .Less } else if x > y { .Greater } else { .Equal }
+    }
+    if a != b { return if a { .Less } else { .Greater } }
+    std.text.cmp(left, right)
+}
+
+priv fn Version.compare(left: Version, right: Version) -> Ordering {
+    for i in 0..3 { if left.numbers[i] != right.numbers[i] { return left.numbers[i].cmp(right.numbers[i]) } }
+    if left.pre.is_empty() { return if right.pre.is_empty() { .Equal } else { .Greater } }
+    if right.pre.is_empty() { return .Less }
+    for i in 0..left.pre.len() {
+        if i == right.pre.len() { return .Greater }
+        let order = compare_part(left.pre[i], right.pre[i])
+        if order != .Equal { return order }
+    }
+    if left.pre.len() < right.pre.len() { .Less } else { .Equal }
+}
+
+priv fn wild(text: str) -> bool { text.is_empty() || text == "x" || text == "X" || text == "*" }
+
+priv fn Partial.read(text: str) -> Option<Partial> {
+    let start = std.text.skip_bytes(text, 0, { byte => byte == 'v' || byte == '=' || byte == ' ' })
+    let body = text[start..].clone()
+    let dash = body.find("-") ?? body.len()
+    let parts = body[..dash].clone().split(".")
+    if parts.len() > 3 { return .None }
+    for part in parts { if part.is_empty() || !wild(part) && !plain_number(part) { return .None } }
+    let pre = ""
+    if dash < body.len() {
+        pre = body[dash + 1..].clone()
+        if parts.len() != 3 || !prerelease(pre) { return .None }
+    }
+    while parts.len() < 3 { parts.push("") }
+    .Some(Partial { parts, pre })
+}
+
+// A number that is too large stays as it is; reading the version refuses it.
+priv fn bump(text: str) -> str { if safe_number(text) is .Some(value) { "${value + 1}" } else { text.clone() } }
+
+// The versions up to the next change of part `keep`.
+priv fn Partial.below(partial: Partial, keep: u64) -> str {
+    let parts = partial.parts.clone()
+    parts[keep] = bump(parts[keep])
+    for i in keep + 1..3 { parts[i] = "0" }
+    "<${std.text.join(parts, ".")}-0"
+}
+
+priv fn Partial.from(partial: Partial) -> str {
+    let parts = partial.parts.clone()
+    let zero = false
+    for i in 0..3 { zero = zero || wild(parts[i]); if zero { parts[i] = "0" } }
+    ">=${std.text.join(parts, ".")}${if zero || partial.pre.is_empty() { "" } else { "-${partial.pre}" }}"
+}
+
+priv fn hyphen(clause: str) -> str {
+    let at = clause.find(" - ") ?? return clause.clone()
+    let (left, right) = (clause[..at].clone(), clause[at + 3..].clone())
+    let low = Partial.read(left) ?? return clause.clone()
+    let high = Partial.read(right) ?? return clause.clone()
+    let from = if wild(low.parts[0]) { "" } else if wild(low.parts[1]) || wild(low.parts[2]) { low.from() } else { ">=$left" }
+    let to = if wild(high.parts[0]) { "" } else if wild(high.parts[1]) { high.below(0) } else if wild(high.parts[2]) { high.below(1) }
+        else if high.pre.is_empty() { "<=$right" } else { "<=${std.text.join(high.parts, ".")}-${high.pre}" }
+    std.text.join([from, to].to_vec().filter { side => !side.is_empty() }, " ")
+}
+
+// `> 1` means `>1`. Only a space right after an operator goes away.
+priv fn join_operators(clause: str) -> str {
+    let out = ""
+    let copied = 0u64
+    let at = 0u64
+    while at < clause.len() {
+        let start = at
+        let c = clause.byte(at)
+        if c == '<' || c == '>' { at += 1 }
+        else if !(c == 'v' || c == '=' || c == ' ' || c == 'x' || c == 'X' || c == '*' || digit(c)) { at += 1; continue }
+        at = std.text.skip_bytes(clause, at, { byte => byte == 'v' || byte == '=' || byte == ' ' })
+        if at == clause.len() || !(digit(clause.byte(at)) || clause.byte(at) == 'x' || clause.byte(at) == 'X' || clause.byte(at) == '*') { continue }
+        let space = start
+        if clause.byte(space) == ' ' { space += 1 }
+        if clause.byte(space) == '<' || clause.byte(space) == '>' { space += 1 }
+        if clause.byte(space) == '=' { space += 1 }
+        if clause.byte(space) == ' ' {
+            out.push(clause[copied..space])
+            copied = space + 1
+        }
+        at = std.text.skip_bytes(clause, at, { byte => byte != ' ' })
+    }
+    out.push(clause[copied..])
+    out
+}
+
+priv fn operator(token: str) -> str {
+    for op in [">=", "<=", ">", "<", "="] { if token.starts_with(op) { return op.clone() } }
+    ""
+}
+
+// One written comparator as plain comparisons, or unchanged when it is not a range.
+priv fn expand(token: str) -> str {
+    if token.starts_with("^") || token.starts_with("~") {
+        let tilde = token.starts_with("~")
+        let partial = Partial.read(token[if token.starts_with("~>") { 2u64 } else { 1u64 }..]) ?? return token.clone()
+        let parts = partial.parts
+        if wild(parts[0]) { return "" }
+        let keep = if wild(parts[1]) || !tilde && parts[0] != "0" { 0u64 }
+            else if tilde || wild(parts[2]) || parts[1] != "0" { 1u64 } else { 2u64 }
+        return "${partial.from()} ${partial.below(keep)}"
+    }
+    let op = operator(token)
+    let partial = Partial.read(token[op.len()..]) ?? return token.clone()
+    let parts = partial.parts
+    if wild(parts[0]) && !wild(parts[1]) || wild(parts[1]) && !wild(parts[2]) { return token.clone() }
+    if wild(parts[0]) { return if op == ">" || op == "<" { "<0.0.0-0" } else { "" } }
+    if !wild(parts[2]) { return token.clone() }
+    let keep = if wild(parts[1]) { 0u64 } else { 1u64 }
+    let (from, below) = (partial.from(), partial.below(keep))
+    match op {
+        ">" => ">=${below[1..below.len() - 2]}",
+        "<=" => below,
+        "<" => "<${from[2..]}-0",
+        ">=" => from,
+        _ => "$from $below",
+    }
+}
+
+// npm drops the first `*` it could not read, with an operator right before it.
+priv fn without_star(token: str) -> str {
+    let star = token.find("*") ?? return token.clone()
+    let start = star
+    if start > 0 && token.byte(start - 1) == '=' { start -= 1 }
+    if start > 0 && (token.byte(start - 1) == '<' || token.byte(start - 1) == '>') { start -= 1 }
+    "${token[..start]}${token[star + 1..]}"
+}
+
+// A comparator that allows everything is left out.
+priv fn comparators(clause: str) -> Option<Vec<Comparator>> {
+    let joined = join_operators(hyphen(clause)).replace("~> ", "~").replace("~ ", "~").replace("^ ", "^")
+    let out: Vec<Comparator> = []
+    for token in joined.split(" ") {
+        for piece in without_star(expand(token)).split(" ") {
+            if piece.is_empty() || piece == ">=0.0.0" { continue }
+            let op = operator(piece)
+            let version = Version.parse(piece[op.len()..]) ?? return .None
+            out.push(Comparator { op: if op == "=" { "" } else { op }, version })
+        }
+    }
+    .Some(out)
+}
+
+// Where the build suffix that starts at `plus` ends, or `plus` when it is none.
+priv fn build_end(range: str, plus: u64) -> u64 {
+    let end = plus
+    loop {
+        let next = std.text.skip_bytes(range, end + 1, { byte => letter(byte) || digit(byte) || byte == '-' })
+        if next == end + 1 { return end }
+        end = next
+        if end == range.len() || range.byte(end) != '.' { return end }
+    }
+}
+
+priv fn without_builds(range: str) -> str {
+    let out = ""
+    let at = 0u64
+    while at < range.len() {
+        let end = if range.byte(at) == '+' { build_end(range, at) } else { at }
+        if end == at { out.push(range[at..at + 1]); end += 1 }
+        at = end
+    }
+    out
+}
+
+priv fn clauses(range: str) -> Option<Vec<Vec<Comparator>>> {
+    let out: Vec<Vec<Comparator>> = []
+    let spaced = std.text.join(words(range), " ")
+    if std.text.skip_bytes(spaced, 0, { byte => byte < 128 }) != spaced.len() { return .None }
+    for clause in spaced.split("||") { out.push(comparators(without_builds(clause.trim())) ?? return .None) }
+    .Some(out)
+}
+
+pub fn valid_range(range: str) -> bool { clauses(range).is_some() }
+
+/// Whether `text` can be the `lando` range of a Landofile, which cannot be empty.
+pub fn landofile_range(text: str) -> bool { !words(text).is_empty() && valid_range(text) }
+
+/// Whether `range` allows `version`. A prerelease needs a comparator that names
+/// one of the same version. A clause that allows everything replaces the others.
+pub fn satisfies(version: str, range: str) -> bool {
+    let wanted = Version.parse(version) ?? return false
+    let options = clauses(range) ?? return false
+    for option in options { if option.is_empty() { return wanted.pre.is_empty() } }
+    for option in options {
+        let holds = true
+        let named = wanted.pre.is_empty()
+        for item in option {
+            let order = wanted.compare(item.version)
+            holds = holds && match item.op {
+                ">" => order == .Greater, ">=" => order != .Less,
+                "<" => order == .Less, "<=" => order != .Greater,
+                _ => order == .Equal,
+            }
+            named = named || !item.version.pre.is_empty() && item.version.numbers == wanted.numbers
+        }
+        if holds && named { return true }
+    }
+    false
+}
