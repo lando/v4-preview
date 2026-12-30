@@ -227,3 +227,65 @@ test.each([
     }
   },
 );
+
+test("destroying a worktree app without removing its checkout does not need host Git configuration", async () => {
+  const repo = await realpath(await mkdtemp(join(tmpdir(), "lando-worktree-keep-")));
+  const root = AbsolutePath.make(`${repo}-linked`);
+  const previous = process.env.GIT_CONFIG_GLOBAL;
+  try {
+    git(repo, "init", "-q");
+    git(
+      repo,
+      "-c",
+      "user.name=Lando Test",
+      "-c",
+      "user.email=lando@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--allow-empty",
+      "-qm",
+      "Initial commit",
+    );
+    git(repo, "worktree", "add", "--detach", root);
+    const plan = makeAppliedAppPlanFixture({
+      root,
+      provider: ProviderId.make("lando"),
+      identity: planAppIdentity({ root }),
+    });
+    let applied = true;
+    const harness = makeHarness({
+      destroyEffect: Effect.sync(() => {
+        applied = false;
+      }),
+    });
+    process.env.GIT_CONFIG_GLOBAL = "";
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const registry = makeTestRuntimeProviderRegistry({
+          base: yield* RuntimeProviderRegistry,
+          resolveAppliedPlan: (at) => Effect.sync(() => (applied && at === root ? plan : undefined)),
+          appliedPlansFor: (at) => Effect.sync(() => (applied && at === root ? [plan] : [])),
+        });
+        return yield* destroyAppWorktree({ name: root, removeGitWorktree: false }, () => Effect.void).pipe(
+          Effect.provideService(RuntimeProviderRegistry, registry),
+        );
+      }).pipe(
+        (effect) => withAppDiscovery(repo, effect),
+        Effect.provideService(CommandWarnings, makeCommandWarnings()),
+        Effect.provide(Events.layerRuntime),
+        Effect.provide(BunProcessRunner.layer),
+        Effect.provide(harness.layer),
+        Effect.exit,
+      ),
+    );
+    expect(Exit.isSuccess(exit), Exit.isFailure(exit) ? String(exit.cause) : "").toBe(true);
+    expect(applied).toBe(false);
+    expect((await stat(root)).isDirectory()).toBe(true);
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previous;
+    await rm(root, { force: true, recursive: true });
+    await rm(repo, { force: true, recursive: true });
+  }
+});

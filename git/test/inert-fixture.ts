@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
-import { access, chmod, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect } from "effect";
 import { makeInertGitHost } from "../src/inert-git.ts";
@@ -63,12 +63,11 @@ const fixture = async (root: string) => {
   const hostile = async (repo: string) => {
     const marker = join(root, `marker-${crypto.randomUUID()}`);
     const hooks = join(root, `hooks-${crypto.randomUUID()}`);
-    const script = await file(
-      hooks,
-      "marker",
-      `#!/bin/sh\nprintf '%s\\n' invoked >> ${shellWord(marker)}\nexit 1\n`,
-    );
-    await chmod(script, 0o755);
+    await mkdir(hooks, { recursive: true });
+    const writeHook = (name: string, content: string) =>
+      writeFile(join(hooks, name), content, { mode: 0o755 });
+    const script = join(hooks, "marker");
+    await writeHook("marker", `#!/bin/sh\nprintf '%s\\n' invoked >> ${shellWord(marker)}\nexit 1\n`);
     for (const hook of [
       "post-checkout",
       "post-index-change",
@@ -76,42 +75,63 @@ const fixture = async (root: string) => {
       "reference-transaction",
       "pre-auto-gc",
       "post-rewrite",
-    ]) {
-      const target = await file(hooks, hook, `#!/bin/sh\nsh ${shellWord(script)}\n`);
-      await chmod(target, 0o755);
-    }
-    const command = `sh ${shellWord(script)}`;
-    for (const key of [
-      "core.fsmonitor",
-      "core.gitProxy",
-      "core.sshCommand",
-      "core.alternateRefsCommand",
-      "core.editor",
-      "core.pager",
-      "filter.marker.clean",
-      "filter.marker.smudge",
-      "filter.marker.process",
-      "diff.external",
-      "diff.marker.command",
-      "diff.marker.textconv",
-      "merge.marker.driver",
-      "credential.helper",
-      "gpg.program",
-      "gpg.ssh.program",
-      "remote.origin.uploadpack",
-      "remote.origin.receivepack",
-      "sequence.editor",
-      "interactive.diffFilter",
     ])
-      git(repo, "config", key, key === "core.fsmonitor" ? script.split(sep).join("/") : command);
-    git(repo, "config", "core.hooksPath", hooks.split(sep).join("/"));
-    const configured = await file(
-      hooks,
-      "configured-marker",
-      `#!/bin/sh\nprintf '%s\\n' invoked >> ${shellWord(marker)}\n`,
-    );
-    git(repo, "config", "hook.fixture-marker.event", "reference-transaction");
-    git(repo, "config", "hook.fixture-marker.command", `sh ${shellWord(configured)}`);
+      await writeHook(hook, `#!/bin/sh\nsh ${shellWord(script)}\n`);
+    const command = `sh ${shellWord(script)}`;
+    const configured = join(hooks, "configured-marker");
+    await writeHook("configured-marker", `#!/bin/sh\nprintf '%s\\n' invoked >> ${shellWord(marker)}\n`);
+    const entries: readonly (readonly [string, string])[] = [
+      ...(
+        [
+          "core.fsmonitor",
+          "core.gitProxy",
+          "core.sshCommand",
+          "core.alternateRefsCommand",
+          "core.editor",
+          "core.pager",
+          "filter.marker.clean",
+          "filter.marker.smudge",
+          "filter.marker.process",
+          "diff.external",
+          "diff.marker.command",
+          "diff.marker.textconv",
+          "merge.marker.driver",
+          "credential.helper",
+          "gpg.program",
+          "gpg.ssh.program",
+          "remote.origin.uploadpack",
+          "remote.origin.receivepack",
+          "sequence.editor",
+          "interactive.diffFilter",
+        ] as const
+      ).map((key): readonly [string, string] => [
+        key,
+        key === "core.fsmonitor" ? script.split(sep).join("/") : command,
+      ]),
+      ["core.hooksPath", hooks.split(sep).join("/")],
+      ["hook.fixture-marker.event", "reference-transaction"],
+      ["hook.fixture-marker.command", `sh ${shellWord(configured)}`],
+    ];
+    const quote = (value: string) => `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+    const configText = entries
+      .map(([key, value]) => {
+        const parts = key.split(".");
+        const section = parts[0] ?? "";
+        const name = parts.at(-1) ?? "";
+        const subsection = parts.slice(1, -1).join(".");
+        const header = subsection === "" ? `[${section}]` : `[${section} "${subsection}"]`;
+        return `${header}\n\t${name} = ${quote(value)}`;
+      })
+      .join("\n");
+    const dotgit = join(repo, ".git");
+    const info = await lstat(dotgit);
+    let gitDir = dotgit;
+    if (!info.isDirectory()) {
+      const [, target] = /^gitdir: ([^\r\n]+)/u.exec(await readFile(dotgit, "utf8")) ?? [];
+      if (target === undefined) throw new Error("Fixture checkout has no Git directory.");
+      gitDir = resolve(repo, target);
+    }
+    await writeFile(join(gitDir, "config"), `\n${configText}\n`, { flag: "a" });
     return async () => {
       await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
     };

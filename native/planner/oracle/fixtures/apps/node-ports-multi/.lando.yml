@@ -1,0 +1,10 @@
+name: node-ports-multi
+services:
+  web:
+    type: "node:22"
+    port: 3000
+    ports:
+      - target: 3000
+        published: 8080
+      - target: 3000
+        published: 8443

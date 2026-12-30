@@ -1,0 +1,117 @@
+namespace planner
+
+// Typed construction of provider extension values; no JSON text passes through planning.
+
+pub fn json_str(value: str) -> std.json.Value {
+    .Str { value: value.clone() }
+}
+
+pub fn json_bool(value: bool) -> std.json.Value {
+    .Bool { value }
+}
+
+pub fn json_u64(value: u64) -> std.json.Value {
+    std.json.Value.from_u64(value)
+}
+
+pub fn json_i64(value: i64) -> std.json.Value {
+    std.json.Value.from_i64(value)
+}
+
+pub fn json_null() -> std.json.Value {
+    .Null
+}
+
+pub fn json_array(values: Vec<std.json.Value>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for value in values { std.buf.push(mut items, value.clone()) }
+    .List { items }
+}
+
+pub fn json_object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let builder = std.json.object()
+    for field in fields {
+        std.json.ObjectBuilder.push(mut builder, field.0, field.1)
+    }
+    std.json.ObjectBuilder.finish(builder)
+}
+
+pub fn json_u64_array(values: Vec<u64>) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    for value in values { items.push(json_u64(value)) }
+    json_array(items)
+}
+
+pub fn env_value_to_json(value: plan.EnvironmentValue) -> std.json.Value {
+    match value {
+        .String { value } => json_str(value),
+        .SecretRef { value } => json_object([
+            ("_tag", json_str("SecretRef")),
+            ("reference", json_str(value.reference)),
+        ]),
+        .BoundText { value } => {
+            let parts = Vec.new<std.json.Value>()
+            for part in value.parts {
+                match part {
+                    .String { value } => parts.push(json_str(value)),
+                    .BoundTextReference { value } => parts.push(json_object([
+                        ("reference", json_str(value.reference)),
+                        ("encoding", json_str(if value.encoding is .UriComponent { "uri-component" } else { "raw" })),
+                    ])),
+                }
+            }
+            json_object([("_tag", json_str("BoundText")), ("parts", json_array(parts))])
+        },
+        .RouteText { value } => {
+            let parts = Vec.new<std.json.Value>()
+            for part in value.parts {
+                match part {
+                    .String { value } => parts.push(json_str(value)),
+                    .RouteUrlPart { value } => {
+                        let fields = Vec.new<(str, std.json.Value)>()
+                        fields.push(("service", json_str(value.service)))
+                        match value.member {
+                            .Some(member) => fields.push(("member", json_str(match member {
+                                .Hostname => "hostname", .Origin => "origin",
+                                .PublicPort => "publicPort", .Scheme => "scheme",
+                            }))),
+                            .None => {},
+                        }
+                        fields.push(("encoding", json_str(if value.encoding is .UriComponent { "uri-component" } else { "raw" })))
+                        parts.push(json_object(fields))
+                    },
+                }
+            }
+            json_object([("_tag", json_str("RouteText")), ("parts", json_array(parts))])
+        },
+    }
+}
+
+pub fn json_str_array(values: Vec<str>) -> std.json.Value {
+    let items = Vec.new<std.json.Value>()
+    for value in values { items.push(json_str(value)) }
+    json_array(items)
+}
+
+pub fn json_map(values: Map<str, std.json.Value>) -> std.json.Value {
+    let fields = Vec.new<(str, std.json.Value)>()
+    for key in values.keys_view() {
+        let .Some(value) = values.lookup(key.clone()) else { continue }
+        fields.push((key.clone(), value.clone()))
+    }
+    json_object(fields)
+}
+
+pub fn json_field(raw: std.json.Value, key: str) -> Option<std.json.Value> {
+    match raw {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            for i in 0..ks.len() {
+                if ks[i] == key { return .Some(vs[i].clone()) }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}

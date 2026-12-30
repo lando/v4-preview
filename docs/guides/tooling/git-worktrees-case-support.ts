@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { AppWorktreeInfo, AppWorktreeListResult } from "@lando/core/schema";
 import { Effect, Schema } from "effect";
@@ -173,6 +173,21 @@ export const destroyByName: GuideCase["run"] = (context) =>
     });
     const byPath = yield* succeed(context, shop, ["worktree:destroy", long.path, "--yes"]);
     expect(byPath.result()).toMatchObject({ path: long.path });
+  });
+
+export const lockStaysInGitFolder: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const shop = yield* repository(context, "shop");
+    const notes = join(context.testDir, "notes");
+    yield* Effect.promise(async () => {
+      await mkdir(notes);
+      await writeFile(`${notes}.lck`, "keep\n", { mode: 0o600 });
+      await symlink(notes, join(shop, ".git", "lando-worktrees"), "junction");
+    });
+    yield* create(context, shop, ["feature"]);
+    yield* succeed(context, shop, ["worktree:destroy", "feature", "--remove-git-worktree", "--yes"]);
+    expect(yield* read(`${notes}.lck`)).toBe("keep\n");
+    expect(yield* Effect.promise(() => readdir(notes))).toEqual([]);
   });
 
 export const teardownReceipts: GuideCase["run"] = (context) =>

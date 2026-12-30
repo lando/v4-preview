@@ -127,7 +127,7 @@ fn recipes(id: str, inv: Invocation) -> support.Response needs { EnvironmentName
             return stock_description(row, inv)
         }
     }
-    unsupported(inv)
+    not_implemented(id, inv)
 }
 
 test "recipe projections follow requested order and never imply readiness" {
@@ -142,9 +142,9 @@ test "recipe projections follow requested order and never imply readiness" {
 
 // Native-only inspection of stock defaults. The caller supplies both Node
 // observations or explicitly requests the synthetic absent/absent profile.
-priv fn node_preview(args: Vec<str>) -> Option<app.RecipeView> {
+priv fn node_preview(args: Vec<str>) -> Option<planner.RecipeView> {
     if args == ["--empty-environment"] {
-        let .Ok(view) = try app.inspectNodeTsWithoutEnvironment() else { return .None }
+        let .Ok(view) = try planner.inspectNodeTsWithoutEnvironment() else { return .None }
         return .Some(view)
     }
     if args.len() != 2 { return .None }
@@ -156,28 +156,28 @@ priv fn node_preview(args: Vec<str>) -> Option<app.RecipeView> {
     }
     let levels: Vec<str> = ["debug", "info", "warn", "error"]
     if version.is_empty() || !levels.contains(level) { return .None }
-    let .Ok(view) = try app.inspectNodeTs(app.NodeEnvironment {
-        LANDO_NODE_VERSION: app.Observation { present: true, value: version },
-        LOG_LEVEL: app.Observation { present: true, value: level },
+    let .Ok(view) = try planner.inspectNodeTs(planner.NodeEnvironment {
+        LANDO_NODE_VERSION: planner.Observation { present: true, value: version },
+        LOG_LEVEL: planner.Observation { present: true, value: level },
     }) else { return .None }
     .Some(view)
 }
 
 // Describes desired service inputs only. Host preparation and execution
 // are unavailable on this preview route.
-priv fn bundled_hugo_preview() -> Option<app.RecipeView> {
-    let planned: Option<app.BundledStaticWeb> = try app.bundledStaticWeb("hugo", "preview", "example.test", ["web"])
+priv fn bundled_hugo_preview() -> Option<planner.RecipeView> {
+    let planned: Option<planner.BundledStaticWeb> = try planner.bundledStaticWeb("hugo", "preview", "example.test", ["web"])
     let .Some(web) = planned else { return .None }
     let .Some(descriptor) = provider.bundledStaticDescriptor(web.service, web.artifact, web.documentRoot, web.port)
         else { return .None }
     let summary = descriptor.summary()
-    let mounts = Vec.new<app.Mount>()
+    let mounts = Vec.new<planner.Mount>()
     for mount in summary.mounts {
         let kind = match mount.source { .ProjectRoot => "bind", .ServiceHomeStore => "volume", .BundledInline => "inline" }
-        mounts.push(app.Mount { kind, target: mount.target.clone(), readOnly: mount.readOnly })
+        mounts.push(planner.Mount { kind, target: mount.target.clone(), readOnly: mount.readOnly })
     }
     let view = web.preview
-    let services = Vec.new<app.ServiceView>()
+    let services = Vec.new<planner.ServiceView>()
     for service in view.services {
         let row = service.clone()
         if row.name == summary.service {
@@ -199,7 +199,7 @@ priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str
     out.field_str("scope", "bundled-defaults")
     if !describe {
         if args != ["--preview"] { return unsupported(inv) }
-        let .Ok(catalog) = try app.recipeCatalog() else { return unsupported(inv) }
+        let .Ok(catalog) = try planner.recipeCatalog() else { return unsupported(inv) }
         if catalog.len() != rows.len() { return unsupported(inv) }
         out.key("recipes")
         out.begin_array()
@@ -231,7 +231,7 @@ priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str
         let status = "preview"
         if row.id == "node-ts" {
             if args.len() == 2 {
-                let .Ok(entry) = try app.recipeMetadata(row.id) else { return unsupported(inv) }
+                let .Ok(entry) = try planner.recipeMetadata(row.id) else { return unsupported(inv) }
                 status = "refused"
                 out.field("requirements", entry.requirements)
             } else {
@@ -240,8 +240,8 @@ priv fn preview_recipes(rows: Vec<RecipeMetadata>, describe: bool, args: Vec<str
             }
         } else {
             if args.len() != 2 { return unsupported(inv) }
-            let preview: Option<app.RecipeView> = if row.id == "hugo" { bundled_hugo_preview() }
-                else { try app.inspectRecipe(row.id) }
+            let preview: Option<planner.RecipeView> = if row.id == "hugo" { bundled_hugo_preview() }
+                else { try planner.inspectRecipe(row.id) }
             let .Some(view) = preview else { return unsupported(inv) }
             if view.conclusive { status = "conclusive" }
             out.field("preview", view)

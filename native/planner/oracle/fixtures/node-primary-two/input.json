@@ -1,0 +1,28 @@
+{
+ "document": {
+  "name": "node-primary-two",
+  "primary": "jobs",
+  "services": {
+   "web": {
+    "type": "node:22"
+   },
+   "jobs": {
+    "type": "node:24"
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-primary-two",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "node-primary-two",
+ "resolvedAt": "2026-12-30T09:32:21.484Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-primary-two/.lando.yml",
+ "files": {}
+}

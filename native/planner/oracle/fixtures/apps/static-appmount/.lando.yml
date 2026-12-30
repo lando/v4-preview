@@ -1,0 +1,9 @@
+name: static-appmount
+services:
+  web:
+    type: "static:nginx"
+    webroot: site
+    appMount:
+      target: /srv
+    routes:
+      - hostname: static.example.test

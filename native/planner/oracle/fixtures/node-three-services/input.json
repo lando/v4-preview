@@ -1,0 +1,33 @@
+{
+ "document": {
+  "name": "node-three-services",
+  "services": {
+   "one": {
+    "type": "node:22",
+    "port": 3101
+   },
+   "two": {
+    "type": "node:24",
+    "port": 3102
+   },
+   "three": {
+    "type": "node:26",
+    "port": 3103
+   }
+  }
+ },
+ "host": {
+  "os": "linux",
+  "user": "aaron",
+  "uid": "1000",
+  "gid": "1000",
+  "home": "/home/aaron"
+ },
+ "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-three-services",
+ "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+ "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+ "dataName": "node-three-services",
+ "resolvedAt": "2026-12-30T09:32:31.832Z",
+ "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/node-three-services/.lando.yml",
+ "files": {}
+}

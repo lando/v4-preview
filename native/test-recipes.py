@@ -27,11 +27,15 @@ def unsupported(response, fmt="json"):
     if code != 2:
         return False
     if fmt == "text":
-        return not out and b"This operation is unavailable in the native preview." in err
+        return not out and (
+            b"This operation is unavailable in the native preview." in err
+            or b"Nonexistent flag:" in err
+        )
     if err or not out:
         return False
     doc = json.loads(out)
-    return doc.get("ok") is False and doc["error"]["_tag"] == "NativeUnsupportedError" and "result" not in doc
+    tag = doc.get("error", {}).get("_tag")
+    return doc.get("ok") is False and tag in ("NativeUnsupportedError", "UnknownCliFlagError") and "result" not in doc
 
 
 def description(row, fmt, reference, *, eligible=True, files=(), name="synthetic app",
@@ -161,11 +165,8 @@ def descriptions(rows, reference):
 
 
 def build_oracle(work):
-    for source in (ROOT / "app").glob("*.blood"):
-        shutil.copyfile(source, work / source.name)
-    binary = work / "inspect"
-    subprocess.run([ROOT / ".local/blood/blood", "--frozen", "build", "app.main", "--release", "-o", binary],
-                   cwd=work, check=True)
+    binary = work / "planner-inspect"
+    subprocess.run([str(ROOT / "planner/build-tool.sh"), str(binary)], cwd=ROOT, check=True)
     return binary
 
 

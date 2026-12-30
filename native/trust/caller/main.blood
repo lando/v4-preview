@@ -1,0 +1,133 @@
+namespace trustcaller
+
+@derive(Copy, Eq)
+enum Action { Review, Start, Tool }
+
+// This executable is the differential caller, not an alternate Lando command.
+fn observe(path: str, action: Action) -> Option<trust.ProjectRequest> needs { std.sys.Fs, std.sys.Env } {
+    let root = trust.observe_project_root(path)
+    let .Ok(pinned) = root else { return .None }
+    let file = "${pinned.path()}/.lando.yml"
+    let contents = std.sys.Fs.read_text(file) ?? return .None
+    let doc = config.document()
+    let parsed = config.parse(mut doc, file, "canonical", contents) ?? return .None
+    let source = state.parse_json(config.json(doc, parsed, false)) ?? return .None
+    let grants: Vec<trust.ProjectGrant> = []
+    if action != .Tool {
+        let expr = source.get_path(["services", "web", "environment", "TEST"])
+        if expr is .Some(.Str(text)) && text.starts_with("{{ env.") && text.ends_with(" }}") {
+            let name = text[7..text.len() - 3].clone()
+            let present = Set.new<str>()
+            if std.sys.Env.var(name).is_some() { let _ = present.insert(name.clone()) }
+            let read = trust.EnvironmentRead { name, item: trust.ApprovalItem {
+                kind: "environment", file: file.clone(),
+                path: [.Str("services"), .Str("web"), .Str("environment"), .Str("TEST")],
+            } }
+            for grant in trust.environment_grants(present, [read]) {
+                grants.push(grant.clone())
+            }
+        }
+    }
+    if action != .Start {
+        if source.get_path(["tooling", "stamp"]) is .Some(task) {
+            grants.push(trust.ProjectGrant {
+                scope: "tooling:stamp", first: trust.tooling_digest("stamp", task),
+                item: trust.ApprovalItem {
+                    kind: "tooling-command", file: file.clone(), path: [.Str("tooling"), .Str("stamp"), .Str("cmd")],
+                },
+            })
+        }
+        if source.get_path(["events", "pre-stamp"]) is .Some(.List(steps)) {
+            for i in 0..steps.len() {
+                grants.push(trust.ProjectGrant {
+                    scope: "event:pre-stamp", first: trust.event_digest("pre-stamp", steps[i]),
+                    item: trust.ApprovalItem {
+                        kind: "event-command", file: file.clone(),
+                        path: [.Str("events"), .Str("pre-stamp"), .Num(std.text.show(i))],
+                    },
+                })
+            }
+        }
+    }
+    let mode: trust.ProjectMode = match action { .Review => .Replace, .Start => .Preview, .Tool => .NonInteractive }
+    .Some(trust.ProjectRequest { root: pinned, grants, mode })
+}
+
+fn paths(conf: str) -> state.Paths needs { std.sys.Env } {
+    let host = state.current_host()
+    let roots = state.platform_defaults(host, state.Env.from_process())
+    roots.user_conf_root = conf.clone()
+    state.paths_for(roots, host)
+}
+
+fn explain(refusal: trust.Refusal) -> state.Json {
+    if refusal is .Project(error) {
+        let items: Vec<state.Json> = []
+        for item in error.items {
+            items.push(.Obj([
+                state.Field { key: "kind", value: .Str(item.kind.clone()) },
+                state.Field { key: "file", value: .Str(item.file.clone()) },
+                state.Field { key: "path", value: .List(item.path.clone()) },
+                state.Field { key: "changed", value: .Bool(item.changed) },
+                state.Field { key: "detail", value: .List(item.detail.map { line => state.Json.Str(line.clone()) }) },
+            ]))
+        }
+        return .Obj([
+            state.Field { key: "_tag", value: .Str("HostApprovalRequiredError") },
+            state.Field { key: "appRoot", value: .Str(error.app_root.clone()) },
+            state.Field { key: "message", value: .Str(error.message.clone()) },
+            state.Field { key: "remediation", value: .Str(error.remediation.clone()) },
+            state.Field { key: "items", value: .List(items) },
+        ])
+    }
+    .Null
+}
+
+fn result(paths: state.Paths, root: str, action: Action) -> state.Json
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let .Some(request) = observe(root, action) else { return .Null }
+    match trust.check_project(paths, request) {
+        .Allowed => .Str("Allowed"),
+        .Needs(.Project(intent)) if action == .Review => match trust.approve_project(paths, intent, { => observe(root, action) }) {
+            .Ok(_) => .Str("Allowed"),
+            .Err(error) => explain(error),
+        },
+        .Refused(error) => explain(error),
+        .Needs(_) => .Null,
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    provide { state.StateHost } {
+        let args = std.os.args()
+        if args.len() != 3 { return 2 }
+        let action: Action = match args[0] {
+            "approve" => .Review,
+            "start" => .Start,
+            "tool" => .Tool,
+            _ => return 2,
+        }
+        let answer = result(paths(args[2]), args[1], action)
+        if (try std.sys.Stdio.write_out("${state.encode_json(answer)}\n")).is_err() { return 2 }
+        if answer == .Str("Allowed") { 0 } else { 1 }
+    }
+}
+
+test "caller re-observes the source before writing and rejects an edited task" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemProcess, state.StateHost } {
+        let dir = std.test.TempDir.new_in("/tmp/opencode", "trust-caller")?
+        defer { dir.close_quiet() }
+        let root = dir.path()
+        let file = dir.join(".lando.yml")?
+        let conf = dir.join("conf")?
+        std.sys.write_text(file, "name: sample\ntooling:\n  stamp:\n    service: ':host'\n    cmd: 'printf a'\n")?
+        let .Some(request) = observe(root, .Review) else { assert false; return }
+        let .Needs(.Project(intent)) = trust.check_project(paths(conf), request) else { assert false; return }
+        std.sys.write_text(file, "name: sample\ntooling:\n  stamp:\n    service: ':host'\n    cmd: 'printf b'\n")?
+        let outcome = trust.approve_project(paths(conf), intent, { => observe(root, .Review) })
+        assert outcome.is_err()
+        assert trust.read_projects(paths(conf))?.is_empty()
+        assert result(paths(conf), root, .Review) == .Str("Allowed")
+        assert result(paths(conf), root, .Tool) == .Str("Allowed")
+    }
+}

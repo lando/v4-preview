@@ -1,9 +1,9 @@
-import { mkdir, readFile, readlink, realpath, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { isErrnoCode } from "@lando/sdk/errno";
 import { Effect } from "effect";
 import { copyRegular, personalSettings } from "./git-view.ts";
+import { incompleteSource } from "./incomplete-history.ts";
 import {
   type Git,
   type InertGitHost,
@@ -17,6 +17,7 @@ import {
   optionalStat,
   pathBytes,
 } from "./inert-git.ts";
+import { hiddenFolderPath, publishFolder } from "./placement.ts";
 import { isLiteralGitRef } from "./ref.ts";
 import { worktreeSelectors } from "./repository-config.ts";
 import { GitRepositoryError, repositoryError } from "./repository-error.ts";
@@ -38,13 +39,20 @@ type WorkspaceLocation = {
 };
 
 const tokenFile = "lando-workspace";
-const unfinishedFolder = ({ path, token }: WorkspaceLocation) =>
-  join(dirname(path), `.lando-${new Bun.CryptoHasher("sha256").update(token).digest("hex").slice(0, 12)}`);
+const unfinishedFolder = ({ path, token }: WorkspaceLocation) => hiddenFolderPath(path, token);
 
 /** Cancelling stops the wait, not the write, so a cleanup would race an interrupted one. */
 const writeGit = (...args: Parameters<typeof gitFs>) => Effect.uninterruptible(gitFs(...args));
 
 const gitPath = (path: string) => path.split(sep).join("/");
+
+const workspacePathConflict = (message: string, target: string) =>
+  new GitRepositoryError({
+    reason: "path-conflict",
+    message,
+    remediation: "Choose an unused folder outside the project.",
+    paths: [target],
+  });
 
 const contains = (folder: string, path: string) => {
   const inside = relative(folder, path);
@@ -63,27 +71,11 @@ const resolveDestination = Effect.fnUntraced(function* ({ pin, config }: PinnedG
   if (
     [root, commonDir, ...(hasMainCheckout ? [dirname(commonDir)] : [])].some((dir) => contains(dir, target))
   )
-    return yield* repositoryError("path-conflict", "The workspace folder is inside the project it copies.", [
-      target,
-    ]);
+    return yield* workspacePathConflict("The workspace folder is inside the project it copies.", target);
   if (yield* gitFs(() => optionalStat(target), "Could not check the workspace folder."))
-    return yield* repositoryError("path-conflict", "The workspace folder already exists.", [target]);
+    return yield* workspacePathConflict("The workspace folder already exists.", target);
   return target;
 });
-
-const incompleteSource = (repo: PinnedGit, cause: GitRepositoryError) => {
-  const partial = [...repo.config].some(
-    ([key, value]) => /^remote\..+\.promisor$/su.test(key) && value !== "false",
-  );
-  return partial && cause.reason === "incomplete-history"
-    ? new GitRepositoryError({
-        reason: "incomplete-history",
-        message: "The project is a partial clone, so it does not hold every file of its history.",
-        remediation:
-          "Run `git fetch --refetch --no-filter` in the project (Git 2.36 or later), or clone it again without a filter. Then retry.",
-      })
-    : cause;
-};
 
 const sameEntry = async (one: string | Buffer, two: string | Buffer) => {
   const [a, b] = await Promise.all([optionalStat(one), optionalStat(two)]);
@@ -116,37 +108,6 @@ const lostFiles = Effect.fnUntraced(function* (git: Git, folder: string, scratch
     )
       lost.push(path);
   return lost;
-});
-
-/** Windows refuses to move a folder while another program, such as a virus scanner, has a file in it open. */
-const heldOpenDelaysMs = [50, 100, 200, 400, 800, 1600, 3200];
-
-const publish = Effect.fnUntraced(function* (folder: string, target: string) {
-  const move = gitFs(async () => {
-    // A rename would replace an empty folder.
-    if ((await optionalStat(target)) !== undefined)
-      throw repositoryError("path-conflict", "The workspace folder already exists.", [target]);
-    try {
-      await rename(folder, target);
-      return true;
-    } catch (cause) {
-      if (
-        ["EPERM", "EBUSY", "EACCES"].some((code) => process.platform === "win32" && isErrnoCode(cause, code))
-      )
-        return false;
-      throw cause;
-    }
-  }, "Could not move the finished workspace into place.");
-  for (const delay of heldOpenDelaysMs) {
-    if (yield* move) return;
-    yield* Effect.sleep(delay);
-  }
-  if (!(yield* move))
-    return yield* repositoryError(
-      "git-failed",
-      "Windows could not move the workspace into place because another program has its files open.",
-      [folder],
-    );
 });
 
 /**
@@ -251,7 +212,7 @@ export const createWorkspaceRepository = (
             "The disk cannot hold these files the way Git recorded them.",
             lost.map(displayGitPath),
           );
-        yield* Effect.uninterruptible(publish(folder, path));
+        yield* Effect.uninterruptible(publishFolder(folder, path, "workspace"));
       }).pipe(
         Effect.onError(() =>
           discard.pipe(

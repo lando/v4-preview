@@ -1,0 +1,73 @@
+namespace planner
+
+const VALKEY_DEFAULT_PORT: u64 = 6379
+const VALKEY_DATA: str = "/data"
+const VALKEY_FEATURE_ID: str = "service-lando.valkey"
+
+fn apply_valkey_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
+    let port = match draft.planned_port { .Some(value) => port_number(value), .None => VALKEY_DEFAULT_PORT }
+    let config = draft.config.clone()
+    if config.command is .Some(_) {
+        draft.command = draft.authored_command.clone()
+        draft.listener_authority = .Some(.Launcher { value: plan.ListenerAuthorityLauncher {
+            daemon: "Valkey", port: take_port(draft), setting: "--port ${port}".clone(),
+        } })
+    } else {
+        draft.command = .Some(.Argv { value: [
+            "valkey-server", "--appendonly", "yes",
+            "--port", "${port}".clone(),
+        ] })
+    }
+    if config.entrypoint is .Some(_) { draft.entrypoint = draft.authored_entrypoint.clone() }
+    if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
+    if config.user is .Some(user) { draft.user = .Some(user.clone()) }
+    add_service_volume(mut draft, ctx.data_slug.clone(), "valkey-data", VALKEY_DATA.clone())
+    draft.healthcheck = .Some(tcp_healthcheck(take_port(draft), 30.0, 10.0, 5.0, 5, .None))
+    let _ = ctx
+}
+
+fn valkey_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft: ServiceDraft) -> std.Result<(), Issue> {
+    let reference = service_reference(draft.config.clone())
+    let name = draft.name.clone()
+    match validate_data_environment(name.clone(), draft.config.environment.clone()) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    match validate_data_fields(name.clone(), draft.config.clone(), AllowedFields {}) {
+        .Some(issue) => return .Err(issue), .None => {},
+    }
+    let reference_type = match data_resolve_type(name.clone(), reference.clone()) { .Ok(value) => value, .Err(issue) => return .Err(issue) }
+    let port = draft.config.port ?? VALKEY_DEFAULT_PORT
+    draft.plan_type = "valkey"
+    draft.service_type_id = reference_type.type_id.clone()
+    draft.base = "lando"
+    match require_port(draft.name.clone(), port.to_i64()) {
+        .Ok(checked) => draft.planned_port = .Some(checked),
+        .Err(issue) => return .Err(issue),
+    }
+    draft.app_mount_target = .None
+    draft.image_identity = data_root_identity([])
+    let .Some(ref_value) = data_artifact(reference_type.clone(), draft.config.image.clone()) else {
+        return .Err(validation_issue(["services", name.clone(), "type"],
+            "Valkey has no artifact for this reference.", "Use the valkey type."))
+    }
+    draft.artifact = .Some(ref_artifact(ref_value))
+    draft.key_value_endpoint = .Some(plan.KeyValueEndpoint { scheme: .Redis, port: take_port(draft) })
+    add_endpoint(mut draft, EndpointSpec {
+        protocol: "tcp", port: take_port(draft), name: name.clone(), primary: true,
+    })
+    prepare_authored_process(port, mut draft)
+    register_data_features(mut draft, VALKEY_FEATURE_ID.clone(), apply_valkey_feature)
+    let _ = ctx
+    .Ok(())
+}
+
+pub fn valkey_family() -> Family {
+    Family { id: "valkey", types: valkey_types, claims: valkey_claims, resolve: valkey_family_resolve }
+}
+
+
+fn valkey_types() -> Vec<TypeDef> {
+    [TypeDef { id: "valkey", family: "valkey", base: "lando" }]
+}
+
+fn valkey_claims() -> Vec<str> { [] }

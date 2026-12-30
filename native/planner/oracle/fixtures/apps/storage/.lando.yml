@@ -1,0 +1,8 @@
+name: storage
+services:
+  web:
+    type: node:22
+    port: 3000
+    storage:
+      - /var/data
+      - { store: shared, target: /shared, scope: app }

@@ -85,12 +85,57 @@ pub fn credential_failures_bucket(paths: Paths, owner_key: str) -> Bucket {
     make_bucket(path, "credential-convergence-failures/${owner_key}.json".clone(), 1, .Json, .None, true, .Fail, .Fail, false)
 }
 
+pub fn project_approval_bucket(paths: Paths) -> Bucket {
+    consent_bucket(paths, "host-approvals.json", 3, .Discard)
+}
+
+pub fn plugin_consent_bucket(paths: Paths) -> Bucket {
+    consent_bucket(paths, "native-plugin-consent.json", 1, .Fail)
+}
+
+fn consent_bucket(paths: Paths, key: str, version: u64, older: VersionPolicy) -> Bucket {
+    let path = join_for(paths.host, [paths.roots.user_conf_root.clone(), key.clone()])
+    let bucket = make_bucket(path, key, version, .Json, .Some(384), false, .Fail, older, false)
+    bucket.spec.require_consent_owner = true
+    bucket
+}
+
 pub fn readiness_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "setup", "readiness.json"])
 }
 
 pub fn setup_state_path(paths: Paths) -> str {
     join_for(.Linux, [paths.roots.user_data_root.clone(), "providers", "provider-lando", "setup-state.json"])
+}
+
+pub fn provider_launch_sentinel(paths: Paths) -> str {
+    join_for(.Linux, [plugin_state(paths, "@lando/provider-lando"), "locks", "runtime-launch.lck"])
+}
+
+pub fn with_provider_launch_lock<R>(paths: Paths, use: () -> R) -> Result<R, LockError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
+    let owner = LockOwner {
+        token: "provider-launch-${std.sys.Process.pid()}-${now_ms()}",
+        resource: "the managed runtime launch",
+    }
+    let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: provider_launch_sentinel(paths) }, owner, options) {
+        .Ok(handle) => handle,
+        .Err(error) => return .Err(error),
+    }
+    let result = use()
+    handle.release()
+    .Ok(result)
+}
+
+pub fn runtime_generation_bucket(paths: Paths) -> Bucket {
+    let path = join_for(.Linux, [plugin_state(paths, "@lando/provider-lando"), "runtime-generation.json"])
+    make_bucket(path, "runtime-generation.json", 1, .Json, .Some(384), true, .Fail, .Discard, false)
+}
+
+pub fn runtime_shutdown_bucket(paths: Paths) -> Bucket {
+    let path = join_for(.Linux, [plugin_state(paths, "@lando/provider-lando"), "runtime-shutdown.json"])
+    make_bucket(path, "runtime-shutdown.json", 1, .Json, .Some(384), true, .Fail, .Discard, false)
 }
 
 pub fn setup_plugin_state_dir(paths: Paths) -> str {
@@ -101,20 +146,125 @@ pub fn plugin_state_root(paths: Paths, plugin_id: str) -> str {
     plugin_state(paths, plugin_id)
 }
 
+fn app_mutation_is_global(app: AppRef) -> bool {
+    app.kind == "global" || app.id == "global" || app.id == "global-policy"
+}
+
+fn app_mutation_key_seed_kind(app: AppRef) -> bool {
+    if app.kind == "user" || app.kind.is_empty() {
+        return !(app.id == "global" || app.id == "global-policy")
+    }
+    false
+}
+
+fn app_mutation_name(app: AppRef, canonical_root: str) -> str {
+    if !app.name.is_empty() { return app.name.clone() }
+    if app.kind == "scratch" { return app.id.clone() }
+    match try std.path.file_name(canonical_root.clone()) {
+        .Ok(name) => name,
+        .Err(_) => app.id.clone(),
+    }
+}
+
 pub fn app_mutation_key(app: AppRef, canonical_root: str) -> str {
-    let seed = if app.kind == "user" { canonical_root.clone() } else { "${app.id}\0${canonical_root}" }
+    let seed = if app_mutation_key_seed_kind(app.clone()) {
+        canonical_root.clone()
+    } else {
+        "${app.id}\0${canonical_root}".clone()
+    }
     "app-${sha256_hex(std.bytes.of_str(seed))}".clone()
 }
 
-fn app_mutation_sentinel(paths: Paths, app: AppRef) -> Result<str, LockError> needs { std.sys.Fs } {
-    let canonical = match try std.sys.Fs.resolve(app.root.clone()) {
-        .Ok(root) => root,
-        .Err(_) => return .Err(LockError.Io {
-            path: app.root.clone(), message: "The app root could not be resolved.",
-        }),
+fn strip_trailing_slashes(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == 47u8 { end -= 1 }
+    path[0..end].clone()
+}
+
+fn normalize_absolute_path(path: str) -> str {
+    let trimmed = strip_trailing_slashes(path)
+    match try std.path.OsPath.from_str(trimmed.clone()).normalize().to_str() {
+        .Ok(normalized) => strip_trailing_slashes(normalized),
+        .Err(_) => trimmed,
     }
-    let key = app_mutation_key(app.clone(), canonical.clone())
-    if app.kind == "global" || app.id == "global" || app.id == "global-policy" {
+}
+
+/// Resolve an app root that may already be deleted through its nearest existing
+/// parent. A dangling symlink is refused because its destination is unknown.
+fn canonical_missing_app_root(root: str) -> Result<str, LockError> needs { std.sys.Fs } {
+    let absolute = if std.path.is_abs(root.clone()) {
+        normalize_absolute_path(root.clone())
+    } else {
+        let cwd = match try std.sys.Fs.resolve(".") {
+            .Ok(value) => value,
+            .Err(_) => return .Err(LockError.Io {
+                path: root.clone(), message: "The app root could not be resolved.",
+            }),
+        }
+        normalize_absolute_path(std.path.join(cwd, root.clone()))
+    }
+    let current = absolute.clone()
+    loop {
+        match try std.sys.Fs.lstat(current.clone()) {
+            .Ok(info) => {
+                let resolved = match try std.sys.Fs.resolve(current.clone()) {
+                    .Ok(value) => value,
+                    .Err(_) => return .Err(LockError.Io {
+                        path: root.clone(), message: "The app root could not be resolved.",
+                    }),
+                }
+                if info.kind is .Symlink {
+                    match try std.sys.Fs.lstat(resolved.clone()) {
+                        .Ok(_) => {},
+                        .Err(_) => return .Err(LockError.Io {
+                            path: root.clone(), message: "The app root could not be resolved.",
+                        }),
+                    }
+                }
+                if current == absolute { return .Ok(resolved) }
+                let suffix = if current == "/" {
+                    if absolute.len() > 1 { absolute[1..absolute.len()].clone() } else { "" }
+                } else if current.len() < absolute.len() && absolute.byte(current.len()) == 47u8 {
+                    absolute[current.len() + 1 .. absolute.len()].clone()
+                } else {
+                    return .Err(LockError.Io {
+                        path: root.clone(), message: "The app root could not be resolved.",
+                    })
+                }
+                if suffix.is_empty() { return .Ok(resolved) }
+                return .Ok(std.path.join(resolved, suffix))
+            },
+            .Err(error) => {
+                if !(error.kind is .NotFound) {
+                    return .Err(LockError.Io {
+                        path: root.clone(), message: "The app root could not be resolved.",
+                    })
+                }
+                let .Ok(parent) = try std.path.parent(current.clone()) else {
+                    return .Err(LockError.Io {
+                        path: root.clone(), message: "The app root could not be resolved.",
+                    })
+                }
+                if parent == current {
+                    return .Err(LockError.Io {
+                        path: root.clone(), message: "The app root could not be resolved.",
+                    })
+                }
+                current = parent
+            },
+        }
+    }
+    .Err(LockError.Io { path: root.clone(), message: "The app root could not be resolved." })
+}
+
+fn app_mutation_sentinel(paths: Paths, app: AppRef, canonical: str, key: str) -> Result<str, LockError> {
+    if app.id == "global-policy" {
+        let .Ok(parent) = try std.path.parent(canonical.clone()) else {
+            return .Err(LockError.Io { path: canonical.clone(), message: "The global policy path has no parent." })
+        }
+        return .Ok(join_for(.Linux, [parent, "operation-locks", "${key}.lck"]))
+    }
+    if app.id == "global" {
         let .Ok(parent) = try std.path.parent(canonical.clone()) else {
             return .Err(LockError.Io { path: canonical.clone(), message: "The global app root has no parent." })
         }
@@ -123,27 +273,62 @@ fn app_mutation_sentinel(paths: Paths, app: AppRef) -> Result<str, LockError> ne
     .Ok(join_for(.Linux, [paths.roots.user_data_root.clone(), "operation-locks", "${key}.lck"]))
 }
 
+fn app_mutation_identity(paths: Paths, app: AppRef) -> Result<(str, str, str), LockError> needs { std.sys.Fs } {
+    let canonical = canonical_missing_app_root(app.root.clone())?
+    let key = app_mutation_key(app.clone(), canonical.clone())
+    let sentinel = app_mutation_sentinel(paths, app, canonical.clone(), key.clone())?
+    .Ok((canonical, key, sentinel))
+}
+
 pub fn with_app_mutation<R>(paths: Paths, app: AppRef, use: (AppMutation) -> R) -> Result<R, LockError>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Env, StateHost } {
-    let sentinel = match app_mutation_sentinel(paths.clone(), app.clone()) {
-        .Ok(path) => path,
-        .Err(error) => return .Err(error),
+    let identity = app_mutation_identity(paths.clone(), app.clone())?
+    let canonical = identity.0.clone()
+    let key = identity.1.clone()
+    let sentinel = identity.2.clone()
+    let key_bytes = std.bytes.of_str(key.clone())
+    let entered = StateHost.app_lock_enter(key_bytes.view_of())
+    if entered < 0 {
+        return .Err(LockError.Io { path: app.root.clone(), message: "Too many nested app mutation locks are held." })
     }
+    if entered == 0 {
+        return .Ok(use(AppMutation { paths: paths.clone(), app: app.clone() }))
+    }
+    let name = app_mutation_name(app.clone(), canonical)
+    let global = app_mutation_is_global(app.clone())
     let token = "app-${std.sys.Process.pid()}-${now_ms()}"
     let owner = LockOwner {
         token,
-        resource: if app.kind == "global" || app.id == "global" {
-            "Lando's global services"
-        } else if app.name.is_empty() { "app ${app.id}".clone() } else { "app ${app.name}".clone() },
-        app: if app.kind == "global" || app.id == "global" { "" } else { app.name.clone() },
+        resource: if global { "Lando's global services" } else { "app $name".clone() },
+        app: if global { "" } else { name.clone() },
     }
     let options = LockOptions { wait: .Operation, timeout_ms: .Some(operation_timeout_ms()) }
-    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel.clone() }, owner, options) {
+    let handle = match lock_acquire_simple(LockLocation.Sentinel { path: sentinel }, owner, options) {
         .Ok(handle) => handle,
-        .Err(error) => return .Err(error),
+        .Err(error) => {
+            StateHost.app_lock_leave(key_bytes.view_of())
+            return .Err(error)
+        },
+    }
+    let fresh_identity = match app_mutation_identity(paths.clone(), app.clone()) {
+        .Ok(value) => value,
+        .Err(error) => {
+            handle.release()
+            StateHost.app_lock_leave(key_bytes.view_of())
+            return .Err(error)
+        },
+    }
+    if fresh_identity.1 != key {
+        handle.release()
+        StateHost.app_lock_leave(key_bytes.view_of())
+        return .Err(LockError.Io {
+            path: app.root.clone(),
+            message: "The app root parent changed while waiting for its lock; retry.",
+        })
     }
     let result = use(AppMutation { paths: paths.clone(), app: app.clone() })
     handle.release()
+    StateHost.app_lock_leave(key_bytes.view_of())
     .Ok(result)
 }
 
@@ -228,5 +413,131 @@ test "router mutation lock uses the proxy plugin lock name" {
         let result: Result<u64, LockError> = with_router_mutation(paths, { mutation => mutation.installation().roots.user_data_root.len() })
         let result = result?
         assert result == "/tmp/opencode/platform/state-router-lock".len()
+    }
+}
+
+test "app mutation lock paths match a reference trace" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let trace_root = "/tmp/opencode/platform/ref-trace"
+        let paths = paths_for(Roots {
+            user_conf_root: "$trace_root/.config/lando".clone(),
+            user_cache_root: "$trace_root/.cache/lando".clone(),
+            user_data_root: "$trace_root/.local/share/lando".clone(),
+            system_plugin_root: "$trace_root/.local/share/lando/plugins".clone(),
+        }, .Linux)
+        let global = AppRef {
+            id: "global",
+            root: "$trace_root/.local/share/lando/global".clone(),
+            kind: "global",
+            name: "",
+        }
+        let global_identity = app_mutation_identity(paths.clone(), global)?
+        assert global_identity.0 == "/tmp/opencode/platform/ref-trace/.local/share/lando/global"
+        assert global_identity.1 == "app-533452ba5051075057bb42dc79a4f4d8243839390e5033ab5899597bb37c7268"
+        assert global_identity.2 == "/tmp/opencode/platform/ref-trace/.local/share/lando/.lando-global-app-533452ba5051075057bb42dc79a4f4d8243839390e5033ab5899597bb37c7268/app-533452ba5051075057bb42dc79a4f4d8243839390e5033ab5899597bb37c7268.lck"
+
+        let policy = AppRef {
+            id: "global-policy",
+            root: "$trace_root/.config/lando/global.config.yml".clone(),
+            kind: "user",
+            name: "",
+        }
+        let policy_identity = app_mutation_identity(paths.clone(), policy)?
+        assert policy_identity.0 == "/tmp/opencode/platform/ref-trace/.config/lando/global.config.yml"
+        assert policy_identity.1 == "app-4764304f2cafeccdd3d225ed37d604388d12165652d67cbeb6d801922ec7791a"
+        assert policy_identity.2 == "/tmp/opencode/platform/ref-trace/.config/lando/operation-locks/app-4764304f2cafeccdd3d225ed37d604388d12165652d67cbeb6d801922ec7791a.lck"
+
+        let user_paths = paths_for(Roots {
+            user_conf_root: "$trace_root/.config/lando".clone(),
+            user_cache_root: "$trace_root/.cache/lando".clone(),
+            user_data_root: "$trace_root/.local/share/lando".clone(),
+            system_plugin_root: "$trace_root/.local/share/lando/plugins".clone(),
+        }, .Linux)
+        let user = AppRef {
+            id: "tracedemo",
+            root: "/tmp/opencode/platform/traceuser/app",
+            kind: "user",
+            name: "tracedemo",
+        }
+        let user_identity = app_mutation_identity(user_paths.clone(), user)?
+        assert user_identity.1 == "app-3dabb88841cf7dd8f5d5f74557eaa8a734ecbedf6b1e2108730d438837995cfe"
+        assert user_identity.2 == "$trace_root/.local/share/lando/operation-locks/app-3dabb88841cf7dd8f5d5f74557eaa8a734ecbedf6b1e2108730d438837995cfe.lck"
+
+        let scratch = AppRef {
+            id: "scratch-one",
+            root: "/tmp/opencode/platform/traceuser/app",
+            kind: "scratch",
+            name: "",
+        }
+        let scratch_identity = app_mutation_identity(user_paths.clone(), scratch)?
+        assert scratch_identity.1 == "app-cd313a06cc86207e87c0243fb2e8ebd64a5b53c31445e0a416bb5b89bf21443e"
+        assert scratch_identity.2 == "/tmp/opencode/platform/ref-trace/.local/share/lando/operation-locks/app-cd313a06cc86207e87c0243fb2e8ebd64a5b53c31445e0a416bb5b89bf21443e.lck"
+
+        let embedded_global = AppRef {
+            id: "embedded-global",
+            root: "/tmp/opencode/platform/traceuser/app",
+            kind: "global",
+            name: "",
+        }
+        let embedded_identity = app_mutation_identity(user_paths, embedded_global)?
+        assert embedded_identity.2 == "/tmp/opencode/platform/ref-trace/.local/share/lando/operation-locks/${embedded_identity.1}.lck"
+    }
+}
+
+test "missing app roots resolve through the nearest parent and reject dangling links" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let root = "/tmp/opencode/platform/state-app-missing"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all("$root/real".clone())?
+        std.sys.Fs.symlink("$root/real".clone(), "$root/alias".clone())?
+        let direct = canonical_missing_app_root("$root/real/missing".clone())?
+        let through_alias = canonical_missing_app_root("$root/alias/missing".clone())?
+        assert direct == "$root/real/missing"
+        assert through_alias == direct
+        let user = AppRef { id: "stale", root: direct.clone(), kind: "user", name: "stale" }
+        assert app_mutation_key(user.clone(), direct.clone()) == app_mutation_key(user, through_alias)
+        std.sys.Fs.symlink("$root/absent-target".clone(), "$root/dangling".clone())?
+        match canonical_missing_app_root("$root/dangling".clone()) {
+            .Err(.Io { .. }) => {},
+            _ => assert false,
+        }
+        let paths = paths_for(Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        let entered = false
+        let result: Result<u64, LockError> = with_app_mutation(paths.clone(), AppRef {
+            id: "stale", root: "$root/real/missing".clone(), kind: "user", name: "stale",
+        }, { _ => { entered = true; 1u64 } })
+        assert result? == 1
+        assert entered
+        let _ = try std.sys.Fs.remove_tree(root)
+    }
+}
+
+test "same-process nested app mutation reuses the held key without deadlocking" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Env.Test, StateHost } {
+        let root = "/tmp/opencode/platform/state-app-nested"
+        let _ = try std.sys.Fs.remove_tree(root.clone())
+        std.sys.Fs.make_dir_all("$root/app".clone())?
+        let paths = paths_for(Roots {
+            user_conf_root: "$root/conf", user_cache_root: "$root/cache",
+            user_data_root: "$root/data", system_plugin_root: "$root/system",
+        }, .Linux)
+        let app = AppRef { id: "nested", root: "$root/app".clone(), kind: "user", name: "nested" }
+        let inner_ran = false
+        let result: Result<u64, LockError> = with_app_mutation(paths.clone(), app.clone(), { _outer => {
+            let inner: Result<str, LockError> = with_app_mutation(paths.clone(), app.clone(), { _inner => {
+                inner_ran = true
+                "inner"
+            } })
+            match inner {
+                .Ok(value) => if value == "inner" { 7u64 } else { 0 },
+                .Err(_) => 0,
+            }
+        } })
+        assert result? == 7
+        assert inner_ran
+        let _ = try std.sys.Fs.remove_tree(root)
     }
 }

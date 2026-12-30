@@ -1,0 +1,37 @@
+namespace cache
+
+pub fn sanitize_app_name(name: str) -> str {
+    let out = ""
+    let dash = false
+    let dots = true
+    for c in name.chars() {
+        if c == 45 || c == 46 || c == 95 || c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 {
+            if out.is_empty() && c == 45 { continue }
+            if dash { out.push("-"); dash = false }
+            std.text.push_char(mut out, c)
+            if c != 46 && c != 45 { dots = false }
+        } else if !out.is_empty() { dash = true }
+    }
+    if out.is_empty() || dots { return "unnamed" }
+    while out.ends_with("-") { out = out[0..out.len()-1].clone() }
+    if out.is_empty() || dots { return "unnamed" }
+    out
+}
+
+pub fn app_root_fingerprint(root: str) -> str {
+    std.enc.hex_str(std.crypto.sha256(root))[0..12].clone()
+}
+
+priv fn trim_slash(path: str) -> str {
+    let out = path.clone()
+    while out.ends_with("/") && out.len() > 1 { out = out[0..out.len()-1].clone() }
+    out
+}
+
+pub fn app_command_cache_path(cache_root: str, app_name: str, app_root: str) -> str {
+    "${trim_slash(cache_root)}/apps/${sanitize_app_name(app_name)}-${app_root_fingerprint(app_root)}/commands.bin"
+}
+
+pub fn tooling_cache_path(cache_root: str, app_root: str) -> str {
+    "${trim_slash(cache_root)}/apps/tooling-${app_root_fingerprint(app_root)}/commands.bin"
+}

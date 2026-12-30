@@ -1,0 +1,646 @@
+namespace planner
+
+// Pure PHP resolution and rendering helpers shared by validation and feature application.
+
+fn php_json_field(raw: std.json.Value, key: str) -> Option<std.json.Value> {
+    json_field(raw, key)
+}
+
+fn php_json_text(raw: std.json.Value) -> Option<str> {
+    match raw {
+        .Str { value } => .Some(value.clone()),
+        .Bool { value } => .Some(if value { "true" } else { "false" }),
+        .Number { value } => .Some(value.text.clone()),
+        _ => .None,
+    }
+}
+
+fn php_json_text_or(raw: std.json.Value, fallback: str) -> str {
+    match raw {
+        .Str { value } => value.clone(),
+        .Bool { value } => if value { "true" } else { "false" },
+        .Number { value } => value.text.clone(),
+        _ => fallback.clone(),
+    }
+}
+
+fn php_json_encode(raw: std.json.Value) -> str {
+    std.json.encode(raw)
+}
+
+fn php_issue(name: str, tail: [str], message: str, remedy: str) -> Issue {
+    let path = Vec.new<str>()
+    path.push("services")
+    path.push(name.clone())
+    for part in tail { path.push(part.clone()) }
+    validation_issue(path, message, remedy)
+}
+
+fn php_version_supported(version: str) -> bool {
+    for row in php_versions() {
+        if row.version == version { return true }
+    }
+    false
+}
+
+fn php_versions_text() -> str {
+    let out = ""
+    for row in php_versions() {
+        if !out.is_empty() { out.push(", ") }
+        out.push("php:"); out.push(row.version.clone())
+    }
+    out
+}
+
+fn php_image_for(version: str, via: str) -> str {
+    for row in php_versions() {
+        if row.version == version {
+            if via == "fpm" { return row.fpm_image.clone() }
+            if via == "cli" { return row.cli_image.clone() }
+            return row.apache_image.clone()
+        }
+    }
+    "php:${version}-${via}-bookworm".clone()
+}
+
+fn php_security_support_value() -> std.json.Value {
+    let fields = Vec.new<(str, std.json.Value)>()
+    for row in php_versions() {
+        fields.push((row.version.clone(), json_str(row.security_until.clone())))
+    }
+    json_object(fields)
+}
+
+fn php_composer_release(version: str) -> Option<PhpComposerRelease> {
+    for release in php_composer_releases() {
+        if release.version == version { return .Some(release.clone()) }
+    }
+    .None
+}
+
+fn php_composer_major(major: str) -> Option<str> {
+    for row in php_composer_majors() {
+        if row.0 == major { return .Some(row.1.clone()) }
+    }
+    .None
+}
+
+fn php_composer_remediation() -> str {
+    let parts = Vec.new<str>()
+    for row in php_composer_majors() { parts.push("composer: \"${row.0}\"".clone()) }
+    for row in php_composer_releases() { parts.push("composer: \"${row.version}\"".clone()) }
+    parts.push("composer: false")
+    "Set ${std.text.join(parts, ", ")}, or the object form composer: { version: \"2\", packages: { \"vendor/tool\": \"^1.0\" } }.".clone()
+}
+
+pub struct PhpComposerChoice {
+    pub enabled: bool,
+    pub release: str,
+    pub packages: Vec<(str, str)>,
+}
+
+fn php_composer_false() -> PhpComposerChoice {
+    PhpComposerChoice { enabled: false, release: "", packages: [] }
+}
+
+fn php_composer_default(packages: Vec<(str, str)>) -> PhpComposerChoice {
+    let release = php_composer_default_version()
+    match php_composer_release(release.clone()) {
+        .Some(value) => PhpComposerChoice { enabled: true, release: value.version, packages: packages.clone() },
+        .None => PhpComposerChoice { enabled: false, release: "", packages: packages.clone() },
+    }
+}
+
+fn php_composer_from_version(name: str, raw: Option<std.json.Value>, path: Vec<str>, packages: Vec<(str, str)>) -> std.Result<PhpComposerChoice, Issue> {
+    let .Some(value) = raw else { return .Ok(php_composer_default(packages)) }
+    match value.clone() {
+        .Bool { value: false } => .Ok(PhpComposerChoice { enabled: false, release: "", packages: packages.clone() }),
+        .Str { value: text } => {
+            if !text.is_empty() {
+                if php_composer_major(text.clone()) is .Some(version) {
+                    if php_composer_release(version.clone()) is .Some(release) {
+                        return .Ok(PhpComposerChoice { enabled: true, release: release.version, packages: packages.clone() })
+                    }
+                }
+                if php_composer_release(text.clone()) is .Some(release) {
+                    return .Ok(PhpComposerChoice { enabled: true, release: release.version, packages: packages.clone() })
+                }
+            }
+            .Err(php_issue(name, path, "Unsupported Composer version ${php_json_encode(value.clone())}.".clone(), php_composer_remediation()))
+        },
+        _ => .Err(php_issue(name, path, "Unsupported Composer version ${php_json_encode(value.clone())}.".clone(), php_composer_remediation())),
+    }
+}
+
+fn php_composer_name_safe(name: str) -> bool {
+    if name.is_empty() { return false }
+    let slash = name.find("/") ?? 9999u64
+    if slash == 0 || slash + 1 >= name.len() { return false }
+    let vendor = name[0..slash].clone()
+    let pkg = name[slash + 1..name.len()].clone()
+    let pkg_slash = pkg.find("/") ?? 999999u64
+    if pkg_slash < 999999u64 { return false }
+    php_composer_side_safe(vendor) && php_composer_side_safe(pkg)
+}
+
+fn php_composer_side_safe(side: str) -> bool {
+    if side.is_empty() { return false }
+    let first = side.byte(0)
+    if !((first >= 97 && first <= 122) || (first >= 48 && first <= 57)) { return false }
+    let prev_sep = false
+    for i in 1..side.len() {
+        let c = side.byte(i)
+        if (c >= 97 && c <= 122) || (c >= 48 && c <= 57) {
+            prev_sep = false
+            continue
+        }
+        if c != 46 && c != 95 && c != 45 { return false }
+        if prev_sep { return false }
+        prev_sep = true
+    }
+    !prev_sep
+}
+
+fn php_composer_constraint_safe(text: str) -> bool {
+    if text.is_empty() || text.len() > 128 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        let digit = c >= 48 && c <= 57
+        let allowed = letter || digit || c == 46 || c == 94 || c == 126 || c == 60 || c == 62 || c == 61 || c == 42 || c == 124 || c == 43 || c == 64 || c == 32 || c == 45 || c == 44
+        if !allowed { return false }
+    }
+    true
+}
+
+fn php_sorted_package_pairs(pairs: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out = pairs.clone()
+    out.sort_by { left, right =>
+        if left.0 < right.0 { .Less } else if left.0 > right.0 { .Greater } else { .Equal }
+    }
+    out
+}
+
+fn php_composer_packages(name: str, raw: Option<std.json.Value>) -> std.Result<Vec<(str, str)>, Issue> {
+    let .Some(composer) = raw else { return .Ok([]) }
+    let .Some(packages_raw) = php_json_field(composer.clone(), "packages") else { return .Ok([]) }
+    match packages_raw.clone() {
+        .Object { keys, values } => {
+            let ks = keys.view_of()
+            let vs = values.view_of()
+            let entries = Vec.new<(str, str)>()
+            for i in 0..ks.len() {
+                let pkg = ks[i].clone()
+                let path = ["composer", "packages", pkg.clone()]
+                if !php_composer_name_safe(pkg.clone()) {
+                    return .Err(php_issue(name, path.clone(), "Unsupported Composer package \"${pkg}\".".clone(),
+                        "Use a lowercase vendor/name package such as drush/drush."))
+                }
+                match vs[i].clone() {
+                    .Str { value: constraint } => {
+                        if !php_composer_constraint_safe(constraint.clone()) {
+                            return .Err(php_issue(name, path,
+                                "Unsupported Composer version constraint ${php_json_encode(vs[i].clone())} for \"${pkg}\".".clone(),
+                                "Use a Composer constraint such as \"^13.0\", \"13.0.0\", or \">=1.0,<2.0\"."))
+                        }
+                        entries.push((pkg.clone(), constraint))
+                    },
+                    _ => return .Err(php_issue(name, path,
+                        "Unsupported Composer version constraint ${php_json_encode(vs[i].clone())} for \"${pkg}\".".clone(),
+                        "Use a Composer constraint such as \"^13.0\", \"13.0.0\", or \">=1.0,<2.0\".")),
+                }
+            }
+            .Ok(php_sorted_package_pairs(entries))
+        },
+        _ => .Err(php_issue(name, ["composer", "packages"],
+            "Unsupported Composer packages ${php_json_encode(packages_raw.clone())}.".clone(),
+            "Set composer.packages to a map of package name to version constraint, for example { \"drush/drush\": \"^13.0\" }.")),
+    }
+}
+
+fn php_composer_requested_raw(raw: Option<std.json.Value>) -> Option<std.json.Value> {
+    let .Some(value) = raw else { return .None }
+    match value.clone() {
+        .Object { .. } => php_json_field(value.clone(), "version"),
+        .Bool { .. } => .Some(value.clone()),
+        .Str { .. } => .Some(value.clone()),
+        _ => .Some(value.clone()),
+    }
+}
+
+fn php_composer_version_string(raw: Option<std.json.Value>) -> Option<str> {
+    let .Some(requested) = php_composer_requested_raw(raw.clone()) else { return .None }
+    match requested {
+        .Str { value } => .Some(value.clone()),
+        _ => .None,
+    }
+}
+
+fn php_composer_compatible(name: str, php_version: str, raw: Option<std.json.Value>) -> std.Result<(), Issue> {
+    let .Some(version) = php_composer_version_string(raw.clone()) else { return .Ok(()) }
+    let release = match php_composer_major(version.clone()) { .Some(exact) => exact, .None => version.clone() }
+    if release != "2.7.7" { return .Ok(()) }
+    let dot = php_version.find(".") ?? php_version.len()
+    let major = std.num.parse_u64(php_version[0..dot].clone()) ?? 0u64
+    let rest = if dot < php_version.len() { php_version[dot + 1..php_version.len()].clone() } else { "0" }
+    let minor = std.num.parse_u64(rest) ?? 0u64
+    if major > 8 || (major == 8 && minor >= 5) {
+        let is_object = match raw { .Some(.Object { .. }) => true, _ => false }
+        let path = Vec.new<str>()
+        path.push("composer")
+        if is_object { path.push("version") }
+        return .Err(php_issue(name, path.clone(),
+            "Composer \"${release}\" cannot run on PHP ${php_version}.".clone(),
+            "Set composer: \"2\" (2.10.2) or a newer exact pin."))
+    }
+    .Ok(())
+}
+
+pub struct PhpXdebugChoice {
+    pub enabled: bool,
+    pub mode: str,
+}
+
+fn php_xdebug_disabled() -> PhpXdebugChoice { PhpXdebugChoice { enabled: false, mode: "" } }
+
+fn php_xdebug_mode_allowed(token: str) -> bool {
+    token == "off" || token == "develop" || token == "coverage" || token == "debug" || token == "gcstats" || token == "profile" || token == "trace"
+}
+
+fn php_resolve_xdebug(name: str, raw: Option<std.json.Value>) -> std.Result<PhpXdebugChoice, Issue> {
+    let remedy = "Set xdebug: true, xdebug: false, or a comma-separated Xdebug 3 mode list such as xdebug: \"debug,develop\"."
+    let .Some(value) = raw else { return .Ok(php_xdebug_disabled()) }
+    match value.clone() {
+        .Bool { value: false } => .Ok(php_xdebug_disabled()),
+        .Bool { value: true } => .Ok(PhpXdebugChoice { enabled: true, mode: "debug" }),
+        .Str { value: text } => {
+            let trimmed = Vec.new<str>()
+            for part in text.split(",") {
+                let token = part.trim()
+                if !token.is_empty() { trimmed.push(token.clone()) }
+            }
+            let has_off = false
+            for token in trimmed.clone() { if token == "off" { has_off = true } }
+            if has_off {
+                return .Err(php_issue(name, ["xdebug"],
+                    "Xdebug mode ${php_json_encode(value.clone())} installs nothing useful; \"off\" is the runtime toggle, not an install mode.".clone(), remedy.clone()))
+            }
+            let valid = trimmed.len() > 0
+            for token in trimmed.clone() { if !php_xdebug_mode_allowed(token.clone()) { valid = false } }
+            if !valid {
+                return .Err(php_issue(name, ["xdebug"],
+                    "Unsupported Xdebug mode ${php_json_encode(value.clone())}.".clone(), remedy.clone()))
+            }
+            .Ok(PhpXdebugChoice { enabled: true, mode: std.text.join(trimmed, ",") })
+        },
+        _ => .Err(php_issue(name, ["xdebug"],
+            "Unsupported Xdebug mode ${php_json_encode(value.clone())}.".clone(), remedy.clone())),
+    }
+}
+
+enum PhpExtensionSource {
+    Core,
+    Pecl { version: str, url: str, sha256: str },
+}
+
+fn php_recipe_lookup(name: str) -> Option<PhpExtensionRecipe> {
+    for recipe in php_extension_recipes() {
+        if recipe.name == name { return .Some(recipe.clone()) }
+    }
+    .None
+}
+
+fn php_recipe_configure(recipe: PhpExtensionRecipe, version: str) -> Vec<str> {
+    for row in recipe.configures.clone() {
+        if row.0 == version { return row.1.clone() }
+    }
+    []
+}
+
+fn php_extension_loaded(version: str, name: str) -> bool {
+    for loaded in php_loaded_extensions(version.clone()) {
+        if loaded == name { return true }
+    }
+    false
+}
+
+fn php_extension_source(name: str, version: str) -> Option<PhpExtensionSource> {
+    let .Some(recipe) = php_recipe_lookup(name.clone()) else { return .None }
+    for core in recipe.core.clone() {
+        if core == version { return .Some(.Core) }
+    }
+    for release in recipe.releases {
+        for php in release.php.clone() {
+            if php == version {
+                return .Some(.Pecl { version: release.version.clone(), url: release.url.clone(), sha256: release.sha256.clone() })
+            }
+        }
+    }
+    .None
+}
+
+fn php_extension_versions_with(name: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for row in php_versions() {
+        if php_extension_loaded(row.version.clone(), name) || php_extension_source(name, row.version.clone()).is_some() {
+            out.push(row.version.clone())
+        }
+    }
+    out
+}
+
+fn php_canonical_extension(name: str) -> str {
+    let lower = std.text.ascii_lower_str(name)
+    let replaced = ""
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        if c == 45 { replaced.push("_") } else { replaced.push(lower[i..i + 1].clone()) }
+    }
+    let mut_text = replaced
+    if mut_text.starts_with("ext_") { mut_text = mut_text[4..mut_text.len()].clone() }
+    for prefix in ["php", "zend"] {
+        if mut_text.starts_with(prefix.clone()) {
+            let rest_index = prefix.len()
+            if mut_text.len() > rest_index && mut_text.byte(rest_index) == 95 {
+                if mut_text.len() > rest_index + 1 { mut_text = mut_text[rest_index + 1..mut_text.len()].clone() }
+            } else if mut_text.len() > rest_index {
+                mut_text = mut_text[rest_index..mut_text.len()].clone()
+            }
+        }
+    }
+    mut_text
+}
+
+fn php_damerau_distance(a: str, b: str) -> u64 {
+    let prev = Vec.new<u64>()
+    for j in 0..=b.len() { prev.push(j) }
+    let older = prev.clone()
+    for i in 1..=a.len() {
+        let row: Vec<u64> = [i]
+        for j in 1..=b.len() {
+            let cost = if a.byte(i - 1) == b.byte(j - 1) { 0u64 } else { 1u64 }
+            let mut_best = prev[j - 1] + cost
+            if prev[j] + 1 < mut_best { mut_best = prev[j] + 1 }
+            if row[j - 1] + 1 < mut_best { mut_best = row[j - 1] + 1 }
+            if i > 1 && j > 1 && a.byte(i - 1) == b.byte(j - 2) && a.byte(i - 2) == b.byte(j - 1) && older[j - 2] + 1 < mut_best {
+                mut_best = older[j - 2] + 1
+            }
+            row.push(mut_best)
+        }
+        older = move prev
+        prev = move row
+    }
+    prev[b.len()]
+}
+
+fn php_unknown_extension_suggestion(canonical: str, allowed: Vec<str>) -> Option<str> {
+    let max = if canonical.len() <= 4 { 1u64 } else { 2u64 }
+    let best_name = ""
+    let best_distance = 999999u64
+    for i in 0..allowed.len() {
+        let key = allowed[i].clone()
+        if key == canonical { continue }
+        let distance = php_damerau_distance(canonical, key.clone())
+        if distance <= max && (distance < best_distance || (distance == best_distance && (best_name.is_empty() || key < best_name))) {
+            best_distance = distance
+            best_name = key.clone()
+        }
+    }
+    if best_name.is_empty() { .None } else { .Some("Did you mean \"${best_name}\"?".clone()) }
+}
+
+fn php_extensions_validate(name: str, version: str, artifact_source: str, raw_extensions: Vec<std.json.Value>) -> std.Result<Vec<str>, Issue> {
+    if raw_extensions.len() == 0 { return .Ok([]) }
+    if artifact_source != "stock" {
+        let runs = if artifact_source == "image" { "sets its own image" } else { "builds its own image" }
+        let fix = if artifact_source == "image" {
+            "Remove image: to use Lando's PHP image, or remove extensions: and install them in your image or with build.artifact steps."
+        } else {
+            "Install the extensions in your Dockerfile and remove extensions:, or remove the build context to use Lando's PHP image."
+        }
+        let path = ["extensions"]
+        return .Err(php_issue(name, path,
+            "This PHP service ${runs}, so Lando does not install PHP extensions in it.".clone(), fix))
+    }
+    let installs = Vec.new<str>()
+    for index in 0..raw_extensions.len() {
+        let ext_raw = raw_extensions[index].clone()
+        let ext_name = match ext_raw.clone() { .Str { value } => value.clone(), _ => php_json_text_or(ext_raw.clone(), "") }
+        let versions = php_extension_versions_with(ext_name.clone())
+        let supported = versions.contains(ext_name.clone())
+        if !supported {
+            if versions.len() > 0 {
+                let choices = Vec.new<str>()
+                for version_choice in versions { choices.push("php:${version_choice}".clone()) }
+                let path = ["extensions", "${index}".clone()]
+                return .Err(php_issue(name, path,
+                    "The PHP extension \"${ext_name}\" is not available on PHP ${version}.".clone(),
+                    "Remove \"${ext_name}\", or set type to a version that has it: ${std.text.join(choices, ", ")}.".clone()))
+            }
+            let canonical = php_canonical_extension(ext_name.clone())
+            if canonical == "xdebug" {
+                let path = ["extensions", "${index}".clone()]
+                return .Err(php_issue(name, path,
+                    "Lando installs Xdebug through xdebug:, not extensions:.",
+                    "Remove \"${ext_name}\" from extensions and set xdebug: true on this service.".clone()))
+            }
+            let installable = php_installable_extensions(version.clone())
+            let mut_suggestion = ""
+            if php_extension_versions_with(canonical.clone()).len() > 0 {
+                mut_suggestion = "Write \"${canonical}\".".clone()
+            } else {
+                let allowed = Vec.new<str>()
+                for loaded in php_loaded_extensions(version.clone()) { allowed.push(loaded.clone()) }
+                for item in installable.clone() { allowed.push(item.clone()) }
+                allowed.push("xdebug")
+                match php_unknown_extension_suggestion(canonical.clone(), allowed) {
+                    .Some(hint) => mut_suggestion = "${hint} Lando can install these on PHP ${version}: ${std.text.join(installable, ", ")}. Install any other extension with a build.artifact step.".clone(),
+                    .None => mut_suggestion = "Lando can install these on PHP ${version}: ${std.text.join(installable, ", ")}. Install any other extension with a build.artifact step.".clone(),
+                }
+            }
+            let path = ["extensions", "${index}".clone()]
+            return .Err(php_issue(name, path, "\"${ext_name}\" is not a PHP extension Lando knows.".clone(), mut_suggestion))
+        }
+        if php_recipe_lookup(ext_name.clone()).is_some() && !php_extension_loaded(version, ext_name.clone()) {
+            installs.push(ext_name.clone())
+        }
+    }
+    .Ok(installs)
+}
+
+struct PlannedPhpExtension {
+    name: str,
+    core: bool,
+    source_version: str,
+    source_url: str,
+    source_sha256: str,
+    configure: Vec<str>,
+    ini_name: Option<str>,
+}
+
+fn php_choose_extension(version: str, name: str, mut chosen: Vec<str>) {
+    if php_extension_loaded(version.clone(), name.clone()) || chosen.contains(name.clone()) { return }
+    let .Some(recipe) = php_recipe_lookup(name.clone()) else { return }
+    chosen.push(name.clone())
+    for required in recipe.needs {
+        php_choose_extension(version, required.clone(), mut chosen)
+    }
+}
+
+fn php_plan_extension(version: str, name: str, chosen: Vec<str>, mut planned: Vec<PlannedPhpExtension>) {
+    if !chosen.contains(name.clone()) || php_planned_contains(planned.clone(), name.clone()) { return }
+    let .Some(recipe) = php_recipe_lookup(name.clone()) else { return }
+    let integrations = Vec.new<(str, str)>()
+    for pair in recipe.integrates.clone() {
+        if chosen.contains(pair.0.clone()) { integrations.push(pair.clone()) }
+    }
+    let earlier = Vec.new<str>()
+    for required in recipe.needs.clone() {
+        if chosen.contains(required.clone()) { earlier.push(required.clone()) }
+    }
+    for pair in integrations.clone() { earlier.push(pair.0.clone()) }
+    for other in earlier.clone() {
+        php_plan_extension(version, other, chosen, mut planned)
+    }
+    let .Some(source) = php_extension_source(name.clone(), version.clone()) else { return }
+    let configure = Vec.new<str>()
+    for arg in php_recipe_configure(recipe.clone(), version.clone()) { configure.push(arg.clone()) }
+    for pair in integrations {
+        for arg in pair.1.split(" ") {
+            if !arg.is_empty() { configure.push(arg.clone()) }
+        }
+    }
+    let qualifies = false
+    for other in earlier.clone() {
+        if other > name { qualifies = true }
+    }
+    let ini_name: Option<str> = if qualifies { .Some("docker-php-ext-zz-${name}.ini".clone()) } else { .None }
+    match source {
+        .Core => planned.push(PlannedPhpExtension {
+            name: name.clone(), core: true, source_version: "", source_url: "", source_sha256: "",
+            configure, ini_name,
+        }),
+        .Pecl { version: release_version, url, sha256 } => planned.push(PlannedPhpExtension {
+            name: name.clone(), core: false, source_version: release_version, source_url: url, source_sha256: sha256,
+            configure, ini_name,
+        }),
+    }
+}
+
+fn php_planned_contains(planned: Vec<PlannedPhpExtension>, name: str) -> bool {
+    for item in planned { if item.name == name { return true } }
+    false
+}
+
+fn php_extension_build_order(version: str, names: Vec<str>) -> Vec<PlannedPhpExtension> {
+    let chosen = Vec.new<str>()
+    for name in names.clone() { php_choose_extension(version, name.clone(), mut chosen) }
+    chosen.sort()
+    let planned = Vec.new<PlannedPhpExtension>()
+    for name in chosen.clone() { php_plan_extension(version, name.clone(), chosen.clone(), mut planned) }
+    planned
+}
+
+fn php_pecl_tarball(name: str, version: str) -> str {
+    "/tmp/lando-${name}-${version}.tgz".clone()
+}
+
+fn php_pecl_context_name(name: str, version: str) -> str {
+    let lower = std.text.ascii_lower_str(version)
+    let out = "php-${name}-"
+    for i in 0..lower.len() {
+        let c = lower.byte(i)
+        let ok = (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 46 || c == 95 || c == 45
+        if ok { out.push(lower[i..i + 1].clone()) } else { out.push("-") }
+    }
+    out
+}
+
+struct PhpExtensionsStep {
+    command: str,
+    installed: Vec<std.json.Value>,
+    acquisitions: Vec<plan.ServiceBuildAcquisition>,
+    has_acquisitions: bool,
+}
+
+fn php_extensions_step(version: str, names: Vec<str>) -> Option<PhpExtensionsStep> {
+    let extensions = php_extension_build_order(version.clone(), names)
+    if extensions.len() == 0 { return .None }
+    let packages = Vec.new<str>()
+    for ext in extensions.clone() {
+        if php_recipe_lookup(ext.name.clone()) is .Some(recipe) {
+            for pkg in recipe.apt.clone() {
+                if !packages.contains(pkg.clone()) { packages.push(pkg.clone()) }
+            }
+        }
+    }
+    packages.sort()
+    let core_ext = Vec.new<PlannedPhpExtension>()
+    for ext in extensions.clone() { if ext.core { core_ext.push(ext.clone()) } }
+    let parts = Vec.new<str>()
+    parts.push("trap 'status=$$?; set +x; [ \"$$status\" = 0 ] || echo \"Lando could not $$doing. The output above shows why.\" >&2' EXIT")
+    parts.push("doing='prepare the PHP extension build'")
+    parts.push("set -eux")
+    if packages.len() > 0 {
+        let pkg_names = Vec.new<str>()
+        for ext in extensions.clone() {
+            if php_recipe_lookup(ext.name.clone()) is .Some(recipe) {
+                if recipe.apt.len() > 0 { pkg_names.push(ext.name.clone()) }
+            }
+        }
+        parts.push("doing='install the Debian packages for these PHP extensions: ${std.text.join(pkg_names, ", ")}'".clone())
+        parts.push("apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update")
+        parts.push("apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${std.text.join(packages, " ")}".clone())
+        parts.push("rm -rf /var/lib/apt/lists/*")
+    }
+    if core_ext.len() > 0 { parts.push("docker-php-source extract") }
+    let installed = Vec.new<std.json.Value>()
+    let acquisitions = Vec.new<plan.ServiceBuildAcquisition>()
+    for ext in extensions.clone() {
+        let label = if ext.core { ext.name.clone() } else { "${ext.name} ${ext.source_version}".clone() }
+        parts.push("doing='build the PHP extension ${label} for PHP ${version}'".clone())
+        let configure = std.text.join(ext.configure.clone(), " ")
+        if ext.core {
+            if !configure.is_empty() {
+                parts.push("docker-php-ext-configure ${ext.name} ${configure}".clone())
+            }
+            parts.push("docker-php-ext-install -j\"$$(nproc)\" ${ext.name}".clone())
+            installed.push(json_object([
+                ("name", json_str(ext.name.clone())),
+                ("source", json_str("core")),
+            ]))
+        } else {
+            let tarball = php_pecl_tarball(ext.name.clone(), ext.source_version.clone())
+            let source_dir = "/tmp/${ext.name}-${ext.source_version}".clone()
+            let mut_cd = source_dir.clone()
+            if php_recipe_lookup(ext.name.clone()) is .Some(recipe) {
+                if recipe.source_dir is .Some(extra) { mut_cd = "${source_dir}/${extra}".clone() }
+            }
+            let configure_command = if configure.is_empty() { "./configure" } else { "./configure ${configure}".clone() }
+            parts.push("tar -xzf ${tarball} -C /tmp".clone())
+            parts.push("( cd ${mut_cd} && phpize && ${configure_command} && make -j\"$(nproc)\" && strip --strip-unneeded modules/*.so && make install )".clone())
+            let ini_prefix = match ext.ini_name.clone() { .Some(value) => "--ini-name ${value} ".clone(), .None => "" }
+            parts.push("docker-php-ext-enable ${ini_prefix}${ext.name}".clone())
+            parts.push("rm -rf ${tarball} ${source_dir}".clone())
+            installed.push(json_object([
+                ("name", json_str(ext.name.clone())),
+                ("source", json_str("pecl")),
+                ("version", json_str(ext.source_version.clone())),
+                ("sha256", json_str(ext.source_sha256.clone())),
+            ]))
+            acquisitions.push(.File { value: plan.ServiceBuildAcquisitionFile {
+                url: ext.source_url.clone(), sha256: ext.source_sha256.clone(),
+                context_name: php_pecl_context_name(ext.name.clone(), ext.source_version.clone()),
+                path: tarball,
+                executable: false,
+            } })
+        }
+    }
+    if core_ext.len() > 0 { parts.push("docker-php-source delete") }
+    .Some(PhpExtensionsStep {
+        command: std.text.join(parts, " && "),
+        installed,
+        acquisitions,
+        has_acquisitions: true,
+    })
+}

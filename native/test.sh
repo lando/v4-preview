@@ -5,10 +5,11 @@ cd -- "$(dirname -- "$0")"
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 -B engineapi/test.py
-python3 -B fetch/test.py
-python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
 .local/blood/blood --frozen build landofile.main --release -o dist/landofile
 python3 -B acceptance/oracle/corpus.py check dist/landofile
+python3 -B -m fetch.test
+python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
+python3 -B acceptance/oracle/cli.py check dist/lando
 python3 smoke.py "$@"
 python3 test-cli-diff.py "$@"
 python3 test-cli-signals.py "$@"
@@ -24,3 +25,4 @@ else
     printf "%s\n" "Skipped native template publication fixtures on non-Linux host (Linux publisher required)."
 fi
 python3 test-routing.py
+python3 -B test-cache.py "$@"
