@@ -172,8 +172,8 @@ priv fn with_retained_locks(check: RetainedCheck, index: u64, use: () -> Result<
     with_retained_locks(check, index + 1, use)?
 }
 
-priv fn pin_version_image(target: RetainedStore, image: RealizedImage) -> Option<(str, RealizedImage)> {
-    let series = target.contract.series ?? return .None
+priv fn pin_version_image(contract: plan.ServiceDataVersion, image: RealizedImage) -> Option<(str, RealizedImage)> {
+    let series = contract.series ?? return .None
     let version = series.image_version ?? return .None
     let id = image.id.clone() ?? return .None
     if id.is_empty() { return .None }
@@ -192,14 +192,37 @@ priv fn pin_version_image(target: RetainedStore, image: RealizedImage) -> Option
     .Some((found ?? return .None, pinned))
 }
 
-// The continuation consumes the prepared plan while the reference physical-volume locks are held.
-pub fn with_retained_data(locked: state.AppMutation, prepared: PreparedApply,
-    token: CancelToken, use: (PreparedApply, Vec<RetainedDataRead>) -> ())
+pub fn bind_retained_images(prepared: PreparedApply, reads: Vec<RetainedDataRead>)
+    -> (PreparedApply, Vec<RetainedDataRead>) fails { Failure } {
+    let current = prepared.clone()
+    let bound: Vec<RetainedDataRead> = []
+    for read in reads {
+        if read.evidence is .Records { contents, .. } {
+            let service = current.plan.services.lookup(read.service) ?? fail Failure.MissingService { service: read.service.clone() }
+            let contract = service.data_version ?? fail Failure.InvalidPlan { message: "The retained database has no version contract." }
+            let realized = current.images.get_cloned(read.service) ?? fail Failure.MissingService { service: read.service.clone() }
+            if pin_version_image(contract, realized) is .Some(image) {
+                current.images.insert(read.service.clone(), image.1)
+                bound.push(RetainedDataRead {
+                    service: read.service.clone(), evidence: .Records { contents: contents.clone(), planned: .Some(image.0) },
+                })
+                continue
+            }
+        }
+        bound.push(read.clone())
+    }
+    (current, bound)
+}
+
+// The continuation prepares and applies while the reference physical-volume locks are held.
+pub fn with_retained_data(engine: CheckedEngine, locked: state.AppMutation, retained: Option<plan.AppPlanBase>,
+    token: CancelToken, use: (Vec<RetainedDataRead>) -> ())
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
-    let client = engine_client(prepared.engine, token)?
-    require_locked_app(locked, prepared.plan)?
-    let stores = retained_stores(prepared.plan, client.runtime.socket)?
+    let topology = retained ?? { use([]); return }
+    let client = engine_client(engine, token)?
+    require_locked_app(locked, topology)?
+    let stores = retained_stores(topology, client.runtime.socket)?
     let keys: Vec<str> = []
     for item in stores {
         if !keys.contains(item.lock_key) { keys.push(item.lock_key.clone()) }
@@ -207,22 +230,11 @@ pub fn with_retained_data(locked: state.AppMutation, prepared: PreparedApply,
     keys.sort()
     let check = RetainedCheck { client, paths: locked.installation(), cancel: token, stores, keys }
     with_retained_locks(check, 0, { => try {
-        let current = prepared.clone()
         let reads: Vec<RetainedDataRead> = []
         for target in check.stores {
-            let evidence = probe_retained_volume(check, current.plan, target)?
-            if evidence is .Records { contents, .. } {
-                let realized = current.images.get_cloned(target.service) ?? fail Failure.MissingService { service: target.service.clone() }
-                if pin_version_image(target, realized) is .Some(image) {
-                    current.images.insert(target.service.clone(), image.1)
-                    reads.push(RetainedDataRead {
-                        service: target.service.clone(), evidence: .Records { contents: contents.clone(), planned: .Some(image.0) },
-                    })
-                    continue
-                }
-            }
+            let evidence = probe_retained_volume(check, topology, target)?
             reads.push(RetainedDataRead { service: target.service.clone(), evidence })
         }
-        use(current, reads)
+        use(reads)
     } })?
 }

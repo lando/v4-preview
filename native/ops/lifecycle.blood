@@ -90,6 +90,36 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, e
     let facts = overlays.observe(base) catch { error => fail worker_failure(.Overlay(error)) }
     let desired = overlays.project(base, facts) catch { error => fail worker_failure(.Overlay(error)) }
     let record = plan.applied_record(desired.clone(), .Some(recorded_identity(engine)))
+    let retained: Option<plan.AppPlanBase> = if applied.is_none() { .Some(record.topology()) } else { .None }
+    let done: Result<Attempt, Failure> = .Err(.Cancelled)
+    provider_runtime.with_retained_data(engine, lock, retained, session.cancel, { reads =>
+        done = try {
+            admit_retained_versions(record.topology(), reads.filter { read => read.evidence is .Unknown(_) })?
+            session.recheck_approval()?
+            let prepared = session.prepare_projected(desired, engine, lock)?
+            let (checked, bound) = provider_runtime.bind_retained_images(prepared, reads) catch {
+                error => fail provider_failure(error, "volume.version"),
+            }
+            admit_retained_versions(record.topology(), bound)?
+            let before = observe_app(engine, record.id, record_root(record), session.cancel)?
+            let change = Change { engine: engine.clone(), lock: lock.clone(), record: record.clone(),
+                previous: applied.clone(), before, serves_routes, stop_first }
+            match try session.apply(change, checked) {
+                .Ok(value) => {
+                    if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
+                    .Done(value)
+                },
+                .Err(error) => .Broke(StartFailure { error, left: .Some(session.remaining(engine, change.record)) }),
+            }
+        }
+    }) catch { error => fail provider_failure(error, "volume.version") }
+    done?
+}
+
+priv fn AppSession.prepare_projected(session: AppSession, desired: plan.AppPlan, engine: provider_runtime.CheckedEngine,
+    lock: state.AppMutation) -> provider_runtime.PreparedApply
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
+        engineapi.UnixConnector, state.StateHost, provider_runtime.ImageProgress } fails { Failure } {
     let access: Option<trust.BuildSecretAccess> = if desired.services.keys_view().any({ name =>
         let service = desired.services.get_view(name) ?? return false
         !(service.build_secrets ?? []).is_empty()
@@ -99,19 +129,10 @@ priv fn AppSession.activate_projected(session: AppSession, base: plan.AppPlan, e
             .Err(refusal) => fail trust_failure(refusal),
         }
     } else { .None }
-    let executable = plan.admit(desired) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
-    let prepared = match try provider_runtime.prepare(engine, lock, executable, session.cancel, move access) {
+    let executable = plan.admit(desired.clone()) catch { plan.AdmissionError { issues } => fail inadmissible(issues) }
+    match try provider_runtime.prepare(engine, lock, executable, session.cancel, move access) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "apply"),
-    }
-    let before = observe_app(engine, record.id, record_root(record), session.cancel)?
-    let change = Change { engine: engine.clone(), lock: lock.clone(), record, previous: applied, before, serves_routes, stop_first }
-    match try session.apply(change, prepared) {
-        .Ok(value) => {
-            if facts.ssh.is_none() && needs_managed_ssh(base) { value.warnings.push(agent_unavailable()) }
-            .Done(value)
-        },
-        .Err(error) => .Broke(StartFailure { error, left: .Some(session.remaining(engine, change.record)) }),
     }
 }
 
@@ -133,7 +154,10 @@ fn AppSession.apply(session: AppSession, change: Change, prepared: provider_runt
     let record = change.record
     session.recheck_approval()?
     if change.stop_first { let _ = stop_containers(change.engine, change.lock, change.previous ?? record, session.cancel)? }
-    let outcome = apply_with_retained_data(session, change, prepared)?
+    let outcome = match try provider_runtime.apply(change.lock, prepared, session.cancel) {
+        .Ok(value) => value,
+        .Err(error) => fail provider_failure(error, "apply"),
+    }
     if !record.routes.is_empty() {
         if change.serves_routes { publish_routes(record, session.paths)? }
     } else { let _ = withdraw_routes(record, session.paths)? }

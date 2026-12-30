@@ -56,9 +56,12 @@ prove_refusal() (
     mkdir "$engine/apps/$case_name"
     cd "$engine/apps/$case_name"
     config "$type" "$from"
-    run "$native" start --format=json >"$engine/$case_name-source.json"
-    run "$native" destroy --keep-data --yes --format=json >"$engine/$case_name-keep.json"
-    jq -e '.ok and (.result.dataVolumesRemoved == false)' "$engine/$case_name-keep.json" >/dev/null
+    local source_cli=$native
+    # The reference supports MongoDB's readiness probe; native only inspects its retained storage.
+    if [[ $type == mongodb ]]; then source_cli=$reference; fi
+    run "$source_cli" start --format=json >"$engine/$case_name-source.json"
+    run "$source_cli" destroy --keep-data --yes --format=json >"$engine/$case_name-keep.json"
+    tail -1 "$engine/$case_name-keep.json" | jq -e '(.envelope // .) | .ok and (.result.dataVolumesRemoved == false)' >/dev/null
     local volume
     volume=$(api http://localhost/v6.0.0/volumes | jq -er --arg owner "$PWD" --arg suffix "$suffix" '
         [.Volumes[] | select(.Labels["dev.lando.volume-owner"] == $owner and (.Name | endswith($suffix)))] |

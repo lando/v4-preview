@@ -43,7 +43,7 @@ priv fn retained_verdict(contract: plan.ServiceDataVersion, found: provider_runt
     }
 }
 
-priv fn admit_retained_versions(topology: plan.AppPlanBase, reads: Vec<provider_runtime.RetainedDataRead>) fails { Failure } {
+fn admit_retained_versions(topology: plan.AppPlanBase, reads: Vec<provider_runtime.RetainedDataRead>) fails { Failure } {
     for result in reads {
         let service = topology.services.get_cloned(result.service) ??
             fail .ServiceNotFound { app: topology.name.clone(), service: result.service.clone(), available: [] }
@@ -75,26 +75,4 @@ priv fn admit_retained_versions(topology: plan.AppPlanBase, reads: Vec<provider_
             image, finding, message, remediation,
         } }
     }
-}
-
-// A lock that only covers the probe cannot keep the checked volume stable until apply.
-fn apply_with_retained_data(session: AppSession, change: Change, prepared: provider_runtime.PreparedApply)
-    -> provider_runtime.ApplyOutcome needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll,
-        std.sys.Process, std.sys.Random, engineapi.UnixConnector, state.StateHost } fails { Failure } {
-    if change.previous.is_some() {
-        return provider_runtime.apply(change.lock, prepared, session.cancel) catch {
-            error => fail provider_failure(error, "apply"),
-        }
-    }
-    let outcome: Result<provider_runtime.ApplyOutcome, Failure> = .Err(.Cancelled)
-    provider_runtime.with_retained_data(change.lock, prepared, session.cancel, { checked, reads =>
-        outcome = try {
-            admit_retained_versions(change.record.topology(), reads)?
-            session.recheck_approval()?
-            provider_runtime.apply(change.lock, checked, session.cancel) catch {
-                error => fail provider_failure(error, "apply"),
-            }
-        }
-    }) catch { error => fail provider_failure(error, "volume.version") }
-    outcome?
 }
