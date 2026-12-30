@@ -8,6 +8,34 @@ fn config_selector(value: std.json.Value, selector: str) -> Result<Option<std.js
     config.select_json(value, selector)
 }
 
+// Project the decoded Compose port entries back to the Landofile wire names
+// before applying selectors. Other mappings (including user data) keep their keys.
+fn resolved_config_view(document: std.json.Value) -> std.json.Value {
+    let .Some(.Object { keys, values }) = document.get_view("services") else { return document.clone() }
+    let services = std.json.object()
+    for i in 0..keys.view_of().len() {
+        let service = values.view_of()[i]
+        let .Some(.List(ports)) = service.get_view("ports") else {
+            services.push(keys.view_of()[i], service.clone())
+            continue
+        }
+        let entries = std.buf.new<std.json.Value>()
+        for port in ports.view_of() {
+            let .Object { keys: fields, values: parts } = port else { entries.push(port.clone()); continue }
+            let entry = std.json.object()
+            for j in 0..fields.view_of().len() {
+                let key = match fields.view_of()[j] {
+                    "hostIp" => "host_ip", "appProtocol" => "app_protocol", other => other.clone(),
+                }
+                entry.push(key, parts.view_of()[j].clone())
+            }
+            entries.push(entry.finish())
+        }
+        services.push(keys.view_of()[i], landofile.object_put(service, "ports", .List(entries)))
+    }
+    landofile.object_put(document, "services", services.finish())
+}
+
 fn safe_config_result(id: str, inv: Invocation, move value: std.json.Value, fallback: str) -> support.Response {
     if inv.has_jq { return apply_jq(support.envelope(id, true, value.encode()), inv) }
     if inv.json_list || !inv.fields.is_empty() {
