@@ -98,6 +98,8 @@ fn parse_number(c: Cursor) -> Option<(Json, Cursor)> {
         if b >= 48u8 && b <= 57u8 { digits += 1; at += 1 } else { break }
     }
     if digits == 0 { return .None }
+    let integer_start = if c.text.byte(start) == 45u8 { start + 1 } else { start }
+    if digits > 1 && c.text.byte(integer_start) == 48u8 { return .None }
     if at < c.text.len() && c.text.byte(at) == 46u8 {
         at += 1
         let frac = 0u64
@@ -192,6 +194,20 @@ pub fn parse_json(text: str) -> Option<Json> {
     let rest = skip_ws(end)
     if rest.at != text.len() { return .None }
     .Some(value)
+}
+
+fn distinct_members(value: Json) -> bool {
+    match value {
+        .Obj(fields) => {
+            let seen = Set.new<str>()
+            for field in fields {
+                if !seen.insert(field.key.clone()) || !distinct_members(field.value) { return false }
+            }
+            true
+        },
+        .List(items) => items.all { item => distinct_members(item) },
+        .Null | .Bool(_) | .Num(_) | .Str(_) => true,
+    }
 }
 
 fn padding(level: u64) -> str {

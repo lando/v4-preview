@@ -57,11 +57,7 @@ const pathRefusal = (path: string) => {
     : ({ status: "unsafe", reason, ...(path === "" ? {} : { path }) } as const);
 };
 
-export const findExcludesFile = Effect.fnUntraced(function* (
-  host: GitIgnoreHost,
-  chain?: ExcludesDirectoryChainOps,
-) {
-  const { env } = host;
+export const inspectGitConfigEnvironment = (env: Readonly<Record<string, string | undefined>>) => {
   const home = resolveHostHome({ env });
   const path = (env.PATH ?? env.Path ?? "")
     .split(delimiter)
@@ -78,8 +74,6 @@ export const findExcludesFile = Effect.fnUntraced(function* (
   const global = env.GIT_CONFIG_GLOBAL;
   const globalRefusal = global === undefined ? undefined : pathRefusal(global);
   if (globalRefusal !== undefined) return { ...globalRefusal, pathSetting: "GIT_CONFIG_GLOBAL" } as const;
-  const runner =
-    Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner)) ?? BunProcessRunner.service;
   const environment: GlobalConfigEnvironment = {
     PATH: path,
     HOME: home,
@@ -88,7 +82,26 @@ export const findExcludesFile = Effect.fnUntraced(function* (
     ...(env.GIT_CONFIG_NOSYSTEM === "1" ? { GIT_CONFIG_NOSYSTEM: "1" } : {}),
     ...(env.SystemRoot ? { SystemRoot: env.SystemRoot } : {}),
   };
-  const probe: ExcludesProbeHost = { runner, path, systemRoot: env.SystemRoot, environment };
+  return { status: "available", environment, home, config, configSetting } as const;
+};
+
+export const findExcludesFile = Effect.fnUntraced(function* (
+  host: GitIgnoreHost,
+  chain?: ExcludesDirectoryChainOps,
+) {
+  const { env } = host;
+  const inspected = inspectGitConfigEnvironment(env);
+  if (inspected.status !== "available") return inspected;
+  const { environment, home, config, configSetting } = inspected;
+  const global = environment.GIT_CONFIG_GLOBAL;
+  const runner =
+    Option.getOrUndefined(yield* Effect.serviceOption(ProcessRunner)) ?? BunProcessRunner.service;
+  const probe: ExcludesProbeHost = {
+    runner,
+    path: environment.PATH,
+    systemRoot: env.SystemRoot,
+    environment,
+  };
   const discovery = yield* readGlobalExcludesConfig(runner, environment);
   let file: string;
   let origin: string | undefined;

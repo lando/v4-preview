@@ -1,6 +1,0 @@
-Package {
-    name: "landofile_probe"
-    entry: "landofile_probe.main"
-    caps: [.Stdio, .Fs, .Env]
-    deps: [Dep { name: "landofile", caps: [.Fs, .Env] }]
-}

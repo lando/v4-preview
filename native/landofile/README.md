@@ -1,12 +1,10 @@
 # Landofile load
 
-`load(input) -> LoadReport` is the only public native disk-to-document entry.
-Ops and this package consume `LoadScoped` from that report. The planner workstream
-still owns its own `LoadScoped` copy (`document`, `source`, `raw_document`); keep
-this side additive until that owner moves. Callers do not parse YAML, merge
-layers, or evaluate load-phase expressions themselves. The CLI
-`landofile load DIRECTORY` prints the document JSON on success and a tagged
-error on refusal.
+`load(input) -> LoadReport` is the native disk-to-document entry. Ops and
+planner consume the report; they do not parse YAML, merge layers, or evaluate
+load-phase expressions themselves. The CLI `landofile load DIRECTORY` prints
+the document JSON on success and a tagged error on refusal. Its entrypoint
+is `landofile_cli.main`; library consumers depend only on `landofile`.
 
 Replacement and candidate inputs are blocked until those write workflows
 land. On-disk load reads `.lando.yml` and overlay layers under the app root.

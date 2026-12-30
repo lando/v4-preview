@@ -1,0 +1,161 @@
+namespace trust
+
+@derive(Eq, Show)
+pub struct Digest { priv hex: str }
+
+pub fn digest_from_hex(hex: str) -> Option<Digest> {
+    if hex.len() != 64 { return .None }
+    for b in std.bytes.of_str(hex) {
+        if !(b >= 48 && b <= 57 || b >= 97 && b <= 102) { return .None }
+    }
+    .Some(Digest { hex: hex.clone() })
+}
+
+pub fn Digest.text(digest: Digest) -> str { digest.hex.clone() }
+
+pub fn bytes_digest(bytes: Vec<u8>) -> Digest { Digest { hex: state.sha256_hex(bytes) } }
+
+fn utf16_order(a: str, b: str) -> Ordering {
+    let left = std.utf16.utf8_to_utf16(a)
+    let right = std.utf16.utf8_to_utf16(b)
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] < right[i] { return .Less }
+        if left[i] > right[i] { return .Greater }
+    }
+    if left.len() < right.len() { .Less } else if left.len() > right.len() { .Greater } else { .Equal }
+}
+
+// JSON.stringify uses fixed notation at 1e-6 through, but not including, 1e21.
+fn json_number(text: str) -> str {
+    let value = std.num.parse_f64(text) ?? return "null"
+    if value == 0.0 { return "0" }
+    let display = ""
+    std.text.push_f64_shortest_compact(mut display, value)
+    let number = if display.starts_with("-") { display[1..].clone() } else { display.clone() }
+    if number.is_empty() || number.byte(0) < 48 || number.byte(0) > 57 { return "null" }
+    let parts = number.split("e")
+    let exp = if parts.len() == 2 {
+        let raw = parts[1]
+        std.num.parse_i64(if raw.starts_with("+") { raw[1..].clone() } else { raw.clone() }) ?? 0
+    } else { 0 }
+    let base = parts[0]
+    let point = base.find(".") ?? base.len()
+    let digits = base.replace(".", "")
+    let first = 0u64
+    while first < digits.len() && digits.byte(first) == 48 { first += 1 }
+    if first == digits.len() { return "0" }
+    let last = digits.len()
+    while last > first + 1 && digits.byte(last - 1) == 48 { last -= 1 }
+    let significant = digits[first..last].clone()
+    let place = point.to_i64() + exp - first.to_i64()
+    let out = if display.starts_with("-") { "-" } else { "" }
+    if place > 0 && place <= 21 {
+        let n = place.to_u64()
+        if significant.len() > n {
+            out.push(significant[..n].clone())
+            out.push(".")
+            out.push(significant[n..].clone())
+        } else {
+            out.push(significant)
+            for _ in significant.len()..n { out.push("0") }
+        }
+    } else if place > -6 && place <= 0 {
+        out.push("0.")
+        for _ in 0..(0 - place).to_u64() { out.push("0") }
+        out.push(significant)
+    } else {
+        out.push(significant[..1].clone())
+        if significant.len() > 1 {
+            out.push(".")
+            out.push(significant[1..].clone())
+        }
+        let power = place - 1
+        out.push(if power >= 0 { "e+$power" } else { "e$power" })
+    }
+    out
+}
+
+fn canonical(value: state.Json) -> str {
+    match value {
+        .Obj(source) => {
+            let fields = source.clone()
+            fields.sort_by { a, b => utf16_order(a.key, b.key) }
+            let pairs: Vec<str> = []
+            for field in fields { pairs.push("${std.json.encode(field.key)}:${canonical(field.value)}") }
+            "{${std.text.join(pairs, ",")}}"
+        },
+        .List(values) => {
+            let entries: Vec<str> = []
+            for item in values { entries.push(canonical(item)) }
+            "[${std.text.join(entries, ",")}]"
+        },
+        .Num(text) => json_number(text),
+        .Null | .Str(_) | .Bool(_) => state.encode_json(value),
+    }
+}
+
+pub fn project_digest(domain: str, content: state.Json) -> Digest {
+    bytes_digest(std.bytes.of_str(canonical(.List([
+        .Str("lando-project-host-approval"), .Num("3"), .Str(domain.clone()), content.clone(),
+    ]))))
+}
+
+pub fn exposure_digest(content: state.Json, links: Vec<(str, str)> = []) -> Digest {
+    let pairs: Vec<state.Json> = []
+    for pair in links { pairs.push(.List([.Str(pair.0.clone()), .Str(pair.1.clone())])) }
+    project_digest("exposure", .List([content.clone(), .List(pairs)]))
+}
+
+pub struct Capture {
+    pub path: Vec<state.Json>
+    pub values: Vec<state.Field>
+}
+
+fn append_captures(mut input: Vec<state.Json>, captures: Vec<Capture>) {
+    let kept: Vec<(str, state.Json)> = []
+    for site in captures {
+        let fields = site.values.filter { field =>
+            !field.key.starts_with("[\"env\",") && !field.key.starts_with("[\"secrets\",")
+        }
+        if fields.is_empty() { continue }
+        let path: state.Json = .List(site.path.clone())
+        kept.push((canonical(path), .Obj([
+            state.Field { key: "path", value: path },
+            state.Field { key: "captures", value: .Obj(fields) },
+        ])))
+    }
+    if kept.is_empty() { return }
+    kept.sort_by { left, right => utf16_order(left.0, right.0) }
+    input.push(.List(kept.map { pair => pair.1.clone() }))
+}
+
+pub fn tooling_digest(name: str, task: state.Json, captures: Vec<Capture> = []) -> Digest {
+    let input: Vec<state.Json> = [.Str(name.clone()), task.clone()]
+    append_captures(mut input, captures)
+    project_digest("tooling", .List(input))
+}
+
+pub enum EventTarget { File(str), Dangling(str), Inside(str), Unreadable }
+
+pub fn event_digest(event: str, step: state.Json, outside: Vec<EventTarget> = [], captures: Vec<Capture> = []) -> Digest {
+    let input: Vec<state.Json> = [.Str(event.clone()), step.clone()]
+    for target in outside {
+        let fields: Vec<state.Field> = []
+        let kind = match target {
+            .File(path) => { fields.push(put("target", path)); "file" },
+            .Dangling(path) => { fields.push(put("target", path)); "dangling" },
+            .Inside(path) => { fields.push(put("target", path)); "inside" },
+            .Unreadable => "unreadable",
+        }
+        fields.push(put("kind", kind))
+        input.push(.Obj(fields))
+    }
+    append_captures(mut input, captures)
+    project_digest("event-command", .List(input))
+}
+
+pub fn typescript_digest(sources: state.Json, hashes: state.Json, edges: state.Json, links: state.Json) -> Digest {
+    bytes_digest(std.bytes.of_str(canonical(.List([
+        .Str("lando-typescript-approval"), .Num("3"), sources.clone(), hashes.clone(), edges.clone(), links.clone(),
+    ]))))
+}
