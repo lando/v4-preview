@@ -235,7 +235,7 @@ priv fn acquire_input(input: Input, kind: Kind, retry: bool, history: view std.c
     let download = fetch.Download {
         url: input.url.clone(), sha256: e.id.clone(), trust: input.trust.clone(), control: input.control,
         directory: if kind == .File { tree.clone() } else { e.stage.clone() }, filename: "file",
-        retry,
+        size: input.size, retry,
     }
     let blob = match try fetch.Downloader.download_observed(download, history) {
         .Ok(v) => v,
