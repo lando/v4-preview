@@ -5,6 +5,7 @@ layer ImageProgress: provider_runtime.ImageProgress needs { std.sys.Stdio } {
         let name = match stage { .Pulling => "pulling", .Building => "building", .Ready => "ready" }
         std.sys.Stdio.eprintln("image $name: $service")
     }
+    fn note(text: str) -> () { std.sys.Stdio.eprintln(text) }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Signals, std.os.Libc } {

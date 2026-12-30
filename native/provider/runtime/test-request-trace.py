@@ -188,6 +188,12 @@ def main() -> None:
     assert normalize([publish("30000")], dynamic) == normalize([publish("31000")], dynamic)
     assert normalize([publish("30000")], {}) != normalize([publish("31000")], {})
     assert normalize([publish("65536")], dynamic).invalid
+    def supervised(nonce: str, *command: str) -> Request:
+        return post("/v1.44/containers/web/exec", {"Cmd": ["/helper", "exec-run", "--nonce", nonce, "--", *command]})
+
+    assert normalize([supervised("a" * 32, "true")], {}) == normalize([supervised("b" * 32, "true")], {})
+    assert normalize([supervised("a" * 32, "true")], {}) != normalize([supervised("a" * 32, "false")], {})
+    assert normalize([supervised("a" * 31, "true")], {}).invalid
     compare_writes_and_reads()
     records_network_attachment()
     reports_container_mounts()

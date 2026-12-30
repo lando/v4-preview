@@ -1076,7 +1076,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
             }
             if !client.runtime.refresh && app_build_cached(records, attempt)? { continue }
             let started_at = std.sys.Clock.now()
-            let (_, exit_code, _) = exec_argv(client, container_id, command.argv, user, command.cwd, env, control, Vec.new<u8>(), command.tty)?
+            let exit_code = run_supervised(client, prepared_service, container_id, command.argv, user, command.cwd, env, control)?
             write_app_build(records, attempt, exit_code, (std.sys.Clock.now() - started_at).to_f64() / 1000000.0)?
             if exit_code != 0 && step.advisory is .None {
                 fail Failure.Refused { message: "App build step ${step.id} for ${service.name} failed with exit code ${exit_code}.".clone() }

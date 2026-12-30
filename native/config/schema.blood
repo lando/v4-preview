@@ -136,21 +136,29 @@ priv fn distance(a: str, b: str) -> u64 {
     d[d.len()-1]
 }
 
-priv fn correction(row: Vec<str>, key: str) -> str {
+/// The closest of `names` within the edits a typo of this length may have.
+pub fn key_suggestion(names: Vec<str>, key: str) -> Option<str> {
     let best = if key.len() <= 4 { 1u64 } else { 2u64 }
-    let name = ""
+    let found: Option<str> = .None
+    for name in names {
+        let edits = distance(key, name)
+        let closer = match found { .None => edits <= best, .Some(current) => edits < best || edits == best && name < current }
+        if closer {
+            best = edits
+            found = .Some(name.clone())
+        }
+    }
+    found.map { move name => "Did you mean \"$name\"?" }
+}
+
+priv fn correction(row: Vec<str>, key: str) -> str {
+    let names: Vec<str> = []
     let i = 1u64
     while i < row.len() {
-        if row[i] == "req" || row[i] == "opt" {
-            let edits = distance(key,row[i+1])
-            if edits < best || edits == best && (name.is_empty() || row[i+1] < name) {
-                best = edits
-                name = row[i+1].clone()
-            }
-        }
+        if row[i] == "req" || row[i] == "opt" { names.push(row[i+1].clone()) }
         i += 3
     }
-    if name.is_empty() { "Remove unknown keys or correct their spelling." } else { "Did you mean \"$name\"?" }
+    key_suggestion(names, key) ?? "Remove unknown keys or correct their spelling."
 }
 
 priv fn constraints(row: Vec<str>, start: u64, text: str, length: u64) -> str {

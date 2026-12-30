@@ -52,6 +52,9 @@ priv fn assignment_end(text: str, start: u64) -> u64 {
             quote = b
         } else if pattern_marker(text, i) {
             i += 10
+            // The masked value ended here, so this quote closes the text around it, escaped or not.
+            let at = if i < text.len() && text.byte(i) == 92 { i + 1 } else { i }
+            if at < text.len() && (text.byte(at) == 34 || text.byte(at) == 39) { break }
             continue
         } else if b == 36 && i + 1 < text.len() && text.byte(i + 1) == 123 {
             i += 2
@@ -177,6 +180,8 @@ test "plain assignments keep delimiters, mask quoted words and close malformed v
     assert mask_patterns("é password=\"open value\nnext") == "é password=[redacted]"
     assert mask_patterns("password='can''t stop' token=☀") == "password=[redacted] token=[redacted]"
     assert mask_patterns("auth=Bearer abc123") == "auth=[redacted]"
+    let quoted = "Unknown remote \"token=[redacted]\". Available: dev"
+    assert mask_patterns(quoted) == quoted && mask_patterns(std.json.encode(quoted)) == std.json.encode(quoted)
 }
 
 test "complete references and public defaults remain legible" {

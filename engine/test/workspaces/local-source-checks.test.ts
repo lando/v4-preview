@@ -10,15 +10,14 @@ import {
 } from "@lando/sdk/errors";
 import { AbsolutePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { checkWorkspaceSource } from "../../src/workspaces/local/source-checks.ts";
+import { checkWorkspaceSource, validateWorkspaceName } from "../../src/workspaces/local/source-checks.ts";
 import { type LocalFixture, withLocalFixture } from "./local-adapters-fixture.ts";
 
-const check = (fixture: LocalFixture, overrides: { name?: string; ref?: string } = {}) =>
+const check = (fixture: LocalFixture, overrides: { ref?: string } = {}) =>
   fixture.provide(
     checkWorkspaceSource({
       host: fixture.host,
       root: AbsolutePath.make(fixture.projectRoot),
-      name: overrides.name ?? fixture.workspaceName,
       ...(overrides.ref === undefined ? {} : { ref: overrides.ref }),
     }),
   );
@@ -106,27 +105,15 @@ test.each([
   "trailing-",
   "two--hyphens",
   "a".repeat(46).replace("a", "A"),
-])("refuses the invalid workspace name %s", (name) =>
-  withLocalFixture({}, async (fixture) => {
-    const failure = await Effect.runPromise(Effect.flip(check(fixture, { name })));
-    expect(failure).toBeInstanceOf(CommandInputValidationError);
-    expect(failure).toMatchObject({ field: "name", kind: "arg", reason: "invalid" });
-  }),
-);
+])("refuses the invalid workspace name %s", async (name) => {
+  const failure = await Effect.runPromise(Effect.flip(validateWorkspaceName(name)));
+  expect(failure).toBeInstanceOf(CommandInputValidationError);
+  expect(failure).toMatchObject({ field: "name", kind: "arg", reason: "invalid" });
+});
 
-test("accepts a 46-character workspace name", () =>
-  withLocalFixture({}, async (fixture) => {
-    expect(await Effect.runPromise(check(fixture, { name: "a".repeat(46) }))).toEqual({
-      commit: fixture.commit,
-    });
-  }));
-
-test("reports the earlier of two failing conditions", () =>
-  withLocalFixture({}, async (fixture) => {
-    await rm(join(fixture.projectRoot, ".lando.yml"));
-    const notApp = await Effect.runPromise(Effect.flip(check(fixture, { name: "Bad Name" })));
-    expect(notApp).toMatchObject({ _tag: "WorkspaceSourceError", reason: "not-an-app" });
-  }));
+test("accepts a 46-character workspace name", async () => {
+  await expect(Effect.runPromise(validateWorkspaceName("a".repeat(46)))).resolves.toBeUndefined();
+});
 
 test("checks a dirty checkout before a commit that tracks a local file, and that before app plugins", async () => {
   await withLocalFixture({}, async (fixture) => {

@@ -165,6 +165,7 @@ describe("cold-path topic and all help", () => {
   test("hidden workspace commands add no help topic and no all-help row", () => {
     const all = render(allHelpPage());
     expect(isHelpTopic("workspace")).toBe(false);
+    expect(all).not.toContain("workspace:create");
     expect(all).not.toContain("workspace:list");
     expect(all).not.toContain("workspace:status");
   });

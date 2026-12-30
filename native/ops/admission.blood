@@ -70,7 +70,7 @@ fn AppSession.require_approval(session: AppSession, command: str, consent: Conse
             let current = session.project.refresh() ?? return .None
             return (try approval_request(session.pin, current, mode)).ok()
         }
-        match try load_project(command, session.pin, session.paths) {
+        match try session.reread(command) {
             .Ok(current) => (try approval_request(session.pin, current, mode)).ok(),
             .Err(_) => .None,
         }

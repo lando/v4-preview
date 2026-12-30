@@ -277,7 +277,47 @@ test("workspaceDetails returns the app name, active routes, and database service
       );
       expect(details.appName).toBe("shop-app");
       expect(details.routes).toEqual(["https://shop.test:38443"]);
-      expect(details.databaseServices).toEqual(["database"]);
+      expect(details.databases).toEqual([{ service: "database", copies: true }]);
+    }),
+  ));
+
+test("workspaceDetails lists every database db:seed picks from and marks the ones it can copy", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const database = (name: string, family: "mongodb" | "mssql", provenance = {}) =>
+        makeServicePlanFixture({
+          name: ServiceName.make(name),
+          provider: providerId,
+          connection: {
+            family,
+            port: PortNumber.make(1433),
+            creds: { user: "lando", password: "secret", database: "app" },
+          },
+          provenance,
+        });
+      const services = [
+        database("documents", "mongodb"),
+        database("reports", "mssql"),
+        database("worker", "mongodb", { clonedBy: { from: "documents" } }),
+        makeServicePlanFixture({
+          name: ServiceName.make("app"),
+          provider: providerId,
+          sqlite: { path: "database/app.sqlite" },
+        }),
+      ];
+      const plan = {
+        ...routedPlan(root),
+        routes: [],
+        services: Object.fromEntries(services.map((service) => [service.name, service])),
+      };
+      const details = yield* workspaceDetails(emptyInventory({ appliedPlans: [plan] }), root).pipe(
+        Effect.provideService(RouterService, RouterService.of(makeTestRouterService())),
+      );
+      expect(details.databases).toEqual([
+        { service: "documents", copies: true },
+        { service: "reports", copies: false },
+        { service: "app", copies: false },
+      ]);
     }),
   ));
 

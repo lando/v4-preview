@@ -4,32 +4,43 @@ import { dirname, join } from "node:path";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeDiskBackend, makeManagedFileService } from "@lando/managed-file/service";
 import { makeLandoPaths } from "@lando/paths";
+import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { AbsolutePath, type AppPlan, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
 import {
   type AppPlanOptions,
   AppPlanner,
   type AppPlannerError,
+  BuildOrchestrator,
+  EventService,
+  FileSystem,
+  GlobalAppService,
   HostEnvironment,
   InteractionService,
   LandofileService,
   type LandofileServiceError,
   ManagedFileService,
   PathsService,
+  type ProviderError,
   type ProviderSelectionError,
+  RouterService,
   RuntimeProviderRegistry,
+  SecretStore,
 } from "@lando/sdk/services";
 import {
   type AppPlanFixtureOverrides,
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
+  makeTestRouterService,
   makeTestRuntimeProvider,
   makeTestRuntimeProviderRegistry,
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { layerAt } from "@lando/state-store/service";
-import { Effect, Exit, Layer, Scope } from "effect";
+import { Effect, Exit, Layer, Scope, Stream } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
+import { makeGlobalAppServiceForRoot } from "../../src/global-app/service.ts";
+import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { WORKTREE_ISOLATION_PLAN_KEY } from "../../src/planner/worktree-isolation.ts";
 import { layerWith as registryLayer } from "../../src/plugins/registry.ts";
 import {
@@ -39,11 +50,15 @@ import {
   declinedApprovalMessage,
   declinedApprovalRemediation,
 } from "../../src/project-approval/authorize.ts";
+import { HostProviderOverride } from "../../src/providers/host-provider.ts";
+import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeEngineGitHost } from "../../src/services/git-host.ts";
 import { layerDefault as landofileLayer } from "../../src/services/landofile-live.ts";
 import { layer as plannerLayer } from "../../src/services/planner.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
+import { makeEnvSecretStore } from "../../src/services/secret-store.ts";
+import * as BunShellRunner from "../../src/services/shell-runner.ts";
 import type {
   CompletedStep,
   StepCommand,
@@ -71,16 +86,6 @@ import { literalTestLandofile } from "../compiled-landofile.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const GiB = 1024 ** 3;
-const testProvider = makeTestRuntimeProvider();
-/** The Compose service fields the built-in providers support. */
-const provider = {
-  ...testProvider,
-  id: ProviderId.make("test"),
-  capabilities: {
-    ...testProvider.capabilities,
-    composeServiceFields: { supported: ["labels", "configs"] },
-  },
-} as const;
 type Result<A, E = WorkspaceCapabilityError> = Effect.Effect<A, E, Scope.Scope>;
 type PlanCall = {
   readonly root: string;
@@ -96,8 +101,10 @@ export type LocalFixtureOptions = {
   readonly promptAllowed?: boolean;
   readonly interactive?: boolean;
   readonly landofile?: "yaml" | "ts";
-  /** YAML under `services:`. The real Landofile service and planner then read the files on disk. */
   readonly services?: string;
+  /** Record the applied plan with routes enabled and publish its routes through the test router. */
+  readonly routes?: boolean;
+  readonly onApply?: (phase: "before" | "after", plan: AppPlan) => Effect.Effect<void, ProviderError>;
 };
 
 const isStep = <S extends WorkspaceStep>(
@@ -106,6 +113,34 @@ const isStep = <S extends WorkspaceStep>(
 ): command is StepCommand<S> => command.entry.step === step;
 
 const makeLocalFixture = async (options: LocalFixtureOptions) => {
+  const testProvider = makeTestRuntimeProvider();
+  const appliedPlans: AppPlan[] = [];
+  let observeCalls = 0;
+  const provider = {
+    ...testProvider,
+    id: ProviderId.make("test"),
+    capabilities: {
+      ...testProvider.capabilities,
+      composeServiceFields: { supported: ["labels", "configs"] },
+    },
+    apply: (plan: AppPlan, applyOptions: Parameters<typeof testProvider.apply>[1]) =>
+      Effect.gen(function* () {
+        yield* options.onApply?.("before", plan) ?? Effect.void;
+        const result = yield* testProvider.apply(plan, applyOptions);
+        yield* options.onApply?.("after", plan) ?? Effect.void;
+        const published = options.routes === true && plan.routes.length > 0;
+        const recorded = published ? { ...plan, router: { enabled: true } } : plan;
+        if (published) {
+          yield* router.setup({ defaultDomain: "lndo.site" }).pipe(Effect.orDie);
+          yield* router.applyRoutes(plan.routes, routeOwnerFromPlan(recorded)).pipe(Effect.orDie);
+        }
+        const index = appliedPlans.findIndex((item) => item.id === plan.id && item.root === plan.root);
+        if (index === -1) appliedPlans.push(recorded);
+        else appliedPlans[index] = recorded;
+        return result;
+      }),
+  } as const;
+  const router = makeTestRouterService();
   const parent = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-local-")));
   const home = join(parent, "home");
   const xdg = join(home, "xdg");
@@ -278,25 +313,67 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       running.add(command.workspace.id);
     });
   const store = layerAt(paths.roots);
+  const plugins = registryLayer({ app: false, user: false }, bundledPluginModules());
   const runtimeLayer = Layer.mergeAll(
     store,
     BunFileSystem.layer,
     BunProcessRunner.layer,
+    plugins,
+    BunShellRunner.layer(() => {
+      throw new Error("Unexpected interactive shell.");
+    }).pipe(Layer.provide(BunProcessRunner.layer)),
+    Layer.effect(
+      GlobalAppService,
+      Effect.map(FileSystem, (files) =>
+        makeGlobalAppServiceForRoot(Effect.succeed(AbsolutePath.make(paths.globalAppRoot)), files),
+      ),
+    ).pipe(Layer.provide(BunFileSystem.layer)),
     Layer.succeed(ManagedFileService, managed),
     options.services === undefined
       ? Layer.merge(Layer.succeed(LandofileService, landofileService), Layer.succeed(AppPlanner, appPlanner))
       : Layer.merge(
           landofileLayer.pipe(Layer.provide(store)),
-          plannerLayer.pipe(
-            Layer.provide(
-              Layer.merge(
-                registryLayer({ app: false, user: false }, bundledPluginModules()),
-                Layer.succeed(PathsService, paths),
-              ),
-            ),
-          ),
+          plannerLayer.pipe(Layer.provide(Layer.merge(plugins, Layer.succeed(PathsService, paths)))),
         ),
     Layer.succeed(HostEnvironment, environment),
+    Layer.succeed(PathsService, paths),
+    PrivateFileAccessService.layer,
+    Layer.succeed(SecretStore, makeEnvSecretStore({ env: environment })),
+    Layer.succeed(RedactionService, makeRedactionService()),
+    EnvironmentValueResolverLayer.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(SecretStore, makeEnvSecretStore({ env: environment })),
+          Layer.succeed(RedactionService, makeRedactionService()),
+        ),
+      ),
+    ),
+    Layer.succeed(
+      RouterService,
+      RouterService.of({
+        ...router,
+        removeRoutes: (owner) => (options.routes === true ? Effect.void : router.removeRoutes(owner)),
+      }),
+    ),
+    Layer.succeed(
+      BuildOrchestrator,
+      BuildOrchestrator.of({
+        build: <P extends AppPlanBase>(plan: P) => Effect.succeed({ plan, artifacts: new Map() }),
+        buildApp: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      EventService,
+      EventService.of({
+        publish: () => Effect.void,
+        subscribe: () => Stream.die("not used"),
+        subscribeQueue: Effect.die("not used"),
+        waitFor: () => Effect.die("not used"),
+        subscribeWithHistory: () => Effect.never,
+        waitForAny: () => Effect.die("not used"),
+        query: () => Effect.succeed([]),
+      }),
+    ),
     Layer.succeed(InteractionService, interactionService),
     Layer.succeed(ProjectApprovalPrompt, prompt),
     Layer.succeed(
@@ -304,10 +381,28 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       makeTestRuntimeProviderRegistry({
         list: Effect.succeed([provider.id]),
         select: () => Effect.succeed(provider),
+        observeRuntime: Effect.sync(() => {
+          observeCalls += 1;
+        }).pipe(
+          Effect.andThen(provider.list({})),
+          Effect.map((services) => [
+            {
+              providerId: provider.id,
+              runtimeObservation: { state: "running" as const },
+              appliedPlans: [],
+              services,
+              volumes: [],
+            },
+          ]),
+        ),
+        appliedStateInventory: () => Effect.succeed({ plans: [...appliedPlans], unreadable: [] }),
         resolveAppliedPlan: (root, _app, lookup) =>
-          Effect.sync(() =>
-            root === AbsolutePath.make(workspaceRoot) && lookup === "exact" ? appliedPlan() : undefined,
-          ),
+          Effect.sync(() => {
+            if (lookup !== "exact") return undefined;
+            const recorded = appliedPlans.find((plan) => plan.root === root);
+            if (recorded !== undefined) return recorded;
+            return root === AbsolutePath.make(workspaceRoot) ? appliedPlan() : undefined;
+          }),
       }),
     ),
   );
@@ -315,7 +410,8 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
   const context = await Effect.runPromise(
     Layer.build(runtimeLayer).pipe(Effect.provideService(Scope.Scope, runtimeScope)),
   );
-  const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provide(effect, context);
+  const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(Effect.provide(effect, context), HostProviderOverride, provider.id);
 
   const gitCapability: WorkspaceGitCapability = {
     repository: (root) => provide(repository(host, root)),
@@ -460,6 +556,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     commit,
     host,
     paths,
+    observeCalls: () => observeCalls,
     repositoryPin,
     workspaceState,
     checkoutCommand,
