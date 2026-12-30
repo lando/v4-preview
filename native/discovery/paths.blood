@@ -34,6 +34,13 @@ priv fn location(key: str, fallback: str) -> str needs { std.sys.Env } {
     std.path.normalize(if nested.is_empty() { fallback.clone() } else { nested })
 }
 
+pub fn system_root() -> Option<str> needs { std.sys.Env } {
+    let direct = variable("LANDO_SYSTEM_PLUGIN_ROOT", "")
+    let system = variable("LANDO_CONFIG__SYSTEM_PLUGIN_ROOT", variable("LANDO_SYSTEM_PLUGIN_ROOT", "/usr/local/share/lando"))
+    if !direct.is_empty() && direct != system { return .None }
+    .Some(std.path.normalize(system))
+}
+
 pub fn roots() -> Option<Roots> needs { std.sys.Env } {
     let home = variable("HOME", variable("USERPROFILE", "."))
     let support = "$home/Library/Application Support/Lando"

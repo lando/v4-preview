@@ -1,0 +1,153 @@
+namespace lando
+
+priv struct PluginOptions {
+    scope: sdk.PluginScope = .User
+    trust: bool = false
+    words: Vec<str> = []
+    argv: Vec<str> = []
+}
+
+priv fn plugin_options(id: str, rest: Vec<str>) -> PluginOptions fails { sdk.PluginError } {
+    let opts = PluginOptions {}
+    let scoped = false
+    let passthrough = false
+    for word in rest {
+        if passthrough { opts.argv.push(word.clone()); continue }
+        if word == "--" && id == "meta:plugin:test" { passthrough = true; continue }
+        if word == "--trust" && !opts.trust && (id == "meta:plugin:add" || id == "meta:plugin:link") {
+            opts.trust = true
+        } else if word.starts_with("--scope=") && !scoped &&
+            (id == "meta:plugin:add" || id == "meta:plugin:remove" || id == "meta:plugin:trust") {
+            scoped = true
+            opts.scope = match word {
+                "--scope=user" => .User,
+                "--scope=app" => .App,
+                "--scope=system" => .System,
+                _ => fail .Scope,
+            }
+        } else if word.starts_with("-") || word.is_empty() { fail .Arguments }
+        else { opts.words.push(word.clone()) }
+    }
+    opts
+}
+
+priv fn local_package(raw: str) -> str needs { std.sys.Fs } fails { sdk.PluginError } {
+    if std.path.is_abs(raw) { return std.path.normalize(raw) }
+    if raw.contains(":") || raw.starts_with("@") || raw.ends_with(".git") { fail .Remote }
+    let cwd = std.sys.Fs.resolve(".") ?? fail .Storage
+    std.path.normalize(std.path.join(cwd, raw))
+}
+
+priv fn manage_plugin(id: str, roots: sdk.PluginRoots, opts: PluginOptions) -> str
+    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
+    let words = opts.words
+    if id == "meta:plugin:list" && words.is_empty() || id == "meta:plugin:trust" && words == ["list"] {
+        let rows = selected_plugins(roots)?.list()
+        if id == "meta:plugin:trust" { rows.retain { row => row.trusted } }
+        return std.json.encode(rows)
+    }
+    if id == "meta:plugin:plan" && words.is_empty() {
+        let plugins = selected_plugins(roots)?
+        return provide { sdk.InstalledTypes(move plugins) } { plugin_plan(roots)? }
+    }
+    if id == "meta:plugin:test" && words.len() <= 1 {
+        return std.json.encode(sdk.test_plugin(local_package(words.get(0) ?? ".")?, opts.argv)?)
+    }
+    if id == "meta:plugin:add" && words.len() == 1 || id == "meta:plugin:link" && words.len() <= 1 {
+        let path = local_package(words.get(0) ?? ".")?
+        return std.json.encode(sdk.install_plugin(roots, sdk.Install {
+            path, scope: opts.scope, link: id == "meta:plugin:link", trust: opts.trust,
+        })?)
+    }
+    let action: sdk.PluginEdit = if id == "meta:plugin:trust" && words.len() == 2 && words[0] == "revoke" {
+        .Revoke
+    } else if words.len() == 1 {
+        match id {
+            "meta:plugin:remove" => .Remove,
+            "meta:plugin:unlink" => .Unlink,
+            "meta:plugin:trust" => .Grant,
+            _ => fail .Arguments,
+        }
+    } else { fail .Arguments }
+    let name = words[words.len()-1].clone()
+    sdk.edit_plugin(roots, sdk.Edit { name: name.clone(), scope: opts.scope, action })?
+    std.json.encode(name)
+}
+
+priv fn plugin_failure(id: str, inv: Invocation, error: sdk.PluginError) -> support.Response {
+    let remedy = match error {
+        .Manifest => "Check plugin.json and index.js against the native plugin contract.",
+        .Archive => "Use an intact tar or tar.gz with regular files and safe relative paths.",
+        .UnsupportedApi => "Use native plugin API 2.",
+        .Capability => "Remove requested capabilities. Native commands have no host access.",
+        .Remote => "Network installation is unavailable. Supply a local directory or tarball.",
+        .Storage => "Check plugin roots, file ownership, permissions, links and size limits.",
+        .ConcurrentChange => "The registry changed. Check plugin:list before retrying.",
+        .Missing => "Check the name and scope with plugin:list.",
+        .AlreadyInstalled => "Remove or unlink the existing registration first.",
+        .WrongKind => "Use plugin:unlink for a link or plugin:remove for a copy.",
+        .Scope => "Check the scope and roots. Link and install-time trust require user scope.",
+        .Untrusted => "Review plugin:list, then run plugin:trust NAME with the matching scope.",
+        .Collision => "Remove the conflicting contribution or choose a different name.",
+        .Arguments => "Check command help and the argument size limit.",
+        .Engine => "Use a Linux x64 build with the supervised plugin worker.",
+        .Execution => "Check the function and its printable string result with plugin:test.",
+        .Limit => "Reduce plugin CPU time, memory use or output size.",
+        .Document => "Check .lando.yml, the selected service types and their trust status.",
+    }
+    let tag = "${error}Error".replace("PluginError.", "Plugin")
+    if inv.format == "text" { return support.failure("$tag: $remedy", 2) }
+    let doc = ui.Envelope { command: id.clone(), outcome: .Failure(ui.CommandFailure {
+        error: ui.TaggedError { tag, message: "Plugin operation refused.", remediation: remedy },
+    }) }
+    support.Response { text: ui.json_envelope(doc), status: 2 }
+}
+
+priv fn installed_request(target: str, inv: Invocation, host: ui.Host) -> Option<support.Response>
+    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Env, std.sys.Fs, InstalledRegistry } fails { sdk.PluginError } {
+    if target.starts_with("meta:plugin:") {
+        let opts = plugin_options(target, inv.rest)?
+        let result = manage_plugin(target, plugin_roots()?, opts)?
+        return .Some(support.line(if inv.format == "json" { support.envelope(target, true, result) } else { result }))
+    }
+    let plugins = selected_plugins(plugin_roots()?)?
+    if target == "--all" { return .Some(observed_catalog_page(plugins, inv, host)) }
+    let .Some(command) = plugins.command(target)? else { return .None }
+    if inv.command == "help" || inv.help || inv.json_list {
+        if inv.format == "json" {
+            return .Some(support.line(support.envelope("cli:help", true, std.json.encode(command))))
+        }
+        let page = ui.HelpPage { usage: "lando $target [--] [ARGS...]", summary: command.summary }
+        return .Some(support.line(ui.help(page, inv.policy, host, 0)))
+    }
+    let argv = inv.rest.clone()
+    if (argv.find_index { word => word == "--" }) is .Some(i) { let _ = argv.remove(i) ?? fail .Arguments }
+    let text = plugins.run(target, argv)?
+    if inv.format == "json" { return .Some(support.line(support.envelope(target, true, std.json.encode(text)))) }
+    .Some(support.line(text))
+}
+
+fn plugin_request(inv: Invocation, host: ui.Host) -> Option<support.Response>
+    needs { sdk.PluginStore, sdk.PluginWorker, std.sys.Env, std.sys.Fs, InstalledRegistry } {
+    if inv.version || !inv.fields.is_empty() || inv.format != "text" && inv.format != "json" { return .None }
+    let indirect = inv.command == "help" || inv.help && inv.command.is_empty()
+    if indirect && inv.rest.len() != 1 { return .None }
+    let token = if indirect { inv.rest[0].clone() } else { inv.command.clone() }
+    if !token.contains(":") && !(indirect && token == "--all" && inv.format == "text") { return .None }
+    let id = canonical(token)
+    let target = if id.starts_with("meta:plugin:") && !page_data(id).is_empty() {
+        if indirect || inv.help { return .None }
+        if inv.json_list { return .Some(unsupported(inv)) }
+        id
+    } else {
+        if !id.is_empty() || token != "--all" && occupied_commands().split(" ").contains(token) { return .None }
+        token
+    }
+    match try installed_request(target, inv, host) {
+        .Ok(reply) => reply,
+        .Err(error) => {
+            if target == "--all" { return .None }
+            .Some(plugin_failure(diagnostic_token(target), inv, error))
+        },
+    }
+}

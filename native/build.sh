@@ -5,6 +5,7 @@ toolchain=$PWD/.local/blood
 blood=$toolchain/blood
 [[ -x $blood ]] || { echo 'Run ./setup.sh first.' >&2; exit 1; }
 [[ $("$blood" --version) == "blood 0.0.26 "* ]] || { echo "Expected Blood 0.0.26." >&2; exit 1; }
+if [[ $(uname -s) == Linux ]]; then bash sdk/runtime/build-product.sh; fi
 python3 configure.py
 "$blood" --frozen check
 mkdir -p dist/licenses/blood

@@ -33,7 +33,8 @@ static int local(int fd) {
 
 // Resolve each component from the namespace root. A sticky shared
 // ancestor is allowed only under the same administrative owner as /.
-static int walk(const uint8_t *path, size_t len, int missing) {
+enum directory_use { COMPLETION, PLUGIN_READ, PLUGIN_SYSTEM, PLUGIN_WRITE };
+static int walk_directories(const uint8_t *path, size_t len, int missing, enum directory_use use) {
     if (!path || len < 2 || len > 4095 || path[0] != '/' || path[len-1] == '/' ||
         memchr(path, 0, len) || !lando_admit()) return -1;
     char buf[4096];
@@ -50,6 +51,15 @@ static int walk(const uint8_t *path, size_t len, int missing) {
         struct open_how how = {.flags = O_PATH | O_DIRECTORY | O_CLOEXEC,
                                 .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS};
         int child = syscall(SYS_openat2, fd, part, &how, sizeof(how));
+        if (child < 0 && errno == ENOENT && use == PLUGIN_WRITE) {
+            if (mkdirat(fd, part, 0700) && errno != EEXIST) goto fail;
+            int parent = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            if (parent < 0) goto fail;
+            int synced = fsync(parent);
+            close(parent);
+            if (synced) goto fail;
+            child = syscall(SYS_openat2, fd, part, &how, sizeof(how));
+        }
         if (child < 0) {
             if (missing && errno == ENOENT) return fd;
             goto fail;
@@ -60,14 +70,22 @@ static int walk(const uint8_t *path, size_t len, int missing) {
         if (!local(fd) || fstat(fd, &st)) goto fail;
         int admin = st.st_uid == root.st_uid || st.st_uid == 0;
         if (!admin && st.st_uid != geteuid()) goto fail;
-        if ((st.st_mode & 022) && !(admin && (st.st_mode & S_ISVTX))) goto fail;
-        if (!next && (missing || st.st_uid != geteuid() || (st.st_mode & 022))) goto fail;
+        // Plugin roots can live under group projects. Every component is
+        // owner-checked; neither the store nor its parent may be shared.
+        int project = use != COMPLETION && next && strchr(next, '/') &&
+            st.st_uid == geteuid() && st.st_gid == getegid() && !(st.st_mode & 002);
+        if ((st.st_mode & 022) && !(admin && (st.st_mode & S_ISVTX)) && !project) goto fail;
+        if (!next && (missing || (use != PLUGIN_SYSTEM && st.st_uid != geteuid()) || (st.st_mode & 022))) goto fail;
         part = next;
     }
     return fd;
 fail:
     close(fd);
     return -1;
+}
+
+static int walk(const uint8_t *path, size_t len, int missing) {
+    return walk_directories(path, len, missing, COMPLETION);
 }
 
 static int owned_dir(int parent, const char *leaf) {

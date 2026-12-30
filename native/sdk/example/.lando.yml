@@ -1,0 +1,9 @@
+name: garden-demo
+services:
+  web:
+    type: garden
+  preview:
+    type: garden
+    image: nginx:stable
+    port: 8080
+    depends_on: [web]

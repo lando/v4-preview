@@ -1,0 +1,9 @@
+{
+  "api": 2,
+  "name": "my-plugin",
+  "version": "1.0.0",
+  "capabilities": [],
+  "serviceTypes": [{ "id": "myweb", "image": "httpd:alpine", "port": 80 }],
+  "commands": [{ "id": "myweb:hello", "summary": "Say hello." }],
+  "entry": "index.js"
+}

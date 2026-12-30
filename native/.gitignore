@@ -5,3 +5,4 @@
 /cli/stamp.blood
 __pycache__/
 /cli/catalog.blood
+/cli/sdk_engine/

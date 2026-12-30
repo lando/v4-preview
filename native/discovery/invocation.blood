@@ -35,9 +35,7 @@ priv fn startup_roots(frame: support.EnvironmentNames, opt_out: support.Telemetr
         if value is .Some(path) && (!path.starts_with("/") || !safe_text(path) ||
             path != std.path.normalize(path) || path == "/") { return .None }
     }
-    let direct = variable("LANDO_SYSTEM_PLUGIN_ROOT", "")
-    let system = variable("LANDO_CONFIG__SYSTEM_PLUGIN_ROOT", variable("LANDO_SYSTEM_PLUGIN_ROOT", "/usr/local/share/lando"))
-    if !direct.is_empty() && direct != system { return .None }
+    let .Some(system) = system_root() else { return .None }
     let .Some(p) = roots() else { return .None }
     let paths = with_installation(p, Installation { system_plugin_root: system.clone(),
         environment_names: keys, complete: true })

@@ -82,23 +82,28 @@ if Path("cli/recipes.blood").is_file():
     stage_member("app")
 
 catalog = json.loads(Path("catalog.json").read_text())
-# This native-only SDK diagnostic is distinct from the frozen TS catalog.
-native_diagnostic = Path("cli/installed_registry.blood").is_file()
-native_id, native_alias = "meta:plugin:inspect", "plugin:inspect"
-run_id, run_alias = "meta:plugin:run", "plugin:run"
-native_evaluator = native_diagnostic and Path("cli/sdk_engine/enabled.h").is_file()
-native_spellings = {native_id, native_alias} if native_diagnostic else set()
-if native_evaluator:
-    native_spellings.update((run_id, run_alias))
+# Native plugin commands use the same catalog and collision checks as core.
+native_plugins = {
+    "add": ("PATH [--trust] [--scope=user|system|app]", "Install a native plugin from a directory or tarball."),
+    "link": ("[PATH] [--trust]", "Use a local plugin checkout without copying it."),
+    "unlink": ("NAME", "Stop using a linked plugin checkout."),
+    "list": ("", "List the selected plugin versions, digests and trust status."),
+    "plan": ("", "Resolve the current app with trusted plugin service types."),
+    "remove": ("NAME [--scope=user|system|app]", "Remove a plugin and revoke its grant."),
+    "test": ("[PATH] [-- ARGS...]", "Test a local plugin without installing it."),
+    "trust": ("NAME|list|revoke NAME [--scope=user|system|app]", "Manage content-bound native plugin grants."),
+} if Path("cli/installed_registry.blood").is_file() else {}
+for verb in native_plugins:
+    canonical, alias = f"meta:plugin:{verb}", f"plugin:{verb}"
+    if any(alias in row or canonical in row for row in catalog["commands"] if row[0] != canonical):
+        raise SystemExit(f"Native plugin command collides with the reference catalog: {alias}")
+    row = next((row for row in catalog["commands"] if row[0] == canonical), None)
+    if row is None:
+        catalog["commands"].append([canonical, alias])
+    elif alias not in row:
+        row.append(alias)
 aliases = {alias for row in catalog["commands"] for alias in row[1:]}
-if native_spellings & ({row[0] for row in catalog["commands"]} | aliases | catalog["builtins"].keys()):
-    raise SystemExit("Native SDK diagnostic collides with the reference catalog")
-aliases.update(native_spellings)
 commands = "\n".join(" ".join(row) for row in catalog["commands"])
-if native_diagnostic:
-    commands += f"\n{native_id} {native_alias}"
-if native_evaluator:
-    commands += f"\n{run_id} {run_alias}"
 
 
 def literal(text):
@@ -117,34 +122,15 @@ with open("cli/catalog.blood", "w") as out:
     print("fn aliases() -> str { " + literal(commands) + " }\n", file=out)
     print("fn page_data(topic: str) -> str {", file=out)
     pages = {**catalog["pages"], **catalog["builtins"]}
-    if native_diagnostic:
-        summary = "Inspect pinned installed command metadata (native SDK diagnostic)."
-        pages[native_id] = dict(
-            usage=("lando plugin:inspect COMMAND [--input=TEXT] --format=json"
-                   if native_evaluator else "lando plugin:inspect COMMAND --format=json"),
-            sections=[],
-            summary=summary,
-            destructive="",
-            footer=["Requires an eligible Linux registry observation and a visible canonical command.",
-                    "Reports manifest and entry digests.",
-                    "Eligible SDK v1 entries include a one-invocation confirmation challenge." if native_evaluator
-                    else "Execution is unavailable."],
-        )
-        diagnostics = [dict(term=native_alias, summary=summary, aside="")]
-        if native_evaluator:
-            run_summary = "Run one zero-capability native SDK v1 command after explicit confirmation."
-            pages[run_id] = dict(
-                usage="lando plugin:run COMMAND --confirm=CHALLENGE [--input=TEXT] --format=json",
-                sections=[], summary=run_summary, destructive="",
-                footer=["Use the exact challenge printed by plugin:inspect.",
-                        "Confirmation applies only to this invocation and is never saved."],
-            )
-            diagnostics.append(dict(term=run_alias, summary=run_summary, aside=""))
+    if native_plugins:
+        diagnostics = []
+        for verb, (args, summary) in native_plugins.items():
+            token = f"plugin:{verb}"
+            pages[f"meta:{token}"] = dict(usage=f"lando {token} {args}".strip(), sections=[],
+                                           summary=summary, destructive="", footer=[])
+            diagnostics.append(dict(term=token, summary=summary, aside=""))
         plugin = pages["plugin"]
-        pages["plugin"] = {**plugin, "sections": [*plugin["sections"], dict(
-            title="NATIVE SDK DIAGNOSTICS", intro="",
-            rows=diagnostics,
-        )]}
+        pages["plugin"] = {**plugin, "sections": [dict(title="NATIVE PLUGINS", intro="", rows=diagnostics)]}
     for topic, page in pages.items():
         # Help is built solely from reviewed static text. Reject control bytes
         # before encoding can conceal them in the generated raw string.
@@ -167,8 +153,12 @@ RESERVED = {
 
 # The product owns direct help for compiled commands. A standalone fixture
 # with its own dispatcher can register the same IDs for isolated comparisons.
-plugin_ids = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys()
+plugin_ids = {row[0] for row in catalog["commands"]} - catalog["builtins"].keys() - {
+    f"meta:plugin:{verb}" for verb in native_plugins
+}
 occupied = aliases | catalog["builtins"].keys() | catalog["pages"].keys() | RESERVED
+occupied.update(f"meta:plugin:{verb}" for verb in native_plugins)
+RESERVED.update(f"meta:plugin:{verb}" for verb in native_plugins)
 if Path("cli/help.blood").is_file():
     RESERVED.update(plugin_ids)
 

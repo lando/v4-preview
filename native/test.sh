@@ -9,6 +9,11 @@ python3 test-authored.py "$@"
 python3 test-lint.py "$@"
 python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
+    if [[ $(uname -m) == x86_64 && ${LANDO_BUILD_SDK_ENGINE:-on} != off ]]; then
+        python3 -B sdk/test/native_plugins.py dist/lando
+        clang -O2 sdk/runtime/test-worker.c cli/raw_observation.c -o .local/test-sdk-worker
+        .local/test-sdk-worker
+    fi
     python3 -B test-create-hugo.py
     python3 -B test-init-empty.py
     python3 -B test-stock-publication.py --native

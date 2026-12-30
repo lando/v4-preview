@@ -23,7 +23,9 @@ fn canonical(token: str) -> str {
     ""
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response
+    needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty,
+        InstalledRegistry, sdk.PluginStore, sdk.PluginWorker } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -55,7 +57,8 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         }
         return version_conflict(inv)
     }
-    if metadata_help(args, inv, host, observation) is .Some(answer) { return answer }
+    if plugin_request(inv, host) is .Some(answer) { return answer }
+    if metadata_help(args, inv, host) is .Some(answer) { return answer }
     if inv.command == "experimental:config:fold" { return fold(inv) }
     if inv.help && inv.rest.is_empty() && !inv.command.is_empty() && inv.command != "help" &&
         inv.format == "text" {
@@ -150,7 +153,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
     }
     // Discovery owns the protocol stream. Never parse the words being completed.
     if !args.is_empty() && args[0] == "__internal:complete" {
-        let installed = provide { EnvironmentNames, InstalledRegistry } { installed_first_word(args) }
+        let installed = provide { InstalledRegistry, PluginStorage } { installed_first_word(args) }
         if installed is .Some(reply) {
             return if (try std.sys.Stdio.write_out(reply)).is_ok() { 0 } else { 1 }
         }
@@ -175,14 +178,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         // Bare help in core/bin/lando.ts uses only the physical stdout width.
         if args[0] == "-h" || args[0] == "--help" { host.columns = "" }
     }
-    let installed: Option<support.Response> = if args == ["help", "--all"] || args == ["help", "--all", "--format=text"] {
-        provide { EnvironmentNames, InstalledRegistry } {
-            let inv = parse(args, host)
-            if inv.error.is_empty() { installed_catalog(inv, host) } else { Option.None }
-        }
-    } else { .None }
-    let declared = provide { EnvironmentNames, InstalledRegistry } { installed_declaration_help(args, host) }
-    // An unavailable observation leaves ordinary help resolution in charge.
     let response = if destroy_preview_args(args) {
         provide { CompletionSymbols } { destroy_preview() }
     } else if info_request is .Some(services) {
@@ -193,14 +188,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         }
     } else if start_preview_route is .Some(request) {
         provide { EnvironmentNames, CompletionSymbols, StartStateSymbols } { start_preview(request) }
-    } else if (args.len() == 3 || args.len() == 4 && args[2].starts_with("--input=")) && (args[0] == "plugin:inspect" || args[0] == "meta:plugin:inspect") && args[args.len()-1] == "--format=json" {
-        let input: Option<str> = if args.len() == 4 { .Some(args[2].clone()) } else { .None }
-        provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { inspect_installed_cli(args[1], input) }
-    } else if (args.len() == 4 || args.len() == 5 && args[3].starts_with("--input=")) && (args[0] == "plugin:run" || args[0] == "meta:plugin:run") && args[args.len()-1] == "--format=json" {
-        let input: Option<str> = if args.len() == 5 { .Some(args[3].clone()) } else { .None }
-        provide { EnvironmentNames, InstalledRegistry, SdkEvaluator } { run_installed_cli(args[1], args[2], input) }
     } else {
-        installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } { dispatch(args, host, .None) }
+        provide { EnvironmentNames, RawObservation, WorktreeGit, InstalledRegistry, PluginStorage,
+            SdkEvaluator, SupervisedWorker } { dispatch(args, host) }
     }
     let terminal = ui.committer()
     if response.silent { return terminal.commit([], response.status) }

@@ -3,8 +3,9 @@ Package {
     entry: "lando.main"
     caps: [.Stdio, .Env, .Fs, .Tty]
     ffi: Ffi {
-        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1", "lando_raw_document_v1", "lando_admit", "lando_source", "lando_directory", "lando_tooling", "lando_generation_status", "lando_static_cache_create", "lando_installed_read_v1", "lando_worktree_v1", "lando_worktree_source_v1", "lando_doctor_open", "lando_doctor_check", "lando_doctor_close", "lando_doctor_clock", "lando_app_info_open", "lando_sdk_evaluator_v1", "lando_sdk_evaluate_v1", "lando_start_state_v1", "lando_sdk_worker_v1", "lando_edit_observe_v1", "lando_edit_commit_v1"]
+        symbols: ["lando_environment_names_v1", "lando_raw_missing_v1", "lando_raw_document_v1", "lando_admit", "lando_source", "lando_directory", "lando_tooling", "lando_generation_status", "lando_static_cache_create", "lando_plugin_read", "lando_plugin_capture", "lando_plugin_replace", "lando_plugin_document", "lando_worktree_v1", "lando_worktree_source_v1", "lando_doctor_open", "lando_doctor_check", "lando_doctor_close", "lando_doctor_clock", "lando_app_info_open", "lando_sdk_evaluator_v1", "lando_sdk_evaluate_v1", "lando_start_state_v1", "lando_sdk_worker_v1", "lando_edit_observe_v1", "lando_edit_commit_v1"]
         common: Link { c_sources: ["names.c", "raw_observation.c", "completion_lookup.c", "worktree_git.c", "doctor_host.c", "sdk_eval.c", "config_edit.c"] }
+        linux: Link { lib_dirs: ["sdk_engine"], libs: ["quickjs", "m"] }
     }
     deps: [
         Dep { name: "templates", caps: [.Stdio], allow_ffi: true }
