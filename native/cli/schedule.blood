@@ -57,7 +57,7 @@ priv fn schedule_error(
     message: str,
     remediation: str,
     extra: Vec<ui.Detail>,
-) -> support.Response {
+) -> support.Response needs { std.sys.Env } {
     let command = "schedule:run"
     let result = support.envelope(command, false, error)
     if inv.format == "json" { return support.Response { text: result, status } }
@@ -74,10 +74,17 @@ priv fn schedule_error(
         primary: ui.Failure { code: tag.clone(), body: message.clone(), remediation: remediation.clone(), extra: extra.clone() },
         command_id: command,
     }
+    match discovery.roots() {
+        .Some(roots) => {
+            report.cache_dir = roots.cache.clone()
+            report.logs_dir = "${roots.cache}/logs"
+        },
+        .None => {},
+    }
     support.failure(ui.plain_report(report), status)
 }
 
-priv fn schedule_input_error(inv: Invocation, required: bool) -> support.Response {
+priv fn schedule_input_error(inv: Invocation, required: bool) -> support.Response needs { std.sys.Env } {
     let error = ""
     let message = ""
     let remediation = ""
@@ -90,7 +97,12 @@ priv fn schedule_input_error(inv: Invocation, required: bool) -> support.Respons
         remediation = "Remove raw arguments."
         error = "{\"_tag\":\"CommandInputValidationError\",\"message\":${schedule_quote(message)},\"remediation\":\"Remove raw arguments.\",\"reason\":\"strict\",\"target\":\"schedule:run\",\"field\":\"raw\",\"kind\":\"arg\"}"
     }
-    schedule_error(inv, 2, error, "CommandInputValidationError", message, remediation, [])
+    let details = Vec.new<ui.Detail>()
+    details.push(ui.Detail { key: "target", value: "schedule:run" })
+    details.push(ui.Detail { key: "field", value: if required { "name" } else { "raw" } })
+    details.push(ui.Detail { key: "kind", value: "arg" })
+    details.push(ui.Detail { key: "reason", value: if required { "required" } else { "strict" } })
+    schedule_error(inv, 2, error, "CommandInputValidationError", message, remediation, details)
 }
 
 priv fn schedule_project_jobs(doc: config.Document, root: u64) -> Vec<(str, str)> {

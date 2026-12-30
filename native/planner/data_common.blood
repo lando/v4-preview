@@ -188,10 +188,6 @@ pub fn assert_bind_variable(name: str, environment: Map<str, std.json.Value>, ke
                 "Set port: ${pair.1} instead; Lando sets ${key} from port:."))
         },
         .None => {
-            let _shown = match raw {
-                .Str { value } => "\"${value}\"",
-                _ => "this value",
-            }
             .Some(env_key_issue(name.clone(), key.clone(),
                 "${key} requires literal text with a wildcard bind address and a TCP port from 1 to 65535.",
                 "Remove it and set port: ${planned} instead."))

@@ -2,15 +2,39 @@ namespace landofile
 
 pub enum Chunk {
     Text(str),
-    Value(Expr),
+    Value { expr: Expr, line: u64, column: u64 },
     If { pred: Expr, yes: Vec<Chunk>, no: Vec<Chunk> },
     For { item: str, key: str, collection: Expr, body: Vec<Chunk> },
 }
 
+priv fn offset_loc(source: str, offset: u64) -> (u64, u64) {
+    let line = 1u64
+    let column = 1u64
+    let i = 0u64
+    while i < offset && i < source.len() {
+        if source.byte(i) == '\n' {
+            line += 1
+            column = 1
+        } else { column += 1 }
+        i += 1
+    }
+    (line, column)
+}
+
+priv fn step(text: str, i: u64) -> u64 {
+    if i >= text.len() { return i }
+    let b = text.byte(i)
+    if b < 128 { return i + 1 }
+    if b >= 194 && b < 224 { return i + 2 }
+    if b >= 224 && b < 240 { return i + 3 }
+    if b >= 240 && b < 245 { return i + 4 }
+    i + 1
+}
+
 pub fn scan_env_text(text: str, mut names: Vec<str>) {
     let i = 0u64
-    while i + 4 < text.len() {
-        if text[i..text.len()].starts_with("env.") {
+    while i < text.len() {
+        if text.matches_at(i, "env.") {
             let j = i + 4
             if j < text.len() && ident_start(text.byte(j)) {
                 j += 1
@@ -21,7 +45,7 @@ pub fn scan_env_text(text: str, mut names: Vec<str>) {
                 continue
             }
         }
-        i += 1
+        i = step(text, i)
     }
 }
 
@@ -98,8 +122,8 @@ priv fn close_tag(source: str, start: u64) -> Option<(u64, bool)> {
         }
         if b == '"' || b == '\'' { quote = b; i += 1; continue }
         if paren == 0 && bracket == 0 && brace == 0 {
-            if source[i..source.len()].starts_with("-}}") { return .Some((i, true)) }
-            if source[i..source.len()].starts_with("}}") { return .Some((i, false)) }
+            if source.matches_at(i, "-}}") { return .Some((i, true)) }
+            if source.matches_at(i, "}}") { return .Some((i, false)) }
         }
         if b == '(' { paren += 1 }
         if b == ')' && paren > 0 { paren -= 1 }
@@ -162,13 +186,13 @@ priv fn parse_chunks(source: str) -> Vec<Chunk> fails { Error } {
     let in_else = false
     let i = 0u64
     while i < source.len() {
-        if !source[i..source.len()].starts_with("{{") {
+        if !source.matches_at(i, "{{") {
             let start = i
-            while i < source.len() && !source[i..source.len()].starts_with("{{") { i += 1 }
+            while i < source.len() && !source.matches_at(i, "{{") { i = step(source, i) }
             body.push(Chunk.Text(source[start..i].clone()))
             continue
         }
-        if source[i..source.len()].starts_with("{{{{") {
+        if source.matches_at(i, "{{{{") {
             body.push(Chunk.Text("{{"))
             i += 4
             continue
@@ -238,7 +262,14 @@ priv fn parse_chunks(source: str) -> Vec<Chunk> fails { Error } {
         } else if tag == "if" || tag == "for" || tag.starts_with("else") {
             fail Error.syntax("", "Invalid block tag.", "Use if, else if, else, for, or end.")
         } else {
-            body.push(Chunk.Value(parse_expr(tag)?))
+            let pad = 0u64
+            while begin + pad < end {
+                let b = source.byte(begin + pad)
+                if b != ' ' && b != '\t' && b != '\n' && b != '\r' { break }
+                pad += 1
+            }
+            let loc = offset_loc(source, begin + pad)
+            body.push(Chunk.Value { expr: parse_expr(tag)?, line: loc.0, column: loc.1 })
         }
     }
     if !stack_kind.is_empty() {
@@ -247,34 +278,52 @@ priv fn parse_chunks(source: str) -> Vec<Chunk> fails { Error } {
     body
 }
 
-priv fn render_chunks(chunks: Vec<Chunk>, scope: Scope) -> str fails { Error } {
+priv fn template_fail(file: str, line: u64, column: u64, message: str) -> Error {
+    Error {
+        tag: "LandofileParseError",
+        message: message.clone(),
+        remediation: "Correct the template in $file at line $line.",
+        file: file.clone(),
+        layer: "canonical",
+        line,
+        column,
+    }
+}
+
+priv fn render_eval(file: str, expr: Expr, scope: Scope, line: u64, column: u64) -> std.json.Value fails { Error } {
+    try { eval_expr(expr, scope)? } catch {
+        Error { message, .. } => fail template_fail(file, line, column, message),
+    }
+}
+
+priv fn render_chunks(chunks: Vec<Chunk>, scope: Scope, file: str) -> str fails { Error } {
     let out = ""
     for chunk in chunks {
         match chunk {
             Chunk.Text(s) => out.push(s),
-            Chunk.Value(expr) => out.push(as_text(eval_expr(expr, scope)?)),
+            Chunk.Value { expr, line, column } => out.push(as_text(render_eval(file, expr, scope, line, column)?)),
             Chunk.If { pred, yes, no } => {
-                if truthy(eval_expr(pred, scope)?) {
-                    out.push(render_chunks(yes, scope)?)
+                if truthy(render_eval(file, pred, scope, 0, 0)?) {
+                    out.push(render_chunks(yes, scope, file)?)
                 } else {
-                    out.push(render_chunks(no, scope)?)
+                    out.push(render_chunks(no, scope, file)?)
                 }
             },
             Chunk.For { item, key, collection, body } => {
-                let value = eval_expr(collection, scope)?
+                let value = render_eval(file, collection, scope, 0, 0)?
                 if value is .List(items) {
                     for n in 0..items.len() {
                         let nested = scope
                         nested.vars = object_put(nested.vars, item, items[n].clone())
                         if !key.is_empty() { nested.vars = object_put(nested.vars, key, json_u64(n)) }
-                        out.push(render_chunks(body, nested)?)
+                        out.push(render_chunks(body, nested, file)?)
                     }
                 } else if value is .Object { keys, values } {
                     for n in 0..keys.len() {
                         let nested = scope
                         nested.vars = object_put(nested.vars, item, values[n].clone())
                         if !key.is_empty() { nested.vars = object_put(nested.vars, key, json_str(keys[n])) }
-                        out.push(render_chunks(body, nested)?)
+                        out.push(render_chunks(body, nested, file)?)
                     }
                 } else {
                     fail Error.syntax("", "For blocks require an array or object.", "Pass a list or mapping to for.")
@@ -283,6 +332,10 @@ priv fn render_chunks(chunks: Vec<Chunk>, scope: Scope) -> str fails { Error } {
         }
     }
     out
+}
+
+pub fn render_text_template(file: str, content: str, scope: Scope) -> str fails { Error } {
+    render_chunks(parse_chunks(content)?, scope, file)?
 }
 
 pub fn render_landofile(file: str, content: str, env: Scope) -> str fails { Error } {
@@ -308,12 +361,14 @@ pub fn render_landofile(file: str, content: str, env: Scope) -> str fails { Erro
                 expression: expression.clone(),
             },
     }
-    try { render_chunks(chunks, env)? } catch {
+    try { render_chunks(chunks, env, file)? } catch {
         Error { tag, message, remediation, path, file: err_file, layer, line, column, expression } =>
             fail Error {
-                tag: if tag.is_empty() { "LandofileParseError" } else { tag.clone() },
+                tag: if tag == "LandofileParseError" { tag.clone() } else { "LandofileParseError" },
                 message: message.clone(),
-                remediation: remediation.clone(),
+                remediation: if line > 0 {
+                    "Correct the template in $file at line $line."
+                } else { remediation.clone() },
                 path: path.clone(),
                 file: if err_file.is_empty() { file.clone() } else { err_file.clone() },
                 layer: layer.clone(),

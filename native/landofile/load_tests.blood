@@ -154,7 +154,7 @@ test "from names a missing parent service" {
         let yaml = "name: docs-app\nservices:\n  worker:\n    from: web\n    command: bin/jobs\n"
         let .Err(err) = try compile_yaml(".lando.yml", yaml, "docs-app", Scope {}) else { assert false; return }
         assert err.tag == "LandofileValidationError"
-        assert err.message.contains("parent service")
+        assert err.message.contains("invalid values")
     }
 }
 
@@ -188,4 +188,57 @@ test "template lando renders if and for before yaml" {
         let doc = compile_yaml(".lando.yml", yaml, "template-demo", Scope {})?
         assert doc.value.encode() == "{\"name\":\"template-demo\",\"services\":{\"node-0\":{\"type\":\"node:22\"},\"node-1\":{\"type\":\"node:24\"}}}"
     }
+}
+
+test "an empty secret key is a validation error" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: s\nservices:\n  web:\n    type: node:22\n    environment: { D: \"$${secret:}\" }\n"
+
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
+        assert err.tag == "LandofileValidationError"
+        assert err.message.contains("must include a key")
+    }
+}
+
+test "an invalid secret identifier is a ConfigExpressionError" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: s\nservices:\n  web:\n    type: node:22\n    environment: { E: \"$${secret:a b}\" }\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
+        assert err.tag == "ConfigExpressionError"
+        assert err.message.contains("Invalid secret reference identifier")
+    }
+}
+
+test "secrets outside binding and command sites are refused" {
+    provide { std.sys.MemFs } {
+        let yaml = "name: s\nservices:\n  web: { type: node:22, labels: { a: \"$${secret:X}\" } }\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "s", Scope {}) else { assert false; return }
+        assert err.tag == "LandofileValidationError"
+        assert err.message.contains("not supported")
+    }
+}
+
+test "a whole-file template names the missing value and its line" {
+    provide { std.sys.MemFs } {
+        let yaml = "template: lando\nname: s6\nservices:\n{% if true %}\n  web: { type: node:22 }\n{% endif %}\n{% for x in ['a','b'] %}\n  s{{ x }}: { type: node:22 }\n{% endfor %}\n"
+        let .Err(err) = try compile_yaml(".lando.yml", yaml, "s6", Scope {}) else { assert false; return }
+        assert err.tag == "LandofileParseError"
+        assert err.message.contains("not available")
+        assert err.line == 8
+        assert err.column == 7
+    }
+}
+
+test "each broken utf-8 sequence becomes one replacement character per valid prefix" {
+    let cases: Vec<(Vec<u8>, str)> = [
+        ([110, 58, 32, 255, 254], "n: \u{fffd}\u{fffd}"),
+        ([226, 130, 65], "\u{fffd}A"),
+        ([101, 226, 130], "e\u{fffd}"),
+        ([240, 159, 152], "\u{fffd}"),
+        ([224, 128, 128], "\u{fffd}\u{fffd}\u{fffd}"),
+        ([237, 160, 128], "\u{fffd}\u{fffd}\u{fffd}"),
+        ([244, 144, 128, 128], "\u{fffd}\u{fffd}\u{fffd}\u{fffd}"),
+        ([240, 159, 152, 128, 195, 169], "\u{1f600}\u{e9}"),
+    ]
+    for case in cases { assert utf8_lossy(case.0.clone()) == case.1 }
 }

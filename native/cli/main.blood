@@ -43,9 +43,6 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         return raw_installation(inv, .Select(request))
     }
     let inv = parse(args, host)
-    if inv.command == "app:worktree:create" || inv.command == "app:worktree:list" {
-        return worktree(inv.command, inv)
-    }
     if !inv.error.is_empty() {
         if !inv.value.is_empty() && (inv.flag == "--json" || inv.has_jq ||
             inv.json_list || !inv.fields.is_empty()) { return unsupported(inv) }
@@ -76,6 +73,9 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         let flag = inv.rest[0]
         if unknown_log_flag(flag) { return flag_error(id, flag, inv) }
     }
+    if !id.is_empty() && !inv.rest.contains("--preview") {
+        if command_flags(id, inv) is .Some(error) { return error }
+    }
     if run_registered(id, inv, host) is .Some(response) { return finish(inv, response) }
     if inv.command == "help" || inv.command.is_empty() && (inv.help || inv.rest.is_empty()) {
         if inv.rest.is_empty() && (inv.format == "ndjson" || inv.format == "table") {
@@ -93,19 +93,20 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
         if id.is_empty() { return unknown(token, inv) }
         return unsupported(inv)
     }
+    if id == "app:worktree:create" || id == "app:worktree:list" {
+        if inv.format == "json" { return worktree(id, inv) }
+        return not_implemented(id, inv)
+    }
     if id == "meta:config" {
         if raw_missing_request(args, inv) { return raw_installation(inv, .MissingView) }
         return finish(inv, describe_installation(args, inv))
     }
     if route(key, args) is .Some(status) { return status }
-    if !id.is_empty() {
-        if command_flags(id, inv) is .Some(error) { return error }
-        return not_implemented(id, inv)
-    }
+    if !id.is_empty() { return not_implemented(id, inv) }
     unknown(token, inv)
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock } {
     let args = std.os.args()
     provide { HostSignals } { HostSignals.install() }
     if args == ["__internal:sdk-worker-v1"] {
@@ -118,6 +119,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         }
         return provide { CompletionSymbols, CompletionHost } { discovery.invocation_completion(args, version()) }
     }
+    let host = ui.host()
+    let inv = parse(args, host)
+    if provide { templates.Publication } { run_named_init(inv) } is .Some(status) { return status }
     let bundled_create = templates.owned_bundled_create(args)
     let bundled_init = bundled_init_request(args)
     if !bundled_create.is_none() || !bundled_init.is_none() {
@@ -133,8 +137,6 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty 
         let terminal = ui.committer()
         return terminal.commit([ui.line(.Stdout, reply.text)], reply.status)
     }
-    let host = ui.host()
-    let inv = parse(args, host)
     let scoped: Option<support.Response> = provide { EnvironmentNames, ConfigEditFiles } { scoped_config(inv) }
     if scoped is .Some(response) {
         let terminal = ui.committer()

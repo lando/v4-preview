@@ -75,6 +75,32 @@ priv fn locate(err: Error, node: config.Node, path: Vec<PathPart>) -> Error {
     }
 }
 
+priv fn unsupported_secret(node: config.Node, path: Vec<PathPart>, names: Vec<str>) -> Error {
+    let shown = format_path(path)
+    let message = "Secret references are not supported at $shown."
+    let suggestion = "Use $${secret:...} only in a service environment value, a database password, the content of a top-level secret, an entry of a service's secrets or build.secrets list, a tooling env value, a tooling var env value, or an event step env value, or in the command text of a tooling cmd string or string task shorthand, a tooling cmds step, a tooling var sh command, or an event step command. Write $$$${secret:...} to keep the text literal."
+    if path_key_at(path, 0) == "services" && path_key_at(path, 2) == "command" {
+        let service = path_key_at(path, 1)
+        let name = if names.len() > 0 { names[0].clone() } else { "X" }
+        suggestion = "Set services.$service.environment.$name to the $${secret:...} reference. Write $$$name in the command. The service type runs that string as a shell script. To keep the value out of the environment, list '$${secret:$name}' under services.$service.secrets, then read /run/secrets/$name instead."
+    }
+    Error {
+        tag: "LandofileValidationError",
+        message,
+        remediation: suggestion,
+        path: shown,
+        file: node.file.clone(),
+        layer: node.layer.clone(),
+        line: node.line,
+        column: node.column,
+    }
+}
+
+priv fn path_key_at(path: Vec<PathPart>, i: u64) -> str {
+    if i >= path.len() { return "" }
+    if path[i] is .Key(k) { k.clone() } else { "" }
+}
+
 priv fn shell_error(node: config.Node, path: Vec<PathPart>, name: str, operator: str) -> Error {
     let shown = if operator == "plain" { name.clone() } else { "$name..." }
     let message = "`"
@@ -106,16 +132,34 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             return id
         },
     }
-    if template_is_binding(tpl) {
-        if secret_binding_path(path) { return into_node(mut doc, node, binding_value(tpl)) }
-        return id
+    let before = issues.len()
+    let secrets: Vec<str> = []
+    for piece in tpl.pieces {
+        if piece is .Secret { name } { secrets.push(name.clone()) }
+    }
+    if secrets.len() > 0 {
+        if secret_binding_path(path) {
+            for name in secrets {
+                if !secret_reference_ok(name) {
+                    issues.push(locate(Error.expression(node.file, format_path(path), node.text,
+                        "Invalid secret reference identifier.",
+                        "Use a supported secret store URI or a valid bare identifier."), node, path))
+                }
+            }
+            if issues.len() > before { return id }
+            return into_node(mut doc, node, binding_value(tpl))
+        }
+        if !secret_command_path(path) {
+            issues.push(unsupported_secret(node, path, secrets))
+        }
     }
     if first_shell(tpl) is .Some(piece) {
         if piece is .Shell { name, operator } {
             issues.push(shell_error(node, path, name, operator))
-            return id
         }
     }
+    if issues.len() > before { return id }
+    if secrets.len() > 0 && secret_command_path(path) { return id }
     if template_load_only(tpl) {
         if template_reads_recipe(tpl) && !scope.has_recipe {
             issues.push(Error.expression(node.file, format_path(path), node.text,
@@ -130,9 +174,11 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             },
         }
         if result.is_null() {
-            issues.push(locate(Error.expression(node.file, format_path(path), node.text,
-                "Missing value.",
-                "Supply the missing context value."), node, path))
+            let name = env_missing_name(tpl)
+            let message = if name.is_empty() { "Missing value." } else { "env.$name is not set." }
+            let hint = if name.is_empty() { "Supply the missing context value." }
+                else { "Set $name, or give a default, such as default(env.$name, '0')." }
+            issues.push(Error.expression(node.file, format_path(path), node.text, message, hint))
             return id
         }
         return into_node(mut doc, node, result)
@@ -181,14 +227,14 @@ priv fn eval_sites(mut doc: config.Document, id: u64, scope: Scope, path: Vec<Pa
     id
 }
 
-priv fn collect_env_node(doc: config.Document, id: u64, mut names: Vec<str>) fails { Error } {
+priv fn collect_env_node(doc: config.Document, id: u64, mut names: Vec<str>) {
     let node = doc.nodes[id]
     if node.kind == .String {
-        if has_opener(node.text) { template_env_names(parse_template(node.text)?, mut names) }
+        scan_env_text(node.text, mut names)
         return
     }
     if node.kind == .Object || node.kind == .Array {
-        for child in node.children { collect_env_node(doc, child, mut names)? }
+        for child in node.children { collect_env_node(doc, child, mut names) }
     }
 }
 

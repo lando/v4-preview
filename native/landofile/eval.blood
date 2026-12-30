@@ -14,7 +14,7 @@ pub fn Scope.from_env(names: Vec<str>, values: Vec<str>) -> Scope {
 }
 
 priv fn missing(name: str) -> Error {
-    Error.expression("", "", name, "Missing value \"$name\".", "Supply the missing context value.")
+    Error.expression("", "", name, "$name is not available.", "Supply the missing context value.")
 }
 
 priv fn helper_err(name: str, message: str) -> Error {
@@ -112,8 +112,34 @@ priv fn posix_join(parts: Vec<str>) -> str {
     out
 }
 
+priv fn version_parts(value: str) -> Option<Vec<u64>> {
+    let pieces = value.split(".")
+    if pieces.len() != 3 { return .None }
+    let out: Vec<u64> = []
+    for piece in pieces {
+        let value: Option<u64> = try std.num.parse_u64(piece)
+        let .Some(n) = value else { return .None }
+        out.push(n)
+    }
+    .Some(out)
+}
+
 priv fn call_helper(name: str, args: Vec<std.json.Value>, scope: Scope) -> std.json.Value fails { Error } {
     match name {
+        "semver.satisfies" => {
+            if args.len() != 2 { fail helper_err(name, "semver.satisfies takes 2 arguments.") }
+            let range = as_string(name, args[1])?
+            if !range.starts_with(">=") {
+                fail helper_err(name, "Only a minimum-version constraint is supported.")
+            }
+            let bound = range[2..]
+            let .Some(version) = version_parts(as_string(name, args[0])?) else { return json_bool(false) }
+            let .Some(minimum) = version_parts(bound) else { return json_bool(false) }
+            for i in 0..3 {
+                if version[i] != minimum[i] { return json_bool(version[i] > minimum[i]) }
+            }
+            json_bool(true)
+        },
         "__array" => {
             let list = json_list()
             for a in args { list = list_push(list, a.clone()) }
@@ -450,6 +476,79 @@ pub fn secret_binding_path(path: Vec<PathPart>) -> bool {
     false
 }
 
+pub fn secret_command_path(path: Vec<PathPart>) -> bool {
+    if path_key(path, 0) == "tooling" && path_key(path, 2) == "cmd" && path.len() == 3 { return true }
+    if path_key(path, 0) == "tooling" && path.len() == 2 { return true }
+    if path_key(path, 0) == "tooling" && path_key(path, 2) == "cmds" {
+        if path.len() == 4 && path_index(path, 3) { return true }
+        if path.len() == 5 && path_index(path, 3) && path_key(path, 4) == "cmd" { return true }
+    }
+    if path_key(path, 0) == "tooling" && path_key(path, 2) == "vars" && path_key(path, 4) == "sh" &&
+        path.len() == 5 { return true }
+    if path_key(path, 0) == "events" && path_index(path, 2) {
+        if path.len() == 3 { return true }
+        if path.len() == 4 && (path_key(path, 3) == "cmd" || path_key(path, 3) == "defer") { return true }
+    }
+    false
+}
+
+pub fn secret_reference_ok(name: str) -> bool {
+    if name.trim() != name || name == ".." { return false }
+    let ok = true
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
+            b == '_' || b == '.' || b == '-' { continue }
+        ok = false
+        break
+    }
+    if ok && !name.is_empty() { return true }
+    let sep = name.find("://") ?? name.len()
+    if sep == 0 || sep + 3 >= name.len() { return false }
+    let scheme = name[0..sep].clone()
+    if scheme.len() == 0 || scheme.byte(0) < 'a' || scheme.byte(0) > 'z' { return false }
+    for i in 1..scheme.len() {
+        let b = scheme.byte(i)
+        if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' { continue }
+        return false
+    }
+    let key = name[sep+3..name.len()].clone()
+    let q = key.find("?") ?? key.len()
+    let path = key[0..q].clone()
+    if q < key.len() {
+        let query = key[q..key.len()].clone()
+        if !query.starts_with("?") { return false }
+        let eq = query.find("=") ?? query.len()
+        if eq == query.len() { return false }
+        let attr = query[1..eq].clone()
+        let value = query[eq+1..query.len()].clone()
+        if attr.is_empty() || attr.byte(0) < 'a' || attr.byte(0) > 'z' { return false }
+        for i in 1..attr.len() {
+            let b = attr.byte(i)
+            if b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '-' { continue }
+            return false
+        }
+        for i in 0..value.len() {
+            let b = value.byte(i)
+            if b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
+                b == '_' || b == '.' || b == '-' { continue }
+            return false
+        }
+    }
+    let parts = path.split("/")
+    if parts.len() < 2 || parts.len() > 4 { return false }
+    for part in parts {
+        if part.trim().is_empty() || part.trim() == ".." { return false }
+        for i in 0..part.len() {
+            let b = part.byte(i)
+            if b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' ||
+                b == '_' || b == '.' || b == '-' || b == ' ' { continue }
+            return false
+        }
+    }
+    true
+}
+
 pub fn template_is_binding(tpl: Template) -> bool {
     let secrets = 0u64
     for piece in tpl.pieces {
@@ -496,6 +595,19 @@ pub fn template_has_shell(tpl: Template) -> bool {
         if piece is .Shell { .. } { return true }
     }
     false
+}
+
+pub fn env_missing_name(tpl: Template) -> str {
+    if tpl.pieces.len() != 1 { return "" }
+    if tpl.pieces[0] is .Code(expr) {
+        if expr is .Path { head, segs } {
+            if head == "env" && segs.len() == 1 {
+                if segs[0] is .Prop(name) { return name.clone() }
+                if segs[0] is .Key(name) { return name.clone() }
+            }
+        }
+    }
+    ""
 }
 
 pub fn first_shell(tpl: Template) -> Option<Piece> {

@@ -1,0 +1,171 @@
+namespace trust
+
+fn corrupt(bucket: state.Bucket) -> state.StoreError {
+    let path = bucket.key()
+    state.StoreError {
+        reason: "decode", path, message: "The approval record is corrupt.",
+        remediation: "Restore a safe backup or remove the corrupt approval file and review again.",
+        stored_version: 0, supported_version: 0,
+    }
+}
+
+fn string_at(value: state.Json, key: str) -> Option<str> {
+    let .Some(field) = value.get(key) else { return .None }
+    field.as_str_value()
+}
+
+fn put(key: str, value: str) -> state.Field { state.Field { key: key.clone(), value: .Str(value.clone()) } }
+
+fn parse_project(row: state.Json) -> Option<ProjectRecord> {
+    .Some(ProjectRecord {
+        canonical_root: string_at(row, "canonicalRoot") ?? return .None,
+        scope: string_at(row, "scope") ?? return .None,
+        digest: digest_from_hex(string_at(row, "digest") ?? return .None) ?? return .None,
+    })
+}
+
+fn project_payload(rows: Vec<ProjectRecord>) -> state.Json {
+    let out: Vec<state.Json> = []
+    for row in rows {
+        out.push(.Obj([put("canonicalRoot", row.canonical_root), put("scope", row.scope), put("digest", row.digest.text())]))
+    }
+    .List(out)
+}
+
+fn decode_project(bucket: state.Bucket, previous: Option<state.Json>) -> Result<Vec<ProjectRecord>, state.StoreError> {
+    let .Some(value) = previous else { return .Ok([]) }
+    let .List(items) = value else { return .Err(corrupt(bucket)) }
+    let out: Vec<ProjectRecord> = []
+    for row in items {
+        let .Some(parsed) = parse_project(row) else { return .Err(corrupt(bucket)) }
+        out.push(parsed)
+    }
+    .Ok(out)
+}
+
+pub fn read_projects(paths: state.Paths) -> Result<Vec<ProjectRecord>, state.StoreError>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.project_approval_bucket(paths)
+    decode_project(bucket, bucket.read()?)
+}
+
+pub fn check_project(paths: state.Paths, request: ProjectRequest) -> Decision
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let rows: Records = match read_projects(paths) { .Ok(rows) => .Project(rows), .Err(error) => .Unavailable(error) }
+    if !root_is_current(request.root) { return .Refused(root_changed(request.root.path())) }
+    decide(.Project(request.clone()), rows)
+}
+
+fn flatten(request: ProjectRequest, grants: Vec<ProjectGrant>) -> Vec<ProjectRecord> {
+    let out: Vec<ProjectRecord> = []
+    for grant in grants {
+        for row in project_rows(request.root.path(), grant) {
+            if !out.contains(row) { out.push(row.clone()) }
+        }
+    }
+    out
+}
+
+fn equivalent_rows(a: Vec<ProjectRecord>, b: Vec<ProjectRecord>) -> bool {
+    a.len() == b.len() && a.all { row => b.contains(row) }
+}
+
+fn project_update(rows: Vec<ProjectRecord>, intent: ProjectIntent, wanted: Vec<ProjectRecord>) -> state.Change {
+    let request = intent.request.clone()
+    let replacing = request.mode == .Replace
+    let added = flatten(request, intent.missing)
+    let renewed: Vec<ProjectRecord> = []
+    for row in wanted {
+        for candidate in covering(row, replacing) {
+            if rows.contains(candidate) && !renewed.contains(candidate) { renewed.push(candidate.clone()) }
+        }
+    }
+    for row in added { if !renewed.contains(row) { renewed.push(row.clone()) } }
+    let kept: Vec<ProjectRecord> = []
+    let left = if renewed.len() < 1000 { 1000 - renewed.len() } else { 0 }
+    for i in 0..rows.len() {
+        let row = rows[rows.len() - 1 - i]
+        if renewed.contains(row) { continue }
+        if row.canonical_root == request.root.path() && !row.scope.starts_with("git:") {
+            if replacing && intent.prior.contains(row) { continue }
+            if !added.is_empty() {
+                if left == 0 { continue }
+                left -= 1
+            }
+        }
+        kept.push(row.clone())
+    }
+    let updated: Vec<ProjectRecord> = []
+    for i in 0..kept.len() { updated.push(kept[kept.len() - 1 - i].clone()) }
+    for row in renewed { updated.push(row.clone()) }
+    if equivalent_rows(rows, updated) { .Keep }
+    else if updated.is_empty() { .Remove }
+    else { .Set(project_payload(updated)) }
+}
+
+fn changed(root: str, items: Vec<ApprovalItem>) -> Refusal {
+    project_refusal(root, items, "The listed items are not approved, or they changed after Lando asked about them.",
+        "Review the listed items, then run `lando app:trust`, or pass `--trust-project` to a command that asks for approval, such as `lando start`.")
+}
+
+// `observe` executes under the bucket lock. It must reopen and verify the host inputs.
+pub fn approve_project(paths: state.Paths, intent: ProjectIntent, observe: () -> Option<ProjectRequest>) -> Result<(), Refusal>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let reviewed = flatten(intent.request, intent.request.grants)
+    let stale = false
+    let root_moved = false
+    let bucket = state.project_approval_bucket(paths)
+    let result = bucket.update { previous =>
+        let rows = decode_project(bucket, previous)?
+        let current = observe()
+        if !root_is_current(intent.request.root) {
+            root_moved = true
+            .Ok(.Keep)
+        } else if current is .Some(request) && request.root == intent.request.root &&
+            equivalent_rows(reviewed, flatten(request, request.grants)) {
+            .Ok(project_update(rows, intent, reviewed))
+        } else {
+            stale = true
+            .Ok(.Keep)
+        }
+    }
+    if root_moved { return .Err(root_changed(intent.request.root.path())) }
+    if stale { return .Err(changed(intent.request.root.path(), intent.items)) }
+    let previous = match result {
+        .Ok(updated) => updated,
+        .Err(error) => return .Err(store_refusal(intent.request, error)),
+    }
+    let rows = match decode_project(bucket, previous) {
+        .Ok(rows) => rows,
+        .Err(error) => return .Err(store_refusal(intent.request, error)),
+    }
+    let missing = missing_grants(intent.request, rows)
+    if !missing.is_empty() {
+        return .Err(project_refusal(intent.request.root.path(), items_for(intent.request.root.path(), missing, rows),
+            "The approval of the listed items was removed while Lando was asking about others.",
+            "Run the command again, so that Lando asks about them too."))
+    }
+    .Ok(())
+}
+
+pub fn revoke_project(paths: state.Paths, root: ProjectRoot) -> Result<(), Refusal>
+    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, state.StateHost } {
+    let bucket = state.project_approval_bucket(paths)
+    let moved = false
+    let result = bucket.update { previous =>
+        let rows = decode_project(bucket, previous)?
+        if !root_is_current(root) {
+            moved = true
+            return .Ok(.Keep)
+        }
+        let kept = rows.filter { row => row.canonical_root != root.path() }
+        if kept.len() == rows.len() { .Ok(.Keep) }
+        else if kept.is_empty() { .Ok(.Remove) }
+        else { .Ok(.Set(project_payload(kept))) }
+    }
+    if moved { return .Err(root_changed(root.path())) }
+    match result {
+        .Ok(_) => .Ok(()),
+        .Err(error) => .Err(store_refusal(ProjectRequest { root: root.clone(), grants: [], mode: .Check }, error)),
+    }
+}
