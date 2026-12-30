@@ -1194,6 +1194,10 @@
       "digest": "f790a3452fd1d0aa50917b6931e93cb23e5d1b85b14506c5ee116b65be321623"
     },
     {
+      "fixture": "docs/guides/git-worktrees/fixtures/shop-workspace",
+      "digest": "d0f1a0bc34a2aaf9ec6971b51f4e8fd16f9f128f236093323793c7d9fbfbdf30"
+    },
+    {
       "fixture": "docs/guides/global-config/fixtures/file-sync-policy",
       "digest": "11407c5c2b1ba38f75d6ae36d5d18af92eda37e0990dd08ecd208e27a326fa35"
     },
