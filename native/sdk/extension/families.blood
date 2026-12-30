@@ -1,0 +1,205 @@
+namespace sdk
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ImageUser { pub defaultUser: str, pub homes: Map<str, str> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct TypeDef {
+    pub id: str
+    pub base: str
+    pub extends: str = ""
+    pub versions: Vec<str> = []
+    pub artifacts: Map<str, str> = Map.new<str, str>()
+    pub port: Option<u64> = .None
+    pub identity: Option<ImageUser> = .None
+    pub projectFiles: Vec<ProjectRead> = []
+    pub worker: bool = false
+    pub resolution: Option<TypeResolution> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ListenerEdit {
+    pub name: str
+    pub protocol: str
+    pub port: Option<u64> = .None
+    pub primary: bool = false
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StoreEdit { pub name: str, pub target: str, pub kind: str = "data" }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct AppMountEdit { pub target: str, pub readOnly: bool = false }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct BuildEdit { pub id: str, pub phase: str, pub argv: Vec<str>, pub user: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ProbeEdit {
+    pub argv: Vec<str>
+    pub intervalSeconds: u64 = 10
+    pub timeoutSeconds: u64 = 5
+    pub retries: u64 = 5
+    pub startPeriodSeconds: u64 = 0
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct TaskEdit { pub name: str, pub argv: Vec<str>, pub description: str = "" }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct DependencyEdit { pub service: str, pub condition: str = "service_started", pub required: bool = true }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ConnectionEdit { pub family: str, pub port: u64, pub user: str, pub database: str }
+
+// These are intents, not serialized plan records. A mount can select the
+// app directory, never a host path. Passwords stay in the host's typed draft.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct DraftEdit {
+    pub command: Vec<str> = []
+    pub entrypoint: Vec<str> = []
+    pub user: str = ""
+    pub environment: Map<str, str> = Map.new<str, str>()
+    pub connectionPasswordEnv: str = ""
+    pub endpoints: Vec<ListenerEdit> = []
+    pub storage: Vec<StoreEdit> = []
+    pub appMount: Option<AppMountEdit> = .None
+    pub build: Vec<BuildEdit> = []
+    pub healthcheck: Option<ProbeEdit> = .None
+    pub dependencies: Vec<DependencyEdit> = []
+    pub tooling: Vec<TaskEdit> = []
+    pub launchers: Vec<TaskEdit> = []
+    pub connection: Option<ConnectionEdit> = .None
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct TypeResolution {
+    pub defaults: Option<DraftEdit> = .None
+    pub features: Vec<str> = []
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct SiblingSelector { pub names: Vec<str> = [], pub types: Vec<str> = [] }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct PluginFeature {
+    pub id: str
+    pub priority: i64
+    pub selectors: Option<SiblingSelector> = .None
+    pub edits: Vec<DraftEdit>
+}
+
+priv fn validate_argv(argv: Vec<str>) fails { PluginError } {
+    if argv.is_empty() || argv.len() > 128 || argv[0].is_empty() { fail .Manifest }
+    for arg in argv { if arg.contains("\0") { fail .Manifest } }
+}
+
+priv fn destination(path: str) -> bool {
+    if !path.starts_with("/") || path.len() < 2 || path.contains("\0") || path.contains("\\") { return false }
+    for part in path[1..].clone().split("/") { if part == "." || part == ".." || part.is_empty() { return false } }
+    true
+}
+
+priv fn valid_port(port: u64) -> bool { port > 0 && port <= 65535 }
+
+priv fn among(value: str, options: Vec<str>) -> bool { options.contains(value) }
+
+priv fn validate_edit(edit: DraftEdit) fails { PluginError } {
+    if !edit.command.is_empty() { validate_argv(edit.command)? }
+    if !edit.entrypoint.is_empty() { validate_argv(edit.entrypoint)? }
+    for key in edit.environment.keys_view() {
+        if key.is_empty() || key.contains("=") || !printable(key, 256) { fail .Manifest }
+    }
+    if edit.connectionPasswordEnv.contains("=") || !printable(edit.connectionPasswordEnv, 256) { fail .Manifest }
+    for endpoint in edit.endpoints {
+        if !token(endpoint.name) || !among(endpoint.protocol, ["http", "https", "tcp", "udp"]) { fail .Manifest }
+        if endpoint.port is .Some(port) && !valid_port(port) { fail .Manifest }
+    }
+    for store in edit.storage {
+        if !token(store.name) || !destination(store.target) || !among(store.kind, ["data", "cache"]) { fail .Manifest }
+    }
+    if edit.appMount is .Some(mount) && !destination(mount.target) { fail .Manifest }
+    for step in edit.build {
+        if !token(step.id) || !among(step.phase, ["artifact", "app"]) || step.user.is_empty() { fail .Manifest }
+        validate_argv(step.argv)?
+    }
+    if edit.healthcheck is .Some(probe) {
+        if probe.intervalSeconds == 0 || probe.timeoutSeconds == 0 ||
+            probe.intervalSeconds > 86400 || probe.timeoutSeconds > 86400 ||
+            probe.retries > 1000 || probe.startPeriodSeconds > 86400 { fail .Manifest }
+        validate_argv(probe.argv)?
+    }
+    for task in edit.tooling { if !token(task.name) { fail .Manifest }; validate_argv(task.argv)? }
+    for launcher in edit.launchers { if !token(launcher.name) { fail .Manifest }; validate_argv(launcher.argv)? }
+    for dep in edit.dependencies {
+        if !token(dep.service) || !among(dep.condition, ["service_started", "service_healthy", "service_completed_successfully"]) {
+            fail .Manifest
+        }
+    }
+    if edit.connection is .Some(db) {
+        if !valid_port(db.port) || !among(db.family, ["mysql", "mariadb", "postgres", "mongodb", "mssql"]) ||
+            db.user.is_empty() || db.database.is_empty() { fail .Manifest }
+    }
+}
+
+priv fn validate_resolution(resolution: TypeResolution, features: Vec<PluginFeature>) fails { PluginError } {
+    if resolution.defaults is .Some(edit) { validate_edit(edit)? }
+    let used = Set.new<str>()
+    for id in resolution.features {
+        if !used.insert(id.clone()) || (features.find_index { f => f.id == id }).is_none() { fail .Manifest }
+    }
+}
+
+priv fn check_feature(feature: PluginFeature) fails { PluginError } {
+    if feature.id.is_empty() || feature.id.len() > 96 || feature.edits.is_empty() { fail .Manifest }
+    for part in feature.id.split(".") { if !token(part) { fail .Manifest } }
+    if feature.selectors is .Some(filter) {
+        for name in filter.names { if name.is_empty() || !printable(name, 128) { fail .Manifest } }
+        for id in filter.types { if !token(id) { fail .Manifest } }
+    }
+    for edit in feature.edits { validate_edit(edit)? }
+}
+
+priv fn validate_type(def: TypeDef, features: Vec<PluginFeature>) fails { PluginError } {
+    if !token(def.id) || def.id.len() > 96 || !among(def.base, ["lando", "l337"]) ||
+        def.worker == def.resolution.is_some() || !def.worker && !def.projectFiles.is_empty() { fail .Manifest }
+    if def.port is .Some(port) && !valid_port(port) { fail .Manifest }
+    if !def.extends.is_empty() && !token(def.extends) { fail .Manifest }
+    if def.extends.is_empty() && def.artifacts.is_empty() { fail .Manifest }
+    if def.identity is .Some(identity) {
+        if !identity.homes.contains(identity.defaultUser) { fail .Manifest }
+        for key in identity.homes.keys_view() {
+            if !destination(identity.homes.lookup(key) ?? fail .Manifest) { fail .Manifest }
+        }
+    }
+    let versions = Set.new<str>()
+    for key in def.versions {
+        if key.is_empty() || key.contains(":") || key == "default" || !versions.insert(key.clone()) ||
+            !def.artifacts.contains(key) { fail .Manifest }
+    }
+    for key in def.artifacts.keys_view() {
+        if key != "default" && !versions.contains(key) || !plugin_image(def.artifacts.lookup(key) ?? fail .Manifest) {
+            fail .Manifest
+        }
+    }
+    let paths = Set.new<str>()
+    for file in def.projectFiles {
+        if !paths.insert(file.path.clone()) { fail .Manifest }
+        check_read(file)?
+    }
+    if def.resolution is .Some(resolution) { validate_resolution(resolution, features)? }
+}

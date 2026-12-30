@@ -1,0 +1,20 @@
+{
+  "api": 3,
+  "name": "@example/late-http",
+  "version": "1.0.0",
+  "capabilities": [],
+  "serviceTypes": [
+    { "id": "endpoint-postgres", "base": "lando", "extends": "postgres", "resolution": {} }
+  ],
+  "appFeatures": [
+    {
+      "id": "test.late-http",
+      "priority": 100,
+      "selectors": { "names": ["web"] },
+      "edits": [
+        { "endpoints": [{ "name": "late", "protocol": "http", "port": 7000 }] },
+        { "connectionPasswordEnv": "CLIENT_PASSWORD" }
+      ]
+    }
+  ]
+}

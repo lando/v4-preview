@@ -35,9 +35,8 @@ priv fn check_read(file: ProjectRead) fails { PluginError } {
 
 priv fn host_action(req: DeclaredRequest) -> HostAction fails { PluginError } {
     if req.exec is .Some(run) {
-        if req.appInfo || req.read.is_some() || !token(run.service) ||
-            run.argv.is_empty() || run.argv.len() > 128 || run.argv[0].is_empty() { fail .Manifest }
-        for arg in run.argv { if arg.contains("\0") { fail .Manifest } }
+        if req.appInfo || req.read.is_some() || !token(run.service) { fail .Manifest }
+        validate_argv(run.argv)?
         return .Exec(run.clone())
     }
     if req.read is .Some(file) {

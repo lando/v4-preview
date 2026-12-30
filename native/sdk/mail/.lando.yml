@@ -1,0 +1,4 @@
+name: garden-mail
+services:
+  mail:
+    type: garden-mail

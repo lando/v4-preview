@@ -10,6 +10,8 @@ pub struct PluginInfo {
     pub trusted: bool
     pub commands: Vec<str>
     pub services: Vec<str>
+    pub features: Vec<str> = []
+    pub subscribers: Vec<str> = []
     pub conflicts: Vec<str>
 }
 
@@ -40,6 +42,7 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs
     }
     let commands = Set.new<str>()
     let services = Set.new<str>()
+    let features = Set.new<str>()
     for id in occupied { let _ = commands.insert(id.clone()) }
     for owner in builtins() {
         if candidates.contains(owner.name) { fail .Collision }
@@ -47,6 +50,9 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs
         for group in owner.groups {
             if group.kind == "serviceTypes" {
                 for id in group.ids { let _ = services.insert(id.clone()) }
+            }
+            if group.kind == "serviceFeatures" || group.kind == "appFeatures" {
+                for id in group.ids { let _ = features.insert(id.clone()) }
             }
         }
     }
@@ -71,27 +77,26 @@ pub fn discover_plugins(roots: PluginRoots, occupied: Vec<str>) -> Plugins needs
             if !services.insert(service.id.clone()) { info.conflicts.push(service.id.clone()) }
             info.services.push(service.id.clone())
         }
+        for feature in package.manifest.serviceFeatures { info.features.push(feature.id.clone()) }
+        for feature in package.manifest.appFeatures { info.features.push(feature.id.clone()) }
+        for id in info.features { if !features.insert(id.clone()) { info.conflicts.push(id.clone()) } }
+        for sub in package.manifest.subscribers { info.subscribers.push(sub.id.clone()) }
         selected.push(Selected { info, package })
     }
     Plugins { selected }
 }
 
-pub service ServiceTypeSource {
-    fn defaults() -> Vec<ServiceDefault> fails { PluginError };
-}
-
-pub layer InstalledTypes(move plugins: Plugins): ServiceTypeSource {
-    fn defaults() -> Vec<ServiceDefault> fails { PluginError } {
-        let output: Vec<ServiceDefault> = []
-        for row in plugins.selected {
-            if !row.info.trusted { continue }
-            for service in row.package.manifest.serviceTypes {
-                if row.info.conflicts.contains(service.id) { fail .Collision }
-                output.push(service.clone())
-            }
+pub fn Plugins.families(plugins: Plugins) -> Vec<TypeDef> fails { PluginError } {
+    let output: Vec<TypeDef> = []
+    for row in plugins.selected {
+        if !row.info.trusted { continue }
+        for id in row.info.features { if row.info.conflicts.contains(id) { fail .Collision } }
+        for service in row.package.manifest.serviceTypes {
+            if row.info.conflicts.contains(service.id) { fail .Collision }
+            output.push(service.clone())
         }
-        output
     }
+    output
 }
 
 pub service PluginWorker {

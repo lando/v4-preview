@@ -1,8 +1,13 @@
 namespace sdk
 
-priv layer FixtureStore(files: view PluginFiles): PluginStore {
+priv layer FixtureStore(files: view PluginFiles, trusted: bool): PluginStore {
     fn read(root: str, system: bool) -> str {
-        if !system { return "" }
+        if !system {
+            if !trusted { return "" }
+            let grant = Consent { name: "demo", root: "/sys", scope: "system", link: "",
+                digest: std.enc.hex_str(std.crypto.sha256(std.json.encode(files))) }
+            return std.json.encode(Store { grants: [grant] })
+        }
         let row = Record { name: "demo", files: .Some(files.to_owned()) }
         std.json.encode(Store { packages: [row] })
     }
@@ -10,25 +15,57 @@ priv layer FixtureStore(files: view PluginFiles): PluginStore {
     fn capture(path: str, directory_only: bool) -> PluginFiles fails { PluginError } { fail .Storage }
 }
 
-test "a system descriptor is inspectable but cannot supply planner defaults without consent" {
-    let files = PluginFiles { manifest: r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","image":"nginx:alpine"}]}"# }
-    provide { FixtureStore(files) } {
+test "a system descriptor is inspectable but cannot supply service families without consent" {
+    let files = PluginFiles { manifest: r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","base":"l337","artifacts":{"default":"nginx:alpine"},"resolution":{}}]}"# }
+    provide { FixtureStore(files, false) } {
         let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])?
         assert plugins.list()[0].services == ["widget"]
-        provide { InstalledTypes(move plugins) } {
-            assert ServiceTypeSource.defaults()?.is_empty()
-        }
+        assert plugins.families()?.is_empty()
     }
 }
 
 test "registration refuses undeclared authority, ambiguous JSON and invalid service defaults" {
-    let valid = r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","image":"nginx:alpine","port":80}]}"#
+    let valid = r#"{"api":3,"name":"demo","version":"1.0.0","capabilities":[],"serviceTypes":[{"id":"widget","base":"l337","artifacts":{"default":"nginx:alpine"},"port":80,"resolution":{}}]}"#
     for wire in [valid.replace("[]", r#"["env"]"#), valid.replace("80", "65536"),
         valid.replace("80", "0"), valid.replace("nginx:alpine", "../image"),
         valid.replace("\"api\"", r#""\u0061pi":3,"api""#), valid.replace("\"api\"", "\"extra\":1,\"api\"")] {
         let files = PluginFiles { manifest: wire.clone() }
-        provide { FixtureStore(files) } {
+        provide { FixtureStore(files, false) } {
             assert (try discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])).is_err()
         }
+    }
+}
+
+priv layer NoWorker: PluginWorker {
+    fn execute(source: str, input: str) -> str fails { PluginError } { fail .Engine }
+}
+
+test "versioned families resolve ordered edits from authored port and stable data name without an engine" {
+    let files = PluginFiles { manifest: r#"{
+        "api":3,"name":"demo","version":"1.0.0","capabilities":[],
+        "serviceTypes":[{"id":"demo","base":"lando","versions":["2"],"artifacts":{"2":"example:2"},"port":80,
+            "resolution":{"features":["late","early"]}}],
+        "serviceFeatures":[
+            {"id":"late","priority":80,"edits":[{"endpoints":[{"name":"web","protocol":"http"}]}]},
+            {"id":"early","priority":10,"edits":[{"command":["serve","{{service}}","{{dataName}}","{{version}}","{{port}}"]}]}
+        ],
+        "appFeatures":[{"id":"sibling","priority":90,"selectors":{"names":["peer"]},
+            "edits":[{"environment":{"APP":"{{app}}"}}]}]
+    }"# }
+    provide { FixtureStore(files, true), NoWorker, NoRequests } {
+        let plugins = discover_plugins(PluginRoots { system: "/sys", user: "/user", app: .None }, [])?
+        let input = ServiceInput { name: "web", appName: "renamed", dataName: "original",
+            service: std.json.Value.parse(r#"{"type":"demo:2","port":8080}"#)?,
+            host: ResolverHost { os: "linux", user: "me", home: "/home/me", uid: "1000", gid: "1000", arch: "x64" } }
+        let .Some(res) = plugins.resolve_type(input)? else { assert false; return }
+        assert res.artifact == .Some("example:2")
+        assert res.features[0].edits[0].command == ["serve","web","original","2","8080"]
+        assert res.features[1].edits[0].endpoints[0].port == .Some(8080)
+        let facts = EditFacts { service: "web", app: "renamed", dataName: "original", version: "2", port: .Some(8080) }
+        assert plugins.app_edits("demo", facts)?.is_empty()
+        facts.service = "peer"
+        assert plugins.app_edits("demo", facts)?[0].edits[0].environment.lookup("APP") == .Some("renamed")
+        input.service = std.json.Value.parse(r#"{"type":"demo:3"}"#)?
+        assert (try plugins.resolve_type(input)) is .Err(.Document)
     }
 }

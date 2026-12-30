@@ -1,0 +1,10 @@
+name: endpoint-replay
+services:
+  web:
+    type: endpoint-postgres
+    home: false
+    creds:
+      user: app
+      database: app
+      password: "${secret:ENDPOINT_DB}"
+    ports: ["17000:7000", "15432:5432"]

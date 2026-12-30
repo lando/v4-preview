@@ -1,0 +1,32 @@
+{
+  "api": 3,
+  "name": "@garden/mail",
+  "version": "1.0.0",
+  "capabilities": [],
+  "serviceTypes": [
+    {
+      "id": "garden-mail",
+      "base": "lando",
+      "artifacts": { "default": "docker.io/axllent/mailpit:v1.30.1" },
+      "identity": { "defaultUser": "root", "homes": { "root": "/root" } },
+      "port": 1025,
+      "resolution": { "features": ["garden.mail"] }
+    }
+  ],
+  "serviceFeatures": [
+    {
+      "id": "garden.mail",
+      "priority": 600,
+      "edits": [
+        { "environment": { "MP_SMTP_BIND_ADDR": "0.0.0.0:{{port}}" } },
+        {
+          "endpoints": [
+            { "name": "smtp", "protocol": "tcp", "primary": true },
+            { "name": "ui", "protocol": "http", "port": 8025 }
+          ]
+        },
+        { "healthcheck": { "argv": ["/mailpit", "readyz"], "startPeriodSeconds": 15 } }
+      ]
+    }
+  ]
+}

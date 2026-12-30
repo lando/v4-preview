@@ -39,11 +39,20 @@ priv layer ProjectBroker(roots: view sdk.PluginRoots): sdk.PluginBroker needs { 
     }
 }
 
-fn plugin_plan(roots: sdk.PluginRoots) -> str needs { sdk.ServiceTypeSource, InstalledRegistry } fails { sdk.PluginError } {
+fn plugin_plan(roots: sdk.PluginRoots, plugins: sdk.Plugins) -> str needs { InstalledRegistry } fails { sdk.PluginError } {
     let yaml = plugin_project(roots, "", 1048576)?
     let extra: Vec<app.ServiceType> = []
-    for item in sdk.ServiceTypeSource.defaults()? {
-        extra.push(app.ServiceType { id: item.id.clone(), defaultImage: item.image.clone(), defaultPort: item.port })
+    for row in plugins.list() { if row.trusted && !row.features.is_empty() { fail .Document } }
+    for item in plugins.families()? {
+        let resolution = item.resolution ?? fail .Document
+        if item.base != "l337" || !item.extends.is_empty() || item.identity.is_some() ||
+            resolution.defaults.is_some() || !resolution.features.is_empty() { fail .Document }
+        let versions: Vec<app.Version> = []
+        for key in item.versions {
+            versions.push(app.Version { key: key.clone(), artifact: item.artifacts.lookup(key) ?? fail .Manifest })
+        }
+        let image = item.artifacts.lookup("default") ?? ""
+        extra.push(app.ServiceType { id: item.id.clone(), defaultImage: image, defaultPort: item.port, versions })
     }
     std.json.encode(app.resolveImages(yaml, extra) ?? fail .Document)
 }
