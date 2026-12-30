@@ -172,7 +172,7 @@ pub fn parse_command(spec: CommandSpec, rest: Vec<str>) -> CommandInput {
             }
         }
         let .Some(index) = find_flag(spec, name) else {
-            if spec.strict {
+            if spec.strict || spec.tail == "command" {
                 input.error = "Nonexistent flag: $name"
                 input.flag = name
                 input.issue = "unknown"

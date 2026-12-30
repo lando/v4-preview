@@ -90,16 +90,16 @@ fn destroyed(id: str, request: ops.Request, input: CommandInput, inv: Invocation
 
 /// Run a command in a service and leave with its exit code.
 fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation) -> support.Response
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix, state.StateHost } {
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost } {
     let machine = inv.format != "text"
     let words = input.positionals.clone()
     let separator_at: Option<u64> = .None
-    for i in 0..inv.rest.len() {
-        if inv.rest[i] != "--" { continue }
-        let before = parse_command(load_spec(id) ?? return unsupported(inv), inv.rest.slice(0, i)).positionals.len()
-        separator_at = .Some(before)
-        // parse_command keeps the separator once a word came before it.
-        if before > 0 && before < words.len() && words[before] == "--" { words = joined(words.slice(0, before), words.slice(before + 1, words.len())) }
+    for at in 0..inv.rest.len() {
+        if inv.rest[at] != "--" { continue }
+        // Lando's own `--` comes first or right after one word. A later one belongs to the command.
+        let before = parse_command(load_spec(id) ?? return unsupported(inv), inv.rest.slice(0, at)).positionals.len()
+        if before <= 1 { separator_at = .Some(before) }
+        if before == 1 { words = joined(words.slice(0, 1), words.slice(2, words.len())) }
         break
     }
     let keyboard = std.sys.Stdio.is_tty(0)
@@ -107,6 +107,7 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
         std.sys.Stdio.eprintln("The native preview does not attach your keyboard to the command. Pipe its input, or use the complete Lando CLI.")
     }
     let unreadable = false
+    let unread = false
     let asked = ops.ExecRequest {
         service: first_value(input, "service"), words, separator_at, user: first_value(input, "user"), cwd: first_value(input, "cwd"),
         forward_stdin: !keyboard,
@@ -118,10 +119,10 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
                 unreadable = true
                 return false
             }
-            return (try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("{\"_tag\":\"$channel\",\"chunk\":${std.json.encode(text)}}\n"))).is_ok()
-        }
-        if channel == "stderr" { (try std.sys.Stdio.write_err_bytes_no_sigpipe(bytes)).is_ok() }
-        else { (try std.sys.Stdio.write_out_no_sigpipe(bytes)).is_ok() }
+            unread = (try std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str("{\"_tag\":\"$channel\",\"chunk\":${std.json.encode(text)}}\n"))).is_err()
+        } else if channel == "stderr" { unread = (try std.sys.Stdio.write_err_bytes_no_sigpipe(bytes)).is_err() }
+        else { unread = (try std.sys.Stdio.write_out_no_sigpipe(bytes)).is_err() }
+        !unread
     })
     if unreadable {
         return ops_failure(id, .Tooling {
@@ -129,6 +130,8 @@ fn executed(id: str, request: ops.Request, input: CommandInput, inv: Invocation)
             remediation: "Run it without --format=json.",
         }, "", inv)
     }
+    // As when a pipe signal ends a command: say nothing, since nobody reads it.
+    if unread { return support.Response { text: "", silent: true, status: 141 } }
     match outcome {
         .Ok(result) => {
             let status = result.exit_code.to_u8()

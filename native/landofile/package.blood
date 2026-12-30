@@ -1,7 +1,6 @@
 Package {
     name: "landofile"
     version: "0.1.0"
-    entry: "landofile.main"
     caps: [.Fs, .Stdio, .Env]
     deps: [Dep { name: "config", caps: [] }]
 }

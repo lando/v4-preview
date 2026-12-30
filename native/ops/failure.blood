@@ -17,6 +17,8 @@ pub enum Failure {
     Routes { app: str, message: str, remediation: str },
     ServiceNotFound { app: str, service: str, available: Vec<str> },
     ServiceNotRunning { service: str, state: Option<str>, exit_code: Option<i64> },
+    /// The container has no helper to run the command under, so it could not be stopped.
+    HelperNotMounted { service: str },
     Tooling { message: str, remediation: str },
     Confirmation { steps: Vec<str> },
     Cancelled,
@@ -40,7 +42,7 @@ pub fn Failure.tag(failure: Failure) -> str {
         .Certificate { .. } => "CaError",
         .Routes { .. } => "ProxyApplyError",
         .ServiceNotFound { .. } => "ServiceNotFoundError",
-        .ServiceNotRunning { .. } => "ServiceExecError",
+        .ServiceNotRunning { .. } | .HelperNotMounted { .. } => "ServiceExecError",
         .Tooling { .. } => "ToolingExecError",
         .Confirmation { .. } => "CommandConfirmationError",
         .Cancelled => "CommandCancelledError",
@@ -61,6 +63,7 @@ pub fn Failure.message(failure: Failure) -> str {
         .ServiceNotFound { app, service, .. } => if service.is_empty() { "Service name cannot be empty." }
             else { "Service $service is not defined in $app." },
         .ServiceNotRunning { service, .. } => "Service $service is not running.",
+        .HelperNotMounted { .. } => "Container command supervision failed (helper-mount-missing).",
         .Confirmation { .. } => "This command requires confirmation, but Lando could not present the prompt.",
         .Cancelled => "The command was cancelled.",
     }
@@ -82,6 +85,7 @@ pub fn Failure.remediation(failure: Failure) -> str {
             "Add a service to the Landofile, then retry with a defined service name."
         } else { "Choose one of: ${std.text.join(available, ", ")}." },
         .ServiceNotRunning { .. } => "Run `lando start`, then retry.",
+        .HelperNotMounted { .. } => "Run lando start to recreate the service with its container helper mount, then retry.",
         .Confirmation { .. } => "Re-run where the prompt can be displayed, or pass --yes to skip it.",
         .Cancelled => "Rerun the command when ready.",
     }
@@ -127,6 +131,11 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             details.push("containerState", text_value(state ?? "absent"))
             if exit_code is .Some(code) { details.push("exitCode", std.json.Value.from_i64(code)) }
             out.push(("details", details.finish()))
+        },
+        .HelperNotMounted { service } => {
+            out.push(("providerId", text_value(PROVIDER_ID)))
+            out.push(("operation", text_value("exec")))
+            out.push(("service", text_value(service)))
         },
         .Tooling { .. } => out.push(("tool", text_value("app:exec"))),
         .Confirmation { steps } => {

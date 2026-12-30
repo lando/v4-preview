@@ -8,7 +8,7 @@ python3 -B engineapi/test.py
 python3 -B provider/runtime/test.py
 python3 -B -m fetch.test
 python3 -B -m unittest acquire.test acquire.test_npm acquire.test_git
-.local/blood/blood --frozen build landofile.main --release -o dist/landofile
+.local/blood/blood --frozen build landofile_probe.main --release -o dist/landofile
 python3 -B acceptance/oracle/corpus.py check dist/landofile
 python3 -B acceptance/oracle/cli.py check dist/lando
 python3 smoke.py "$@"

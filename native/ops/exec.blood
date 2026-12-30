@@ -3,6 +3,14 @@ namespace ops
 const STDIN: i32 = 0
 const CHUNK: u64 = 65536
 
+// `exec-run` in the container helper starts the command and owns its process
+// tree. It reads frames on stdin (type, big-endian length, payload) and stops
+// the whole tree when that stream ends, so no command outlives this one.
+const SUPERVISOR: str = "/run/lando/helper/engines/lando-container-helper"
+const HELPER_MOUNT: str = "/run/lando/helper"
+const FRAME_DATA: u8 = 0
+const FRAME_EOF: u8 = 1
+
 pub struct ExecRequest {
     pub service: Option<str> = .None,
     /// The words after the flags, without the `--` that separates them.
@@ -16,9 +24,10 @@ pub struct ExecRequest {
 }
 
 /// Run a command in a service that is already up. Output goes to `emit` as it
-/// arrives; `emit` returns false once nobody reads it.
+/// arrives. Once `emit` returns false nobody reads it, and the command is
+/// stopped and reported as cancelled.
 pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> ExecResult
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Unix, state.StateHost }
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, state.StateHost }
     fails { Failure } {
     let session = open_session(request, "app:exec", false)?
     let (name, command) = split_words(session.desired, asked)?
@@ -36,6 +45,7 @@ pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> 
         }
     }
     let service = applied ?? fail .ServiceNotRunning { service: name, state: .None, exit_code: .None }
+    if run is .Some(found) && !has_helper(found) { fail .HelperNotMounted { service: name } }
     let container = match try provider_runtime.own_container(engine, record, name, session.cancel) {
         .Ok(value) => value,
         .Err(error) => fail provider_failure(error, "exec"),
@@ -45,7 +55,7 @@ pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> 
         .None => project_identity(service),
     }
     let spec = provider_runtime.ExecSpec {
-        argv: command.clone(), user, env, cwd: container_cwd(service, asked.cwd, request.cwd), attach_stdin: asked.forward_stdin,
+        argv: supervised(command)?, user, env, cwd: container_cwd(service, asked.cwd, request.cwd), attach_stdin: true,
     }
     let stream = match try provider_runtime.open_exec(engine, container, spec, session.cancel) {
         .Ok(value) => value,
@@ -75,8 +85,7 @@ pub fn exec(request: Request, asked: ExecRequest, emit: (str, [u8]) -> bool) -> 
 fn pump(mut stream: provider_runtime.ExecStream, forward_stdin: bool, emit: (str, [u8]) -> bool)
     needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { Failure } {
     let open = forward_stdin
-    if !open { stream.end_stdin() }
-    let pending = Vec.new<u8>()
+    let pending = if open { Vec.new<u8>() } else { frame(FRAME_EOF, []) }
     loop {
         if open && pending.is_empty() && stdin_ready() {
             let input = std.bytes.Bytes.new()
@@ -84,10 +93,8 @@ fn pump(mut stream: provider_runtime.ExecStream, forward_stdin: bool, emit: (str
                 message: "Lando could not read its standard input.", operation: "exec",
                 remediation: "Check the command that feeds Lando, then retry.",
             } }
-            if count == 0 {
-                stream.end_stdin()
-                open = false
-            } else { pending = input.view_of().to_vec() }
+            open = count > 0
+            pending = if open { frame(FRAME_DATA, input.view_of()) } else { frame(FRAME_EOF, []) }
         }
         if !pending.is_empty() {
             match try stream.write(pending) {
@@ -96,12 +103,38 @@ fn pump(mut stream: provider_runtime.ExecStream, forward_stdin: bool, emit: (str
             }
         }
         match try stream.read(CHUNK) {
-            .Ok(.Data(chunk)) => if !emit(chunk.channel, chunk.bytes.view_of()) { return },
+            .Ok(.Data(chunk)) => if !emit(chunk.channel, chunk.bytes.view_of()) { fail .Cancelled },
             .Ok(.Idle) => {},
             .Ok(.Eof) => return,
             .Err(error) => fail provider_failure(error, "exec"),
         }
     }
+}
+
+fn supervised(command: Vec<str>) -> Vec<str> needs { std.sys.Random } fails { Failure } {
+    let nonce = std.sys.Random.bytes(16) ?? fail .Provider {
+        message: "Lando could not read random bytes from this host.", operation: "exec",
+        remediation: "Check that /dev/urandom is readable, then retry.",
+    }
+    let argv = [SUPERVISOR, "exec-run", "--nonce", std.enc.hex_str(nonce), "--umask-if-zero", "0022", "--"]
+    let out = Vec.new<str>()
+    for word in argv { out.push(word.clone()) }
+    for word in command { out.push(word.clone()) }
+    out
+}
+
+fn has_helper(run: provider_runtime.ServiceObservation) -> bool {
+    for mount in run.mounts { if mount.target == HELPER_MOUNT { return true } }
+    false
+}
+
+/// One frame for the supervisor. A payload is at most `CHUNK` bytes.
+fn frame(kind: u8, payload: [u8]) -> Vec<u8> {
+    let out = Vec.new<u8>()
+    out.push(kind)
+    for shift in [24u64, 16, 8, 0] { out.push((payload.len() >> shift & 255).to_u8()) }
+    for byte in payload { out.push(byte) }
+    out
 }
 
 /// Whether reading stdin would return at once. A regular file cannot be
