@@ -52,6 +52,7 @@ pub struct PreparedApply {
     /// containers and what was recorded about them.
     priv selection: Vec<str>
     priv images: Map<str, RealizedImage>
+    priv secrets: SecretEnvironment
 }
 
 @derive(Copy)
@@ -59,6 +60,14 @@ pub enum ImageStage { Pulling, Building, Ready }
 
 pub service ImageProgress {
     fn image(service: str, stage: ImageStage) -> ()
+    /// One sentence for the user about something the command did on its own.
+    fn note(text: str) -> ()
+}
+
+pub struct ServiceImage {
+    pub reference: str
+    pub digest: Option<str>
+    pub origin: ImageOrigin
 }
 
 pub struct ApplyOutcome {
@@ -66,6 +75,10 @@ pub struct ApplyOutcome {
     pub created: Vec<str>
     pub reused: Vec<str>
     pub started: Vec<str>
+    /// Services whose container was replaced, and why.
+    pub replaced: Vec<(str, str)> = []
+    /// The image of each of those services.
+    pub images: Map<str, ServiceImage> = Map.new()
     pub stale: Vec<StaleImage> = []
 }
 

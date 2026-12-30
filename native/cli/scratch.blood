@@ -19,7 +19,18 @@ fn scratch_command(id: str, inv: Invocation) -> support.Response
     let cancel = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd() }
     let done: Result<support.Response, ops.Failure> = try {
         match id {
-            "apps:scratch:start" => provide { AppImageProgress } { start_scratch(id, input, inv)? },
+            "apps:scratch:start" => {
+                let hidden = std.sync.Shared.new_mutex(Vec.new<str>())
+                let answered = provide { AppImageProgress, HiddenSecrets(hidden) } {
+                    match try start_scratch(id, input, inv) {
+                        .Ok(response) => response,
+                        .Err(error) => ops_failure(id, error, "", inv),
+                    }
+                }
+                let result = without_secrets(move answered, hidden.with_mutex { known => known.clone() })
+                hidden.release_mutex()
+                result
+            },
             "apps:scratch:list" => {
                 let rows = ops.scratch_list()?
                 let lines: Vec<str> = ["ID\tSOURCE\tMODE\tCREATED\tSTATUS"]
@@ -105,7 +116,7 @@ fn scratch_source(input: CommandInput) -> ops.ScratchSource fails { ops.Failure 
 }
 
 fn start_scratch(id: str, input: CommandInput, inv: Invocation) -> support.Response
-    needs { ops.ActivationHooks, provider_runtime.ImageProgress, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
+    needs { ops.ActivationHooks, ops.SecretOutput, provider_runtime.ImageProgress, templates.Publication, HostSignals, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
         std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Unix, engineapi.UnixConnector, std.os.Libc, helper_payload.HelperPayload,
         router.CertificateCrypto, router.RouteProof, state.StateHost }
     fails { ops.Failure } {

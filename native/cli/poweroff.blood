@@ -232,12 +232,6 @@ priv fn poweroff_global(paths: state.Paths, inventory: ops.PoweroffInventory, mu
             app.shutdownObservations = done.value.shutdown_observations.clone()
             apps.push(app)
             for warning in done.warnings { warnings.push(warning.clone()) }
-            // The reference's router asks for the global app's record or its engine here, and warns without either.
-            if placement.plan.is_none() && (inventory.runtime_missing || !matching.is_empty()) {
-                warnings.push(ops.Warning { code: "LANDO_ROUTER_APP_NETWORK_FAILED",
-                    message: "The router could not update its membership of app networks, so public hostnames may not resolve, or may still resolve, from Lando containers. Traefik router app network membership failed.",
-                    remediation: "Check the global Traefik service and its route-config directory, then retry.", context: [("owner", "global")] })
-            }
         },
         .Err(.Cancelled) => fail ops.Failure.Cancelled,
         .Err(error) => failures.push(target.failure(error.tag(), error.message(), error.remediation())),

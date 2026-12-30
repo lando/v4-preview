@@ -106,7 +106,7 @@ fn bad_setting(name: str) -> GlobalError {
 pub fn unported(feature: str) -> GlobalError {
     GlobalError {
         tag: "NativeUnsupportedError", message: "$feature is not available for the global app in the native preview.",
-        remediation: "Use the complete Lando CLI.",
+        remediation: "This build cannot do this. If a setting asks for it, change or remove it, then retry.",
     }
 }
 
@@ -176,6 +176,7 @@ pub fn provider_error(error: provider_runtime.Failure, operation: str) -> Global
         .InvalidJson { operation: call } => ("ProviderUnavailableError", "The container engine sent an unreadable answer to $call."),
         .State { message, .. } => ("StateStoreError", message.clone()),
         .Unsupported { feature } => return unported(feature),
+        .Publication(site) => ("GlobalAppError", "An earlier ${site.action} of volume ${site.store} was cut short, and Lando could not finish it."),
     }
     GlobalError {
         tag, message, operation: operation.clone(),

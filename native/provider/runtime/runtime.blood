@@ -121,6 +121,11 @@ struct ContainerNetworkSettings {
 }
 
 @derive(std.Json)
+struct ContainerHostConfig {
+    PortBindings: Option<Map<str, Option<Vec<ContainerPort>>>> = .None
+}
+
+@derive(std.Json)
 struct ContainerInspect {
     Id: str = ""
     Image: str = ""
@@ -128,6 +133,7 @@ struct ContainerInspect {
     State: Option<ContainerState> = .None
     Config: Option<ContainerConfig> = .None
     NetworkSettings: Option<ContainerNetworkSettings> = .None
+    HostConfig: Option<ContainerHostConfig> = .None
     Mounts: Option<Vec<ContainerMount>> = .None
     RestartCount: Option<i64> = .None
 }
@@ -319,6 +325,7 @@ pub struct ApplyReport {
     pub created: Vec<str>,
     pub reused: Vec<str>,
     pub started: Vec<str>,
+    pub replaced: Vec<(str, str)> = [],
     pub stale: Vec<StaleImage> = [],
 }
 
@@ -931,7 +938,8 @@ fn service_order(plan: plan.AppPlanBase) -> Vec<str> {
     ordered
 }
 
-fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails { Failure } {
+/// `pending` names files the command writes before it applies.
+fn preflight(client: Client, plan: plan.AppPlanBase, pending: Vec<str>) needs { std.sys.Fs } fails { Failure } {
     let keys = plan.services.keys_view()
     for i in 0..keys.len() {
         let service = match plan.services.lookup(keys[i].clone()) {
@@ -963,6 +971,7 @@ fn preflight(client: Client, plan: plan.AppPlanBase) needs { std.sys.Fs } fails 
         for mount in service.mounts {
             match mount {
                 .Bind { value } => {
+                    if pending.contains(value.source) { continue }
                     if value.create_host_path is .Some(false) {
                         if !(std.sys.Fs.exists(value.source) ?? false) {
                             fail Failure.Refused {
@@ -1008,7 +1017,7 @@ fn ApplyScope.untouched(scope: ApplyScope, service: plan.ServicePlan) -> Option<
 }
 
 fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, records: BuildRecords, control: engineapi.Control,
-    images: Map<str, RealizedImage>, mut created_ids: Vec<str>)
+    images: Map<str, RealizedImage>, secrets: SecretEnvironment, mut created_ids: Vec<str>)
     -> (ApplyReport, Map<str, plan.ServicePlan>) needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Random,
         std.sys.Clock, std.sys.Process, state.StateHost }
     fails { Failure } {
@@ -1036,16 +1045,15 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
         }
         let identity = create_identity(plan, prepared_service)?
         let reusable: Option<OwnedContainer> = .None
-        if inspect_container(client, name, control)? is .Some(found) {
-            let owned = verify_container_owned(plan, service.name, found)?
-            if created_from(found, identity) && !client.runtime.refresh {
-                reusable = .Some(owned)
-            } else {
-                if found.State is .Some(state) && state.Running {
-                    stop_container(client, owned_container_id(owned), control)?
-                }
+        let found = inspect_container(client, name, control)?
+        let change = judge_container(client, plan, identity.expected(prepared_service), found, false, scope.previous)?
+        if found is .Some(current) {
+            let owned = verify_container_owned(plan, service.name, current)?
+            if change is .Replaced { reason } {
+                report.replaced.push((service.name.clone(), reason.clone()))
+                if container_running(current) { stop_container(client, owned_container_id(owned), control)? }
                 remove_container_by_id(client, owned_container_id(owned), control)?
-            }
+            } else { reusable = .Some(owned) }
         }
         let container_id = match reusable {
             .Some(owned) => {
@@ -1053,10 +1061,11 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
                 owned_container_id(owned)
             },
             .None => {
-                let request = build_container_request(client, plan, prepared_service, image, identity)?
+                let created = secrets.creation(prepared_service)?
+                let request = build_container_request(client, plan, created, image, identity)?
                 let id = create_container(client, name, request, control)?
                 created_ids.push(id.clone())
-                seed_service_environment(client, prepared_service, id, control)?
+                seed_service_environment(client, created, id, control)?
                 report.created.push(service.name.clone())
                 id
             },
@@ -1091,7 +1100,7 @@ fn apply_services(client: Client, plan: plan.AppPlanBase, scope: ApplyScope, rec
             }
             if !client.runtime.refresh && app_build_cached(records, attempt)? { continue }
             let started_at = std.sys.Clock.now()
-            let (_, exit_code, _) = exec_argv(client, container_id, command.argv, user, command.cwd, env, control, Vec.new<u8>(), command.tty)?
+            let exit_code = run_supervised(client, prepared_service, container_id, command.argv, user, command.cwd, env, control)?
             write_app_build(records, attempt, exit_code, (std.sys.Clock.now() - started_at).to_f64() / 1000000.0)?
             if exit_code != 0 && step.advisory is .None {
                 fail Failure.Refused { message: "App build step ${step.id} for ${service.name} failed with exit code ${exit_code}.".clone() }
@@ -1131,6 +1140,41 @@ fn image_source(plan: plan.AppPlanBase, service: str) -> str fails { Failure } {
     }
 }
 
+fn check_build_secrets(client: Client, topology: plan.AppPlanBase) fails { Failure } {
+    for name in topology.services.keys_view() {
+        let service = topology.services.lookup(name) ?? continue
+        for secret in service.build_secrets ?? [] {
+            if !(client.runtime.dialect is .Podman) {
+                fail Failure.Refused { message: "This engine cannot safely mount build secret ${secret.name}.".clone() }
+            }
+            if dockerfile_input(service.artifact).is_none() {
+                fail Failure.Refused { message: "Build secret ${secret.name} requires a Dockerfile build.".clone() }
+            }
+        }
+    }
+}
+
+/// The service whose image each of `names` runs, and the build contexts those images need.
+fn image_inputs(topology: plan.AppPlanBase, names: Vec<str>, secrets: Option<trust.BuildSecretAccess>)
+    -> (Map<str, str>, Map<str, BuildContext>) needs { std.sys.Fs } fails { Failure } {
+    let contexts = Map.new<str, BuildContext>()
+    let has_context = topology.services.keys_view().any { name =>
+        topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
+    }
+    let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
+    let sources = Map.new<str, str>()
+    for name in names {
+        let source = image_source(topology, name)?
+        sources.insert(name.clone(), source.clone())
+        if contexts.contains(source) { continue }
+        let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
+        if dockerfile_input(service.artifact) is .Some(input) {
+            contexts.insert(source.clone(), snapshot_context(input, protected)?)
+        }
+    }
+    (sources, contexts)
+}
+
 /// Get everything `desired` needs before anything of the app changes: images are
 /// pulled or built here. `selection` limits this and the apply to those services.
 pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.ExecutablePlan, selection: Vec<str>, token: CancelToken,
@@ -1141,39 +1185,17 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
     let current = desired.desired().to_owned()
     let topology = desired.desired().topology()
     require_locked_app(locked, topology)?
-    let contexts = Map.new<str, BuildContext>()
-    for name in topology.services.keys_view() {
-        let service = topology.services.lookup(name) ?? continue
-        for secret in service.build_secrets ?? [] {
-            if !(client.runtime.dialect is .Podman) {
-                fail Failure.Refused { message: "This engine cannot safely mount build secret ${secret.name}.".clone() }
-            }
-            if !(secrets is .Some(access) && access.matches(current)) {
-                fail Failure.Refused { message: "Build secret ${secret.name} has no reviewed access.".clone() }
-            }
-            if dockerfile_input(service.artifact).is_none() {
-                fail Failure.Refused { message: "Build secret ${secret.name} requires a Dockerfile build.".clone() }
-            }
-        }
+    check_build_secrets(client, topology)?
+    let needs_secrets = topology.services.keys_view().any { name =>
+        !(topology.services.lookup(name).and_then({ move service => service.build_secrets }) ?? []).is_empty()
+    }
+    if needs_secrets && !(secrets is .Some(access) && access.matches(current)) {
+        fail Failure.Refused { message: "This app's build secrets have no reviewed access." }
     }
     lower_route_urls(mut topology, mut current, route_urls)
-    let has_context = topology.services.keys_view().any { name =>
-        topology.services.lookup(name).and_then({ move service => dockerfile_input(service.artifact) }).is_some()
-    }
-    let protected = if has_context { protected_sources(topology, secrets)? } else { [] }
-    let sources = Map.new<str, str>()
-    let order = topology.services.keys_view()
-    for name in order {
-        if !selection.is_empty() && !selection.contains(name) { continue }
-        let source = image_source(topology, name)?
-        sources.insert(name.clone(), source.clone())
-        if contexts.contains(source) { continue }
-        let service = topology.services.lookup(source) ?? fail Failure.MissingService { service: source.clone() }
-        if dockerfile_input(service.artifact) is .Some(input) {
-            contexts.insert(source.clone(), snapshot_context(input, protected)?)
-        }
-    }
-    preflight(client, topology)?
+    let order = [name.clone() for name in topology.services.keys_view()]
+    let (sources, contexts) = image_inputs(topology, order.filter { name => selection.is_empty() || selection.contains(name) }, secrets)?
+    preflight(client, topology, [])?
     let paths = locked.installation()
     if read_applied_plan(paths, topology.provider, topology.id)? is .Some(record) {
         require_locked_app(locked, record.topology())?
@@ -1202,7 +1224,8 @@ pub fn prepare(engine: CheckedEngine, locked: state.AppMutation, desired: plan.E
         images.insert(name.clone(), image)
         ImageProgress.image(name, .Ready)
     }
-    PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images }
+    PreparedApply { engine: engine.clone(), plan: topology, record: plan.applied_record(current, identity), selection: selection.clone(), images,
+        secrets: SecretEnvironment {} }
 }
 
 pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelToken)
@@ -1226,14 +1249,19 @@ pub fn apply(locked: state.AppMutation, prepared: PreparedApply, token: CancelTo
     ensure_volumes(client, plan, control)?
     let created_ids = Vec.new<str>()
     match try {
-        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, mut created_ids)?
+        let (report, realized) = apply_services(client, plan, scope, build_records(locked, plan), control, prepared.images, prepared.secrets, mut created_ids)?
         let record = prepared.record.clone()
         record_route_urls(prepared, mut realized)
         record.services = realized
         persist_applied(locked, record)?
+        let images = Map.new<str, ServiceImage>()
+        for name in prepared.images.keys_view() {
+            let image = prepared.images.lookup(name) ?? continue
+            images.insert(name.clone(), image.used())
+        }
         ApplyOutcome {
             services: report.services, created: report.created,
-            reused: report.reused, started: report.started, stale: report.stale,
+            reused: report.reused, started: report.started, replaced: report.replaced, images, stale: report.stale,
         }
     } {
         .Ok(outcome) => outcome,
@@ -1306,7 +1334,15 @@ fn stop_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Control)
             .None => {},
         }
     }
-    StopReport { stopped, receipts }
+    // Reported in reverse plan order, whatever had to stop first.
+    let report = StopReport { stopped: [], receipts: [] }
+    let names = [name.clone() for name in plan.services.keys_view()]
+    names.reverse()
+    for name in names {
+        if stopped.contains(name) { report.stopped.push(name.clone()) }
+        for receipt in receipts { if receipt.service == name { report.receipts.push(receipt.clone()) } }
+    }
+    report
 }
 
 pub fn verify_applied(engine: CheckedEngine, locked: state.AppMutation, record: plan.AppliedAppPlan, token: CancelToken)

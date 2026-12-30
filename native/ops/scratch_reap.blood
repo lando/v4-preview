@@ -120,7 +120,11 @@ fn remove_scratch_resources(site: Site, reap: ScratchReap)
         return
     }
     let record = site.record_of(provider, provider_runtime.AppRemains { app: id.clone() })
-    stop_app_workers(record, site.paths, .Retire)?
+    for left in retire_app_workers(.{ id: record.id.clone(), root: record.root.clone() }, site.paths) {
+        fail .Scratch {
+            operation: "cleanup", scratch: .Some(id.clone()), message: left.message.clone(), remediation: left.remediation.clone(),
+        }
+    }
     let _ = withdraw_routes(record, site.paths)?
     let _ = remove_prepared_files(record, site.paths)?
 }

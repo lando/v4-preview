@@ -38,7 +38,7 @@ priv fn init_failure(inv: Invocation, error: InitDiagnostic) -> u8 needs { std.s
 priv fn init_unavailable(inv: Invocation, recipe: str, reason: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let _ = init_failure(inv, InitDiagnostic { tag: "NotImplementedError",
         message: "Native apps:init cannot initialize recipe $recipe: $reason",
-        remediation: "Use the reference CLI for this input." })
+        remediation: "Choose another recipe or other answers, then retry. This build does not support this input." })
     2
 }
 

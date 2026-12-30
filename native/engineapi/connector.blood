@@ -57,3 +57,15 @@ fn open_unix(path: str, cancel_fd: i32, deadline_ns: u64) -> std.os.Fd
         wait_ns = if deadline_ns == 0 { slice } else { std.num.min(slice, deadline_ns - now) }
     }
 }
+
+/// A refused loopback port answers at once, so the connect needs no cancellation of its own.
+fn open_loopback(port: u16, deadline_ms: u64) -> std.os.Fd needs { std.sys.Net } fails { Failure } {
+    let ms = if deadline_ms == 0 { 2000u64 } else { deadline_ms }
+    let wait = std.os.Timespec { sec: (ms / 1000).to_i64(), nsec: (ms % 1000 * 1_000_000).to_i64() }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(wait)) ?? fail .ConnectionRefused
+    if (try std.sys.Net.set_nonblocking(fd, true)).is_err() {
+        std.sys.Net.close_quiet(move fd)
+        fail .Io
+    }
+    fd
+}

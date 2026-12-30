@@ -91,13 +91,12 @@ fn Site.project(site: Site) -> trust.ProjectInput needs { engineapi.UnixConnecto
 }
 
 /// The app the Landofile describes. Only its name matters here, for an app Lando
-/// knows nothing about, so a broken Landofile is no reason to fail.
+/// knows nothing about, so one that is broken or cannot be planned is no reason to fail.
 fn Site.planned(site: Site) -> Option<plan.AppPlan>
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, state.StateHost } fails { Failure } {
     if site.missing.is_some() { return .None }
     match try site.project() {
         .Ok(project) => .Some(project.plan.clone()),
-        .Err(error) if error is .NotPorted { .. } => fail error,
         .Err(_) => .None,
     }
 }
@@ -289,7 +288,7 @@ fn Site.stop_found(site: Site) -> Completed<StopResult>
             .Err(error) => fail error,
         }
         let record = site.record_of(provider, provider_runtime.AppRemains { app: found.1.clone() })
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let _ = withdraw_routes(record, site.paths)?
         return Completed { value: StopResult { app: record.name.clone(), outcome: "unchanged", services_stopped: [] } }
     }
@@ -314,7 +313,7 @@ fn Site.stop_idle(site: Site, record: plan.AppliedAppPlan, hooks: Option<Hooks>,
     let result = nothing_stopped(record.name)
     result.runtime_state = .Some("idle")
     if chosen_services(record.name, site.wanted, service_names(record.services))?.is_empty() {
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let _ = withdraw_routes(record, site.paths)?
         // An app that never ran has no state to report.
         if !applied { result.runtime_state = .None }
@@ -329,9 +328,10 @@ fn Site.stop_running(site: Site, engine: provider_runtime.CheckedEngine, lock: s
     let chosen = chosen_services(record.name, site.wanted, service_names(record.services))?
     let whole = chosen.is_empty()
     let down = stop_containers(engine, lock, if whole { record.clone() } else { only_services(record, chosen) }, whole, site.cancel)?
-    if whole { stop_app_workers(record, site.paths, .Stop)? }
+    if whole { stop_app_workers(record, site.paths)? }
     let kept: Option<Vec<str>> = .None
     let warnings = Vec.new<Warning>()
+    let abandoned = provider_runtime.reclaim_abandoned_helpers(engine, site.paths, site.cancel)
     let runs = observe_app(engine, record.id, record_root(record), site.cancel)?
     if whole { let _ = withdraw_routes(record, site.paths)? } else {
         let up = services_up(record, runs)
@@ -339,6 +339,7 @@ fn Site.stop_running(site: Site, engine: provider_runtime.CheckedEngine, lock: s
         for warning in site.keep_routes(record, up)? { warnings.push(warning.clone()) }
         kept = .Some(up)
     }
+    if !abandoned.is_empty() { warnings.push(abandoned_warning(abandoned)) }
     if down.receipts.is_empty() {
         let result = nothing_stopped(record.name)
         result.services_kept_running = kept
@@ -380,7 +381,7 @@ fn Site.stop_unrecorded(site: Site, engine: provider_runtime.CheckedEngine, prov
     for app in left {
         let record = site.record_of(provider, app)
         let down = hold_app(site.paths, record, { lock => try stop_containers(engine, lock, record, true, site.cancel) })?
-        stop_app_workers(record, site.paths, .Stop)?
+        stop_app_workers(record, site.paths)?
         let runs = observe_app(engine, record.id, site.root, site.cancel)?
         let (asked, endings) = shutdown_facts(record, down, runs)
         for stop in asked { stops.push(stop.clone()) }
@@ -490,10 +491,10 @@ fn Site.destroy_found(site: Site, options: DestroyOptions) -> Completed<DestroyR
     }
     // Lando never noted a container of this app, so only files a start prepared can be left.
     let record = site.record_of(provider, provider_runtime.AppRemains { app: name.clone() })
-    stop_app_workers(record, site.paths, .Retire)?
+    let warnings = retire_app_workers(.{ id: record.id.clone(), root: record.root.clone() }, site.paths)
     let result = nothing_destroyed(name)
     if remove_prepared_files(record, site.paths)? { result.outcome = "destroyed" }
-    Completed { value: result }
+    Completed { value: result, warnings }
 }
 
 fn Site.destroy_targets(site: Site, engine: provider_runtime.CheckedEngine, targets: Vec<plan.AppliedAppPlan>, had_record: bool, keep_data: bool, hooks: Option<Hooks>)
@@ -523,6 +524,16 @@ fn DestroyResult.plus(sum: DestroyResult, more: DestroyResult) -> DestroyResult 
     let endings = sum.shutdown_observations.clone() ?? []
     for ending in more.shutdown_observations ?? [] { endings.push(ending.clone()) }
     if !endings.is_empty() { out.shutdown_observations = .Some(endings) }
+    let stops = sum.containers.clone() ?? []
+    for stop in more.containers ?? [] { stops.push(stop.clone()) }
+    if !stops.is_empty() { out.containers = .Some(stops) }
+    let images = sum.built_images.clone() ?? BuiltImageRemoval {}
+    if more.built_images is .Some(next) {
+        images.removed += next.removed
+        images.released += next.released
+        for image in next.in_use { if !images.in_use.any({ seen => seen.r#ref == image.r#ref }) { images.in_use.push(image.clone()) } }
+    }
+    out.built_images = .Some(images)
     out
 }
 

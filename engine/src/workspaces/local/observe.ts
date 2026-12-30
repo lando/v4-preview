@@ -1,6 +1,8 @@
 import { resolveGitCommit } from "@lando/git/commits";
 import type { InertGitHost } from "@lando/git/inert-git";
 import type { GitRepositoryError } from "@lando/git/repository-error";
+import { findWorkspaceRepository } from "@lando/git/workspace-repository";
+import { clonedServiceParent } from "@lando/sdk/schema";
 import { Duration, Effect, Option, type Scope } from "effect";
 import {
   observePlanRoutes,
@@ -10,13 +12,15 @@ import {
 import type { HostInventory } from "../../operations/host-inventory.ts";
 import { exactUserPlan } from "../../operations/worktree-observation.ts";
 import type { WorkspaceCapabilityError, WorkspaceObservation } from "../capabilities.ts";
+import { workspaceFolder } from "../folder.ts";
 import { unavailable } from "../receipts.ts";
 import type { TargetWorkspace } from "../state.ts";
 
-type WorkspaceDetails = {
+export type WorkspaceDetails = {
   readonly appName?: string;
   readonly routes?: readonly string[];
-  readonly databaseServices: readonly string[];
+  /** Every database `lando db:seed` can pick from, and whether it can copy into it from another app. */
+  readonly databases: readonly { readonly service: string; readonly copies: boolean }[];
 };
 
 const HEAD_TIMEOUT_MS = 5_000;
@@ -74,26 +78,40 @@ export const workspaceDetails = Effect.fnUntraced(function* (inventory: HostInve
     if (entry.routes.length > 0 && active.length === 0 && routeEvidence?.observation.status !== "missing")
       routesUnknown = true;
   }
-  const databaseServices =
-    plan === undefined
-      ? []
-      : Object.values(plan.services)
-          .filter((service) => service.connection !== undefined)
-          .map((service) => String(service.name));
+  const databases = Object.values(plan?.services ?? {})
+    .filter(
+      (service) =>
+        clonedServiceParent(service) === undefined &&
+        (service.connection !== undefined || service.sqlite !== undefined),
+    )
+    .map((service) => ({
+      service: String(service.name),
+      copies: service.connection !== undefined && service.connection.family !== "mssql",
+    }));
 
   return {
     ...(plan === undefined ? {} : { appName: plan.name }),
     ...(routes.size > 0 || !routesUnknown ? { routes: [...routes].sort() } : {}),
-    databaseServices,
+    databases,
   } satisfies WorkspaceDetails;
 });
 
 export const workspaceObserver =
-  (inventory: Effect.Effect<HostInventory, never, Scope.Scope>) => (workspace: TargetWorkspace) =>
-    Effect.gen(function* () {
-      if (workspace.checkout === undefined) return { runtime: "unknown" } as const;
-      const observed = yield* inventory;
-      return { runtime: workspaceRuntime(observed, workspace.checkout.root), drained: false } as const;
+  (host: InertGitHost, inventory: Effect.Effect<HostInventory, never, Scope.Scope>) =>
+  (workspace: TargetWorkspace) =>
+    Effect.gen(function* (): Effect.fn.Return<WorkspaceObservation, never, Scope.Scope> {
+      let root = workspace.checkout?.root;
+      if (root === undefined) {
+        const path = workspaceFolder(workspace.repository.root, workspace.name, workspace.id);
+        const result = yield* Effect.result(findWorkspaceRepository(host, { path, token: workspace.id }));
+        if (result._tag === "Failure") return { runtime: "unknown" };
+        const found = result.success;
+        if (found.state === "absent" || found.state === "foreign")
+          return { runtime: "absent", drained: true } as const;
+        root = found.pin.root;
+      }
+      const runtime = workspaceRuntime(yield* inventory, root);
+      return runtime === "stopped" || runtime === "absent" ? { runtime, drained: false } : { runtime };
     });
 
 export const workspaceHead =

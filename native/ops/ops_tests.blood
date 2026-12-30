@@ -390,3 +390,32 @@ test "global status without a runtime says so and reports unfinished work" {
         assert broken.pending.len() == 1 && broken.pending[0].phase == "evidence" && broken.diagnostics.len() == 2
     }
 }
+
+layer NoImages: provider_runtime.ImageProgress needs {} {
+    fn image(service: str, stage: provider_runtime.ImageStage) -> () {}
+    fn note(text: str) -> () {}
+}
+
+fn says_not_installed(error: Option<Failure>) -> bool {
+    error is .Some(found) && found.tag() == "ProviderUnavailableError" && found.message() == "The managed runtime bundle is not installed."
+}
+
+test "global commands without a runtime name what is missing and claim nothing" {
+    provide { std.sys.Host, std.os.Libc, fetch.Native, fetch.CertificateCrypto.Live, router.MbedTlsCrypto, router.FileGraphProof, engineapi.UnixConnector.Live, helper_payload.EmbeddedPayload, NoImages, state.StateHost } {
+        let (paths, _) = planned("global-lifecycle", DATABASE_APP)?
+        let ctx = globalapp.runtime_ensure_context(paths, state.Env.from_process(), "test")
+        assert global_rebuild_targets(ctx)?.is_empty()
+        let stopped = global_stop(ctx, [])?
+        assert stopped.value.outcome == "unchanged" && stopped.value.containers.is_empty() && stopped.value.shutdown_observations.is_none()
+        assert stopped.warnings.len() == 1 && stopped.warnings[0].code == "LANDO_ROUTER_APP_NETWORK_FAILED"
+        assert global_stop(ctx, ["mailpit"])?.warnings.is_empty()
+        let gone = global_destroy(ctx, GlobalDestroyOptions { purge: true })?
+        assert gone.value.outcome == "unchanged" && gone.value.services_destroyed.is_empty() && gone.warnings.len() == 1
+        assert !(std.sys.Fs.exists(paths.global_app_root)?)
+
+        assert (try global_start(ctx, ["nope"])) is .Err(.Tooling { .. })
+        assert says_not_installed((try global_start(ctx, [])).err()) && says_not_installed((try global_restart(ctx)).err())
+        assert says_not_installed((try global_rebuild(ctx)).err())
+        assert global_record(ctx)?.is_none()
+    }
+}

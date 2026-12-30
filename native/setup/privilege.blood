@@ -1,0 +1,180 @@
+namespace setup
+
+const CREDENTIALS_REMEDIATION: str = "Run `sudo -v` in this terminal and rerun within sudo's credential timeout, or set `SUDO_ASKPASS` to an askpass program. In a terminal, rerun without `--no-interactive` and sudo asks for your password itself."
+const NO_SUDO_REMEDIATION: str = "Install sudo and allow your user to use it, or run this step as root."
+
+enum PrivilegeTransport { Direct, Sudo { program: str, askpass: bool } }
+
+pub struct SudoSession {
+    priv transport: PrivilegeTransport
+    priv purpose: str
+    priv terminal: bool
+}
+
+@derive(Copy)
+pub enum RouterElevation { NotNeeded, Root, Cached, Askpass, Required, WillPrompt, Unavailable }
+
+fn RouterElevation.detail(access: RouterElevation) -> Option<str> {
+    match access {
+        .Required => .Some(CREDENTIALS_REMEDIATION.clone()),
+        .Unavailable => .Some("Lando needs administrator access to make host changes, but sudo could not run. $NO_SUDO_REMEDIATION"),
+        .NotNeeded | .Root | .Cached | .Askpass | .WillPrompt => .None,
+    }
+}
+
+pub fn RouterElevation.json(access: RouterElevation) -> str {
+    let state = match access {
+        .NotNeeded => "not-needed", .Root => "root", .Cached => "cached", .Askpass => "askpass",
+        .Required => "required", .WillPrompt => "will-prompt", .Unavailable => "unavailable",
+    }
+    let detail = if access.detail() is .Some(text) { ",\"detail\":${std.json.encode(text)}" } else { "" }
+    "{\"state\":\"$state\"$detail}"
+}
+
+pub fn RouterElevation.text(access: RouterElevation) -> str {
+    let state = match access {
+        .NotNeeded => "not needed.",
+        .Root => "running as root.",
+        .Cached => "sudo already has your credentials.",
+        .Askpass => "SUDO_ASKPASS supplies the password.",
+        .WillPrompt => "sudo asks for your password once.",
+        .Required | .Unavailable => "not available to this run. ${access.detail() ?? ""}",
+    }
+    "Administrator access: $state"
+}
+
+fn host_command_path(name: str) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for dir in host_value("PATH").split(":") {
+        if !dir.starts_with("/") { continue }
+        let program = std.path.join(dir, name)
+        if (try std.sys.Fs.stat(program)) is .Ok(info) && info.kind is .File && (info.mode & 73u16) != 0 {
+            return .Some(program.clone())
+        }
+    }
+    .None
+}
+
+fn sudo_ok(program: str, args: Vec<str>, timeout: u64) -> bool needs { std.sys.Env, std.sys.Process } {
+    run_capture(program, args, timeout) is .Some(output) && output.status is .Code { code: 0 }
+}
+
+fn has_askpass() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let path = host_value("SUDO_ASKPASS")
+    !path.is_empty() && (try std.sys.Fs.stat(path)) is .Ok(info) &&
+        info.kind is .File && (info.mode & 73u16) != 0
+}
+
+fn runs_as_root() -> bool needs { std.sys.Fs } {
+    for line in (read_text_optional("/proc/self/status") ?? "").lines() {
+        if line.starts_with("Uid:") { return (std.text.split_whitespace(line).get(2) ?? "") == "0" }
+    }
+    false
+}
+
+pub fn host_elevation(interaction: RouterInteraction) -> RouterElevation
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    if runs_as_root() { return .Root }
+    let .Some(program) = host_command_path("sudo") else { return .Unavailable }
+    if has_askpass() { return .Askpass }
+    if sudo_ok(program, ["-n", "-v"], 2_000_000_000) { .Cached }
+    else if interaction.terminal { .WillPrompt }
+    else { .Required }
+}
+
+fn require_sudo(interaction: RouterInteraction, purpose: str, owns_ticket: view std.cell.Cell<bool>) -> Result<SudoSession, Failure>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if runs_as_root() {
+        return .Ok(SudoSession { transport: .Direct, purpose: purpose.clone(), terminal: interaction.terminal })
+    }
+    let .Some(sudo) = host_command_path("sudo") else {
+        return .Err(.Privilege { purpose: purpose.clone(), denial: .NoSudo })
+    }
+    let askpass = has_askpass()
+    let session = SudoSession { transport: .Sudo { program: sudo.clone(), askpass }, purpose: purpose.clone(), terminal: interaction.terminal }
+    if sudo_ok(sudo, ["-n", "-v"], 2_000_000_000) { return .Ok(session) }
+    if !askpass && !interaction.terminal { return .Err(.Privilege { purpose: purpose.clone(), denial: .NoCredentials }) }
+    let authorized = if askpass { sudo_ok(sudo, ["-A", "-v"], 60_000_000_000) }
+        else { prompt_sudo(sudo, purpose) && sudo_ok(sudo, ["-n", "-v"], 2_000_000_000) }
+    if !authorized {
+        let _ = sudo_ok(sudo, ["-k"], 2_000_000_000)
+        return .Err(.Privilege { purpose: purpose.clone(), denial: .Refused })
+    }
+    owns_ticket.set(true)
+    .Ok(session)
+}
+
+fn prompt_sudo(sudo: str, purpose: str) -> bool needs { std.sys.Process, std.sys.Stdio, std.sys.Env } {
+    let announce = "Lando needs administrator access to $purpose. sudo asks for your password next.\n"
+    if (try std.sys.Stdio.write_err_bytes(std.bytes.of_str(announce))).is_err() { return false }
+    let cmd = std.sys.command(sudo)
+    std.sys.arg(mut cmd, "-v")
+    std.sys.in_dir(mut cmd, "/")
+    cmd.env = .Some(host_environment())
+    let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    }) else { return false }
+    let outcome = try child.wait_within(60_000_000_000)
+    child.abort()
+    outcome is .Ok(.Some(.Code { code: 0 }))
+}
+
+pub fn close_setup_privilege(session: Option<SudoSession>, owns_ticket: view std.cell.Cell<bool>) needs { std.sys.Process, std.sys.Env } {
+    if session is .Some(open) && owns_ticket.get() && open.transport is .Sudo { program, .. } {
+        let _ = sudo_ok(program, ["-k"], 2_000_000_000)
+    }
+}
+
+struct ElevatedCommand { program: str, args: Vec<str> }
+
+/// The command to run as root, or `.None` when sudo's credentials are gone and nobody can give new ones.
+fn elevated_command(session: SudoSession, command: Vec<str>, owns_ticket: view std.cell.Cell<bool>) -> Option<ElevatedCommand>
+    needs { std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    match session.transport {
+        .Direct => .Some(ElevatedCommand { program: command[0].clone(), args: command[1..].to_vec() }),
+        .Sudo { program, askpass } => {
+            if !(askpass && owns_ticket.get()) && !sudo_ok(program, ["-n", "-v"], 2_000_000_000) {
+                if !askpass && !session.terminal { return .None }
+                // The expired user ticket is gone; setup owns any replacement it requests.
+                owns_ticket.set(true)
+                if !askpass && !prompt_sudo(program, session.purpose) { return .None }
+            }
+            let args: Vec<str> = [if askpass { "-A" } else { "-n" }, "--"]
+            for arg in command { args.push(arg.clone()) }
+            .Some(ElevatedCommand { program: program.clone(), args })
+        },
+    }
+}
+
+struct StepExit { code: u64, stderr: str }
+
+fn exit_code(status: std.sys.Exit) -> u64 {
+    match status { .Code { code } => code.to_u64(), .Signal { number } => 128 + number.to_u64(), .Unknown => 127 }
+}
+
+fn run_elevated(command: ElevatedCommand, input: Option<str>, timeout_ns: u64) -> StepExit needs { std.sys.Process, std.sys.Env } {
+    let .Some(text) = input else {
+        let output = run_capture(command.program, command.args, timeout_ns) ?? return StepExit { code: 127, stderr: "" }
+        return StepExit { code: exit_code(output.status), stderr: output.stderr.clone() }
+    }
+    let failed = StepExit { code: 127, stderr: "" }
+    // The input must fit in one pipe write even if the privileged child stops reading.
+    if text.len() > 4096 { return failed }
+    let cmd = std.sys.command(command.program)
+    for arg in command.args { std.sys.arg(mut cmd, arg) }
+    std.sys.in_dir(mut cmd, "/")
+    cmd.env = .Some(host_environment())
+    cmd.timeout_ns = timeout_ns
+    let .Ok(child) = try std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true,
+    }) else { return failed }
+    defer child.abort()
+    if (try child.write_all(std.bytes.of_str(text))).is_err() { return failed }
+    child.close_stdin()
+    let errors = std.bytes.Bytes.new()
+    while errors.len() < platform.CAPTURE_LIMIT {
+        let .Ok(count) = try child.read_stderr_within(mut errors, timeout_ns) else { return failed }
+        if count == 0 { break }
+    }
+    let .Ok(.Some(status)) = try child.wait_within(timeout_ns) else { return failed }
+    StepExit { code: exit_code(status), stderr: std.sys.decode_utf8_lossy(errors.into_vec()) }
+}

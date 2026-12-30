@@ -40,7 +40,7 @@ fn observe_proxy_worker(data: str, directory: str, provider: str, idle: bool) ->
     }
     let .Some(app) = json_string(obj, "appId") else { return .Some(.Malformed(path)) }
     let .Some(root) = json_string(obj, "appRoot") else { return .Some(.Unchecked { app, reason: "Not checked: legacy worker layout." }) }
-    let site = WorkerSite { app: state.AppRef { id: app.clone(), root, name: app.clone(), kind: "user" }, data: data.clone(), feature: .Proxy }
+    let site = worker_site(data, state.AppRef { id: app.clone(), root, name: app.clone(), kind: "user" }, .Proxy)
     if site.directory() != directory { return .None }
     if json_string(obj, "providerId") is .Some(selected) {
         if selected != provider { return .Some(.Unchecked { app, reason: "provider-mismatch" }) }
