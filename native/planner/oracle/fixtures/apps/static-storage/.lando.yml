@@ -1,0 +1,6 @@
+name: static-storage
+services:
+  web:
+    type: static
+    storage:
+      - /cache

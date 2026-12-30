@@ -1,0 +1,8 @@
+name: node-build-artifact
+services:
+  web:
+    type: "node:22"
+    build:
+      artifact:
+        - npm install
+        - npm run build

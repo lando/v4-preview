@@ -1,0 +1,5 @@
+name: node24-basic
+services:
+  web:
+    type: "node:24"
+    port: 4101

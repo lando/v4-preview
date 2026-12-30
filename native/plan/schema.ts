@@ -7,6 +7,7 @@ import {
   AppliedAppPlan,
   CommandSpec,
   CompiledToolingTask,
+  CurrentExecutableAppPlan,
   ParsedPendingSite,
 } from "../../sdk/src/schema/index.ts";
 import { getJsonSchemaWithDeprecations } from "../../sdk/src/schema/json-schema-deprecations.ts";
@@ -16,6 +17,7 @@ import {
   ServiceBuildStepAdvisory,
   ServiceCaFileDescriptor,
 } from "../../sdk/src/services/features.ts";
+import { unrepresentedFilters } from "./filter-audit.ts";
 
 const [plannedUser, eachWriter] = DataStoreOwnershipIntent.members;
 const dataTree = Schema.Union([
@@ -83,6 +85,13 @@ const extensions = {
   SshAgent: Schema.Struct({ mode: Schema.Literals(["sidecar", "host"]) }),
   ...nonStructuredExtensions,
 };
+const wire = Schema.Struct({ AppPlan, AppliedAppPlan, ...extensions });
+const admission = Schema.Struct({ CurrentExecutableAppPlan });
 console.log(
-  JSON.stringify(getJsonSchemaWithDeprecations(Schema.Struct({ AppPlan, AppliedAppPlan, ...extensions }))),
+  JSON.stringify({
+    ...getJsonSchemaWithDeprecations(wire),
+    "x-native-filters": [
+      ...new Set([...unrepresentedFilters(wire.ast), ...unrepresentedFilters(admission.ast)]),
+    ].sort(),
+  }),
 );

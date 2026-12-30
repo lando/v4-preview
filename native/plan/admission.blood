@@ -1,7 +1,10 @@
 namespace plan
 
 @derive(Copy, Eq, Show)
-pub enum AdmissionProblem { ValueModelRequired, UnassignableEnvironmentName, InvalidMountTarget }
+pub enum AdmissionProblem {
+    ValueModelRequired, UnassignableEnvironmentName, InvalidMountTarget, RouteIndexOutOfBounds,
+    UnsupportedProbeTarget, InvalidInlineMode, InvalidInlineContent,
+}
 
 @derive(Show)
 pub struct AdmissionIssue {
@@ -33,13 +36,37 @@ pub fn admit(move x: AppPlan) -> ExecutablePlan fails { AdmissionError } {
             }
         }
         for i in 0..service.mounts.len() {
-            if !container_destination(mount_target(service.mounts[i])) {
+            let mount = service.mounts[i]
+            if !container_destination(mount_target(mount)) {
                 issues.push(AdmissionIssue {
                     path: "$path[\"mounts\"][$i][\"target\"]",
                     problem: .InvalidMountTarget,
                 })
             }
+            if mount is .Inline(inline) {
+                if (try check_inline_mode(inline.mode)).is_err() {
+                    issues.push(AdmissionIssue {
+                        path: "$path[\"mounts\"][$i][\"mode\"]",
+                        problem: .InvalidInlineMode,
+                    })
+                }
+                if !valid_text(inline.content, .InlineContent) {
+                    issues.push(AdmissionIssue {
+                        path: "$path[\"mounts\"][$i][\"content\"]",
+                        problem: .InvalidInlineContent,
+                    })
+                }
+            }
         }
+        for i in 0..service.routes.len() {
+            if service.routes[i].index >= x.routes.len() {
+                issues.push(AdmissionIssue {
+                    path: "$path[\"routes\"][$i][\"index\"]",
+                    problem: .RouteIndexOutOfBounds,
+                })
+            }
+        }
+        check_probe_target(mut issues, path, service)
     }
     if !issues.is_empty() { fail AdmissionError { issues } }
     ExecutablePlan { plan: x }

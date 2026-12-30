@@ -1,0 +1,6 @@
+name: compose-l337
+services:
+  sidecar:
+    type: compose
+    image: busybox:1.37
+    command: sleep infinity

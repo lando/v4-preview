@@ -1,0 +1,157 @@
+namespace plan
+
+priv fn valid_chars(s: str, extra: str, only_lower: bool = false) -> bool {
+    if s.is_empty() { return false }
+    let bytes: [u8] = s
+    for b in bytes {
+        if std.text.is_ascii_digit(b) || std.text.is_ascii_lower(b) { continue }
+        if !only_lower && std.text.is_ascii_alpha(b) { continue }
+        let extras: [u8] = extra
+        let found = false
+        for e in extras { if e == b { found = true } }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn js_space(c: u32) -> bool {
+    c == 9 || c == 10 || c == 11 || c == 12 || c == 13 || c == 32 || c == 0xA0 ||
+        c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 ||
+        c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+priv fn no_space(s: str) -> bool {
+    for c in s.chars() { if js_space(c) { return false } }
+    true
+}
+
+priv fn lower_hex(s: str, length: u64) -> bool {
+    if s.len() != length { return false }
+    let bytes: [u8] = s
+    for b in bytes { if !std.text.is_ascii_digit(b) && (b < 'a' || b > 'f') { return false } }
+    true
+}
+
+priv fn hostname(s: str, extra: str) -> bool {
+    if s.len() > 253 { return false }
+    for label in s.split(".") {
+        if label.len() > 63 || !valid_chars(label, extra) || label.starts_with("-") || label.ends_with("-") {
+            return false
+        }
+    }
+    !s.is_empty()
+}
+
+priv fn certificate_name(s: str) -> bool {
+    if s.len() <= 253 && s.starts_with("*.") {
+        return hostname(s[2..s.len()].clone(), "_-")
+    }
+    hostname(s, "_-") || ip_literal(s, .Ipv6)
+}
+
+priv enum IpFormat { Either, Ipv4, Ipv6 }
+
+priv fn ip_literal(s: str, format: IpFormat) -> bool {
+    if s.contains(":") {
+        return !(format is .Ipv4) && valid_chars(s, ":.") && (try std.sys.Ipv6Addr.parse(s)).is_ok()
+    }
+    if format is .Ipv6 { return false }
+    let parts = s.split(".")
+    if parts.len() != 4 { return false }
+    for part in parts {
+        if part.is_empty() || part.len() > 3 || (part.len() > 1 && part.starts_with("0")) { return false }
+        let bytes: [u8] = part
+        for byte in bytes { if !std.text.is_ascii_digit(byte) { return false } }
+        let n = std.num.parse_u64(part) catch {
+            std.Malformed { .. } | std.Overflow { .. } => return false,
+        }
+        if n > 255 { return false }
+    }
+    true
+}
+
+priv fn semver_triplet(s: str) -> bool {
+    let parts = s.split(".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() || (part.len() > 1 && part.starts_with("0")) { return false }
+        let bytes: [u8] = part
+        for b in bytes { if !std.text.is_ascii_digit(b) { return false } }
+    }
+    true
+}
+
+priv fn container_user(s: str) -> bool {
+    let parts = s.split(":")
+    if parts.len() > 2 { return false }
+    for part in parts {
+        if !valid_chars(part, "_.-") || part.starts_with(".") || part.starts_with("-") { return false }
+    }
+    !s.is_empty()
+}
+
+priv fn qualified_name(s: str, lower: bool) -> bool {
+    if s.is_empty() || !std.text.is_ascii_alnum(s.byte(0)) { return false }
+    valid_chars(s, "._-", lower)
+}
+
+priv fn npm_name(s: str) -> bool {
+    if !s.starts_with("@") { return qualified_name(s, true) }
+    let parts = s.split("/")
+    parts.len() == 2 && valid_chars(parts[0][1..parts[0].len()].clone(), "._-", true) && qualified_name(parts[1], true)
+}
+
+priv fn build_path(s: str, absolute: bool) -> bool {
+    if absolute != s.starts_with("/") { return false }
+    let path = if absolute { s[1..s.len()].clone() } else { s.clone() }
+    for part in path.split("/") {
+        if !valid_chars(part, if absolute { "._+-" } else { "._-" }) || part.starts_with(".") || part.starts_with("+") {
+            return false
+        }
+    }
+    !path.is_empty()
+}
+
+priv fn launcher_name(s: str) -> bool {
+    if s.len() < 2 || !s.starts_with(":") || !std.text.is_ascii_lower(s.byte(1)) { return false }
+    for part in s[1..s.len()].clone().split("-") { if !valid_chars(part, "", true) { return false } }
+    true
+}
+
+priv fn reference_name(s: str) -> bool {
+    if !s.is_empty() && std.text.is_ascii_lower(s.byte(0)) { return valid_chars(s, "-", true) }
+    false
+}
+
+priv fn secret_reference(s: str) -> bool {
+    if s == ".." || s.trim() != s { return false }
+    if valid_chars(s, "_.-") { return true }
+    let .Ok(sep) = try s.find("://") else { return false }
+    if !reference_name(s[0..sep].clone()) { return false }
+    let key = s[sep + 3..s.len()].clone()
+    let path = if (try key.find("?")) is .Ok(query) {
+        let kv = key[query + 1..key.len()].clone()
+        let .Ok(eq) = try kv.find("=") else { return false }
+        if !reference_name(kv[0..eq].clone()) || !valid_chars(kv[eq + 1..kv.len()].clone(), "_.-") { return false }
+        key[0..query].clone()
+    } else { key }
+    let segments = path.split("/")
+    if segments.len() < 2 || segments.len() > 4 { return false }
+    for segment in segments {
+        let trimmed = segment.trim()
+        if !valid_chars(segment, " _.-") || trimmed.is_empty() || trimmed == ".." { return false }
+    }
+    true
+}
+
+priv fn sqlite_path(s: str) -> bool {
+    if s.starts_with("/") || s.ends_with("/") || s.contains("\\") || s.contains("\0") { return false }
+    let file = false
+    for part in s.split("/") {
+        if part == ".." { return false }
+        if part == "" || part == "." { continue }
+        if !file && part.len() >= 2 && std.text.is_ascii_alpha(part.byte(0)) && part.byte(1) == ':' { return false }
+        file = true
+    }
+    file
+}

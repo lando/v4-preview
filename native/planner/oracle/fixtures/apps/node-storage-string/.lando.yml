@@ -1,0 +1,6 @@
+name: node-storage-string
+services:
+  web:
+    type: "node:22"
+    storage:
+      - /var/cache/app

@@ -1,0 +1,658 @@
+{
+ "ok": true,
+ "document": {
+  "name": "deps",
+  "services": {
+   "web": {
+    "type": "node:22",
+    "port": 3000,
+    "depends_on": [
+     {
+      "service": "assets"
+     }
+    ]
+   },
+   "assets": {
+    "type": "static"
+   }
+  }
+ },
+ "plan": {
+  "valueModel": 1,
+  "id": "deps",
+  "name": "deps",
+  "slug": "deps",
+  "root": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps",
+  "identity": {
+   "appRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps",
+   "dataRoot": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando",
+   "ownerKey": "a3daa47a22dbd029f4cee85b5f80012e7a90f09cfe127003fd4b2d65437d1747",
+   "repoGroupKey": "2b23aefba04ffcc73e984a19240eefad5242f71590116cbc68b27969e80c5a28",
+   "dataName": "deps"
+  },
+  "provider": "lando",
+  "services": {
+   "web": {
+    "name": "web",
+    "type": "node:22",
+    "serviceTypeId": "node:22",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "node:22"
+    },
+    "command": [
+     "node",
+     "-e",
+     "process.on(\"SIGTERM\",()=>process.exit(0));process.on(\"SIGINT\",()=>process.exit(0));setInterval(()=>{},2147483647);"
+    ],
+    "entrypoint": [],
+    "init": true,
+    "environment": {
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "deps",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "deps",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "web",
+     "LANDO_SERVICE_TYPE": "node:22",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem",
+     "NODE_OPTIONS": "--require=/usr/local/lib/lando/node-package-cache.cjs",
+     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/app/node_modules/.bin",
+     "PORT": "3000",
+     "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS": "web.deps.lndo.site"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUserExplanation": {
+     "state": "unresolved",
+     "explicit": false,
+     "detail": "No non-root project user could be resolved for this service type."
+    },
+    "home": {
+     "state": "persisted",
+     "target": "/root",
+     "store": "lando-deps--web--home--root-3177abf4",
+     "user": "root"
+    },
+    "workingDirectory": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps",
+      "target": "/app",
+      "readOnly": false,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [
+       "node_modules"
+      ],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "volume",
+      "store": "lando-deps--web--home--root-3177abf4",
+      "target": "/root",
+      "readOnly": false,
+      "origin": "derived"
+     },
+     {
+      "type": "volume",
+      "store": "lando-deps--web--shadow--app-node-modules-ad806e3f",
+      "target": "/app/node_modules",
+      "readOnly": false,
+      "initialization": {
+       "owner": "user",
+       "mode": 493
+      },
+      "origin": "derived"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/a3daa47a22dbd029f4cee85b5f80012e7a90f09cfe127003fd4b2d65437d1747/lando-local-ca.pem",
+      "target": "/etc/lando/certs/lando-local-ca.pem",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "derived"
+     },
+     {
+      "type": "volume",
+      "store": "lando-cache-node-packages",
+      "target": "/var/lib/lando/node-cache",
+      "readOnly": false,
+      "initialization": {
+       "owner": "each-writer"
+      },
+      "origin": "service"
+     },
+     {
+      "type": "inline",
+      "target": "/usr/local/lib/lando/node-package-cache.cjs",
+      "content": "\"use strict\";\nconst ROOT = \"/var/lib/lando/node-cache\";\nconst PNPM = \"/usr/local/lib/lando/package-managers/pnpm/\";\n(() => {\n  try {\n    const script = process.argv[1];\n    if (typeof script !== \"string\" || script === \"\") return;\n    const fs = require(\"node:fs\");\n    const path = require(\"node:path\");\n    const entry = fs.realpathSync(script);\n    const npm = /\\/node_modules\\/npm\\/bin\\/np[mx]-cli\\.js$/.test(entry);\n    const pnpm = entry.startsWith(PNPM) ? /^(\\d+)\\./.exec(entry.slice(PNPM.length)) : null;\n    if (!npm && pnpm === null) return;\n    const env = process.env;\n    const uid = process.geteuid();\n    const managed = (value) => typeof value === \"string\" && value.startsWith(ROOT + \"/\");\n    // The root is world-writable, so a path is usable only when every directory\n    // below the root is a real directory this uid owns: nobody else can then\n    // swap or plant cache entries in it.\n    const usable = (target, dir) => {\n      try {\n        if (!managed(dir) || path.resolve(target) !== target) return false;\n        const create = dir.startsWith(writer + \"/\");\n        let at = ROOT;\n        for (const part of target.slice(ROOT.length + 1).split(\"/\")) {\n          at += \"/\" + part;\n          // Check the parent before creating anything below it.\n          let stat = fs.lstatSync(at, { throwIfNoEntry: false });\n          if (!stat && !create && at === target && target !== dir) return true;\n          if (!stat && create) {\n            try {\n              fs.mkdirSync(at, 0o700);\n            } catch (error) {\n              if (error.code !== \"EEXIST\") throw error;\n            }\n            stat = fs.lstatSync(at);\n          }\n          if (!stat?.isDirectory() || stat.uid !== uid) return false;\n          if ((stat.mode & 0o300) !== 0o300 || (stat.mode & 0o022) !== 0) return false;\n          fs.accessSync(at, fs.constants.W_OK | fs.constants.X_OK);\n        }\n        return true;\n      } catch {\n        return false;\n      }\n    };\n    let map = \"\";\n    try {\n      map = fs.readFileSync(\"/proc/self/uid_map\", \"utf8\").trim().split(/\\s+/).join(\" \");\n    } catch {}\n    const digest = require(\"node:crypto\").createHash(\"sha256\").update(map).digest(\"hex\").slice(0, 12);\n    const writer = ROOT + \"/\" + uid + \"-\" + digest;\n    // Managers read these variables case-insensitively. Never touch an author's\n    // value; re-point or drop one Lando set for another writer.\n    const point = (manager, name, target) => {\n      let authored = false;\n      for (const key of Object.keys(env)) {\n        if (key.toLowerCase() !== name) continue;\n        if (managed(env[key])) delete env[key];\n        else authored = true;\n      }\n      if (authored || target === undefined) return;\n      const dir = npm ? target : target.replace(/\\/v\\d+$/, \"\");\n      if (usable(target, dir)) {\n        env[name] = dir;\n        return;\n      }\n      process.stderr.write(\"lando: \" + manager + \" cannot use the shared package cache at \" + target + \"; using the default cache.\\n\");\n    };\n    if (npm) {\n      point(\"npm\", \"npm_config_cache\", writer + \"/npm\");\n      point(\"npm\", \"npm_config_store_dir\");\n      point(\"npm\", \"pnpm_config_store_dir\");\n      return;\n    }\n    // pnpm refuses a store other than the one node_modules records.\n    const pinned = () => {\n      const args = process.argv.slice(2);\n      let dir = process.cwd();\n      for (let index = 0; index < args.length; index += 1) {\n        const arg = args[index];\n        if (arg === \"--\") break;\n        if ((arg === \"-C\" || arg === \"--dir\") && index + 1 < args.length) {\n          dir = path.resolve(dir, args[index + 1]);\n          break;\n        }\n        if (arg.startsWith(\"--dir=\")) {\n          dir = path.resolve(dir, arg.slice(\"--dir=\".length));\n          break;\n        }\n      }\n      for (;;) {\n        let text;\n        try {\n          text = fs.readFileSync(path.join(dir, \"node_modules\", \".modules.yaml\"), \"utf8\");\n        } catch {}\n        if (text !== undefined) {\n          // pnpm 10 writes this file as YAML and pnpm 11 as JSON.\n          const match = /^\\s*[\"']?storeDir[\"']?\\s*:\\s*[\"']?([^\"'\\r\\n]*?)[\"']?\\s*,?\\s*$/m.exec(text);\n          return match?.[1] || undefined;\n        }\n        const parent = path.dirname(dir);\n        if (parent === dir) return undefined;\n        dir = parent;\n      }\n    };\n    // Keep a pinned Lando store; leave any other pin to pnpm's own default.\n    const store = pinned();\n    let target;\n    if (store === undefined) {\n      // pnpm would create the version directory as 0775 under umask 002.\n      const suffix = { 9: \"/v3\", 10: \"/v10\", 11: \"/v11\" }[pnpm[1]] ?? \"\";\n      target = writer + \"/pnpm\" + suffix;\n    } else if (managed(store)) target = store;\n    point(\"pnpm\", Number(pnpm[1]) >= 11 ? \"pnpm_config_store_dir\" : \"npm_config_store_dir\", target);\n  } catch {\n    // The cache must never stop a Node process from starting.\n  }\n})();\n",
+      "mode": 292,
+      "readOnly": true,
+      "origin": "service"
+     }
+    ],
+    "endpoints": [
+     {
+      "kind": "internal",
+      "protocol": "http",
+      "port": 3000,
+      "name": "web",
+      "primary": true,
+      "scan": {
+       "path": "/",
+       "okCodes": []
+      }
+     }
+    ],
+    "plannedPort": 3000,
+    "routes": [
+     {
+      "index": 0
+     }
+    ],
+    "dependsOn": [
+     {
+      "service": "assets",
+      "condition": "service_started",
+      "required": true
+     }
+    ],
+    "listenerAuthority": {
+     "owner": "application",
+     "daemon": "Node.js",
+     "port": 3000,
+     "keepAlive": true,
+     "variables": [
+      "PORT"
+     ]
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T09:25:19.596Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps/.lando.yml",
+     "runtime": 4
+    },
+    "provenance": {
+     "node": {
+      "artifact": "node:22",
+      "files": [
+       {
+        "path": "package.json",
+        "present": false
+       },
+       {
+        "path": ".yarnrc.yml",
+        "present": false
+       }
+      ],
+      "packageManager": null
+     }
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.node",
+       "lando.env",
+       "service-lando.node-package-cache",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "dataTrees": [
+       {
+        "target": "/var/lib/lando/node-cache",
+        "owner": "each-writer"
+       }
+      ],
+      "buildSteps": [
+       {
+        "id": "lando.security:local-ca-trust",
+        "phase": "app",
+        "command": [
+         "sh",
+         "-c",
+         "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi"
+        ],
+        "advisory": {
+         "code": "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+         "message": "Service web could not add the local Lando CA to its system trust store.",
+         "remediation": "Clients in web that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert \"$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start."
+        },
+        "user": "root"
+       }
+      ]
+     },
+     "@lando/core/certs": "none",
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     },
+     "@lando/core/route-hostname-env": {
+      "keys": [
+       "__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS"
+      ]
+     }
+    }
+   },
+   "assets": {
+    "name": "assets",
+    "type": "static:nginx",
+    "serviceTypeId": "static",
+    "provider": "lando",
+    "artifact": {
+     "kind": "ref",
+     "ref": "nginx:1.30-alpine"
+    },
+    "command": [
+     "sh",
+     "-c",
+     "set -eu\ncat > /tmp/lando-nginx.conf <<'LANDO_NGINX_CONF'\nuser nginx;\nworker_processes auto;\nerror_log /dev/stderr notice;\npid /tmp/lando-nginx.pid;\nevents {\n  worker_connections 1024;\n}\nhttp {\n  include /etc/nginx/mime.types;\n  default_type application/octet-stream;\n  log_format main '$remote_addr - $remote_user [$time_local] \"$request\" '\n                  '$status $body_bytes_sent \"$http_referer\" '\n                  '\"$http_user_agent\" \"$http_x_forwarded_for\"';\n  access_log /dev/stdout main;\n  client_body_temp_path /tmp/lando-nginx-client-body;\n  proxy_temp_path /tmp/lando-nginx-proxy;\n  fastcgi_temp_path /tmp/lando-nginx-fastcgi;\n  uwsgi_temp_path /tmp/lando-nginx-uwsgi;\n  scgi_temp_path /tmp/lando-nginx-scgi;\n  sendfile on;\n  keepalive_timeout 65;\n  absolute_redirect off;\nserver {\n  listen 80;\n  server_name _;\n  root \"/app\";\n  index index.html index.htm;\n  error_page 403 /_lando/errors/403.html;\n  error_page 404 /_lando/errors/404.html;\n  location ^~ /_lando/errors/ {\n    internal;\n    alias /usr/share/lando/errors/;\n  }\n  location ~ /\\.(?!well-known(?:/|$)) {\n    return 403;\n  }\n  location / { try_files $uri $uri/ =404; }\n}\n  include /etc/nginx/conf.d/*.conf;\n}\nLANDO_NGINX_CONF\nif [ -w /run ]; then ln -sf /tmp/lando-nginx.pid /run/nginx.pid; fi\nexec nginx -c /tmp/lando-nginx.conf -g 'daemon off;'"
+    ],
+    "init": true,
+    "environment": {
+     "GIT_CONFIG_COUNT": "1",
+     "GIT_CONFIG_KEY_0": "safe.directory",
+     "GIT_CONFIG_VALUE_0": "/app",
+     "LANDO": "ON",
+     "LANDO_APP_KIND": "user",
+     "LANDO_APP_NAME": "deps",
+     "LANDO_APP_ROOT": "/app",
+     "LANDO_HOST_GID": "1000",
+     "LANDO_HOST_HOME": "/home/aaron",
+     "LANDO_HOST_IP": "host.lando.internal",
+     "LANDO_HOST_OS": "linux",
+     "LANDO_HOST_UID": "1000",
+     "LANDO_HOST_USER": "aaron",
+     "LANDO_LOCAL_CA_CERT": "/etc/lando/certs/lando-local-ca.pem",
+     "LANDO_MAIL_HOST": "mailpit.global.internal",
+     "LANDO_MAIL_PORT": "1025",
+     "LANDO_PROJECT": "deps",
+     "LANDO_PROJECT_MOUNT": "/app",
+     "LANDO_SERVICE_API": "4",
+     "LANDO_SERVICE_NAME": "assets",
+     "LANDO_SERVICE_TYPE": "static:nginx",
+     "LANDO_WEBROOT": "/app",
+     "NODE_EXTRA_CA_CERTS": "/etc/lando/certs/lando-local-ca.pem"
+    },
+    "processUser": {
+     "source": "image"
+    },
+    "projectUser": {
+     "name": "nginx",
+     "uid": 101,
+     "gid": 101
+    },
+    "home": {
+     "state": "unknown",
+     "reason": "undeclared-user",
+     "user": "nginx"
+    },
+    "workingDirectory": "/app",
+    "documentRoot": "/app",
+    "mounts": [
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps",
+      "target": "/app",
+      "readOnly": true,
+      "realization": "passthrough",
+      "role": "app",
+      "excludes": [],
+      "includes": [],
+      "origin": "service",
+      "relativeTo": "app"
+     },
+     {
+      "type": "bind",
+      "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/home/.local/share/lando/certs/services/a3daa47a22dbd029f4cee85b5f80012e7a90f09cfe127003fd4b2d65437d1747/lando-local-ca.pem",
+      "target": "/etc/lando/certs/lando-local-ca.pem",
+      "readOnly": true,
+      "createHostPath": false,
+      "realization": "passthrough",
+      "origin": "derived"
+     },
+     {
+      "type": "inline",
+      "target": "/etc/nginx/conf.d/default.conf",
+      "content": "# Lando replaces the image default site with its generated server block.\n",
+      "mode": 292,
+      "readOnly": true,
+      "origin": "service"
+     },
+     {
+      "type": "inline",
+      "target": "/usr/share/lando/errors/403.html",
+      "content": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"robots\" content=\"noindex\">\n  <meta name=\"referrer\" content=\"no-referrer\">\n  <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'none'\">\n  <title>403 Access denied | Lando</title>\n  <style>\n    :root {\n      color-scheme: light dark;\n      --paper: hsl(224 19% 97%);\n      --ink: hsl(224 14% 16%);\n      --text: hsl(224 7% 36%);\n      --pink: #df4090;\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\n      scrollbar-color: var(--text) var(--paper);\n    }\n    @media (prefers-color-scheme: dark) {\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\n    }\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\n    body {\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\n    }\n    main { width: min(100%, 38rem); min-width: 0; }\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\n    @media (prefers-reduced-motion: no-preference) {\n      .arrive { animation: arrive .6s ease-out; }\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\n    }\n    p { margin: 0; text-wrap: pretty; }\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\n    h1, h2, strong { color: var(--ink); }\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\n    a { color: var(--accent); text-underline-offset: .2em; }\n    a:hover { color: var(--ink); }\n    a:active { text-decoration-thickness: .16em; }\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\n    section a + a, section li + li { margin-top: .5rem; }\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\n    .journey {\n      display: grid; grid-template-columns: repeat(3, 1fr); max-width: 30rem;\n      list-style: none; margin: 1.5rem auto 0; padding: 0;\n    }\n    .journey li { position: relative; }\n    .journey li + li::before {\n      content: \"\"; position: absolute; right: 50%; top: .75rem; width: 100%; border-top: 2px solid;\n    }\n    .journey li:last-child { color: var(--accent); font-weight: 700; }\n    .journey li:last-child::before { border-top-style: dashed; }\n    .journey svg {\n      display: block; position: relative; z-index: 1; width: 1.5rem; margin: 0 auto .5rem;\n      background: var(--paper); fill: currentColor;\n    }\n    .steps { display: grid; gap: .75rem; margin: 1rem 0 0; }\n    .steps div, .primary { display: grid; grid-template-columns: 12rem 1fr; gap: 1rem; align-items: baseline; }\n    .primary { color: var(--ink); font-weight: 600; }\n    .steps code { color: var(--text); font-weight: 500; }\n    dd { margin: 0; text-wrap: pretty; }\n    @media (max-height: 32rem) { .journey { margin-top: 1rem; } }\n    @media (max-width: 38rem) {\n      .steps div, .primary { grid-template-columns: 1fr; gap: 0; }\n    }\n    @media (max-height: 32rem) {\n      body { padding-block: 1rem; }\n      .scene { max-width: 16rem; }\n      .status { margin-top: 0; }\n      h1 { font-size: 2rem; margin-block: .5rem; }\n      h2 { margin-bottom: .5rem; }\n      section { margin-top: 1rem; padding-top: 1rem; }\n    }\n  </style>\n</head>\n<body>\n  <main>\n    <header>\n      <svg class=\"scene\" viewBox=\"0 0 640 256\" aria-hidden=\"true\">\n      <g transform=\"rotate(-12 320 128)\">\n        <g stroke=\"currentColor\" fill=\"none\" stroke-opacity=\".55\" stroke-width=\"2\">\n          <path d=\"M24 128a296 88 0 0 1 592 0\" stroke-dasharray=\"6 8\"/>\n          <path d=\"M24 128a296 88 0 0 0 592 0\"/>\n        </g>\n        <circle cx=\"50\" cy=\"164\" r=\"13\" stroke=\"var(--pink)\" stroke-width=\"2\" fill=\"var(--paper)\"/>\n        <circle cx=\"50\" cy=\"164\" r=\"7\" fill=\"var(--pink)\"/>\n        <circle cx=\"370\" cy=\"215\" r=\"5\" fill=\"var(--pink)\"/>\n      </g>\n      <path transform=\"translate(83 79)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path fill=\"var(--pink)\" transform=\"translate(112 57) scale(.6)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(541 194) scale(.8)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(105 60)\" d=\"M70 0H104V81H121V108H104V136H72V108H0V84ZM72 38L36 81H72Z\"/>\n      <path transform=\"translate(414 60)\" d=\"M5 20C32-12 111-12 111 35Q111 56 91 65Q117 72 117 95C117 145 37 154 0 114L21 92C43 117 83 115 83 94Q83 79 55 79H39V54H55Q77 54 77 40C77 22 45 21 25 40Z\"/>\n      <g transform=\"translate(568 67)\">\n        <g class=\"arrive\">\n          <path fill=\"var(--paper)\" stroke=\"var(--ink)\" stroke-width=\"5\" stroke-linejoin=\"round\"\n            d=\"M0-41Q16-28 36-27C36 12 27 30 0 44C-27 30-36 12-36-27Q-16-28 0-41Z\"/>\n          <path fill=\"var(--pink)\" d=\"M0-30Q13-21 27-20Q26 19 0 34Q-26 19-27-20Q-13-21 0-30\"/>\n          <path d=\"M-4 2A9 9 0 1 1 4 2L7 15H-7Z\"/>\n        </g>\n      </g>\n      <g transform=\"translate(249.75 57.75)\">\n        <g class=\"planet\">\n          <circle cx=\"70.25\" cy=\"70.25\" r=\"70.25\" fill=\"var(--paper)\"/>\n          <path fill=\"var(--pink)\" d=\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\"/>\n        </g>\n      </g>\n    </svg>\n      <p class=\"status\">403 \u00b7 Lando web server</p>\n      <h1>Permission to land denied</h1>\n      <p>The web server is up. It can\u2019t serve this path.</p>\n      <ol class=\"journey\" aria-label=\"Request path\">\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Browser\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Web server\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M8 8l8 8m0-8-8 8\"/>\n          </svg>\n          Denied\n        </li>\n      </ol>\n    </header>\n    <section>\n      <h2>Check access to the file</h2>\n      <p>Look for a hidden path or a directory without an index file. Check the document root and file permissions.</p>\n      <dl class=\"steps\">\n        <div><dt><code>lando logs</code></dt><dd>Inspect the server\u2019s response.</dd></div>\n        <div><dt><code>lando info --web</code></dt><dd>Check service status and web addresses.</dd></div>\n      </dl>\n    </section>\n  </main>\n</body>\n</html>\n",
+      "mode": 292,
+      "readOnly": true,
+      "origin": "service"
+     },
+     {
+      "type": "inline",
+      "target": "/usr/share/lando/errors/404.html",
+      "content": "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"robots\" content=\"noindex\">\n  <meta name=\"referrer\" content=\"no-referrer\">\n  <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'none'\">\n  <title>404 Page not found | Lando</title>\n  <style>\n    :root {\n      color-scheme: light dark;\n      --paper: hsl(224 19% 97%);\n      --ink: hsl(224 14% 16%);\n      --text: hsl(224 7% 36%);\n      --pink: #df4090;\n      --accent: color-mix(in srgb, var(--pink) 70%, var(--ink));\n      --rule: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);\n      scrollbar-color: var(--text) var(--paper);\n    }\n    @media (prefers-color-scheme: dark) {\n      :root { --paper: #0f172a; --ink: hsl(224 20% 94%); --text: hsl(224 6% 77%); }\n    }\n    ::selection { color: var(--ink); background: color-mix(in srgb, var(--pink) 25%, var(--paper)); }\n    body {\n      box-sizing: border-box; min-height: 100dvh; margin: 0; padding: 2rem 1.5rem;\n      display: grid; place-items: center; background: var(--paper); color: var(--text);\n      font: 1.125rem/1.6 ui-sans-serif, system-ui, sans-serif; overflow-wrap: anywhere;\n    }\n    main { width: min(100%, 38rem); min-width: 0; }\n    header { max-width: 38rem; margin-inline: auto; text-align: center; text-wrap: balance; }\n    .scene { display: block; width: 100%; fill: var(--ink); margin-inline: auto; }\n    @media (prefers-reduced-motion: no-preference) {\n      .arrive { animation: arrive .6s ease-out; }\n      @keyframes arrive { from { transform: translate(-18px, 8px); } }\n    }\n    p { margin: 0; text-wrap: pretty; }\n    .status { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }\n    h1, h2, strong { color: var(--ink); }\n    h1, h2 { line-height: 1.2; text-wrap: balance; }\n    h1 { margin: .5rem 0 1rem; font-size: clamp(2rem, 8vw, 3rem); letter-spacing: -.04em; }\n    h2 { margin: 0 0 1rem; font-size: 1.5rem; letter-spacing: -.02em; }\n    section { margin-top: 1.5rem; padding-top: 1.5rem; border-top: var(--rule); }\n    code { display: inline-block; max-width: 100%; font: 700 1.125rem/1.6 ui-monospace, monospace; color: var(--accent); }\n    a { color: var(--accent); text-underline-offset: .2em; }\n    a:hover { color: var(--ink); }\n    a:active { text-decoration-thickness: .16em; }\n    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }\n    section a { display: block; width: fit-content; min-width: 44px; min-height: 44px; box-sizing: border-box; padding-block: .5rem; }\n    section a + a, section li + li { margin-top: .5rem; }\n    @media (max-width: 38rem) { body { padding-inline: 1rem; font-size: 1.0625rem; } }\n    .journey {\n      display: grid; grid-template-columns: repeat(3, 1fr); max-width: 30rem;\n      list-style: none; margin: 1.5rem auto 0; padding: 0;\n    }\n    .journey li { position: relative; }\n    .journey li + li::before {\n      content: \"\"; position: absolute; right: 50%; top: .75rem; width: 100%; border-top: 2px solid;\n    }\n    .journey li:last-child { color: var(--accent); font-weight: 700; }\n    .journey li:last-child::before { border-top-style: dashed; }\n    .journey svg {\n      display: block; position: relative; z-index: 1; width: 1.5rem; margin: 0 auto .5rem;\n      background: var(--paper); fill: currentColor;\n    }\n    .steps { display: grid; gap: .75rem; margin: 1rem 0 0; }\n    .steps div, .primary { display: grid; grid-template-columns: 12rem 1fr; gap: 1rem; align-items: baseline; }\n    .primary { color: var(--ink); font-weight: 600; }\n    .steps code { color: var(--text); font-weight: 500; }\n    dd { margin: 0; text-wrap: pretty; }\n    @media (max-height: 32rem) { .journey { margin-top: 1rem; } }\n    @media (max-width: 38rem) {\n      .steps div, .primary { grid-template-columns: 1fr; gap: 0; }\n    }\n    @media (max-height: 32rem) {\n      body { padding-block: 1rem; }\n      .scene { max-width: 16rem; }\n      .status { margin-top: 0; }\n      h1 { font-size: 2rem; margin-block: .5rem; }\n      h2 { margin-bottom: .5rem; }\n      section { margin-top: 1rem; padding-top: 1rem; }\n    }\n  </style>\n</head>\n<body>\n  <main>\n    <header>\n      <svg class=\"scene\" viewBox=\"0 0 640 256\" aria-hidden=\"true\">\n      <g transform=\"rotate(-12 320 128)\">\n        <g stroke=\"currentColor\" fill=\"none\" stroke-opacity=\".55\" stroke-width=\"2\">\n          <path d=\"M24 128a296 88 0 0 1 592 0\" stroke-dasharray=\"6 8\"/>\n          <path d=\"M24 128a296 88 0 0 0 592 0\"/>\n        </g>\n        <circle cx=\"50\" cy=\"164\" r=\"13\" stroke=\"var(--pink)\" stroke-width=\"2\" fill=\"var(--paper)\"/>\n        <circle cx=\"50\" cy=\"164\" r=\"7\" fill=\"var(--pink)\"/>\n        <circle cx=\"370\" cy=\"215\" r=\"5\" fill=\"var(--pink)\"/>\n      </g>\n      <path transform=\"translate(83 79)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path fill=\"var(--pink)\" transform=\"translate(112 57) scale(.6)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(541 194) scale(.8)\" d=\"M0-15Q2-2 13 0Q2 2 0 15Q-2 2-13 0Q-2-2 0-15\"/>\n      <path transform=\"translate(105 60)\" d=\"M70 0H104V81H121V108H104V136H72V108H0V84ZM72 38L36 81H72Z\"/>\n      <path transform=\"translate(414 60)\" d=\"M70 0H104V81H121V108H104V136H72V108H0V84ZM72 38L36 81H72Z\"/>\n      <g transform=\"translate(581 67)\">\n        <circle r=\"39\" fill=\"var(--paper)\" stroke=\"var(--pink)\" stroke-width=\"3\" stroke-dasharray=\"6 6\"/>\n        <path stroke=\"var(--ink)\" stroke-width=\"3\" d=\"M-47 0h16M31 0h16M0-47v16M0 31v16\"/>\n        <g class=\"arrive\"><path fill=\"none\" stroke=\"var(--ink)\" stroke-width=\"6\" stroke-linecap=\"round\" d=\"M-10-9C-10-24 11-23 11-10C11-2 0-4 0 5\"/>\n        <circle cy=\"17\" r=\"4\"/></g>\n      </g>\n      <g transform=\"translate(249.75 57.75)\">\n        <g class=\"planet\">\n          <circle cx=\"70.25\" cy=\"70.25\" r=\"70.25\" fill=\"var(--paper)\"/>\n          <path fill=\"var(--pink)\" d=\"M70.25,0A70.25,70.25,0,1,0,140.5,70.25,70.34,70.34,0,0,0,70.25,0Zm0,8.92a61.36,61.36,0,0,1,57.46,39.85c-4.53-2.69-13.49-3.54-25-2.58-1.26.1-2.72,1,.06,1.21,3.3.24,8.22,1.31,9.6,4.12,2.68,5.47-7.53,9-11,10.78v0c-.11-.44-.23-.88-.36-1.33A32.11,32.11,0,1,0,39.44,79.12c.13.44.27.87.42,1.31l0,0c-3.83.36-14.33,2.9-15-3.15-.36-3.11,3.19-6.67,5.84-8.66,2.23-1.67.52-1.64-.6-1C19.75,73,12.62,78.62,10.34,83.36A61.32,61.32,0,0,1,70.25,8.92Zm0,122.66A61.34,61.34,0,0,1,12.61,91.25c5.64,3.52,18.62,4,34.94,1.54A32.12,32.12,0,0,0,101.63,76.9c14.91-6.69,25.5-14,28.48-20a61.34,61.34,0,0,1-59.86,74.69Z\"/>\n        </g>\n      </g>\n    </svg>\n      <p class=\"status\">404 \u00b7 Lando web server</p>\n      <h1>One planet missing</h1>\n      <p>The web server is up. It can\u2019t find this path.</p>\n      <ol class=\"journey\" aria-label=\"Request path\">\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Browser\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M6.5 12l4 4 7-8\"/>\n          </svg>\n          Web server\n        </li>\n        <li>\n          <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">\n            <circle cx=\"12\" cy=\"12\" r=\"12\"/>\n            <path fill=\"none\" stroke=\"var(--paper)\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"\n              d=\"M8 8l8 8m0-8-8 8\"/>\n          </svg>\n          Not found\n        </li>\n      </ol>\n    </header>\n    <section>\n      <h2>Check the requested path</h2>\n      <p>Check the app\u2019s route for this URL. For a static file, verify its location under the document root.</p>\n      <dl class=\"steps\">\n        <div><dt><code>lando logs</code></dt><dd>Inspect the server\u2019s response.</dd></div>\n        <div><dt><code>lando info --web</code></dt><dd>Check service status and web addresses.</dd></div>\n      </dl>\n    </section>\n  </main>\n</body>\n</html>\n",
+      "mode": 292,
+      "readOnly": true,
+      "origin": "service"
+     }
+    ],
+    "endpoints": [
+     {
+      "kind": "internal",
+      "protocol": "http",
+      "port": 80,
+      "name": "assets",
+      "primary": true,
+      "scan": {
+       "path": "/",
+       "okCodes": []
+      }
+     }
+    ],
+    "plannedPort": 80,
+    "routes": [
+     {
+      "index": 1
+     }
+    ],
+    "dependsOn": [],
+    "healthcheck": {
+     "kind": "tcp",
+     "target": {
+      "port": 80,
+      "transport": "tcp",
+      "names": [],
+      "primary": false
+     },
+     "intervalSeconds": 10,
+     "timeoutSeconds": 5,
+     "retries": 5,
+     "startPeriodSeconds": 10
+    },
+    "scanner": {
+     "enabled": true,
+     "path": "/",
+     "okCodes": [],
+     "retries": 2,
+     "timeoutMs": 20000
+    },
+    "hostAliases": [
+     {
+      "hostname": "host.lando.internal",
+      "ip": "host-gateway"
+     }
+    ],
+    "metadata": {
+     "resolvedAt": "2026-12-30T09:25:19.596Z",
+     "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps/.lando.yml",
+     "runtime": 4
+    },
+    "extensions": {
+     "@lando/core/service-features": {
+      "featureIds": [
+       "lando.user-id",
+       "lando.storage",
+       "service-lando.static",
+       "lando.env",
+       "lando.app-mount",
+       "lando.healthcheck",
+       "lando.certs",
+       "lando.security",
+       "lando.ssh-agent",
+       "lando.host-proxy",
+       "lando.user"
+      ],
+      "buildSteps": [
+       {
+        "id": "lando.security:local-ca-trust",
+        "phase": "app",
+        "command": [
+         "sh",
+         "-c",
+         "set -e; [ -f /etc/lando/certs/ca-bundle.pem ] || command -v update-ca-certificates >/dev/null 2>&1 || command -v update-ca-trust >/dev/null 2>&1 || exit 0; mkdir -p /usr/local/share/ca-certificates; cp /etc/lando/certs/lando-local-ca.pem /usr/local/share/ca-certificates/lando-local-ca.crt; if command -v update-ca-certificates >/dev/null 2>&1; then update-ca-certificates; elif command -v update-ca-trust >/dev/null 2>&1; then mkdir -p /etc/pki/ca-trust/source/anchors && cp /usr/local/share/ca-certificates/lando-local-ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust extract; else echo 'This image has no trust-store tool; its clients trust the CA through SSL_CERT_FILE only.' >&2; fi; if [ -f /etc/lando/certs/ca-bundle.pem ]; then awk '{sub(/\\r$/,\"\")} /-----BEGIN CERTIFICATE-----/{n=0;k=\"\";c=1} c{l[n++]=$0;k=k $0} /-----END CERTIFICATE-----/{if(c&&!s[k]++)for(i=0;i<n;i++)print l[i];c=0}' /etc/lando/certs/ca-bundle.pem /etc/lando/certs/lando-local-ca.pem > /etc/lando/certs/ca-bundle.pem.lando-new && mv /etc/lando/certs/ca-bundle.pem.lando-new /etc/lando/certs/ca-bundle.pem; fi"
+        ],
+        "advisory": {
+         "code": "LANDO_SERVICE_CA_TRUST_NOT_INSTALLED",
+         "message": "Service assets could not add the local Lando CA to its system trust store.",
+         "remediation": "Clients in assets that read the system trust store reject the app's HTTPS URLs. Read the trust-store error with `lando logs --build`, give the image a writable root filesystem, or point each client at $LANDO_LOCAL_CA_CERT (curl --cacert \"$LANDO_LOCAL_CA_CERT\"). Lando tries again on the next start."
+        },
+        "user": "root"
+       }
+      ],
+      "dataTrees": []
+     },
+     "lando-service-static": {
+      "server": "nginx",
+      "webroot": "/app"
+     },
+     "@lando/core/certs": "none",
+     "@lando/core/ssh-agent": {
+      "mode": "sidecar"
+     }
+    }
+   }
+  },
+  "primaryService": "web",
+  "routes": [
+   {
+    "priority": 65540,
+    "hostname": "web.deps.lndo.site",
+    "scheme": "https",
+    "service": "web",
+    "endpoint": "web",
+    "backend": {
+     "service": "web",
+     "protocol": "http",
+     "port": 3000
+    }
+   },
+   {
+    "priority": 65540,
+    "hostname": "assets.deps.lndo.site",
+    "scheme": "https",
+    "service": "assets",
+    "endpoint": "assets",
+    "backend": {
+     "service": "assets",
+     "protocol": "http",
+     "port": 80
+    }
+   }
+  ],
+  "networking": {
+   "perAppBridge": {
+    "name": "lando-deps",
+    "driver": "bridge"
+   },
+   "sharedNetworkMembership": {
+    "name": "lando_bridge_e0a18689b238174d",
+    "aliases": {
+     "web": [
+      "web.deps.internal"
+     ],
+     "assets": [
+      "assets.deps.internal"
+     ]
+    }
+   }
+  },
+  "stores": [
+   {
+    "name": "lando-deps--web--home--root-3177abf4",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-deps--web--shadow--app-node-modules-ad806e3f",
+    "scope": "service",
+    "kind": "data"
+   },
+   {
+    "name": "lando-cache-node-packages",
+    "scope": "global",
+    "kind": "cache",
+    "key": "node-packages"
+   }
+  ],
+  "fileSync": [],
+  "fileSyncPolicy": {
+   "reason": "native-provider",
+   "services": {
+    "web": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    },
+    "assets": {
+     "mode": "ordinary",
+     "reason": "native-provider"
+    }
+   }
+  },
+  "metadata": {
+   "resolvedAt": "2026-12-30T09:25:19.596Z",
+   "source": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps/.lando.yml",
+   "runtime": 4
+  },
+  "extensions": {
+   "@lando/core/ssh-agent": {
+    "mode": "sidecar"
+   },
+   "@lando/core/gpg-agent": {
+    "forward": false
+   },
+   "@lando/core/effective-tooling": {
+    "version": 2,
+    "tasks": {
+     "npm": {
+      "service": "web",
+      "cmd": [
+       "npm"
+      ],
+      "description": "Run npm inside the web service.",
+      "wrapper": true,
+      "whenStopped": "park"
+     },
+     "npx": {
+      "service": "web",
+      "cmd": [
+       "npx"
+      ],
+      "description": "Run npx inside the web service.",
+      "wrapper": true,
+      "whenStopped": "park"
+     }
+    },
+    "internalNames": [],
+    "connectionClients": {},
+    "launcherServices": {
+     "web": {
+      "serviceTypeId": "node:22",
+      "launchers": {
+       ":node-local": [
+        "npm",
+        "exec",
+        "--no",
+        "--"
+       ],
+       ":node-install-run": [
+        "sh",
+        "-c",
+        "npm install --no-audit --no-fund || exit $?\nscript=$1\nshift\nexec npm run \"$script\" -- \"$@\"",
+        "node-install-run"
+       ]
+      }
+     },
+     "assets": {
+      "serviceTypeId": "static"
+     }
+    },
+    "provenance": {
+     "npm": {
+      "origin": {
+       "_tag": "Known",
+       "source": {
+        "file": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps/.lando.yml",
+        "layer": "canonical",
+        "path": [
+         "services",
+         "web",
+         "type"
+        ]
+       }
+      },
+      "overrides": [],
+      "serviceTypeId": "node:22"
+     },
+     "npx": {
+      "origin": {
+       "_tag": "Known",
+       "source": {
+        "file": "/home/aaron/projects/core4-worktrees/bl-planner/native/planner/oracle/fixtures/apps/deps/.lando.yml",
+        "layer": "canonical",
+        "path": [
+         "services",
+         "web",
+         "type"
+        ]
+       }
+      },
+      "overrides": [],
+      "serviceTypeId": "node:22"
+     }
+    }
+   },
+   "@lando/core/invocation-authority": {
+    "sites": [],
+    "environmentSites": []
+   }
+  },
+  "router": {
+   "enabled": true,
+   "id": "traefik"
+  },
+  "requires": {
+   "globalServices": [
+    "traefik"
+   ]
+  },
+  "events": {}
+ }
+}
