@@ -55,7 +55,8 @@ pub enum Failure {
     /// What the global app's own code reports.
     Global { error: globalapp.GlobalError },
     /// `declined` when the user was asked and said no.
-    Confirmation { command: str, steps: Vec<str>, declined: bool = false },
+    /// `alternative` names a narrower choice than --yes.
+    Confirmation { command: str, steps: Vec<str>, declined: bool = false, alternative: str = "" },
     /// What Lando recorded about the folder does not say which app to act on.
     AppState { message: str, remediation: str, reason: str, detail: str },
     /// A destroy would delete data without the event steps that may save it.
@@ -220,8 +221,11 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .ServiceNotRunning { .. } => "Run `lando start`, then retry.",
         .HelperNotMounted { .. } => "Run lando start to recreate the service with its container helper mount, then retry.",
         .NameTaken { taken } => taken.remediation(),
-        .Confirmation { declined, .. } => if declined { "Re-run and confirm, or pass --yes." }
-            else { "Re-run where the prompt can be displayed, or pass --yes to skip it." },
+        .Confirmation { declined, alternative, .. } => {
+            let choice = if alternative.is_empty() { "" } else { ", $alternative" }
+            if declined { "Re-run and confirm, or pass --yes$choice." }
+                else { "Re-run where the prompt can be displayed, or pass --yes to skip it$choice." }
+        },
         .Cancelled => "Rerun the command when ready.",
     }
 }
@@ -489,7 +493,7 @@ pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
             }
         },
         .NameTaken { taken } => taken.fields(mut out),
-        .Confirmation { command, steps, declined } => {
+        .Confirmation { command, steps, declined, .. } => {
             if !declined { out.push(("steps", list_value(steps))) }
             out.push(("reason", text_value(if declined { "declined" } else { "non-interactive" })))
             out.push(("commandId", text_value(command)))
@@ -532,6 +536,9 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
         },
         .Publication(site) => return unfinished_failure(site),
         .Unsupported { feature } => return .NotPorted { command: operation.clone(), feature: feature.clone() },
+        .State { message, remediation, detail, .. } if !detail.is_empty() => return .ProviderUnavailable {
+            message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
+        },
         .State { message, remediation, .. } => return .Provider {
             message: message.clone(), remediation: remediation.clone(), operation: operation.clone(),
         },
