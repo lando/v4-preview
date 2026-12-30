@@ -6,6 +6,9 @@ if [[ ! -f ../core/container-helper/dist/linux-x64/lando-container-helper ]]; th
     export LANDO_NATIVE_WITHOUT_HELPER=1
 fi
 ./build.sh
+clang -std=c11 -Wall -Wextra -Werror -DLANDO_TEST_PRIVATE_WRITE \
+    state/test-private-write.c state/private_write.c -o .local/test-private-write
+.local/test-private-write
 .local/blood/blood --frozen lint
 BLOOD_NO_VERDICT_CACHE=1 .local/blood/blood --frozen test --release
 python3 -B trust/test-review.py dist/lando
