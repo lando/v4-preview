@@ -27,7 +27,6 @@ fn check_gpus(ctx: PlannerContext, service: str, key: str) -> std.Result<(), Iss
 }
 
 fn check_deploy(ctx: PlannerContext, service: str, deploy: std.json.Value) -> std.Result<(), Issue> {
-    let path: Vec<str> = ["services", service.clone(), "deploy", "resources"]
     let .Some(resources) = object_field(deploy, "resources") else { return .Ok(()) }
     if object_field(object_field(resources, "reservations") ?? json_null(), "devices") is .Some(_) {
         check_gpus(ctx, service, "deploy.resources.reservations.devices")?
