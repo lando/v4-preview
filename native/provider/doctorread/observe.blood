@@ -59,7 +59,7 @@ pub fn project(input: selection.Doctor, registry: Registry, platform: Platform,
 }
 
 fn read_target(target: Target, platform: Platform,
-    engine: Option<provider.Engine>) -> Report needs { provider.Transport } fails { Refusal } {
+    engine: Option<provider.Engine>, budget: Option<u64>) -> Report needs { provider.Transport } fails { Refusal } {
     if target is .Lando { fail .UnsupportedProvider }
     if !(target is .Docker) {
         if engine.is_some() { fail .EngineMismatch }
@@ -67,8 +67,11 @@ fn read_target(target: Target, platform: Platform,
     }
     if engine is .Some(bound) {
         if bound.backend != .Docker { fail .EngineMismatch }
-        return match try provider.info(bound) {
+        let result = if budget is .Some(ms) { try provider.docker_info_with_budget(bound, ms) }
+            else { try provider.info(bound) }
+        return match result {
             .Ok(data) => ready(platform, data)?,
+            .Err(.DeadlineExceeded) => deadline(platform),
             .Err(failure) => failed(platform, failure)?,
         }
     }
@@ -78,8 +81,15 @@ fn read_target(target: Target, platform: Platform,
 pub fn read(input: selection.Doctor, registry: Registry, platform: Platform,
     engine: Option<provider.Engine>) -> Report needs { provider.Transport } fails { Refusal } {
     let selected = target(input, registry)?
-    with_source(read_target(selected.target, platform, engine)?, selected.source)
+    with_source(read_target(selected.target, platform, engine, .None)?, selected.source)
 }
+
+pub fn read_with_budget(input: selection.Doctor, registry: Registry, platform: Platform,
+    engine: Option<provider.Engine>, remaining_ms: u64) -> Report needs { provider.Transport } fails { Refusal } {
+    let selected = target(input, registry)?
+    with_source(read_target(selected.target, platform, engine, .Some(remaining_ms))?, selected.source)
+}
+
 
 test "registry evidence is scoped, failures cannot prove absence, and absence requires no observation" {
     let input = selection.Doctor { flag: .Value("docker"), landofile: .Absent,

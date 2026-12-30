@@ -2,6 +2,9 @@ namespace provider
 
 pub extern service Transport {
     fn get(socket: [u8], target: [u8], cancel: i32, mut out: [u8], mut size: [u64], mut minimum: [u8], mut maximum: [u8]) -> u64 = "lando_provider_get_v2"
+    fn get_until(socket: [u8], target: [u8], cancel: i32, deadline: u64, mut out: [u8], mut size: [u64], mut minimum: [u8], mut maximum: [u8]) -> u64 = "lando_provider_get_until"
+    fn monotonic_ms() -> u64 = "lando_provider_monotonic_ms"
+    fn checkpoint(deadline: u64, cancel: i32) -> u64 = "lando_provider_checkpoint"
 }
 
 @derive(Copy, Eq)
@@ -17,7 +20,7 @@ pub struct Engine {
 @derive(Copy, Eq, Show)
 pub enum Failure {
     SocketMissing, SocketAccessDenied, ConnectionRefused, EngineIdentityUnverified,
-    Unavailable, Http { status: u64 }, Cancelled, TooLarge, Timeout,
+    Unavailable, Http { status: u64 }, Cancelled, TooLarge, Timeout, DeadlineExceeded,
     InvalidSelector, InvalidInspect, Missing, IdentityMismatch, IncompatibleApi,
     CancelError, InvalidRequest, InvalidLength, InvalidJson, InvalidList, InvalidInfo
 }
@@ -27,18 +30,29 @@ pub fn id(backend: Backend) -> str {
 }
 
 fn read(mut engine: Engine, route: str, malformed: Failure) -> str needs { Transport } fails { Failure } {
-    if engine.backend != .Docker { return attempt(mut engine, "/v6.0.0", route, malformed, false)? }
-    let prefix = if engine.docker_api == .V144 { "/v1.44" } else { "/v1.43" }
-    attempt(mut engine, prefix, route, malformed, engine.docker_api == .Auto)?
+    read_until(mut engine, route, malformed, 0)?
 }
 
-fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, negotiate: bool) -> str needs { Transport } fails { Failure } {
+fn read_until(mut engine: Engine, route: str, malformed: Failure, deadline: u64) -> str needs { Transport } fails { Failure } {
+    if engine.backend != .Docker { return attempt(mut engine, "/v6.0.0", route, malformed, false, deadline)? }
+    let prefix = if engine.docker_api == .V144 { "/v1.44" } else { "/v1.43" }
+    attempt(mut engine, prefix, route, malformed, engine.docker_api == .Auto, deadline)?
+}
+
+fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, negotiate: bool, deadline: u64) -> str needs { Transport } fails { Failure } {
+    if deadline != 0 { check_budget(deadline, engine.cancel_fd)? }
     let out = Vec.filled<u8>(4194304, 0)
     let size = [0u64; 3]
     let minimum = [0u8; 32]
     let maximum = [0u8; 32]
-    let status = Transport.get(engine.socket, "$prefix$route", engine.cancel_fd,
-        mut out.items.slice_mut(0, out.len()), mut size, mut minimum, mut maximum)
+    let target = "$prefix$route"
+    let status = if deadline == 0 {
+        Transport.get(engine.socket, target, engine.cancel_fd,
+            mut out.items.slice_mut(0, out.len()), mut size, mut minimum, mut maximum)
+    } else {
+        Transport.get_until(engine.socket, target, engine.cancel_fd, deadline,
+            mut out.items.slice_mut(0, out.len()), mut size, mut minimum, mut maximum)
+    }
     if status == 0 { fail .Unavailable }
     if status == 1 { fail .Cancelled }
     if status == 2 { fail .TooLarge }
@@ -48,13 +62,14 @@ fn attempt(mut engine: Engine, prefix: str, route: str, malformed: Failure, nego
     if status == 6 { fail .SocketMissing }
     if status == 7 { fail .SocketAccessDenied }
     if status == 8 { fail .ConnectionRefused }
+    if status == 9 { fail .DeadlineExceeded }
     if status == 400 && negotiate {
         let body = decode_body(out.view_of(), size[0], .Http(400))?
         let low = decode_body(minimum, size[1], .IncompatibleApi)?
         let high = decode_body(maximum, size[2], .IncompatibleApi)?
         if retry_docker(body, low, high)? {
             engine.docker_api = .V144
-            return attempt(mut engine, "/v1.44", route, malformed, false)?
+            return attempt(mut engine, "/v1.44", route, malformed, false, deadline)?
         }
     }
     if status < 200 || status >= 300 { fail .Http(status) }
@@ -70,9 +85,35 @@ fn decode_body(out: [u8], size: u64, malformed: Failure) -> str fails { Failure 
 }
 
 pub fn info(engine: Engine) -> std.json.Value needs { Transport } fails { Failure } {
+    info_until(engine, 0)?
+}
+
+// Remaining whole milliseconds from the host's invocation clock. The host
+// still owns final deadline checks around report assembly and output.
+pub fn docker_info_with_budget(engine: Engine, remaining_ms: u64) -> std.json.Value needs { Transport } fails { Failure } {
+    if engine.backend != .Docker || remaining_ms > 5000 { fail .InvalidRequest }
+    let start = Transport.monotonic_ms()
+    if start == 0 || start > std.u64.MAX - remaining_ms { fail .InvalidRequest }
+    let deadline = start + remaining_ms
+    let result = try info_until(engine, deadline)
+    check_budget(deadline, engine.cancel_fd)?
+    match result { .Ok(data) => data, .Err(error) => fail error }
+}
+
+fn check_budget(deadline: u64, cancel: i32) needs { Transport } fails { Failure } {
+    match Transport.checkpoint(deadline, cancel) {
+        0 => {},
+        1 => fail .Cancelled,
+        4 => fail .CancelError,
+        9 => fail .DeadlineExceeded,
+        _ => fail .InvalidRequest,
+    }
+}
+
+fn info_until(engine: Engine, deadline: u64) -> std.json.Value needs { Transport } fails { Failure } {
     let docker = engine.backend == .Docker
     let session = engine.clone()
-    let body = read(mut session, if docker { "/info" } else { "/libpod/info" }, .InvalidInfo)?
+    let body = read_until(mut session, if docker { "/info" } else { "/libpod/info" }, .InvalidInfo, deadline)?
     match try std.json.decode<std.json.Value>(if docker && body.is_empty() { "{}" } else { body }) {
         .Ok(value) => value,
         .Err(_) => fail .InvalidInfo,

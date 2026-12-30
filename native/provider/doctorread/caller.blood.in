@@ -14,7 +14,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let valid = match scenario {
         "read" | "ready" | "failed" | "cancel" | "missing" | "idle" | "deadline" |
         "full-deadline-completion" | "unknown" | "mismatch" | "load-failed" |
-        "backend-mismatch" | "missing-engine" => true,
+        "backend-mismatch" | "missing-engine" | "budget" | "budget-zero" | "budget-invalid" | "budget-cancel" => true,
         _ => false,
     }
     if !valid { return 2 }
@@ -29,7 +29,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
         }
     }
     let engine = provider.Engine {
-        backend: if scenario == "backend-mismatch" { .Podman } else { .Docker }, socket: path.clone(), cancel_fd: if scenario == "cancel" { 0 } else { -1 }
+        backend: if scenario == "backend-mismatch" { .Podman } else { .Docker }, socket: path.clone(), cancel_fd: if scenario == "cancel" || scenario == "budget-cancel" { 0 } else { -1 }
     }
     let id = if scenario == "idle" { "lando" } else if scenario == "missing" { "absent" } else { "docker" }
     let registry: doctorread.Registry = match scenario {
@@ -46,7 +46,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     } else {
         let supplied: Option<provider.Engine> = if scenario == "missing" || scenario == "missing-engine" { .None } else { .Some(engine) }
         provide { provider.Transport } {
-            try doctorread.read(input(id), registry, .Linux, supplied)
+            if scenario.starts_with("budget") {
+                let ms = if scenario == "budget-zero" { 0u64 } else if scenario == "budget-invalid" { 5001 } else { 1000 }
+                try doctorread.read_with_budget(input(id), registry, .Linux, supplied, ms)
+            } else { try doctorread.read(input(id), registry, .Linux, supplied) }
         }
     }
     match result {
@@ -69,6 +72,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
                 .EngineMismatch => "EngineMismatch",
                 .EngineRequired => "EngineRequired",
                 .Cancelled => "Cancelled",
+                .InvalidRequest => "InvalidRequest",
                 _ => "OtherRefusal",
             }
             std.sys.Stdio.eprintln(std.json.encode(refusal))

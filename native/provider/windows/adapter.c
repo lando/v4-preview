@@ -91,3 +91,21 @@ uint64_t lando_provider_get_v2(const uint8_t *selector, size_t n,
     }
     return 5;
 }
+
+// The synthetic pipe fixture supports only its original per-attempt contract.
+uint64_t lando_provider_monotonic_ms(void) { return 0; }
+
+uint64_t lando_provider_checkpoint(uint64_t deadline, int32_t cancel) {
+    (void)deadline; (void)cancel;
+    return 5;
+}
+
+uint64_t lando_provider_get_until(const uint8_t *path, size_t plen,
+                                  const uint8_t *target, size_t tlen, int32_t cancel, uint64_t deadline,
+                                  uint8_t *out, size_t capacity, uint64_t *length, size_t slots,
+                                  uint8_t *minimum, size_t min_capacity, uint8_t *maximum, size_t max_capacity) {
+    (void)path; (void)plen; (void)target; (void)tlen; (void)cancel; (void)deadline;
+    (void)out; (void)capacity; (void)length; (void)slots;
+    (void)minimum; (void)min_capacity; (void)maximum; (void)max_capacity;
+    return 5;
+}

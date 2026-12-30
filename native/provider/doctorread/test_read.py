@@ -8,6 +8,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import time
 import unittest
 
 CALLER, ORACLE = (str(Path(sys.argv.pop(1)).resolve()) for _ in range(2))
@@ -65,7 +66,7 @@ class DoctorRead(unittest.TestCase):
                 if proc.poll() is None:
                     proc.kill()
 
-    def wire(self, steps, scenario="read", code=0):
+    def wire(self, steps, scenario="read", code=0, first_delay=0):
         with fixture() as path, socket.socket(socket.AF_UNIX) as server:
             server.bind(str(path))
             server.listen()
@@ -74,14 +75,16 @@ class DoctorRead(unittest.TestCase):
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE) as proc:
                 try:
-                    for route, status, body in steps:
+                    for index, (route, status, body) in enumerate(steps):
                         with request(server, route) as conn:
-                            if scenario == "cancel":
+                            if status is None and scenario in ("cancel", "budget-cancel"):
                                 proc.stdin.write(b"x")
                                 proc.stdin.flush()
                             if status is None:
                                 observation = self.result(proc, code)
                             else:
+                                if index == 0 and first_delay:
+                                    time.sleep(first_delay)
                                 conn.sendall(f"HTTP/1.1 {status} Fixture\r\nContent-Length: {len(body)}\r\n"
                                              "Connection: close\r\n\r\n".encode() + body)
                     if not steps or steps[-1][1] is not None:
@@ -207,6 +210,32 @@ class DoctorRead(unittest.TestCase):
         actual = self.wire([(INFO, None, b"")])
         self.assert_failure(actual, "Timeout")
         self.assertFalse(actual["requiresTimeoutSelfCheck"])
+
+
+    def test_budget_is_shared_across_negotiation(self):
+        first = (INFO, 400, b'client version 1.43 is too old. Minimum supported API version is 1.44')
+        retry = "/v1.44/info"
+        ready = self.wire([first, (retry, 200, b'{}')], "budget", first_delay=0.15)
+        self.assertTrue(ready["runtime"]["running"])
+        start = time.monotonic()
+        expired = self.wire([first, (retry, None, b'')], "budget", first_delay=0.65)
+        self.assertLess(time.monotonic() - start, 1.50)
+        self.compare_reference(expired, "deadline")
+        self.assertEqual(self.wire([first, (retry, None, b'')], "budget-cancel",
+                                   code=3, first_delay=0.15), "Cancelled")
+
+    def test_budget_holds_silent_and_delayed_peers(self):
+        self.compare_reference(self.wire([(INFO, None, b'')], "budget"), "deadline")
+        self.compare_reference(self.wire([], "budget-zero"), "deadline")
+        self.assertEqual(self.wire([], "budget-invalid", code=3), "InvalidRequest")
+        self.assertEqual(self.wire([(INFO, None, b'')], "budget-cancel", code=3), "Cancelled")
+
+    def test_budget_preserves_invalid_and_oversized_failures(self):
+        bad = self.wire([(INFO, 200, b'{"PRIVATE":')], "budget")
+        self.assert_failure(bad, "InvalidInfo")
+        large = self.wire([(INFO, 200, b'PRIVATE' * 600000)], "budget")
+        self.assert_failure(large, "TooLarge")
+        self.assertFalse(large["requiresTimeoutSelfCheck"])
 
 
 if __name__ == "__main__":

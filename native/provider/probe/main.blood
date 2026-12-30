@@ -61,6 +61,7 @@ fn diagnostic(backend: provider.Backend, operation: str, error: provider.Failure
         .InvalidLength => "Engine transport reported an invalid response length.",
         .TooLarge => "Engine response exceeded 4 MiB.",
         .Timeout => "Engine request timed out.",
+        .DeadlineExceeded => "Engine observation deadline expired.",
         .SocketMissing => "Engine socket path was not found.",
         .SocketAccessDenied => "Access to the engine socket was denied.",
         .ConnectionRefused => "Engine socket connection was refused.",

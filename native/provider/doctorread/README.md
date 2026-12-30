@@ -49,3 +49,34 @@ The reference contracts are `core/src/cli/commands/doctor-provider.ts`,
 `core/src/cli/commands/doctor-report-model.ts`, and
 `core/src/cli/commands/doctor.ts`. Docker maps successful info to `ready` in
 `plugins/provider-docker/src/index.ts`. Package tests use pure synthetic values.
+
+For a host-owned diagnostic invocation, call:
+
+```blood
+doctorread.read_with_budget(input, registry, platform, engine, remaining_ms)
+```
+
+The arguments are the same as for `read`, followed by the whole milliseconds
+remaining on the host's monotonic invocation clock. Pass a fresh sample
+immediately before the call. The selected Docker `provider.Engine` must carry
+the invocation's admitted absolute Unix socket and optional owned cancellation
+pipe read descriptor. The host remains responsible for selection, endpoint
+admission, descriptor lifetime, and revalidating its deadline before publishing
+the complete report. Confirmed provider absence takes no transport budget.
+
+The limit accepts 0–5,000 ms. A zero budget checks cancellation and then
+expires without connecting. Larger limits are refused. The transport captures
+one monotonic deadline before allocating response buffers and shares it across
+`/v1.43/info` and the optional `/v1.44/info` retry. The body limit stays at 4 MiB
+and both version headers remain bounded. A checkpoint after decoding discards
+results that missed the deadline or became cancelled. Expiry yields the
+existing section-timeout finding with `requiresTimeoutSelfCheck`. Cancellation
+returns `.Cancelled` without a report. Other failures retain the existing
+typed and redacted diagnostic mapping. The lower-level
+`provider.docker_info_with_budget(engine, remaining_ms)` returns
+`provider.Failure.DeadlineExceeded` on expiry. It returns decoded info for
+internal use, so use the doctorread projection for public output.
+
+The standalone `read` continues to use its five-second per-attempt timeout.
+The bounded adapter is implemented for the Unix libcurl transport. The
+synthetic Windows adapter refuses this interface.

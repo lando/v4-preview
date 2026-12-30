@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 
 struct response {
     uint8_t *bytes;
@@ -29,7 +30,7 @@ static size_t receive(char *data, size_t size, size_t count, void *ctx) {
 enum {
     TRANSPORT_ERROR = 0, CANCELLED = 1, TOO_LARGE = 2,
     TIMEOUT = 3, CANCEL_ERROR = 4, INVALID_REQUEST = 5,
-    SOCKET_MISSING = 6, SOCKET_ACCESS = 7, SOCKET_REFUSED = 8
+    SOCKET_MISSING = 6, SOCKET_ACCESS = 7, SOCKET_REFUSED = 8, DEADLINE = 9
 };
 
 // Query this transfer only. Never infer the cause from a path check or error text.
@@ -55,6 +56,40 @@ static int cancellation_status(int fd) {
     } while (ready < 0 && errno == EINTR);
     if (ready < 0 || (stop.revents & (POLLNVAL | POLLERR))) return CANCEL_ERROR;
     return (stop.revents & (POLLIN | POLLHUP)) ? CANCELLED : 0;
+}
+
+// One clock for the logical GET and any negotiated retry. Zero is reserved
+// for a failed clock read or the legacy per-attempt path.
+uint64_t lando_provider_monotonic_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000 + 1;
+}
+
+// Blood replaces a closed stdin with /dev/null, which also polls readable.
+static int validate_cancel(int fd) {
+    if (fd == -1) return 0;
+    struct stat st;
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY ||
+        fstat(fd, &st) != 0 || !S_ISFIFO(st.st_mode)) return CANCEL_ERROR;
+    return cancellation_status(fd);
+}
+
+static int budget_status(uint64_t deadline, long *wait_ms) {
+    *wait_ms = 5000;
+    if (!deadline) return 0;
+    uint64_t now = lando_provider_monotonic_ms();
+    if (!now) return INVALID_REQUEST;
+    if (now >= deadline) return DEADLINE;
+    if (deadline - now < 5000) *wait_ms = (long)(deadline - now);
+    return 0;
+}
+
+uint64_t lando_provider_checkpoint(uint64_t deadline, int32_t cancel) {
+    long wait_ms;
+    int status = validate_cancel(cancel);
+    return status ? status : budget_status(deadline, &wait_ms);
 }
 
 // Only return the final response's two version headers. Never truncate to a valid version.
@@ -96,8 +131,8 @@ static int supported_target(const char *target) {
 }
 
 // Only synchronous borrows. The caller never decodes a partial response.
-uint64_t lando_provider_get_v2(const uint8_t *path, size_t plen,
-                            const uint8_t *target, size_t tlen, int32_t cancel,
+uint64_t lando_provider_get_until(const uint8_t *path, size_t plen,
+                            const uint8_t *target, size_t tlen, int32_t cancel, uint64_t deadline,
                             uint8_t *out, size_t capacity, uint64_t *length, size_t slots,
                             uint8_t *minimum, size_t min_capacity, uint8_t *maximum, size_t max_capacity) {
     char socket[sizeof(((struct sockaddr_un *)0)->sun_path)] = {0};
@@ -110,14 +145,10 @@ uint64_t lando_provider_get_v2(const uint8_t *path, size_t plen,
     memcpy(socket, path, plen);
     memcpy(url + base, target, tlen);
     if (!supported_target(url + base)) return INVALID_REQUEST;
-    // Blood replaces a closed stdin with /dev/null, which also polls readable.
-    if (cancel != -1) {
-        struct stat st;
-        int flags = fcntl(cancel, F_GETFL);
-        if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY ||
-            fstat(cancel, &st) != 0 || !S_ISFIFO(st.st_mode)) return CANCEL_ERROR;
-    }
-    long status = cancellation_status(cancel);
+    long status = validate_cancel(cancel);
+    if (status) return status;
+    long wait_ms;
+    status = budget_status(deadline, &wait_ms);
     if (status) return status;
 
     struct response body = {.bytes = out, .capacity = capacity};
@@ -130,26 +161,40 @@ uint64_t lando_provider_get_v2(const uint8_t *path, size_t plen,
     SET(PROXY, "");
     SET(URL, url);
     SET(NOSIGNAL, 1L);
-    SET(TIMEOUT_MS, 5000L);
+    SET(TIMEOUT_MS, wait_ms);
     SET(WRITEFUNCTION, receive);
     SET(WRITEDATA, &body);
 #undef SET
     if (curl_multi_add_handle(multi, easy) != CURLM_OK) goto done;
     attached = 1;
     for (;;) {
+        if (deadline) {
+            status = cancellation_status(cancel);
+            if (status) goto done;
+            status = budget_status(deadline, &wait_ms);
+            if (status) goto done;
+        }
         int active;
         if (curl_multi_perform(multi, &active) != CURLM_OK) goto done;
         if (!active) break;
+        status = budget_status(deadline, &wait_ms);
+        if (status) goto done;
         struct curl_waitfd fd = {.fd = cancel, .events = CURL_WAIT_POLLIN};
-        if (curl_multi_poll(multi, &fd, cancel >= 0, 5000, NULL) != CURLM_OK) goto done;
+        if (curl_multi_poll(multi, &fd, cancel >= 0, (int)wait_ms, NULL) != CURLM_OK) goto done;
         status = cancellation_status(cancel);
+        if (status) goto done;
+    }
+    if (deadline) {
+        status = cancellation_status(cancel);
+        if (status) goto done;
+        status = budget_status(deadline, &wait_ms);
         if (status) goto done;
     }
     int remaining;
     CURLMsg *msg = curl_multi_info_read(multi, &remaining);
     if (!msg || msg->msg != CURLMSG_DONE) goto done;
     if (body.overflow) status = TOO_LARGE;
-    else if (msg->data.result == CURLE_OPERATION_TIMEDOUT) status = TIMEOUT;
+    else if (msg->data.result == CURLE_OPERATION_TIMEDOUT) status = deadline ? DEADLINE : TIMEOUT;
     else if (msg->data.result == CURLE_COULDNT_CONNECT) status = connection_failure(easy);
     else if (msg->data.result == CURLE_OK) {
         long http = 0;
@@ -166,4 +211,13 @@ done:
     if (easy) curl_easy_cleanup(easy);
     if (multi) curl_multi_cleanup(multi);
     return status;
+}
+
+// Keep the standalone ABI and its per-attempt timeout.
+uint64_t lando_provider_get_v2(const uint8_t *path, size_t plen,
+                            const uint8_t *target, size_t tlen, int32_t cancel,
+                            uint8_t *out, size_t capacity, uint64_t *length, size_t slots,
+                            uint8_t *minimum, size_t min_capacity, uint8_t *maximum, size_t max_capacity) {
+    return lando_provider_get_until(path, plen, target, tlen, cancel, 0,
+                                    out, capacity, length, slots, minimum, min_capacity, maximum, max_capacity);
 }

@@ -49,7 +49,7 @@ def prepare(root, archive, windows):
     (lib / "package.blood").write_text('''Package {
     name: "provider"
     ffi: Ffi {
-        symbols: ["lando_provider_get_v2"]
+        symbols: ["lando_provider_get_v2", "lando_provider_get_until", "lando_provider_monotonic_ms", "lando_provider_checkpoint"]
         common: Link { c_sources: [%s], libs: [%s] }
     }
 }
