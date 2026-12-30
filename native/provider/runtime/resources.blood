@@ -267,11 +267,12 @@ fn pull_image(client: Client, reference: str, control: engineapi.Control)
 struct RealizedImage {
     reference: str,
     artifact: plan.ArtifactRef,
+    config: Option<ImageConfig> = .None,
     context_digest: Option<str> = .None,
 }
 
 fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.ArtifactRef, control: engineapi.Control)
-    -> RealizedImage needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
+    -> RealizedImage needs { ImageProgress, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs } fails { Failure } {
     let base = if artifact.digest is .Some(digest) && !artifact.r#ref.contains("@") {
         "${artifact.r#ref}@${digest}"
     } else {
@@ -280,6 +281,7 @@ fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.Artifac
     let image = inspect_image(client, base, control)?
     if artifact.origin.is_none() && !(service.pull_policy is .Some(.Never)) &&
         (image.is_none() || service.pull_policy is .Some(.Always)) {
+        ImageProgress.image(service.name, .Pulling)
         pull_image(client, base, control)?
         image = inspect_image(client, base, control)?
     }
@@ -288,13 +290,13 @@ fn local_image(client: Client, service: plan.ServicePlan, artifact: plan.Artifac
     if source.origin.is_none() && source.digest.is_none() {
         source.digest = repo_digest(observed, artifact.r#ref)
     }
-    RealizedImage { reference: base, artifact: source }
+    RealizedImage { reference: base, artifact: source, config: observed.Config }
 }
 
 fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, service: plan.ServicePlan,
     context: Option<BuildContext>, control: engineapi.Control, mut secrets: Option<trust.BuildSecretAccess>)
     -> RealizedImage needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Fs, std.sys.Clock,
-        std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost } fails { Failure } {
+        std.sys.Random, std.sys.Env, std.sys.Process, state.StateHost, ImageProgress } fails { Failure } {
     let features = features_of(service)?
     let build_steps = features.buildSteps.filter { step => step.phase != "app" }
     let source: Option<RealizedImage> = .None
@@ -338,13 +340,15 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
         transcriptPath: transcript_path(records, "artifact", service.name, key_text),
     }
     if inspect_image(client, tag, control)? is .Some(local) {
-        let owned = local.Config.and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
+        let owned = local.Config.clone().and_then { move cfg => cfg.Labels }.and_then { move labels => labels.lookup(BUILD_STORE_LABEL) }
         if owned != .Some(store.clone()) { fail Failure.Refused { message: "The derived image name is already owned by another build store." } }
         if (context.is_some() || receipt.sourceArtifactDigest.is_some()) &&
             !(service.pull_policy is .Some(.Build)) && artifact_record_exists(records, receipt)? {
+            built.config = local.Config
             return built
         }
     }
+    ImageProgress.image(service.name, .Building)
     let labels = "{\"${BUILD_STORE_LABEL}\":\"${store}\"}"
     let query: Vec<(str, str)> = [("t", tag.clone()), ("labels", labels), ("forcerm", "true")]
     let payload = if context is .Some(snapshot) {
@@ -399,9 +403,10 @@ fn ensure_image(client: Client, records: BuildRecords, plan: plan.AppPlanBase, s
             }
         }
     }
-    if inspect_image(client, tag, control)? is .None {
+    let .Some(observed) = inspect_image(client, tag, control)? else {
         fail Failure.Refused { message: "Image build for ${service.name} produced no ${tag}.".clone() }
     }
+    built.config = observed.Config
     receipt.durationMs = (std.sys.Clock.now() - started_at).to_f64() / 1000000.0
     receipt.completedAt = std.time.format_rfc3339(std.sys.Clock.wall())
     write_artifact_build(records, receipt)?

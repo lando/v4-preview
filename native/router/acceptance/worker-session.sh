@@ -117,6 +117,21 @@ grep -q 'WorkerError.Delivery' diagnostic
 start
 cmp -s initial projected
 check
+mkdir -m 700 run/tunnels run/misplaced
+cp "${records[0]}" run/misplaced/worker.json
+printf 'unrelated\n' > run/tunnels/worker.json
+if ./driver stop-all-workers "$HOME"; then exit 1; fi
+[[ -s run/misplaced/worker.json && -s run/tunnels/worker.json ]]
+[[ $(bindings) == "$mounted" && ! -e $proxy/credentials && ! -S $proxy/sock && ! -S $ssh/agent.sock && ! -S $gpg/S.gpg-agent ]]
+for record in "${records[@]}"; do [[ ! -e $record ]]; done
+rm run/{misplaced,tunnels}/worker.json
+rmdir run/{misplaced,tunnels}
+start
+./driver stop-all-workers "$HOME"
+./driver stop-all-workers "$HOME"
+for record in "${records[@]}"; do [[ ! -e $record ]]; done
+start
+cmp -s initial projected
 ./driver retire-workers < case
 [[ -z $(find run -mindepth 1 -print -quit) ]]
 echo 'Worker sessions: warm reuse, parallel SSH, restricted GPG, Go client, refresh, recovery, privacy, rollback, stop and retirement passed'
