@@ -346,6 +346,13 @@ pub fn compile_events(document: Document) -> Map<str, Vec<plan.EventStepPlan>> {
                         source: .Project, source_index: j.to_i64(), status: .Active,
                     })
                 },
+                .Object { .. } => {
+                    let .Some(task) = object_str(xs[j].clone(), "task") else { continue }
+                    steps.push(plan.EventStepPlan {
+                        step: .Task { value: plan.CompiledEventStepTask { task } },
+                        source: .Project, source_index: j.to_i64(), status: .Active,
+                    })
+                },
                 _ => {},
             }
         }

@@ -26,6 +26,7 @@ fn core_service_fields(reference: str) -> Vec<str> {
         fields.push("storage".clone())
         fields.push("volumes".clone())
         fields.push("dotenv".clone())
+        fields.push("endpoints".clone())
     }
     fields
 }
@@ -173,6 +174,19 @@ fn check_events(value: std.json.Value) -> std.Result<(), Issue> {
         for j in 0..xs.len() {
             match xs[j] {
                 .Str { .. } => {},
+                .Object { keys: skeys, values: svals } => {
+                    let sks = skeys.view_of()
+                    let svs = svals.view_of()
+                    let has_task = false
+                    for t in 0..sks.len() {
+                        if sks[t] == "task" {
+                            match svs[t] { .Str { .. } => { has_task = true }, _ => return .Err(unsupported_setting(["events".clone(), ks[i].clone(), "${j}".clone(), "task".clone()])) }
+                        } else {
+                            return .Err(unsupported_setting(["events".clone(), ks[i].clone(), "${j}".clone(), sks[t].clone()]))
+                        }
+                    }
+                    if !has_task { return .Err(unsupported_setting(["events".clone(), ks[i].clone(), "${j}".clone()])) }
+                },
                 _ => return .Err(unsupported_setting(["events".clone(), ks[i].clone(), "${j}".clone()])),
             }
         }
@@ -399,6 +413,13 @@ pub fn validate_claims(request: PlanRequest) -> std.Result<(), Issue> {
                                     "Fix each listed value.".clone(),
                                 ))
                             }
+                        },
+                        _ => return .Err(unsupported_setting(path)),
+                    }
+                } else if field == "endpoints" {
+                    match fvs[k] {
+                        .List { items } => if items.view_of().len() > 0 {
+                            return .Err(unsupported_setting(path))
                         },
                         _ => return .Err(unsupported_setting(path)),
                     }

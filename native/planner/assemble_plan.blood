@@ -910,6 +910,10 @@ pub fn resolve_plan(request: PlanRequest) -> std.Result<plan.ExecutablePlan, Iss
     }
     for i in 0..drafts.len() {
         let draft = drafts[i].clone()
+        match draft.config.endpoints.clone() {
+            .Some(.List { items }) => if items.view_of().len() == 0 { draft.config.disableEndpoints = true },
+            _ => {},
+        }
         let config = draft.config.clone()
         match resolve_family(ctx, config, mut draft) {
             .Ok(()) => {},
