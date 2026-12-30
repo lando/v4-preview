@@ -40,7 +40,10 @@ preview=$(run "$PWD/dist/lando" setup --dry-run --skip-install-ca --skip-proxy \
     --skip-shell-integration --provider=lando --format=json)
 python3 -c 'import json, sys; assert json.loads(sys.argv[1]) == json.load(sys.stdin)' \
     "$preview" < setup/fixtures/skipped-preview.json
-[[ -z $(find "$home" -mindepth 1 -print -quit) ]]
+sentinel="$home/.local/share/lando/in-use.lck"
+[[ -f $sentinel && ! -L $sentinel && ! -s $sentinel && $(stat -c '%a' "$sentinel") == 600 ]]
+[[ $(find "$home" -mindepth 1 -printf '%P\n' | LC_ALL=C sort) == \
+    $'.local\n.local/share\n.local/share/lando\n.local/share/lando/in-use.lck' ]]
 
 coproc HELD {
     exec env -i HOME="$home" PATH=/usr/bin:/bin LANDO_LOCK_TIMEOUT_MS=100 "$caller" hold-lock
