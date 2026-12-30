@@ -33,7 +33,7 @@ fn command_flags(id: str, inv: Invocation) -> Option<support.Response> {
     .None
 }
 
-fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } {
+fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> support.Response needs { WorktreeGit, RawObservation, EnvironmentNames, std.sys.Env, std.sys.Fs, std.sys.Tty, std.sys.Clock, std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, router.HelperPayload } {
     if !args.is_empty() && args[0].starts_with("__internal:") {
         return route(args[0], args) ?? unsupported(Invocation {})
     }
@@ -100,7 +100,7 @@ fn dispatch(args: Vec<str>, host: ui.Host, observation: Option<BoundHelp>) -> su
     if key == "app:start" || key == "app:stop" || key == "app:restart" || key == "app:rebuild" ||
         key == "app:destroy" || key == "app:info" || key == "app:exec" || key == "app:ssh" ||
         key == "app:shell" || key == "app:logs" || key == "apps:list" || key == "apps:poweroff" {
-        return ops_command(key, args)
+        return ops_command(key, args, inv)
     }
     if route(key, args) is .Some(status) { return status }
     if !id.is_empty() {
@@ -177,7 +177,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Tty,
             run_installed_cli(inv.rest[0], inv.rest[1], input)
         })
     } else { .None }
-    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit } {
+    let response = special ?? installed ?? declared ?? provide { EnvironmentNames, RawObservation, WorktreeGit, helper_payload.EmbeddedPayload } {
         dispatch(args, host, .None)
     }
     let caught = provide { HostSignals } { HostSignals.take() }

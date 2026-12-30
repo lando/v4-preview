@@ -1,11 +1,11 @@
 namespace ops
 
-pub fn preview_start(target: Target, options: StartOptions) -> StartPreview needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure } {
+pub fn preview_start(target: Target, options: StartOptions) -> StartPreview needs { std.sys.Env, std.sys.Fs, std.sys.Clock, router.HelperPayload } fails { Failure } {
     let session = resolve_app(target)?
     StartPreview { app: session.id(), dry_run: options.dry_run }
 }
 
-pub fn start(target: Target, options: StartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn start(target: Target, options: StartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     if options.dry_run {
         let preview = preview_start(target, options)?
         return StartResult { app: preview.app }
@@ -57,38 +57,19 @@ fn ensure_cert_sources(session: AppSession) needs { std.sys.Fs } fails { Failure
         for mount in service.mounts {
             if mount is .Bind(bind) {
                 if bind.create_host_path is .Some(false) {
-                    ensure_parent_file(bind.source.clone())?
+                    if !(std.sys.Fs.exists(bind.source.clone()) ?? false) {
+                        fail Failure.Missing {
+                            message: "Certificate material is missing at ${bind.source}.",
+                            remediation: "Run `lando setup` without `--skip-install-ca`.",
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-fn ensure_parent_file(path: str) needs { std.sys.Fs } fails { Failure } {
-    if std.sys.Fs.exists(path.clone()) ?? false { return }
-    let .Ok(parent) = try std.path.parent(path.clone()) else { return }
-    match try std.sys.Fs.make_dir_all(parent) {
-        .Ok(_) => {},
-        .Err(_) => fail Failure.State {
-            message: "Could not create ${parent} for a strict bind.",
-            remediation: "Check permissions on the Lando data root and retry.",
-            path: parent.clone(),
-        },
-    }
-    if path.ends_with(".pem") || path.ends_with(".crt") {
-        let body = "-----BEGIN CERTIFICATE-----\nMIIBAjCBuQIJAKH0placeholder\n-----END CERTIFICATE-----\n"
-        match try std.sys.Fs.write(path.clone(), std.bytes.of_str(body)) {
-            .Ok(_) => {},
-            .Err(_) => fail Failure.State {
-                message: "Could not write ${path}.",
-                remediation: "Check permissions on the Lando data root and retry.",
-                path: path.clone(),
-            },
-        }
-    }
-}
-
-pub fn stop(target: Target, _options: StopOptions) -> StopResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn stop(target: Target, _options: StopOptions) -> StopResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         let session = resolve_with_store(target, paths.clone())?
@@ -129,12 +110,12 @@ fn applied_or_desired(move session: AppSession) -> plan.AppliedAppPlan fails { F
     }
 }
 
-pub fn restart(target: Target, options: RestartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn restart(target: Target, options: RestartOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     let _ = try stop(target.clone(), StopOptions { services: options.services.clone() })
     start(target, StartOptions { services: options.services.clone(), dry_run: options.dry_run })?
 }
 
-pub fn rebuild(target: Target, options: RebuildOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn rebuild(target: Target, options: RebuildOptions) -> StartResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     restart(target, RestartOptions { services: options.services.clone(), dry_run: options.dry_run })?
 }
 
@@ -146,7 +127,7 @@ pub fn preview_destroy(intent: DestroyIntent) -> DestroyPreview fails { Failure 
     DestroyPreview { app: intent.app.clone(), dry_run: true }
 }
 
-pub fn destroy(intent: DestroyIntent, approval: Approval) -> DestroyResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn destroy(intent: DestroyIntent, approval: Approval) -> DestroyResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     if !approval.yes {
         fail Failure.Approval {
             message: "Destroying ${intent.app} needs confirmation.",
@@ -180,7 +161,7 @@ fn destroy_record(session: AppSession, record: plan.AppliedAppPlan, volumes: boo
     DestroyResult { app: session.id(), outcome: "destroyed", services_destroyed: names }
 }
 
-pub fn info(target: Target, options: InfoOptions) -> InfoResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn info(target: Target, options: InfoOptions) -> InfoResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         let session = resolve_with_store(target, paths.clone())?
@@ -211,12 +192,26 @@ fn info_record(session: AppSession, record: plan.AppliedAppPlan, options: InfoOp
             .Some(service) => service.r#type.clone(),
             .None => "",
         }
-        services.push(InfoService { service: name.clone(), status, primary, r#type, url: "" })
+        let routes = Vec.new<InfoRoute>()
+        for route in record.routes {
+            if route.service != name { continue }
+            let protocol = match route.scheme {
+                .Https | .Both => "https",
+                .Http => "http",
+            }
+            routes.push(InfoRoute {
+                host: route.hostname.clone(),
+                protocol,
+                url: "",
+                state: "inactive",
+            })
+        }
+        services.push(InfoService { service: name.clone(), status, primary, r#type, url: "", routes })
     }
     InfoResult { app: session.id(), services }
 }
 
-pub fn exec(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn exec(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         let session = resolve_with_store(target, paths.clone())?
@@ -250,7 +245,7 @@ pub fn exec(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.
     }
 }
 
-pub fn ssh(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn ssh(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     let argv = if options.argv.is_empty() {
         let fallback = Vec.new<str>()
         fallback.push("sh")
@@ -261,43 +256,45 @@ pub fn ssh(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.E
     exec(target, ExecOptions { service: options.service.clone(), user: options.user.clone(), cwd: options.cwd.clone(), argv })?
 }
 
-pub fn shell(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn shell(target: Target, options: ExecOptions) -> ExecResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     ssh(target, options)?
 }
 
-pub fn logs(target: Target, options: LogsOptions) -> LogsResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random } fails { Failure } {
-    let paths = installation()?
-    provide { DiskApplied(paths.clone()) } {
-        let session = resolve_with_store(target, paths.clone())?
-        let record = applied_or_desired(session.clone())?
-        let client = live_client(session.clone())
-        let names = if options.services.is_empty() {
-            let all = Vec.new<str>()
-            for name in record.services.keys_view() { all.push(name.clone()) }
-            all
-        } else {
-            options.services.clone()
-        }
-        let _ = names
-        let _ = client
-        let _ = record
-        LogsResult { app: session.id(), lines: Vec.new<str>() }
-    }
+pub fn logs(_target: Target, _options: LogsOptions) -> LogsResult fails { Failure } {
+    fail from_not_ported(not_ported("app:logs"))
 }
 
-pub fn list() -> ListResult needs { std.sys.Env, std.sys.Fs } fails { Failure } {
+pub fn list() -> ListResult needs { std.sys.Env, std.sys.Fs, std.sys.Unix, std.sys.Net, std.sys.Poll } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         let apps = Vec.new<ListApp>()
         for record in AppliedStore.list()? {
             let services = Vec.new<str>()
             for name in record.services.keys_view() { services.push(name.clone()) }
+            let client = provider_runtime.Client {
+                runtime: provider_runtime.Runtime.new(
+                    .Podman, paths.provider_socket_path.clone(), .None, paths.roots.user_cache_root.clone(), .None,
+                ),
+            }
+            let running = 0u64
+            let seen = 0u64
+            for name in services.clone() {
+                match try provider_runtime.inspect_service(client, record.clone(), name.clone(), control()) {
+                    .Ok(.Some(observation)) => {
+                        seen += 1
+                        if observation.running { running += 1 }
+                    },
+                    .Ok(.None) => { seen += 1 },
+                    .Err(_) => {},
+                }
+            }
+            let status = if seen == 0 { "unknown" } else if running > 0 { "active" } else { "stopped" }
             apps.push(ListApp {
                 app_id: record.id.clone(),
                 app_name: record.name.clone(),
                 app_root: record.root.clone(),
                 provider_id: record.provider.clone(),
-                status: "unknown",
+                status,
                 services,
             })
         }
@@ -305,7 +302,7 @@ pub fn list() -> ListResult needs { std.sys.Env, std.sys.Fs } fails { Failure } 
     }
 }
 
-pub fn poweroff() -> PoweroffResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process } fails { Failure } {
+pub fn poweroff() -> PoweroffResult needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Process, router.HelperPayload } fails { Failure } {
     let listed = list()?
     let stopped = Vec.new<str>()
     for app in listed.apps {

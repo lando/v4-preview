@@ -9,5 +9,6 @@ Package {
         Dep { name: "provider_runtime", caps: [.Fs, .Net, .Random] }
         Dep { name: "engineapi", caps: [.Net] }
         Dep { name: "setup", caps: [.Fs, .Env, .Process, .Clock, .Net] }
+        Dep { name: "router", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio] }
     ]
 }

@@ -1,13 +1,13 @@
 namespace ops
 
-pub fn resolve_app(target: Target) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Failure } {
+pub fn resolve_app(target: Target) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, router.HelperPayload } fails { Failure } {
     let paths = installation()?
     provide { DiskApplied(paths.clone()) } {
         resolve_with_store(target, paths)?
     }
 }
 
-pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, AppliedStore } fails { Failure } {
+pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession needs { std.sys.Env, std.sys.Fs, std.sys.Clock, AppliedStore, router.HelperPayload } fails { Failure } {
     let root = if target.root.is_empty() { working_directory() } else { target.root.clone() }
     let report = landofile.load(.OnDisk { root: root.clone() })
     let scoped: Option<landofile.LoadScoped> = match report.outcome {
@@ -42,7 +42,7 @@ pub fn resolve_with_store(target: Target, paths: state.Paths) -> AppSession need
         data_root: paths.roots.user_data_root.clone(),
         cache_root: paths.roots.user_cache_root.clone(),
         socket: provider_socket(paths),
-        helper_root: prepare_helper(paths.clone())?,
+        helper_root: .Some(prepare_helper(paths.clone())?),
     }
 }
 
@@ -182,11 +182,57 @@ pub fn gate_report(root: str, report: landofile.LoadReport) -> () fails { Failur
     }
 }
 
-fn prepare_helper(paths: state.Paths) -> Option<str> needs { std.sys.Fs, std.sys.Env } fails { Failure } {
-    let .Some(source) = helper_bin(paths.clone()) else { return .None }
+fn prepare_helper(paths: state.Paths) -> str needs { std.sys.Fs, std.sys.Env, router.HelperPayload } fails { Failure } {
+    let source = match helper_bin(paths.clone()) {
+        .Some(path) => path,
+        .None => unpack_helper_payload(paths.roots.user_cache_root.clone())?,
+    }
     match try provider_runtime.helper_directory(source, paths.roots.user_cache_root.clone()) {
-        .Ok(value) => value,
+        .Ok(.Some(value)) => value,
+        .Ok(.None) => fail helper_unavailable(),
         .Err(error) => fail Failure.Provider { message: "${error}" },
+    }
+}
+
+fn unpack_helper_payload(cache_root: str) -> str needs { std.sys.Fs, router.HelperPayload } fails { Failure } {
+    let arch = match std.os.host_arch_raw() {
+        .Some(.X86_64) => "x64",
+        .Some(.Aarch64) => "arm64",
+        .None => fail helper_unavailable(),
+    }
+    let archive = match router.HelperPayload.read(arch.clone()) {
+        .Ok(value) => value,
+        .Err(error) => fail Failure.Provider {
+            message: error.message.clone(),
+        },
+    }
+    let bytes = match try std.compress.gzip.decompress(archive.compressed.view_of(), 67108864) {
+        .Ok(value) => value,
+        .Err(_) => fail helper_unavailable(),
+    }
+    if bytes.len() != archive.size {
+        fail helper_unavailable()
+    }
+    let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    if digest != archive.digest {
+        fail helper_unavailable()
+    }
+    let dir = "${cache_root}/container-helper/payload"
+    match try std.sys.Fs.make_dir_all(dir.clone()) {
+        .Ok(_) => {},
+        .Err(_) => fail helper_unavailable(),
+    }
+    let path = "${dir}/lando-container-helper"
+    match try std.sys.Fs.write(path.clone(), bytes) {
+        .Ok(_) => path,
+        .Err(_) => fail helper_unavailable(),
+    }
+}
+
+fn helper_unavailable() -> Failure {
+    Failure.Missing {
+        message: "The in-container helper could not be materialized.",
+        remediation: "Run `lando setup` to install the container helper.",
     }
 }
 

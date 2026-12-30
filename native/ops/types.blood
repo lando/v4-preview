@@ -104,12 +104,20 @@ pub struct DestroyResult {
     pub services_destroyed: Vec<str> = [],
 }
 
+pub struct InfoRoute {
+    pub host: str = "",
+    pub url: str = "",
+    pub protocol: str = "https",
+    pub state: str = "inactive",
+}
+
 pub struct InfoService {
     pub service: str,
     pub status: str = "unknown",
     pub primary: bool = false,
     pub r#type: str = "",
     pub url: str = "",
+    pub routes: Vec<InfoRoute> = [],
 }
 
 pub struct InfoResult {
