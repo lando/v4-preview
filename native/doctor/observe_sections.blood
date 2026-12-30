@@ -195,7 +195,10 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
         }
     }
     let mode = config_str(config_tree.clone(), ["sshAgent", "mode"].to_vec()) ?? "managed"
-    if mode == "managed" {
+    if mode == "managed" && idle {
+        skipped.push(Skip { section: "subsystems", check: .Some("ssh-sidecar"),
+            reason: "Provider lando holding the global app is idle; readiness was not inspected." })
+    } else if mode == "managed" {
         match managed_ssh_facts(paths, runtime, options.fix) {
             .Observed(facts) => {
                 let finding = ssh_subsystem_check(facts)
@@ -206,7 +209,7 @@ pub fn observe_subsystems(config_tree: state.Json, paths: state.Paths, host: sta
                 findings.push(at("subsystems", finding))
             },
             .Absent => {
-                if options.fix && !idle {
+                if options.fix {
                     skipped.push(Skip { section: "subsystems", check: .Some("ssh.setup"),
                         reason: "Not available: native doctor cannot provision the global SSH sidecar." })
                 }
