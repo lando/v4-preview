@@ -9,6 +9,26 @@ fn static_cache_refresh() -> u8
             out.begin_object()
             out.field_str("app", record.app)
             out.field("commandsCompiled", record.tasks)
+            out.field_str("appCommandCachePath", record.path)
+            out.key("services")
+            out.begin_array()
+            for service in record.services {
+                out.begin_object()
+                out.field_str("service", service.name)
+                out.field_str("type", service.kind)
+                if !service.artifact.is_empty() {
+                    out.key("artifact")
+                    out.begin_object()
+                    out.field_str("kind", "ref")
+                    out.field_str("ref", service.artifact)
+                    out.end_object()
+                }
+                out.end_object()
+            }
+            out.end_array()
+            out.key("unavailableTasks")
+            out.begin_array()
+            out.end_array()
             out.end_object()
             let .Ok(value) = try std.json.Value.parse(out.finish()) else { return 1 }
             ui.Envelope { command: "app:cache:refresh", outcome: .Success(value) }
@@ -19,6 +39,7 @@ fn static_cache_refresh() -> u8
                 remediation: "Use a canonical static Landofile and an owned cache with no conflicting record." },
         }) },
     }
-    if (try std.sys.Stdio.write_out(ui.json_envelope(response))).is_err() { return 1 }
+    let json = ui.json_envelope(response)
+    if (try std.sys.Stdio.write_out("$json\n")).is_err() { return 1 }
     if result.is_some() { 0 } else { 2 }
 }

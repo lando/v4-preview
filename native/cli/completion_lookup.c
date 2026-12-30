@@ -278,31 +278,61 @@ static int source_matches(const uint8_t *root, size_t root_len,
 }
 #endif
 
-uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
-                                  const uint8_t *key, size_t n,
-                                  const uint8_t *root, size_t root_len,
-                                  const uint8_t *source, size_t size,
-                                  const uint8_t *identity, size_t identity_len,
-                                  uint64_t modified, const uint8_t *body, size_t body_len) {
 #ifdef LANDO_HANDLES
-    if (!lando_admit() || !cache || len < 3 || len > 4095 || cache[0] != '/' ||
-        memchr(cache, 0, len) || !key || n != 12 || !source || !size || size > 1048576 ||
-        !identity || identity_len != 64 || !body || !body_len || body_len > 1048576) return 0;
-    char bucket[] = "tooling-000000000000";
-    for (size_t i = 0; i < n; i++) {
-        if (!(key[i] >= '0' && key[i] <= '9') && !(key[i] >= 'a' && key[i] <= 'f')) return 0;
-        bucket[8+i] = (char)key[i];
-    }
-    char path[4096];
+static int cache_parent(const uint8_t *cache, size_t len, char path[4096], char **name) {
+    if (!cache || len < 3 || len > 4095 || cache[0] != '/' || memchr(cache, 0, len)) return -1;
     memcpy(path, cache, len);
     path[len] = 0;
     char *leaf = strrchr(path, '/');
-    if (leaf == path || !leaf[1] || !strcmp(leaf + 1, ".") || !strcmp(leaf + 1, "..")) return 0;
+    if (leaf == path || !leaf[1] || !strcmp(leaf + 1, ".") || !strcmp(leaf + 1, "..")) return -1;
     *leaf++ = 0;
+    *name = leaf;
+    return walk((const uint8_t *)path, strlen(path), 0);
+}
+
+enum Slot { CONFLICT, MISSING, CURRENT };
+
+static enum Slot cache_slot(const uint8_t *cache, size_t len, const char *bucket,
+                            const uint8_t *body, size_t size) {
+    char path[4096], *leaf;
+    int dir = cache_parent(cache, len, path, &leaf);
+    if (dir < 0) return CONFLICT;
+    const char *parts[] = {leaf, "apps", bucket};
+    for (size_t i = 0; i < 3; i++) {
+        int child = private_child(dir, parts[i]);
+        close(dir);
+        if (child < 0) return child == -2 ? MISSING : CONFLICT;
+        dir = child;
+    }
+    int file = lando_pin(dir, "commands.v1.json");
+    if (file < 0) {
+        enum Slot state = errno == ENOENT ? MISSING : CONFLICT;
+        close(dir);
+        return state;
+    }
+    struct stat before, after;
+    enum Slot state = CONFLICT;
+    if (!fstat(file, &before) && S_ISREG(before.st_mode) && before.st_uid == geteuid() &&
+        before.st_nlink == 1 && (before.st_mode & 07777) == 0600 && before.st_size == (off_t)size) {
+        uint8_t *data = malloc(size);
+        if (data && lando_read_pin(file, data, size, &before) && !memcmp(data, body, size) &&
+            !fstatat(dir, "commands.v1.json", &after, AT_SYMLINK_NOFOLLOW) &&
+            lando_equal(&before, &after)) state = CURRENT;
+        free(data);
+    }
+    close(file);
+    close(dir);
+    return state;
+}
+
+static int create_slot(const uint8_t *cache, size_t len, const char *bucket,
+                       const uint8_t *root, size_t root_len, const uint8_t *source, size_t size,
+                       const uint8_t *identity, uint64_t modified, const uint8_t *body, size_t body_len) {
+    char path[4096], *leaf;
+    int parent = cache_parent(cache, len, path, &leaf);
+    if (parent < 0) return 0;
     const char *parts[] = {leaf, "apps", bucket};
     int dirs[] = {-1, -1, -1};
-    int parent = walk((const uint8_t *)path, strlen(path), 0);
-    if (parent < 0) return 0;
     int file = -1, proc = -1, ok = 0;
     uint8_t *check = malloc(size + 40);
     if (!check) goto done;
@@ -359,8 +389,55 @@ done:
     for (size_t i = 0; i < 3; i++) if (dirs[i] >= 0) close(dirs[i]);
     close(parent);
     return ok;
+}
+#endif
+
+uint64_t lando_static_cache_create(const uint8_t *cache, size_t len,
+                                  const uint8_t *key, size_t n,
+                                  const uint8_t *name, size_t name_len,
+                                  const uint8_t *root, size_t root_len,
+                                  const uint8_t *source, size_t size,
+                                  const uint8_t *identity, size_t identity_len,
+                                  uint64_t modified, const uint8_t *body, size_t body_len) {
+#ifdef LANDO_HANDLES
+    if (!lando_admit() || !key || n != 12 || !name || !name_len || name_len > 96 ||
+        !source || !size || size > 1048576 || !identity || identity_len != 64 ||
+        !body || !body_len || body_len > 1048576) return 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!(key[i] >= '0' && key[i] <= '9') && !(key[i] >= 'a' && key[i] <= 'f')) return 0;
+    }
+    for (size_t i = 0; i < name_len; i++) {
+        uint8_t c = name[i];
+        if (!(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
+            !(c >= '0' && c <= '9') && c != '-' && c != '_' && c != '.') return 0;
+    }
+    char named[96 + 1 + 12 + 1], tooling[sizeof("tooling-000000000000")];
+    snprintf(named, sizeof(named), "%.*s-%.*s", (int)name_len, name, (int)n, key);
+    snprintf(tooling, sizeof(tooling), "tooling-%.*s", (int)n, key);
+    if (!strcmp(named, tooling)) return 0;
+
+    // Preflight both slots before any mutation. Invalid or uncertain entries
+    // are never repair targets. Publish the completion-authoritative slot last.
+    if (cache_slot(cache, len, named, body, body_len) == CONFLICT ||
+        cache_slot(cache, len, tooling, body, body_len) == CONFLICT) return 0;
+    const char *slots[] = {named, tooling};
+    for (size_t i = 0; i < 2; i++) {
+        enum Slot current = cache_slot(cache, len, slots[i], body, body_len);
+        if (current == CONFLICT) return 0;
+        if (i == 1 && cache_slot(cache, len, named, body, body_len) != CURRENT) return 0;
+        if (current == MISSING &&
+            !create_slot(cache, len, slots[i], root, root_len, source, size, identity, modified, body, body_len) &&
+            cache_slot(cache, len, slots[i], body, body_len) != CURRENT) return 0;
+    }
+    uint8_t *check = malloc(size + 40);
+    if (!check) return 0;
+    int ok = cache_slot(cache, len, named, body, body_len) == CURRENT &&
+             cache_slot(cache, len, tooling, body, body_len) == CURRENT &&
+             source_matches(root, root_len, source, size, identity, modified, check);
+    free(check);
+    return ok;
 #else
-    (void)cache; (void)len; (void)key; (void)n; (void)root; (void)root_len;
+    (void)cache; (void)len; (void)key; (void)n; (void)name; (void)name_len; (void)root; (void)root_len;
     (void)source; (void)size; (void)identity; (void)identity_len; (void)modified; (void)body; (void)body_len;
     return 0;
 #endif

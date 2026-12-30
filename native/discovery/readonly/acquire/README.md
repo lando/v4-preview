@@ -87,26 +87,39 @@ an actual 0644 cache record is refused without a payload open.
 
 The native CLI supports the exact `app:cache:refresh --format=json`
 invocation for the same static subset admitted by completion. It verifies
-the startup policy and pinned source, derives the tooling record, and
-creates only the tooling slot. An exact current index is a no-op.
-An occupied mismatched slot is refused. No removal or replacement is
-attempted. The JSON response reports the app and number of indexed tasks.
+the startup policy and pinned source and derives both canonical static-3
+records. The response gives the actual named JSON path, app, command count
+and static service information. Node image references and the unversioned
+Postgres default come from pinned bundled declarations. Artifact details for
+other services are omitted. Typing this response does not build an app plan.
 
-On Linux the producer requires an owned cache parent and private 0700
-cache subdirectories. Missing cache, apps and tooling directories can be
-created beneath pinned parents. Record bytes are written and synced in an
-unnamed inode, then published via a no-replace hard link after checking
-the directory identities and reobserving the exact source. The operation
-requires O_TMPFILE and procfs. Publication is atomic for the one record.
-A race or failure after directory creation can leave empty private
-directories. Source and destination rechecks are observations without
-a shared transaction. Full crash durability is outside this contract.
+Both slots are checked before publication. A slot must be missing or
+byte-identical to the current rederived record. Existing different bytes,
+unsafe modes, symlinks and uncertain observations cause refusal. On Linux,
+each missing slot is written and synced in an unnamed inode, then linked
+into the pinned private cache directory without replacement. The named
+slot is published first and rechecked before attempting the tooling slot.
+The tooling slot remains authoritative for completion. A retry can fill a
+missing slot if the other is still byte-identical to current source.
+Concurrent refreshes never replace an existing name.
 
-Run `python3 -B refresh_check.py /path/to/lando` with the build stamp above.
-The test drives all seven historical scenarios through the real entry point
-without seeding indexes. It verifies first publication in each scenario,
-subsequent completion, refusal to replace the stale recompile slot, and
-unchanged trees on admission failures. The official historical gate also
-requires the named index and reference refresh response. This slice earns
-no full workflow credit. Legacy LCAC, installed metadata, runtime plans and
-non-Linux publication are outside the supported subset.
+The pair has no atomic multi-file commit. A late failure can leave a valid
+named record or empty private directories. A changed source can leave
+stale records that completion refuses. Exact matching, mode and owner are
+insufficient to prove which process created an older record. Revalidation
+followed by rename cannot conditionally replace the observed inode on
+ordinary Linux; a different writer could substitute it between those calls.
+Stale-slot replacement remains unsupported pending exclusive custody or a
+versioned publication design that preserves unrelated entries. The reader
+never uses the named slot as a fallback. O_TMPFILE and procfs are required.
+Record visibility is atomic per file, without directory crash durability.
+
+Run `python3 -B refresh_check.py /path/to/lando /path/to/pinned/reference`
+with the build stamp above. The test runs all seven historical scenarios,
+validates the actual named and tooling artifacts with the historical
+predicate, and compares native and pinned reference output. It substitutes
+only the actual native JSON index path for the reference binary index path
+in first-refresh comparisons. The full historical gate is unchanged and
+still differs at that path and at stale recompile. Legacy LCAC publication,
+runtime plans, access to installed plugins and non-Linux publication are
+outside this subset.

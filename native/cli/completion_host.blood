@@ -19,13 +19,13 @@ layer CompletionHost: discovery.Startup needs { CompletionSymbols } {
 }
 
 extern service StaticCacheSymbols {
-    fn create(cache: [u8], key: [u8], root: [u8], source: [u8], identity: [u8],
+    fn create(cache: [u8], key: [u8], name: [u8], root: [u8], source: [u8], identity: [u8],
         modified: u64, body: [u8]) -> u64 = "lando_static_cache_create"
 }
 
 layer StaticCacheHost: discovery.StaticCacheWriter needs { StaticCacheSymbols } {
-    fn create(cache: [u8], key: [u8], root: [u8], source: [u8], identity: [u8],
+    fn create(cache: [u8], key: [u8], name: [u8], root: [u8], source: [u8], identity: [u8],
         modified: u64, body: [u8]) -> u64 {
-        StaticCacheSymbols.create(cache, key, root, source, identity, modified, body)
+        StaticCacheSymbols.create(cache, key, name, root, source, identity, modified, body)
     }
 }
