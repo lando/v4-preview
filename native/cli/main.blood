@@ -102,7 +102,7 @@ fn dispatch(args: Vec<str>, host: ui.Host) -> support.Response needs {
         return not_implemented(id, inv)
     }
     if key == "app:start" || key == "app:stop" || key == "app:restart" ||
-        key == "app:destroy" || key == "app:info" || key == "app:exec" || key == "apps:list" {
+        key == "app:destroy" || key == "app:info" || key == "apps:list" {
         return ops_command(key, inv)
     }
     if route(key, args) is .Some(status) { return status }

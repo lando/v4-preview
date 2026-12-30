@@ -109,3 +109,10 @@ test "replacing the selected directory refuses the pending approval even with ma
         assert read_projects(paths)?.is_empty()
     }
 }
+
+test "an approval nobody could read stays unreviewable" {
+    let hidden = ApprovalItem { kind: "tooling-command", file: "/app/.lando.yml" }
+    let visible = ApprovalItem { kind: "tooling-command", file: "/app/.lando.yml", detail: ["Run echo hi"] }
+    assert only_if_shown(.Grant(script_grant("hosty", "/app/hosty", [1u8], hidden))) is .Unreviewable { .. }
+    assert only_if_shown(.Grant(script_grant("hosty", "/app/hosty", [1u8], visible))) is .Grant(_)
+}
