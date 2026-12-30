@@ -46,26 +46,26 @@ priv fn review_input(paths: state.Paths, root: trust.ProjectRoot) -> Result<trus
     }
 }
 
-priv fn review_request(paths: state.Paths, root: trust.ProjectRoot, operation: trust.Operation, mode: trust.ProjectMode) -> Result<trust.ProjectRequest, trust.Refusal>
+priv fn review_request(paths: state.Paths, root: trust.ProjectRoot) -> Result<trust.ProjectRequest, trust.Refusal>
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let input = match review_input(paths, root) {
         .Ok(input) => input,
         .Err(error) => return .Err(.Project(error)),
     }
     let facts = trust.observe_project(root, input)?
-    trust.discovered_request(facts, trust.discover_project(input, facts, operation), mode)
+    trust.discovered_request(facts, trust.discover_project(input, facts, .Review), .Replace)
 }
 
 priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation) -> support.Response
     needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
-    let request = match review_request(paths, root, .Review, .Replace) {
+    let request = match review_request(paths, root) {
         .Ok(request) => request,
         .Err(refusal) => return render_trust_refusal(refusal, inv),
     }
     match trust.check_project(paths, request) {
         .Needs(.Project(intent)) => {
             match trust.approve_project(paths, intent, { =>
-                match review_request(paths, root, .Review, .Replace) { .Ok(current) => .Some(current), .Err(_) => .None }
+                match review_request(paths, root) { .Ok(current) => .Some(current), .Err(_) => .None }
             }) {
                 .Ok(_) => render_trust_result(.Project { root: root.path(), revoked: false, items: intent.items.clone() }, inv),
                 .Err(refusal) => render_trust_refusal(refusal, inv),
@@ -73,33 +73,6 @@ priv fn review_host(paths: state.Paths, root: trust.ProjectRoot, inv: Invocation
         },
         .Refused(refusal) => render_trust_refusal(refusal, inv),
         .Allowed | .Needs(.Plugin(_)) => render_trust_refusal(.WrongRecordKind, inv),
-    }
-}
-
-/// What stops a command that starts this project's containers, if anything:
-/// something it asks of this computer that nobody has approved. A directory
-/// without a project is not for this check to report.
-fn unapproved_project(inv: Invocation) -> Option<support.Response>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, state.StateHost } {
-    let host = state.current_host()
-    let roots = match state.roots_from_env(host, state.Env.from_process()) {
-        .Ok(roots) => roots,
-        .Err(error) => return .Some(trust_error("ConfigError", error.message, "Correct the Lando installation roots and retry.", [], inv)),
-    }
-    let paths = state.paths_for(roots, host)
-    let directory = (discovery.find_app(std.sys.Fs.resolve(".") ?? ".", paths.roots.user_data_root) ?? .None) ?? return .None
-    let root = match trust.observe_project_root(directory) {
-        .Ok(root) => root,
-        .Err(refusal) => return .Some(render_trust_refusal(refusal, inv)),
-    }
-    let request = match review_request(paths, root, .Activation { events: [] }, .NonInteractive) {
-        .Ok(request) => request,
-        .Err(refusal) => return .Some(render_trust_refusal(refusal, inv)),
-    }
-    match trust.check_project(paths, request) {
-        .Allowed => .None,
-        .Refused(refusal) => .Some(render_trust_refusal(refusal, inv)),
-        .Needs(_) => .Some(render_trust_refusal(.WrongRecordKind, inv)),
     }
 }
 
