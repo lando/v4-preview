@@ -114,7 +114,7 @@ struct PodmanSetupRecord { socketPath: Option<str> = .None }
 
 pub fn plan_external_setup(paths: state.Paths, options: SetupOptions, persist: bool) -> Result<ExternalSetupPlan, Failure>
     needs { std.sys.Fs, std.sys.Env, engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.os.Libc } {
-    if !(paths.host is .Linux) {
+    if !(paths.host is .Linux | .Wsl) {
         return .Err(unavailable("Native setup for external engines is implemented for Linux only.",
             "Run Lando on Linux. This build does not support this platform."))
     }
