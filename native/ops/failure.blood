@@ -190,8 +190,13 @@ fn provider_failure(error: provider_runtime.Failure, operation: str) -> Failure 
             remediation: if operation == "apply" { APPLY_REMEDIATION.clone() }
                 else { "Run `lando doctor` to inspect the runtime, then run the same command again." },
         },
-        .ImageTransfer { operation: call } => return .ProviderUnavailable {
-            message: if call == "image.build" { "Container image build failed." } else { "Container image pull failed." },
+        .ImagePull { image, status, cause, .. } => return .ProviderUnavailable {
+            message: if status == 200 { "Could not pull container image $image: $cause." }
+                else { "Could not pull container image $image (HTTP $status): $cause." },
+            operation: operation.clone(), remediation: APPLY_REMEDIATION.clone(),
+        },
+        .ImageTransfer { .. } => return .ProviderUnavailable {
+            message: "Container image build failed.",
             operation: operation.clone(), remediation: APPLY_REMEDIATION.clone(),
         },
         .Unsupported { feature } => return .NotPorted { command: operation.clone(), feature: feature.clone() },

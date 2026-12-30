@@ -7,6 +7,7 @@ pub enum Dialect { Podman, Docker }
 pub enum Failure {
     Transport { operation: str, reason: engineapi.Failure },
     Http { operation: str, status: u64 },
+    ImagePull { operation: str, image: str, status: u64, cause: str },
     ImageTransfer { operation: str },
     Refused { message: str },
     MissingService { service: str },

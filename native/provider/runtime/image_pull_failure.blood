@@ -1,0 +1,67 @@
+namespace provider_runtime
+
+priv fn diagnostic_image(reference: str) -> str {
+    let name = reference.find("@") ?? reference.len()
+    for i in 0..name {
+        let byte = reference.byte(i)
+        if !std.text.is_ascii_alnum(byte) && byte != 46 && byte != 45 &&
+            byte != 95 && byte != 47 && byte != 58 { return "[redacted]" }
+    }
+    if name == 0 || reference.contains("://") { return "[redacted]" }
+    if name < reference.len() {
+        let digest = reference[name + 1..]
+        if !digest.starts_with("sha256:") || digest.len() != 71 { return "[redacted]" }
+        for i in 7..digest.len() {
+            let byte = digest.byte(i)
+            if !std.text.is_ascii_digit(byte) && !(byte >= 97 && byte <= 102) { return "[redacted]" }
+        }
+    }
+    reference.clone()
+}
+
+// Registry responses may contain credentials or signed URLs. Only the diagnosed cause leaves this boundary.
+fn image_pull_failure(reference: str, status: u64, reason: str) -> Failure {
+    let text = std.text.ascii_lower_str(reason)
+    let cause = if text.contains("toomanyrequests") || text.contains("too many requests") || text.contains("rate limit") {
+        "the registry rate limit was reached"
+    } else if text.contains("no such host") || text.contains("temporary failure in name resolution") || text.contains("server misbehaving") {
+        "the registry hostname could not be resolved (DNS)"
+    } else if text.contains("x509:") || text.contains("tls:") || text.contains("certificate verify failed") {
+        "the registry TLS connection could not be verified"
+    } else if text.contains("no space left on device") {
+        "the engine ran out of storage space"
+    } else if text.contains("policy.json") || text.contains("registries.conf") {
+        "the engine could not use its registry configuration or image policy"
+    } else if text.contains("invalid checksum digest length") || text.contains("invalid reference format") {
+        "the image reference or digest is invalid"
+    } else if text.contains("manifest unknown") || text.contains("manifest not found") || text.contains("name unknown") {
+        "the registry could not find the requested image or digest"
+    } else if text.contains("unauthorized") || text.contains("authentication required") || text.contains("requested access to the resource is denied") {
+        "the registry denied access to the image"
+    } else if text.contains("timeout") || text.contains("deadline exceeded") {
+        "the registry request timed out"
+    } else if text.contains("connection refused") || text.contains("connection reset") || text.contains("network is unreachable") {
+        "the engine could not connect to the registry"
+    } else {
+        "the engine did not provide a recognized reason"
+    }
+    .ImagePull { operation: "image.pull", image: diagnostic_image(reference), status, cause }
+}
+
+fn read_image_pull_error(move stream: engineapi.Stream) -> Result<str, engineapi.Failure>
+    needs { std.sys.Net, std.sys.Poll } {
+    let bytes = std.bytes.Bytes.new()
+    let result = try {
+        while stream.next()? is .Some(part) {
+            if part.len() > 16384 - bytes.len() { break }
+            bytes.push_bytes(part.view_of())
+        }
+        let text = std.bytes.to_str(bytes.view_of()) ?? ""
+        match parse_json(text) {
+            .Some(body) => "${jstr(body, "cause") ?? ""} ${jstr(body, "message") ?? ""} ${jstr(body, "error") ?? ""}",
+            .None => "",
+        }
+    }
+    stream.close()
+    result
+}

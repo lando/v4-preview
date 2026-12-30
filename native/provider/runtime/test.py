@@ -224,7 +224,11 @@ class FakeEngine:
                 self.release_start.wait(10)
                 return
             status = 502 if self.scenario.endswith("-http") else 200
-            self.send(c, status, json.dumps({"error": DAEMON_PAYLOAD}))
+            message = f"registry: too many requests; token={DAEMON_PAYLOAD}"
+            failure = {"message": message} if self.scenario == "pull-http" else {
+                "error": message if self.scenario == "pull-frame" else DAEMON_PAYLOAD,
+            }
+            self.send(c, status, json.dumps(failure))
             return
         if "/containers/create" in route and method == "POST":
             if self.scenario == "interrupted":
@@ -527,6 +531,10 @@ def main():
                           res.returncode == 1 and f"image.{operation}" in res.stderr and
                           DAEMON_PAYLOAD not in res.stdout + res.stderr,
                           f"rc={res.returncode}")
+                    if operation == "pull":
+                        check(f"image pull {result} identifies the rate limit and requested image",
+                              "rate limit" in res.stderr and "test/image:1" in res.stderr,
+                              f"rc={res.returncode} err={res.stderr.strip()[:180]}")
                 finally:
                     engine.close()
 
