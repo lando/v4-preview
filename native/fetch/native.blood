@@ -10,6 +10,7 @@ priv extern service Bridge {
     fn dns_result(job: Lookup, mut out: [u8]) -> i32 = "lando_fetch_dns_result"
     fn dns_release(job: Lookup) = "lando_fetch_dns_release"
     fn tls_new(host: std.ffi.CStr) -> Option<Session> = "lando_fetch_tls_new"
+    fn tls_probe() -> Option<Session> = "lando_fetch_tls_probe"
     fn tls_free(s: Session) = "lando_fetch_tls_free"
     fn pem(s: Session, roots: std.ffi.CStr) -> i32 = "lando_fetch_pem"
     fn crl(s: Session, pem: std.ffi.CStr) -> i32 = "lando_fetch_crl"

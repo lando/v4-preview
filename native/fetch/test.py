@@ -156,6 +156,23 @@ class Fetch(PeerCase):
                            ROOT="" if name == "server" else str(self.root / "root.pem"), CUSTOM_ONLY="")
                 self.assertFalse(peer.requests)
 
+    def test_reachability_ignores_identity(self) -> None:
+        def answers(port: int, scheme: str, idle: str = "5000") -> str:
+            return subprocess.run([self.client, "responds", scheme, str(port)], env={"IDLE": idle},
+                                  capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+
+        for name in ("self", "expired", "wrong"):
+            for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                with self.subTest(name=name, version=version), self.peer(name, version=version) as peer:
+                    self.assertEqual(answers(peer.server_address[1], "https"), "true")
+                    self.assertEqual(peer.sni, [None])
+        with self.peer("") as peer:
+            self.assertEqual(answers(peer.server_address[1], "http"), "true")
+            self.assertEqual(answers(peer.server_address[1], "https"), "false")
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            for scheme in ("http", "https"):
+                self.assertEqual(answers(silent.getsockname()[1], scheme, "100"), "false")
+
     def test_revoked_intermediate(self) -> None:
         for name in ("chain", "unordered"):
             with self.subTest(name=name), self.peer(name) as peer:
