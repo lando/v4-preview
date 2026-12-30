@@ -6,9 +6,6 @@ pub struct ExternalSetupPlan {
     priv socket: str,
     priv identity: provider_runtime.EngineIdentity,
     priv arch: str,
-    priv skip_ca: bool,
-    priv skip_shell: bool,
-    priv skip_proxy: bool,
     priv persist: bool,
 }
 
@@ -127,8 +124,7 @@ pub fn plan_external_setup(paths: state.Paths, options: SetupOptions, persist: b
     if persist { can_select_external(paths)? }
     .Ok(ExternalSetupPlan {
         paths: paths.clone(), provider, socket, identity, arch: arch_name(),
-        skip_ca: options.skip_install_ca, skip_shell: options.skip_shell_integration,
-        skip_proxy: options.skip_proxy, persist,
+        persist,
     })
 }
 
@@ -166,7 +162,5 @@ fn finish_external_setup(plan: ExternalSetupPlan, ca: EnsuredCa) -> Result<Ready
     }
     let runtime = ReadyRuntime { provider: id, socket_path: plan.socket.clone(), runtime_bundle_version: "",
         runtime_bin_dir: "", pid: .None, container_cgroups: "", podman_version: "", adopted: true, setup_ca: .Some(ca.clone()) }
-    write_readiness(plan.paths, .Ready { runtime: runtime.clone(), skip_shell: plan.skip_shell,
-        skip_proxy: plan.skip_proxy, skip_ca: plan.skip_ca })?
     .Ok(runtime)
 }

@@ -60,7 +60,9 @@ fn start_line(verb: str, result: ops.StartResult) -> str {
         if !network.is_empty() { parts.push("App Network: $network") }
         rows.push("${service.name} (${service.state}) ${if parts.is_empty() { "no endpoints" } else { std.text.join(parts, " ") }}")
     }
-    if rows.is_empty() { "$verb: ${result.app}" } else { "$verb: ${result.app} - ${std.text.join(rows, "; ")}" }
+    let line = if rows.is_empty() { "$verb: ${result.app}" } else { "$verb: ${result.app} - ${std.text.join(rows, "; ")}" }
+    let down = result.services_stayed_down ?? []
+    if down.is_empty() { line } else { "$line; stayed down: ${std.text.join(down, ", ")}" }
 }
 
 fn seconds(ms: u64) -> str {
@@ -91,14 +93,17 @@ fn shutdown_rows(names: Vec<str>, endings: Vec<ops.ShutdownObservation>, stops: 
 }
 
 fn stop_line(result: ops.StopResult) -> str {
+    let kept = result.services_kept_running ?? []
+    let rest = if kept.is_empty() { "" } else { "; still running: ${std.text.join(kept, ", ")}" }
+    if result.runtime_state == .Some("idle") { return "unchanged: ${result.app} (runtime idle; nothing was running)" }
     if result.outcome == "unchanged" {
         let already = Vec.new<str>()
         for stop in result.containers ?? [] { already.push(stop.service.clone()) }
         return if already.is_empty() { "unchanged: ${result.app} - no services" }
-            else { "unchanged: ${result.app} - already stopped: ${std.text.join(already, ", ")}" }
+            else { "unchanged: ${result.app} - already stopped: ${std.text.join(already, ", ")}$rest" }
     }
     let rows = shutdown_rows(result.services_stopped, result.shutdown_observations ?? [], result.containers ?? [])
-    "stopped: ${result.app} - ${std.text.join(rows, ", ")}"
+    "stopped: ${result.app} - ${std.text.join(rows, ", ")}$rest"
 }
 
 fn destroy_line(result: ops.DestroyResult) -> str {
@@ -109,8 +114,8 @@ fn destroy_line(result: ops.DestroyResult) -> str {
     "destroyed: ${result.app} - $names ($volumes)"
 }
 
-fn list_table(result: ops.ListResult) -> str {
-    if result.apps.is_empty() { return "No Lando apps applied on this host." }
+fn list_table(result: ops.ListResult, filtered: bool) -> str {
+    if result.apps.is_empty() { return if filtered { "No Lando apps match the filters." } else { "No Lando apps applied on this host." } }
     let rows = [["APP", "STATUS", "PROVIDER", "SERVICES", "ROOT"]]
     let table = Vec.new<Vec<str>>()
     for row in rows {

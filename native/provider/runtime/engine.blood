@@ -54,7 +54,7 @@ fn read_engine_identity(client: Client, control: engineapi.Control)
     let path = if client.runtime.dialect is .Podman { "/libpod/info" } else { "/info" }
     let response = get(client, path, control, "engine.info")?
     if response.status != 200 {
-        fail Failure.Http { operation: "engine.info", status: response.status }
+        fail Failure.Http { operation: "engine.info", status: response.status, body: std.Redacted.new(body_text(response)) }
     }
     let value = parse_or_fail(response, "engine.info")?
     let endpoint = client.runtime.socket.clone()
@@ -141,6 +141,20 @@ fn engine_client(engine: CheckedEngine, token: CancelToken)
         fail placement_refused(engine.identity, observed.identity)
     }
     clone_client(engine.client)
+}
+
+pub fn check_managed_api(paths: state.Paths, token: CancelToken) -> u64
+    needs { std.sys.Fs, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } fails { Failure } {
+    let runtime = Runtime { dialect: .Podman, socket: paths.provider_socket_path.clone(),
+        data_root: paths.roots.user_data_root.clone(), cache_root: paths.roots.user_cache_root.clone() }
+    let engine = open_engine(move runtime, .None, token)?
+    let observed = read_engine_identity(engine_client(engine, token)?, control_of(token))?
+    if observed.generation != paths.runtime_storage_dir {
+        fail Failure.Refused { message: "Podman storage does not match this installation." }
+    }
+    let .Some(proof) = engine.client.managed else { fail managed_refused() }
+    reverify_managed(proof)?
+    proof.launch.pid
 }
 
 @derive(std.Json, Eq, Copy)

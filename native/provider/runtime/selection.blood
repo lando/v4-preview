@@ -23,11 +23,19 @@ pub enum Placement {
     Recorded { plan: plan.AppliedAppPlan },
 }
 
+pub fn Placement.provider(placement: Placement) -> str {
+    match placement {
+        .Desired { provider } => provider.clone(),
+        .Recorded { plan } => plan.provider.clone(),
+    }
+}
+
 pub struct EngineSelection {
     pub paths: state.Paths,
     pub placement: Placement,
     pub core_version: str,
     pub readiness: Readiness = .Engine,
+    pub refresh: bool = false,
 }
 
 pub enum Readiness {
@@ -52,6 +60,7 @@ pub fn select_engine(input: EngineSelection, env: state.Env, cancel: CancelToken
     let runtime = Runtime.new(dialect, socket, input.paths.roots.user_data_root,
         input.paths.roots.user_cache_root, .None, .None)
     runtime.core_version = input.core_version.clone()
+    runtime.refresh = input.refresh
     if dialect is .Docker {
         let path = match input.readiness {
             .Engine => "/info",

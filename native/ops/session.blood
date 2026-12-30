@@ -13,6 +13,10 @@ pub struct AppSession {
     pub applied: Option<plan.AppliedAppPlan>,
     pub cancel: provider_runtime.CancelToken,
     pub version: str,
+    /// The services named by the user. Empty means the whole app.
+    pub wanted: Vec<str> = [],
+    /// Set for a rebuild, which reuses nothing that was built or created before.
+    pub refresh: bool = false,
 }
 
 /// The record later commands act on. Without an applied plan nothing has run
@@ -42,7 +46,8 @@ fn open_session(request: Request, command: str, mutates: bool) -> AppSession
     let project = load_project(command, root, paths)?
     let desired = project.plan.clone()
     let applied = applied_at(command, paths, desired)?
-    AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone() }
+    AppSession { root, pin, paths, project, desired, applied, cancel: request.cancel, version: request.version.clone(),
+        wanted: request.services.clone() }
 }
 
 fn app_root(cwd: str) -> str needs { std.sys.Fs } fails { Failure } {
@@ -172,20 +177,12 @@ fn project_file(path: str) -> Option<planner.FileFact> needs { std.sys.Fs } {
     })
 }
 
-fn AppSession.engine(session: AppSession, readiness: provider_runtime.Readiness) -> provider_runtime.CheckedEngine
-    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    connect_engine(provider_runtime.EngineSelection {
+fn AppSession.engine_selection(session: AppSession, readiness: provider_runtime.Readiness) -> provider_runtime.EngineSelection {
+    provider_runtime.EngineSelection {
         paths: session.paths.clone(), core_version: session.version.clone(), readiness: readiness.clone(),
         placement: session.applied.clone().map({ move record => provider_runtime.Placement.Recorded { plan: record } }) ??
             .Desired { provider: session.desired.provider.clone() },
-    }, session.cancel)?
-}
-
-fn connect_engine(input: provider_runtime.EngineSelection, cancel: provider_runtime.CancelToken) -> provider_runtime.CheckedEngine
-    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, engineapi.UnixConnector } fails { Failure } {
-    match try provider_runtime.select_engine(input, state.Env.from_process(), cancel) {
-        .Ok(engine) => engine,
-        .Err(error) => fail provider_failure(error, "connect"),
+        refresh: session.refresh,
     }
 }
 

@@ -12,9 +12,6 @@ python3 -B trust/test-review.py dist/lando
 .local/blood/blood --frozen build setupcaller.main --release -o dist/setupcaller
 bash setup/test-runtime.sh
 python3 -B engineapi/test.py
-if [[ $(uname -s) == Linux ]]; then
-    python3 -B test-doctor-host.py dist/lando
-fi
 .local/blood/blood --frozen build landofile_cli.main --release -o dist/landofile
 python3 -B provider/runtime/test.py --with-request-selection
 python3 -B provider/runtime/test-selection.py dist/lando
@@ -31,6 +28,7 @@ python3 test-authored.py "$@"
 python3 test-lint.py "$@"
 python3 test-recipes.py "$@"
 if [[ $(uname -s) == Linux ]]; then
+    python3 -B acceptance/oracle/doctor.py check dist/lando
     python3 -B acceptance/oracle/init.py check dist/lando
     python3 -B acceptance/oracle/migrate.py dist/lando
     python3 -B acceptance/oracle/init-skills.py dist/lando

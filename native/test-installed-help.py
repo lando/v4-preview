@@ -127,7 +127,7 @@ priv fn refresh(original: Vec<sdk.InstalledSource>, original_pin: sdk.PagePin, w
 def build(tmp):
     # A separate entry supplies a constant observation. The shipping entry
     # receives no document, scope or pins through its environment or argv.
-    for package in ["cli", "support", "sdk", "ui", "platform", "planner", "landofile", ".local"]:
+    for package in ["cli", "support", "sdk", "ui", "platform", "planner", "landofile", "doctor", ".local"]:
         folder = ROOT / package
         if package == ".local":
             for name in ["config", "configcli", "discovery", "provider", "selection", "identity", "doctorread"]:

@@ -124,6 +124,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         .Ok(value) => value,
         .Err(error) => return setup_failure(inv, error, 1),
     }
+    defer setup.close_setup_privilege(approvals.session)
     let approved = approvals.router
     let profile: Option<setup.ShellProfile> = if skip_shell { .None } else { setup.shell_profile(env) }
     let body = if profile is .Some(target) {
@@ -142,18 +143,27 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         .Err(.UnportedSetup { features }) => return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2),
         .Err(error) => return setup_failure(inv, error, 1),
     }
+    let trust_before = setup.inspect_trust_stores(runtime)
     let trust_result: Option<setup.TrustResult> = if approvals.trust is .Some(change) && approvals.session is .Some(session) {
         match setup.install_trust(change, runtime, session) {
             .Ok(applied) => .Some(applied),
             .Err(error) => return setup_failure(inv, error, 1),
         }
     } else { .None }
+    let trust_stores = if trust_result is .Some(.Applied { .. }) {
+        setup.mark_changed_trust(trust_before, setup.inspect_trust_stores(runtime))
+    } else { trust_before.clone() }
     if approved is .Some(change) && approvals.session is .Some(session) {
         if setup.install_router(change, runtime, session, interaction.terminal) is .Err(error) {
             return setup_failure(inv, error, 1)
         }
     }
     let warnings = Vec.new<ui.CommandWarning>()
+    if !options.skip_install_ca {
+        for row in trust_stores {
+            if row.state != "trusted" { warnings.push(setup_trust_warning(row)) }
+        }
+    }
     if setup.router_declined_notice(offer, approved) is .Some(message) {
         warnings.push(ui.CommandWarning { code: "LANDO_LEGACY_PORT_HELPER", message: message.clone(),
             remediation: .Some("Run `lando setup` interactively to review the takeover."), context: .None })
@@ -173,9 +183,27 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     let host_changes = Vec.new<str>()
     if setup.trust_outcome(trust_offer, trust_result) is .Some(row) { host_changes.push(row.clone()) }
     if setup.router_outcome(offer, approved) is .Some(row) { host_changes.push(row.clone()) }
-    let payload = "{\"dryRun\":false,\"providerId\":${std.json.encode(provider_id)},\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"hostChanges\":[${std.text.join(host_changes, ",")}]}"
+    if setup.finish_setup_readiness(paths, runtime, options, trust_stores) is .Err(error) {
+        return setup_failure(inv, error, 1)
+    }
+    let payload = "{\"dryRun\":false,\"providerId\":${std.json.encode(provider_id)},\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"trustStores\":${std.json.encode(trust_stores)},\"hostChanges\":[${std.text.join(host_changes, ",")}]}"
     let text = "setup complete: Lando runtime ($provider_id)\nfile-sync: already satisfied (ordinary bind mounts)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}"
     setup_result(inv, text, payload, warnings)
+}
+
+fn setup_trust_warning(row: setup.TrustStore) -> ui.CommandWarning {
+    let context = Map.new<str, str>()
+    context.insert("store", row.id.clone())
+    context.insert("state", row.state.clone())
+    let where = if row.location is .Some(location) {
+        context.insert("location", location.clone())
+        " at $location"
+    } else { "" }
+    if row.reason is .Some(reason) { context.insert("reason", reason.clone()) }
+    let why = if row.detail is .Some(detail) { ": $detail" } else { "" }
+    let message = "${row.name}$where does not trust the local CA$why"
+    if !message.ends_with(".") && !message.ends_with("!") && !message.ends_with("?") { message.push(".") }
+    ui.CommandWarning { code: "LANDO_CA_TRUST_INCOMPLETE", message, remediation: row.remediation.clone(), context: .Some(context) }
 }
 
 fn profile_bin_dir(paths: state.Paths) -> str needs { std.sys.Fs } {

@@ -842,19 +842,19 @@ def main():
                             proc.kill()
                         proc.communicate(timeout=10)
                     engine.cut_release.set()
-                    rolled_back = engine.created_labels is None
+                    kept = engine.created_labels is not None
                     retry = subprocess.run([*args, "apply"], capture_output=True, text=True, timeout=30)
                     ready = engine.running and engine.seeded
                     # Start can only be requested after upload was acknowledged.
-                    expected_id = "cid-1" if kill and stage == "start" else "cid-2"
+                    expected_id = "cid-1" if stage == "start" else "cid-2"
                     final_id = engine.container_id
                     destroy = subprocess.run([*args, "remove"], capture_output=True, text=True, timeout=30)
                     check(f"{'SIGKILL' if kill else 'failure'} after {stage} recovers and destroys",
                           reached and proc.returncode == (-9 if kill else 1)
-                          and (kill or stage == "create" or rolled_back)
+                          and kept
                           and retry.returncode == destroy.returncode == 0 and ready
                           and final_id == expected_id and engine.created_labels is None,
-                          f"rolled_back={rolled_back} ready={ready} id={final_id} retry={retry.stderr} destroy={destroy.stderr}")
+                          f"kept={kept} ready={ready} id={final_id} retry={retry.stderr} destroy={destroy.stderr}")
                 finally:
                     engine.cut_release.set()
                     engine.close()
