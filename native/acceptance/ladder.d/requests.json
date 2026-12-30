@@ -1,0 +1,7 @@
+{
+  "stage": "requests",
+  "owner": "provider",
+  "binary_kind": "provider_dev",
+  "command": ["python3", "native/acceptance/ladder_adapters/requests.py"],
+  "arguments": []
+}

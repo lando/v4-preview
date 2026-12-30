@@ -171,7 +171,7 @@ class LadderCommandTests(unittest.TestCase):
         )
 
     def test_no_adapters_reports_truthful_zeros(self):
-        proc = self.run_ladder()
+        proc = self.run_ladder("--adapter-dir", str(self.dir / "no-adapters"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         data = json.loads(proc.stdout)
         self.assertEqual(data["summary"]["apps"], 2)
@@ -222,6 +222,83 @@ class LadderCommandTests(unittest.TestCase):
         self.assertEqual(data["stages"]["plan"]["entries"]["recipe/a"]["detail"], "plan differs")
 
 
+class DefaultAdapterTests(unittest.TestCase):
+    def test_all_four_adapter_manifests_and_scripts_exist(self):
+        for stage in ("document", "plan", "requests", "lifecycle"):
+            manifest = json.loads((HERE / "ladder.d" / f"{stage}.json").read_text())
+            self.assertEqual(manifest["stage"], stage)
+            self.assertTrue(manifest["command"])
+            script = REPO / manifest["command"][-1]
+            self.assertTrue(script.is_file(), script)
+
+    def test_missing_binary_is_error_not_skipped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            corpus = Path(temp) / "corpus"
+            corpus.mkdir()
+            (corpus / "corpus.json").write_text(json.dumps({
+                "schema": 1,
+                "apps": [{"name": "recipe/a", "kind": "recipe", "recipe": "a"}],
+            }))
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "ladder"), "run", "--corpus", str(corpus)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            data = json.loads(proc.stdout)
+            for stage in ("document", "plan", "requests", "lifecycle"):
+                self.assertEqual(data["stages"][stage]["entries"]["recipe/a"]["status"], "error")
+                self.assertEqual(data["summary"]["stage_status"][stage]["skipped"], 0)
+
+    def test_document_adapter_classifies_equal_wrong_and_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            apps = root / "apps"
+            apps.mkdir()
+            corpus_apps = []
+            for name in ("good", "wrong", "refuse"):
+                app_dir = apps / name
+                app_dir.mkdir()
+                ref = root / f"{name}.json"
+                doc = {"name": name}
+                ref.write_text(json.dumps({"ok": True, "document": doc}))
+                corpus_apps.append({
+                    "name": f"ext/{name}", "kind": "extended", "path": str(app_dir),
+                    "home": str(root / "home"), "reference": str(ref),
+                    "root_tokens": [[str(app_dir), "<APP_ROOT>"]],
+                })
+            corpus = root / "corpus.json"
+            corpus.write_text(json.dumps({"schema": 1, "apps": corpus_apps}))
+            binary = root / "fake-landofile"
+            binary.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "app = sys.argv[2]\n"
+                "name = app.rsplit('/', 1)[-1]\n"
+                "if name == 'wrong':\n"
+                "    print(json.dumps({'name': 'other'}))\n"
+                "elif name == 'refuse':\n"
+                "    print(json.dumps({'tag': 'Unsupported', 'message': 'Unsupported thing foo', 'path': ['foo']}), file=sys.stderr)\n"
+                "    raise SystemExit(2)\n"
+                "else:\n"
+                "    print(json.dumps({'name': name}))\n"
+            )
+            binary.chmod(0o755)
+            out = root / "doc.json"
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "ladder_adapters/document.py"),
+                 "--binary", str(binary), "--corpus", str(corpus), "--out", str(out)],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            entries = json.loads(out.read_text())["entries"]
+            self.assertEqual(entries["ext/good"]["status"], "equal")
+            self.assertEqual(entries["ext/good"]["classification"], "equal")
+            self.assertEqual(entries["ext/wrong"]["status"], "different")
+            self.assertEqual(entries["ext/wrong"]["classification"], "wrong-exit-0")
+            self.assertEqual(entries["ext/refuse"]["status"], "different")
+            self.assertEqual(entries["ext/refuse"]["classification"], "refused-by-name")
+
+
 class ManifestAndCorpusTests(unittest.TestCase):
     def setUp(self):
         self.manifest = json.loads((HERE / "ladder-cases.json").read_text())
@@ -259,6 +336,17 @@ class ManifestAndCorpusTests(unittest.TestCase):
         bun = shutil.which("bun")
         if not bun or not (HERE / "oracle/plan.ts").is_file():
             self.skipTest("bun or plan.ts unavailable")
+        missing = [
+            relative
+            for relative in ("node_modules", "core/src/plugins/generated/bundled.ts",
+                             "core/src/cli/generated/bundled-command-descriptors.ts")
+            if not (REPO / relative).exists()
+        ]
+        if missing:
+            self.skipTest(
+                "worktree is not bootstrapped: missing " + ", ".join(missing) +
+                " (run `bun run bootstrap` before the corpus oracle test)"
+            )
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             recipes = root / "recipes"

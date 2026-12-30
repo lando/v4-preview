@@ -4,13 +4,14 @@ set -eu
 cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
-mkdir "$out/config" "$out/discovery" "$out/support"
+mkdir "$out/config" "$out/discovery" "$out/support" "$out/cache"
 cp ../support/*.blood "$out/support/"
+cp ../cache/*.blood "$out/cache/"
 cp ../config/*.blood "$out/config/"
 sed '/^[[:space:]]*toolchain:/d' ../config/package.blood > "$out/config/package.blood"
 cp ./*.blood "$out/discovery/"
 cp ../config/package.lock "$out/"
-echo 'Workspace { toolchain: "0.0.26", members: ["config", "discovery", "support"] }' > "$out/workspace.blood"
+echo 'Workspace { toolchain: "0.0.26", members: ["config", "cache", "discovery", "support"] }' > "$out/workspace.blood"
 if [ "$1" = workflow ] || [ "$1" = installed ]; then
     cp "$1"/*.blood "$2/driver.blood" "$out/discovery/"
     cd "$out"
@@ -22,7 +23,7 @@ fi
 if [ "$1" = host ]; then
     mkdir "$out/discoveryhost"
     cp host/*.blood host/names.c "$out/discoveryhost/"
-    echo 'Workspace { toolchain: "0.0.26", members: ["config", "discovery", "support", "discoveryhost"] }' > "$out/workspace.blood"
+    echo 'Workspace { toolchain: "0.0.26", members: ["config", "cache", "discovery", "support", "discoveryhost"] }' > "$out/workspace.blood"
     cd "$out"
     blood --frozen check
     blood --frozen lint discoveryhost
