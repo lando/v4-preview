@@ -212,6 +212,7 @@ def write_handlers():
         ("app:checkpoint:list", "checkpoint_command(id, inv)"),
         ("app:checkpoint:create", "checkpoint_command(id, inv)"),
         ("app:storage:list", "storage_list(id, inv)"),
+        ("app:storage:prune", "storage_prune(id, inv)"),
         ("app:includes:update", "includes_without_pins(id, inv)"),
         ("app:includes:verify", "includes_without_pins(id, inv)"),
         ("github-actions:list", "workflow_list(id, inv)"),
