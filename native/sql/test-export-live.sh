@@ -136,7 +136,8 @@ round_trip mongo mongodb:7 \
     sha256sum "$output" >"$engine/maria-dump.sha256"
     if run "$native" db:export "$output" --format=json >"$engine/unconfirmed.json"; then exit 1; fi
     grep -Fq 'CommandConfirmationError' "$engine/unconfirmed.json"
-    maria "SET PASSWORD = PASSWORD(UUID());" >"$engine/maria-password.log"
+    maria "SET @rotate = CONCAT('SET PASSWORD = ', QUOTE(PASSWORD(UUID()))); PREPARE rotate FROM @rotate; EXECUTE rotate;" \
+        >"$engine/maria-password.log"
     if run "$native" db:export "$output" --yes --format=json >"$engine/wrong-password.json" 2>"$engine/wrong-password.err"; then
         exit 1
     fi
