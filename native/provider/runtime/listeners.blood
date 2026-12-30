@@ -1,5 +1,7 @@
 namespace provider_runtime
 
+const MAX_TCP_TABLES: u64 = 131_072
+
 pub struct TcpBinding {
     pub address: str,
     pub port: u64,
@@ -57,33 +59,10 @@ fn tcp_bindings(output: str) -> Option<Vec<TcpBinding>> {
     .Some(bindings)
 }
 
-fn read_tcp_tables(mut stream: ExecStream) -> str
-    needs { std.sys.Net, std.sys.Poll } fails { Failure } {
-    let body = std.bytes.Bytes.new()
-    loop {
-        match stream.read(65536)? {
-            .Data(chunk) => if chunk.channel == "stdout" {
-                if chunk.bytes.len() > 131072 - body.len() {
-                    fail Failure.Refused { message: "TCP listener output exceeded the diagnostic limit." }
-                }
-                body.push_bytes(chunk.bytes)
-            },
-            .Idle => {},
-            .Eof => return body.to_str() ?? fail Failure.InvalidJson { operation: "inspect TCP listeners" },
-        }
-    }
-}
-
 pub fn observe_tcp_bindings(engine: CheckedEngine, record: plan.AppliedAppPlan, service: str, token: CancelToken)
     -> Option<Vec<TcpBinding>> needs { std.sys.Fs, std.sys.Clock, engineapi.UnixConnector, std.sys.Net, std.sys.Poll } {
-    let .Ok(container) = try own_container(engine, record, service, token) else { return .None }
-    let spec = ExecSpec { argv: ["cat", "/proc/net/tcp", "/proc/net/tcp6"], attach_stdin: false }
-    let .Ok(stream) = try open_exec(engine, container, spec, token) else { return .None }
-    let stream = move stream
-    let .Ok(output) = try read_tcp_tables(mut stream) else {
-        stream.close()
-        return .None
-    }
-    if (try stream.finish()).is_err() { return .None }
-    tcp_bindings(output)
+    let .Ok(done) = try exec_command(engine, record, service, ["cat", "/proc/net/tcp", "/proc/net/tcp6"], .{}, token) else { return .None }
+    // A nonzero exit can mean only that the container has no IPv6 table.
+    if done.stdout.len() > MAX_TCP_TABLES { return .None }
+    tcp_bindings(done.stdout)
 }
