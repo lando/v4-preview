@@ -207,6 +207,10 @@ class Fetch(PeerCase):
                 self.probe(peer.url + path, expected=f"DownloadFetchError Failure.{failure}")
 
     def test_proxy(self) -> None:
+        with self.peer("") as proxy:
+            url = "http://mirror.test/ok?x=1"
+            _ = self.probe(url, "stream", "200 3", HTTP_PROXY=proxy.url)
+            self.assertEqual(proxy.requests[0][0], f"GET {url} HTTP/1.1")
         with self.peer(proxy=True) as proxy, self.peer() as direct:
             addr = f"127.0.0.1:{proxy.server_address[1]}"
             self.probe("https://mirror.test/ok", HTTPS_PROXY=f"http://test:{SECRET}@{addr}")
@@ -249,9 +253,13 @@ class Fetch(PeerCase):
 
     def test_compression_and_plain_http(self) -> None:
         with self.peer() as peer:
-            payload = b"abc" * 100000
-            dest = self.probe(peer.url + "/gzip", hashlib.sha256(payload).hexdigest(), "300000 false")
-            self.assertEqual((dest / "artifact").read_bytes(), payload)
+            for path, payload in [("/gzip", b"abc" * 100000), ("/zstd", b"a" * 100000)]:
+                with self.subTest(path=path):
+                    dest = self.probe(peer.url + path, hashlib.sha256(payload).hexdigest(), f"{len(payload)} false")
+                    self.assertEqual((dest / "artifact").read_bytes(), payload)
+            dest = self.probe(peer.url + "/short-gzip", hashlib.sha256(b"abc" * 100000).hexdigest(),
+                              "DownloadFetchError Failure.Encoding")
+            self.assertFalse((dest / "artifact").exists())
         with self.peer("") as peer:
             self.probe(peer.url + "/chunked", "stream", "200 3")
 

@@ -50,6 +50,8 @@ class Interop(PeerCase):
                 ("ok", server.url, ABC, 3, False),
                 ("chunked", server.url + "/chunked", ABC, None, False),
                 ("gzip", server.url + "/gzip", hashlib.sha256(b"abc" * 100000).hexdigest(), None, False),
+                ("zstd", server.url + "/zstd", hashlib.sha256(b"a" * 100000).hexdigest(), None, False),
+                ("short-gzip", server.url + "/short-gzip", hashlib.sha256(b"abc" * 100000).hexdigest(), None, False),
                 ("redirect", server.url + "/same", ABC, None, False),
                 ("checksum", server.url, "0" * 64, None, False),
                 ("size", server.url, ABC, 2, False),

@@ -86,9 +86,18 @@ class Handler(socketserver.BaseRequestHandler):
                     conn.sendall(OK[:-1])
                 elif path == "/chunked":
                     conn.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n")
-                elif path == "/gzip":
-                    payload = gzip.compress(b"abc" * 100000)
-                    conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {len(payload)}\r\n\r\n".encode() + payload)
+                elif path in ("/gzip", "/zstd", "/short-gzip"):
+                    # One 100,000-byte Zstandard RLE block, larger than a sink chunk.
+                    if path == "/zstd":
+                        payload = bytes.fromhex("28 b5 2f fd a0 a0 86 01 00 03 35 0c 61")
+                        coding = "zstd"
+                    else:
+                        payload = gzip.compress(b"abc" * 100000)
+                        if path == "/short-gzip":
+                            payload = payload[:-1]
+                        coding = "gzip"
+                    head = f"HTTP/1.1 200 OK\r\nContent-Encoding: {coding}\r\nContent-Length: {len(payload)}\r\n\r\n"
+                    conn.sendall(head.encode() + payload)
                 else:
                     conn.sendall(OK)
         except (ssl.SSLError, ConnectionError):
