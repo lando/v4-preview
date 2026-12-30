@@ -23,7 +23,17 @@ pub enum Failure {
     ShellProfile { message: str, remediation: str }
     RouterChange(socket_proxy.Failure)
     TrustChange { stale: bool, message: str }
+    UnsupportedHost { prerequisite: str, host: Option<HostRelease>, message: str, remediation: str }
+    MissingPrerequisite { prerequisite: str, candidates: Vec<RejectedBase>, message: str, remediation: str }
+    ConsentRequired { changes: Vec<str>, flags: Vec<str>, message: str, remediation: str }
+    ChangeDeclined { change: str, message: str, remediation: str }
+    ChangeFailed { change: str, step: Option<(str, StepExit)>, message: str, remediation: str }
+    ChangeStale { change: str, reason: str, message: str }
+    Privilege { purpose: str, denial: PrivilegeDenial }
 }
+
+@derive(Copy)
+pub enum PrivilegeDenial { NoSudo, NoCredentials, LostCredentials, Refused }
 
 pub fn Failure.tag(failure: Failure) -> str {
     match failure {
@@ -45,6 +55,15 @@ pub fn Failure.tag(failure: Failure) -> str {
         .RouterChange(.InstallFailed) => "HostChangeFailedError"
         .RouterChange(_) => "RouterSetupError"
         .TrustChange { stale, .. } => if stale { "HostChangeStaleError" } else { "HostChangeFailedError" }
+        .UnsupportedHost { .. } => "ProviderSetupUnsupportedHostError"
+        .MissingPrerequisite { .. } => "ProviderUnavailableError"
+        .ConsentRequired { .. } => "HostChangeConsentRequiredError"
+        .ChangeDeclined { .. } => "HostChangeDeclinedError"
+        .ChangeFailed { .. } => "HostChangeFailedError"
+        .ChangeStale { .. } => "HostChangeStaleError"
+        .Privilege { denial: .NoSudo, .. } => "PrivilegeUnavailableError"
+        .Privilege { denial: .NoCredentials | .LostCredentials, .. } => "PrivilegeCredentialsRequiredError"
+        .Privilege { denial: .Refused, .. } => "PrivilegeAuthorizationFailedError"
     }
 }
 
@@ -54,7 +73,15 @@ pub fn Failure.message(failure: Failure) -> str {
         .RuntimeExtract { message, .. } | .RuntimeLaunch { message, .. } |
         .SocketUnreachable { message, .. } | .PodmanVersion { message, .. } |
         .Configuration { message, .. } | .ShutdownLock { message, .. } | .CertificateAuthority { message, .. } |
-        .ShellProfile { message, .. } => message.clone(),
+        .ShellProfile { message, .. } | .UnsupportedHost { message, .. } | .MissingPrerequisite { message, .. } |
+        .ConsentRequired { message, .. } | .ChangeDeclined { message, .. } | .ChangeFailed { message, .. } |
+        .ChangeStale { message, .. } => message.clone(),
+        .Privilege { purpose, denial } => match denial {
+            .NoSudo => "Lando needs administrator access to $purpose, but sudo could not run.",
+            .NoCredentials => "Lando needs administrator access to $purpose, and this run cannot ask for a password.",
+            .LostCredentials => "Lando lost its sudo credentials while it was working to $purpose, and this run cannot ask for a password again.",
+            .Refused => "sudo did not grant administrator access to $purpose.",
+        },
         .ShutdownInventory => "The managed runtime was left running because its container inventory could not be read.",
         .ShutdownBusy { containers } => "The managed runtime was left running: ${std.text.join(containers, ", ")}.",
         .UnportedSetup { features } => "Native setup does not implement ${std.text.join(features, ", ")}. Nothing was changed.",
@@ -70,7 +97,15 @@ pub fn Failure.remediation(failure: Failure) -> str {
         .RuntimeExtract { remediation, .. } | .RuntimeLaunch { remediation, .. } |
         .SocketUnreachable { remediation, .. } | .PodmanVersion { remediation, .. } |
         .Configuration { remediation, .. } | .ShutdownLock { remediation, .. } |
-        .CertificateAuthority { remediation, .. } | .ShellProfile { remediation, .. } => remediation.clone(),
+        .CertificateAuthority { remediation, .. } | .ShellProfile { remediation, .. } | .UnsupportedHost { remediation, .. } |
+        .MissingPrerequisite { remediation, .. } | .ConsentRequired { remediation, .. } |
+        .ChangeDeclined { remediation, .. } | .ChangeFailed { remediation, .. } => remediation.clone(),
+        .ChangeStale { .. } => "Rerun `lando setup` so Lando can plan it again.",
+        .Privilege { denial, .. } => match denial {
+            .NoSudo => NO_SUDO_REMEDIATION.clone(),
+            .NoCredentials | .LostCredentials => CREDENTIALS_REMEDIATION.clone(),
+            .Refused => "Read sudo's message above, check that your user may use sudo (or that `SUDO_ASKPASS` prints the right password), then rerun.",
+        },
         .ShutdownInventory => "Restore access to the managed runtime API, then retry `lando poweroff`.",
         .ShutdownBusy { .. } => "Stop the named containers through their owning app or provider, then retry `lando poweroff`.",
         .UnportedSetup { .. } => "Retry without the options that ask for these steps. This build does not support them.",
@@ -81,6 +116,48 @@ pub fn Failure.remediation(failure: Failure) -> str {
             else { "Check the CA and trust store, then rerun `lando setup`, or use `--skip-install-ca`." },
     }
 }
+
+fn json_value(text: str) -> std.json.Value { std.json.decode<std.json.Value>(text) ?? .Null }
+
+/// What the error carries besides its message and fix, in public JSON order.
+pub fn Failure.fields(failure: Failure) -> Vec<(str, std.json.Value)> {
+    let fields = Vec.new<(str, std.json.Value)>()
+    match failure {
+        .UnsupportedHost { prerequisite, host, .. } => {
+            fields.push(("providerId", .Str("lando")))
+            fields.push(("prerequisite", .Str(prerequisite.clone())))
+            if host is .Some(release) { fields.push(("host", json_value(std.json.encode(release)))) }
+        },
+        .MissingPrerequisite { prerequisite, candidates, .. } => {
+            fields.push(("providerId", .Str("lando")))
+            fields.push(("operation", .Str("setup")))
+            fields.push(("details", json_value(std.json.encode(PrerequisiteDetails { prerequisite: prerequisite.clone(), candidates: candidates.clone() }))))
+        },
+        .ConsentRequired { changes, flags, .. } => {
+            fields.push(("changeIds", json_value(std.json.encode(changes))))
+            fields.push(("flags", json_value(std.json.encode(flags))))
+        },
+        .ChangeDeclined { change, .. } => fields.push(("changeIds", json_value(std.json.encode([change.clone()].to_vec())))),
+        .ChangeFailed { change, step, .. } => {
+            fields.push(("changeId", .Str(change.clone())))
+            if step is .Some((id, exit)) {
+                fields.push(("stepId", .Str(id.clone())))
+                fields.push(("exitCode", json_value(std.json.encode(exit.code))))
+                fields.push(("stderr", .Str(exit.stderr.clone())))
+            }
+        },
+        .ChangeStale { change, reason, .. } => {
+            fields.push(("changeId", .Str(change.clone())))
+            fields.push(("reason", .Str(reason.clone())))
+        },
+        .Privilege { purpose, .. } => fields.push(("purpose", .Str(purpose.clone()))),
+        _ => {},
+    }
+    fields
+}
+
+@derive(std.Json)
+struct PrerequisiteDetails { prerequisite: str, @std.Json(omit_empty) candidates: Vec<RejectedBase> }
 
 fn unavailable(message: str, remediation: str) -> Failure {
     Failure.Unavailable { message: message.clone(), remediation: remediation.clone() }
