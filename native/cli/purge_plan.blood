@@ -201,7 +201,7 @@ fn prepare_purge(paths: state.Paths, mut report: UninstallReport, binary: Uninst
         report.engines = .Some(engines)
         let inventory = observed ?? fail purge_block("running-apps", reason)
         if !inventory.owned || inventory.counts.pod != 0 {
-            fail purge_block("running-apps", "Managed storage contains containers or pods without a matching applied app.")
+            fail purge_block("running-apps", "Managed storage contains containers, pods or volumes without a matching applied app.")
         }
         files.inventory = .Some(inventory)
     } else {

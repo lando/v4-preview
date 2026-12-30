@@ -5,6 +5,15 @@ priv fn remove_purge_items(files: PurgeFiles, step: str, data: str) needs { std.
     for original in files.items {
         let item = original.clone()
         if item.step != step || item.path == data { continue }
+        if step == "host-proxy-sessions" {
+            // The router consumes the record, credentials and endpoint. A
+            // remaining socket or record is not proof of a stopped worker.
+            if purge_path_status(item.path) == "skipped" { continue }
+            if item.info.kind == .Other || item.path.ends_with("/worker.json") {
+                fail purge_block(step, "An unverified worker endpoint or record remains at ${item.path}.")
+            }
+        }
+        if item.path == "$data/ssh/ssh-agent.sock" && purge_path_status(item.path) == "skipped" { continue }
         let key = "${item.info.dev}:${item.info.inode}"
         if links.lookup(key) is .Some(updated) { item.info = updated }
         if !purge_unlink(item) {
@@ -72,7 +81,7 @@ priv fn purge_runtime(paths: state.Paths, mut files: PurgeFiles)
             let engine = provider_runtime.managed_engine(paths, token) ?? return .None
             let before = provider_runtime.managed_inventory(engine, files.records, token) ?? return .None
             if files.inventory != .Some(before.clone()) || !before.owned || before.counts.pod != 0 { return .None }
-            if !ops.purge_applied(paths, engine, files.records, token) { return .None }
+            if !ops.purge_applied(paths, engine.for_purge(before), files.records, token) { return .None }
             for item in files.items {
                 if item.step == "claims" && purge_path_status(item.path) != "skipped" { return .None }
             }
@@ -145,6 +154,9 @@ priv fn execute_approved(paths: state.Paths, mut files: PurgeFiles, mut report: 
             item.path == state.setup_plugin_state_dir(paths) || item.path == state.plugin_state_root(paths, "@lando/provider-podman"))
         if current.dev != item.info.dev || current.inode != item.info.inode ||
             !overlay && !bucket && current.changed.ns != item.info.changed.ns { fail changed }
+    }
+    if (try router.stop_all_workers(paths.roots.user_data_root)) is .Err(_) {
+        fail purge_block("host-proxy-sessions", "Could not verify and stop all app workers. Check worker ownership and retry.")
     }
     for i in 0..report.steps.len() {
         let step = report.steps[i]

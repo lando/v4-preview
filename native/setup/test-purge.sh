@@ -2,6 +2,8 @@
 # Live Linux check: two isolated installations, no privileged setup.
 set -euo pipefail
 native=$(realpath "${1:-dist/lando}")
+reference=
+if [[ -n ${2:-} ]]; then reference=$(realpath "$2"); fi
 root=$(mktemp -d "${TMPDIR:-/tmp}/p.XXXXXX")
 echo "$root"
 run() {
@@ -11,12 +13,16 @@ run() {
         XDG_RUNTIME_DIR="/run/user/$(id -u)" LANDO_TELEMETRY=0 "$native" "$@" --format=json)
 }
 start() {
-    local home=$1
+    local home=$1 service=${2:-compose}
     mkdir -p "$home/fake" "$home/app"
     printf '#!/bin/sh\nexit 1\n' >"$home/fake/sudo"
     chmod 0700 "$home/fake/sudo"
-    printf 'name: purgetest\nservices:\n  web:\n    type: compose\n    image: nginx:alpine\n' >"$home/app/.lando.yml"
+    printf 'name: purgetest\nservices:\n  web:\n    type: %s\n    image: nginx:alpine\n' "$service" >"$home/app/.lando.yml"
     run "$home" setup --skip-install-ca --skip-proxy --skip-shell-integration --no-interactive --yes >"$home/setup"
+    if [[ $service == lando ]]; then
+        # Native start consumes a ready sidecar; the reference provisions it.
+        native=$reference run "$home" global:start --service ssh-agent >"$home/global"
+    fi
     run "$home" start >"$home/start"
 }
 data=.local/share/lando
@@ -45,18 +51,38 @@ pid=$(<"$other/$data/runtime/run/podman.pid")
 records=plugin-state/@lando/provider-lando
 plan=$records/applied-plans/purgetest.json
 sha256sum "$other/$data/$plan" "$other/$data/$records/resource-ownership/"*.json >"$root/other"
-for mode in ${PURGE_CASES:-running destroyed}; do
+for mode in ${PURGE_CASES:-running destroyed} ${reference:+ssh}; do
     home=$root/$mode
-    start "$home"
     dir=$home/$data
+    if [[ $mode == ssh ]]; then
+        start "$home" lando
+        worker=$(jq -er .pid "$dir"/run/*/worker.json)
+        store=$(jq -er '.data.services["ssh-agent"].mounts[] | select(.target=="/run/lando/ssh-agent") | .store' \
+            "$dir/$records/applied-plans/global.json")
+        [[ -S $dir/ssh/ssh-agent.sock && -d /proc/$worker ]]
+        curl -qfsS --max-time 5 --unix-socket "$dir/runtime/run/podman.sock" \
+            http://localhost/v1.44/containers/lando-purgetest--web/json |
+            jq -e --arg store "$store" '.State.Running and
+                any(.Config.Env[]; . == "SSH_AUTH_SOCK=/run/lando/ssh-agent/agent.sock") and
+                any(.Mounts[]; .Type == "volume" and .Name == $store and .Destination == "/run/lando/ssh-agent")'
+    else
+        start "$home"
+    fi
     private=$(jq -er '.env.XDG_RUNTIME_DIR' "$dir/runtime/run/podman.pid.launch.json")
     mkdir "$dir/extra"
     echo remove >"$dir/extra/file"
     ln -s "$other/$data" "$dir/planted"
     if [[ $mode == destroyed ]]; then run "$home" destroy --yes >"$home/destroy"; fi
     run "$home" uninstall --purge --dry-run >"$home/preview"
-    jq -e '.result.engines[-1].inspection.counts.image == 1' "$home/preview"
-    if [[ $mode != running && $mode != destroyed ]]; then
+    if [[ $mode == ssh ]]; then
+        native=$reference run "$home" uninstall --purge --dry-run >"$home/reference"
+        jq -se '.[0].result.engines == .[1].result.engines and
+            (.[1].result.engines[-1].inspection.counts | .container == 2 and .volume == 1)' "$home/reference" "$home/preview"
+        [[ -d /proc/$worker ]]
+    else
+        jq -e '.result.engines[-1].inspection.counts.image == 1' "$home/preview"
+    fi
+    if [[ $mode != running && $mode != destroyed && $mode != ssh ]]; then
         sources=("$home"/.cache/lando/sources/archive/*/tree/bin/*)
         [[ -f ${sources[0]} ]]
         (cd "$home/app"; exec env -i HOME="$home" PATH="$home/fake:/usr/bin:/bin:/usr/sbin:/sbin" \
@@ -83,6 +109,10 @@ for mode in ${PURGE_CASES:-running destroyed}; do
         exit 1
     }
     jq -e '.ok and (.result.failed == false)' "$home/result"
+    if [[ $mode == ssh ]]; then
+        [[ ! -d /proc/$worker ]]
+        jq -e 'any(.result.steps[]; .id == "host-proxy-sessions" and .outcome == "completed")' "$home/result"
+    fi
     [[ ! -e $dir && ! -e $private && ! -e $home/.cache/lando && -f $home/app/.lando.yml ]]
     sha256sum --check "$root/other"
     [[ $(<"$other/$data/runtime/run/podman.pid") == "$pid" ]]
@@ -92,8 +122,7 @@ for mode in ${PURGE_CASES:-running destroyed}; do
 done
 # Let the reference create real per-app Docker and aggregate Podman records
 # against the disposable service. The service's own app must keep running.
-if [[ -n ${2:-} ]]; then
-    reference=$(realpath "$2")
+if [[ -n $reference ]]; then
     socket=$other/$data/runtime/run/podman.sock
     for provider in podman docker; do
         home=$root/$provider

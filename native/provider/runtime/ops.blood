@@ -248,6 +248,10 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
             if !volume_labels_owned(plan, store, labels) {
                 fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
             }
+            if client.purge_volumes is .Some(approved) &&
+                (labels.instance.is_none() || approved.lookup(store.name) != labels.instance) {
+                fail invalid_record("uninstall.volume.changed")
+            }
             let claimed = owned_volume(store.name, labels.instance ?? "")
             let again = get(client, volume_path(client, owned_volume_name(claimed)), control, "volume.inspect")?
             if again.status == 404 { continue }

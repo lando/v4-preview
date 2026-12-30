@@ -161,6 +161,7 @@ pub struct ManagedInventory {
     pub counts: StorageInventory
     pub containers: Vec<str>
     pub images: Vec<str>
+    pub volumes: Map<str, str>
     pub owned: bool
 }
 
@@ -208,13 +209,30 @@ pub fn managed_inventory(engine: CheckedEngine, records: Vec<plan.AppliedAppPlan
         }
         images.push(id)
     }
+    let volumes = Map.new<str, str>()
+    for row in inventory_rows(engine, token, "/libpod/volumes/json")? {
+        let name = jstr(row, "Name") ?? fail invalid_record("uninstall.volume")
+        let labels = read_labels(row)
+        let instance = labels.instance.clone() ?? ""
+        let found = for record in records {
+            if record.stores.any({ store => store.name == name && !(store.scope is .Global) &&
+                volume_labels_owned(record.topology(), store, labels) }) { break true }
+        } else { false }
+        if !found || instance.is_empty() || volumes.lookup(name).is_some() { owned = false }
+        volumes.insert(name, instance)
+    }
     let counts = StorageInventory {
         container: containers.len(), image: images.len(),
         pod: inventory_rows(engine, token, "/libpod/pods/json")?.len(),
-        volume: inventory_rows(engine, token, "/libpod/volumes/json")?.len(),
+        volume: volumes.len(),
         network: inventory_rows(engine, token, "/libpod/networks/json")?.len(),
     }
-    ManagedInventory { counts, containers, images, owned }
+    ManagedInventory { counts, containers, images, volumes, owned }
+}
+
+pub fn CheckedEngine.for_purge(move engine: CheckedEngine, inventory: ManagedInventory) -> CheckedEngine {
+    engine.client.purge_volumes = .Some(inventory.volumes.clone())
+    engine
 }
 
 // Only the verified private engine can retire its subuid-owned image layers.
@@ -225,7 +243,11 @@ pub fn retire_private_images(paths: state.Paths, expected: Vec<str>, token: Canc
     let before = managed_inventory(engine, [], token)?
     if before.counts.container != 0 || before.counts.pod != 0 || before.counts.volume != 0 ||
         before.images != expected { fail invalid_record("uninstall.inventory") }
-    for id in before.images {
+    // Podman lists the base before the images built from it. Deleting a
+    // child may already prune its untagged intermediate parent.
+    let images = before.images
+    images.reverse()
+    for id in images {
         let client = engine_client(engine, token)?
         let response = delete(client, engineapi.build_path(["libpod", "images", id.clone()]), control_of(token), "uninstall.image")?
         if response.status != 200 && response.status != 404 {

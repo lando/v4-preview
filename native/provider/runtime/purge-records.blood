@@ -9,7 +9,8 @@ pub fn purge_records(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPl
     let invalid = invalid_record("uninstall.claims")
     for record in records {
         let topology = record.topology()
-        if record.id is "global" | "global-policy" || !std.path.is_abs(record.root) ||
+        if record.id == "global-policy" || record.id == "global" && (provider != "lando" || record.root != paths.global_app_root) ||
+            !std.path.is_abs(record.root) ||
             std.path.normalize(record.root) != record.root ||
             owner_key(topology) != sha256_hex("owner\0${record.root}") ||
             data_root(topology) != .Some(paths.roots.user_data_root.clone()) { fail invalid }
@@ -29,5 +30,8 @@ pub fn purge_records(paths: state.Paths, provider: str) -> Vec<plan.AppliedAppPl
             }
         }
     }
-    records
+    // App containers may still be using the global agent's volume.
+    let ordered = [record.clone() for record in records if record.id != "global"]
+    for record in records { if record.id == "global" { ordered.push(record.clone()) } }
+    ordered
 }

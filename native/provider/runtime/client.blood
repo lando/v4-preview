@@ -45,6 +45,7 @@ pub struct Client {
     priv managed: Option<ManagedEngine> = .None
     priv shared_peer: Option<engineapi.Peer> = .None
     priv purge_scope: Option<Vec<ScopedResource>> = .None
+    priv purge_volumes: Option<Map<str, str>> = .None
 }
 
 // Cancellation: cancel_fd is the read end of a pipe, socketpair or signalfd;
