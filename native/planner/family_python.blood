@@ -6,7 +6,7 @@ const PYTHON_EXTENSION: str = "lando-service-python"
 const PYTHON_DEFAULT_PORT: u64 = 8000
 
 fn python_claims() -> Vec<str> {
-    ["framework".clone()]
+    ["framework"]
 }
 
 fn python_types() -> Vec<TypeDef> {
@@ -17,7 +17,7 @@ fn python_types() -> Vec<TypeDef> {
     let defs = Vec.new<TypeDef>()
     for version in python_versions() {
         defs.push(TypeDef {
-            id: "python:${version}".clone(), family: "python".clone(), base: "lando".clone(),
+            id: "python:${version}", family: "python", base: "lando",
             versions: python_versions(), artifacts: artifacts.clone(),
             default_artifact: python_artifact(version), default_port: .Some(PYTHON_DEFAULT_PORT),
             image_identity: lang_root_identity(),
@@ -27,33 +27,33 @@ fn python_types() -> Vec<TypeDef> {
 }
 
 fn python_validate_framework(raw: Option<str>) -> std.Result<LangPreset, Issue> {
-    let value = match raw.clone() { .Some(text) => text, .None => "none".clone() }
+    let value = match raw.clone() { .Some(text) => text, .None => "none" }
     for preset in python_presets() {
         if preset.framework == value { return .Ok(preset.clone()) }
     }
-    let reported = match raw.clone() { .Some(text) => text, .None => "none".clone() }
+    let reported = match raw.clone() { .Some(text) => text, .None => "none" }
     let path = Vec.new<str>()
-    path.push("framework".clone())
+    path.push("framework")
     .Err(Issue {
-        tag: "LandofileValidationError".clone(), path,
-        message: "Unsupported Python framework \"${reported}\".".clone(),
-        remediation: "Set framework to one of: django, fastapi, flask, none (got ${reported}).".clone(),
+        tag: "LandofileValidationError", path,
+        message: "Unsupported Python framework \"${reported}\".",
+        remediation: "Set framework to one of: django, fastapi, flask, none (got ${reported}).",
     })
 }
 
 fn python_validate_version(reference: str) -> std.Result<str, Issue> {
-    if reference == "python" { return .Ok("3.12".clone()) }
-    if !reference.starts_with("python:") { return .Ok("3.12".clone()) }
+    if reference == "python" { return .Ok("3.12") }
+    if !reference.starts_with("python:") { return .Ok("3.12") }
     let version = reference["python:".len()..reference.len()].clone()
     for supported in python_versions() {
         if supported == version { return .Ok(version) }
     }
     let path = Vec.new<str>()
-    path.push("type".clone())
+    path.push("type")
     .Err(Issue {
-        tag: "LandofileValidationError".clone(), path,
-        message: "Unsupported Python version \"${version}\".".clone(),
-        remediation: "Set type to one of: python:3.11, python:3.12, python:3.13, python:3.14, python:3.15 (got python:${version}).".clone(),
+        tag: "LandofileValidationError", path,
+        message: "Unsupported Python version \"${version}\".",
+        remediation: "Set type to one of: python:3.11, python:3.12, python:3.13, python:3.14, python:3.15 (got python:${version}).",
     })
 }
 
@@ -63,7 +63,7 @@ fn python_uv_script() -> str {
         hashes.push(" --hash=sha256:${hash}")
     }
     let line = "uv==${python_uv_version()}${hashes}"
-    "set -eu\nrequirements=$$(mktemp)\ntrap 'rm -f \"$$requirements\"' EXIT\nprintf '%s\\n' '${line}' > \"$$requirements\"\n/usr/local/bin/python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r \"$$requirements\"".clone()
+    "set -eu\nrequirements=$$(mktemp)\ntrap 'rm -f \"$$requirements\"' EXIT\nprintf '%s\\n' '${line}' > \"$$requirements\"\n/usr/local/bin/python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r \"$$requirements\""
 }
 
 fn python_app_mount_excluded_venv(config: ServiceConfig) -> bool {
@@ -93,14 +93,14 @@ fn python_version_of(draft: ServiceDraft) -> str {
     if reference.starts_with("python:") {
         reference["python:".len()..reference.len()].clone()
     } else {
-        "3.12".clone()
+        "3.12"
     }
 }
 
 fn apply_python_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let version = python_version_of(draft.clone())
     let raw_framework = draft.config.framework.clone()
-    let value = match raw_framework { .Some(text) => text, .None => "none".clone() }
+    let value = match raw_framework { .Some(text) => text, .None => "none" }
     let .Some(preset) = lang_preset_for(python_presets(), value.clone()) else { return }
     let .Some(port) = draft.planned_port else { return }
     let stock = python_artifact(version.clone())
@@ -111,47 +111,47 @@ fn apply_python_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     for entry in preset.host_defaults.clone() { entries.push((entry.0.clone(), entry.1.clone())) }
     for entry in preset.env_entries.clone() { entries.push((entry.0.clone(), entry.1.clone())) }
     for variable in preset.variables.clone() {
-        entries.push((variable.clone(), "${port_number(port)}".clone()))
+        entries.push((variable.clone(), "${port_number(port)}"))
     }
     lang_apply_env(mut draft, entries)
     let keep_alive = lang_apply_runtime_process(mut draft)
     draft.listener_authority = .Some(lang_listener_authority(preset.clone(), port, keep_alive))
-    lang_emit_authored_process(mut draft, ["user".clone(), "entrypoint".clone()])
+    lang_emit_authored_process(mut draft, ["user", "entrypoint"])
     extension_set(mut draft, PYTHON_EXTENSION.clone(), json_object([
         ("framework", json_str(value.clone())),
         ("version", json_str(version.clone())),
         ("port", json_u64(port_number(port))),
     ]))
-    add_endpoint(mut draft, EndpointSpec { protocol: "http".clone(), port, name: draft.name.clone(), primary: true })
+    add_endpoint(mut draft, EndpointSpec { protocol: "http", port, name: draft.name.clone(), primary: true })
     if !owns { return }
     add_build_step(mut draft, BuildStepSpec {
-        id: "service-lando.python:uv".clone(), phase: "build".clone(),
-        command: .Argv { value: ["sh".clone(), "-c".clone(), python_uv_script()] },
-        user: .Some("root".clone()),
+        id: "service-lando.python:uv", phase: "build",
+        command: .Argv { value: ["sh", "-c", python_uv_script()] },
+        user: .Some("root"),
     })
     if draft.config.app_mount is .Some(.Bool { value: false }) { return }
     if python_app_mount_excluded_venv(draft.config.clone()) { return }
     let app_target = lang_app_mount_target(draft.config.clone())
-    let venv = "${app_target}/.venv".clone()
+    let venv = "${app_target}/.venv"
     if venv.contains(":") { return }
     let prepare = Vec.new<str>()
-    prepare.push("/bin/sh".clone())
-    prepare.push("-c".clone())
+    prepare.push("/bin/sh")
+    prepare.push("-c")
     prepare.push(python_prepare_script())
-    prepare.push("lando-python-prepare".clone())
+    prepare.push("lando-python-prepare")
     prepare.push(venv.clone())
     prepare.push(python_uv_version())
     let activation = Vec.new<(str, str)>()
-    activation.push(("VIRTUAL_ENV".clone(), venv.clone()))
-    activation.push(("PATH".clone(), "${venv}/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin".clone()))
+    activation.push(("VIRTUAL_ENV", venv.clone()))
+    activation.push(("PATH", "${venv}/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"))
     let intent = DependencyEnvIntent {
-        kind: "python".clone(), target: venv.clone(),
+        kind: "python", target: venv.clone(),
         identity: json_object([("python", json_str(version.clone()))]),
         prepare, activation,
         cache: .Some(DependencyEnvCache {
-            name: "uv".clone(), target: "/var/lib/lando/uv-cache".clone(), variable: "UV_CACHE_DIR".clone(),
+            name: "uv", target: "/var/lib/lando/uv-cache", variable: "UV_CACHE_DIR",
         }),
-        inputs: .Some("requirements.txt".clone()),
+        inputs: .Some("requirements.txt"),
     }
     draft.dependency_environments.push(intent)
     let _ = ctx
@@ -176,25 +176,25 @@ fn python_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
-    draft.plan_type = "python:${version}".clone()
-    draft.service_type_id = "python:${version}".clone()
+    draft.plan_type = "python:${version}"
+    draft.service_type_id = "python:${version}"
     draft.base = "lando"
     draft.planned_port = .Some(port)
-    draft.app_mount_target = .Some("/app".clone())
+    draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     draft.app_mount_excludes = python_mount_excludes()
     draft.image_identity = lang_root_identity()
     let stock = python_artifact(version.clone())
     let owns = !lang_image_outside_toolchain(draft.config.clone(), stock)
     if owns {
-        add_launcher(mut draft, LauncherSpec { name: ":python-local".clone(), argv: python_local_argv() })
+        add_launcher(mut draft, LauncherSpec { name: ":python-local", argv: python_local_argv() })
     }
     prepare_authored_process(port_number(port), mut draft)
-    draft.features.push(feature_spec("service-lando.python".clone(), 600, apply_python_feature))
+    draft.features.push(feature_spec("service-lando.python", 600, apply_python_feature))
     let _ = ctx
     .Ok(())
 }
 
 pub fn python_family() -> Family {
-    Family { id: "python".clone(), types: python_types, claims: python_claims, resolve: python_family_resolve }
+    Family { id: "python", types: python_types, claims: python_claims, resolve: python_family_resolve }
 }

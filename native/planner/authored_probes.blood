@@ -25,17 +25,17 @@ struct ProbeFields {
 
 fn probe_kind_name(kind: plan.HealthcheckPlanKind) -> str {
     match kind {
-        .Command { .. } => "command".clone(),
-        .Http { .. } => "http".clone(),
-        .Tcp { .. } => "tcp".clone(),
-        .None { .. } => "none".clone(),
+        .Command { .. } => "command",
+        .Http { .. } => "http",
+        .Tcp { .. } => "tcp",
+        .None { .. } => "none",
     }
 }
 
 fn probe_fields_of(existing: Option<plan.HealthcheckPlan>) -> ProbeFields {
     let .Some(probe) = existing else {
         return ProbeFields {
-            kind: "".clone(), command: .None, raw_command: .None, target: .None, url: .None, port: .None,
+            kind: "", command: .None, raw_command: .None, target: .None, url: .None, port: .None,
             interval_seconds: .None, timeout_seconds: .None, retries: .None,
             start_period_seconds: .None, start_interval_seconds: .None,
             execution_target: .None, user: .None,
@@ -48,25 +48,25 @@ fn probe_fields_of(existing: Option<plan.HealthcheckPlan>) -> ProbeFields {
     let mut_port: Option<plan.Port> = .None
     match probe.kind.clone() {
         .Command { command, target, url, port } => {
-            mut_command = .Some(command.clone()); mut_target = target.clone(); mut_url = url.clone(); mut_port = port.clone()
+            mut_command = .Some(command.clone()); mut_target = target; mut_url = url; mut_port = port
         },
         .Http { url, target, command, port } => {
-            mut_command = command.clone(); mut_target = target.clone(); mut_url = .Some(url.as_str().to_owned()); mut_port = port.clone()
+            mut_command = command; mut_target = target; mut_url = .Some(url.as_str().to_owned()); mut_port = port
         },
         .Tcp { dial, command, url } => {
-            mut_command = command.clone(); mut_url = url.clone()
+            mut_command = command; mut_url = url
             match dial {
                 .Port(port) => mut_port = .Some(port),
                 .Listener { listener, fallback_port } => {
                     mut_target = .Some(plan.HealthcheckPlanTarget {
                         port: listener.port, transport: .Tcp, names: listener.names.clone(), primary: listener.primary,
                     })
-                    mut_port = fallback_port.clone()
+                    mut_port = fallback_port
                 },
             }
         },
         .None { command, target, url, port } => {
-            mut_command = command.clone(); mut_target = target.clone(); mut_url = url.clone(); mut_port = port.clone()
+            mut_command = command; mut_target = target; mut_url = url; mut_port = port
         },
     }
     ProbeFields {
@@ -104,7 +104,7 @@ fn probe_authored_fields(raw: std.json.Value) -> Option<ProbeFields> {
     let ks = keys.view_of()
     let vs = values.view_of()
     let fields = ProbeFields {
-        kind: "".clone(), command: .None, raw_command: .None, target: .None, url: .None, port: .None,
+        kind: "", command: .None, raw_command: .None, target: .None, url: .None, port: .None,
         interval_seconds: .None, timeout_seconds: .None, retries: .None,
         start_period_seconds: .None, start_interval_seconds: .None,
         execution_target: .None, user: .None,
@@ -122,7 +122,7 @@ fn probe_authored_fields(raw: std.json.Value) -> Option<ProbeFields> {
             if value is .Number { value: n } {
                 let parsed = std.num.parse_i64(n.text.clone()) ?? 0i64
                 if parsed >= 1 && parsed <= 65535 {
-                    let checked = plan.Port.checked(parsed) catch { _ => return .None }
+                    let checked = plan.Port.checked(parsed) catch { plan.PortError.OutOfRange => return .None }
                     fields.port = .Some(checked)
                 }
             }
@@ -168,7 +168,7 @@ fn probe_merge(
 ) -> std.Result<plan.HealthcheckPlan, Issue> {
     let base = probe_fields_of(existing.clone())
     let path = Vec.new<str>()
-    path.push("services".clone()); path.push(service_name.clone()); path.push(role.clone())
+    path.push("services"); path.push(service_name.clone()); path.push(role.clone())
     if authored is .Bool { value: false } {
         return .Ok(plan.HealthcheckPlan {
             kind: .None { command: .None, target: .None, url: .None, port: .None },
@@ -181,7 +181,7 @@ fn probe_merge(
         return .Err(unsupported_setting(path))
     }
     let kind_name = if !fields.kind.is_empty() { fields.kind.clone() }
-        else if !base.kind.is_empty() { base.kind.clone() } else { "command".clone() }
+        else if !base.kind.is_empty() { base.kind.clone() } else { "command" }
     let no_probe: Option<plan.HealthcheckPlan> = .None
     let inherited = if base.kind == kind_name { probe_fields_of(existing) } else {
         probe_fields_of(no_probe)
@@ -190,12 +190,12 @@ fn probe_merge(
     let no_command: Option<plan.CommandSpec> = .None
     let command = match authored_command {
         .Some(value) => probe_render_command(.Some(value), port),
-        .None => if fields.execution_target is .Some(.Host) || kind_name == "tcp" { no_command } else { probe_render_command(inherited.command.clone(), port) },
+        .None => if fields.execution_target is .Some(.Host) || kind_name == "tcp" { no_command } else { probe_render_command(inherited.command, port) },
     }
-    let url: Option<str> = match fields.url.clone() { .Some(value) => .Some(value), .None => inherited.url.clone() }
-    let port_value: Option<plan.Port> = match fields.port.clone() { .Some(value) => .Some(value), .None => inherited.port.clone() }
+    let url: Option<str> = match fields.url { .Some(value) => .Some(value), .None => inherited.url }
+    let port_value: Option<plan.Port> = match fields.port { .Some(value) => .Some(value), .None => inherited.port }
     let target: Option<plan.HealthcheckPlanTarget> = if fields.port.is_none() && fields.execution_target != .Some(.Host) && (kind_name == "tcp" || fields.raw_command.is_none()) {
-        inherited.target.clone()
+        inherited.target
     } else { .None }
     let interval = match fields.interval_seconds { .Some(v) => v, .None => base.interval_seconds ?? 10.0 }
     let timeout = match fields.timeout_seconds { .Some(v) => v, .None => base.timeout_seconds ?? 5.0 }
@@ -208,15 +208,15 @@ fn probe_merge(
         .None { command, target, url, port: port_value }
     } else if kind_name == "command" {
         let .Some(cmd) = command else {
-            return .Err(validation_issue(probe_path_append(path, "command".clone()), "Command probe requires a command.", "Set command or choose another probe kind."))
+            return .Err(validation_issue(probe_path_append(path, "command"), "Command probe requires a command.", "Set command or choose another probe kind."))
         }
         .Command { command: cmd, target, url, port: port_value }
     } else if kind_name == "http" {
         let .Some(raw_url) = url.clone() else {
-            return .Err(validation_issue(probe_path_append(path, "url".clone()), "HTTP probe requires a URL.", "Set url to an absolute HTTP or HTTPS URL."))
+            return .Err(validation_issue(probe_path_append(path, "url"), "HTTP probe requires a URL.", "Set url to an absolute HTTP or HTTPS URL."))
         }
         let parsed = plan.ProbeUrl.checked(raw_url) catch { _ =>
-            return .Err(validation_issue(probe_path_append(path, "url".clone()), "HTTP probe requires a valid URL.", "Set url to an absolute HTTP or HTTPS URL."))
+            return .Err(validation_issue(probe_path_append(path, "url"), "HTTP probe requires a valid URL.", "Set url to an absolute HTTP or HTTPS URL."))
         }
         .Http { url: parsed, target, command, port: port_value }
     } else {
@@ -227,7 +227,7 @@ fn probe_merge(
             },
             .None => match port_value {
                 .Some(value) => .Port(value),
-                .None => return .Err(validation_issue(probe_path_append(path, "port".clone()), "TCP probe requires a port.", "Set port: to a TCP port.")),
+                .None => return .Err(validation_issue(probe_path_append(path, "port"), "TCP probe requires a port.", "Set port: to a TCP port.")),
             },
         }
         .Tcp { dial, command, url }
@@ -242,7 +242,7 @@ pub fn apply_authored_probes(mut draft: ServiceDraft) -> std.Result<(), Issue> {
     let port = match draft.planned_port { .Some(value) => port_number(value), .None => 0u64 }
     let healthcheck: Option<plan.HealthcheckPlan> = draft.healthcheck.clone()
     if draft.config.healthcheck is .Some(raw) {
-        match probe_merge(draft.name.clone(), "healthcheck".clone(), raw.clone(), draft.healthcheck.clone(), port) {
+        match probe_merge(draft.name.clone(), "healthcheck", raw.clone(), draft.healthcheck.clone(), port) {
             .Ok(value) => { healthcheck = .Some(value) },
             .Err(issue) => return .Err(issue),
         }
@@ -259,7 +259,7 @@ pub fn apply_authored_probes(mut draft: ServiceDraft) -> std.Result<(), Issue> {
                 .Some(value) => .Some(value),
                 .None => if has_none { absent } else { healthcheck.clone() },
             }
-            match probe_merge(draft.name.clone(), "readiness".clone(), raw, base, port) {
+            match probe_merge(draft.name.clone(), "readiness", raw, base, port) {
                 .Ok(value) => {
                     draft.readiness = .Some(value)
                     draft.readiness_source = .Some(.Authored)

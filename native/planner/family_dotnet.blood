@@ -6,7 +6,7 @@ const DOTNET_NUGET_STORE: str = "lando-cache-nuget"
 const DOTNET_NUGET_TARGET: str = "/root/.nuget/packages"
 
 fn dotnet_claims() -> Vec<str> {
-    ["tls".clone()]
+    ["tls"]
 }
 
 fn dotnet_types() -> Vec<TypeDef> {
@@ -16,14 +16,14 @@ fn dotnet_types() -> Vec<TypeDef> {
     }
     let defs = Vec.new<TypeDef>()
     defs.push(TypeDef {
-        id: "dotnet".clone(), family: "dotnet".clone(), base: "lando".clone(),
+        id: "dotnet", family: "dotnet", base: "lando",
         versions: dotnet_versions(), artifacts: artifacts.clone(),
         default_artifact: dotnet_artifact(DOTNET_DEFAULT_VERSION.clone()),
         default_port: .Some(dotnet_default_port()), image_identity: lang_root_identity(),
     })
     for version in dotnet_versions() {
         defs.push(TypeDef {
-            id: "dotnet:${version}".clone(), family: "dotnet".clone(), base: "lando".clone(),
+            id: "dotnet:${version}", family: "dotnet", base: "lando",
             versions: dotnet_versions(), artifacts: artifacts.clone(),
             default_artifact: dotnet_artifact(version), default_port: .Some(dotnet_default_port()),
             image_identity: lang_root_identity(),
@@ -47,18 +47,18 @@ fn apply_dotnet_feature(ctx: PlannerContext, mut draft: ServiceDraft) {
     let image = match draft.config.image.clone() { .Some(value) => value, .None => stock }
     draft.artifact = .Some(ref_artifact(image))
     let keep_alive = lang_apply_runtime_process(mut draft)
-    env_text(mut draft, "ASPNETCORE_HTTP_PORTS", "${port_number(port)}".clone())
+    env_text(mut draft, "ASPNETCORE_HTTP_PORTS", "${port_number(port)}")
     let (_, daemon, variables) = dotnet_listener()
     draft.listener_authority = .Some(.Application { value: plan.ListenerAuthorityApplication {
         daemon, port, keep_alive: if keep_alive { .Some(.Yes) } else { .None }, variables,
     } })
     add_store(mut draft, StoreSpec {
         name: DOTNET_NUGET_STORE.clone(), target: DOTNET_NUGET_TARGET.clone(),
-        scope: .Global, kind: .Cache, key: .Some("nuget".clone()), origin: .Service,
+        scope: .Global, kind: .Cache, key: .Some("nuget"), origin: .Service,
     })
-    lang_emit_authored_process(mut draft, ["entrypoint".clone(), "user".clone()])
+    lang_emit_authored_process(mut draft, ["entrypoint", "user"])
     add_endpoint(mut draft, EndpointSpec {
-        protocol: "http".clone(), port, name: draft.name.clone(), primary: true,
+        protocol: "http", port, name: draft.name.clone(), primary: true,
     })
     let _ = ctx
 }
@@ -67,11 +67,11 @@ fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
     let reference = service_reference(draft.config.clone())
     let .Some(version) = dotnet_version_of(reference.clone()) else {
         let path = Vec.new<str>()
-        path.push("services".clone()); path.push(draft.name.clone()); path.push("type".clone())
+        path.push("services"); path.push(draft.name.clone()); path.push("type")
         return .Err(Issue {
-            tag: "Unsupported".clone(), path,
-            message: "Unsupported service type ${reference}.".clone(),
-            remediation: "Use a supported .NET service type: dotnet, dotnet:8.0, dotnet:9.0, dotnet:10.0 or dotnet:11.0.".clone(),
+            tag: "Unsupported", path,
+            message: "Unsupported service type ${reference}.",
+            remediation: "Use a supported .NET service type: dotnet, dotnet:8.0, dotnet:9.0, dotnet:10.0 or dotnet:11.0.",
         })
     }
     match lang_validate_catalog_fields(draft.name.clone(), draft.config.clone()) {
@@ -88,20 +88,20 @@ fn dotnet_family_resolve(ctx: PlannerContext, _config: ServiceConfig, mut draft:
         .Ok(_) => {},
         .Err(issue) => return .Err(issue),
     }
-    draft.plan_type = "dotnet".clone()
+    draft.plan_type = "dotnet"
     draft.service_type_id = reference.clone()
     draft.base = "lando"
     draft.planned_port = .Some(port)
     draft.generated_certificate_port = .Some(port)
-    draft.app_mount_target = .Some("/app".clone())
+    draft.app_mount_target = .Some("/app")
     draft.app_mount_read_only = .Some(false)
     draft.image_identity = lang_root_identity()
     prepare_authored_process(port_number(port), mut draft)
-    draft.features.push(feature_spec("service-lando.dotnet".clone(), 600, apply_dotnet_feature))
+    draft.features.push(feature_spec("service-lando.dotnet", 600, apply_dotnet_feature))
     let _ = ctx
     .Ok(())
 }
 
 pub fn dotnet_family() -> Family {
-    Family { id: "dotnet".clone(), types: dotnet_types, claims: dotnet_claims, resolve: dotnet_family_resolve }
+    Family { id: "dotnet", types: dotnet_types, claims: dotnet_claims, resolve: dotnet_family_resolve }
 }
