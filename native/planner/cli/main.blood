@@ -1,23 +1,23 @@
-namespace planner
+namespace planner_cli
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 struct WordPressRequest {
     recipeId: str,
-    route: WordPressRoute,
+    route: planner.WordPressRoute,
 }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 struct NodeRequest {
     recipeId: str,
-    environment: NodeEnvironment,
+    environment: planner.NodeEnvironment,
 }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
 struct InferenceRequest {
-    nodeFacts: NodeFacts,
+    nodeFacts: planner.NodeFacts,
 }
 
 @derive(std.Json)
@@ -31,7 +31,7 @@ struct Preview {
 @std.Json(deny_unknown_fields)
 struct StrictRequest {
     yaml: str,
-    nodeProject: Option<NodeProject> = .None,
+    nodeProject: Option<planner.NodeProject> = .None,
 }
 
 @derive(Copy, std.Json)
@@ -45,15 +45,15 @@ struct CatalogRequest {
 @derive(std.Json)
 struct AppRequest {
     document: Option<std.json.Value> = .None,
-    host: HostFacts,
+    host: planner.HostFacts,
     appRoot: str,
     dataRoot: str,
     dataName: str = "",
     repoGroupKey: Option<str> = .None,
     resolvedAt: str,
     source: str = "",
-    files: Map<str, FileFact> = Map.new<str, FileFact>(),
-    capabilities: Capabilities = Capabilities {},
+    files: Map<str, planner.FileFact> = Map.new<str, planner.FileFact>(),
+    capabilities: planner.Capabilities = planner.Capabilities {},
 }
 
 @derive(std.Json)
@@ -61,26 +61,26 @@ struct AppEnvelope {
     plan: AppRequest,
 }
 
-fn load_app(root: str) -> landofile.LoadScoped needs { std.sys.Fs, std.sys.Env } fails { Issue } {
+fn load_app(root: str) -> landofile.LoadScoped needs { std.sys.Fs, std.sys.Env } fails { planner.Issue } {
     match landofile.load(.OnDisk { root: root.clone() }).outcome {
         .Ready(loaded) => loaded,
-        .Invalid { issues } => fail Issue {
-            tag: issues[0].tag.clone(), path: path_words(issues[0].path),
+        .Invalid { issues } => fail planner.Issue {
+            tag: issues[0].tag.clone(), path: planner.path_words(issues[0].path),
             message: issues[0].message.clone(), remediation: issues[0].suggestion.clone(),
         },
-        .Blocked { .. } => fail unsupported("landofile", "Check that the app directory holds a readable Landofile."),
+        .Blocked { .. } => fail planner.unsupported("landofile", "Check that the app directory holds a readable Landofile."),
     }
 }
 
-fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env } fails { Issue } {
+fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env } fails { planner.Issue } {
     let loaded = load_app(request.appRoot)?
     if request.document is .Some(document) { loaded.document = document.clone() }
     if !request.source.is_empty() { loaded.entry_file = request.source.clone() }
-    let config = PlanConfig {
+    let config = planner.PlanConfig {
         data_root: request.dataRoot, data_name: request.dataName, repo_group_key: request.repoGroupKey,
         resolved_at: request.resolvedAt, files: request.files, capabilities: request.capabilities,
     }
-    match resolve_plan(loaded, move request.host, move config) {
+    match planner.resolve_plan(loaded, move request.host, move config) {
         .Ok(admitted) => plan.encode(plan.ExecutablePlan.desired(admitted)),
         .Err(issue) => fail issue,
     }
@@ -91,13 +91,13 @@ fn plan_request(move request: AppRequest) -> str needs { std.sys.Fs, std.sys.Env
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     try {
         let input = std.sys.Stdio.read_all_bytes(1048576)?.to_str()?
-        checkDocument(input)?
+        planner.checkDocument(input)?
         let app = try std.json.decode<AppEnvelope>(input)
         if app is .Ok(envelope) {
             let planned = try { plan_request(envelope.plan.clone())? } catch {
-                Issue { tag, path, message, remediation } => {
+                planner.Issue { tag, path, message, remediation } => {
                     let code = if tag == "Unsupported" { 2u8 } else { 1u8 }
-                    std.sys.Stdio.eprintln(std.json.encode(Issue { tag, path, message, remediation }))
+                    std.sys.Stdio.eprintln(std.json.encode(planner.Issue { tag, path, message, remediation }))
                     return code
                 },
             }
@@ -106,47 +106,47 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
         }
         let catalog = try std.json.decode<CatalogRequest>(input)
         if catalog is .Ok(request) {
-            if !request.catalog { fail unsupported("catalog", "Request the recipe catalog.") }
-            std.sys.Stdio.write_out(std.json.encode(recipeCatalog()?))?
+            if !request.catalog { fail planner.unsupported("catalog", "Request the recipe catalog.") }
+            std.sys.Stdio.write_out(std.json.encode(planner.recipeCatalog()?))?
             return 0u8
         }
         let preview = try std.json.decode<Preview>(input)
         if preview is .Ok(query) {
             let view = if query.emptyEnvironment {
-                if query.recipeId != "node-ts" { fail unsupported("recipe", "Use the Node TS recipe.") }
-                inspectNodeTsWithoutEnvironment()?
-            } else { inspectRecipe(query.recipeId)? }
+                if query.recipeId != "node-ts" { fail planner.unsupported("recipe", "Use the Node TS recipe.") }
+                planner.inspectNodeTsWithoutEnvironment()?
+            } else { planner.inspectRecipe(query.recipeId)? }
             std.sys.Stdio.write_out(std.json.encode(view))?
             return if view.conclusive { 0u8 } else { 2u8 }
         }
         let wordpress = try std.json.decode<WordPressRequest>(input)
         if wordpress is .Ok(query) {
-            if query.recipeId != "wordpress" { fail routeIssue() }
-            std.sys.Stdio.write_out(std.json.encode(inspectWordPress(query.route)?))?
+            if query.recipeId != "wordpress" { fail planner.unsupported("route", "Supply the WordPress recipe route.") }
+            std.sys.Stdio.write_out(std.json.encode(planner.inspectWordPress(query.route)?))?
             return 0u8
         }
         let profile = try std.json.decode<NodeRequest>(input)
         if profile is .Ok(query) {
-            if query.recipeId != "node-ts" { fail unsupported("recipe", "Supply the Node TS profile.") }
-            std.sys.Stdio.write_out(std.json.encode(inspectNodeTs(query.environment)?))?
+            if query.recipeId != "node-ts" { fail planner.unsupported("recipe", "Supply the Node TS profile.") }
+            std.sys.Stdio.write_out(std.json.encode(planner.inspectNodeTs(query.environment)?))?
             return 0u8
         }
         let inference = try std.json.decode<InferenceRequest>(input)
         if inference is .Ok(query) {
-            std.sys.Stdio.write_out(std.json.encode(inferNode(query.nodeFacts)?))?
+            std.sys.Stdio.write_out(std.json.encode(planner.inferNode(query.nodeFacts)?))?
             return 0u8
         }
         let strict = try std.json.decode<StrictRequest>(input)
         if strict is .Ok(request) {
-            let state = strictState(request.yaml, request.nodeProject)?
+            let state = planner.strictState(request.yaml, request.nodeProject)?
             let targets = state.targets(.Info, [])?
             std.sys.Stdio.write_out("{\"conclusive\":true,\"services\":${targets.len()}}")?
             return 0u8
         }
         // An untrusted JSON projection cannot establish successful config.decode.
-        fail unsupported("document", "Use the strict YAML adapter.")
+        fail planner.unsupported("document", "Use the strict YAML adapter.")
     } catch {
-        Issue { tag, .. } => {
+        planner.Issue { tag, .. } => {
             std.sys.Stdio.eprintln(std.json.encode(tag))
             if tag == "Unsupported" { 2u8 } else { 1u8 }
         },

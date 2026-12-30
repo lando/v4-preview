@@ -205,9 +205,11 @@ priv fn eval_string(mut doc: config.Document, id: u64, scope: Scope, path: Vec<P
             },
         }
         if result.is_null() {
-            issues.push(locate(Error.expression(node.file, format_path(path), node.text,
-                "Missing value.",
-                "Supply the missing context value."), node, path))
+            let name = env_missing_name(tpl)
+            let message = if name.is_empty() { "Missing value." } else { "env.$name is not set." }
+            let hint = if name.is_empty() { "Supply the missing context value." }
+                else { "Set $name, or give a default, such as default(env.$name, '0')." }
+            issues.push(Error.expression(node.file, format_path(path), node.text, message, hint))
             return id
         }
         return into_node(mut doc, node, result)

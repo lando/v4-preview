@@ -12,6 +12,7 @@ import {
   linkedPaths,
   list,
   localOverrides,
+  lockStaysInGitFolder,
   read,
   refuse,
   repository,
@@ -279,6 +280,13 @@ export const cases: readonly GuideCase[] = [
     tags: ["worktree", "git"],
     layer: "scenario",
     run: destroyByName,
+  },
+  {
+    id: "lock-stays-in-git-folder",
+    reason: "A link in the Git folder must not move the worktree lock, which creates and deletes its file.",
+    tags: ["worktree", "git"],
+    layer: "scenario",
+    run: lockStaysInGitFolder,
   },
   {
     id: "teardown-receipts",

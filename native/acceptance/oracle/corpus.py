@@ -38,12 +38,77 @@ def run(command, app, env):
     return subprocess.run([*command, str(app)], cwd=REPO, env=base | env, capture_output=True, text=True)
 
 
+def path_parts(value):
+    if value in (None, "", []):
+        return None
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, str):
+        return value
+    parts = []
+    buf = ""
+    i = 0
+    while i < len(value):
+        if value[i] == "[":
+            if buf:
+                parts.append(buf)
+                buf = ""
+            close = value.find("]", i)
+            parts.append(int(value[i + 1 : close]))
+            i = close + 1
+            continue
+        if value[i] == ".":
+            if buf:
+                parts.append(buf)
+                buf = ""
+            i += 1
+            continue
+        buf += value[i]
+        i += 1
+    if buf:
+        parts.append(buf)
+    return parts
+
+
+def error_view(error):
+    """Comparable error fields: _tag, message, file, path, line, column, remediation, failures."""
+    if not isinstance(error, dict):
+        return {"_tag": str(error)}
+    tag = error.get("_tag") or error.get("tag")
+    view = {"_tag": tag, "message": error.get("message") or ""}
+    file = error.get("file") or error.get("filePath") or error.get("sourceFile")
+    if file:
+        view["file"] = file
+    path = path_parts(error.get("path"))
+    issues = error.get("issues")
+    if path is None and isinstance(issues, list) and issues:
+        path = path_parts(issues[0].get("path"))
+        if "source" in issues[0] and not file:
+            source = issues[0]["source"]
+            if isinstance(source, dict) and source.get("file"):
+                view["file"] = source["file"]
+    if path is not None:
+        view["path"] = path
+    line = error.get("line")
+    column = error.get("column")
+    if line not in (None, 0):
+        view["line"] = line
+    if column not in (None, 0):
+        view["column"] = column
+    remediation = error.get("remediation")
+    if remediation:
+        view["remediation"] = remediation
+    failures = error.get("failures")
+    if failures:
+        view["failures"] = [error_view(item) for item in failures]
+    return view
+
+
 def answer(value, app):
-    """One comparable text: the document in key order, or the tag of the refusal."""
+    """One comparable text: the document in key order, or the public error fields."""
     if value["ok"]:
         return json.dumps(value["document"], ensure_ascii=False).replace(str(app), ROOT)
-    error = value["error"]
-    return error.get("_tag") or error["tag"]
+    return json.dumps(error_view(value["error"]), ensure_ascii=False).replace(str(app), ROOT)
 
 
 def native(binary, app, env):

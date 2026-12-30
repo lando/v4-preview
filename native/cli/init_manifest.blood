@@ -1,0 +1,99 @@
+namespace lando
+
+@derive(std.Json)
+struct InitFileSource { src: str, dest: str, content: str, when: str = "" }
+
+@derive(std.Json)
+struct InitNotice { text: str, when: str = "" }
+
+@derive(std.Json)
+struct InitPrompt { name: str, type: str, validate: std.json.Value = .Null, constraints: Vec<InitConstraint> = [] }
+
+@derive(std.Json)
+struct InitConstraint { when: str, exclude: Vec<std.json.Value>, message: str }
+
+@derive(std.Json)
+struct InitManifest {
+    id: str,
+    source: str,
+    options: std.json.Value,
+    defaults: std.json.Value,
+    prompts: Vec<InitPrompt>,
+    messages: Vec<InitNotice>,
+    files: Vec<InitFileSource>,
+}
+
+struct InitFile { path: str, content: str }
+
+struct RenderedInit { landofile: str, files: Vec<InitFile>, messages: Vec<str> }
+
+fn init_scope(name: str, options: std.json.Value) -> landofile.Scope {
+    let app = landofile.object_put(landofile.json_object(), "name", landofile.json_str(name))
+    let vars = landofile.object_put(landofile.json_object(), "app", app)
+    vars = landofile.object_put(vars, "options", options.clone())
+    landofile.Scope { vars }
+}
+
+fn init_when(when: str, scope: landofile.Scope) -> bool fails { landofile.Error } {
+    if when.is_empty() { return true }
+    let wrapped = if when.contains("{{") { when.clone() } else { "{{ $when }}" }
+    let value = landofile.eval_template(landofile.parse_template(wrapped)?, scope)?
+    let .Bool(active) = value else {
+        fail landofile.Error.syntax("", "Recipe condition did not yield a boolean.", "Use a boolean option expression.")
+    }
+    active
+}
+
+priv fn option_comment(type: std.json.Value, line: str) -> str fails { ui.YamlError } {
+    let kind = field_text(type, "kind")
+    let choices: Vec<std.json.Value> = match kind {
+        "boolean" => [.Bool(true), .Bool(false)],
+        "enum" => init_list(landofile.object_get(type, "values") ?? .Null),
+        _ => return "",
+    }
+    if choices.is_empty() || choices.len() > 6 { return "" }
+    let text: Vec<str> = []
+    for choice in choices { text.push(ui.yaml_document(choice)?) }
+    let last = text[text.len() - 1]
+    let head = std.text.join(text.slice(0, text.len() - 1), ", ")
+    let comment = if head.is_empty() { " # $last" } else { " # $head or $last" }
+    if line.len() + comment.len() <= 120 { comment } else { "" }
+}
+
+fn init_list(value: std.json.Value) -> Vec<std.json.Value> {
+    let out = Vec.new<std.json.Value>()
+    if value is .List(items) {
+        for i in 0..items.len() { out.push(items[i].clone()) }
+    }
+    out
+}
+
+fn render_init(row: InitManifest, name: str, options: std.json.Value) -> RenderedInit fails { landofile.Error, ui.YamlError } {
+    let source = row.source.replace("\nname: lando-native-name-marker\n",
+        "\nname: ${ui.yaml_document(landofile.json_str(name))?}\n")
+    let keys = landofile.object_keys(options)
+    keys.sort()
+    let lines: Vec<str> = ["", "  options:"]
+    for key in keys {
+        let value = landofile.object_get(options, key) ?? .Null
+        let type = landofile.object_get(row.options, key) ?? .Null
+        let line = "    $key: ${ui.yaml_document(value)?}"
+        lines.push("$line${option_comment(type, line)?}")
+    }
+    let landofile_text = if keys.is_empty() { source.clone() }
+        else { source.replace("\n  options: {}\n", "${std.text.join(lines, "\n")}\n") }
+    let scope = init_scope(name, options)
+    let files: Vec<InitFile> = [InitFile { path: ".lando.yml", content: landofile_text.clone() }]
+    for file in row.files {
+        if !init_when(file.when, scope)? { continue }
+        let templated = file.src.ends_with(".tmpl")
+        let path = if templated { file.dest.strip_suffix(".tmpl") ?? file.dest.clone() } else { file.dest.clone() }
+        let content = if templated { landofile.render_text_template(file.src, file.content, scope)? } else { file.content.clone() }
+        files.push(InitFile { path, content })
+    }
+    let messages: Vec<str> = []
+    for message in row.messages {
+        if init_when(message.when, scope)? { messages.push(message.text.clone()) }
+    }
+    RenderedInit { landofile: landofile_text, files, messages }
+}
