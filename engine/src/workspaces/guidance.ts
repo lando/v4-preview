@@ -237,7 +237,7 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
         failure.reason === "commit-missing"
           ? "Allow object transfer or choose a commit present on the target."
           : failure.reason === "incomplete-history"
-            ? "The project is a shallow or partial clone. Complete it on the target, for example with `git fetch --unshallow`, then create the workspace again."
+            ? "The project is a shallow or partial clone. On the target, run `git fetch --unshallow` if it is shallow, or `git fetch --refetch --no-filter` (Git 2.36 or later) if it is partial. Then create the workspace again."
             : "Check the pinned commit and repository on the target before trying again.",
       ];
     case "not-found":

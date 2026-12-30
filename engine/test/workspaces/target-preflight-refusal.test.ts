@@ -7,6 +7,7 @@ import {
   StateStoreError,
   WorkspaceAdmissionError,
   WorkspaceRemoveRefusedError,
+  WorkspaceSourceError,
   WorkspaceUnavailableError,
 } from "@lando/sdk/errors";
 import { ADVISORY_LOCK_SUFFIX } from "@lando/state-store/lock";
@@ -245,5 +246,85 @@ test.each(["resumed revocation", "first revocation", "workspace lock"] as const)
           _tag: "WorkspaceMachineError",
           denial: first ? "not-offered" : "revoked",
         });
+    }).pipe(Effect.scoped, Effect.runPromise),
+);
+
+test("an incomplete-history refusal gives the same guidance live and on replay", () =>
+  Effect.gen(function* () {
+    let probes = 0;
+    const host = yield* fixture({
+      probeSource: () =>
+        Effect.sync(() => {
+          probes += 1;
+          return Effect.fail(
+            new WorkspaceSourceError({
+              reason: "incomplete-history",
+              message: "The project is a partial clone, so it does not hold every file of its history.",
+              remediation: "Owner-only remedy at /private/host/project.",
+            }),
+          );
+        }).pipe(Effect.flatten),
+    });
+    const intent = host.create("one");
+
+    const live = yield* Effect.exit(host.run(intent));
+    if (Exit.isSuccess(live)) throw new Error("Expected the source probe to refuse the create.");
+    const liveError = failureOutcomeFromCause(live.cause).error;
+    if (!(liveError instanceof WorkspaceSourceError)) throw new Error("Expected a source refusal.");
+
+    const replay = yield* Effect.exit(host.run(intent));
+    if (Exit.isSuccess(replay)) throw new Error("Expected the stored source refusal to replay.");
+    const replayError = failureOutcomeFromCause(replay.cause).error;
+    if (!(replayError instanceof WorkspaceSourceError))
+      throw new Error("Expected a replayed source refusal.");
+
+    expect(liveError.remediation).toBe(replayError.remediation);
+    expect(liveError.remediation).toContain("git fetch --unshallow");
+    expect(liveError.remediation).toContain("git fetch --refetch --no-filter");
+    expect(liveError.remediation).not.toContain("/private/host/project");
+    expect(probes).toBe(1);
+  }).pipe(Effect.scoped, Effect.runPromise));
+
+test.each(["probeSource", "checkout", "resolveAgent"] as const)(
+  "an SSH create keeps an owner host path out of the remediation when %s fails",
+  (stage) =>
+    Effect.gen(function* () {
+      const hostPath = "/private/host/checkout";
+      const failure = () =>
+        new WorkspaceSourceError({
+          reason: "not-a-repository",
+          message: "The project could not be read.",
+          remediation: `Inspect ${hostPath} and retry.`,
+        });
+      const host = yield* fixture({
+        ...(stage === "probeSource" ? { probeSource: () => Effect.fail(failure()) } : {}),
+        ...(stage === "checkout"
+          ? { before: ({ entry }) => (entry.step === "checkout" ? Effect.fail(failure()) : Effect.void) }
+          : {}),
+        ...(stage === "resolveAgent" ? { resolveAgent: () => Effect.fail(failure()) } : {}),
+      });
+      const offer = { label: "builder", generation: "first" };
+      yield* host.target.publishOffer({
+        ...offer,
+        repository: host.repository,
+        maxWorkspaces: 1,
+        maxTransferBytes: 1024,
+        requireWorkspaceTrust: false,
+        allow: ["agent"],
+      });
+      const scope = { installationId: "client-one", projectId: "clone-one", offer };
+      const origin = { origin: "ssh", installationId: scope.installationId } as const;
+      const intent = {
+        ...host.create("one"),
+        scope,
+        maxTransferBytes: 1024,
+        ...(stage === "resolveAgent" ? { agent: "worker" } : {}),
+      };
+
+      const result = yield* Effect.exit(host.run(intent, origin));
+      if (Exit.isSuccess(result)) throw new Error("Expected the SSH create to fail.");
+      const error = failureOutcomeFromCause(result.cause).error;
+      if (!(error instanceof WorkspaceSourceError)) throw new Error("Expected a source failure.");
+      expect(error.remediation).not.toContain(hostPath);
     }).pipe(Effect.scoped, Effect.runPromise),
 );
