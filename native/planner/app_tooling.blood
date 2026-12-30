@@ -91,6 +91,10 @@ fn contributed_task_value(task: ToolingTaskSpec, service: str) -> std.json.Value
     if task.cmds.len() > 0 { fields.push(("cmds", json_str_array(task.cmds.clone()))) }
     if !task.description.is_empty() { fields.push(("description", json_str(task.description.clone()))) }
     if task.wrapper { fields.push(("wrapper", json_bool(true))) }
+    match task.user {
+        .Some(user) => fields.push(("user", json_str(user))),
+        .None => {},
+    }
     match task.when_stopped {
         .Some(value) => fields.push(("whenStopped", json_str(value))),
         .None => {},
@@ -148,31 +152,38 @@ pub fn effective_tooling_value(ctx: PlannerContext, document: Document, drafts: 
             provenance_fields.push((name.clone(), authored_provenance(name, task, file)))
             continue
         }
-        if services.len() == 1 {
-            let draft = drafts[services[0]]
-            let .Some(task) = find_task(draft, name) else { continue }
-            task_values.push((name.clone(), contributed_task_value(task, draft.name.clone())))
-            provenance_fields.push((name.clone(), json_object([
-                ("origin", origin_known(file, {
-                    let p = Vec.new<PathPart>()
-                    p.push(PathPart { key: "services" })
-                    p.push(PathPart { key: draft.name.clone() })
-                    if draft.config.r#type is .Some(_) { p.push(PathPart { key: "type" }) }
-                    p
-                })),
-                ("overrides", json_array([])),
-                ("serviceTypeId", json_str(draft.service_type_id.clone())),
-            ])))
-            continue
-        }
-        // Duplicate Node contributions are unordered and never win; they are reported as collisions.
         let is_node = drafts[services[0]].service_type_id.starts_with("node")
-        if is_node {
+        if services.len() != 1 && is_node {
             let names = Vec.new<str>()
             for index in services { names.push(drafts[index].name.clone()) }
             names.sort()
             collision_fields.push((name.clone(), json_str_array(names)))
+            continue
         }
+        let winner = services[0]
+        if services.len() > 1 {
+            let primary = primary_service_name(document.clone())
+            let winner_name = drafts[winner].name.clone()
+            for index in services.clone() {
+                let candidate = drafts[index].name.clone()
+                let take = (candidate == primary && winner_name != primary) || (winner_name != primary && candidate < winner_name)
+                if take { winner = index; winner_name = candidate }
+            }
+        }
+        let draft = drafts[winner]
+        let .Some(task) = find_task(draft, name) else { continue }
+        task_values.push((name.clone(), contributed_task_value(task, draft.name.clone())))
+        provenance_fields.push((name.clone(), json_object([
+            ("origin", origin_known(file, {
+                let p = Vec.new<PathPart>()
+                p.push(PathPart { key: "services" })
+                p.push(PathPart { key: draft.name.clone() })
+                if draft.config.r#type is .Some(_) { p.push(PathPart { key: "type" }) }
+                p
+            })),
+            ("overrides", json_array([])),
+            ("serviceTypeId", json_str(draft.service_type_id.clone())),
+        ])))
     }
     // Authored tasks always win and are added after contributed names.
     let authored_names = Vec.new<str>()
@@ -233,6 +244,16 @@ fn site_id_value(file: str, path: Vec<PathPart>) -> str {
     out
 }
 
+fn extract_flag_template(text: str) -> Option<(str, str)> {
+    let trimmed = text.trim()
+    if !trimmed.starts_with("{{") || !trimmed.ends_with("}}") { return .None }
+    let body = trimmed[2..trimmed.len() - 2].clone().trim()
+    if !body.starts_with("flags.") { return .None }
+    let name = body["flags.".len()..].clone()
+    if name.is_empty() || name.contains(".") { return .None }
+    .Some((name, trimmed.clone()))
+}
+
 fn extract_hostname_template(text: str) -> Option<(str, str)> {
     let trimmed = text.trim()
     if !trimmed.starts_with("{{") || !trimmed.ends_with("}}") { return .None }
@@ -249,6 +270,38 @@ fn extract_hostname_template(text: str) -> Option<(str, str)> {
 fn scan_sites(route_hosts: Map<str, str>, file: str, value: std.json.Value, path: Vec<PathPart>, mut out: Vec<std.json.Value>) {
     match value {
         .Str { value: text } => {
+            match extract_flag_template(text.clone()) {
+                .Some(pair) => {
+                    let site = json_object([
+                        ("id", json_str(site_id_value(file.clone(), path.clone()))),
+                        ("path", json_array(path_part_values(path.clone()))),
+                        ("source", json_object([
+                            ("file", json_str(file.clone())),
+                            ("layer", json_str("canonical")),
+                            ("path", json_array(path_part_values(path.clone()))),
+                        ])),
+                        ("template", json_object([
+                            ("whole", json_bool(true)),
+                            ("segments", json_array([json_object([
+                                ("kind", json_str("InterpolationSegment")),
+                                ("expression", json_object([
+                                    ("kind", json_str("Path")),
+                                    ("head", json_str("flags")),
+                                    ("segments", json_array([
+                                        json_object([("type", json_str("prop")), ("name", json_str(pair.0.clone()))]),
+                                    ])),
+                                ])),
+                                ("trimLeft", json_bool(false)),
+                                ("trimRight", json_bool(false)),
+                            ])])),
+                        ])),
+                        ("expression", json_str(pair.1)),
+                        ("captures", json_object([])),
+                    ])
+                    out.push(site)
+                },
+                .None => {},
+            }
             match extract_hostname_template(text.clone()) {
                 .Some(pair) => {
                     let service = pair.0.clone()

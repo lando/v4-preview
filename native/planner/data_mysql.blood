@@ -321,7 +321,7 @@ fn mysql_feature_apply(ctx: PlannerContext, mut draft: ServiceDraft) {
     if config.working_dir is .Some(dir) { draft.working_directory = .Some(dir.clone()) }
     if config.user is .Some(user) { draft.user = .Some(user.clone()) }
     draft.data_version = .Some(if family == "mariadb" { mariadb_data_version() } else { mysql_data_version() })
-    draft.log_sources = .Some(mysql_log_sources(family.clone()))
+    draft.log_sources = mysql_log_sources(family.clone())
     let client_args = Vec.new<str>()
     client_args.push("-h"); client_args.push("127.0.0.1")
     client_args.push("-P"); client_args.push("${port}".clone())

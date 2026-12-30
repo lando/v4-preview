@@ -791,7 +791,7 @@ pub fn validate_data_fields(name: str, config: ServiceConfig, allowed: AllowedFi
     if config.globals.len() > 0 { return .Some(data_refuse(name, "globals")) }
     if config.upload_dirs.len() > 0 { return .Some(data_refuse(name, "uploadDirs")) }
     if config.webroot is .Some(_) { return .Some(data_refuse(name, "webroot")) }
-    if config.allow_override { return .Some(data_refuse(name, "allowOverride")) }
+    if config.allow_override is .Some(_) { return .Some(data_refuse(name, "allowOverride")) }
     if config.composer is .Some(_) { return .Some(data_refuse(name, "composer")) }
     if config.via is .Some(_) { return .Some(data_refuse(name, "via")) }
     if config.backend is .Some(_) { return .Some(data_refuse(name, "backend")) }

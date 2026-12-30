@@ -208,10 +208,13 @@ const content = lines.join("\n");
 if (process.argv.includes("--write")) {
   writeFileSync(out, content);
   console.log(`wrote ${out}`);
+  await Bun.spawnSync(["bun", join(here, "generate_php_data.mjs"), "--write"], { stdout: "inherit" });
 } else {
   const current = readFileSync(out, "utf8");
   if (current !== content) {
     console.error("generated.blood is out of date; run bun native/planner/generate_plan_data.mjs --write");
     process.exit(1);
   }
+  const php = Bun.spawnSync(["bun", join(here, "generate_php_data.mjs")], { stdout: "inherit", stderr: "inherit" });
+  if (php.exitCode !== 0) process.exit(php.exitCode ?? 1);
 }
