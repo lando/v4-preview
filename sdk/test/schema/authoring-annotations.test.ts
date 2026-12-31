@@ -32,7 +32,8 @@ const visitPath = (visited: WeakMap<object, Set<string>>, node: object, path: st
 const declaredAnnotations = (root: SchemaAST.AST, authoredSyntaxOnly: boolean): ReadonlySet<string> => {
   const found = new Set<string>();
   const visited = new WeakMap<object, Set<string>>();
-  const walk = (ast: SchemaAST.AST, path: string, ancestors: ReadonlySet<SchemaAST.AST>): void => {
+  const ancestors = new Set<SchemaAST.AST>();
+  const walk = (ast: SchemaAST.AST, path: string): void => {
     if (ancestors.has(ast) || !visitPath(visited, ast, path)) return;
     const identifier = SchemaAST.resolveIdentifier(ast);
     if (
@@ -41,18 +42,18 @@ const declaredAnnotations = (root: SchemaAST.AST, authoredSyntaxOnly: boolean): 
       /^(?:SecretRef|BoundText|RouteText|ImportRef)Authoring$/u.test(identifier)
     )
       return;
-    const seen = new Set(ancestors).add(ast);
+    ancestors.add(ast);
     const merge = getLayerMergeRule(ast);
     if (merge !== undefined) found.add(annotation(path, "x-lando-merge", merge));
     const notice = getSchemaDeprecation(ast);
     if (notice !== undefined) found.add(annotation(path, "x-deprecation", notice));
-    if (ast.encoding !== undefined) walk(SchemaAST.toEncoded(ast), path, seen);
+    if (ast.encoding !== undefined) walk(SchemaAST.toEncoded(ast), path);
     switch (ast._tag) {
       case "Suspend":
-        walk(ast.thunk(), path, seen);
+        walk(ast.thunk(), path);
         break;
       case "Union":
-        for (const member of ast.types) walk(member, path, seen);
+        for (const member of ast.types) walk(member, path);
         break;
       case "Objects":
         for (const property of ast.propertySignatures) {
@@ -60,52 +61,55 @@ const declaredAnnotations = (root: SchemaAST.AST, authoredSyntaxOnly: boolean): 
           const child = `${path}.${property.name}`;
           const notice = getSchemaDeprecation(property);
           if (notice !== undefined) found.add(annotation(child, "x-deprecation", notice));
-          walk(property.type, child, seen);
+          walk(property.type, child);
         }
-        for (const signature of ast.indexSignatures) walk(signature.type, `${path}.*`, seen);
+        for (const signature of ast.indexSignatures) walk(signature.type, `${path}.*`);
         break;
       case "Arrays":
-        for (const item of [...ast.elements, ...ast.rest]) walk(item, `${path}[]`, seen);
+        for (const item of [...ast.elements, ...ast.rest]) walk(item, `${path}[]`);
         break;
       case "Declaration": {
         const projection = propertyNameRecordProjection(ast);
-        if (projection !== undefined) walk(projection, path, seen);
+        if (projection !== undefined) walk(projection, path);
         break;
       }
     }
+    ancestors.delete(ast);
   };
-  walk(root, "", new Set());
+  walk(root, "");
   return found;
 };
 
 const publishedAnnotations = (root: unknown): ReadonlySet<string> => {
   const found = new Set<string>();
   const visited = new WeakMap<object, Set<string>>();
-  const walk = (node: unknown, path: string, ancestors: ReadonlySet<object>): void => {
+  const ancestors = new Set<object>();
+  const walk = (node: unknown, path: string): void => {
     if (!Predicate.isObject(node) || ancestors.has(node) || !visitPath(visited, node, path)) return;
-    const seen = new Set(ancestors).add(node);
+    ancestors.add(node);
     for (const key of ["x-lando-merge", "x-deprecation"]) {
       if (Object.hasOwn(node, key)) found.add(annotation(path, key, node[key]));
     }
     if (typeof node.$ref === "string" && node.$ref.startsWith("#/$defs/")) {
       const name = decodeURIComponent(node.$ref.slice(8)).replace(/~1/g, "/").replace(/~0/g, "~");
-      if (Predicate.isObject(root) && Predicate.isObject(root.$defs)) walk(root.$defs[name], path, seen);
+      if (Predicate.isObject(root) && Predicate.isObject(root.$defs)) walk(root.$defs[name], path);
     }
     for (const key of ["anyOf", "oneOf", "allOf"]) {
       const branches = node[key];
-      if (Array.isArray(branches)) for (const branch of branches) walk(branch, path, seen);
+      if (Array.isArray(branches)) for (const branch of branches) walk(branch, path);
     }
     if (Predicate.isObject(node.properties)) {
-      for (const [key, child] of Object.entries(node.properties)) walk(child, `${path}.${key}`, seen);
+      for (const [key, child] of Object.entries(node.properties)) walk(child, `${path}.${key}`);
     }
     if (Predicate.isObject(node.patternProperties)) {
-      for (const child of Object.values(node.patternProperties)) walk(child, `${path}.*`, seen);
+      for (const child of Object.values(node.patternProperties)) walk(child, `${path}.*`);
     }
-    walk(node.additionalProperties, `${path}.*`, seen);
-    if (Array.isArray(node.prefixItems)) for (const item of node.prefixItems) walk(item, `${path}[]`, seen);
-    walk(node.items, `${path}[]`, seen);
+    walk(node.additionalProperties, `${path}.*`);
+    if (Array.isArray(node.prefixItems)) for (const item of node.prefixItems) walk(item, `${path}[]`);
+    walk(node.items, `${path}[]`);
+    ancestors.delete(node);
   };
-  walk(root, "", new Set());
+  walk(root, "");
   return found;
 };
 
