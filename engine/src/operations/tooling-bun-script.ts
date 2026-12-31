@@ -16,7 +16,11 @@ import type {
 import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
+import type { ApprovalGrant } from "../project-approval/authorize.ts";
+import { reviewedInput } from "../project-approval/exposure.ts";
+import { requirePlanGrants } from "../project-approval/plan-exposure.ts";
 import { readApprovedProjectScript, stageApprovedProjectScript } from "../project-approval/scripts.ts";
+import { planAppKind } from "../providers/app-placement.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { validateHostShellScript } from "../services/host-shell-validation.ts";
 import { resolveScriptPath, runHostScript } from "../services/host-tooling-engine.ts";
@@ -80,10 +84,18 @@ const executePreparedBunShellScript = Effect.fnUntraced(function* (
   options: BunShellScriptOptions,
 ) {
   const { script } = prepared;
+  const plan = options.plan;
+  const policy =
+    plan === undefined || planAppKind(plan) !== "scratch"
+      ? undefined
+      : {
+          scratch: reviewedInput(plan)?.scratch,
+          require: (grant: ApprovalGrant) => requirePlanGrants(plan, [grant], "check"),
+        };
   const staged = yield* stageApprovedProjectScript(
     appRoot,
     script.path,
-    yield* readApprovedProjectScript(appRoot, script.path, script.relativePath),
+    yield* readApprovedProjectScript(appRoot, script.path, script.relativePath, policy),
   );
   const signal = options.signal ?? (yield* EventInvocationSignal);
   const cwd = options.cwd ?? appRoot;

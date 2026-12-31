@@ -1,6 +1,12 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import {
+  causeRemediation,
+  mapDefectCause,
+  mapFailures,
+  mergeFailure,
+  withDeadline,
+} from "@lando/sdk/command-result";
 import { AppPlacementError, ScratchAppError } from "@lando/sdk/errors";
 import {
   PostDestroyEvent,
@@ -14,7 +20,7 @@ import {
   PreScratchStopEvent,
   PreStopEvent,
 } from "@lando/sdk/events";
-import { AbsolutePath, AppId, type AppPlanBase, type DestroyAppOutcome } from "@lando/sdk/schema";
+import { AbsolutePath, AppId, type AppPlan, type DestroyAppOutcome } from "@lando/sdk/schema";
 import {
   DataMover,
   EventService,
@@ -24,19 +30,23 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option, Result } from "effect";
+import { Cause, DateTime, Effect, Option, Result } from "effect";
 import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { withDestroyProgress } from "../operations/destroy-progress.ts";
 import { removeSnapshots, scratchOwnedSnapshots } from "../operations/destroy-snapshots.ts";
+import { hasActiveStep } from "../operations/event-step-availability.ts";
+import { runAppEvent, skipEphemeralSteps, warnAppEventFailure } from "../operations/events.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { warnBuildOutputCleanupFailure } from "../services/build-output-cleanup-warning.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { clearAppBuildResults } from "../services/build-results.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { InlineScratchInvocation } from "../services/event-command-executor.ts";
+import { decodeScratchExtension } from "./identity.ts";
 import { cleanupScratchInventory, cleanupScratchOwnedState } from "./owned-cleanup.ts";
 import { ScratchRegistry } from "./registry.ts";
 import { ScratchResourceScanner, type SkippedScratchResource } from "./scanner.ts";
@@ -46,7 +56,7 @@ export interface ScratchReapInput {
   readonly id: string;
   readonly instanceRoot: AbsolutePath;
   readonly keepVolumes?: boolean;
-  readonly plan?: AppPlanBase;
+  readonly plan?: AppPlan;
   readonly materializationOnly?: boolean;
   readonly reason?: PreScratchDestroyEvent["reason"];
 }
@@ -61,6 +71,21 @@ const blockingSkips = (skipped: ReadonlyArray<SkippedScratchResource> | undefine
   (skipped ?? []).filter(
     (entry) => leavesContainers([entry]) || entry.reason === "volume changed after enumeration",
   );
+
+type ScratchTeardownEvent = PreDestroyEvent | PreStopEvent | PostStopEvent | PostDestroyEvent;
+const CLEANUP_HOOK_TIMEOUT = "30 seconds";
+
+const runScratchTeardownEvent = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  event: ScratchTeardownEvent,
+  inline: boolean,
+) {
+  const executable = event._tag === "post-stop" ? yield* skipEphemeralSteps(plan, event._tag, event) : plan;
+  const run = runAppEvent(executable, event._tag, event);
+  yield* (inline ? run.pipe(Effect.provideService(InlineScratchInvocation, plan)) : run).pipe(
+    Effect.catch((error) => warnAppEventFailure(plan, event._tag, error)),
+  );
+});
 
 export const makeScratchReaper = Effect.gen(function* () {
   const events = yield* EventService;
@@ -118,10 +143,18 @@ export const makeScratchReaper = Effect.gen(function* () {
         },
       };
       const provider = plan === undefined ? undefined : yield* providers.select(plan);
+      const desired = input.plan;
+      let eventPlan =
+        desired?.root === managedRoot &&
+        decodeScratchExtension(desired)?.id === input.id &&
+        (reason !== "acquire-failure" || recorded !== undefined)
+          ? desired
+          : undefined;
       if (provider !== undefined) {
         const placement = yield* Effect.result(requireOwningEngine(provider, "scratch", [recorded]));
         if (Result.isFailure(placement)) {
           if (reason !== "explicit") return yield* placement.failure;
+          eventPlan = undefined;
           yield* publishCommandWarnings(
             [
               {
@@ -148,12 +181,58 @@ export const makeScratchReaper = Effect.gen(function* () {
       if (reason === "gc")
         yield* events.publish(PreScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
       yield* events.publish(PreScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
+      let hookFailures: Cause.Cause<never> = Cause.empty;
+      const inline = entry?.source.kind === "config";
+      const runHook = (event: ScratchTeardownEvent) => {
+        if (eventPlan === undefined || !hasActiveStep(eventPlan, event._tag)) return Effect.void;
+        const run = runScratchTeardownEvent(eventPlan, event, inline);
+        const bounded =
+          reason === "explicit"
+            ? run
+            : withDeadline(
+                // Compensation and release are uninterruptible. The authored command needs its own deadline.
+                run.pipe(Effect.interruptible),
+                CLEANUP_HOOK_TIMEOUT,
+              ).pipe(
+                Effect.flatMap((result) =>
+                  result._tag === "Completed"
+                    ? Effect.void
+                    : publishCommandWarnings(
+                        [
+                          {
+                            code: "LANDO_SCRATCH_TEARDOWN_STEP_TIMEOUT",
+                            message: `Scratch app ${input.id}: ${event._tag} did not finish within ${CLEANUP_HOOK_TIMEOUT}.`,
+                            remediation: "Fix the event step to finish promptly.",
+                            context: { scratch: input.id, event: event._tag },
+                          },
+                        ],
+                        { events },
+                      ),
+                ),
+              );
+        return bounded.pipe(
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              hookFailures = Cause.combine(
+                hookFailures,
+                mapDefectCause(cause, () => `Scratch app ${input.id}: ${event._tag} crashed.`),
+              );
+            }),
+          ),
+        );
+      };
       const reap = yield* Effect.gen(function* () {
+        const preDestroy = PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
+        // Authored destroy hooks run while containers are still available. Scratch subscribers
+        // receive the usual stop bracket before the destroy notification.
+        yield* runHook(preDestroy);
         // Materialization-only rollback has no provider or orphan stop operation.
         const stopsScratch = provider !== undefined || orphan !== undefined;
         if (stopsScratch)
           yield* events.publish(PreScratchStopEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
-        yield* events.publish(PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() }));
+        const preStop = PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
+        yield* events.publish(preStop);
+        yield* runHook(preStop);
         const stopped =
           provider !== undefined && plan !== undefined
             ? (yield* provider.bringDown(
@@ -161,7 +240,9 @@ export const makeScratchReaper = Effect.gen(function* () {
                 { containers: "remove", volumes: false, removeState: false },
               )).kind === "removed"
             : yield* orphan?.stop ?? Effect.succeed(false);
-        yield* events.publish(PostStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() }));
+        const postStop = PostStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
+        yield* events.publish(postStop);
+        yield* runHook(postStop);
         if (stopsScratch)
           yield* events.publish(PostScratchStopEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
         yield* events.publish(PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() }));
@@ -285,10 +366,15 @@ export const makeScratchReaper = Effect.gen(function* () {
             ),
           );
         }
-        yield* events.publish(
-          PostDestroyEvent.make({ app, evidence, outcome, timestamp: DateTime.nowUnsafe() }),
-        );
+        const postDestroy = PostDestroyEvent.make({
+          app,
+          evidence,
+          outcome,
+          timestamp: DateTime.nowUnsafe(),
+        });
+        yield* events.publish(postDestroy);
         if (finalized) {
+          yield* runHook(postDestroy);
           yield* Effect.tryPromise({
             try: () => rm(input.instanceRoot, { recursive: true, force: true }),
             catch: (cause) =>
@@ -313,11 +399,15 @@ export const makeScratchReaper = Effect.gen(function* () {
                 })
                 .pipe(Effect.exit, Effect.asVoid),
         ),
+        Effect.catchCause((cause) => Effect.failCause(mergeFailure(cause, hookFailures, "cleanup"))),
       );
       // Outside the guard: once the entry is removed, a failed post-event must not bring it back.
-      yield* events.publish(PostScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
-      if (reason === "gc")
-        yield* events.publish(PostScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
+      yield* Effect.gen(function* () {
+        yield* events.publish(PostScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
+        if (reason === "gc")
+          yield* events.publish(PostScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
+      }).pipe(Effect.catchCause((cause) => Effect.failCause(mergeFailure(cause, hookFailures, "cleanup"))));
+      if (hookFailures.reasons.length > 0) return yield* Effect.failCause(hookFailures);
       return reap;
     },
     mapFailures((cause) =>

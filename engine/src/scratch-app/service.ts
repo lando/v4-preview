@@ -82,6 +82,7 @@ import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { routeAddress } from "../operations/connection-url.ts";
+import { runAppEvent } from "../operations/events.ts";
 import {
   type GlobalConsumerAdmissionServices,
   requireSelectableRouter,
@@ -96,7 +97,7 @@ import {
   pinProjectApprovalRoot,
   verifyNativeProjectRootPin,
 } from "../project-approval/authorize.ts";
-import { recheckProjectExposure } from "../project-approval/exposure.ts";
+import { requireScratchStartApproval } from "../project-approval/plan-exposure.ts";
 import {
   CurrentScratchApproval,
   type PinnedRoot,
@@ -109,6 +110,9 @@ import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-p
 import { hostProviderId } from "../providers/host-provider.ts";
 import { prepareProvider } from "../providers/prepared.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { InlineScratchInvocation } from "../services/event-command-executor.ts";
+import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 import { prepareDebuggerOverlay, projectDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
@@ -345,7 +349,7 @@ type ScratchStartRequest = ScratchAcquireInput & {
   readonly cwdMountPin?: RootPin;
 };
 
-const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBase>(
+const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlan>(
   plan: P,
   input: ScratchStartRequest,
   capabilities: ProviderCapabilities,
@@ -417,7 +421,7 @@ const applyScratchStartFlags = Effect.fnUntraced(function* <P extends AppPlanBas
       mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
     );
   }
-  yield* recheckProjectExposure(final, "ask").pipe(
+  yield* requireScratchStartApproval(final).pipe(
     mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
   );
   return final;
@@ -714,12 +718,30 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       ),
     );
 
-  const readCachedPlan = (planCache: AbsolutePath): Effect.Effect<AppPlan | undefined, never> =>
+  const readCachedPlan = (planCache: AbsolutePath): Effect.Effect<AppPlan | undefined, ScratchAppError> =>
     openScratchPlan(planCache).pipe(
       Effect.provideService(StateStore, stateStore),
       Effect.flatMap((bucket) => bucket.get),
       Effect.map((plan) => plan ?? undefined),
-      Effect.catch(() => Effect.succeed(undefined)),
+      mapFailures((cause) =>
+        scratchAppError("planCache", `Unable to read scratch plan cache at ${planCache}.`, cause),
+      ),
+    );
+
+  const readCachedPlanForCleanup = (planCache: AbsolutePath) =>
+    readCachedPlan(planCache).pipe(
+      Effect.catch((failure) =>
+        publishCommandWarnings(
+          [
+            {
+              code: "LANDO_SCRATCH_PLAN_CACHE_UNREADABLE",
+              message: failure.message,
+              remediation: failure.remediation,
+            },
+          ],
+          { events },
+        ).pipe(Effect.as(undefined)),
+      ),
     );
 
   const startScratchPlan = Effect.fn("ScratchAppService.startScratchPlan")(function* (
@@ -731,7 +753,8 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       readonly admitPlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
       readonly admitWorkspacePlan?: (plan: AppPlan) => Effect.Effect<void, ScratchAppError>;
     },
-    recordPlan: (plan: AppPlanBase) => void,
+    recordPlan: (plan: AppPlan) => void,
+    hooks: { readonly preStart: PreStartEvent; readonly inline: boolean },
   ) {
     const { id: scratchId, plan: markedPlan, planCache, admitPlan } = request;
     const landofileRouter = request.landofile.document.router;
@@ -776,9 +799,10 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       ),
     );
     yield* writeCachedPlan(planCache, markedPlan);
-    // From the first build onward, compensation may need to clean up provider-owned resources.
+    // The pre-start event can build and run one-off containers, so compensation must know the plan.
     recordPlan(markedPlan);
     if (request.admitWorkspacePlan !== undefined) yield* request.admitWorkspacePlan(markedPlan);
+    yield* runScratchStartStep(markedPlan, hooks.preStart, hooks.inline);
     const { plan: certifiedPlan, certificates } = yield* prepareServiceCertificates(markedPlan).pipe(
       Effect.provide(context),
       mapFailures((cause) =>
@@ -853,6 +877,13 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         ),
       );
 
+  const runScratchStartStep = (plan: AppPlan, event: PreStartEvent | PostStartEvent, inline: boolean) => {
+    const run = runAppEvent(plan, event._tag, event);
+    return (inline ? run.pipe(Effect.provideService(InlineScratchInvocation, plan)) : run).pipe(
+      mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+    );
+  };
+
   const acquireRegistered = <E, R>(
     request: Parameters<typeof withScratchAcquisition>[0],
     prepare: Effect.Effect<Parameters<typeof startScratchPlan>[0], E, R>,
@@ -893,10 +924,14 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         yield* publishAcquisitionEvent(
           PreAppStartEvent.make({ ...appStart, eventName: "pre-app-start", timestamp: DateTime.nowUnsafe() }),
         );
-        yield* publishAcquisitionEvent(
-          PreStartEvent.make({ ...start, triggeredBy: "scratch:acquire", timestamp: DateTime.nowUnsafe() }),
-        );
-        const handle = yield* startScratchPlan(startup, recordPlan);
+        const preStart = PreStartEvent.make({
+          ...start,
+          triggeredBy: "scratch:acquire",
+          timestamp: DateTime.nowUnsafe(),
+        });
+        yield* publishAcquisitionEvent(preStart);
+        const inline = entry.source.kind === "config";
+        const handle = yield* startScratchPlan(startup, recordPlan, { preStart, inline });
         yield* publishAcquisitionEvent(
           PostAppStartEvent.make({
             ...appStart,
@@ -904,7 +939,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             timestamp: DateTime.nowUnsafe(),
           }),
         );
-        yield* publishAcquisitionEvent(PostStartEvent.make({ ...start, timestamp: DateTime.nowUnsafe() }));
+        const postStart = PostStartEvent.make({ ...start, timestamp: DateTime.nowUnsafe() });
+        yield* publishAcquisitionEvent(postStart);
+        yield* runScratchStartStep(startup.plan, postStart, inline);
         yield* publishAcquisitionEvent(
           PostScratchStartEvent.make({ ...planned, timestamp: DateTime.nowUnsafe() }),
         );
@@ -979,7 +1016,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
                   );
         const admitPlan = admitWorkspacePlan ?? prepared.admitPlan;
         yield* admitPlan(final);
-        yield* recheckProjectExposure(final, "ask").pipe(
+        yield* requireScratchStartApproval(final).pipe(
           mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
           Effect.provide(context),
         );
@@ -1305,9 +1342,11 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
 
   const acquire = Effect.fn("ScratchAppService.acquire")(function* (input: ScratchAcquireInput) {
     const isolation = yield* Effect.fromResult(resolveScratchIsolation(input.source, input));
-    // The runtime's cwd is authoritative; an engine caller without one falls back to discovery.
+    // Both runtime entry points capture the cwd before scratch can retarget discovery.
     const runtimeCwd = yield* Effect.serviceOption(RuntimeCwd);
-    const hostCwd = Option.isSome(runtimeCwd) ? runtimeCwd.value : yield* discoveryCwd();
+    const hostCwd = Option.isSome(runtimeCwd)
+      ? runtimeCwd.value
+      : ((yield* HostExecutionDefaults)?.cwd ?? (yield* discoveryCwd()));
     const cwdMountPin =
       isolation.cwdTarget === undefined
         ? undefined
@@ -1353,7 +1392,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       (yield* readCachedPlan(scratchPaths.planCache)) ??
       (yield* providerRegistry
         .resolveAppliedPlan(AbsolutePath.make(entry.rootPath), { kind: "scratch", id: entry.id }, "exact")
-        .pipe(Effect.catch(() => Effect.succeed(undefined))));
+        .pipe(mapFailures((cause) => scratchAppError("info", cause.message, cause))));
     const info = { ...summaryFromEntry(entry), ...scratchPlanDetail(plan) };
     if (plan === undefined || plan.routes.length === 0 || !routerEnabled(plan)) return info;
     const observation = yield* router.observeRoutes(routeOwnerFromPlan(plan), plan.routes).pipe(
@@ -1392,7 +1431,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
           entry === undefined
             ? { id, app: { kind: "scratch", id, root: scratchPaths.instanceRoot } }
             : handleFromEntry(entry);
-        const cachedPlan = yield* readCachedPlan(scratchPaths.planCache);
+        const cachedPlan = yield* readCachedPlanForCleanup(scratchPaths.planCache);
         const reaped = yield* reapScratch({
           id,
           instanceRoot: scratchPaths.instanceRoot,
@@ -1420,7 +1459,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
 
   const gc = yield* makeScratchGc({
     paths,
-    readCachedPlan,
+    readCachedPlan: readCachedPlanForCleanup,
     reap: reapScratch,
     withLock: withLifecycleLock,
     isUnsafeId: isUnsafeScratchId,

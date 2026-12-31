@@ -28,6 +28,7 @@ import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/ef
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { ApprovalsSettled } from "../project-approval/authorize.ts";
 import { requireStepEnvironment } from "../project-approval/plan-exposure.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import { inlineScratchInvocation } from "../services/event-command-executor.ts";
 import { type EventRuntimeError, isEventRuntimeError } from "../tooling/event-errors.ts";
 import { checkToolingService } from "../tooling/service-target.ts";
@@ -344,15 +345,16 @@ const runTask = Effect.fnUntraced(function* (
           remediation: "Provide the selected ShellRunner in the event runtime.",
         }),
       );
+    const root = scratchProjectRoot(options.plan);
     const script = yield* runBunShellTooling(
       {
         name: leaf.task,
         yes: leaf.flags?.yes,
-        cwd: String(options.plan.root),
+        cwd: root,
         plan: options.plan,
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
-      String(options.plan.root),
+      root,
     ).pipe(
       Effect.provideService(PrivateFileAccessService, options.privateFileAccess),
       Effect.provideService(ShellRunner, options.hostRunner),

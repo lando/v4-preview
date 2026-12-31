@@ -1,0 +1,13 @@
+name: scratch-event-command
+tooling:
+  go:
+    service: ':host'
+    cmd: echo go-ran
+events:
+  post-go:
+    - lando: apps:scratch:start
+      flags:
+        from: ../recipe
+        yes: true
+        trust: true
+        detach: true

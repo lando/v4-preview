@@ -385,7 +385,7 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/sdk",
   },
   LANDO_EVENT_STEP_FAILED: {
-    summary: "A post-lifecycle event failed.",
+    summary: "A lifecycle event step failed.",
     remediation: "Follow the failed step's instructions, or correct the event invocation cycle or depth.",
     context: {
       app: "App identifier.",
@@ -869,11 +869,23 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service whose mount was dropped.", target: "Mount destination." },
     owner: "@lando/engine",
   },
+  LANDO_SCRATCH_PLAN_CACHE_UNREADABLE: {
+    summary: "Lando could not read the scratch plan cache and continued using teardown evidence.",
+    remediation: "Follow the scratch plan cache diagnostic.",
+    context: {},
+    owner: "@lando/engine",
+  },
   LANDO_SCRATCH_RESOURCES_MAY_REMAIN: {
     summary: "Scratch resources may remain on a recorded engine that Lando could not reach or verify.",
     remediation:
       "Reconnect to the recorded engine and run `lando scratch:gc --prune` to remove verified orphans.",
     context: { scratch: "Scratch app identifier." },
+    owner: "@lando/engine",
+  },
+  LANDO_SCRATCH_TEARDOWN_STEP_TIMEOUT: {
+    summary: "A scratch teardown event did not finish within the cleanup deadline.",
+    remediation: "Fix the event step to finish promptly.",
+    context: { scratch: "Scratch app identifier.", event: "Lifecycle event name." },
     owner: "@lando/engine",
   },
   LANDO_SCRATCH_VOLUME_RETAINED: {
@@ -1122,6 +1134,12 @@ type ContextVariants = {
         readonly error: "LandofileEventLifecycleReentryError" | "LandofileEventInvocationDepthError";
         readonly source?: never;
         readonly index?: never;
+      })
+    | (Pick<ContextFor<"LANDO_EVENT_STEP_FAILED">, "app" | "event"> & {
+        readonly error: "HostApprovalRequiredError";
+        readonly source?: never;
+        readonly index?: never;
+        readonly chain?: never;
       });
   LANDO_IMAGE_VOLUME_UNMAPPED: ContextFor<"LANDO_IMAGE_VOLUME_UNMAPPED"> & {
     readonly action: "created" | "replaced";
