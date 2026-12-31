@@ -73,18 +73,88 @@ test("shadow comparisons bind the current plan, actual reports and distinct atte
       await expect(compare()).rejects.toThrow();
     }
     await save(second, 2, {}, "different");
-    await expect(compare()).rejects.toThrow("case mismatch");
+    expect(await compare()).toMatchObject({
+      state: "incomparable",
+      casesMatch: false,
+      reasons: ["case mismatch"],
+    });
     await save(second, 2, {}, "one", true);
-    await expect(compare()).rejects.toThrow("case mismatch");
+    expect((await compare()).reasons).toEqual(["case mismatch", "skipped cases"]);
     await save(first, 1, {}, "one", true);
-    await expect(compare()).rejects.toThrow("skipped");
+    const skipped = await compare();
+    expect(skipped).toMatchObject({
+      state: "matching-cases-incomplete",
+      casesMatch: true,
+      reasons: ["skipped cases"],
+      local: { cases: 1, skipped: 1 },
+      reference: { cases: 1, skipped: 1 },
+    });
+    expect(skipped.local.caseDigest).toBe(skipped.reference.caseDigest);
+    await rm(join(second, "receipt.json"));
+    expect((await compare()).reasons).toEqual(["skipped cases", "missing reference provenance"]);
     await save(first, 1);
     await save(second, 2);
     await rm(join(second, "receipt.json"));
-    await expect(compare()).rejects.toThrow("missing reference provenance");
+    const xml = await compare();
+    expect(xml).toMatchObject({
+      state: "matching-cases-incomplete",
+      casesMatch: true,
+      reasons: ["missing reference provenance"],
+      reference: { cases: 1, skipped: 0, xmlDigest: xml.local.xmlDigest },
+    });
+    expect(xml.referenceMs).toBeUndefined();
+    expect(JSON.stringify(xml)).not.toContain("sample.test.ts");
+    await Bun.write(join(second, "unit.xml"), "<private-sentinel>");
+    await expect(compare()).rejects.toThrow("invalid or unsuccessful unit report");
     await rm(join(first, "unit.xml"));
     await expect(compare()).rejects.toThrow();
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform !== "linux")(
+  "interrupting capture stops a nested writer that ignores SIGTERM",
+  async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "hybrid-interrupt-"));
+    try {
+      await Bun.write(
+        join(cwd, "package.json"),
+        JSON.stringify({ scripts: { "test:unit:shard": "bun run fixture.ts" } }),
+      );
+      await Bun.write(
+        join(cwd, "fixture.ts"),
+        `
+      const writer = Bun.spawn(["/bin/sh","-c",'trap "" TERM; for i in $(seq 100); do echo x >> heartbeat; sleep 0.05; done']);
+      await writer.exited;
+    `,
+      );
+      const script = Bun.resolveSync("../../../scripts/hybrid-ci.ts", import.meta.dir);
+      const probe = `import {runCaptureShard} from ${JSON.stringify(script)};
+      try { await runCaptureShard(process.cwd(),"1/4",process.cwd()); }
+      catch (error) { if (error.message === "shard failed or cancelled") process.exit(17); throw error; }`;
+      const runner = Bun.spawn([process.execPath, "-e", probe], {
+        cwd,
+        env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: undefined },
+        timeout: 8000,
+        killSignal: "SIGKILL",
+      });
+      const size = () => Bun.file(join(cwd, "heartbeat")).size;
+      try {
+        for (let i = 0; i < 200 && !size(); i++) await Bun.sleep(20);
+        expect(size()).toBeGreaterThan(0);
+        runner.kill("SIGTERM");
+        expect(await runner.exited).toBe(17);
+        const stopped = size();
+        await Bun.sleep(250);
+        expect(size()).toBe(stopped);
+      } finally {
+        if (runner.exitCode === null && runner.signalCode === null) runner.kill();
+        await runner.exited;
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  },
+  10000,
+);

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /** Local shadow evidence only. No input to this program can certify a hosted job. */
-import { access, constants, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { access, constants, lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -8,6 +9,7 @@ import {
   containerHelperDistPath,
   containerHelperSourceDigest,
 } from "@lando/container-runtime/container-helper/source";
+import { defaultInterruptSignals } from "@lando/engine/runtime/process-signals";
 import { compiledBinarySourceDigest } from "./compiled-binary-source-receipt.ts";
 import { summarizeUnitReport } from "./hybrid-ci-junit.ts";
 import { scrubLiveEnvironment } from "./test-live-environment.ts";
@@ -111,15 +113,15 @@ const readArtifact = async (file: string, max: number) => {
 
 const report = async (directory: string, files: readonly string[]) => {
   const bytes = await readArtifact(join(directory, "unit.xml"), 64 * 1024 * 1024);
-  const summary = summarizeUnitReport(new TextDecoder("utf-8", { fatal: true }).decode(bytes), files);
-  return { ...summary, xmlDigest: digest(bytes) };
+  try {
+    const summary = summarizeUnitReport(new TextDecoder("utf-8", { fatal: true }).decode(bytes), files);
+    return { ...summary, xmlDigest: digest(bytes) };
+  } catch {
+    throw new Refusal("invalid or unsuccessful unit report");
+  }
 };
 
-const capture = async (target: Plan, output: string) => {
-  const directory = join(await realpath(dirname(output)), basename(output));
-  if (directory === root || directory.startsWith(root + sep))
-    throw new Refusal("capture outside the checkout");
-  await mkdir(directory, { mode: 0o700 });
+export const runCaptureShard = async (cwd: string, shard: string, directory: string) => {
   const started = Date.now();
   const env = {
     ...scrubLiveEnvironment(process.env).env,
@@ -127,9 +129,11 @@ const capture = async (target: Plan, output: string) => {
     [TEST_RESULTS_DIR_ENV]: directory,
     LANDO_TEST_USE_REAL_ROOTS: undefined,
     LANDO_TEST_SHARD_TIMINGS: undefined,
+    BUN_FEATURE_FLAG_NO_ORPHANS: "1",
   };
-  const child = Bun.spawn([process.execPath, "run", "test:unit:shard", target.inputs.shard], {
-    cwd: root,
+  const child = Bun.spawn([process.execPath, "run", "test:unit:shard", shard], {
+    cwd,
+    detached: true,
     env,
     stdout: "ignore",
     stderr: "ignore",
@@ -138,27 +142,39 @@ const capture = async (target: Plan, output: string) => {
   let cancelled = false;
   const cancel = () => {
     cancelled = true;
-    child.kill();
+    // Like codegen, stop the private process group before the leader can be reaped.
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    }
   };
-  process.once("SIGINT", cancel);
-  process.once("SIGTERM", cancel);
+  const signals = defaultInterruptSignals();
+  for (const signal of signals) process.on(signal, cancel);
   try {
     const status = await child.exited;
     const elapsedMs = Date.now() - started;
     if (cancelled || child.signalCode || status !== 0 || elapsedMs <= 0)
       throw new Refusal("shard failed or cancelled");
-    const result = await report(directory, target.files);
-    if (!isDeepStrictEqual(target, await plan(target.inputs.shard)))
-      throw new Refusal("shard inputs changed");
-    if (cancelled) throw new Refusal("cancelled");
-    const receipt = { ...target, result, started, elapsedMs, exitCode: 0 };
-    await writeFile(join(directory, "receipt.json"), JSON.stringify(receipt), { flag: "wx", mode: 0o600 });
-    if (result.skipped) process.exitCode = 1;
-    return { state: result.skipped ? "captured-with-skips" : "captured", ...result, elapsedMs };
+    return { started, elapsedMs };
   } finally {
-    process.off("SIGINT", cancel);
-    process.off("SIGTERM", cancel);
+    for (const signal of signals) process.off(signal, cancel);
   }
+};
+
+const capture = async (target: Plan, output: string) => {
+  const directory = join(await realpath(dirname(output)), basename(output));
+  if (directory === root || directory.startsWith(root + sep))
+    throw new Refusal("capture outside the checkout");
+  await mkdir(directory, { mode: 0o700 });
+  const { started, elapsedMs } = await runCaptureShard(root, target.inputs.shard, directory);
+  const result = await report(directory, target.files);
+  if (!isDeepStrictEqual(target, await plan(target.inputs.shard))) throw new Refusal("shard inputs changed");
+  const receipt = { ...target, result, started, elapsedMs, exitCode: 0 };
+  writeFileSync(join(directory, "receipt.json"), JSON.stringify(receipt), { flag: "wx", mode: 0o600 });
+  if (result.skipped) process.exitCode = 1;
+  return { state: result.skipped ? "captured-with-skips" : "captured", ...result, elapsedMs };
 };
 
 // Reconstruct the envelope from this checkout and the actual artifact. No
@@ -195,25 +211,35 @@ const main = async ([action, shard, first, second, ...extra]: string[]) => {
   if (action === "plan") return { state: "plan", ...target.inputs };
   if (action === "capture" && first) return capture(target, resolve(first));
   if (!first || !second) throw new Refusal("missing inputs");
-  return compareEvidence(target, first, second);
+  const comparison = await compareEvidence(target, first, second);
+  if (comparison.state !== "matching-observations") process.exitCode = 1;
+  return comparison;
 };
 
 export const compareEvidence = async (target: Plan, first: string, second: string) => {
   const local = await checkEvidence(target, first);
-  if (!(await Bun.file(join(second, "receipt.json")).exists())) {
-    const hosted = await report(second, target.files);
-    if (hosted.caseDigest !== local.result.caseDigest) throw new Refusal("case mismatch");
-    throw new Refusal("matching cases only: missing reference provenance");
-  }
-  const reference = await checkEvidence(target, second);
-  if (local.started === reference.started) throw new Refusal("duplicate capture");
-  if (local.result.caseDigest !== reference.result.caseDigest) throw new Refusal("case mismatch");
-  if (local.result.skipped || reference.result.skipped) throw new Refusal("skipped cases");
+  const reference = (await Bun.file(join(second, "receipt.json")).exists())
+    ? await checkEvidence(target, second)
+    : undefined;
+  if (local.started === reference?.started) throw new Refusal("duplicate capture");
+  const result = reference?.result ?? (await report(second, target.files));
+  const casesMatch = local.result.caseDigest === result.caseDigest;
+  const reasons = [];
+  if (!casesMatch) reasons.push("case mismatch");
+  if (local.result.skipped || result.skipped) reasons.push("skipped cases");
+  if (!reference) reasons.push("missing reference provenance");
   return {
-    state: "matching-observations",
-    cases: local.result.cases,
+    state: !casesMatch
+      ? "incomparable"
+      : reasons.length
+        ? "matching-cases-incomplete"
+        : "matching-observations",
+    casesMatch,
+    reasons,
+    local: local.result,
+    reference: result,
     localMs: local.elapsedMs,
-    referenceMs: reference.elapsedMs,
+    referenceMs: reference?.elapsedMs,
   };
 };
 

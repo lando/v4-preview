@@ -79,7 +79,9 @@ Capture runs `bun run test:unit:shard 1/4` with `LANDO_TEST_RESULTS_DIR`. It mea
 
 Linux shards normally include platform-specific skips. Capture keeps a receipt for a successful command with skips and exits nonzero with `captured-with-skips`. This tool cannot distinguish optional skips from required ones.
 
-Comparison recomputes the plan and reads both reports. Missing files, failed or cancelled captures, empty suites, any skips, mismatched cases and changed inputs cannot establish a match. An extracted CI shard's `unit.xml` alone can show matching cases but lacks receipt provenance, so comparison exits nonzero.
+Comparison recomputes the plan and reads both reports. For valid reports, inspect `local` and `reference` for case and skip counts, case digests and XML digests. Case identity includes skip status. A case mismatch, invalid report or changed input yields `incomparable`.
+
+When cases agree but either report includes skips or the reference has only `unit.xml`, comparison returns `matching-cases-incomplete` and lists the reasons. An XML file alone supplies no authenticated provenance or reference duration. Both incomplete and incomparable results exit nonzero.
 
 `matching-observations` means the recorded inputs and cases agree. Local files and timestamps cannot prove independent execution, installed dependencies, runner identity or hosted success. Every result is advisory and ineligible for reuse. Required checks still run. A future verifier would need authoritative workflow, job, attempt, revision and artifact evidence before counting any saved work.
 
