@@ -102,6 +102,7 @@ test("CI separates failed-shard timings and reports observations only after succ
   const shard = "${{ matrix.shard }}/4";
   expect(steps[testStep]?.run).toBe(`bun run test:unit:shard ${shard}`);
   expect(steps.at(-2)?.uses).toBe("./.github/actions/upload-test-results");
+  expect(steps.at(-1)?.run).toContain("elapsed >= 0 && elapsed < 1200");
   expect(steps.at(-1)).toMatchObject({
     if: "${{ success() && steps.unit-tests.outcome == 'success' }}",
     "continue-on-error": true,
