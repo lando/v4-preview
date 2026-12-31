@@ -696,7 +696,7 @@ jobs:
 
       - name: Run e2e smoke guide scenarios
         # Leave time in the 30-minute job for setup, teardown and failure uploads.
-        timeout-minutes: 23
+        timeout-minutes: 22
         env:
           LANDO_GUIDE_E2E: "1"
           LANDO_GUIDE_SCENARIO_LIVE_OUTPUT: "1"
@@ -708,7 +708,7 @@ jobs:
         run: LANDO_SCENARIO_E2E_BINARY="$GITHUB_WORKSPACE/dist/lando" bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e --include-changed --shard=${{ matrix.shard }}/4
 
       - name: Teardown guide e2e provider
-        timeout-minutes: 2
+        timeout-minutes: 1
         if: always()
         run: |
           dist/lando poweroff --yes || true
@@ -1564,8 +1564,8 @@ jobs:
           LP="$LANDO_RT/bin/podman"
           if test -x "$LP"; then
             ldd "$LP" > provider-diagnostics/managed-podman-ldd.txt 2>&1 || true
-            timeout 20 "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug info > provider-diagnostics/managed-podman-info.log 2>&1 || true
-            timeout 25 "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug system service --time=10 "unix:///tmp/diag-podman.sock" > provider-diagnostics/managed-podman-service.log 2>&1 || true
+            timeout -k 5s 20s "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug info > provider-diagnostics/managed-podman-info.log 2>&1 || true
+            timeout -k 5s 25s "$LP" --root "$LANDO_RT/storage" --runroot "$LANDO_RT/run" --log-level=debug system service --time=10 "unix:///tmp/diag-podman.sock" > provider-diagnostics/managed-podman-service.log 2>&1 || true
           fi
 
       - name: Upload provider integration diagnostics
