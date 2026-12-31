@@ -86,6 +86,21 @@ test("existing valid marker needs no mutation", async () => {
   expect(f.calls).toHaveLength(1);
 });
 
+test("omitted and empty driver options identify the same store as null options", async () => {
+  const { Name, Driver, Labels } = marker();
+  const f = fixture([
+    { status: 200, body: marker() },
+    { status: 200, body: { Name, Driver, Labels } },
+    { status: 200, body: { Name, Driver, Labels, Options: {} } },
+  ]);
+  const identity = f.identity();
+  const stored = await Effect.runPromise(identity.read());
+  if (stored === undefined) throw new Error("Missing fixture identity");
+  expect(await Effect.runPromise(identity.ensure())).toEqual(stored);
+  expect(await Effect.runPromise(identity.read())).toEqual(stored);
+  expect(f.calls.map((call) => call.method)).toEqual(["GET", "GET", "GET"]);
+});
+
 test("unrelated labels do not change the storage identity", async () => {
   const body = marker();
   const f = fixture([
@@ -110,8 +125,15 @@ const appOwnershipLabels = {
 
 for (const body of [
   {},
+  { ...marker(), Name: undefined },
+  { ...marker(), Driver: undefined },
+  { ...marker(), Labels: undefined },
   { ...marker(), Driver: "image" },
+  { ...marker(), Options: [] },
+  { ...marker(), Options: "" },
+  { ...marker(), Options: { type: 42 } },
   { ...marker(), Options: { type: "tmpfs" } },
+  { ...marker(), Options: { constructor: "unexpected" } },
   marker("invalid"),
   { ...marker(), Labels: { ...marker().Labels, "dev.lando.storage-identity-version": "2" } },
   ...Object.entries(appOwnershipLabels).map(([key, value]) => ({

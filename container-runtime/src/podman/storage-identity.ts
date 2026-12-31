@@ -13,7 +13,7 @@ const UUID_LABEL = "dev.lando.storage-identity";
 const Marker = Schema.Struct({
   Name: Schema.Literal(PODMAN_STORAGE_IDENTITY_VOLUME),
   Driver: Schema.Literal("local"),
-  Options: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
+  Options: Schema.optionalKey(Schema.NullOr(Schema.Record(Schema.String, Schema.String))),
   Labels: Schema.Record(Schema.String, Schema.String),
 });
 
