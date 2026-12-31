@@ -1,0 +1,58 @@
+---
+id: template-full-stack
+provider: test
+timeout: 60000
+tags: [template, node, monorepo]
+---
+
+# Create a Node.js monorepo with a web page and an API
+
+Start in the directory where you want the new `shop` folder. The bundled
+starter creates two npm workspaces. Both services use only Node.js built-ins,
+so there are no npm dependencies to install. You can create and inspect
+the project without starting services or setting up a provider.
+
+<Guide>
+  <Scenario id="create-and-extend" render>
+    <Step name="create">
+      <Run command="lando create full-stack shop --yes" enter="shop" />
+      <Verify file="shop/package.json" expect={{ regex: "apps/[*]" }} />
+      <Verify file="shop/apps/web/index.html" expect={{ regex: "/api/message" }} />
+      <Verify file="shop/apps/api/server.js" expect={{ regex: "Hello from the API" }} />
+    </Step>
+
+The page in `apps/web` requests `/api/message` from the web service.
+That service forwards the request to `/message` on the API in `apps/api`.
+Edit `apps/api/server.js` to change the greeting.
+
+Run `cd shop`, then list the services in the Landofile.
+
+    <Step name="inspect">
+      <Run command="lando app:config --format=json --jq '.result.landofile.services | keys'" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services | keys'" expect={{ stdout: '["api","web"]\n' }} />
+    </Step>
+
+## Add Redis or Mailpit
+
+Choose either add-on, both, or neither. Redis gives the API a `REDIS_URL`.
+Mailpit accepts SMTP at `mailpit:1025`. The example API doesn't cache data
+or send mail.
+
+    <Step name="add-redis">
+      <Run command="lando create redis --add --service api" />
+      <Verify file="shop/.lando/redis.yml" expect={{ regex: "api:\\s+environment:\\s+REDIS_URL: redis://redis:6379" }} />
+    </Step>
+    <Step name="add-mailpit">
+      <Run command="lando create mailpit --add" />
+      <Verify file="shop/.lando/mailpit.yml" expect={{ regex: "type: mailpit" }} />
+    </Step>
+
+Each add-on writes a file in `.lando/` and adds it to the includes in
+`.lando.yml`. Run `lando app:config` again to see the combined service list.
+
+    <Step name="inspect-add-ons">
+      <Run command="lando app:config --format=json --jq '.result.landofile.services | keys'" />
+      <Verify command="lando app:config --format=json --jq '.result.landofile.services | keys'" expect={{ stdout: '["api","mailpit","redis","web"]\n' }} />
+    </Step>
+  </Scenario>
+</Guide>

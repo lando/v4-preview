@@ -102,6 +102,20 @@ const openWorkspace = async (
 };
 
 describe.skipIf(Bun.which("git") === null)("fetching a workspace's commits", () => {
+  test("a conflicting project ref is left alone without recommending its deletion", () =>
+    withWorkspace(async ({ f, project, folder, base, work, fetch }) => {
+      const side = await work("work only on side");
+      f.git(folder, "branch", "side");
+      f.git(folder, "reset", "-q", "--hard", base);
+      const taken = `${ref}.${side}`;
+      f.git(project, "update-ref", taken, base);
+
+      const { failed } = await fetch();
+      expect(failed).toMatchObject([{ name: "refs/heads/side", commit: side }]);
+      expect(failed[0]?.reason).toContain("Check what that ref keeps");
+      expect(f.git(project, "rev-parse", taken)).toBe(base);
+    }));
+
   test.each(layouts)("follows HEAD forward, through a rebase and behind the base with %s refs", (layout) =>
     withWorkspace(
       async ({ f, project, folder, base, work, fetch, refs }) => {

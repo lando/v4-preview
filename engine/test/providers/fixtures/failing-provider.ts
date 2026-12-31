@@ -44,6 +44,8 @@ export const failingProvider = (): Required<RuntimeProviderShape> => {
     listArtifacts: () => Effect.fail(availabilityError),
     inspectAppliedFileSync: fail,
     prepareFileSyncTargets: fail,
+    inspectRecordedFileSyncDisposal: fail,
+    prepareRecordedFileSyncDisposal: fail,
     quiesceRetainedFileSync: fail,
     disposeFileSyncTargets: fail,
     previewApply: fail,

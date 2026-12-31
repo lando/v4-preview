@@ -89,6 +89,7 @@ const affectsProviders = (path: string): boolean =>
     path,
   ) ||
   /^plugins\/file-sync-mutagen\/src\/(?:mutagen-process-client|provision|session-ledger)\.ts$/u.test(path) ||
+  path === "plugins/file-sync-mutagen/mutagen-versions.json" ||
   path.startsWith("sdk/src/services/provider") ||
   path.startsWith("sdk/test/contract/provider") ||
   path === "docs/guides/tooling/db-creds-apply.mdx" ||
@@ -147,6 +148,7 @@ export const WINDOWS_APP_PATHS: readonly RegExp[] = [
   /^plugins\/ca-mkcert\/src\//u,
   /^plugins\/file-sync-mutagen\/src\//u,
   /^plugins\/file-sync-mutagen\/docker-cli-versions\.json$/u,
+  /^plugins\/file-sync-mutagen\/mutagen-versions\.json$/u,
   /^plugins\/provider-lando\/src\//u,
   /^plugins\/provider-lando\/runtime-bundle-/u,
   /^plugins\/proxy-traefik\/src\//u,

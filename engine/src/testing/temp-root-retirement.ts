@@ -5,13 +5,13 @@ import { makeDockerApiClient } from "@lando/container-runtime/docker/api-client"
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
 import { makePodmanApiClient } from "@lando/container-runtime/podman/api-client";
 import { sameRealpath } from "@lando/paths";
-import { CommandResultEnvelope } from "@lando/sdk/schema";
 import type { ProcessResult, ProcessSpawnOptions } from "@lando/sdk/services";
-import { Effect, Option, Schema } from "effect";
+import { Effect } from "effect";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
 import { service as processRunner } from "../services/process-runner.ts";
 import { type TempRootRetirementError, retirementError, retirementFailures } from "./temp-root-failure.ts";
+import { PURGE, purgeFailure } from "./temp-root-purge.ts";
 import { rootResourceLists, verifyRootResourcesAbsent } from "./temp-root-resources.ts";
 
 export const TEST_ROOT_ENV_KEYS = [
@@ -89,7 +89,11 @@ interface RetirementOutcome {
 export interface RetirementResult {
   readonly removed: readonly string[];
   readonly retained: readonly RetirementFinding[];
-  readonly failed: readonly (RetirementFinding & { readonly _tag: string; readonly remediation: string })[];
+  readonly failed: readonly (RetirementFinding & {
+    readonly _tag: string;
+    readonly remediation: string;
+    readonly proofFailures?: NonNullable<TempRootRetirementError["proofFailures"]>;
+  })[];
 }
 
 export interface TempRootRetirement {
@@ -105,9 +109,6 @@ interface RetirementDependencies {
   readonly runCli?: (input: ProcessSpawnOptions) => Promise<ProcessResult>;
   readonly engineApi?: EngineHttpApi;
 }
-
-const Envelope = Schema.fromJsonString(CommandResultEnvelope);
-const PURGE = "uninstall --purge";
 
 const failedWith = (error: TempRootRetirementError): RetirementOutcome => ({
   removed: [],
@@ -336,18 +337,8 @@ const retireTempRootsEffect = Effect.fnUntraced(function* (
       : Effect.tryPromise({ try: () => runner(options), catch: (cause) => retirementError(PURGE, cause) }),
   );
   if (purge._tag === "Failure") return failedWith(purge.failure);
-  const { exitCode, stdout, stderr } = purge.success;
-  const envelope = Option.getOrUndefined(
-    Schema.decodeUnknownOption(Envelope)(stdout.trim().split("\n").at(-1)),
-  );
-  if (exitCode !== 0 || envelope?.ok !== true) {
-    const detail =
-      exitCode === 0 && envelope === undefined
-        ? "Expected a successful uninstall JSON result."
-        : `Exit ${exitCode}.`;
-    const output = (stdout.trim() || stderr.trim()).slice(-4096);
-    return failedWith(retirementError(PURGE, `${detail} ${output}`));
-  }
+  const failure = purgeFailure(purge.success);
+  if (failure) return failedWith(failure);
 
   // Purge can remove the Lando roots. Verify with the identity bound before it ran.
   const verified = yield* verifyRootResourcesAbsent(resourceScope(binding.success, dependencies.engineApi));
@@ -381,11 +372,12 @@ const retireTempRootsEffect = Effect.fnUntraced(function* (
 
 const retirementReport = (outcome: RetirementOutcome): RetirementResult => ({
   ...outcome,
-  failed: outcome.failed.map(({ target, message, _tag, remediation }) => ({
+  failed: outcome.failed.map(({ target, message, _tag, remediation, proofFailures }) => ({
     target,
     reason: message,
     _tag,
     remediation,
+    ...(proofFailures && { proofFailures }),
   })),
 });
 

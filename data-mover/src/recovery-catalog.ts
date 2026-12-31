@@ -10,6 +10,7 @@ import { withSnapshotLocks } from "./snapshot-lock.ts";
 import { snapshotStoreIdentity } from "./snapshot-paths.ts";
 import { removeLockedSnapshot } from "./snapshot-removal.ts";
 
+export { prepareSnapshotForget } from "./forget-snapshot.ts";
 export { recoveryRecordingOwners } from "./recovery-native.ts";
 export { recoveryInventory } from "./recovery-owner.ts";
 

@@ -435,8 +435,7 @@ test("a changed file whose name Git has to quote needs no name in the commands",
 
 test("each reason why a commit cannot come home is a sentence of its own", () => {
   const { message } = unmergedRefusal(
-    { name: "fix-cart", root: "/w" },
-    { root: "/p", ref: "refs/lando/workspaces/fix-cart" },
+    { name: "fix-cart", root: "/w", kept: "/w.kept" },
     [
       { name: "refs/heads/a", commit: "1" },
       { name: "refs/heads/b", commit: "2" },

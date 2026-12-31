@@ -177,6 +177,7 @@ End-to-end tutorials that exercise several capabilities at once.
 | Template | Issue | Feature | Guide Path | Status |
 |---|---|---|---|---|
 | `drupal-module` | #2512 | Create a Drupal module | [`templates/drupal-module/README.mdx`](../../templates/drupal-module/README.mdx) | Shipped |
+| `full-stack` | #2512 | Create a Node.js monorepo with web and API workspaces | [`templates/full-stack/README.mdx`](../../templates/full-stack/README.mdx) | Shipped |
 | `ghost-theme` | - | Create a Ghost theme | [`templates/ghost-theme/README.mdx`](../../templates/ghost-theme/README.mdx) | Shipped |
 | `hugo` | #2512 | Create a Hugo site and add the Hugo recipe | [`templates/hugo/README.mdx`](../../templates/hugo/README.mdx) | Shipped |
 | `mailpit` | #2512 | Catch your app's mail with Mailpit | [`templates/mailpit/README.mdx`](../../templates/mailpit/README.mdx) | Shipped |
@@ -346,7 +347,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | L3-PARITY-06 | US-579 | database import, export, snapshot, restore, and reset | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | Keep database credentials in sync | `docs/guides/tooling/db-creds-apply.mdx` | Shipped |
 | - | - | SQLite file target for db import, export, snapshot, restore, and reset | `docs/guides/tooling/sqlite-database.mdx` | Shipped |
-| - | - | orphaned native snapshot inspection (`meta:snapshots:gc`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
+| - | - | orphaned native snapshot inspection and standalone record removal (`meta:snapshots:gc`, `meta:snapshots:forget`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | streaming dumps through stdout and stdin (`db:export -`, `db:import -`, `db:seed -`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | resolve relative dump and snapshot source paths from the invocation directory | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | git worktree apps (`app:worktree:*`, `runtime.worktrees`): create, adopt, list, seed, and guarded removal | `docs/guides/tooling/git-worktrees.mdx` | Shipped |

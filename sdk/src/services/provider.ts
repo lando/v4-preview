@@ -984,6 +984,25 @@ export class RuntimeProvider extends Context.Service<
       },
       ProviderError
     >;
+    /** Check local support and fingerprint the recorded generations for confirmation. Never starts a runtime or authorizes removal. */
+    readonly inspectRecordedFileSyncDisposal?: (
+      app: AppRef,
+      targets: ReadonlyArray<{ readonly service: string; readonly mountKey: string }>,
+      runtimeObserved: boolean,
+    ) => Effect.Effect<{ readonly supported: boolean; readonly identity: string }, ProviderError>;
+    /**
+     * Verify every journal target against provider receipts without mutating resources.
+     * After writers and sessions stop, the returned effect rechecks those same generations,
+     * disposes them and returns the number of data volumes removed. Missing proof must fail.
+     */
+    readonly prepareRecordedFileSyncDisposal?: (input: {
+      readonly app: AppRef;
+      readonly targets: ReadonlyArray<{
+        readonly service: string;
+        readonly mountKey: string;
+        readonly volumeName: string;
+      }>;
+    }) => Effect.Effect<Effect.Effect<number, ProviderError>, ProviderError>;
     /** Verify retained writers are stopped, or absent before disposing their sync targets. */
     readonly quiesceRetainedFileSync?: (input: {
       readonly plan: AppPlanBase;

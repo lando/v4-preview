@@ -2,7 +2,7 @@ import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
 import { exists, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Effect } from "effect";
-import { openLocalWorkspaces, whereAmI } from "../../src/workspaces/local.ts";
+import { openLocalWorkspaceReads, openLocalWorkspaces, whereAmI } from "../../src/workspaces/local.ts";
 import { type LocalFixture, withLocalFixture } from "./local-adapters-fixture.ts";
 import type { CrashPoint } from "./removal-crash-child.ts";
 import { claim, removalContext, withWorkspace, workspace } from "./removal-fixture.ts";
@@ -141,6 +141,15 @@ for (const end of ["die", "finish"] as const)
       await withLocalFixture(
         { parent, services: "  web:\n    type: nginx\n", routes: false, database: true },
         async (next) => {
+          if (end === "die") {
+            const reads = await Effect.runPromise(next.provide(openLocalWorkspaceReads(next.projectRoot)));
+            const status = await Effect.runPromise(next.provide(reads.status(workspace)));
+            expect(status.pending).toMatchObject({ method: "remove", delivery: "unfinished" });
+            const waited = await Effect.runPromise(
+              next.provide(reads.status(workspace, Object(stop).context.receipt.requestId)),
+            );
+            expect(waited.pending?.method).toBe("stop");
+          }
           const { removed, row } = removalContext(next, folder);
           const { result } = await removed();
           expect(result.receipt).toMatchObject({ method: "remove", delivery: "settled" });

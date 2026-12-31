@@ -372,6 +372,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "data-mover/src/forget-snapshot.ts",
+      "engine/src/operations/snapshot-forget.ts",
       "data-mover/src/snapshot-retention.ts",
       "plugins/sql/src/actions.ts",
       "plugins/sql/src/checked-execution.ts",
@@ -1510,6 +1512,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-full-stack",
+    guide: "templates/full-stack/README.mdx",
+    sources: ["templates/full-stack/template.yml", "templates/full-stack/files/**"],
   },
   {
     feature: "template-ghost-theme",

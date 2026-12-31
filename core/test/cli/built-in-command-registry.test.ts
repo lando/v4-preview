@@ -64,9 +64,11 @@ describe("built-in command registry contract", () => {
     ).toEqual([
       "apps:create",
       "apps:init",
+      "apps:workspace:export",
       "meta:install",
       "meta:setup",
       "meta:shellenv",
+      "meta:snapshots:forget",
       "meta:templates:trust",
       "meta:uninstall",
     ]);
@@ -80,6 +82,7 @@ describe("built-in command registry contract", () => {
     const registry = await import("../../src/cli/built-in-command-registry.ts");
 
     expect(registry.resolveBuiltInCommand("workspace:create")?.id).toBe("apps:workspace:create");
+    expect(registry.resolveBuiltInCommand("workspace:export")?.id).toBe("apps:workspace:export");
     expect(registry.resolveBuiltInCommand("workspace:fetch")?.id).toBe("apps:workspace:fetch");
     expect(registry.resolveBuiltInCommand("workspace:list")?.id).toBe("apps:workspace:list");
     expect(registry.resolveBuiltInCommand("workspace:remove")?.id).toBe("apps:workspace:remove");
@@ -88,6 +91,7 @@ describe("built-in command registry contract", () => {
     expect(registry.resolveBuiltInCommand("workspace:stop")?.id).toBe("apps:workspace:stop");
     for (const [id, bootstrap] of [
       ["apps:workspace:create", "app"],
+      ["apps:workspace:export", "minimal"],
       ["apps:workspace:fetch", "minimal"],
       ["apps:workspace:list", "minimal"],
       ["apps:workspace:remove", "app"],

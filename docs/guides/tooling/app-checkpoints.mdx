@@ -184,6 +184,8 @@ Taking or restoring a checkpoint never finishes an interrupted deletion. If a ch
 
 When a snapshot records which container engine saved it, Lando checks that engine before restoring or removing the checkpoint. A matching image on a different engine isn't enough. If this check fails, the checkpoint stays listed and its snapshots stay protected. Reconnect the original engine and retry.
 
+If a provider only lists images and removal stops before Lando records confirmation, an empty list can't prove deletion. Keep the record. Retry removal only if the original provider can verify the exact image is present. You can't use `snapshots:forget` to bypass a pending checkpoint removal.
+
 Already deleted the app folder? [Use `lando apps:gc` to find its backups and delete just those copies](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder). If that cleanup stops partway through and the folder comes back, `checkpoint:list` and `checkpoint:prune` skip the checkpoints awaiting cleanup.
 
 A checkpoint is built from the same snapshots [`db:snapshot`](./db-import-export.mdx#take-and-restore-a-snapshot) takes, and it protects them. `lando db:snapshots:prune` and the automatic cleanup of recovery snapshots skip any snapshot a checkpoint still uses, even with `--keep-latest 0`. Removing a checkpoint deletes its snapshots unless another checkpoint also uses them.

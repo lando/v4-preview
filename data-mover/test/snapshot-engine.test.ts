@@ -206,6 +206,10 @@ test.each(["unsupported", "startup failed", "unknown", "absent", "write failed"]
         f.mover(provider, storage, registry).removeSnapshot(snapshotHandle(info)).pipe(Effect.result),
       );
       expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+      if (scenario === "absent")
+        expect(result).toMatchObject({
+          failure: { remediation: expect.stringContaining("snapshots:forget ID --store STORE --dry-run") },
+        });
       expect(inspected).toBe(scenario !== "startup failed" && scenario !== "unsupported");
       expect(f.removals).toEqual([]);
       expect(await run(f.mover().listSnapshots({}))).toEqual([info]);

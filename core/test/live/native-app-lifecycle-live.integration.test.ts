@@ -6,6 +6,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { Effect, Schema } from "effect";
 
 import { binary, infoEnvelope, spawnRouteCommand, succeeded } from "./route-cli-live-support.ts";
+import { exerciseMissingRoot, requireWindowsMachine } from "./windows-missing-root.ts";
 
 // Setup must already have run on this host. Opting in makes a missing engine a failure, not a skip.
 const provider = Schema.decodeUnknownSync(Schema.UndefinedOr(Schema.Literals(["lando", "docker"])))(
@@ -46,6 +47,13 @@ test.skipIf(provider === undefined)(
         { guideId: "native-app-lifecycle-live", scenarioId: "app", render: false, e2eEnv },
         (scenario) =>
           Effect.gen(function* () {
+            const managedWindows = process.platform === "win32" && provider === "lando";
+            const machine =
+              managedWindows && process.env.GITHUB_JOB === "provider-integration-windows-x64"
+                ? yield* Effect.promise(requireWindowsMachine)
+                : undefined;
+            if (managedWindows && !machine)
+              console.warn("Skipping missing-root cleanup outside the disposable Windows CI job.");
             const lando = (args: readonly string[], timeoutMs: number) =>
               scenario.runCli(args, { timeoutMs }).pipe(
                 Effect.map((result) => {
@@ -97,7 +105,7 @@ test.skipIf(provider === undefined)(
             );
 
             yield* lando(["start", "--trust-project"], 300_000);
-            if (process.platform === "win32" && provider === "lando") {
+            if (managedWindows) {
               // The file checks below must exercise Mutagen's private Docker CLI transport on Windows.
               const { result } = Schema.decodeUnknownSync(infoEnvelope)(
                 yield* lando(["info", "--format=json"], 60_000),
@@ -126,13 +134,22 @@ test.skipIf(provider === undefined)(
             yield* expectServed("from the container");
             expect(yield* exec("cat /data/proof")).toContain("kept");
 
+            if (machine) {
+              yield* exerciseMissingRoot(machine, name, scenario.testDir);
+              yield* expectServed("from the container");
+              expect(yield* exec("cat /data/proof")).toContain("kept");
+              expect(yield* page).toBe("from the container");
+            }
+
             yield* lando(["destroy", "--yes"], 120_000);
             destroyed = true;
             expect(yield* resources).toEqual({ containers: [], volumes: [], networks: [] });
             expect(yield* page).toBe("from the container");
           }),
-      ),
+        // Interrupt and reap CLI children before Bun abandons the test. Leave
+        // time for bounded ownership probes and the original app finalizer.
+      ).pipe(Effect.timeout("14 minutes")),
     );
   },
-  900_000,
+  19 * 60_000,
 );

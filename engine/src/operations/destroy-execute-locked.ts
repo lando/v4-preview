@@ -359,7 +359,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         const missing = yield* plan.missingStart.removeTargets;
         volumesRemoved = addVolumeRemovalCounts(volumesRemoved, missing.volumesRemoved);
         recordSkipped(missing.skipped);
-        yield* plan.missingStart.complete;
+        // A changed target was left in place. Keep its journal as ownership evidence.
+        if (missing.skipped.length === 0) yield* plan.missingStart.complete;
         const kept = plan.missingStart.kept;
         if (kept !== undefined)
           yield* publishCommandWarnings([

@@ -10,7 +10,29 @@ import {
   snapshotGcOptionsFromInput,
 } from "../../src/cli/command-specs/meta-basic";
 import { orphanedSnapshotsDoctor } from "../../src/cli/commands/doctor-orphaned-snapshots";
-import { renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc";
+import { renderSnapshotForget, renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc";
+
+test("a record preview names the image at risk without claiming it exists", () => {
+  const output = renderSnapshotForget({
+    id: "point",
+    app: "shop",
+    store: "files",
+    ownerKey: "a".repeat(64),
+    digest: "sha256:image",
+    forgotten: false,
+    imageStatus: "unknown",
+  });
+  for (const phrase of [
+    "Preview only",
+    "record point",
+    "store files",
+    "shop",
+    "restore list",
+    "sha256:image may remain",
+    "snapshots:gc --prune",
+  ])
+    expect(output).toContain(phrase);
+});
 
 const orphan: VolumeSnapshotArtifact = {
   ref: { provider: "test", id: "orphan", digest: "sha256:orphan", sizeBytes: 1024, format: "native" },
@@ -66,6 +88,45 @@ test("GC renders empty, report and removal results while preserving the full mac
   expect(metaSnapshotsGcSpec.resultSchema).toBe(SnapshotGcReport);
 });
 
+test("GC reports an incomplete check when every provider is unavailable", () => {
+  const output = renderSnapshotGcReport({
+    providers: [{ provider: "idle", status: "unavailable", orphans: [] }],
+    totalCount: 0,
+    totalBytes: 0,
+    removedCount: 0,
+    prune: false,
+  });
+  expect(output).toContain("Snapshot image check incomplete");
+  expect(output).toContain("idle");
+  expect(output).not.toContain("No orphaned snapshots");
+});
+
+test("partial GC reports completed removals without attributing the full inventory size to them", async () => {
+  const report: SnapshotGcReport = {
+    providers: [
+      {
+        provider: "test",
+        status: "failed",
+        error: "image removal failed",
+        orphans: [
+          { provider: "test", id: "one", sizeBytes: 1024, createdAt: orphan.createdAt },
+          { provider: "test", id: "two", sizeBytes: 2048, createdAt: orphan.createdAt },
+        ],
+      },
+    ],
+    totalCount: 2,
+    totalBytes: 3072,
+    removedCount: 1,
+    prune: true,
+  };
+  const failure = await Effect.runPromise(Effect.flip(failOnFailedProvider(report)));
+  for (const message of [renderSnapshotGcReport(report), failure.message]) {
+    expect(message).toContain("Removed 1 of 2 orphaned snapshot images");
+    expect(message).toContain("image removal failed");
+    expect(message).not.toContain("3 KiB");
+  }
+});
+
 test("doctor passes when no orphaned images exist", async () => {
   expect(await runDoctor([])).toMatchObject([
     { name: "orphaned-volume-snapshots", status: "pass", context: { count: "0", size: "0 B" } },
@@ -98,8 +159,12 @@ test("GC fails with a tagged error when a provider could not be checked or clean
     totalCount: 0,
     totalBytes: 0,
     removedCount: 0,
-    prune: true,
+    prune: false,
   };
+  const output = renderSnapshotGcReport(report);
+  expect(output).toContain("Snapshot image check incomplete");
+  expect(output).toContain("broken: image listing failed");
+  expect(output).not.toContain("No orphaned snapshots");
   const result = await Effect.runPromise(Effect.result(failOnFailedProvider(report)));
   expect(result).toMatchObject({
     _tag: "Failure",

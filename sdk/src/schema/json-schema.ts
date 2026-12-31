@@ -118,6 +118,7 @@ import { ShareStopAppResult, TunnelSession } from "./tunnel.ts";
 import {
   WorkspaceAction,
   WorkspaceClaim,
+  WorkspaceExport,
   WorkspaceFetch,
   WorkspaceHeadroom,
   WorkspaceInfo,
@@ -266,6 +267,7 @@ const rawPublicSchemaRegistry = schemaRegistry({
   ConfigLintResult,
   WorkspaceAction,
   WorkspaceClaim,
+  WorkspaceExport,
   WorkspaceFetch,
   WorkspaceHeadroom,
   WorkspaceInfo,

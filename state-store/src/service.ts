@@ -39,6 +39,13 @@ const invalidLockOptionsError = (operation: string, path?: string): StateStoreEr
       "Use a finite lock wait from 0 to 600000 milliseconds and, if setting a mode, use exclusive or shared.",
   });
 
+const ignoreMissing = (action: Effect.Effect<void, StateStoreError>) =>
+  Effect.catchIf(
+    action,
+    (error) => isErrnoCode(error.cause, "ENOENT"),
+    () => Effect.void,
+  );
+
 const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucketBackend => ({
   readBytes: (file, operation) =>
     Effect.tryPromise({
@@ -59,12 +66,7 @@ const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucke
     Effect.tryPromise({
       try: () => Bun.file(file).delete(),
       catch: (cause) => ioError("remove", file, cause),
-    }).pipe(
-      Effect.catchIf(
-        (error) => isErrnoCode(error.cause, "ENOENT"),
-        () => Effect.void,
-      ),
-    ),
+    }).pipe(ignoreMissing),
   exists: (file) =>
     Effect.tryPromise({
       try: () => stat(file),
@@ -77,7 +79,10 @@ const makeDiskBucketBackend = (privateFileAccess: PrivateFileAccess): StateBucke
       ),
     ),
   quarantine: (file, now) =>
-    Effect.promise(() => rename(file, `${file}.corrupt-${now}`).catch(() => undefined)),
+    Effect.tryPromise({
+      try: () => rename(file, `${file}.corrupt-${now}`),
+      catch: (cause) => ioError("quarantine", file, cause),
+    }).pipe(ignoreMissing),
   withLock: (file, operation, body) => withAdvisoryLockUsing(privateFileAccess)(file, operation, body),
 });
 

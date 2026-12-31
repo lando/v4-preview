@@ -104,7 +104,7 @@ These catalog types accept a non-empty `extraArgs:` list on a Lando-owned launch
 | `redis` | port, `persist:`, `creds.password` | `--maxmemory`, `--maxmemory-policy` |
 | `valkey` | port, append-only persistence | same style as Redis |
 | `memcached` | port | `-m`, `-c` |
-| `minio` | API and console bind addresses | server flags after the image entrypoint |
+| `minio` | API and console bind addresses | `--quiet` |
 | `postgres` | planned port, `configFiles.server`, `conf:`, `-D`, `-c data_directory=...` | a setting that has to win over `conf:`, such as `-c max_connections=200` |
 | `mysql` | planned port, `configFiles.server`, `cnf:`, `--datadir` | a flag that has to win over `cnf:`, such as `--max-connections=77` |
 | `mariadb` | planned port, `configFiles.server`, `cnf:`, `--datadir` | same as MySQL |

@@ -44,6 +44,7 @@ import {
   checkpointLabel,
   linkedPath,
   prepareRecoveryRefusals,
+  standaloneId,
 } from "./fixtures/recovery-refusals.ts";
 import { makePoweroffFixture } from "./poweroff-support.ts";
 
@@ -384,6 +385,14 @@ const commands: Readonly<
     prepare: () => inApp("meta:global:rebuild"),
   },
   "meta:plugin:remove": { argv: ["@acme/plugin-demo"], steps: [/./u], prepare: pluginRemove },
+  "meta:snapshots:forget": {
+    argv: [standaloneId, "--store", "files"],
+    steps: [/./u],
+    prepare: async () => {
+      await recovery.prepareStandalone();
+      return checkpoint("meta:snapshots:forget");
+    },
+  },
   "meta:snapshots:gc": { argv: ["--prune"], steps: [/./u], prepare: snapshotsGc },
 };
 
@@ -498,3 +507,34 @@ test("app:rebuild with named services lists each one and the services they depen
   });
   expect(after).toEqual(before);
 });
+
+test.each(["--dry-run", "--yes"])(
+  "meta:snapshots:forget %s targets only the selected record",
+  async (flag) => {
+    const { result, asked, before, after } = await invoke("meta:snapshots:forget", {
+      argv: [flag, "--format=json"],
+      answer: false,
+    });
+    const { owner, store, digest } = recovery.standalone;
+    expect(asked).toEqual([]);
+    expect(result).toMatchObject({
+      _tag: "Success",
+      success: {
+        id: standaloneId,
+        store: store.store,
+        ownerKey: owner.ownerKey,
+        digest,
+        forgotten: flag === "--yes",
+        imageStatus: "unknown",
+      },
+    });
+    if (flag === "--dry-run") expect(after).toEqual(before);
+    else {
+      const remaining = await recovery.checkpointState();
+      expect(remaining.snapshots.some((entry) => entry.id === standaloneId)).toBe(false);
+      expect(remaining.checkpoints.checkpoints.map(({ id }) => id)).toEqual([checkpointId]);
+      expect(remaining.snapshots.map(({ checkpointRefs }) => checkpointRefs)).toEqual([[checkpointId]]);
+    }
+  },
+  30_000,
+);

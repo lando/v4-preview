@@ -219,7 +219,12 @@ export function removeCatalogSnapshot(
           }
           const observed = yield* recording.inspectVolumeSnapshot(native).pipe(mapFailures(failure));
           if (observed.status !== "present")
-            return yield* Effect.fail(failure("The original snapshot engine could not be established."));
+            return yield* new DataTransferError({
+              operation: "removeVolumeSnapshot",
+              message: `Snapshot ${info.id} is missing on this engine. Its original engine is unknown.`,
+              remediation:
+                "Keep the record if you need the data. If you no longer need a standalone snapshot, review `lando snapshots:forget ID --store STORE --dry-run` in its app folder. Forgetting releases image protection.",
+            });
           native = { ...native, engine: observed.engine };
           // A retry after an interrupted DELETE can prove absence only on this engine.
           cleanup = { ...info, native };

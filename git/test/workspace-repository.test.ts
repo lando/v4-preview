@@ -18,6 +18,7 @@ import {
   createWorkspaceRepository,
   discardUnfinishedWorkspace,
   findWorkspaceRepository,
+  inspectWorkspaceFolder,
   requireCompleteHistory,
 } from "@lando/git/workspace-repository";
 import { pinGitWorktree } from "@lando/git/worktree-pin";
@@ -92,6 +93,31 @@ const refsOf = async (f: Fixture, workspace: string) =>
   (await inContainer(f, workspace, "for-each-ref", "--format=%(refname)")).split("\n");
 
 describe.skipIf(git === null)("workspace repositories", () => {
+  test("folder inspection checks the token without following replacement links", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "first");
+      const pin = await create(f, source, { commit: f.commit(source) });
+      const inspect = () => run(inspectWorkspaceFolder(pin, token));
+      expect(await inspect()).toBe("present");
+      const gitDir = join(pin.root, ".git");
+      const marker = join(gitDir, "lando-workspace");
+      await rm(marker);
+      expect(await inspect()).toBe("unverified");
+      await writeFile(marker, `${token}\n`);
+      await rename(gitDir, join(f.root, "metadata"));
+      await mkdir(gitDir);
+      await writeFile(marker, `${token}\n`);
+      expect(await inspect()).toBe("replaced");
+      await rename(gitDir, join(f.root, "replacement"));
+      await symlink(join(f.root, "metadata"), gitDir, "junction");
+      expect(await inspect()).toBe("replaced");
+      await rename(pin.root, join(f.root, "moved"));
+      expect(await inspect()).toBe("missing");
+      await symlink(join(f.root, "moved"), pin.root, "junction");
+      expect(await inspect()).toBe("replaced");
+    }));
+
   test.each(hasReftable ? ["sha1", "sha256", "reftable"] : ["sha1", "sha256"])(
     "outlives its %s project and runs nothing the project's Git config names",
     (format) =>

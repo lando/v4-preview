@@ -33,12 +33,6 @@ export type RemovalRefusal = {
 
 export type NamedCommit = { readonly name: string; readonly commit: string };
 
-// What `fetchWorkspaceCommits` answers when the project, not the workspace, is in the way.
-const refTaken = "Delete that ref in the project";
-const projectDamaged = "The project has lost";
-
-const stashIndex = (name: string) => Number(/^stash@\{(\d+)\}$/u.exec(name)?.[1] ?? -1);
-
 const managedLocal = ".lando.local.yml";
 
 /** A command line has a limited length. The next run names the files that are left. */
@@ -103,48 +97,22 @@ export const unbornRefusal = ({ name, root }: WorkspaceFolder, branch: string): 
 
 const sentence = (text: string) => (/[.!?]$/u.test(text) ? text : `${text}.`);
 
-/** Says how to let go of commits that no fetch can bring, one name at a time. */
+/** Stash positions change on a push, and even a project ref that blocked a fetch can move.
+ * Keep the repository instead of telling the person to delete a name that can now mean other work. */
 export const unmergedRefusal = (
-  { name, root }: WorkspaceFolder,
-  project: { readonly root: string; readonly ref: string },
+  { name, root, kept }: Omit<RemovalPlace, "saved">,
   commits: readonly NamedCommit[],
   /** Why each of the commits that stay behind could not come. */
   failed: ReadonlyMap<string, string>,
 ): RemovalRefusal => {
   const left = commits.filter(({ commit }) => failed.has(commit));
   const reasons = left.slice(0, 3).map((item) => `${item.name}: ${sentence(failed.get(item.commit) ?? "")}`);
-  const text = `Some commits of workspace ${name} cannot be brought into the project. ${reasons.join(" ")}`;
-  const items = left.map((item) => item.name);
-  const inProject = `${gitIn(project.root)}`;
-  const taken = left.filter(({ commit }) => failed.get(commit)?.includes(refTaken));
-  if (taken.length > 0)
-    return {
-      reason: "unmerged",
-      message: text,
-      items,
-      commands: taken.map(
-        ({ commit }) => `${inProject} update-ref -d ${shellArg(`${project.ref}.${commit}`)}`,
-      ),
-    };
-  if (left.every(({ commit }) => failed.get(commit)?.startsWith(projectDamaged)))
-    return { reason: "unmerged", message: text, items, commands: [`${inProject} fsck`] };
-  const newestStash = commits.find((item) => item.name === "stash@{0}");
-  const deleteName = (item: string) => {
-    if (item.startsWith("stash@")) return `reflog delete --updateref --rewrite ${shellArg(`refs/${item}`)}`;
-    if (item === "refs/stash" && newestStash !== undefined && !failed.has(newestStash.commit))
-      return `update-ref refs/stash ${newestStash.commit}`;
-    return `update-ref -d ${shellArg(item)}`;
-  };
+  const keep = keepFolder(root, kept);
   return {
     reason: "unmerged",
-    message: `${text} The commands below delete these names in the workspace, and what only they lead to is lost with it.`,
-    items,
-    commands: left
-      .map((item) => item.name)
-      // Deleting a stash renumbers the older ones.
-      .sort((a, b) => stashIndex(b) - stashIndex(a))
-      .slice(0, pathsPerCommand)
-      .map((item) => `${gitIn(root)} ${deleteName(item)}`),
+    message: `Some commits of workspace ${name} cannot be brought into the project. ${reasons.join(" ")} ${keep.advice}`,
+    items: left.map(({ name }) => name),
+    commands: keep.commands,
   };
 };
 
