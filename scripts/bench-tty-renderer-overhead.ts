@@ -54,7 +54,7 @@ type DispatchTiming = {
   readonly lastOutputToExitMs: number;
 };
 
-const measureOne = async (input: {
+export const measureDispatch = async (input: {
   readonly cmd: ReadonlyArray<string>;
   readonly cwd: string;
   readonly env: NodeJS.ProcessEnv;
@@ -98,6 +98,8 @@ const measureOne = async (input: {
     cmd: [...input.cmd],
     cwd: input.cwd,
     env: input.env,
+    timeout: 60_000,
+    killSignal: "SIGKILL",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -132,8 +134,8 @@ export const runTtyOverheadBenchmark = async (
     const tty: DispatchTiming[] = [];
     const input = { cmd: [options.binary, ...TTY_OVERHEAD_COMMAND], cwd: sandbox, env };
     for (let index = 0; index < runs; index += 1) {
-      piped.push(await measureOne({ ...input, tty: false }));
-      tty.push(await measureOne({ ...input, tty: true }));
+      piped.push(await measureDispatch({ ...input, tty: false }));
+      tty.push(await measureDispatch({ ...input, tty: true }));
     }
     return {
       command: TTY_OVERHEAD_COMMAND,

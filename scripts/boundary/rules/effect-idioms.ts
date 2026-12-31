@@ -3,8 +3,8 @@ import ts from "@typescript/typescript6";
 import type { BoundaryRule } from "../types.ts";
 import { CORE_AND_PLUGIN_SOURCE_ROOTS } from "../workspace-roots.ts";
 
-// These shipped roots get only the mapError ban; the other idioms predate them and stay scoped to core and plugins.
-const mapErrorOnlyPrefixes = ["container-runtime/src/", "sdk/src/"] as const;
+// These shipped roots get only the timer and mapError checks; the other idioms predate them and stay scoped to core and plugins.
+const limitedIdiomsPrefixes = ["container-runtime/src/", "sdk/src/", "core/bin/"] as const;
 
 const unwrap = (expression: ts.Expression): ts.Expression => {
   if (
@@ -83,10 +83,68 @@ const exported = (node: ts.Node): boolean => {
   );
 };
 
+// Native I/O adapters can own a timer when they release it explicitly. Match
+// symbols, not spellings: cleanup in another callback may close over the handle,
+// and an unrelated timer with the same local name must not excuse a leak.
+const checkTimers = (
+  source: ts.SourceFile,
+  checker: ts.TypeChecker,
+  report: (node: ts.Node, detail: string) => void,
+) => {
+  if (!/set(?:Timeout|Interval)|["'](?:node:)?timers["']/u.test(source.text)) return;
+  const timers = new Map<ts.CallExpression, ts.Symbol | undefined>();
+  const released = new Set<ts.Symbol>();
+  const api = (expression: ts.Expression) => {
+    const callee = unwrap(expression);
+    if (ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee) === undefined) return callee.text;
+    if (
+      (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) &&
+      ts.isIdentifier(callee.expression) &&
+      ["global", "globalThis"].includes(callee.expression.text) &&
+      !checker.getSymbolAtLocation(callee.expression)?.declarations?.length
+    ) {
+      if (ts.isPropertyAccessExpression(callee)) return callee.name.text;
+      if (ts.isStringLiteralLike(callee.argumentExpression)) return callee.argumentExpression.text;
+    }
+    return importedPath(callee, checker)?.match(/^(?:node:)?timers\/(\w+)$/u)?.[1];
+  };
+  const release = (target: ts.Expression) => {
+    const handle = unwrap(target);
+    if (ts.isCallExpression(handle)) timers.delete(handle);
+    else if (ts.isIdentifier(handle)) {
+      const symbol = checker.getSymbolAtLocation(handle);
+      if (symbol) released.add(symbol);
+    }
+  };
+  const visit = (node: ts.Node) => {
+    ts.forEachChild(node, visit);
+    if (!ts.isCallExpression(node)) return;
+    const name = api(node.expression);
+    if (name === "setTimeout" || name === "setInterval") {
+      const parent = node.parent;
+      const handle = ts.isVariableDeclaration(parent)
+        ? parent.name
+        : ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          ? parent.left
+          : undefined;
+      timers.set(node, handle && ts.isIdentifier(handle) ? checker.getSymbolAtLocation(handle) : undefined);
+    } else if ((name === "clearTimeout" || name === "clearInterval") && node.arguments[0]) {
+      release(node.arguments[0]);
+    } else if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "unref") {
+      release(node.expression.expression);
+    }
+  };
+  visit(source);
+  for (const [timer, handle] of timers) {
+    if (!handle || !released.has(handle))
+      report(timer, "Unmanaged timer; use Effect timing, clear the handle on release, or call .unref()");
+  }
+};
+
 export const effectIdiomsRule = {
   id: "effect-idioms",
   scope: {
-    roots: [...CORE_AND_PLUGIN_SOURCE_ROOTS, "container-runtime/src", "sdk/src"],
+    roots: [...CORE_AND_PLUGIN_SOURCE_ROOTS, "container-runtime/src", "sdk/src", "core/bin"],
     extensions: [".ts"],
     excludeDirNames: ["dist", "node_modules"],
     excludeTestFiles: true,
@@ -109,6 +167,8 @@ export const effectIdiomsRule = {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         context.report(file.relativePath, line + 1, detail);
       };
+      if (!file.relativePath.includes("/test/") && !file.relativePath.includes("/testing/"))
+        checkTimers(source, checker, report);
       const importsEffect = source.statements.some(
         (statement) =>
           ts.isImportDeclaration(statement) &&
@@ -145,7 +205,7 @@ export const effectIdiomsRule = {
             );
           }
         }
-        if (mapErrorOnlyPrefixes.some((prefix) => file.relativePath.startsWith(prefix))) {
+        if (limitedIdiomsPrefixes.some((prefix) => file.relativePath.startsWith(prefix))) {
           ts.forEachChild(node, visit);
           return;
         }
