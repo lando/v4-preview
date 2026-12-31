@@ -5,12 +5,19 @@ import type {
   AppPlan,
   AppPlanBase,
   AppliedAppPlan,
+  FileSyncSessionInfo,
   LandoCommandWarning,
   PreparedFileSyncTarget,
   ServiceName,
 } from "@lando/sdk/schema";
-import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import {
+  EventService,
+  type FileSyncError,
+  RouterService,
+  RuntimeProviderRegistry,
+  StateStore,
+} from "@lando/sdk/services";
+import { DateTime, Effect, Option } from "effect";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
@@ -37,23 +44,25 @@ import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
 import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
+import { requireAcquiredCheckpointImages } from "./checkpoint-seed-image.ts";
 import { claimAppDataIdentity, claimDataIdentityBeforeRetirement } from "./data-identity-claim.ts";
 import { reconcileDesiredDataIdentity } from "./data-identity-reconcile.ts";
 import { assessDataVersions } from "./data-version-admission.ts";
 import { type DataUpgrade, awaitsImage, withContracts } from "./data-version-types.ts";
-import { hasActiveStep } from "./event-step-availability.ts";
+import { EVENTS_BEFORE_FIRST_BUILD, hasActiveStep, stepsCanPrepareBuild } from "./event-step-availability.ts";
 import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
 import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
 import { requirePendingStartScope, sameStartSelection } from "./pending-start-scope.ts";
+import { findBuildInputIssues, requireBuildInputs } from "./preflight-build-inputs.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
 import { renamedFolderWarnings } from "./renamed-folder-warning.ts";
 import { type SecretCheck, makeSecretCheck, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
-import type { StartManagedScope } from "./start-file-sync.ts";
+import { type StartManagedScope, fileSyncSessionFailure } from "./start-file-sync.ts";
 import { rotateChangedFileSync } from "./start-file-sync-rotation.ts";
 import {
   type StartAppError,
@@ -73,7 +82,11 @@ import {
 } from "./storage-reset-approval.ts";
 import { selectionRequired } from "./storage-reset-refusals.ts";
 import type { StorageResetSelection } from "./storage-reset-selection.ts";
-import { retireSupersededRealizations, validateSelectedRename } from "./superseded-realizations.ts";
+import {
+  refuseUnfinishedRename,
+  retireSupersededRealizations,
+  validateSelectedRename,
+} from "./superseded-realizations.ts";
 import {
   type JudgeAcquired,
   type JudgeBuilt,
@@ -86,6 +99,7 @@ import {
   publishPlacementVolumeTransitionNotices,
   withVolumeTransitionNotices,
 } from "./volume-transition-notice.ts";
+import { requireWorktreeLaunch } from "./worktree-seed-guard.ts";
 
 const admitted: unique symbol = Symbol("admitted app activation");
 
@@ -101,6 +115,7 @@ interface AdmittedBase {
   readonly secrets: SecretCheck;
   /** What a restart or rebuild finishes while the app still runs, so its failure stops nothing. */
   readonly beforeStop: BeforeStop;
+  readonly recheckFileSync: Effect.Effect<void, FileSyncError>;
   /** Retries database images admission could not acquire and judges them, before anything stops. */
   readonly acquireImages: ReturnType<JudgeAcquired>;
   /** Judges the database images a build made, before anything stops. */
@@ -133,15 +148,12 @@ export interface AdmittedServices extends AdmittedBase {
 export type AdmittedStartServices = AdmittedServices & { readonly storageReset?: undefined };
 export type AdmittedStorageResetServices = AdmittedServices & { readonly storageReset: AdmittedStorageReset };
 
-/** Events that a start runs after it replaces file sync or retires a renamed app, and before its apply. */
-const EVENTS_BEFORE_APPLY = ["pre-init", "post-init", "pre-start"] as const;
-
 /**
  * Whether an event step, or the build of a service that starts earlier, can still write the file of a
  * secret. The start then leaves files to its check after `pre-start`.
  */
 const startCanWriteFiles = (plan: AppPlan, waves: AdmittedBase["waves"]) =>
-  waves.length > 1 || EVENTS_BEFORE_APPLY.some((event) => hasActiveStep(plan, event));
+  waves.length > 1 || EVENTS_BEFORE_FIRST_BUILD.some((event) => hasActiveStep(plan, event));
 
 const makeBeforeStop = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlan;
@@ -232,6 +244,7 @@ function activate<A, E, R, TE, TR>(
             { capabilities: "live", purpose: "create" },
           );
           let plan = target.plan;
+          const verifySeed = target.app.kind === "user" ? yield* requireWorktreeLaunch(plan) : Effect.void;
           if (target.app.kind === "user" && target.landofile)
             yield* publishRecipeOptionWarnings(target.landofile);
           let scoped = false;
@@ -267,6 +280,9 @@ function activate<A, E, R, TE, TR>(
             default:
               return request satisfies never;
           }
+          // A step can still write them. The build itself then says what it can't read.
+          if (!stepsCanPrepareBuild(plan, request.operation))
+            yield* requireBuildInputs(yield* findBuildInputIssues(selectedPlan, target), target);
           const waves = yield* activationWaves(selectedPlan);
           yield* requireSelectableRouter(plan);
           const routeError = routeUrlRouterError(plan, yield* RouterService);
@@ -411,6 +427,25 @@ function activate<A, E, R, TE, TR>(
                   : undefined,
             }),
           );
+          const preflightRelaunch = Effect.gen(function* () {
+            const stop = yield* preflightStopApp(target, { evidence: "applied" });
+            const { appliedFileSync, maybeFileSync } = stop;
+            if (appliedFileSync.status !== "accelerated" || Option.isNone(maybeFileSync))
+              return { stop, recheck: Effect.void };
+            const check = Effect.fnUntraced(function* (sessions: readonly FileSyncSessionInfo[]) {
+              for (const session of sessions) {
+                if (scoped && !Object.hasOwn(selectedPlan.services, session.service)) continue;
+                const failure = fileSyncSessionFailure(appliedFileSync.engineId, session);
+                if (failure !== undefined) return yield* Effect.fail(failure);
+              }
+            });
+            yield* check(stop.sessions);
+            // Image acquisition and builds can outlast the session we just observed.
+            const recheck = Effect.suspend(() => maybeFileSync.value.listSessions({ app: target.app })).pipe(
+              Effect.flatMap(check),
+            );
+            return { stop, recheck };
+          });
           const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {
             if (!scoped && placement.superseded.length > 0) {
               yield* checkAllSecrets;
@@ -431,8 +466,19 @@ function activate<A, E, R, TE, TR>(
           // Rotation and retirement can replace the original too. Hold their volumes before capture.
           const { offlineChecks, dataUpgrades, unverified } = assessment;
           const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
-          // An offline check of a relaunch can stop the services that use the volume.
-          if (request.operation !== "start" && offlineChecks.length > 0) yield* beforeStop;
+          // Offline checks can stop volume users, and retirement can remove old containers.
+          // Both happen before the regular relaunch preflight sees the post-retirement state.
+          if (
+            request.operation !== "start" &&
+            (offlineChecks.length > 0 || placement.superseded.length > 0)
+          ) {
+            yield* refuseUnfinishedRename(target.app, placement.superseded);
+            const { recheck } = yield* preflightRelaunch;
+            if (offlineChecks.length > 0) {
+              yield* beforeStop;
+              yield* recheck;
+            }
+          }
           const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
           const capture =
             (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) ||
@@ -467,6 +513,7 @@ function activate<A, E, R, TE, TR>(
               yield* claimAppDataIdentity(target);
               // The claim makes the next start look like any other, so the warning cannot wait for this one.
               yield* publishCommandWarnings(folderWarnings);
+              let recheckFileSync: Effect.Effect<void, FileSyncError> = Effect.void;
               let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
               switch (request.operation) {
                 case "start":
@@ -478,8 +525,9 @@ function activate<A, E, R, TE, TR>(
                   break;
                 case "restart":
                 case "rebuild": {
-                  const stopPreflight = yield* preflightStopApp(target, { evidence: "applied" });
-                  yield* preflightStartAppDrain(target, stopPreflight);
+                  const { stop, recheck } = yield* preflightRelaunch;
+                  recheckFileSync = recheck;
+                  yield* preflightStartAppDrain(target, stop);
                   break;
                 }
                 default:
@@ -539,6 +587,7 @@ function activate<A, E, R, TE, TR>(
                 prepareUpgrade,
                 secrets,
                 beforeStop,
+                recheckFileSync,
                 acquireImages: retryDatabaseImages({
                   provider,
                   services: images.failed,
@@ -582,21 +631,34 @@ function activate<A, E, R, TE, TR>(
             stateStore,
             // Nothing below may open a volume whose restore was cut short.
             body: () =>
-              finishInterruptedRestores({
-                provider,
-                stateStore,
-                plans: [
-                  plan,
-                  ...(placement.plan === undefined ? [] : [placement.plan]),
-                  ...placement.superseded,
-                ],
-                discarded: discardedStores,
-                returning,
-                // These stop their services themselves, unless an offline version check comes first.
-                leaveToRelaunch:
-                  (request.operation !== "start" || resetSelection !== undefined) &&
-                  offlineChecks.length === 0,
-              }).pipe(Effect.andThen(launch())),
+              verifySeed.pipe(
+                Effect.andThen(
+                  requireAcquiredCheckpointImages({
+                    plan: selectedPlan,
+                    contracts: images.contracts,
+                    stateStore,
+                    discarded: discardedStores,
+                  }),
+                ),
+                Effect.andThen(
+                  finishInterruptedRestores({
+                    provider,
+                    stateStore,
+                    plans: [
+                      plan,
+                      ...(placement.plan === undefined ? [] : [placement.plan]),
+                      ...placement.superseded,
+                    ],
+                    discarded: discardedStores,
+                    returning,
+                    // These stop their services themselves, unless an offline version check comes first.
+                    leaveToRelaunch:
+                      (request.operation !== "start" || resetSelection !== undefined) &&
+                      offlineChecks.length === 0,
+                  }),
+                ),
+                Effect.andThen(launch()),
+              ),
           }).pipe(withIdCollisionAdvice(target, provider), withAuthoredServices);
         }),
       ),

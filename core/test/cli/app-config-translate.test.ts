@@ -137,6 +137,54 @@ const failureValue = (
 };
 
 describe("appConfigTranslate", () => {
+  test.each([{ list: true }, { detect: true }, { to: "other" }])(
+    "rejects PHP restoration outside Lando 3 to Lando 4 conversion: %j",
+    async (options) => {
+      const exit = await runExit(appConfigTranslate({ ...options, restorePhpExtensions: true }));
+      expect(failureValue(exit)?.message).toContain("requires a Lando 3 to Lando 4 conversion");
+    },
+  );
+
+  test("requires the selected translator to be lando3 for PHP restoration", async () => {
+    const cwd = await makeAppDir("name: demo\n");
+    const translators = withEncoder([makeTranslator("other", { name: "demo" })]);
+    const exit = await runExit(appConfigTranslate({ cwd, translators, restorePhpExtensions: true }));
+    expect(failureValue(exit)?.message).toContain('selected "other"');
+  });
+
+  test("only forwards the PHP restoration option when explicitly enabled", async () => {
+    const cwd = await makeAppDir("name: demo\n");
+    const base = makeTranslator("lando3", { name: "demo" });
+    const inputs: ConfigTranslateInput[] = [];
+    const translators = withEncoder([
+      {
+        ...base,
+        translate: (input) => {
+          inputs.push(input);
+          return base.translate(input);
+        },
+      },
+    ]);
+    const preview = await Effect.runPromise(appConfigTranslate({ cwd, translators }));
+    expect(preview.mode).toBe("preview");
+    const optedIn = await Effect.runPromise(
+      appConfigTranslate({ cwd, translators, restorePhpExtensions: true }),
+    );
+    expect(optedIn.mode).toBe("preview");
+    expect(inputs[0]).not.toHaveProperty("restorePhpExtensions");
+    expect(inputs[1]).toHaveProperty("restorePhpExtensions", true);
+  });
+
+  test("rejects PHP restoration with a TypeScript layer without running it", async () => {
+    const cwd = await makeAppDir("name: demo\n");
+    await Bun.write(join(cwd, ".lando.local.ts"), 'throw new Error("must not run");\n');
+    const translators = withEncoder([makeTranslator("lando3", { name: "demo" })]);
+    const exit = await runExit(appConfigTranslate({ cwd, translators, restorePhpExtensions: true }));
+    expect(failureValue(exit)?.message).toContain(
+      "Cannot restore PHP extensions with .lando.local.ts present",
+    );
+  });
+
   test("validates each cumulative merge prefix", async () => {
     const cwd = await makeAppDir("name: demo\n");
     const sourceIds = [ConfigTranslateSourceId.make(".lando.yml")];

@@ -89,9 +89,9 @@
   },
   "files": [
     "./bin",
-    "./dist",
-    "!./dist/**/*.tsbuildinfo",
-    "!dist/*.source-digest",
+    "./dist/schemas",
+    "./dist/command-schemas",
+    "./dist/THIRD_PARTY_NOTICES.md",
     "./src",
     "./container-helper"
   ],

@@ -170,18 +170,23 @@ describe("registry-wide confirmation flags", () => {
     for (const ids of Object.values(asks)) ids.sort();
     expect(asks).toEqual({
       always: [
+        "app:checkpoint:remove",
+        "app:checkpoint:restore",
         "app:destroy",
         "app:pull",
         "app:push",
         "app:rebuild",
         "app:storage:reset",
+        "app:worktree:destroy",
         "meta:global:destroy",
       ],
       "when-needed": [
+        "app:checkpoint:prune",
         "app:config:migrate",
         "app:storage:prune",
         "apps:gc",
         "apps:poweroff",
+        "apps:workspace:remove",
         "db:export",
         "db:import",
         "db:reset",
@@ -189,6 +194,7 @@ describe("registry-wide confirmation flags", () => {
         "db:snapshots:prune",
         "meta:global:rebuild",
         "meta:plugin:remove",
+        "meta:snapshots:forget",
         "meta:snapshots:gc",
       ],
       // Only what the user can recreate in one command: a new entry skips the CLI question.

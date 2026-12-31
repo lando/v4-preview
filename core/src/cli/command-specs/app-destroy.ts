@@ -1,16 +1,22 @@
 import { resolve } from "node:path";
 import { destroyApp, destroyAppAtRoot } from "@lando/engine/operations/destroy";
+import { planDestroy, previewDestroy } from "@lando/engine/operations/destroy-preview";
+import { findStaticAppName } from "@lando/landofile/app-resolution";
+import { findAppRoot } from "@lando/landofile/discovery";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { DestroyAppResult, ProviderId } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { AbsolutePath, DestroyAppResult, DestroyPreview, ProviderId } from "@lando/sdk/schema";
+import { Effect, Schema } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { builtInMeta } from "../built-in-command-meta";
 import { buildDestroyAppDocument, renderPlainDestroyAppResult } from "../commands/destroy";
+import { destroyQuestion, renderDestroyPreview } from "../commands/destroy-preview";
 import { publishShutdownWarnings } from "../commands/shutdown-summary";
 import { uiDocumentResult } from "../renderer-boundary";
 import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { isUnattendedRun } from "../unattended-run";
 
 const validateDestroyFlags = (
   flags: Readonly<Record<string, unknown>>,
@@ -32,51 +38,21 @@ const validateDestroyFlags = (
 const dataRemovalFlags = (flags: Readonly<Record<string, unknown>>): readonly string[] =>
   ["volumes", "purge"].filter((flag) => booleanFlag(flags, flag)).map((flag) => `--${flag}`);
 
-const destroyQuestion = (
-  target: { readonly root: string | undefined; readonly provider: string | undefined },
-  deletes: { readonly volumes: boolean; readonly purgeSnapshots: boolean; readonly purgeCaches: boolean },
-  replaces: readonly string[],
-) => {
-  const { root, provider } = target;
-  const removed = [
-    "containers and networks, including container writable layers and unused anonymous volumes",
-  ];
-  const kept = root === undefined ? ["host project files"] : [];
-  const data = deletes.volumes ? removed : kept;
-  data.push("app and service data volumes (including databases)");
-  if (root !== undefined) data.push("retained file-sync copies, if present");
-  if (deletes.purgeSnapshots)
-    removed.push("saved snapshots and leftover snapshot files, including SQLite recovery files");
-  else kept.push("saved snapshots");
-  if (deletes.purgeCaches) removed.push("unused shared cache volumes and this app's unused built images");
-  else kept.push("shared cache volumes and reusable built images");
-  if (root !== undefined && provider === undefined)
-    removed.push("shell history, app caches, worker logs, and any unfinished config update");
-
-  const subject = root === undefined ? "this app" : `the app left by ${root}`;
-  const lines = [
-    `Delete: ${removed.join("; ")}.`,
-    `Keep: ${kept.join("; ") || "no data, snapshots, or caches explicitly retained"}.`,
-  ];
-  if (root !== undefined) lines.push("File-sync copies may be the only copy of your project files.");
-  if (deletes.purgeSnapshots && provider !== undefined)
-    lines.push("Purge includes this folder's snapshots on other providers.");
-  if (deletes.volumes) {
-    const instead = replaces.length === 0 ? "" : ` instead of ${replaces.join(" and ")}`;
-    lines.push(
-      `Databases stored in these volumes will be lost. To keep named data volumes, rerun with --keep-data${instead}.`,
-    );
-  }
-  lines.push(`Destroy ${subject}${provider === undefined ? "" : ` on provider ${provider}`}?`);
-  return { message: lines.join("\n"), steps: removed.map((item) => `Delete ${item}.`) };
-};
+// Use the same operation-scoped discovery as teardown. Never evaluate project code for a prompt.
+const confirmationApp = Effect.fnUntraced(function* () {
+  const root = yield* findAppRoot();
+  if (root === undefined) return { root: yield* discoveryCwd() };
+  const found = yield* findStaticAppName(root);
+  return { root, name: found?.name };
+});
 
 export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (input: unknown) {
   const flags = specFlagsOf(input);
   const error = validateDestroyFlags(flags);
   if (error !== undefined) return yield* error;
   const rootFlag = stringFlag(flags, "root");
-  const root = rootFlag === undefined ? undefined : resolve((yield* CliInvocation).cwd, rootFlag);
+  const root =
+    rootFlag === undefined ? undefined : AbsolutePath.make(resolve((yield* CliInvocation).cwd, rootFlag));
   const provider = stringFlag(flags, "provider");
   const options = {
     ...(provider === undefined ? {} : { providerId: ProviderId.make(provider) }),
@@ -85,20 +61,25 @@ export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (inpu
     purgeSnapshots: booleanFlag(flags, "purge"),
     yes: booleanFlag(flags, "yes"),
   };
-  yield* confirmCommand(input, {
-    commandId: "app:destroy",
-    ...destroyQuestion({ root, provider }, options, dataRemovalFlags(flags)),
-  });
+  const plan = planDestroy(root === undefined ? { kind: "app" } : { kind: "missing", path: root }, options);
+  if (booleanFlag(flags, "dry-run")) return yield* previewDestroy(plan);
+  if (!options.yes) {
+    // Unattended refusals include the steps in machine output. Keep paths out of that envelope.
+    const app = root === undefined && !(yield* isUnattendedRun(input)) ? yield* confirmationApp() : undefined;
+    yield* confirmCommand(input, { commandId: "app:destroy", ...destroyQuestion(plan, app) });
+  }
   const result = yield* root === undefined ? destroyApp(options) : destroyAppAtRoot(root, options);
   yield* publishShutdownWarnings(result);
   return result;
 });
 
-export const destroySpec: LandoCommandSpec<DestroyAppResult> = {
+export const destroySpec: LandoCommandSpec<DestroyPreview | DestroyAppResult> = {
   ...builtInMeta("app:destroy"),
-  resultSchema: DestroyAppResult,
+  resultSchema: Schema.Union([DestroyPreview, DestroyAppResult]),
   validateInput: (input) => validateDestroyFlags(specFlagsOf(input)),
   run: runDestroyCommand,
   render: (result) =>
-    uiDocumentResult(buildDestroyAppDocument(result), () => renderPlainDestroyAppResult(result)),
+    "dryRun" in result
+      ? renderDestroyPreview(result)
+      : uiDocumentResult(buildDestroyAppDocument(result), () => renderPlainDestroyAppResult(result)),
 };

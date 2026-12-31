@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { type Socket, connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -104,19 +104,24 @@ async function startIdentityProxy(target: string, hostname: string) {
 async function allocateWorkspace(realSocket: string) {
   const directory = await mkdtemp(join(tmpdir(), "ldr-engine-identity-"));
   await markTempRootDirectory(directory);
-  const endpoint = join(directory, "engine.sock");
+  // Keep fixture-only state under the owned XDG tree so a failed purge can be
+  // resumed with the strict standalone retire command on the original socket.
+  const auxiliary = join(directory, "xdg");
+  await mkdir(auxiliary);
+  const endpoint = join(auxiliary, "engine.sock");
   await symlink(realSocket, endpoint);
   const env = {
     ...scrubbedEnv(),
     ...tempPodmanRootEnv(directory, endpoint),
     LANDO_SCENARIO_E2E_BINARY: binary,
-    HOME: join(directory, "home"),
-    CAROOT: join(directory, "ca"),
+    HOME: join(auxiliary, "home"),
+    CAROOT: join(auxiliary, "ca"),
   };
   const owned = { directory, endpoint, command: [binary] as const, env };
   // Root observation and retirement must reach the real daemon whatever the alias points at.
   const real = {
     ...owned,
+    requireOnlyRecognizedContents: true,
     endpoint: realSocket,
     env: { ...env, LANDO_TEST_PODMAN_SOCKET: realSocket, DOCKER_HOST: `unix://${realSocket}` },
   };

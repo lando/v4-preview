@@ -92,8 +92,8 @@ export const LEGACY_PHP_EXTENSIONS: readonly string[] = [
   "soap",
 ];
 
-// PHP 8.6 is still part of the comparison cohort but its legacy image omitted IMAP.
-export const legacyHad = (version: string, extension: string) => version !== "8.6" || extension !== "imap";
+/** The legacy PHP 8.6 image left out IMAP, so an app on it lost nothing. */
+const legacyHad = (version: string, extension: string) => version !== "8.6" || extension !== "imap";
 
 type ExtensionFacts = NonNullable<ReturnType<NonNullable<Lando3ServiceFacts["phpExtensions"]>>>;
 
@@ -109,12 +109,11 @@ const assessExtensionSelection = ({
   readonly facts: ExtensionFacts;
 }) => {
   const extensions = raw === undefined ? literals([]) : selection(raw, "list", options);
-  const notLoaded = LEGACY_PHP_EXTENSIONS.filter((extension) => !facts.loaded.has(extension));
+  const notLoaded = LEGACY_PHP_EXTENSIONS.filter(
+    (extension) => legacyHad(version, extension) && !facts.loaded.has(extension),
+  );
   const candidates = notLoaded.filter(
-    (extension) =>
-      legacyHad(version, extension) &&
-      facts.installable.includes(extension) &&
-      !extensions.definite.has(extension),
+    (extension) => facts.installable.includes(extension) && !extensions.definite.has(extension),
   );
   return {
     configured: LEGACY_PHP_EXTENSIONS.filter(

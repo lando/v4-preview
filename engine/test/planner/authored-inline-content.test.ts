@@ -12,6 +12,7 @@ import * as Plugins from "../../src/plugins/registry.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { lintLandofileSnapshot } from "../../src/services/landofile-live.ts";
 import * as Planner from "../../src/services/planner.ts";
+import { besidesSecretApprovals } from "../approved-secrets.ts";
 
 let root = "";
 beforeEach(async () => {
@@ -37,7 +38,11 @@ const plan = async () => {
 
 const lint = () =>
   Effect.runPromise(
-    appConfigLint({ cwd: root }).pipe(Effect.provide(Plugins.layer), Effect.provide(BunFileSystem.layer)),
+    appConfigLint({ cwd: root }).pipe(
+      Effect.map(besidesSecretApprovals),
+      Effect.provide(Plugins.layer),
+      Effect.provide(BunFileSystem.layer),
+    ),
   );
 
 const service = (lines: readonly string[], type = "compose", name = "web") => [

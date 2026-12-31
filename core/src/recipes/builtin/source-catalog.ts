@@ -10,6 +10,7 @@ import { source as drupalContrib } from "./drupal-contrib/source.ts";
 import { source as eleventy } from "./eleventy/source.ts";
 import { source as empty } from "./empty/source.ts";
 import { source as fastapi } from "./fastapi/source.ts";
+import { source as ghostTheme } from "./ghost-theme/source.ts";
 import { source as hugo } from "./hugo/source.ts";
 import { source as jekyll } from "./jekyll/source.ts";
 import { source as joomla } from "./joomla/source.ts";
@@ -49,6 +50,7 @@ export const BUNDLED_RECIPE_SOURCES: ReadonlyMap<string, RecipeSource> = new Map
   ["drupal-cms", drupalCms],
   ["drupal-contrib", drupalContrib],
   ["wordpress-plugin", wordpressPlugin],
+  ["ghost-theme", ghostTheme],
   ["fastapi", fastapi],
   ["rails", rails],
   ["jekyll", jekyll],

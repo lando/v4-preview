@@ -4,6 +4,7 @@ import {
   LogSourceId,
   type ServiceConfig,
   ServiceName,
+  mountTargetCovers,
 } from "@lando/sdk/schema";
 import type {
   AppFeatureContext,
@@ -16,21 +17,25 @@ import type {
 import { Effect, Schema } from "effect";
 import { UNSUPPORTED_LAUNCHER_EXTRA_ARGS_REMEDIATION } from "./_extra-args.ts";
 import {
+  ServiceConfigIssue,
   serviceFeatureApply,
   serviceFeatureValidateEffective,
   serviceTypeResolve,
 } from "./_feature-helpers.ts";
-import { addInlineFileMounts } from "./_inline-mounts.ts";
+import { addInlineFileMounts, authorMountsOver } from "./_inline-mounts.ts";
 import { launcherAuthority, primaryPortSelector, servicePortEndpoints } from "./_port-helpers.ts";
 import { applyAuthoredProcessFields } from "./_process-helpers.ts";
 import { tcpProbe } from "./_tcp-probe.ts";
+import { addConfigFileMount } from "./_volume-helpers.ts";
 import { resolveWebroot } from "./_webroot.ts";
 import { NGINX_DEFAULT_IMAGE } from "./default-images.ts";
 import { landoErrorPageFiles, nginxErrorPageConfigLines } from "./http-errors.ts";
 import { nginxHiddenPathConfigLines } from "./http-hidden-paths.ts";
 import {
+  NGINX_SERVER_CONFIG_TARGET,
   nginxDefaultSiteFile,
   nginxLauncherCommand,
+  nginxServerConfigLines,
   stockNginxIdentity,
   stockNginxLauncherOptions,
 } from "./nginx-config.ts";
@@ -49,6 +54,18 @@ export const APP_MOUNT_TARGET = "/app";
 
 const usesGeneratedLauncher = (service: ServiceConfig): boolean =>
   service.command === undefined && service.entrypoint === undefined;
+
+const hasServerConfig = (service: ServiceConfig): boolean => service.configFiles?.server !== undefined;
+
+const hasServerConfigMountCollision = (ctx: ServiceFeatureContext): boolean => {
+  const target = NGINX_SERVER_CONFIG_TARGET;
+  const { appMount } = ctx.normalizedConfig;
+  return (
+    authorMountsOver(ctx, target) ||
+    ctx.authoredMounts.some((mount) => mountTargetCovers(target, mount.target)) ||
+    (typeof appMount === "object" && mountTargetCovers(target, appMount.target))
+  );
+};
 
 const NGINX_CONSOLE_SOURCES: ReadonlyArray<LogSource> = [
   { id: LogSourceId.make("access"), label: "nginx access log", stream: "stdout", strategy: "console" },
@@ -82,14 +99,14 @@ export const NGINX_FEATURE_PRIORITY = 600;
 export const NGINX_PHP_FPM_WIRE_FEATURE_ID = "service-lando.nginx.php-fpm.wire" as const;
 
 const phpFastcgiCommand = (
+  service: ServiceConfig,
   backend: string,
   webroot: string,
   ports: { readonly listen: number; readonly fpm: number },
-  user: string | undefined,
-  uploadDirs: ReadonlyArray<string> = [],
-): ReadonlyArray<string> =>
-  nginxLauncherCommand({
-    user,
+): ReadonlyArray<string> => {
+  const uploadDirs = service.uploadDirs ?? [];
+  return nginxLauncherCommand({
+    user: service.user,
     httpBlock: [
       "map $http_x_forwarded_proto $lando_fastcgi_https {",
       "  default $https;",
@@ -161,9 +178,11 @@ const phpFastcgiCommand = (
       "  location ~* \\.php(/|$) {",
       "    return 403;",
       "  }",
+      ...nginxServerConfigLines(hasServerConfig(service)),
       "}",
     ],
   });
+};
 
 const applyNginxFeature = (ctx: ServiceFeatureContext): void => {
   const service = ctx.normalizedConfig;
@@ -183,17 +202,22 @@ const applyNginxFeature = (ctx: ServiceFeatureContext): void => {
     });
   }
   if (usesGeneratedLauncher(service)) {
+    if (hasServerConfig(service) && hasServerConfigMountCollision(ctx)) {
+      throw new ServiceConfigIssue(
+        ["configFiles", "server"],
+        `An authored mount overlaps ${NGINX_SERVER_CONFIG_TARGET}, where nginx loads configFiles.server.`,
+        {
+          reason: "settings.reserved-mount",
+          suggestion: "Remove the overlapping mount or remove configFiles.server.",
+        },
+      );
+    }
+    addConfigFileMount(ctx, "server", NGINX_SERVER_CONFIG_TARGET);
     addInlineFileMounts(ctx, [...landoErrorPageFiles(), nginxDefaultSiteFile]);
     ctx.setCommand(
       backend.length > 0
-        ? phpFastcgiCommand(
-            backend,
-            webroot,
-            { listen: port, fpm: PHP_FPM_PORT },
-            service.user,
-            service.uploadDirs,
-          )
-        : defaultNginxStaticCommand(webroot, port, service.user),
+        ? phpFastcgiCommand(service, backend, webroot, { listen: port, fpm: PHP_FPM_PORT })
+        : defaultNginxStaticCommand(webroot, port, service.user, hasServerConfig(service)),
       stockNginxLauncherOptions,
     );
   } else {
@@ -210,9 +234,13 @@ export const nginxServiceFeature: ServiceFeatureDefinition = {
   validateEffective: serviceFeatureValidateEffective(NGINX_FEATURE_ID, (ctx) => {
     const service = ctx.normalizedConfig;
     const webroot = resolveWebroot("nginx", service.webroot, service.appMount);
+    const handledServiceFields = ["webroot", "configFiles.server"] as const;
     return usesGeneratedLauncher(service) && service.backend?.trim()
-      ? { handledServiceFields: ["webroot", "uploadDirs"], warnings: uploadDirWarnings(service, webroot) }
-      : { handledServiceFields: ["webroot"] };
+      ? {
+          handledServiceFields: [...handledServiceFields, "uploadDirs"],
+          warnings: uploadDirWarnings(service, webroot),
+        }
+      : { handledServiceFields };
   }),
   declareEndpoints: (ctx) =>
     Effect.sync(() =>
@@ -244,7 +272,7 @@ const applyNginxPhpFpmWire = (ctx: AppFeatureContext): void => {
     const listen = selectPort(service);
     const webroot = resolveWebroot("nginx", service.webroot, service.appMount);
     mutator.setCommand(
-      phpFastcgiCommand(backend, webroot, { listen, fpm }, service.user, service.uploadDirs),
+      phpFastcgiCommand(service, backend, webroot, { listen, fpm }),
       stockNginxLauncherOptions,
     );
   });
@@ -280,6 +308,13 @@ export const nginxServiceType: ServiceType = {
   schema: Schema.Unknown,
   resolve: (input) =>
     serviceTypeResolve("nginx", "Failed to resolve nginx", () => {
+      if (hasServerConfig(input.service) && !usesGeneratedLauncher(input.service)) {
+        throw new ServiceConfigIssue(
+          ["configFiles", "server"],
+          "nginx configFiles.server requires the generated launcher.",
+          "Remove command and entrypoint, or mount and include the file from your own nginx configuration.",
+        );
+      }
       const webroot = resolveWebroot("nginx", input.service.webroot, input.service.appMount);
       return {
         base: "lando" as const,

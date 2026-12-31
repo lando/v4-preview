@@ -2,16 +2,29 @@ import { Effect, Schema, SchemaTransformation } from "effect";
 import { ComposeScalarMap, ComposeScalarMapField } from "./compose-knob-maps.ts";
 import { ComposeByteSizeField, integerTextCheck } from "./compose-knob-scalars.ts";
 import { layerMerge } from "./layer-merge.ts";
+import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
 
 const ExtensionFields = Schema.Record(Schema.TemplateLiteral(["x-", Schema.String]), Schema.Unknown);
 const ScalarOption = Schema.Union([Schema.String, Schema.Number, Schema.Null]);
+
+/** Podman reads option names in any case, and joins a name to its value with `=`. */
+const LOG_OPTION_NAME = /^(?![Pp][Aa][Tt][Hh](?![^=]))/u;
 
 export const ComposeLogging = Schema.Struct({
   driver: Schema.optionalKey(Schema.String).annotate({
     description: "Container logging driver name, such as json-file or journald.",
   }),
-  options: Schema.optionalKey(Schema.Record(Schema.String, ScalarOption)).annotate({
-    description: "Driver-specific scalar logging options.",
+  options: Schema.optionalKey(
+    propertyNameCheckedRecord(
+      Schema.Record(Schema.String, ScalarOption),
+      indexedPropertyNameCheck(
+        LOG_OPTION_NAME,
+        "Lando does not support the path option, because the container engine would write the service's output to any file you can write. Remove it, and read the output with lando logs. To keep it in a file, have the service write one in the project.",
+        "logging.path",
+      ),
+    ),
+  ).annotate({
+    description: "Driver-specific scalar logging options. The path option is not supported.",
   }),
 }).pipe((self) => Schema.StructWithRest(self, [ExtensionFields]));
 export type ComposeLogging = typeof ComposeLogging.Type;

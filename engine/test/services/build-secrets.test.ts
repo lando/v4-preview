@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +28,7 @@ import * as BuildOrchestratorLayer from "../../src/services/build-orchestrator.t
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
+import { approvedProjectsLayer } from "../approved-secrets.ts";
 
 const providerId = ProviderId.make("test");
 const web = ServiceName.make("web");
@@ -42,6 +44,7 @@ const secret = (reference: string, fields: Partial<BuildSecretPlan> = {}): Build
 });
 const planWith = (buildSecret: BuildSecretPlan, services = [web]) =>
   makeAppPlanFixture({
+    root: AbsolutePath.make(realpathSync(tmpdir())),
     provider: providerId,
     services: Object.fromEntries(
       services.map((name) => [
@@ -143,6 +146,7 @@ const setup = (
       }),
   };
   const base = Layer.mergeAll(
+    approvedProjectsLayer,
     LandoEventService.layer,
     RedactionService.layer,
     Layer.succeed(PathsService, makeLandoPaths()),

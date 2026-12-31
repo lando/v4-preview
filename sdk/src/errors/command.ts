@@ -1,5 +1,11 @@
 import { Schema } from "effect";
 
+export class LandoInUseError extends Schema.TaggedError<LandoInUseError>()("LandoInUseError", {
+  message: Schema.String,
+  remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
+  reason: Schema.Literals(["command-running", "uninstall-running", "unavailable"]),
+}) {}
+
 /** A command's requested process data stream cannot be used or could not be read. */
 export class CommandStdioError extends Schema.TaggedError<CommandStdioError>()("CommandStdioError", {
   message: Schema.String,
@@ -70,12 +76,10 @@ export class MalformedCliFlagValueError extends Schema.TaggedError<MalformedCliF
 ) {}
 
 /**
- * A plugin- or tooling-contributed top-level alias collides with a reserved
- * built-in top-level alias (for example the bare `run` alias reserved for
- * `apps:scratch:run`, or the `scratch`/`scratch:*` aliases reserved for
- * `apps:scratch:*`). Raised at command registration, plan time for surviving
- * service-type tooling names, or tooling invocation; user
- * `commandAliases.custom:` overrides are the sanctioned remap path.
+ * A plugin or tooling command claims a name Lando keeps, such as `run` or
+ * `scratch:*`, or `workspace` and `workspace:*`, which are reserved for a
+ * coming feature. Raised at command registration, planning, or tooling
+ * invocation. A `commandAliases` setting cannot free a reserved name.
  */
 export class CommandAliasConflictError extends Schema.TaggedError<CommandAliasConflictError>()(
   "CommandAliasConflictError",
@@ -85,7 +89,7 @@ export class CommandAliasConflictError extends Schema.TaggedError<CommandAliasCo
     alias: Schema.String,
     /** What tried to claim the alias (a command id, tooling task, or plugin). */
     claimedBy: Schema.String,
-    /** Canonical built-in command id the alias is reserved for. */
+    /** Canonical command id the alias is reserved for, even if not registered yet. */
     reservedFor: Schema.String,
     remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
   },

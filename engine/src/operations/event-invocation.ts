@@ -8,6 +8,7 @@ import type { AppId, AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { type Cause, Context, Effect, Option } from "effect";
 import { REENTRY_REMEDIATION, reenteredEvent } from "../commands/event-command-policy.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../tooling/step-runner.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
@@ -40,6 +41,8 @@ export const activeEventNames: Effect.Effect<ReadonlyArray<LandofileEventName>> 
   Effect.service(ActiveEventFrames),
   (frames) => frames.map((frame) => frame.event),
 );
+
+export const activeEventStep = Effect.map(ActiveEventFrames, (frames) => frames.at(-1));
 
 const eventChain = (active: ReadonlyArray<ActiveEventFrame>, event: LandofileEventName): string[] => [
   ...active.flatMap((entry) => (entry.command === undefined ? [entry.event] : [entry.event, entry.command])),
@@ -135,7 +138,7 @@ export const runCanonicalCommand = Effect.fnUntraced(function* (
     },
     active.flatMap((frame) => (frame.app === plan.id ? [frame.event] : [])),
   );
-  if (reentered !== undefined)
+  if (reentered !== undefined && !executor.value.isPreview?.(leaf.command, leaf.flags))
     return yield* Effect.fail(
       reentryError(invokingFrames, reentered, eventStepFile(leaf.source, plan.metadata.source)),
     );
@@ -146,7 +149,7 @@ export const runCanonicalCommand = Effect.fnUntraced(function* (
       flags: leaf.flags,
       args: leaf.args,
       argv: leaf.raw,
-      cwd: String(plan.root),
+      cwd: scratchProjectRoot(plan),
       silent: leaf.silent,
       plan,
       redactionTokens,

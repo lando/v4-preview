@@ -72,13 +72,15 @@ export const readMcpToolingCatalog = Effect.fnUntraced(function* (generation: Mc
   let receipt = yield* readAppCommandCacheForCwdDetailed(options);
   if (receipt.status !== "fresh" && receipt.sourcePath !== undefined) {
     const sourcePath = receipt.sourcePath;
-    const { refreshAppCache } = yield* Effect.promise(() => import("../app-cache-refresh"));
-    yield* refreshAppCache({
-      capabilities: "declared-first",
-      purpose: "existing",
-      cwd: invocation.cwd,
-      env: invocation.env,
-    }).pipe(Effect.provide(generation.context));
+    const { rebuildAppCommandIndex } = yield* Effect.promise(() => import("../app-cache-refresh"));
+    const { withLandoInUse } = yield* Effect.promise(() => import("@lando/state-store/in-use-lock"));
+    yield* withLandoInUse(
+      roots.userDataRoot,
+      rebuildAppCommandIndex({
+        cwd: invocation.cwd,
+        env: invocation.env,
+      }).pipe(Effect.provide(generation.context)),
+    );
     receipt = yield* readAppCommandCacheForCwdDetailed(options);
     if (receipt.status !== "fresh") {
       const recovery = toolingCacheRecovery(receipt);

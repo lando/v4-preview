@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import * as DataMoverLive from "@lando/data-mover/service";
 import { AuthorizeProjectGitHostAccess } from "@lando/landofile/ports";
 import { readFileContent } from "@lando/landofile/source";
@@ -11,7 +11,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { RedactionService } from "@lando/redaction/service";
 import type { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { type AppPlan, PortablePath, ServiceName } from "@lando/sdk/schema";
-import { ScratchAppService, StateStore } from "@lando/sdk/services";
+import { ScratchAppService, ShellRunner, StateStore } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit, Layer } from "effect";
@@ -27,7 +27,7 @@ import {
 import { wasDeclined } from "../../src/project-approval/declined.ts";
 import { admitProjectExposures, recheckProjectExposure } from "../../src/project-approval/exposure.ts";
 import { projectGitApprovalLayer } from "../../src/project-approval/git.ts";
-import { type HostCode, eventGrant } from "../../src/project-approval/host-code.ts";
+import { type HostCode, admitProjectHostCode, eventGrant } from "../../src/project-approval/host-code.ts";
 import { itemsForDecision } from "../../src/project-approval/masking.ts";
 import { TrustScratch, scratchSubject } from "../../src/project-approval/scratch-approval.ts";
 import { readApprovedProjectScript } from "../../src/project-approval/scripts.ts";
@@ -43,6 +43,8 @@ import { HostExecutionDefaults } from "../../src/services/host-execution-context
 import { loadLandofileLayers } from "../../src/services/landofile-live.ts";
 import * as Planner from "../../src/services/planner.ts";
 import * as ProcessRunnerLive from "../../src/services/process-runner.ts";
+import * as Tooling from "../../src/services/tooling-engine.ts";
+import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { pathsServiceLayer } from "../paths-service.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 import { withStartupFixture } from "./startup-fixture.ts";
@@ -58,11 +60,14 @@ const WEB = ServiceName.make("web");
 const RECIPE = "../my recipes/sharing";
 
 interface Fork {
+  readonly detached?: true;
   readonly isolate?: "full" | "baked" | "cwd";
   readonly noLocalOverrides?: boolean;
   readonly cwdMountTarget?: string;
   /** The Landofile that a recipe renders. The scratch app is made from it, not from the source app. */
   readonly recipe?: string;
+  /** The host environment the Landofile can read. */
+  readonly env?: Readonly<Record<string, string>>;
   /** As `--trust-project` for the source app. */
   readonly trust?: true;
   /** Starts it from an event step of a project. */
@@ -146,6 +151,23 @@ ${rest}`;
   const questions: (Pick<HostApprovalRequiredError, "appRoot" | "items"> & {
     readonly name?: string | undefined;
   })[] = [];
+  const hostSteps: string[] = [];
+  const exec = (command: string) =>
+    Effect.sync(() => {
+      hostSteps.push(command);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+  const eventRuntime = Layer.mergeAll(
+    RedactionService.layer,
+    ProcessRunnerLive.layer,
+    Tooling.layer.pipe(Layer.provide(testEnvironmentResolverLayer)),
+    Layer.succeed(ShellRunner, {
+      exec,
+      run: exec,
+      runScript: (path) => Effect.promise(() => readFile(path, "utf8")).pipe(Effect.flatMap(exec)),
+      interactive: () => Effect.die("Unexpected terminal"),
+    }),
+  );
   return {
     root,
     outside,
@@ -156,6 +178,8 @@ ${rest}`;
     write,
     questions,
     applied: f.applied,
+    events: f.events,
+    hostSteps,
     /** Every approval saved for the source app or a scratch app. */
     saved: () =>
       inStore(
@@ -171,10 +195,25 @@ ${rest}`;
       ),
     savedBytes: () => readFile(join(makeLandoPaths().roots.userConfRoot, "host-approvals.json"), "utf8"),
     stateStore: makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
-    trust: () =>
+    trust: (env: Readonly<Record<string, string>> = {}) =>
       inStore(
         Effect.flatMap(loadLandofileLayers(root, landofile), (landofile) =>
           admitProjectExposures({ landofile }),
+        ).pipe(Effect.provideService(HostExecutionDefaults, { cwd: root, env, platform: "linux" })),
+      ),
+    trustHostCode: () =>
+      inStore(
+        Effect.flatMap(loadLandofileLayers(root, landofile), admitProjectHostCode).pipe(
+          Effect.provide(Plugins.layerWith({ user: false, app: false })),
+          Effect.provideService(HostExecutionDefaults, { cwd: root, env: {}, platform: "linux" }),
+        ),
+      ),
+    destroy: (id: string) =>
+      Effect.runPromise(
+        Effect.flatMap(ScratchAppService, (scratch) => scratch.destroy(id)).pipe(
+          Effect.provide(f.layer),
+          Effect.provide(eventRuntime),
+          Effect.provide(projectApprovalLayer().pipe(Layer.provide(f.dependencies))),
         ),
       ),
     revoke: () =>
@@ -192,6 +231,7 @@ ${rest}`;
       use,
       recipe,
       eventStep,
+      env = {},
       ...options
     }: Fork = {}) => {
       const prompt = answer === false ? { allowed: true } : undefined;
@@ -211,6 +251,7 @@ ${rest}`;
         }).pipe(
           Effect.scoped,
           Effect.provide(Scratch.layer.pipe(Layer.provide(mover), Layer.provideMerge(rendering(recipe)))),
+          Effect.provide(eventRuntime),
           Effect.provideService(HostMountPoints, {
             prepare: () =>
               Effect.andThen(
@@ -231,7 +272,7 @@ ${rest}`;
           Effect.provideService(ProjectApprovalPrompt, prompt),
           Effect.provideService(TrustScratch, trust === true),
           Effect.provideService(ApprovalsSettled, eventStep === true),
-          Effect.provideService(HostExecutionDefaults, { cwd: root, env: {}, platform: "linux" }),
+          Effect.provideService(HostExecutionDefaults, { cwd: root, env, platform: "linux" }),
         ),
       );
     },
@@ -246,13 +287,6 @@ const sourcesAt = (plan: AppPlan, target: string) =>
   plan.services[WEB]?.mounts.flatMap((mount) =>
     mount.type === "bind" && mount.target === PortablePath.make(target) ? [String(mount.source)] : [],
   );
-/** What a fork reports when a secret file is missing: a scratch failure that carries the reason. */
-const missingSecret = (details: object = {}) => ({
-  _tag: "ScratchAppError",
-  cause: { _tag: "SecretNotFoundError", secret: "token", ...details },
-});
-const failure = (exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isSuccess(exit) ? undefined : Cause.squash(exit.cause);
 /** The approval refusal behind a failed fork. */
 const refusal = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) throw new Error("Expected the fork to be refused.");
@@ -262,6 +296,85 @@ const refusal = (exit: Exit.Exit<unknown, unknown>) => {
   return error;
 };
 const needsApproval = { _tag: "HostApprovalRequiredError" };
+
+const HOST_STEPS = `tooling:
+  setup:
+    service: ":host"
+    cmd: echo from-task
+events:
+  pre-start:
+    - cmd: echo from-pre-start
+      service: ":host"
+  post-start:
+    - task: setup
+  post-destroy:
+    - cmd: echo from-post-destroy
+      service: ":host"
+`;
+
+test.each(["fork", "recipe"] as const)(
+  "%s asks once for mounts and host steps and trusts only that scratch",
+  async (kind) => {
+    await withApp(async (app) => {
+      const mounts = [`${app.shared}:/shared`];
+      await app.write(mounts, HOST_STEPS);
+      const source = kind === "fork" ? {} : { recipe: app.text(mounts, HOST_STEPS) };
+      expect(refusal(await app.fork(source))).toMatchObject({
+        ...needsApproval,
+        items: expect.arrayContaining([
+          expect.objectContaining({ kind: "bind-mount" }),
+          expect.objectContaining({ kind: "event-command", path: ["events", "pre-start", 0] }),
+        ]),
+      });
+      expect(app.questions).toHaveLength(1);
+      expect(app.hostSteps).toEqual([]);
+      expect(app.applied).toEqual([]);
+      started(await app.fork({ ...source, trust: true }));
+      expect(app.hostSteps).toEqual(["echo from-pre-start", "echo from-task", "echo from-post-destroy"]);
+      expect(app.questions).toHaveLength(1);
+      expect(await app.saved()).toEqual([]);
+    });
+  },
+);
+
+test("a full fork uses saved source host-step and script approvals without transferring them", async () => {
+  await withApp(async (app) => {
+    await mkdir(join(app.root, ".lando/scripts"), { recursive: true });
+    const script = "# ---\n# desc: Run demo\n# ---\necho from-script\n";
+    await writeFile(join(app.root, ".lando/scripts/demo.bun.sh"), script);
+    await app.write([], HOST_STEPS.replace("    - task: setup\n", "    - task: setup\n    - task: demo\n"));
+    await app.trustHostCode();
+    const before = await app.saved();
+    expect(before).not.toHaveLength(0);
+    started(await app.fork());
+    expect(app.hostSteps).toEqual([
+      "echo from-pre-start",
+      "echo from-task",
+      script,
+      "echo from-post-destroy",
+    ]);
+    expect(app.questions).toHaveLength(0);
+    expect(await app.saved()).toEqual(before);
+  });
+});
+
+test("a detached destroy reports the expired scratch-only host approval and still removes the app", async () => {
+  await withApp(async (app) => {
+    await app.write([], HOST_STEPS);
+    const plan = started(await app.fork({ trust: true, detached: true }));
+    await app.destroy(plan.id);
+    expect(app.hostSteps).toEqual(["echo from-pre-start", "echo from-task"]);
+    expect(app.events).toContainEqual(
+      expect.objectContaining({
+        _tag: "message.warn",
+        code: "LANDO_EVENT_STEP_FAILED",
+        context: expect.objectContaining({ event: "post-destroy", error: "HostApprovalRequiredError" }),
+      }),
+    );
+    expect(app.events.at(-1)).toMatchObject({ _tag: "post-scratch-destroy" });
+    expect(await app.saved()).toEqual([]);
+  });
+});
 
 const SECRET = (file: string) => `    secrets: [token]
 secrets:
@@ -325,6 +438,34 @@ test.each(["trust", "answer"] as const)(
     });
   },
 );
+
+test("a preview of a trusted fork passes, and a refused one doesn't suggest a flag it can't take", async () => {
+  await withApp(async (app) => {
+    const link = join(app.outside, "current");
+    await symlink(app.shared, link);
+    await app.write([`${link}:/shared`]);
+    started(
+      await app.fork({
+        trust: true,
+        use: (plan) =>
+          Effect.gen(function* () {
+            const preview = recheckProjectExposure(plan).pipe(
+              Effect.provideService(ProjectApprovalPrompt, { allowed: false, dryRun: "preview" }),
+            );
+            yield* preview;
+            yield* Effect.promise(async () => {
+              await rm(link);
+              await symlink(join(app.outside, "elsewhere"), link);
+            });
+            const { remediation } = yield* Effect.flip(preview);
+            expect(remediation).toContain("`lando app:trust` in ");
+            expect(remediation).toContain("start the fork again");
+            expect(remediation).not.toContain("--trust-project");
+          }),
+      }),
+    );
+  });
+});
 
 test("later operations on a fork ask nothing, and stop when the approval or a link changes", async () => {
   await withApp(async (app) => {
@@ -693,13 +834,6 @@ const attacks: Record<string, (app: App) => Promise<Fork>> = {
     relink(join(app.root, "token"), join(app.outside, "other-token"));
     return {};
   },
-  "the copied secret link leads elsewhere": async (app) => {
-    relink(join(app.root, "token"), join(app.outside, "token"));
-    await app.write([], SECRET("./token"));
-    await app.trust();
-    app.copied.edit = (root) => relink(join(root, "token"), join(app.outside, "other-token"));
-    return {};
-  },
   "the copied include link leads elsewhere": async (app) => {
     relink(join(app.root, "linked"), app.shared);
     await app.write([], "    appMount:\n      target: /srv/app\n      includes: [./linked/]\n");
@@ -714,9 +848,7 @@ test.each(Object.keys(attacks))("a fork is refused when %s", async (name) => {
     const options = await attacks[name]?.(app);
     const saved = await app.saved();
     const exit = await app.fork(options);
-    if (name === "the copied secret link leads elsewhere")
-      expect(failure(exit)).toMatchObject(missingSecret());
-    else expect(refusal(exit)).toMatchObject({ ...needsApproval, appRoot: app.root });
+    expect(refusal(exit)).toMatchObject({ ...needsApproval, appRoot: app.root });
     expect(app.applied).toEqual([]);
     for (const approval of await app.saved()) expect(saved).toContainEqual(approval);
   });
@@ -884,6 +1016,20 @@ const failedChecks: Record<
       fix: /run the command again/u,
     };
   },
+  "a copied secret is moved to the source app after planning": (app) => {
+    const token = join(app.root, "token");
+    writeFileSync(token, "the source's token");
+    writeFileSync(app.landofile, app.text([], SECRET("./token")));
+    let copy = "";
+    app.copied.edit = (root) => {
+      copy = root;
+    };
+    return {
+      fork: { beforeApply: () => relink(join(copy, "token"), token) },
+      says: /leads somewhere else/u,
+      fix: /run the command again/u,
+    };
+  },
   "a link leads nowhere": (app) => {
     const link = join(app.outside, "current");
     relink(link, join(app.outside, "nowhere"));
@@ -939,26 +1085,77 @@ test("an approved link inside the app gives the fork the same reviewed file and 
   });
 });
 
-test("a relative path that leaves the copy never borrows the approval of the source", async () => {
+test("a full fork still drops an outside relative bind, even when the app itself may mount it", async () => {
   await withApp(async (app) => {
     const beside = join(app.root, "../beside");
     await mkdir(beside);
-    await writeFile(join(beside, "token"), "a token");
     await app.write(["../beside:/beside"]);
     await app.trust();
     expect(sourcesAt(started(await app.fork()), "/beside")).toEqual([]);
+  });
+});
 
-    await app.write([], SECRET("../beside/token"));
-    await app.trust();
-    const applied = app.applied.length;
-    for (const options of [{}, { trust: true }] as const)
-      expect(failure(await app.fork(options))).toMatchObject(
-        missingSecret({
-          message: expect.stringContaining("../beside/token"),
-          remediation: expect.stringContaining(join(beside, "token")),
+test.each(["inside", "outside"] as const)(
+  "a full fork follows the source app's secret link %s, never a changed outside link from the copy",
+  async (where) => {
+    await withApp(async (app) => {
+      const token = where === "inside" ? join(app.root, "token") : join(app.outside, "token");
+      const link = where === "inside" ? join(app.root, "../current-token") : join(app.root, "current-token");
+      if (where === "inside") await writeFile(token, "an inside token");
+      relink(link, token);
+      await app.write([], SECRET(relative(app.root, link)));
+      await app.trust();
+      app.copied.edit = (root) => {
+        if (where === "inside") writeFileSync(join(root, "token"), "the copy's token");
+        else relink(join(root, "current-token"), join(app.outside, "other-token"));
+      };
+
+      const plan = started(
+        await app.fork({
+          use: (plan) =>
+            Effect.gen(function* () {
+              if (where === "inside")
+                expect(yield* Effect.promise(() => readFile(join(plan.root, "token"), "utf8"))).toBe(
+                  "the copy's token",
+                );
+            }),
         }),
       );
-    expect(app.applied).toHaveLength(applied);
-    started(await app.fork({ isolate: "baked" }));
+      const expected = where === "inside" ? join(plan.root, "token") : token;
+      expect(plan.services[WEB]?.secretFiles).toMatchObject([{ source: { kind: "file", path: expected } }]);
+      expect(app.questions).toEqual([]);
+    });
+  },
+);
+
+const HOST_ENV = { SCRATCH_REGION: "north" };
+const READS_ENV = '    environment:\n      REGION: "{{ env.SCRATCH_REGION }}"\n';
+const environmentItem = {
+  kind: "environment",
+  path: ["services", "web", "environment", "REGION"],
+  detail: ["Read SCRATCH_REGION from your environment"],
+};
+
+test("a scratch app from a recipe asks before it reads the environment, and trust saves nothing", async () => {
+  await withApp(async (app) => {
+    const options = { recipe: app.text([], READS_ENV), env: HOST_ENV };
+    expect(refusal(await app.fork(options))).toMatchObject({ ...needsApproval, items: [environmentItem] });
+    expect(app.applied).toEqual([]);
+    started(await app.fork({ ...options, trust: true }));
+    expect(await app.saved()).toEqual([]);
+  });
+});
+
+test("a fork asks for the variables its source app reads until that app is approved", async () => {
+  await withApp(async (app) => {
+    await app.write([], READS_ENV);
+    const options = { env: HOST_ENV };
+    expect(refusal(await app.fork(options))).toMatchObject({ ...needsApproval, items: [environmentItem] });
+    started(await app.fork({ ...options, trust: true }));
+    expect(await app.saved()).toEqual([]);
+    await app.trust(HOST_ENV);
+    const asked = app.questions.length;
+    for (const isolate of ["full", "baked", "cwd"] as const) started(await app.fork({ ...options, isolate }));
+    expect(app.questions).toHaveLength(asked);
   });
 });

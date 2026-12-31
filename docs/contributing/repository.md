@@ -80,6 +80,10 @@ Foreground scratch apps have scoped cleanup; detached scratch apps have their
 own lifecycle. Do not assume every scratch app disappears when a command exits.
 The implementation lives in [`engine/src/scratch-app/`](../../engine/src/scratch-app/).
 
+### Recover a Workspace request
+
+The Workspaces controller lives in [`engine/src/workspaces/`](../../engine/src/workspaces/), with recovery coverage in [`engine/test/workspaces/`](../../engine/test/workspaces/) and public shapes in [`sdk/src/schema/workspace.ts`](../../sdk/src/schema/workspace.ts). Read [Recover a Workspace request](./workspaces.md) before writing a CLI command, SSH peer, or agent tool that carries requests and receipts for it.
+
 ### Change how builds record and reuse work
 
 `BuildOrchestrator` and its helpers live in [`engine/src/services/`](../../engine/src/services/), in the `build-*` modules. Three boundaries there are easy to cross by accident:

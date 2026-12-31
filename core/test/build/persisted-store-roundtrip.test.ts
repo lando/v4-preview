@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
+import { appIdentityKey, getJsonSchemaWithDeprecations } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
 import { INTERNAL_PERSISTED_STORES } from "../../../scripts/persisted-stores/internal-stores.ts";
 
@@ -8,6 +8,42 @@ const SHA256_HEX = "a".repeat(64);
 const UUID = "00000000-0000-0000-0000-000000000000";
 
 const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
+  "workspace-client": {
+    projects: [
+      {
+        root: "/tmp/shop",
+        projectId: "project_shop",
+        bindings: [],
+        workspaces: [
+          {
+            scope: { installationId: UUID, projectId: "project_shop" },
+            machine: { alias: "local", installationId: UUID },
+            info: {
+              workspaceId: "ws_1",
+              name: "spike",
+              project: "project_shop",
+              machine: "local",
+              state: "stopped",
+              generation: 2,
+              commit: "a".repeat(40),
+              expired: false,
+              fresh: false,
+            },
+            revision: 2,
+          },
+        ],
+        requests: [],
+      },
+    ],
+  },
+  "workspace-target": {
+    installationId: UUID,
+    budget: { cpus: 2, memoryBytes: 2_147_483_648 },
+    offers: [],
+    workspaces: [],
+    requests: [],
+    tombstones: [],
+  },
   "template-consents": [
     {
       id: SHA256_HEX,
@@ -50,6 +86,15 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
   "app-data-identity": {
     name: "demo",
     appRoot: "/tmp/app",
+  },
+  "worktree-provision": {
+    name: "demo-feature",
+    appRoot: "/tmp/demo-feature",
+    request: SHA256_HEX,
+    source: SHA256_HEX,
+    target: SHA256_HEX,
+    phase: "seeded",
+    proof: { stores: ["database", "files"], digest: SHA256_HEX },
   },
   "credential-convergence-failures": {
     services: ["database"],
@@ -125,6 +170,35 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     providerId: "lando",
     appIds: ["demo"],
     groups: [],
+  },
+  "app-checkpoint": (() => {
+    const ownerKey = appIdentityKey("owner", "/tmp/app");
+    return {
+      id: "00000000-0000-4000-8000-000000000000",
+      owner: { appRoot: "/tmp/app", ownerKey },
+      dataName: "demo",
+      createdAt: ISO_TIMESTAMP,
+      recoveryReason: "manual",
+      members: [
+        {
+          service: "database",
+          store: "database",
+          handle: { id: "snap-1", ownerKey, store: { app: "demo", store: "database" } },
+        },
+      ],
+    };
+  })(),
+  "apps-gc-recovery": {
+    root: "/tmp/app",
+    dataRoot: "/tmp/data",
+    checkpoints: [],
+    snapshots: [
+      {
+        ownerKey: appIdentityKey("owner", "/tmp/app"),
+        id: "snap-1",
+        store: { app: "demo", store: "database" },
+      },
+    ],
   },
   "snapshot-sidecar": {
     owner: { appRoot: "/tmp/app", ownerKey: SHA256_HEX },

@@ -27,6 +27,7 @@ import { TestRuntimeProvider, makeAppPlanFixture } from "@lando/sdk/test";
 import { Cause, type Context, Effect, Layer, Result, Schema } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { doctor } from "../../src/cli/commands/doctor.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
@@ -158,26 +159,35 @@ describe("RuntimeProviderRegistry descriptor lookup", () => {
     }
   });
 
-  test("selects a runtime provider contributed by an injected fake module", async () => {
-    // Given: an installed module contributing a provider unknown to core.
-    const manifest = manifestWithProvider("@example/fake-runtime-provider", fakeProviderId);
-    const module: LandoPluginModule = {
-      name: manifest.name,
-      manifest,
-      runtimeProviders: new Map([
-        [
-          fakeProviderId,
-          {
-            id: fakeProviderId,
-            appliedPlans: () => Effect.succeed([]),
-            appliedStateInventory: () => Effect.succeed({ plans: [], unreadable: [] }),
-            readAppliedPlanStrict: () => Effect.succeed(undefined),
-            make: () => Effect.succeed(fakeProvider),
-          },
-        ],
-      ]),
-    };
+  const manifest = manifestWithProvider("@example/fake-runtime-provider", fakeProviderId);
+  const module: LandoPluginModule = {
+    name: manifest.name,
+    manifest,
+    runtimeProviders: new Map([
+      [
+        fakeProviderId,
+        {
+          id: fakeProviderId,
+          appliedPlans: () => Effect.succeed([]),
+          appliedStateInventory: () => Effect.succeed({ plans: [], unreadable: [] }),
+          readAppliedPlanStrict: () => Effect.succeed(undefined),
+          make: () => Effect.succeed(fakeProvider),
+        },
+      ],
+    ]),
+  };
 
+  test("doctor can probe a contributed provider by id without an app plan", async () => {
+    const registry = makeRuntimeProviderRegistry([module], ownerOnlyFileAccess).pipe(
+      Layer.provideMerge(makeDependencyLayer([manifest])),
+    );
+    const report = await Effect.runPromise(
+      doctor({ flagProviderId: fakeProviderId, env: {} }, [module]).pipe(Effect.provide(registry)),
+    );
+    expect(report.provider).toMatchObject({ id: fakeProviderId, name: fakeProvider.displayName });
+  });
+
+  test("selects a runtime provider contributed by an injected fake module", async () => {
     // When: the contributed provider is selected through the registry.
     const result = await selectEither([module], [manifest]);
 

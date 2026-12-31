@@ -4,70 +4,22 @@
  * reconnect to it, or waive it explicitly with `--forget-engine`. A waiver drops Lando's records
  * and never claims the resources were removed, so every message names it as a separate decision.
  */
+
 import {
   describeEngineClaim,
   forgetCommand,
   groupClaimsByEngine,
 } from "@lando/container-runtime/purge-placement";
+import {
+  UninstallForgetEngineNeedsPurgeError,
+  UninstallForgetEngineUnknownError,
+  UninstallUnattributableRecordsError,
+  UninstallUnverifiedEnginesError,
+} from "@lando/sdk/errors";
 import type { PurgeEngineClaim } from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 
 import type { UnattributableRecord, UninstallMode } from "./uninstall.ts";
-
-export class UninstallForgetEngineNeedsPurgeError extends Schema.TaggedError<UninstallForgetEngineNeedsPurgeError>()(
-  "UninstallForgetEngineNeedsPurgeError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    engines: Schema.Array(Schema.String),
-  },
-) {}
-
-export class UninstallForgetEngineUnknownError extends Schema.TaggedError<UninstallForgetEngineUnknownError>()(
-  "UninstallForgetEngineUnknownError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    unknown: Schema.Array(Schema.String),
-    known: Schema.Array(Schema.String),
-  },
-) {}
-
-/** The refusal for records that name no engine: a waiver cannot cover them. */
-export class UninstallUnattributableRecordsError extends Schema.TaggedError<UninstallUnattributableRecordsError>()(
-  "UninstallUnattributableRecordsError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    records: Schema.Array(
-      Schema.Struct({
-        providerId: Schema.String,
-        kind: Schema.String,
-        appRoots: Schema.Array(Schema.String),
-        resources: Schema.Number,
-      }),
-    ),
-  },
-) {}
-
-/** The refusal a plain `--purge` gets while a recorded engine cannot be verified. */
-export class UninstallUnverifiedEnginesError extends Schema.TaggedError<UninstallUnverifiedEnginesError>()(
-  "UninstallUnverifiedEnginesError",
-  {
-    message: Schema.String,
-    remediation: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)),
-    claims: Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        engine: Schema.String,
-        endpoint: Schema.String,
-        kind: Schema.String,
-        appRoots: Schema.Array(Schema.String),
-        resources: Schema.Number,
-      }),
-    ),
-  },
-) {}
 
 /**
  * Fail before any work when `--forget-engine` comes without `--purge`, names an id this run cannot
@@ -153,6 +105,7 @@ export const validateForgetEngines = (
       message: `Purge cannot verify ${groups.length} recorded engine${groups.length === 1 ? "" : "s"} for this data root: ${groups.map(describeEngineClaim).join("; ")}.${partial} Lando leaves those records untouched.`,
       remediation: `Reconnect to ${[...new Set(remaining.map((claim) => claim.endpoint))].join(", ")} and retry \`lando uninstall --purge --yes\`, or run \`${forgetCommand(known)}\` to forget every recorded engine; Lando then removes nothing from that engine.`,
       claims: remaining.map((claim) => ({
+        ...(claim.proofFailure && { proofFailure: claim.proofFailure }),
         id: claim.id,
         engine: claim.engine,
         endpoint: claim.endpoint,

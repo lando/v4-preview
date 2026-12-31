@@ -337,9 +337,10 @@ tag and diagnostics. A manual snapshot also remains available when restarting
 the database fails; that failure reports the captured snapshot instead of losing
 its handle. Failures outside command execution may use a different error tag.
 Snapshot capture and restore failures caused by the runtime carry it under
-`error.cause` the same way. Fix the reported problem before retrying. Restore
-the snapshot only if recovery is needed. A failed capture never invents a
-snapshot ID.
+`error.cause` the same way. If a restore fails, check the
+[reported database state](#take-and-restore-a-snapshot). Don't repeat the
+restore if the database already holds the snapshot's data. A failed capture
+never invents a snapshot ID.
 
 Import and seed stop with the same diagnostics if their emptiness query fails.
 `--yes` skips confirmation, not a failed database check.
@@ -347,6 +348,8 @@ Import and seed stop with the same diagnostics if their emptiness query fails.
 ## Take and restore a snapshot
 
 Snapshots land in Lando's snapshot store, not next to your dump files. Lando briefly stops a running database before copying or restoring its volume, then starts it and waits until it accepts a SQL command. A database that was already stopped stays stopped. After a restore, a running one also stays stopped when its version doesn't match the snapshot's or Lando couldn't confirm that it does. The output says so and tells you what to do next.
+
+A snapshot covers one database. To save every data store in the app under one name and restore them with one command, take an [app checkpoint](./app-checkpoints.mdx).
 
 Restoring a snapshot builds the replacement inside the volume before anything live changes. Lando reads the whole snapshot, checks it, and extracts it into a private staging directory. Only then does it move your old data aside and the new data in, while the database is stopped. Until that swap, your database keeps its current data: a failed restore or Ctrl+C leaves your data alone, removes the staging copy, and starts the database again if Lando had stopped it. Lando then says `database is running again. Its data is unchanged.` If the swap has begun, Lando finishes it before it reports a failure or stops for Ctrl+C. The database then stays stopped, and Lando says `database is stopped and holds the snapshot's data.` with the commands to run next. If a Ctrl+C kept Lando from removing the old copy, it adds that the old data takes up disk space until the next `lando start`. If Lando can't finish the swap, it says that the data may be incomplete and tells you to run `lando start`, which finishes or discards the restore. If something removed or replaced the volume during the restore, Lando says that instead and leaves the database stopped. If you press Ctrl+C while the restored database starts, Lando says `database is running on the snapshot's data.` and that the restore is finished, so there is nothing to run again. An error says all this in its message and remediation, so `--format=json` includes it. After Ctrl+C, Lando prints the state as a line and gives the next step where a cancelled command would otherwise tell you to run it again. `db:import` is as careful: Lando reads and checks the whole dump before it changes the database.
 
@@ -412,15 +415,29 @@ If another service fails after Lando creates the database volume, fix that error
 lando db:seed ../shared/baseline.sql.gz
 ```
 
-Snapshots survive `lando destroy` and `lando destroy --volumes`. **`lando destroy --purge` deletes this folder's data volumes and catalogued snapshots**, including native data through each snapshot's recording provider. Purge may start a stopped runtime to remove those snapshots. It works even when only ownership inventory remains after an earlier destroy. Snapshots from another folder or Git worktree stay put, even when the apps share a name.
+To [seed a new Git worktree](./git-worktrees.mdx#seed-the-worktrees-database), run `lando worktree:create <name> --seed-data` in the checkout whose data you want. As with `db:seed --from-path`, each source database must be running and the database families must match. Neither command can copy directly from SQL Server, so use `--from-checkpoint` to create a worktree with SQL Server data.
+
+If `worktree:create` stops partway, run `lando worktree:list` in the source checkout and [check `Provisioning`](./git-worktrees.mdx#retry-an-interrupted-create) instead of running `db:seed` yourself. If it shows `writing`, the copy may be incomplete. Lando blocks its database clients even if the database is running. Preserve anything you need and use a new worktree.
+
+Snapshots survive `lando destroy` and `lando destroy --volumes`. **`lando destroy --purge` deletes this folder's data volumes, catalogued snapshots, and [app checkpoints](./app-checkpoints.mdx)**, including native data through each snapshot's recording provider. Purge may start a stopped runtime to remove those snapshots. It works even when only ownership inventory remains after an earlier destroy. Snapshots from another folder or Git worktree stay put, even when the apps share a name.
 
 If Lando is killed while it copies a database, the partial copy stays in the snapshot store but never appears in `db:snapshots`. The next snapshot of that database removes it, except that a SQLite copy stays until you purge. **`lando destroy --purge` also deletes every copy in this folder's snapshot store that has no catalog entry**, including a SQLite recovery file that an earlier error told you to keep.
 
-When Lando stores a snapshot as an image, it labels the image so it can find leftovers after a hard process kill before the catalog entry was saved. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
+When Lando saves a snapshot as an image on managed Podman, it records the engine's fingerprint and the local image's full ID and size. Restore and removal check the fingerprint, not the socket path. If the engine changed, reconnect to the original one.
+
+If Lando can't verify the image, check that the original image still has the snapshot tag and no other tags. Lando won't restore or delete a replacement. If the image is gone, `db:restore` won't pull it from a registry. If you still need the data, use another backup, such as a [dump you exported earlier](#export-or-import-a-dump).
+
+Lando labels snapshot images so it can find them if the process dies before it saves the catalog entry. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
+
+A clean orphan report doesn't tell you whether you can restore a saved snapshot. For example, an older record can protect an image even when Lando can't verify the original engine.
 
 Doctor's filesystem-only `legacy-snapshot-catalogs` check lists the count and paths of catalogs written by older development builds. Those snapshots are no longer listed or restorable, but the catalogs still protect their referenced provider images from `lando snapshots:gc`. An unreadable legacy catalog blocks GC rather than risking those images. **Deleting a legacy catalog directory releases that protection so GC can reclaim its images.** Keep the directory if you still need those images. After deleting it, run `lando snapshots:gc` to review eligible images and `lando doctor` to check the remaining catalogs.
 
 Before `db:import`, `db:reset`, or `db:restore` changes your data, Lando takes an automatic recovery snapshot. After a successful operation, Lando keeps the newest 3 recovery snapshots per database automatically, including the one just taken. Failed operations leave every recovery snapshot in place and report the snapshot ID you can restore. Retention stays within this app folder and database; another Git worktree's snapshots stay put.
+
+Neither automatic retention nor `db:snapshots:prune` deletes a snapshot that an [app checkpoint](./app-checkpoints.mdx#remove-old-checkpoints) still uses, whatever `--keep-latest` says. Remove the checkpoint to release it.
+
+If [cleanup of a deleted app folder](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder) stops partway through, `db:snapshots` still lists the remaining snapshots when the folder comes back. Neither automatic retention nor pruning counts those copies toward the number to keep or deletes them.
 
 `lando db:snapshots:prune` handles manual snapshots created by `db:snapshot`. It keeps the newest 3 by default; `--keep-latest` changes that number. Add `--recovery` to prune recovery snapshots, including upgrade restore points, instead. A recovery snapshot holds a full copy of the database as it was before the change, so delete it when that copy shouldn't stay on disk, such as after importing production data. Preview first, then delete every recovery snapshot for the database:
 
@@ -429,7 +446,17 @@ lando db:snapshots:prune --recovery --keep-latest 0 --preview
 lando db:snapshots:prune --recovery --keep-latest 0 --yes
 ```
 
-Prune and purge delete native data through the recording provider before removing the catalog entry. If deletion fails, the snapshot stays listed so you can retry. If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
+Prune and purge keep the catalog entry for a snapshot image until its provider deletes the image or verifies it's gone. If an older managed Podman snapshot has no recorded fingerprint, Lando must find the exact image to establish which engine saved it. Otherwise the snapshot stays listed.
+
+If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
+
+### Forget one managed snapshot record
+
+**Keep the record if you still need the backup.** Forgetting it removes your restore entry and releases its protection from `lando snapshots:gc --prune`. The image may still exist. Lando doesn't start an engine, check the image, or delete it when you forget a record.
+
+From the owning app folder, find the snapshot's `id` and `store.store` in `lando db:snapshots --format=json`. Run `lando snapshots:forget ID --store STORE --dry-run` with those exact values. Check the app, store, ID and image digest. To proceed, repeat the command without `--dry-run` and confirm. Run `lando db:snapshots --format=json` again to verify the entry is gone.
+
+This works only for a standalone managed Podman snapshot. A checkpoint reference or pending cleanup blocks it. You can't forget a whole catalog this way.
 
 ## Restore points before version upgrades
 
@@ -487,6 +514,7 @@ lando db:reset --yes
 <Guide>
   <Scenario id="inspect-orphaned-snapshots" render>
     <Step name="report">
+      <Verify command="lando snapshots:forget missing --store database --dry-run --format=json" expectExit={1} expect={{ stdout: { regex: "No matching managed native snapshot record" } }} />
       <Run command="lando snapshots:gc --format=json" />
       <Verify command="lando snapshots:gc --format=json" expect={{ stdout: { regex: "totalCount" } }} />
     </Step>
@@ -915,4 +943,5 @@ expect(envelope).toMatchObject({ ok: false, error: { _tag: "SqlDumpNotFoundError
 ## Next
 
 - [Keep database credentials in sync](./db-creds-apply.mdx)
+- [Save and restore an app's data with checkpoints](./app-checkpoints.mdx)
 - [Run a git worktree as its own Lando app](./git-worktrees.mdx)

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { access, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
 import {
@@ -572,6 +572,30 @@ test("destroy falls back to orphan cleanup when desired and applied plans both m
     expect(f.events.at(-1)).toMatchObject({
       retainedArtifacts: { snapshots: "unknown-owner" },
     });
+    expect(f.entries.size).toBe(0);
+  });
+});
+
+test("destroy reports an unreadable desired cache and still cleans up using the applied receipt", async () => {
+  await withDestroyFixture({ appliedPlan: true }, async (f) => {
+    const planCache = join(f.instanceRoot, "plan.bin");
+    await rm(planCache);
+    await mkdir(planCache);
+    const result = await Effect.runPromise(
+      Effect.flatMap(ScratchAppService, (s) => s.info(f.id)).pipe(Effect.result, Effect.provide(f.layer)),
+    );
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { operation: "planCache", cause: { _tag: "StateStoreError" } },
+    });
+    await runDestroy(f);
+    expect(f.events).toContainEqual(
+      expect.objectContaining({
+        _tag: "message.warn",
+        code: "LANDO_SCRATCH_PLAN_CACHE_UNREADABLE",
+      }),
+    );
+    expect(f.removed).toEqual([`${f.id}-snapshot`]);
     expect(f.entries.size).toBe(0);
   });
 });

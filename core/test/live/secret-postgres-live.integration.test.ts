@@ -80,7 +80,7 @@ test.skipIf(!liveEnabled)(
           "",
         ].join("\n"),
       );
-      const started = await lando(["start", "--format=json"], password);
+      const started = await lando(["start", "--trust-project", "--format=json"], password);
       expect(started.exitCode, started.stdout + started.stderr).toBe(0);
       const connected = await lando([...query, "SELECT current_user"], password);
       expect(connected.exitCode, connected.stdout + connected.stderr).toBe(0);

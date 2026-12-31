@@ -1,25 +1,28 @@
 import { expect, test } from "bun:test";
 import type { StateStoreError } from "@lando/sdk/errors";
 import type { StateBucketSpec } from "@lando/sdk/services";
-import { Effect, Schema } from "effect";
+import { Deferred, Effect, Fiber, Schema } from "effect";
 import { type StateBucketBackend, buildStateBucket } from "../../src/bucket.ts";
 
 const file = "/state/bucket.json";
-const spec: StateBucketSpec<number, number> = {
+const spec = {
   root: "userData",
   key: "bucket.json",
   schema: Schema.Number,
   version: 2,
   default: 9,
-};
+} satisfies StateBucketSpec<number, number>;
 const bytes = (text: string) => new TextEncoder().encode(text);
-const recordingBackend = (raw: Uint8Array | null = null) => {
+const recordingBackend = (initial: Uint8Array | null = null, next = initial) => {
+  let raw = initial;
   const calls: unknown[] = [];
   const backend: StateBucketBackend = {
     readBytes: (path, operation) =>
       Effect.sync(() => {
         calls.push(["read", path, operation]);
-        return raw;
+        const current = raw;
+        raw = next;
+        return current;
       }),
     writeBytes: (path, body, operation, options) =>
       Effect.sync(() => {
@@ -195,4 +198,74 @@ test("passes explicit permissions when writing custom codec bytes", async () => 
   await Effect.runPromise(bucket.set(4));
   // Then the backend receives raw bytes and the original write operation/options
   expect(calls).toEqual([["write", file, "4", "set", { mode: 0o600 }]]);
+});
+
+for (const { name, options, replacement, expected } of [
+  { name: "cache", options: { root: "userCache" }, replacement: '{"version":2,"data":4}', expected: 4 },
+  { name: "newer cache", options: { root: "userCache" }, replacement: '{"version":3,"data":4}', expected: 9 },
+  {
+    name: "regenerable data",
+    options: { onNewerVersion: "discard" },
+    replacement: '{"version":2,"data":4}',
+    expected: 4,
+  },
+  {
+    name: "custom codec",
+    options: {
+      codec: { encode: String, decode: (raw: Uint8Array) => JSON.parse(new TextDecoder().decode(raw)) },
+    },
+    replacement: "4",
+    expected: 4,
+  },
+] as const) {
+  test(`an advisory read leaves replacement ${name} bytes in place`, async () => {
+    // A writer replaces the corrupt file just after the optimistic read.
+    const { backend, calls } = recordingBackend(bytes("broken"), bytes(replacement));
+    const bucket = buildStateBucket({ ...spec, ...options, lock: "advisory" }, file, backend);
+    expect(await Effect.runPromise(bucket.get)).toBe(expected);
+    expect(calls).toEqual([
+      ["read", file, "get"],
+      ["lock", file, "get"],
+      ["read", file, "get"],
+    ]);
+  });
+}
+
+test("an advisory cache quarantines persistent corruption once under lock", async () => {
+  const { backend, calls } = recordingBackend(bytes("broken"));
+  const bucket = buildStateBucket({ ...spec, root: "userCache", lock: "advisory" }, file, backend);
+  expect(await Effect.runPromise(bucket.get)).toBe(9);
+  expect(calls).toEqual([
+    ["read", file, "get"],
+    ["lock", file, "get"],
+    ["read", file, "get"],
+    ["quarantine", file, expect.any(Number)],
+  ]);
+});
+
+test("interruption waits for quarantine before releasing the advisory lock", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const events: string[] = [];
+      const record = (event: string) => Effect.sync(() => void events.push(event));
+      const { backend } = recordingBackend(bytes("broken"));
+      const bucket = buildStateBucket({ ...spec, lock: "advisory" }, file, {
+        ...backend,
+        quarantine: () =>
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(finish)),
+            Effect.andThen(record("renamed")),
+          ),
+        withLock: (_path, _operation, body) => body.pipe(Effect.ensuring(record("released"))),
+      });
+      const reader = yield* Effect.forkChild(bucket.get);
+      yield* Deferred.await(started);
+      const cancel = yield* Effect.forkChild(Fiber.interrupt(reader), { startImmediately: true });
+      yield* Deferred.succeed(finish, undefined);
+      yield* Fiber.join(cancel);
+      expect(events).toEqual(["renamed", "released"]);
+    }),
+  );
 });

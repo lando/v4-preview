@@ -177,6 +177,7 @@ End-to-end tutorials that exercise several capabilities at once.
 | Template | Issue | Feature | Guide Path | Status |
 |---|---|---|---|---|
 | `drupal-module` | #2512 | Create a Drupal module | [`templates/drupal-module/README.mdx`](../../templates/drupal-module/README.mdx) | Shipped |
+| `ghost-theme` | - | Create a Ghost theme | [`templates/ghost-theme/README.mdx`](../../templates/ghost-theme/README.mdx) | Shipped |
 | `hugo` | #2512 | Create a Hugo site and add the Hugo recipe | [`templates/hugo/README.mdx`](../../templates/hugo/README.mdx) | Shipped |
 | `mailpit` | #2512 | Catch your app's mail with Mailpit | [`templates/mailpit/README.mdx`](../../templates/mailpit/README.mdx) | Shipped |
 | `mean` | #2512 | Create a MEAN project | [`templates/mean/README.mdx`](../../templates/mean/README.mdx) | Shipped |
@@ -199,6 +200,7 @@ project through its recipe.
 | `wordpress` | WordPress (PHP + MariaDB, WP-CLI) | `recipes/wordpress/README.mdx` | Shipped |
 | `bedrock` | Bedrock WordPress (PHP + MariaDB, Composer, WP-CLI) | `recipes/bedrock/README.mdx` | Shipped |
 | `wordpress-plugin` | WordPress plugin or theme (nested mount, volume WordPress site, PHPUnit) | `recipes/wordpress-plugin/README.mdx` | Shipped |
+| `ghost-theme` | Ghost theme (Ghost 6 + SQLite, mounted theme, Mailpit inbox, gscan) | `recipes/ghost-theme/README.mdx` | Shipped |
 | `drupal` | Drupal (PHP + MariaDB/Postgres, Drush; default 11) | `recipes/drupal/README.mdx` | Shipped |
 | `drupal-cms` | Drupal CMS 2 (PHP + MariaDB/Postgres, Drush) | `recipes/drupal-cms/README.mdx` | Shipped |
 | `drupal-contrib` | Drupal contrib extension (nested mount, volume Drupal site, PHPUnit) | `recipes/drupal-contrib/README.mdx` | Shipped |
@@ -344,10 +346,11 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | L3-PARITY-06 | US-579 | database import, export, snapshot, restore, and reset | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | Keep database credentials in sync | `docs/guides/tooling/db-creds-apply.mdx` | Shipped |
 | - | - | SQLite file target for db import, export, snapshot, restore, and reset | `docs/guides/tooling/sqlite-database.mdx` | Shipped |
-| - | - | orphaned native snapshot inspection (`meta:snapshots:gc`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
+| - | - | orphaned native snapshot inspection and standalone record removal (`meta:snapshots:gc`, `meta:snapshots:forget`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | streaming dumps through stdout and stdin (`db:export -`, `db:import -`, `db:seed -`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | resolve relative dump and snapshot source paths from the invocation directory | `docs/guides/tooling/db-import-export.mdx` | Shipped |
-| - | - | git worktree as its own app with a seeded database | `docs/guides/tooling/git-worktrees.mdx` | Shipped |
+| - | - | git worktree apps (`app:worktree:*`, `runtime.worktrees`): create, adopt, list, seed, and guarded removal | `docs/guides/tooling/git-worktrees.mdx` | Shipped |
+| - | - | app checkpoints (`app:checkpoint:*`): capture, list, restore, remove, and prune every data store together | `docs/guides/tooling/app-checkpoints.mdx` | Shipped |
 | L3-PARITY-07 | US-580 | app plan cache refresh | `docs/guides/cli/cache-refresh.mdx` | Shipped |
 | L3-PARITY-07 | US-580 | CLI verbosity, renderer modes, and debug output | `docs/guides/cli/verbosity-and-debug.mdx` | Shipped |
 | IR-GAPS-01 | US-618D1 | service-scoped rebuild and info | `docs/guides/landofile/lando3-transition-options.mdx` | Shipped |
@@ -365,6 +368,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | - | - | secret files: give a service a secret as a file | `docs/guides/config/secret-files.mdx` | Shipped |
 | - | - | build secrets: use a secret in an image build | `docs/guides/config/build-secrets.mdx` | Shipped |
 | - | - | secrets in tooling commands, event steps, and var commands | `docs/guides/config/secrets-in-commands.mdx` | Shipped |
+| - | - | project approval: what asks before a project uses your computer, `lando app:trust`, and `--trust-project` | `docs/guides/config/project-approval.mdx` | Shipped |
 | n/a | n/a | sign commits with the host gpg-agent | `docs/guides/subsystems/gpg-agent.mdx` | Shipped |
 | - | - | Typesense via Compose passthrough | `docs/guides/services/typesense.mdx` | Shipped |
 | - | - | FrankenPHP via Compose passthrough | `docs/guides/services/frankenphp.mdx` | Shipped |

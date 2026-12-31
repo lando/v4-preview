@@ -396,7 +396,8 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
         ...scope.commands,
         taskNames: [...Object.keys(scope.tasks), ...(scope.scripts?.keys() ?? [])],
       };
-      const refusal = eventCommandRefusal(command, builtInEventCommands());
+      const builtIns = builtInEventCommands();
+      const refusal = eventCommandRefusal(command, builtIns);
       if (refusal !== undefined)
         return issue("refused-command", "lando", command, {
           message: `names command ${command}, which an event step cannot run. ${refusal.message}`,
@@ -418,6 +419,12 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
           lastSeen ? `Checked against what Lando last saw of ${command}.` : undefined,
         );
         if (isInactiveEventStep(step)) return refusedInput;
+        if (
+          owner === "built-in" &&
+          builtIns.isPreview?.(command, leaf.flags) &&
+          !hidden.some((path) => pathsOverlap(path, ["flags", "dry-run"]))
+        )
+          return refusedInput;
         if (reenteredEvent({ command, flags: leaf.flags, tasks: scope.tasks }, [event]) !== undefined)
           return [
             ...refusedInput,
@@ -442,7 +449,7 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
             ...inputIssues(found, true),
           ];
         }
-        const asks = owner === "plugin" ? scope.commands.pluginAsks : builtInEventCommands().asks;
+        const asks = owner === "plugin" ? scope.commands.pluginAsks : builtIns.asks;
         return [
           ...refusedInput,
           ...(asks.has(command) && (lastSeen || !refusesConsent(inputFindings))
@@ -470,10 +477,9 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
 };
 
 /**
- * Lint findings for event steps and tooling tasks whose literal target a run would refuse. Planning
- * accepts all of them: only the step or task that names the target fails, so one typo can't stop
- * the app. With a `plan`, its services are the ones a run accepts. Without one, services that
- * plugins add are unknown, so a missing service is only a warning.
+ * Lint findings for event steps and tooling tasks whose literal target a run would refuse.
+ * Planning-time refusals are validated separately. With a `plan`, its services are the ones a run
+ * accepts. Without one, services that plugins add are unknown, so a missing service is only a warning.
  */
 export const targetIssues = (
   resolution: ResolvedLandofile,

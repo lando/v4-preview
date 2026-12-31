@@ -148,6 +148,7 @@
       "dependencies": {
         "@lando/redaction": "workspace:*",
         "@lando/sdk": "workspace:*",
+        "@lando/state-store": "workspace:*",
         "effect": "catalog:",
         "isomorphic-git": "1.44.20",
       },

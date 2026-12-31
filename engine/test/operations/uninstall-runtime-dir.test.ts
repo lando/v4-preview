@@ -18,11 +18,13 @@ import type {
 } from "@lando/container-runtime/podman/managed-runtime-base";
 import { resolveManagedRuntimeBase } from "@lando/container-runtime/podman/managed-runtime-base";
 import type { PrivateGroupHost } from "@lando/paths/private-group";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  ProviderUnavailableError,
+  UninstallRelocatedStorageError,
+  UninstallRuntimeDirError,
+} from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { UninstallRelocatedStorageError } from "../../src/install/relocated-storage-refusal.ts";
 import { defaultRemoveRuntimeDir } from "../../src/operations/uninstall-runtime-dir.ts";
-import { UninstallRuntimeDirError } from "../../src/operations/uninstall-runtime-error.ts";
 
 const runtimeBaseUnavailableError = () =>
   new ProviderUnavailableError({

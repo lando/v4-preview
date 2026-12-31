@@ -20,6 +20,8 @@ import { loadedBuiltIns } from "../_support/built-in-specs.ts";
 
 const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:check",
+  "app:checkpoint:create",
+  "app:checkpoint:list",
   "app:config:describe",
   "app:config:get",
   "app:config:lint",
@@ -31,6 +33,7 @@ const EXPECTED_DEFAULT_ALLOWLIST = [
   "app:start",
   "app:stop",
   "app:storage:list",
+  "app:worktree:list",
   "apps:list",
   "apps:scratch:list",
   "db:snapshots",
@@ -74,8 +77,8 @@ describe("MCP allowlist forbidden-id guard", () => {
     }
   });
 
-  test("db:creds:apply and meta:templates:trust are never-allowed and stay out of defaults even if self-allowed", () => {
-    for (const id of ["db:creds:apply", "meta:templates:trust"]) {
+  test("CLI-only commands stay out of MCP even if self-allowed", () => {
+    for (const id of ["db:creds:apply", "meta:templates:trust", "meta:snapshots:forget"]) {
       expect(isMcpAllowlistForbidden(id)).toBe(true);
       expect(isMcpNeverAllowed(id)).toBe(true);
       expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
@@ -88,6 +91,19 @@ describe("MCP allowlist forbidden-id guard", () => {
       });
       expect(catalog.tools.map((tool) => tool.commandId)).not.toContain(id);
     }
+  });
+
+  test.each([
+    "apps:workspace:create",
+    "apps:workspace:fetch",
+    "apps:workspace:list",
+    "apps:workspace:remove",
+    "apps:workspace:start",
+    "apps:workspace:status",
+    "apps:workspace:stop",
+  ])("%s is never allowed and stays out of MCP even when explicitly allowed", (id) => {
+    const { ids } = computeEffectiveAllowlist({ defaults: [], allow: [id, "app:info"] });
+    expect([...ids]).toEqual(["app:info"]);
   });
 
   test("does not flag read-only / lateral ids", () => {
@@ -222,6 +238,26 @@ describe("MCP default allowlist derivation", () => {
     for (const id of EXPECTED_DEFAULT_ALLOWLIST) {
       expect(mcpSpecFor(id).mcpAllowed).toBe(true);
     }
+  });
+
+  test.each([
+    ["app:checkpoint:restore", true],
+    ["app:checkpoint:remove", true],
+    ["app:checkpoint:prune", true],
+    ["app:worktree:create", false],
+    ["app:worktree:destroy", true],
+  ] as const)("%s is exposed only after a host explicitly allows it", (id, destructive) => {
+    const { commandEntries } = mcpRegistryFromBuiltIns(loadedBuiltIns);
+    const catalog = (allow: readonly string[]) =>
+      buildCatalog({
+        builtInCommands: MCP_BUILT_IN_COMMAND_FACTS,
+        commandEntries,
+        effective: computeEffectiveAllowlist({ defaults: MCP_DEFAULT_ALLOWLIST, allow }),
+      });
+    expect(catalog([]).tools.find((tool) => tool.commandId === id)).toBeUndefined();
+    const allowed = catalog([id]).tools.find((tool) => tool.commandId === id);
+    expect(allowed?.commandId).toBe(id);
+    expect(allowed?.destructive === true).toBe(destructive);
   });
 
   test("projects read-only app config tools without exposing the unsafe umbrella", () => {

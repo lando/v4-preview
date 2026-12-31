@@ -1,0 +1,294 @@
+---
+id: app-checkpoints
+provider: test
+timeout: 60000
+tags: [docs, tooling, database, checkpoints]
+---
+
+# Save and restore an app's data with checkpoints
+
+A checkpoint saves an app's data stores under one name so you can restore them together. It can include databases, declared SQLite files, and the volumes services such as Redis or MinIO keep their data in. Restoring a checkpoint doesn't change your Git checkout.
+
+Run the commands from your app directory on your host. Start the app first: Lando checkpoints the stores of an app it has started, and `checkpoint:create` fails with `AppCheckpointConflictError` on one it never has. This page uses an app with a PostgreSQL database and a Redis cache:
+
+```yaml fixture="shop/.lando.yml"
+name: checkpoint-shop
+services:
+  database:
+    type: postgres
+  cache:
+    type: redis
+```
+
+## Take a checkpoint
+
+If [worktree creation stopped during seeding](./git-worktrees.mdx#retry-an-interrupted-create), you can't take or restore a checkpoint there yourself, even with `--no-snapshot`. You can still list and remove earlier checkpoints. The worktree's own start events can take or restore checkpoints once Lando verifies the seed.
+
+To take or restore a checkpoint, the whole app must use ordinary bind mounts for project files, even if you select only the database. If an accelerated start was interrupted, finish it with `lando start`. Then [switch to ordinary mounts](../setup/file-sync-mutagen.mdx#switch-between-accelerated-and-ordinary-mounts) and run `lando start` to apply the change. Stopping the app alone doesn't switch its mounts.
+
+If a declared SQLite file lives on a named volume, [select the file instead of the volume](#save-a-sqlite-file-on-a-named-volume). The default command would select the whole volume, so Lando refuses it before stopping any services.
+
+```sh
+lando checkpoint:create --label before-migration --note "Before the notes migration"
+```
+
+Lando stops the running services that use the selected stores and keeps them stopped while it saves each snapshot in turn. In this example, PostgreSQL and Redis both stay stopped until both snapshots are saved. Lando then restarts only the services it stopped and waits for them to be ready.
+
+If an interrupted import, restore, or upgrade left a selected volume partly replaced, Lando finishes that work before it reads the data, even for a single SQLite file or a restore with `--no-snapshot`. If it can't, Lando reports what blocked it without saving a checkpoint or starting the new restore.
+
+Before stopping a database server, `checkpoint:create` asks it for its version. If the query fails, check the database type and credentials.
+
+Lando leaves an already stopped server offline and saves its data only if the version recorded in its files matches the image's version series, such as PostgreSQL 16. If Lando can't verify that match, check that the configured image can open the current data, then run `lando start` and retry.
+
+This is not a transaction across stores. Lando takes a read-only backup of each selected SQLite file and locks out other Lando commands that could change it. It can't stop a host process or another app from writing to the file. Pause those writers before taking the checkpoint.
+
+The checkpoint exists only once every store is saved. If one copy fails, Lando tries to clean up the copies it made and restart the services it stopped. You never get half a checkpoint.
+
+If `checkpoint:create` reports `AppCheckpointConflictError` with `reason: "resume-failed"`, **the checkpoint is saved**. The error gives you its id. A service failed to restart or become ready. Fix the service problem and run `lando start` instead of taking another checkpoint. You can also cancel the wait for readiness without losing the checkpoint.
+
+`--label` gives the checkpoint a name you can restore by. `--note` records why you took it. Keep secrets out of notes: Lando saves the text you enter. Both flags are optional, and every checkpoint also gets an id.
+
+Confirm it was saved:
+
+```sh
+lando checkpoint:list
+```
+
+The newest checkpoint comes first. Each entry shows its id, label, note, time, and the services and stores it covers. Look for **all eligible stores** or **explicit selection** to tell whether you picked the stores yourself. A `pre-restore` backup covers the whole checkpoint you restored or just the stores in a filtered restore. Older checkpoints can show an unknown selection. Always check the store names.
+
+The archive size counts the bytes saved at capture, not the space a restore needs. It's unknown if any snapshot lives in the provider instead of an archive, or if Lando didn't record the total. In a local Git checkout without borrowed objects or submodules, including a linked worktree whose repository lists it, you also see the commit, the branch, and whether you had uncommitted changes, if Lando can read them. A detached `HEAD` has no branch to show. Lando never checks anything out for you.
+
+`checkpoint:list` warns you if a saved store no longer belongs to the same service, a saved volume now holds a declared SQLite file, or Lando can't find a record of the app here. It reads local records without starting a runtime or checking the saved data. A checkpoint can still fail to restore even if you see no warning. Restore checks the snapshots and the current volumes before replacing data.
+
+## Restore a checkpoint
+
+**A restore replaces the current data in the selected stores.** Before you confirm, check the checkpoint id and label, which stores will change, which services share them, and whether Lando will save a backup. Even with `--service`, replacing a shared store affects every service that uses it.
+
+If the stores or the services that use them change while you decide, Lando stops without restoring anything. Run the command again to review the new selection. `--yes` skips the confirmation:
+
+```sh
+lando checkpoint:restore before-migration --yes
+```
+
+Lando runs these steps in order:
+
+- Checks every snapshot in the checkpoint before it changes anything. A missing or damaged snapshot stops the restore with your data untouched.
+- Stops every running service that uses those stores and keeps them stopped through the restore. Pause any writers outside the app as well, so their writes aren't lost between the backup and restore.
+- Saves your current data as a new checkpoint marked `pre-restore`, so you can undo the restore.
+- Restores each store.
+- Starts the services it stopped and waits until they pass [readiness](../services/wait-for-your-app.mdx#read-a-readiness-failure-after-a-checkpoint-restore). A service that was already stopped stays stopped.
+
+To undo the restore, run the **Undo** command Lando prints. It names the backup by id and asks before replacing data. If you restored only the database, the backup covers only the database, so undo leaves the cache alone. With `--format=json`, the command is `result.undoCommand`.
+
+Name a checkpoint by its id or by its label. A label only works while one checkpoint has it. If two share a label, the command fails with `AppCheckpointConflictError` and changes nothing. Pass the id from `checkpoint:list` instead. An id or label that matches nothing fails with `AppCheckpointNotFoundError`.
+
+Two flags narrow or speed up a restore:
+
+| Flag | What it changes |
+| --- | --- |
+| `--service <service>` | Restores only that service's stores and leaves the rest as they are. Repeat it for more than one. |
+| `--no-snapshot` | Skips the `pre-restore` checkpoint. **You can't undo this restore.** The services still stop for the restore. |
+
+`--no-snapshot` doesn't skip database version checks. After you confirm, Lando checks the database and volume your Landofile selects. If you changed PostgreSQL 16 to 17, Lando refuses a PostgreSQL 16 checkpoint even if 16 is still running. Select the compatible image and original store before retrying. Lando checks local images without pulling them.
+
+If the database builds a custom image from a `Dockerfile` or image build steps, Lando also checks that the build settings, `Dockerfile`, and files included in the build context still match the build you last started, without pulling or rebuilding. Editing the `Dockerfile`, an included file, or the build steps stops the restore before Lando stops any service or takes a backup; changes to files excluded by `.dockerignore` don't. Apply the intended build with `lando start` or restore the original build inputs before retrying.
+
+Before stopping any services, Lando also checks that each selected running server can reopen the saved data. For example, it refuses to restore MariaDB 11.4.6 data into a running 11.4.5 server. When the version series is unknown, the selected image and the container must match the checkpoint's exact image, and a running server must report the same version.
+
+If the server is incompatible with the saved data, choose a compatible checkpoint or move the data with a [logical dump](./db-import-export.mdx).
+
+The `pre-restore` backup records the running server's version, including the patch. If the server is stopped or doesn't answer, Lando needs the same [match between the database files and the image](#take-a-checkpoint) as for a manual checkpoint of a stopped server. If it can't verify the match, the restore stops before replacing any data.
+
+If a restore fails with `AppCheckpointRestoreError`, its `reason` says how far it got. `resume-failed` means the data is restored and a service didn't come back ready: run `lando start`.
+
+`restore-incomplete` means the restore stopped partway. Lando leaves the affected services stopped. **Don't start them until you've recovered all the affected stores.**
+
+- If the error names a `pre-restore` checkpoint, run the `lando app:checkpoint:restore <recovery-id>` command shown in the error to undo the partial restore.
+- If you used `--no-snapshot`, Lando skipped the backup, so there's no undo command. Check `lando checkpoint:list` for a known-good checkpoint that covers all the affected stores. Restore it or recover the stores from another backup.
+
+### Restore a SQLite file that is missing
+
+If a declared SQLite file is gone, the usual restore stops because there's nothing to save for that file in the `pre-restore` checkpoint. Look for `AppCheckpointRestoreError` with `reason: "restore-preparation"`. The nested `SqlRecoveryUnavailableError` gives a `lando db:restore` command to put that file back. Run it, then restore the checkpoint again to keep a backup of the other stores.
+
+If you don't need that backup, `--no-snapshot` can restore the missing file in one step. The file must be in your app folder mounted directly from the host, not on a volume or a file-synced copy.
+
+Run `lando info` to check who will own the file. Only the owner can read or write it (`0600`). The same ownership rules apply when you [seed a new worktree](#start-a-worktree-from-a-checkpoint).
+
+- If the service has a [project user](../services/file-ownership.mdx#see-the-services-project-user), that account owns the file.
+- Otherwise, the service needs a numeric `user:` with both a UID and a GID, for example `user: "100:101"`. Lando uses that account for a non-root UID and the nearest existing folder's owner for UID `0`.
+- If the service has no project user and uses a name, a UID alone, or the image's default user, Lando refuses to create the file. [Choose a project user](../services/file-ownership.mdx#choose-a-project-user-in-your-landofile) or set `user:` to the service account's numeric pair, then run `lando start` to apply the change.
+
+The account creating the file needs permission to write to and enter the folder. Lando creates missing folders only if that account also owns the app folder. Otherwise, the folders must already exist. Restoring an existing database keeps its owner.
+
+**This skips the backup for every selected store:**
+
+```sh
+lando checkpoint:restore before-migration --no-snapshot --yes
+```
+
+Lando locks the restored file before it appears and never replaces a file that turned up in the meantime. If Lando can't verify the lock, the restore fails. The file starts in SQLite's rollback-journal mode (`journal_mode=DELETE`), so turn WAL back on if your app expects it.
+
+## Choose what a checkpoint holds
+
+By default Lando selects all eligible stores together. It leaves out stores you can rebuild or shouldn't copy:
+
+- Shared caches, such as package manager caches.
+- Service home directories.
+- The private state of an agent sandbox, which can hold its login tokens.
+
+To include a SQLite database, [declare its path](./sqlite-database.mdx#declare-the-database-path) on the service. Lando doesn't pick up other files from your app folder.
+
+To save part of an app, name the services or stores:
+
+```sh
+lando checkpoint:create --label db-only --service database
+```
+
+`--service` and `--store` both repeat. A restore puts back only what the checkpoint holds.
+
+For a SQLite file on a host bind mount, use `--service` with the service that declares the file. Lando also stops other running services that mount the folder while it saves or restores the file. Selecting one of those services alone doesn't select the file. For a shared named volume, `--service` matches any service that mounts it.
+
+### Save a SQLite file on a named volume
+
+Lando can't save or restore a whole volume that holds a declared SQLite database, even if you select only the volume. A volume restore would replace the database file while SQLite's lock still protects the old file. Lando refuses the entire selection with `AppCheckpointConflictError` rather than leaving out files beside the database.
+
+To save just the database, copy the `lando checkpoint:create --store` command from the error for that path. **This doesn't save the other files on the volume.** Keep unrelated data on a separate volume and add its name with another `--store` if you want to save both. If the database uses a volume subpath, the SQLite helper can't use that mount. Put the database on a mount without a subpath first.
+
+If an older checkpoint contains the whole volume, `--no-snapshot` won't make it safe to restore. You can still list or remove the checkpoint, and its snapshots stay protected until removal. Use `checkpoint:restore` with `--service` to restore unrelated services that don't mount that volume. Lando still checks every snapshot in the checkpoint.
+
+## Remove old checkpoints
+
+**Removing a checkpoint permanently deletes its saved data** unless another checkpoint still uses it. Lando asks first unless you pass `--yes`. Remove one checkpoint by id or label:
+
+```sh
+lando checkpoint:remove before-migration --yes
+```
+
+To keep your three newest manual checkpoints and the last automatic backup, prune each kind separately:
+
+```sh
+lando checkpoint:prune --keep-latest 3
+lando checkpoint:prune --recovery --keep-latest 1
+lando checkpoint:list
+```
+
+`--keep-latest` is required. Without `--recovery`, only checkpoints you created count. With `--recovery`, only `pre-restore` checkpoints count. A count of `0` deletes every checkpoint **of that kind**. Keep the backup you need to undo a restore.
+
+Before you confirm, check the kind and total. If the list is long, Lando tells you how many ids it left out. **Confirming deletes the whole selection**, including those checkpoints. To review them first, decline and run `lando checkpoint:list`.
+
+Prune also finishes interrupted deletions you already confirmed for that kind. They don't count toward `--keep-latest`, even if they still appear in `checkpoint:list`.
+
+With `--format=json`, `result.removed` includes every deletion the command finished, including retries. If the command fails partway through, `error.context.removed` lists the completed deletions and `error.context.cleanupPending` lists any checkpoint it removed but couldn't finish cleaning up.
+
+Taking or restoring a checkpoint never finishes an interrupted deletion. If a checkpoint you want to restore is already pending removal, choose a different one.
+
+When a snapshot records which container engine saved it, Lando checks that engine before restoring or removing the checkpoint. A matching image on a different engine isn't enough. If this check fails, the checkpoint stays listed and its snapshots stay protected. Reconnect the original engine and retry.
+
+If a provider only lists images and removal stops before Lando records confirmation, an empty list can't prove deletion. Keep the record. Retry removal only if the original provider can verify the exact image is present. You can't use `snapshots:forget` to bypass a pending checkpoint removal.
+
+Already deleted the app folder? [Use `lando apps:gc` to find its backups and delete just those copies](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder). If that cleanup stops partway through and the folder comes back, `checkpoint:list` and `checkpoint:prune` skip the checkpoints awaiting cleanup.
+
+A checkpoint is built from the same snapshots [`db:snapshot`](./db-import-export.mdx#take-and-restore-a-snapshot) takes, and it protects them. `lando db:snapshots:prune` and the automatic cleanup of recovery snapshots skip any snapshot a checkpoint still uses, even with `--keep-latest 0`. Removing a checkpoint deletes its snapshots unless another checkpoint also uses them.
+
+`lando destroy` and `lando destroy --volumes` keep an app's checkpoints. **`lando destroy --purge` deletes them** along with the app's snapshots. [Preview the deletion](../tutorial/app-lifecycle.mdx#tear-down) with `lando destroy --purge --dry-run`. If Lando can't read a checkpoint or the record of an interrupted removal, the preview stops without deleting anything.
+
+## Start a worktree from a checkpoint
+
+A checkpoint normally restores only into the app that took it. The one exception is a new [git worktree app](./git-worktrees.mdx#seed-the-worktrees-database): `lando worktree:create <name> --from-checkpoint <id>` fills the worktree's fresh stores from a checkpoint of the main checkout. It never overwrites a store that already has data. For a server database, the worktree must use the same database family and the exact image the checkpoint was taken on. If the service type specifies a version series, that must match too.
+
+## Let an agent take checkpoints
+
+[`lando mcp`](../agent-native/mcp.mdx) exposes `app:checkpoint:create` and `app:checkpoint:list` by default. An agent can save the app's state before it tries something and can see what's saved. Restoring, removing, and pruning replace or delete data, so they stay off until you allow them, and they ask for confirmation.
+
+<Guide>
+  <Scenario id="checkpoint-lifecycle" layer="e2e" timeout={600000} render>
+    <Step name="start">
+      <UseFixture name="shop" />
+      <Run command="lando start" />
+    </Step>
+    <Hidden reason="The later steps need a table and a key to lose and get back">
+      <Step name="write-data">
+        <Run command={`lando psql -v ON_ERROR_STOP=1 -c "CREATE TABLE notes (body text); INSERT INTO notes VALUES ('before migration');"`} />
+        <Run command="lando redis-cli set greeting hello" />
+      </Step>
+    </Hidden>
+    <Step name="take-a-checkpoint">
+      <Run command={`lando checkpoint:create --label before-migration --note "Before the notes migration"`} />
+      <Run command="lando checkpoint:list" />
+      <Verify command="lando checkpoint:list" expect={{ stdout: { regex: "Before the notes migration" } }} />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"selection\":\"all-eligible\"" } }} />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"recoveryReason\":\"manual\"" } }} />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"label\":\"before-migration\"" } }} />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"service\":\"database\"" } }} />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"service\":\"cache\"" } }} />
+    </Step>
+    <Hidden reason="The services a checkpoint stops are running again, and the data is lost before the restore">
+      <Step name="lose-data">
+        <Verify command="lando redis-cli get greeting" expect={{ stdout: { regex: "hello" } }} />
+        <Run command={`lando psql -v ON_ERROR_STOP=1 -c "DROP TABLE notes;"`} />
+        <Run command="lando redis-cli set greeting changed" />
+        <Verify command="lando checkpoint:restore before-migration --service database --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\"CommandConfirmationError\".*\"steps\":\\[.*pre-restore.*before-migration.*--database--", not: { regex: "--cache--" } } }} />
+      </Step>
+    </Hidden>
+    <Step name="restore">
+      <Run command="lando checkpoint:restore before-migration --yes" />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"recoveryReason\":\"pre-restore\"" } }} />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"selection\":\"checkpoint\"" } }} />
+    </Step>
+    <Hidden reason="Both stores come back together, snapshot pruning keeps checkpoint members with zero retention slots, and a selected restore leaves the other store alone">
+      <Step name="restored-and-protected">
+        <Verify command="lando psql -tAc 'SELECT body FROM notes'" expect={{ stdout: { regex: "before migration" } }} />
+        <Verify command="lando redis-cli get greeting" expect={{ stdout: { regex: "hello" } }} />
+        <Run command="lando redis-cli set greeting later" />
+        <Run command="lando db:snapshots:prune --keep-latest 0 --yes" />
+        <Run command="lando db:snapshots:prune --recovery --keep-latest 0 --yes" />
+        <Run command={`lando psql -v ON_ERROR_STOP=1 -c "DROP TABLE notes;"`} />
+        <Verify command="lando checkpoint:restore before-migration --service database --no-snapshot --yes --format=json" expect={{ stdout: { regex: "\"ok\":true", not: { regex: "\"undoCommand\":" } } }} />
+        <Verify command="lando psql -tAc 'SELECT body FROM notes'" expect={{ stdout: { regex: "before migration" } }} />
+        <Verify command="lando redis-cli get greeting" expect={{ stdout: { regex: "later" } }} />
+        <Verify command="lando checkpoint:create --label db-only --service database --format=json" expect={{ stdout: { regex: "\"service\":\"database\"", not: { regex: "\"service\":\"cache\"" } } }} />
+        <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"selection\":\"explicit\"" } }} />
+        <Run command="lando checkpoint:restore no-such-checkpoint --yes --format=json" expectExit={1} />
+        <Verify errorTag="AppCheckpointNotFoundError" />
+      </Step>
+    </Hidden>
+    <Step name="remove">
+      <Run command="lando checkpoint:remove before-migration --yes" />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { not: { regex: "\"label\":\"before-migration\"" } } }} />
+      <Run command="lando checkpoint:prune --keep-latest 0 --yes" />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"recoveryReason\":\"pre-restore\"", not: { regex: "\"recoveryReason\":\"manual\"" } } }} />
+      <Run command="lando checkpoint:prune --recovery --keep-latest 0 --yes" />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"checkpoints\":\\[\\]" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --purge" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="no-checkpoints-yet" render={false} reason="An app that never took a checkpoint lists none, refuses unknown references by tag, prunes nothing, and requires --keep-latest">
+    <Step name="empty-catalog">
+      <UseFixture name="shop" />
+      <Verify command="lando checkpoint:list --format=json" expect={{ stdout: { regex: "\"checkpoints\":\\[\\]" } }} />
+      <Verify command="lando app:checkpoint:list --format=json" expect={{ stdout: { regex: "\"checkpoints\":\\[\\]" } }} />
+      <Run command="lando checkpoint:restore no-such-checkpoint --yes --format=json" expectExit={1} />
+      <Verify errorTag="AppCheckpointNotFoundError" />
+      <Run command="lando checkpoint:remove no-such-checkpoint --yes --format=json" expectExit={1} />
+      <Verify errorTag="AppCheckpointNotFoundError" />
+      <Verify command="lando checkpoint:prune --keep-latest 3 --yes --format=json" expect={{ stdout: { regex: "\"removed\":\\[\\]" } }} />
+      <Verify command="lando checkpoint:prune --recovery --keep-latest 0 --format=json" expect={{ stdout: { regex: "\"removed\":\\[\\]" } }} />
+      <Run command="lando checkpoint:create --label too-early --format=json" expectExit={1} />
+      <Verify errorTag="AppCheckpointConflictError" expect={{ regex: "lando start" }} />
+      <Run command="lando checkpoint:prune --yes --format=json" expectExit={2} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+</Guide>
+
+## Next
+
+- [Run a git worktree as its own Lando app](./git-worktrees.mdx)
+- [Import and export app databases](./db-import-export.mdx)

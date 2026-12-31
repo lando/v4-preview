@@ -3,8 +3,8 @@ import { makeLandoPaths, makeLandoPathsFromRoots } from "@lando/paths";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import {
   type AppLockTimeoutError,
-  CacheError,
-  LandoCommandError,
+  type CacheError,
+  type LandoCommandError,
   type StateStoreError,
   causeMessage,
 } from "@lando/sdk/errors";
@@ -27,11 +27,8 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Context, Effect, Layer, Option, Schema, type Scope } from "effect";
-import { cliRuntimeOptions } from "../runtime/cli-options.ts";
-import { RuntimeLayerFactory } from "../runtime/runtime-layer-factory.ts";
+import { type Context, Effect, Option, Schema } from "effect";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import { GlobalConfigSnapshot } from "../services/config.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import { withAppMutationLock } from "./app-mutation-lock.ts";
 import { observeHostInventory } from "./host-inventory.ts";
@@ -44,6 +41,7 @@ import {
 } from "./list-apps-entries.ts";
 import { pruneLegacyAppliedPlanState, readLegacyAppliedPlans } from "./list-apps-legacy-prune.ts";
 import { AppsListPathResolver, filterAppsByPath } from "./list-apps-path-filter.ts";
+import { resolveProviderInventoryRegistry, toInventoryCommandError } from "./provider-inventory-registry.ts";
 
 export type { AppsListEntry } from "./list-apps-entries.ts";
 export { appliedPlansDirectory } from "./list-apps-entries.ts";
@@ -123,17 +121,6 @@ interface PruneCandidateInput {
 
 type PruneCandidate<E, R> = (input: PruneCandidateInput) => Effect.Effect<PruneAppliedPlanOutcome, E, R>;
 
-const toListCommandError = (cause: unknown): CacheError | LandoCommandError =>
-  cause instanceof CacheError || cause instanceof LandoCommandError
-    ? cause
-    : new LandoCommandError({
-        commandId: "apps:list",
-        message: causeMessage(cause),
-        remediation:
-          causeRemediation(cause) ?? "Run `lando doctor` and repair the failing provider, then retry.",
-        cause,
-      });
-
 const toInventoryFailure = (
   providerId: string,
   error: unknown,
@@ -165,61 +152,6 @@ const toPruneFailure = (
   ...(failure.writtenBy === undefined ? {} : { writtenBy: failure.writtenBy }),
   message: failure.message,
   remediation: failure.remediation,
-});
-
-const resolveListRegistry = Effect.fnUntraced(function* (
-  options: ListServicesOptions,
-  env: Readonly<Record<string, string | undefined>>,
-): Effect.fn.Return<
-  Context.Service.Shape<typeof RuntimeProviderRegistry>,
-  CacheError | LandoCommandError,
-  Scope.Scope
-> {
-  const provided = yield* Effect.serviceOption(RuntimeProviderRegistry);
-  if (Option.isSome(provided)) return provided.value;
-
-  const factory = yield* Effect.serviceOption(RuntimeLayerFactory);
-  if (Option.isNone(factory) || factory.value.makeProviderInventory === undefined) {
-    return yield* Effect.fail(
-      new LandoCommandError({
-        commandId: "apps:list",
-        message: "No RuntimeProviderRegistry or provider inventory factory is available.",
-        remediation:
-          "Run `lando list` through the Lando CLI runtime or provide RuntimeProviderRegistry / RuntimeLayerFactory.",
-      }),
-    );
-  }
-  const existingSnapshot = yield* Effect.serviceOption(GlobalConfigSnapshot);
-  const overridesRoot = options.userDataRoot !== undefined || options.userCacheRoot !== undefined;
-  const hostSources = Option.isSome(existingSnapshot) ? existingSnapshot.value.inputs.sources : undefined;
-  const hostConfig = Option.isSome(existingSnapshot) ? existingSnapshot.value.inputs.host : undefined;
-  const mergedHostConfig =
-    hostConfig === undefined && !overridesRoot
-      ? undefined
-      : {
-          ...hostConfig,
-          ...(options.userDataRoot === undefined ? {} : { userDataRoot: options.userDataRoot }),
-          ...(options.userCacheRoot === undefined ? {} : { userCacheRoot: options.userCacheRoot }),
-        };
-  const inventoryOptions = cliRuntimeOptions(
-    {
-      bootstrap: "plugins",
-      telemetry: false,
-      plugins: { policy: "discovery" },
-      ...(hostSources === undefined ? {} : { configSources: hostSources }),
-      ...(mergedHostConfig === undefined ? {} : { config: mergedHostConfig }),
-    },
-    env,
-  );
-  const inventoryLayer = factory.value.makeProviderInventory(
-    inventoryOptions,
-    overridesRoot ? undefined : Option.getOrUndefined(existingSnapshot),
-  );
-  const built = yield* Layer.build(inventoryLayer).pipe(
-    Effect.provideService(HostEnvironment, env),
-    mapFailures(toListCommandError),
-  );
-  return Context.get(built, RuntimeProviderRegistry);
 });
 
 const isOwnedResourceMatch = (entry: AppsListEntry, resource: OwnedAppResource): boolean =>
@@ -258,7 +190,16 @@ const listAppsInternal = Effect.fnUntraced(function* <E, R>(
 
   return yield* Effect.scoped(
     Effect.gen(function* () {
-      const registry = yield* resolveListRegistry(options, scopedEnv);
+      const registry = yield* resolveProviderInventoryRegistry(
+        {
+          commandId: "apps:list",
+          retryCommand: "lando list",
+          plugins: { policy: "discovery" },
+          ...(options.userDataRoot === undefined ? {} : { userDataRoot: options.userDataRoot }),
+          ...(options.userCacheRoot === undefined ? {} : { userCacheRoot: options.userCacheRoot }),
+        },
+        scopedEnv,
+      );
       const observe = observeHostInventory({ retryCommand: "lando list" }).pipe(
         Effect.provideService(RuntimeProviderRegistry, registry),
         Effect.provideService(PathsService, resolvedPaths),
@@ -481,7 +422,9 @@ export const listAppsWithPrune = Effect.fn("AppsList.listAppsWithPrune")(functio
             appRoot: AbsolutePath.make(entry.appRoot),
           }) ?? Effect.succeed({ status: "kept" as const })
         ).pipe(
-          mapFailures((error) => (error._tag === "StateStoreError" ? error : toListCommandError(error))),
+          mapFailures((error) =>
+            error._tag === "StateStoreError" ? error : toInventoryCommandError("apps:list", error),
+          ),
         );
         return yield* pruneLegacyAppliedPlanState(paths, stateStore, entry, modernOutcome);
       }),

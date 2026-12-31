@@ -158,7 +158,8 @@ export const shellEntriesStep = (
     return {
       ...base,
       status: "manual",
-      detail: "Could not read the shell profile; not rewriting it.",
+      detail:
+        "Could not read the shell profile. Review it and remove this installation's shellenv block by hand.",
     };
   }
   const blocks = inspectShellenvBlocks(content, ownsShellenvRoot(ownership.userDataRoot));

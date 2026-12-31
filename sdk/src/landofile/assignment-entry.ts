@@ -1,5 +1,6 @@
 import { Result, Schema } from "effect";
 import { containsExpressionOpener, parseLandofileValueEither } from "../expressions/parser.ts";
+import { isAssignmentMapName } from "../schema/assignment-map-names.ts";
 import { EnvironmentAssignment } from "../schema/environment-input.ts";
 import type { AssignmentSyntax } from "../schema/layer-merge.ts";
 
@@ -20,13 +21,17 @@ const literalAssignmentSeparator = (value: string, firstEqual: number): number =
   return literal >= 0 || Result.isSuccess(parsed) ? literal : firstEqual;
 };
 
-/** Split assignment text without interpreting expressions in either half. */
+/** Classify a map key or split a list entry without evaluating expressions. */
 export const classifyAssignmentEntry = (
   value: unknown,
   syntax: AssignmentSyntax,
-  text: "authored" | "literal" = "authored",
+  text: "authored" | "literal" | "map-key" = "authored",
 ) => {
   if (typeof value !== "string") return { kind: "invalid" } as const;
+  if (text === "map-key")
+    return isAssignmentMapName(syntax, value)
+      ? ({ kind: "assignment", name: value, text: "" } as const)
+      : ({ kind: "invalid" } as const);
   const firstEqual = value.indexOf("=");
   const prefix = firstEqual < 0 ? value : value.slice(0, firstEqual);
   const equal =

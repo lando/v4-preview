@@ -11,6 +11,13 @@ import {
   ExecutionSessionOptions,
 } from "../execution/contracts.ts";
 import { PreviewAppResult, PreviewedSecret } from "./app-change-preview.ts";
+import {
+  AppCheckpointInfo,
+  AppCheckpointListResult,
+  AppCheckpointRemovalResult,
+  AppCheckpointRestoreResult,
+} from "./app-checkpoints.ts";
+import { DestroyPreview } from "./app-destroy-preview.ts";
 import { AppPlan } from "./app-plan.ts";
 import {
   CheckAppResult,
@@ -28,6 +35,13 @@ import {
   StorageResetResult,
   ToolingResult,
 } from "./app-results.ts";
+import {
+  AppWorktreeDestroyResult,
+  AppWorktreeInfo,
+  AppWorktreeListResult,
+  CreateWorktreeOptions,
+  DestroyWorktreeOptions,
+} from "./app-worktrees.ts";
 import { CommandWarningCode } from "./command-warning-codes.ts";
 import { GlobalConfig, TelemetryConfig } from "./config.ts";
 import { ConfigLintResult } from "./config-lint.ts";
@@ -101,6 +115,17 @@ import {
 import { StorageResetApproval, StorageResetRequest, StorageResetScope } from "./storage-reset.ts";
 import { TemplateSource } from "./template-source.ts";
 import { ShareStopAppResult, TunnelSession } from "./tunnel.ts";
+import {
+  WorkspaceAction,
+  WorkspaceClaim,
+  WorkspaceFetch,
+  WorkspaceHeadroom,
+  WorkspaceInfo,
+  WorkspacePlacement,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
+} from "./workspace.ts";
 
 export {
   assertJsonSchemaDeprecationsValid,
@@ -177,6 +202,15 @@ const rawPublicSchemaRegistry = schemaRegistry({
   DeprecationNotice,
   // External wire, CLI, MCP, plugin & recipe contracts
   AppPlan,
+  AppCheckpointInfo,
+  AppCheckpointListResult,
+  AppCheckpointRemovalResult,
+  AppCheckpointRestoreResult,
+  AppWorktreeInfo,
+  AppWorktreeListResult,
+  AppWorktreeDestroyResult,
+  CreateWorktreeOptions,
+  DestroyWorktreeOptions,
   CommandResultEnvelope,
   CommandWarningCode,
   StreamFrame,
@@ -208,6 +242,7 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RestartAppResult,
   RebuildAppResult,
   DestroyAppResult,
+  DestroyPreview,
   StorageListResult,
   StoragePruneResult,
   StorageResetScope,
@@ -229,6 +264,15 @@ const rawPublicSchemaRegistry = schemaRegistry({
   RemoteTestResult,
   RemoteEnvironment,
   ConfigLintResult,
+  WorkspaceAction,
+  WorkspaceClaim,
+  WorkspaceFetch,
+  WorkspaceHeadroom,
+  WorkspaceInfo,
+  WorkspacePlacement,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
 });
 
 const titleFromSchemaName = (schemaName: string): string =>

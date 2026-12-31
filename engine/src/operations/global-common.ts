@@ -1,4 +1,3 @@
-import { includeAvailableDependencies } from "@lando/engine/operations/ensure-global-services";
 import { unknownPlanServiceError } from "@lando/engine/operations/unknown-service";
 import type { ToolingExecError } from "@lando/sdk/errors";
 import type { AppPlanBase, AppRef } from "@lando/sdk/schema";
@@ -9,6 +8,24 @@ export const globalAppRef = (plan: Pick<AppPlanBase, "id" | "root">): AppRef => 
   id: plan.id,
   root: plan.root,
 });
+export const includeAvailableDependencies = (
+  requested: Iterable<string>,
+  services: ReadonlyArray<{
+    readonly name: unknown;
+    readonly dependsOn: ReadonlyArray<{ readonly service: unknown }>;
+  }>,
+): Set<string> => {
+  const byName = new Map(services.map((service) => [String(service.name), service]));
+  const selected = new Set(requested);
+  for (const name of selected) {
+    for (const dependency of byName.get(name)?.dependsOn ?? []) {
+      const dependencyName = String(dependency.service);
+      if (byName.has(dependencyName)) selected.add(dependencyName);
+    }
+  }
+  return selected;
+};
+
 type GlobalServiceNames = Readonly<Record<string, { readonly name: string }>>;
 export const withGlobalLifecycleEvents = Effect.fnUntraced(function* <A, E, R, PreE, PreR, PostE, PostR>(
   events: {

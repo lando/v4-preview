@@ -6,7 +6,7 @@ import {
   ServiceNotReadyError,
   ServiceStartError,
 } from "@lando/sdk/errors";
-import type { AbsolutePath, AppPlanBase } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlan } from "@lando/sdk/schema";
 import type { EventService, FileSystem } from "@lando/sdk/services";
 import { type Cause, Effect } from "effect";
 import { compensateFailure } from "../lifecycle/failure-compensation.ts";
@@ -42,7 +42,7 @@ const NOT_RETAINED_REMEDIATION =
  * removes, except `inspect-failed`, which names `lando doctor`. Reports print the advice of the whole
  * cause chain, so the cause itself is corrected.
  */
-const withoutRemovedLogs = (cause: unknown, plan: AppPlanBase | undefined): unknown =>
+const withoutRemovedLogs = (cause: unknown, plan: AppPlan | undefined): unknown =>
   (cause instanceof ServiceNotReadyError && cause.app === plan?.name && cause.reason !== "inspect-failed") ||
   (cause instanceof ServiceStartError && cause.operation === DEPENDENCY_GATE_OPERATION)
     ? withRemediation(cause, NOT_RETAINED_REMEDIATION)
@@ -51,7 +51,7 @@ const withoutRemovedLogs = (cause: unknown, plan: AppPlanBase | undefined): unkn
 export const withScratchAcquisition = <A, E, R>(
   { entry, instanceRoot, keepOnFailure }: AcquisitionRequest,
   services: AcquisitionServices,
-  acquire: (recordPlan: (plan: AppPlanBase) => void) => Effect.Effect<A, E, R>,
+  acquire: (recordPlan: (plan: AppPlan) => void) => Effect.Effect<A, E, R>,
 ) => {
   const { id } = entry;
   const target = { id, instanceRoot };
@@ -69,7 +69,7 @@ export const withScratchAcquisition = <A, E, R>(
     Effect.uninterruptibleMask((restore) =>
       Effect.gen(function* () {
         yield* services.registry.upsert("acquire", entry);
-        let plan: AppPlanBase | undefined;
+        let plan: AppPlan | undefined;
         let retain = keepOnFailure;
         const work = Effect.suspend(() =>
           acquire((validated) => {

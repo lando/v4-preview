@@ -199,6 +199,7 @@ export const sidebar = [
       { label: "Drupal contrib", slug: "recipes/drupal-contrib" },
       { label: "Eleventy", slug: "recipes/eleventy" },
       { label: "FastAPI", slug: "recipes/fastapi" },
+      { label: "Ghost theme", slug: "recipes/ghost-theme" },
       { label: "Hugo", slug: "recipes/hugo" },
       { label: "Jekyll", slug: "recipes/jekyll" },
       { label: "Joomla", slug: "recipes/joomla" },
@@ -238,6 +239,7 @@ export const sidebar = [
     label: "Contributing",
     items: [
       { label: "Source map", slug: "contributing/repository" },
+      { label: "Workspaces", slug: "contributing/workspaces" },
       { label: "CI", slug: "contributing/ci" },
       { label: "Release", slug: "contributing/release" },
       { label: "Decisions", slug: "contributing/decisions" },

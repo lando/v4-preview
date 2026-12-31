@@ -24,6 +24,7 @@ import { runWithRendererHandling } from "../../src/cli/renderer-boundary.ts";
 import { compiledCommandOptionsFromSpec } from "../../src/cli/run-built-in-command.ts";
 import type { LandoCommandSpec } from "../../src/cli/spec/command-spec.ts";
 import { builtInSpec } from "../_support/built-in-specs.ts";
+import { checkpointCases } from "./app-checkpoint-fixture.ts";
 
 const decodeEnvelope = (line: string): CommandResultEnvelope =>
   Schema.decodeUnknownSync(CommandResultEnvelope)(JSON.parse(line));
@@ -227,13 +228,13 @@ const isWellFormedDeep = (value: unknown): boolean => {
   return true;
 };
 
+const cases = [appConfigSuccessValues, globalConfigSuccessValues, globalPolicySuccessValues, checkpointCases];
+
 const successValueFor = (spec: LandoCommandSpec): unknown => {
-  const appConfigValue = appConfigSuccessValues.get(spec.id);
-  if (appConfigValue !== undefined) return appConfigValue;
-  const globalConfigValue = globalConfigSuccessValues.get(spec.id);
-  if (globalConfigValue !== undefined) return globalConfigValue;
-  const globalPolicyValue = globalPolicySuccessValues.get(spec.id);
-  if (globalPolicyValue !== undefined) return globalPolicyValue;
+  for (const samples of cases) {
+    const value = samples.get(spec.id);
+    if (value !== undefined) return value;
+  }
   if (spec.id === "apps:create" || spec.id === "meta:templates:describe") return templateDescriptionSample;
   if (spec.id === "apps:gc") return emptyAppsGcReport;
   if (spec.id === "app:share") return tunnelSessionSample;
@@ -283,6 +284,8 @@ describe("machine-output conformance", () => {
     expect(canonicalIds.length).toBeGreaterThan(0);
     expect(canonicalIds).toContain("app:start");
     expect(canonicalIds).toContain("meta:doctor");
+    expect(canonicalIds).toContain("apps:workspace:list");
+    expect(canonicalIds).toContain("apps:workspace:status");
     for (const id of deferredCommandIds) expect(canonicalIds).toContain(id);
   });
 

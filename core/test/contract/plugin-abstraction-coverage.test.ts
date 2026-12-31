@@ -118,6 +118,13 @@ const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
     ],
   },
   {
+    abstraction: "SnapshotParticipant",
+    makeExport: "makeSnapshotParticipantContractSuite",
+    runExport: "runSnapshotParticipantContractSuite",
+    defaultPolicy: "built-in",
+    invocationFiles: ["plugins/sql/test/plugin-descriptor.test.ts"],
+  },
+  {
     abstraction: "ConfigTranslator",
     makeExport: "makeConfigTranslatorContractSuite",
     runExport: "runConfigTranslatorContractSuite",
@@ -144,6 +151,7 @@ const COVERAGE_MANIFEST: ReadonlyArray<CoverageEntry> = [
       "core/test/recipes/drupal-cms.decomposer.test.ts",
       "core/test/recipes/drupal-contrib.decomposer.test.ts",
       "core/test/recipes/wordpress-plugin.decomposer.test.ts",
+      "core/test/recipes/ghost-theme.decomposer.test.ts",
       "core/test/recipes/backdrop.decomposer.test.ts",
       "core/test/recipes/craft.decomposer.test.ts",
       "core/test/recipes/joomla.decomposer.test.ts",

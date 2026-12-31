@@ -1,6 +1,6 @@
 import { PlanfulVolumeCoverage, hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
 import type { DestroyAppError, DestroyAppResult } from "@lando/sdk/app";
-import { PostStopEvent, PreDestroyEvent, PreStopEvent } from "@lando/sdk/events";
+import { PostStopEvent, PreStopEvent } from "@lando/sdk/events";
 import {
   type AppRef,
   type ContainerBringDownReceipt,
@@ -21,13 +21,15 @@ import {
   retireAppRecords,
 } from "../lifecycle/app-records.ts";
 import { runAllAndMergeFailures } from "../lifecycle/failure-compensation.ts";
-import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
+import { routeOwnerFromPlan, routeOwnerFromRoot } from "../lifecycle/route-owner.ts";
+import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { clearAppDataIdentityWhenComplete } from "./data-identity-clear.ts";
-import { completesDestroy, publishDestroyCompletion } from "./destroy-events.ts";
+import { completesDestroy, preDestroyEvent, publishDestroyCompletion } from "./destroy-events.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import type { TeardownPlan } from "./destroy-plan.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
@@ -38,7 +40,13 @@ import {
   destroyWorkerOwners,
   withdrawDestroyRoutes,
 } from "./destroy-provider.ts";
-import { purgeSnapshotLeftovers, removeSnapshots } from "./destroy-snapshots.ts";
+import { removeTeardownSnapshots } from "./destroy-snapshots.ts";
+import {
+  confirmDestroyWithoutSteps,
+  destroyRemovesData,
+  landofileEventsGap,
+  unavailableTeardownStepsGap,
+} from "./destroy-steps.ts";
 import {
   publishAndRunAppEvent,
   publishAndRunPostAppEvent,
@@ -47,11 +55,6 @@ import {
   skipEphemeralSteps,
   unavailableTeardownSteps,
 } from "./events.ts";
-import {
-  confirmDestroyWithoutSteps,
-  landofileEventsGap,
-  unavailableTeardownStepsGap,
-} from "./landofile-events.ts";
 import { tearDownOrphans } from "./orphan-teardown.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanupFrom } from "./owned-resource-teardown.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
@@ -96,6 +99,7 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
   const evidence = plan.evidence;
   const ownsUserData = plan.refs.length === 0 || plan.refs.some((ref) => ref.kind === "user");
   if (evidence === undefined) {
+    if (plan.byRoot === "recorded") yield* withdrawOwnerRoutes(routeOwnerFromRoot(plan.name, plan.root));
     // Early no-evidence path: clear only when --volumes and data volumes already absent.
     const identityCleared =
       ownsUserData &&
@@ -129,8 +133,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     {
       volumes: plan.options.volumes === true,
       purgeCaches: plan.options.purgeCaches === true,
-      // A deleted folder cannot come back for the shared caches it used, so drop its claim on them.
-      releaseCaches: rootExists === false,
+      // An app that goes for good cannot come back for the shared caches it used, so drop its claim on them.
+      releaseCaches: rootExists === false || plan.byRoot === "recorded",
     },
     {
       ...(rootExists === undefined ? {} : { rootExists }),
@@ -151,24 +155,17 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     applied !== undefined && authored !== undefined && fileSync?.resumed !== true
       ? { app: applied.app, plan: authored }
       : undefined;
-  const preDestroy = (app: AppRef) =>
-    PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
+  const preDestroy = (app: AppRef) => preDestroyEvent(app, evidence);
   const preStop = (app: AppRef) => PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
-  if (
-    plan.options.yes !== true &&
-    (plan.options.volumes === true ||
-      plan.options.purgeCaches === true ||
-      plan.options.purgeSnapshots === true)
-  ) {
-    if (hooks?.skipLevel === "warn")
-      yield* confirmDestroyWithoutSteps(landofileEventsGap(hooks.outcome), false);
+  if (plan.options.yes !== true && destroyRemovesData(plan.options)) {
+    yield* confirmDestroyWithoutSteps(landofileEventsGap(hooks));
     if (teardownEvents !== undefined) {
       const { app, plan: eventPlan } = teardownEvents;
       const unavailable = [
         ...(yield* unavailableTeardownSteps(eventPlan, "pre-destroy", preDestroy(app))),
         ...(yield* unavailableTeardownSteps(eventPlan, "pre-stop", preStop(app))),
       ];
-      yield* confirmDestroyWithoutSteps(unavailableTeardownStepsGap(unavailable), false);
+      yield* confirmDestroyWithoutSteps(unavailableTeardownStepsGap(unavailable));
     }
   }
   if (authored !== undefined) {
@@ -194,7 +191,13 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     (owner) => owner.id === target?.app.id && owner.root === target.app.root,
   );
   const additionalWorkers = workerOwners.filter((owner) => !targetWorkers.includes(owner));
-  const purgesSnapshots = plan.snapshots.length > 0 || plan.leftoverRoots.length > 0;
+  // Steps can change an owner purge, but a GC approval never covers newly created backups.
+  const purge =
+    plan.recovery !== undefined || teardownEvents === undefined || plan.refreshSnapshotPurge === undefined
+      ? plan
+      : yield* plan.refreshSnapshotPurge;
+  const purgesSnapshots =
+    plan.recovery !== undefined || purge.snapshots.length > 0 || purge.leftoverRoots.length > 0;
   // A failure is raised once the app's post-stop steps have run.
   let buildOutput: Exit.Exit<
     Effect.Success<typeof removeBuildOutput>,
@@ -216,35 +219,32 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       const retired = yield* plan.retire ?? Effect.succeed(undefined);
       const targetRetired = target !== undefined && retired?.appIds.includes(target.app.id) === true;
       if (fileSync?.applicable === true) yield* tree.startTask("file-sync");
-      if (fileSync !== undefined && !targetRetired) {
-        yield* fileSync.quiesceRetained.pipe(Effect.tapError(() => tree.failTask("file-sync")));
-      }
-      let snapshotsRemoved = 0;
-      let leftoversRemoved = false;
-      if (purgesSnapshots) {
-        yield* tree.startTask("snapshots");
-        yield* Effect.gen(function* () {
-          snapshotsRemoved = yield* removeSnapshots(plan.snapshots);
-          leftoversRemoved = yield* purgeSnapshotLeftovers(plan.leftoverRoots);
-        }).pipe(Effect.tapError(() => tree.failTask("snapshots")));
-        yield* tree.completeTask("snapshots");
-      }
+      const retained =
+        fileSync === undefined || targetRetired
+          ? undefined
+          : yield* fileSync.quiesceRetained.pipe(Effect.tapError(() => tree.failTask("file-sync")));
+      const { snapshotsRemoved, leftoversRemoved } = purgesSnapshots
+        ? yield* removeTeardownSnapshots(purge, tree)
+        : { snapshotsRemoved: 0, leftoversRemoved: false };
       const quiesced =
         fileSync === undefined || targetRetired
           ? undefined
           : yield* fileSync.dispose.pipe(Effect.tapError(() => tree.failTask("file-sync")));
       if (fileSync?.applicable === true) yield* tree.completeTask("file-sync");
       const services = new Set<string>(retired?.servicesRemoved);
+      for (const service of servicesTakenDown(retained?.containers)) services.add(service);
       const receiptSources: Array<readonly ContainerBringDownReceipt[] | undefined> = [
         retired?.containers,
+        retained?.containers,
         quiesced?.containers,
       ];
       const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [
         retired?.shutdownObservations,
+        retained?.shutdownObservations,
         quiesced?.shutdownObservations,
       ];
       let volumesRemoved: VolumeRemovalCounts = retired?.volumesRemoved ?? noVolumesRemoved;
-      let changed = retired !== undefined || snapshotsRemoved > 0 || leftoversRemoved;
+      let changed = retired !== undefined || services.size > 0 || snapshotsRemoved > 0 || leftoversRemoved;
       // The orphan sweep and the owned-resource cleanup can both leave the same resource in place.
       const skippedByResource = new Map<
         string,
@@ -350,6 +350,8 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           ),
           withdrawDestroyRoutes(plan, tree),
         ]);
+      } else {
+        yield* withdrawDestroyRoutes(plan, tree);
       }
       if (fileSync !== undefined && !targetRetired) yield* fileSync.complete;
       if (plan.missingStart !== undefined) {
@@ -357,6 +359,20 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
         volumesRemoved = addVolumeRemovalCounts(volumesRemoved, missing.volumesRemoved);
         recordSkipped(missing.skipped);
         yield* plan.missingStart.complete;
+        const kept = plan.missingStart.kept;
+        if (kept !== undefined)
+          yield* publishCommandWarnings([
+            {
+              code: "LANDO_FILE_SYNC_COPIES_KEPT",
+              message: `The file sync copies of ${plan.root} were kept, because Lando cannot delete them on this provider yet (${kept.providerId}).`,
+              remediation: "`lando apps:gc` keeps listing them.",
+              context: {
+                path: plan.root,
+                provider: kept.providerId,
+                volumes: kept.targets.map(({ volumeName }) => volumeName).join(", "),
+              },
+            },
+          ]);
         changed = true;
       }
       if (plan.followUpOrphans) {

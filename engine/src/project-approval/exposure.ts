@@ -7,6 +7,7 @@ import { HostApprovalRequiredError, type LandofileValidationError } from "@lando
 import type { AppPlanBase, ConfigLintViolation, LoadScopedLandofile } from "@lando/sdk/schema";
 import { ConfigService, StateStore } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
 import {
   type ApprovalGrant,
   type ApprovalRequest,
@@ -15,7 +16,9 @@ import {
   requireProjectApprovals,
   verifyNativeProjectRootPin,
 } from "./authorize.ts";
+import { collectEnvironmentExposures, recordedEnvironmentExposures } from "./environment-exposure.ts";
 import {
+  type DeclaredExposure,
   type Exposure,
   type ExposureInput,
   collectBindExposures,
@@ -24,13 +27,15 @@ import {
   configurationDetail,
   exposureGrant,
   exposureItem,
+  pickedByProject,
   projectInventory,
   recordedConfigurationExposures,
 } from "./exposure-facts.ts";
 import { managedGlobalRootPin } from "./global-defaults.ts";
+import { collectInputExposures, inputExposures } from "./input-exposure.ts";
 import { lintApproval, reportApprovals } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
-import { CurrentScratchApproval, reportAtSource } from "./scratch-approval.ts";
+import { CurrentScratchApproval, type ScratchApproval, reportAtSource } from "./scratch-approval.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
 export { enrollTemplateProjectExposures, prepareTemplateProjectExposures } from "./template-exposure.ts";
@@ -47,18 +52,57 @@ const landofileInvalid = (
     remediation,
   });
 
-const exposureGrants = Effect.fnUntraced(function* (root: string, items: readonly Exposure[]) {
+const exposureGrants = Effect.fnUntraced(function* (
+  root: string,
+  items: readonly Exposure[],
+  unplanned?: string,
+) {
   const [unresolved, ...otherUnresolved] = items.filter((item) => item.unresolved === true);
   if (unresolved !== undefined)
     return yield* new HostApprovalRequiredError({
       appRoot: root,
       items: (yield* reportApprovals)([exposureItem(unresolved), ...otherUnresolved.map(exposureItem)]),
-      message: "Lando can't tell what the listed settings allow, so nobody can approve them.",
+      message: ["Lando can't tell what the listed settings allow, so nobody can approve them.", unplanned]
+        .filter((part) => part !== undefined)
+        .join(" "),
       remediation:
-        "Give each listed setting a plain value that Lando supports, in the service that uses it, then run the command again.",
+        unplanned === undefined
+          ? "Give each listed setting a plain value that Lando supports, in the service that uses it, then run the command again."
+          : "Run `lando app:config:lint`, fix the errors it lists, then run the command again.",
     });
   return yield* Effect.forEach(items, exposureGrant);
 });
+
+const verifyScratchManaged = (
+  root: string,
+  items: HostApprovalRequiredError["items"],
+  scratch: ScratchApproval | undefined,
+) => {
+  const managed = scratch?.managed;
+  return managed === undefined
+    ? Effect.void
+    : Effect.tryPromise({
+        try: async () => void (await verifyNativeProjectRootPin(managed.pin, managed.root)),
+        catch: () => projectRootChanged(root, items, "scratch app's directory"),
+      });
+};
+
+/** The grant of a scratch step is checked against the original pinned review, including its copy. */
+export const requireScratchGrants = (
+  scratch: ScratchApproval,
+  root: NonNullable<ScratchApproval["managed"]>,
+  grants: readonly ApprovalGrant[],
+  mode: "ask" | "check",
+) =>
+  requireApprovals(
+    {
+      canonicalRoot: root.root,
+      rootPin: root.pin,
+      grants,
+      verify: verifyScratchManaged(root.root, [{ kind: "project-root", file: root.root, path: [] }], scratch),
+    },
+    mode,
+  ).pipe(Effect.provideService(CurrentScratchApproval, scratch), reportAtSource(scratch));
 
 /** What the project exposes, as one request to approve it. */
 const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
@@ -86,13 +130,16 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
     else if (planRoot !== undefined && (await realpath(planRoot)) !== root)
       throw new Error("Plan root does not match the project");
   });
-  const verifyManaged = verifyDirectory(async () => {
-    if (scratch?.managed !== undefined)
-      await verifyNativeProjectRootPin(scratch.managed.pin, scratch.managed.root);
-    if (scratchOwner !== undefined && planRoot !== undefined)
-      return (await verifyNativeProjectRootPin(scratchOwner.owner, planRoot)).root;
-    return root;
-  }, "scratch app's directory");
+  const verifyManaged = verifyScratchManaged(root, rootItem, scratch).pipe(
+    Effect.andThen(
+      scratchOwner !== undefined && planRoot !== undefined
+        ? verifyDirectory(
+            async () => (await verifyNativeProjectRootPin(scratchOwner.owner, planRoot)).root,
+            "scratch app's directory",
+          )
+        : Effect.succeed(root),
+    ),
+  );
   // The copy of a full fork is its project directory too, so check the managed directory first.
   const verifyRoot = Effect.tap(verifyManaged, () => verifyProject);
   const bindRoot = yield* planRoot === undefined
@@ -106,8 +153,14 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
   const secretFiles =
     input.agent === undefined ? yield* collectSecretFileExposures(input, roots, file) : undefined;
   const items = [
-    ...collectConfigurationExposures(input, file),
-    ...(input.agent === undefined ? yield* collectBindExposures(input, roots, file) : []),
+    ...(yield* collectConfigurationExposures(input, file)),
+    ...(input.agent === undefined
+      ? [
+          ...(yield* collectBindExposures(input, roots, file)),
+          ...(yield* collectInputExposures(input, roots, file)),
+          ...collectEnvironmentExposures(input, file),
+        ]
+      : []),
     ...(secretFiles?.exposures ?? []),
   ];
   const rememberSecretFiles = () => {
@@ -116,7 +169,7 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
   };
   const request: ApprovalRequest = {
     canonicalRoot: source?.root ?? root,
-    grants: yield* exposureGrants(root, items),
+    grants: yield* exposureGrants(root, items, input.unplanned),
     verify: Effect.asVoid(verifyRoot),
     rootPin: (source ?? scratch?.managed)?.pin ?? globalPin,
   };
@@ -148,7 +201,7 @@ export const requireProjectExposures = (
 
 /** Approve everything the project exposes, and return it. Only a planned project shows what a start covers. */
 export const admitProjectExposures = Effect.fnUntraced(function* (
-  project: Pick<ExposureInput, "landofile" | "services">,
+  project: Pick<ExposureInput, "landofile" | "services" | "tasks" | "unplanned" | "unfilled">,
 ) {
   const config = yield* Effect.serviceOption(ConfigService);
   const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
@@ -168,14 +221,26 @@ export const rememberProjectExposure = (plan: AppPlanBase, input: ExposureInput)
 };
 export const reviewedInput = (plan: AppPlanBase) => reviewedPlans.get(plan.metadata);
 
+/** Container invocations can run without activation, but still use the project's environment grants. */
+export const planEnvironmentGrants = Effect.fnUntraced(function* (plan: AppPlanBase) {
+  const input = reviewedInput(plan);
+  const file = plan.metadata.source;
+  const exposures =
+    input === undefined
+      ? recordedEnvironmentExposures(plan, file, (yield* resolveScopedHostEnv(process.env)) ?? {})
+      : collectEnvironmentExposures(input, file);
+  return yield* Effect.forEach(exposures, exposureGrant);
+});
+
 export const recheckProjectExposure = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   mode: "ask" | "check" = "check",
+  additionalGrants: readonly ApprovalGrant[] = [],
 ) {
   const input = reviewedInput(plan);
   const file = plan.metadata.source;
   if (input !== undefined) {
-    yield* requireProjectExposures({ ...input, plan }, mode).pipe(
+    yield* requireProjectExposures({ ...input, plan }, mode, additionalGrants).pipe(
       Effect.catchTag("LandofileValidationError", (error) =>
         Effect.fail(landofileInvalid(plan.root, file, error)),
       ),
@@ -185,13 +250,17 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
   }
   // A plan that a provider recorded comes without its Landofile, but holds all that an approval covers.
   const settings = recordedConfigurationExposures(plan, file);
+  const environment = recordedEnvironmentExposures(
+    plan,
+    file,
+    (yield* resolveScopedHostEnv(process.env)) ?? {},
+  );
   const readsHost = Object.values(plan.services).some(
     ({ mounts, secretFiles = [], buildSecrets = [] }) =>
-      mounts.some(
-        (mount) => mount.type === "bind" && (mount.origin === "authored" || mount.includes !== undefined),
-      ) || [...secretFiles, ...buildSecrets].some(({ source }) => source.kind === "file"),
+      mounts.some((mount) => mount.type === "bind" && pickedByProject([plan.root], mount)) ||
+      [...secretFiles, ...buildSecrets].some(({ source }) => source.kind === "file"),
   );
-  if (settings.length === 0 && !readsHost) return;
+  if (settings.length === 0 && environment.length === 0 && !readsHost) return;
   const root = yield* Effect.tryPromise({
     try: () => realpath(plan.root),
     catch: () => projectRootChanged(plan.root, [{ kind: "project-root", file, path: [] }]),
@@ -200,43 +269,75 @@ export const recheckProjectExposure = Effect.fnUntraced(function* (
     Effect.catchTag("LandofileValidationError", (error) => Effect.fail(landofileInvalid(root, file, error))),
   );
   const { exposures, paths } = yield* collectSecretFileExposures({ plan }, [root], file);
-  const grants = yield* exposureGrants(root, [...settings, ...binds, ...exposures]);
+  const grants = yield* exposureGrants(root, [...settings, ...binds, ...exposures, ...environment]);
   yield* requireApprovals({ canonicalRoot: root, grants }, "check");
   rememberReviewedSecretFiles(plan, paths);
 });
 
+type HostAccessFinding = Pick<ConfigLintViolation, "reason" | "path" | "source" | "message" | "detail">;
+
+const hostAccessFinding =
+  (documents: ReturnType<typeof projectInventory>["provenance"]["documents"]) =>
+  (finding: HostAccessFinding) =>
+    attributeLintIssue(
+      { rule: "landofile.host-access", severity: "info", ...finding },
+      "effective",
+      documents,
+    );
+
+const exposureFinding = Effect.fnUntraced(function* (
+  exposure: DeclaredExposure,
+  report: ReturnType<typeof hostAccessFinding>,
+) {
+  const approval = yield* lintApproval(exposure);
+  const at = (path: Exposure["path"]) =>
+    report({
+      reason: exposure.kind,
+      path: exposure.composedPath,
+      source: { file: exposure.file, layer: exposure.layer, path },
+      ...approval,
+    });
+  const finding = at(exposure.path);
+  // An entry of an inline list has no line of its own, so point at the list.
+  const { line, column } = finding.line === undefined ? at(exposure.path.slice(0, -1)) : finding;
+  return {
+    ...finding,
+    ...(line === undefined ? {} : { line }),
+    ...(column === undefined ? {} : { column }),
+  };
+});
+
+/** What `collect` finds from the project's root. Lint leaves out what it can't tell. */
+const lintExposures = (
+  { landofile }: Pick<ExposureInput, "landofile">,
+  collect: (roots: readonly string[]) => Effect.Effect<readonly DeclaredExposure[], unknown>[],
+  report: ReturnType<typeof hostAccessFinding>,
+) =>
+  Effect.tryPromise(() => realpath(landofile.context.appRoot)).pipe(
+    // Each one stands alone, so a broken secret path cannot hide a bind, or the other way around.
+    Effect.flatMap((root) =>
+      Effect.forEach(collect([root]), (found) => found.pipe(Effect.orElseSucceed(() => []))),
+    ),
+    Effect.orElseSucceed(() => []),
+    Effect.flatMap((found) => Effect.forEach(found.flat(), (exposure) => exposureFinding(exposure, report))),
+  );
+
 /**
- * What a project asks to use, except for tooling and event steps, which `lintProjectHostCode` lists. Lint does not grant approval or run an authored command.
+ * What a project asks to use, except for tooling and event steps, which `lintProjectHostCode` lists, and
+ * the inputs of `lintProjectInputs`. Lint does not grant approval or run an authored command.
  */
 export const lintProjectHostAccess = Effect.fnUntraced(function* (
   landofile: LoadScopedLandofile,
   file: string,
 ) {
-  const appRoot = landofile.context.appRoot;
-  const input = { landofile };
+  const config = yield* Effect.serviceOption(ConfigService);
+  const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
+  const input = { landofile, ...(globalConfig === undefined ? {} : { globalConfig }) };
   const inventory = projectInventory(input, file);
-  // Each collection stands alone, so a broken secret path cannot hide a bind, or the other way around.
-  const mounts = yield* Effect.tryPromise(() => realpath(appRoot)).pipe(
-    Effect.flatMap((root) =>
-      Effect.zipWith(
-        collectBindExposures(input, [root], file).pipe(Effect.orElseSucceed(() => [])),
-        collectSecretFileExposures(input, [root], file).pipe(
-          Effect.map(({ exposures }) => exposures),
-          Effect.orElseSucceed(() => []),
-        ),
-        (binds, secrets) => [...binds, ...secrets],
-      ),
-    ),
-    Effect.orElseSucceed(() => []),
-  );
-  const report = (finding: Pick<ConfigLintViolation, "reason" | "path" | "source" | "message" | "detail">) =>
-    attributeLintIssue(
-      { rule: "landofile.host-access", severity: "info", ...finding },
-      "effective",
-      inventory.provenance.documents,
-    );
+  const report = hostAccessFinding(inventory.provenance.documents);
   const approvals: ConfigLintViolation[] = [];
-  for (const { kind, path, source } of inventory.items) {
+  for (const item of inventory.items) {
+    const { kind, path, source } = item;
     if (path[0] === "tooling" || path[0] === "events") continue;
     const place = { reason: kind, path, source };
     switch (kind) {
@@ -244,7 +345,7 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
       case "agent-forwarding":
       case "readiness-command": {
         const at = { file: "file" in source ? (source.file ?? file) : file, path: source.path };
-        const describe = configurationDetail(kind, path, inventory);
+        const describe = configurationDetail(kind, item, inventory);
         approvals.push(report({ ...place, ...(yield* lintApproval({ kind, ...at, describe })) }));
         break;
       }
@@ -254,24 +355,16 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
       default:
     }
   }
-  for (const mount of mounts) {
-    const approval = yield* lintApproval(mount);
-    const at = (path: Exposure["path"]) =>
-      report({
-        reason: mount.kind,
-        path: mount.composedPath,
-        source: { file: mount.file, layer: mount.layer, path },
-        ...approval,
-      });
-    const finding = at(mount.path);
-    // An entry of an inline list has no line of its own, so point at the list.
-    const { line, column } = finding.line === undefined ? at(mount.path.slice(0, -1)) : finding;
-    approvals.push({
-      ...finding,
-      ...(line === undefined ? {} : { line }),
-      ...(column === undefined ? {} : { column }),
-    });
-  }
+  approvals.push(
+    ...(yield* lintExposures(
+      input,
+      (roots) => [
+        collectBindExposures(input, roots, file),
+        Effect.map(collectSecretFileExposures(input, roots, file), ({ exposures }) => exposures),
+      ],
+      report,
+    )),
+  );
   for (const source of inventory.provenance.documents) {
     if (source.form !== "typescript") continue;
     approvals.push(
@@ -284,4 +377,27 @@ export const lintProjectHostAccess = Effect.fnUntraced(function* (
     );
   }
   return approvals;
+});
+
+/**
+ * The env files, build folders, variables and secret references a project asks to use. Their paths and
+ * names can hold what only planning knows.
+ */
+export const lintProjectInputs = Effect.fnUntraced(function* (
+  project: Pick<ExposureInput, "landofile" | "tasks" | "unfilled">,
+  file: string,
+) {
+  const config = yield* Effect.serviceOption(ConfigService);
+  const globalConfig = Option.isSome(config) ? yield* config.value.load : undefined;
+  const input = { ...project, ...(globalConfig === undefined ? {} : { globalConfig }) };
+  return yield* lintExposures(
+    input,
+    (roots) => [
+      ...inputExposures(input, roots, file).map((found) =>
+        Effect.map(found, (exposures) => exposures.filter(({ unresolved }) => unresolved !== true)),
+      ),
+      Effect.sync(() => collectEnvironmentExposures(input, file)),
+    ],
+    hostAccessFinding(provenanceOf(input.landofile)?.documents ?? []),
+  );
 });

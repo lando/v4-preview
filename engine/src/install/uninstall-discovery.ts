@@ -1,7 +1,12 @@
 // allow: SIZE_OK — one purge plan/cleanup coordinator keeps preflight, sweep, and private reset ordering in one seam.
 import { describeEngineClaim, groupClaimsByEngine } from "@lando/container-runtime/purge-placement";
 import { makeLandoPaths, normalizeHostPlatform } from "@lando/paths";
-import { type ProviderUnavailableError, causeMessage } from "@lando/sdk/errors";
+import {
+  type ProviderUnavailableError,
+  UninstallRelocatedStorageError,
+  UninstallResourceCleanupError,
+  causeMessage,
+} from "@lando/sdk/errors";
 import type {
   LandoPluginModule,
   ProviderPurgeClaim,
@@ -25,10 +30,9 @@ import {
   resetLinuxRuntime,
 } from "./private-engine.ts";
 import type { PurgeEngineReport } from "./purge-engine-report.ts";
-import { UninstallRelocatedStorageError, inspectUninstallStorage } from "./relocated-storage-refusal.ts";
+import { inspectUninstallStorage } from "./relocated-storage-refusal.ts";
 import {
   UNINSTALL_CLEANUP_REMEDIATION,
-  UninstallResourceCleanupError,
   boundedCleanupList,
   plural,
   uninstallCleanupFailure,
@@ -300,6 +304,7 @@ export const makePrepareUninstallCleanup =
               inspection: {
                 status: "skipped",
                 reason: found.reason,
+                ...(found.proofFailure && { proofFailure: found.proofFailure }),
                 ...(found.probeAnswered === undefined ? {} : { probeAnswered: found.probeAnswered }),
               },
             },
@@ -396,6 +401,7 @@ export const makePrepareUninstallCleanup =
             ...(receipt.outsideScope === 0 ? {} : { outsideScope: receipt.outsideScope }),
             result: {
               action: "swept",
+              ...(receipt.proofFailure && { proofFailure: receipt.proofFailure }),
               removed: [...receipt.removed],
               retained: [...receipt.retained],
               failed: [...receipt.failed],

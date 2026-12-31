@@ -37,17 +37,17 @@ export const removeUninstallRuntime = async (input: {
     // Revalidate the selected base before any destructive cleanup, never falling through.
     await Effect.runPromise(assertManagedRuntimeBaseUsable(privateRuntime, runtimeBaseSeams(options)));
   }
+  const holes = holesFor(state?.holes ?? []);
   const keptIn = async (path: string): Promise<readonly string[]> => {
-    if (state?._tag !== "open") return [];
+    if (holes.length === 0) return [];
     const canonical = await canonicalPurgeTarget(path);
-    return canonical === undefined ? [] : overlappingHoles(canonical, state.holes).map((hole) => hole.path);
+    return canonical === undefined ? [] : overlappingHoles(canonical, holes).map((hole) => hole.path);
   };
   const kept = [
     ...(await keptIn(target)),
     ...(privateRuntime === undefined ? [] : await keptIn(privateRuntime)),
   ];
-  if (kept.length > 0 && state?._tag === "open") {
-    const holes = holesFor(state.holes);
+  if (kept.length > 0) {
     return [
       ...(await removeExcept(target, holes)),
       ...(privateRuntime === undefined ? [] : await removeExcept(privateRuntime, holes)),

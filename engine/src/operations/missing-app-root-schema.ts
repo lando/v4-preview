@@ -10,6 +10,21 @@ export const ForeignEngineHolding = Schema.Struct({
 });
 export type ForeignEngineHolding = typeof ForeignEngineHolding.Type;
 
+const RecoveryInventory = Schema.Struct({
+  checkpoints: Schema.Array(Schema.String),
+  pendingRemovals: Schema.Array(Schema.String),
+  snapshots: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      store: Schema.String,
+      sizeBytes: Schema.Number,
+      provider: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  approval: Schema.String,
+  approveCommand: Schema.String,
+});
+
 export const MissingAppRoot = Schema.Struct({
   root: AbsolutePath,
   apps: Schema.Array(AppId),
@@ -35,6 +50,10 @@ export const MissingAppRoot = Schema.Struct({
   dataIdentity: Schema.Boolean.annotate({
     description:
       "A data-identity record names this root; it is kept in provider-scoped runs or when data volumes are kept.",
+  }),
+  recovery: Schema.optionalKey(RecoveryInventory).annotate({
+    description:
+      "Owner-verified checkpoints and snapshots. The approval removes only this folder's listed recovery data.",
   }),
   foreignOnly: Schema.optionalKey(Schema.Boolean).annotate({
     description: "Every provider that recorded this root and could be classified reports a foreign engine.",
@@ -64,7 +83,7 @@ export type MissingRootScan = typeof MissingRootScan.Type;
 /** A durable app record a missing-root sweep could not read, so it proved nothing about its root. */
 export const UnreadableRootRecord = Schema.Struct({
   path: Schema.String,
-  kind: Schema.Literals(["worker-state", "data-identity"]),
+  kind: Schema.Literals(["worker-state", "data-identity", "recovery"]),
   message: Schema.String,
   remediation: Schema.String,
 });

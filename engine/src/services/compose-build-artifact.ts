@@ -1,6 +1,5 @@
-import { resolve } from "node:path";
-
 import { AbsolutePath, type ArtifactBuildSpec, PortablePath, type ServiceConfig } from "@lando/sdk/schema";
+import { bindSource } from "../planner/authored-mount-entry.ts";
 
 type BuildBlockShape = NonNullable<ServiceConfig["build"]>;
 type ComposeBuildShape = Extract<BuildBlockShape, { readonly context: string }>;
@@ -10,7 +9,7 @@ export const isComposeBuild = (build: BuildBlockShape): build is ComposeBuildSha
 export const composeBuildToArtifact = (build: ComposeBuildShape, appRoot: string): ArtifactBuildSpec => {
   const common = {
     kind: "build" as const,
-    context: AbsolutePath.make(resolve(appRoot, build.context)),
+    context: AbsolutePath.make(bindSource(build.context, appRoot)),
     ...(build.args === undefined ? {} : { args: build.args }),
     ...(build.target === undefined ? {} : { target: build.target }),
   };

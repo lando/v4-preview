@@ -87,7 +87,7 @@ services:
         target: composer/auth.json
 ```
 
-Export `LANDO_SECRET_COMPOSER_TOKEN` on your host, then run `lando start`. The `composer install` step and every `lando composer` command authenticate, and the token is never part of the service's environment. Check it with `lando composer config http-basic.repo.example.com`, which prints the user name and `[redacted]` for the password.
+Export `LANDO_SECRET_COMPOSER_TOKEN` on your host, then run `lando start`. Lando asks for your [approval to read that secret](../config/project-approval.mdx#approve-secret-references) first. The `composer install` step and every `lando composer` command authenticate, and the token is never part of the service's environment. Check it with `lando composer config http-basic.repo.example.com`, which prints the user name and `[redacted]` for the password.
 
 Composer can't write to this home directory, so `composer global require` and `composer config --global` fail in this service. Install global tools with `composer.packages`, described next.
 
@@ -113,6 +113,8 @@ Packages install with `composer global require` into `/usr/local/composer`, with
 Lando normalizes the map before it reaches the build: package names and version constraints are validated at plan time, and the packages are installed in sorted order. Reordering the YAML does not rebuild the image. Adding, removing, or re-pinning a package does, on the next `lando start`, because the normalized list is part of the image build key.
 
 Names must be lowercase `vendor/name`, and constraints are ordinary Composer constraints such as `^13.0`, `13.0.0`, or `>=1.0,<2.0`. Anything else fails at plan time, before any container work, with the offending package named.
+
+If a package needs a PHP extension the service doesn't have, the image build stops. The end of its output names the extension and says how to add it. For most extensions, that means listing it under [`extensions:`](../services/php-customization.mdx#add-a-php-extension) and running `lando start`.
 
 A custom `image:` or `build.context` skips the Lando-managed Composer binary install but still installs your explicit `composer.packages`, so supply a working `composer` binary in that image. Additive `build.artifact` or `build.app` steps alone keep the stock Composer install.
 

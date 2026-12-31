@@ -156,21 +156,12 @@ test("offers just one example per service without evidence and never interpolate
 test("shows required names across statuses but appends only declared missing names", () => {
   const text = renderTranslateDiagnostics([
     review("api", {
-      phpVersion: "8.6",
-      unavailable: ["imap", "oauth"],
-      projectRequires: ["redis", "soap", "ldap", "imap", "oauth"],
+      projectRequires: ["redis", "soap", "ldap", "oauth"],
     }),
   ]);
 
   expect(text).toContain("build.artifact");
-  expect(text).toMatch(/\bimap\b.*Lando 3/u);
-  expect(text.match(/ext-\w+/gu)?.sort()).toEqual([
-    "ext-imap",
-    "ext-ldap",
-    "ext-oauth",
-    "ext-redis",
-    "ext-soap",
-  ]);
+  expect(text.match(/ext-\w+/gu)?.sort()).toEqual(["ext-ldap", "ext-oauth", "ext-redis", "ext-soap"]);
   expect(commands(text).toSorted()).toEqual([
     "lando app:config:set 'services.api.extensions[+]' ldap",
     "lando app:config:set 'services.api.extensions[+]' soap",

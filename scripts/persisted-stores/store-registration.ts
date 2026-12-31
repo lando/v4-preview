@@ -46,13 +46,16 @@ export const findDurableBucketSites = async (repoRoot: string): Promise<Readonly
     for await (const path of new Glob(`${root}/**/*.{ts,tsx}`).scan({ cwd: repoRoot })) {
       // Contract-suite harnesses under src/test open fixture buckets in test-owned roots.
       if (path.endsWith(".d.ts") || path.includes("/src/test/")) continue;
+      const text = await Bun.file(resolve(repoRoot, path)).text();
+      // specProperties requires all three names. Escapes can hide their
+      // spelling in identifiers or quoted keys, so always parse those files.
+      if (
+        !text.includes("\\") &&
+        !(text.includes("key") && text.includes("schema") && text.includes("version"))
+      )
+        continue;
       const file = relative(repoRoot, resolve(repoRoot, path)).replaceAll("\\", "/");
-      const source = ts.createSourceFile(
-        file,
-        await Bun.file(resolve(repoRoot, path)).text(),
-        ts.ScriptTarget.Latest,
-        true,
-      );
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
       const visit = (node: ts.Node): void => {
         if (ts.isObjectLiteralExpression(node)) {
           const properties = specProperties(node);

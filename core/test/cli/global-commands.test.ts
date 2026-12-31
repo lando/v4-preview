@@ -73,6 +73,7 @@ import { GlobalRebuildResultSchema, globalRebuild } from "@lando/engine/operatio
 import { globalRestart } from "@lando/engine/operations/global-restart";
 import { GlobalStartResultSchema, globalStart } from "@lando/engine/operations/global-start";
 import { globalStop } from "@lando/engine/operations/global-stop";
+import { EngineRecords } from "@lando/engine/providers/engine-records";
 import { HostProviderOverride } from "@lando/engine/providers/host-provider";
 import * as LandoConfigService from "@lando/engine/services/config";
 import * as EnvironmentValueResolverLayer from "@lando/engine/services/environment-value-resolver";
@@ -102,7 +103,7 @@ import { renderGlobalStopResult } from "../../src/cli/commands/meta/global-stop.
 import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import { testStateStoreLayer } from "../_support/landofile-layer.ts";
 import { makeLegacyServiceTypeFake } from "../_support/legacy-service-type.ts";
-import { approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
+import { approvedProjectsLayer, approvedTypeScriptFixtureLayer } from "../_support/project-approval.ts";
 
 interface ApplyCall {
   readonly environments: Readonly<Record<string, Readonly<Record<string, string>>>>;
@@ -811,6 +812,7 @@ const makeHarness = async (
     ),
   );
   const resolvedLayer = Layer.mergeAll(
+    approvedProjectsLayer,
     layer,
     EnvironmentValueResolverLayer.layer.pipe(
       Layer.provide(Layer.mergeAll(layer, RedactionService.layer.pipe(Layer.provide(layer)))),
@@ -2192,6 +2194,29 @@ describe("meta:global command effects", () => {
             service.desired === "enabled" && service.status === "stopped" && service.pending.length === 0,
         ),
       ).toBe(true);
+    });
+  });
+
+  test("status explains why global engine records could not be verified", async () => {
+    await withHarness(async (harness) => {
+      const failure = new ProviderUnavailableError({
+        providerId: ProviderId.make("lando"),
+        operation: "inventory",
+        message: "Inventory is unreadable.",
+        remediation: "Restore inventory access.",
+      });
+      const result = await Effect.runPromise(
+        globalStatus().pipe(
+          Effect.provideService(EngineRecords, {
+            observe: Effect.fail(failure),
+            groups: () => Effect.die("unexpected groups"),
+            forget: () => Effect.die("unexpected forget"),
+          }),
+          Effect.provide(harness.layer),
+        ),
+      );
+      expect(result.runtimeState).toBe("unavailable");
+      expect(result.diagnostics.join(" ")).toContain("Inventory is unreadable. Restore inventory access.");
     });
   });
 
@@ -4323,7 +4348,27 @@ describe("meta:global command effects", () => {
             ),
           );
 
-          const exit = await Effect.runPromiseExit(globalRebuild({}).pipe(Effect.provide(layer)));
+          // Planning needs provider capabilities by ID. With no realization to replace,
+          // withdrawal must not require selecting a runtime for the resulting plan.
+          const exit = await Effect.runPromiseExit(
+            globalRebuild().pipe(
+              Effect.updateService(RuntimeProviderRegistry, (registry) =>
+                makeTestRuntimeProviderRegistry({
+                  base: registry,
+                  select: (target) =>
+                    typeof target === "object"
+                      ? Effect.fail(
+                          new NoProviderInstalledError({
+                            message: "No runtime provider for the planned app.",
+                            remediation: "Run lando setup.",
+                          }),
+                        )
+                      : registry.select(target),
+                }),
+              ),
+              Effect.provide(layer),
+            ),
+          );
 
           expect(harness.calls.destroy).toEqual([]);
           expect(harness.calls.build).toEqual([]);
@@ -4732,8 +4777,13 @@ describe("meta:global command effects", () => {
   });
 });
 
-for (const failGeneration of [false, true]) {
-  test(`global start revalidates a pre-hook disable${failGeneration ? " after nested generation fails" : ""}`, async () => {
+for (const { hook, failGeneration } of [
+  { hook: "pre-global-start", failGeneration: false },
+  { hook: "pre-global-start", failGeneration: true },
+  { hook: "pre-global-stop", failGeneration: false },
+  { hook: "post-global-stop", failGeneration: false },
+] as const) {
+  test(`global activation revalidates a ${hook} disable${failGeneration ? " after nested generation fails" : ""}`, async () => {
     await withHarness(async (harness) => {
       await Effect.runPromise(globalStart({ services: ["mail"] }).pipe(Effect.provide(harness.layer)));
       harness.calls.build.length = 0;
@@ -4746,7 +4796,7 @@ for (const failGeneration of [false, true]) {
         publish: (event) =>
           Effect.gen(function* () {
             yield* events.publish(event);
-            if (event._tag !== "pre-global-start") return;
+            if (event._tag !== hook) return;
             const child = globalDisable({ selectors: ["mail"] });
             const nested = yield* Effect.result(
               (failGeneration
@@ -4775,7 +4825,7 @@ for (const failGeneration of [false, true]) {
           }),
       });
       const exit = await Effect.runPromiseExit(
-        globalStart({ services: ["mail"] }).pipe(
+        (hook === "pre-global-start" ? globalStart({ services: ["mail"] }) : globalRestart()).pipe(
           Effect.provideService(EventService, hooked),
           Effect.provide(harness.layer),
         ),
@@ -4786,6 +4836,9 @@ for (const failGeneration of [false, true]) {
           "@lando/fake-global-command"
         ]?.contributions.mail?.enabled,
       ).toBe(false);
+      if (hook === "pre-global-stop") expect(harness.calls.destroy).toHaveLength(0);
+      if (hook !== "pre-global-start")
+        expect(harness.events.some((event) => event._tag === "pre-global-start")).toBe(false);
       expect(harness.calls.build).toHaveLength(0);
       expect(harness.calls.apply).toHaveLength(0);
       expect(harness.events.filter((event) => event._tag === "post-global-start")).toHaveLength(0);

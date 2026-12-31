@@ -55,6 +55,7 @@ export const buildBuiltInCommandIndex = <T extends IndexedRegistration>(
   return { entries: Object.freeze(entries), byToken };
 };
 
+const loadAppCheckpoint = () => import("./command-specs/app-checkpoint");
 const loadAppConfig = () => import("./command-specs/app-config");
 const loadAppExec = () => import("./command-specs/app-exec");
 const loadAppExtensions = () => import("./command-specs/app-extensions");
@@ -62,9 +63,11 @@ const loadAppLifecycle = () => import("./command-specs/app-lifecycle");
 const loadAppRemote = () => import("./command-specs/app-remote");
 const loadAppShare = () => import("./command-specs/app-share");
 const loadAppStorage = () => import("./command-specs/app-storage");
+const loadAppWorktree = () => import("./command-specs/app-worktree");
 const loadApps = () => import("./command-specs/apps");
 const loadAppsInit = () => import("./command-specs/apps-init");
 const loadAppsScratch = () => import("./command-specs/apps-scratch");
+const loadAppsWorkspace = () => import("./command-specs/apps-workspace");
 const loadMetaBasic = () => import("./command-specs/meta-basic");
 const loadMetaDoctor = () => import("./command-specs/meta-doctor");
 const loadMetaGlobal = () => import("./command-specs/meta-global");
@@ -80,6 +83,11 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "app:agent:skills:update": () => loadAppExtensions().then((m) => m.appAgentSkillsUpdateSpec),
   "app:cache:refresh": () => loadAppLifecycle().then((m) => m.appCacheRefreshSpec),
   "app:check": () => loadAppLifecycle().then((m) => m.checkSpec),
+  "app:checkpoint:create": () => loadAppCheckpoint().then((m) => m.checkpointCreateSpec),
+  "app:checkpoint:list": () => loadAppCheckpoint().then((m) => m.checkpointListSpec),
+  "app:checkpoint:prune": () => loadAppCheckpoint().then((m) => m.checkpointPruneSpec),
+  "app:checkpoint:remove": () => loadAppCheckpoint().then((m) => m.checkpointRemoveSpec),
+  "app:checkpoint:restore": () => loadAppCheckpoint().then((m) => m.checkpointRestoreSpec),
   "app:config": () => loadAppConfig().then((m) => m.appConfigSpec),
   "app:config:describe": () => loadAppConfig().then((m) => m.appConfigDescribeSpec),
   "app:config:edit": () => loadAppConfig().then((m) => m.appConfigEditSpec),
@@ -118,6 +126,9 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "app:storage:list": () => loadAppStorage().then((m) => m.storageListSpec),
   "app:storage:prune": () => loadAppStorage().then((m) => m.storagePruneSpec),
   "app:storage:reset": () => loadAppStorage().then((m) => m.storageResetSpec),
+  "app:worktree:create": () => loadAppWorktree().then((m) => m.worktreeCreateSpec),
+  "app:worktree:destroy": () => loadAppWorktree().then((m) => m.worktreeDestroySpec),
+  "app:worktree:list": () => loadAppWorktree().then((m) => m.worktreeListSpec),
   "apps:gc": () => loadApps().then((m) => m.appsGcSpec),
   "apps:create": () => loadTemplates().then((m) => m.createSpec),
   "meta:templates:list": () => loadTemplates().then((m) => m.listSpec),
@@ -135,6 +146,13 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "apps:scratch:run": () => loadAppsScratch().then((m) => m.appsScratchRunSpec),
   "apps:scratch:start": () => loadAppsScratch().then((m) => m.appsScratchStartSpec),
   "apps:scratch:stop": () => loadAppsScratch().then((m) => m.appsScratchStopSpec),
+  "apps:workspace:create": () => loadAppsWorkspace().then((m) => m.workspaceCreateSpec),
+  "apps:workspace:fetch": () => loadAppsWorkspace().then((m) => m.workspaceFetchSpec),
+  "apps:workspace:list": () => loadAppsWorkspace().then((m) => m.workspaceListSpec),
+  "apps:workspace:remove": () => loadAppsWorkspace().then((m) => m.workspaceRemoveSpec),
+  "apps:workspace:start": () => loadAppsWorkspace().then((m) => m.workspaceStartSpec),
+  "apps:workspace:status": () => loadAppsWorkspace().then((m) => m.workspaceStatusSpec),
+  "apps:workspace:stop": () => loadAppsWorkspace().then((m) => m.workspaceStopSpec),
   "meta:bun": () => loadMetaBasic().then((m) => m.metaBunSpec),
   "meta:completion": () => loadMetaBasic().then((m) => m.completionSpec),
   "meta:config": () => loadMetaBasic().then((m) => m.metaConfigSpec),
@@ -174,6 +192,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "meta:recipes:validate": () => loadMetaRecipes().then((m) => m.metaRecipesValidateSpec),
   "meta:setup": () => loadMetaSetup().then((m) => m.setupSpec),
   "meta:shellenv": () => loadMetaBasic().then((m) => m.shellenvSpec),
+  "meta:snapshots:forget": () => loadMetaBasic().then((m) => m.metaSnapshotsForgetSpec),
   "meta:snapshots:gc": () => loadMetaBasic().then((m) => m.metaSnapshotsGcSpec),
   "meta:sources:gc": () => loadMetaBasic().then((m) => m.metaSourcesGcSpec),
   "meta:uninstall": () => loadMetaBasic().then((m) => m.metaUninstallSpec),

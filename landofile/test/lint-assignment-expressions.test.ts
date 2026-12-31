@@ -138,3 +138,68 @@ includes:
     );
   }
 });
+
+test.each([
+  ["environment", "", "Environment names cannot be empty.", "{{ env.MISSING }}"],
+  ["environment", "A=B", 'Environment names cannot contain "="', "{{ env.MISSING }}"],
+  ["labels", "", "Label names cannot be empty.", "{{ load('missing') }}"],
+  ["labels", "__proto__", "is reserved", "{{ env.MISSING }}"],
+  ["build.args", "", "Build argument names cannot be empty.", "{{ load('missing') }}"],
+  ["build.args", "__proto__", "is reserved", "{{ env.MISSING }}"],
+  ["build.args", "A=B", 'Build argument names cannot contain "="', "{{ env.MISSING }}"],
+] as const)(
+  "locates invalid %s map key %j without evaluating its value",
+  async (field, key, message, value) => {
+    const fieldPath = field.split(".");
+    const yaml = fieldPath.join(":\n      ");
+    const fieldKey = JSON.stringify(key);
+    await write(
+      ".lando.yml",
+      `name: lint-assignments\nservices:\n  web:\n    image: alpine\n    ${yaml}: {${fieldKey}: "${value}"}\n`,
+    );
+    const path = ["services", "web", ...fieldPath, key];
+    const finding = {
+      path,
+      source: { path, file: join(cwd, ".lando.yml"), layer: "canonical" },
+      line: 4 + fieldPath.length,
+      column: 5 + (fieldPath.length - 1) * 2 + (fieldPath.at(-1)?.length ?? 0) + 3,
+      message: expect.stringContaining(message),
+    };
+    expect((await lint()).violations).toMatchObject([{ ...finding, scopes: ["fragment", "effective"] }]);
+
+    // A normal overlay retains the bad name, while a replacement removes it from the load.
+    for (const [replacement, scopes] of [
+      ["[VALID=]", ["fragment", "effective"]],
+      ["!override [VALID=]", ["fragment"]],
+    ] as const) {
+      await write(".lando.local.yml", `services:\n  web:\n    ${yaml}: ${replacement}\n`);
+      expect((await lint()).violations).toMatchObject([{ ...finding, scopes }]);
+    }
+  },
+);
+
+test("lint reports a refused assignment map value only in its fragment", async () => {
+  await write(
+    ".lando.yml",
+    'name: lint-assignments\nservices:\n  web:\n    build:\n      args: {"A=B": "${HOME}"}\n',
+  );
+  const path = ["services", "web", "build", "args", "A=B"];
+  expect((await lint()).violations).toMatchObject([
+    { path, rule: "landofile.validation", scopes: ["fragment", "effective"] },
+    { path, rule: "landofile.load", reason: "unsupported-expression", scopes: ["fragment"] },
+  ]);
+});
+
+test("lint evaluates label map values when the key contains an equals sign", async () => {
+  await write(
+    ".lando.yml",
+    'name: lint-assignments\nservices:\n  web:\n    labels: {"A=B": "{{ env.MISSING }}"}\n',
+  );
+  expect((await lint()).violations).toMatchObject([
+    {
+      path: ["services", "web", "labels", "A=B"],
+      reason: "ConfigExpressionError",
+      suggestion: expect.stringContaining("Set MISSING"),
+    },
+  ]);
+});

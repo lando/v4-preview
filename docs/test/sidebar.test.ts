@@ -19,6 +19,7 @@ const RECIPE_IDS = [
   "drupal-contrib",
   "eleventy",
   "fastapi",
+  "ghost-theme",
   "hugo",
   "jekyll",
   "joomla",
@@ -36,6 +37,7 @@ const RECIPE_IDS = [
 ] as const;
 const CONTRIBUTING_SLUGS = [
   "contributing/repository",
+  "contributing/workspaces",
   "contributing/ci",
   "contributing/release",
   "contributing/decisions",
@@ -243,12 +245,12 @@ describe("docs sidebar", () => {
     expect(slugsOf(telemetry)).toEqual([...TELEMETRY_SLUGS]);
   });
 
-  test("lists exactly the four contributing pages", () => {
+  test("lists exactly the five contributing pages", () => {
     // Given: the Contributing group.
     const contributing = findGroup("Contributing");
 
     // When: its slugs are collected.
-    // Then: The source map, CI, release, and decision records are the whole group.
+    // Then: The source map, Workspaces note, CI, release, and decision records are the whole group.
     expect(slugsOf(contributing)).toEqual([...CONTRIBUTING_SLUGS]);
   });
 

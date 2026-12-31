@@ -1,5 +1,9 @@
 import type { ImagePullFailureDiagnostic } from "../core/src/cli/failure-diagnostic.ts";
-import { imagePullDiagnosticFromStderr } from "./workflow-performance-diagnostic.ts";
+import { EVIDENCE_LIMIT } from "./_acceptance-harness.ts";
+import {
+  type CommandFailureSchema,
+  imagePullDiagnosticFromStderr,
+} from "./workflow-performance-diagnostic.ts";
 import type { WorkflowPerformanceStepId } from "./workflow-performance-identifiers.ts";
 import { boundedPerformanceEvidence } from "./workflow-performance-report.ts";
 
@@ -18,6 +22,7 @@ export type WorkflowPerformanceCommandResult = {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  readonly commandFailure?: typeof CommandFailureSchema.Type;
   readonly diagnostic?: ImagePullFailureDiagnostic;
 };
 
@@ -131,7 +136,8 @@ export const runWorkflowPerformanceCommand = async (
     try {
       const streams = readers.map((reader, index) =>
         collect(reader, (chunk) => {
-          if (index === 0) stdout = boundedPerformanceEvidence(stdout + chunk);
+          // Add the truncation marker only once, never between chunks of a JSON frame.
+          if (index === 0) stdout = (stdout + chunk).slice(-EVIDENCE_LIMIT - 1);
           else stderr = boundedPerformanceEvidence(stderr + chunk);
         }),
       );
@@ -160,7 +166,7 @@ export const runWorkflowPerformanceCommand = async (
       id: command.id,
       durationMs: performance.now() - startedAt,
       exitCode: 1,
-      stdout,
+      stdout: boundedPerformanceEvidence(stdout),
       stderr: boundedPerformanceEvidence(
         `${stderr}\n[spawn or stream failure] ${cause instanceof Error ? cause.message : String(cause)}`,
       ),

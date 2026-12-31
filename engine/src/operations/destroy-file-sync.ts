@@ -36,7 +36,7 @@ import { markUpgradeTeardown } from "./upgrade-teardown-boundary.ts";
 type DestroyFileSync = {
   readonly applicable: boolean;
   readonly resumed: boolean;
-  readonly quiesceRetained: Effect.Effect<void, FileSyncStopError | ProviderError>;
+  readonly quiesceRetained: Effect.Effect<FileSyncQuiesceResult, FileSyncStopError | ProviderError>;
   readonly dispose: Effect.Effect<FileSyncQuiesceResult, FileSyncError | ProviderError>;
   readonly complete: Effect.Effect<void, FileSyncStopError>;
   /**
@@ -132,7 +132,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
       return {
         applicable: false,
         resumed,
-        quiesceRetained: Effect.void,
+        quiesceRetained: Effect.succeed({}),
         dispose: Effect.succeed({}),
         complete: retained?.clear ?? Effect.void,
         forget: Effect.void,
@@ -164,7 +164,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
   if (!retainedUnapplied && !resumed && !hasExactFileSyncSessionCoverage(applied.sessions, sessions))
     return yield* Effect.fail(coverageError());
   const quiesceRetainedWriters = Effect.gen(function* () {
-    if (!retainedUnapplied || resumed || quiesceRetained === undefined) return;
+    if (!retainedUnapplied || resumed || quiesceRetained === undefined) return {};
     if (
       !sessions.every(({ spec }) =>
         applied.sessions.some((planned) => sameFileSyncSessionSpec(planned, spec)),
@@ -176,7 +176,10 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
     )
       return yield* Effect.fail(coverageError());
     yield* markUpgradeTeardown(cleanupPlan.id);
-    const { preparedVolumeNames } = yield* quiesceRetained(cleanupPlan);
+    const { preparedVolumeNames, ...receipt } = yield* quiesceRetained({
+      plan: cleanupPlan,
+      containers: "remove",
+    });
     if (
       retained?.record.phase === "apply-intent" &&
       !preparedVolumeNames.every((name) =>
@@ -191,6 +194,7 @@ export const prepareDestroyFileSync = Effect.fn("AppOperation.prepareDestroyFile
         ),
       );
     }
+    return receipt;
   });
   const dispose = Effect.gen(function* () {
     if (phase === "completed") return {};

@@ -176,13 +176,12 @@ export const resolveToolingRoute = Effect.fnUntraced(function* (
   // Flags are never tooling tokens; bail before app-root/cache so enabled:false
   // and `excludes` lists cannot capture --help/-h/--version/-V/-v.
   if (token.startsWith("-")) return { _tag: "not-tooling" } as const;
-  // A reserved built-in name (`run`, `scratch`, `scratch:*`, `init`, `create`) and a fixed alias (`start`
-  // for `app:start`) are their built-in's under every alias policy, so they route before any app
-  // discovery, index read, or Landofile read.
+  // Reserved names and fixed aliases stay Lando's under every alias policy, so check them before
+  // any app discovery, index read, or Landofile read.
   const unmovable = builtInCommandNamespace().lookup(token);
   const fixed = fixedBuiltInRoute(token, unmovable);
   if (fixed !== undefined) return fixed;
-  // A reserved name no registered built-in answers (an unknown `scratch:*`) is nobody's.
+  // No tooling answers a reserved name, even when no built-in is registered for it yet.
   if (unmovable.kind === "reserved" && unmovable.reason === "reserved-name")
     return { _tag: "not-tooling" } as const;
   const name = toolingName(token);

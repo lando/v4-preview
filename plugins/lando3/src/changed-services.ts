@@ -473,8 +473,13 @@ export const followChangedServices = (
       [...text.matchAll(REFERENCE)].flatMap(([, plain, quoted, fact = ""]) => {
         const name = plain ?? quoted ?? self;
         const service = effective(name);
-        // A name the app doesn't have now can come with a recipe option.
-        const isGone = service === undefined ? isRemoved(name) : !offers(service, fact, serviceFacts);
+        // A proxy can publish a separate HTTP port on the PHP backend, even when PHP itself only runs FPM.
+        const routedBackend =
+          fact === "url" &&
+          service?.via === "fpm" &&
+          routesNow(name).some((route) => portOf(route) !== undefined);
+        const isGone =
+          service === undefined ? isRemoved(name) : !routedBackend && !offers(service, fact, serviceFacts);
         const isUnaddressed =
           fact === "url" && service !== undefined && !isGone && !hasAddress(name, service);
         return isGone || isUnaddressed ? [name] : [];

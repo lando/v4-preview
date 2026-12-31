@@ -6,14 +6,18 @@
 export interface EventCommandRefusal {
   readonly message: string;
   readonly remediation: string;
+  /** A literal Landofile command with this refusal makes the app unplannable. */
+  readonly rejectDuringPlanning?: true;
 }
 
 /** What the host's built-in commands say about running from an event step. */
 export interface BuiltInEventCommands {
   /** Built-ins that no event step can run, by canonical id. */
   readonly refused: ReadonlyMap<string, EventCommandRefusal>;
-  /** Built-ins that ask before every run, so a step has to approve them itself. */
+  /** Built-ins that ask before execution, so a step has to approve them itself. */
   readonly asks: ReadonlySet<string>;
+  /** A preview neither asks for approval nor starts the command's events. */
+  readonly isPreview?: (command: string, flags: Readonly<Record<string, unknown>>) => boolean;
 }
 
 /** Refused whichever plugin owns the id: it has to run while nothing else changes the app. */

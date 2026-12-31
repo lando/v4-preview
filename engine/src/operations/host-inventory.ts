@@ -93,14 +93,20 @@ const dedupeAppliedPlans = (plans: ReadonlyArray<AppPlanBase>): ReadonlyArray<Ap
  * probe per provider when the provider exposes `runtimeStatus`.
  */
 export const observeHostInventory = Effect.fnUntraced(function* (
-  options: { readonly retryCommand?: string; readonly journalProviders?: ReadonlySet<string> } = {},
+  options: {
+    readonly retryCommand?: string;
+    readonly journalProviders?: ReadonlySet<string>;
+    readonly providerId?: ProviderId;
+  } = {},
 ): Effect.fn.Return<HostInventory, never, RuntimeProviderRegistry | PathsService> {
   const registry = yield* RuntimeProviderRegistry;
   const retryCommand = options.retryCommand ?? "lando list";
   const journalProviders = options.journalProviders;
 
   const listResult = yield* registry.list.pipe(Effect.result);
-  const providerIds = Result.isSuccess(listResult) ? listResult.success : [];
+  const providerIds = Result.isSuccess(listResult)
+    ? listResult.success.filter((id) => options.providerId === undefined || id === options.providerId)
+    : [];
   const listError = Result.isFailure(listResult) ? listResult.failure : undefined;
 
   const rawSnapshots: ProviderRuntimeSnapshot[] = [];
@@ -192,7 +198,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
               unavailableSnapshot.runtimeObservation.state === "unavailable" &&
               unavailableSnapshot.runtimeObservation.error !== undefined
                 ? unavailableSnapshot.runtimeObservation.error
-                : unobservedRuntimeError(id);
+                : unobservedRuntimeError(id, retryCommand);
             providerUnobservedFailures.push(providerInventoryFailure(String(id), failure));
           }
           return makeOutcome({ snapshots: providerSnapshots });
@@ -211,7 +217,9 @@ export const observeHostInventory = Effect.fnUntraced(function* (
           return makeOutcome({ snapshots: providerSnapshots, idleRuntime: true });
         }
         if (hasRecordedHoldings) {
-          providerUnobservedFailures.push(providerInventoryFailure(String(id), unobservedRuntimeError(id)));
+          providerUnobservedFailures.push(
+            providerInventoryFailure(String(id), unobservedRuntimeError(id, retryCommand)),
+          );
         }
         return makeOutcome({ snapshots: providerSnapshots });
       }

@@ -157,6 +157,7 @@ export const buildConfig: BuildConfig = {
     { id: "drupal-cms" },
     { id: "drupal-contrib" },
     { id: "wordpress-plugin" },
+    { id: "ghost-theme" },
     { id: "fastapi" },
     { id: "rails" },
     { id: "jekyll" },

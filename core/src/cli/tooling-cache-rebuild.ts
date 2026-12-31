@@ -3,7 +3,7 @@ import {
   type AppCommandCacheReadResult,
   readAppCommandCacheForCwdDetailed,
 } from "@lando/engine/cache/command-index-writer";
-import { activeRendererMode } from "@lando/engine/runtime/cli-options";
+import { activeLogLevel, activeRendererMode } from "@lando/engine/runtime/cli-options";
 import { HostExecutionDefaults } from "@lando/engine/services/host-execution-context";
 import { withDiscoveryCwd } from "@lando/landofile/operation-discovery";
 import { type DiscoveryOperation, currentDiscoveryOperation } from "@lando/landofile/operation-scope";
@@ -12,7 +12,8 @@ import { HostEnvironment } from "@lando/sdk/services";
 import { Effect, Fiber } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
-import { refreshAppCache } from "./commands/app-cache-refresh";
+import { withUserDataInUse } from "./command-in-use";
+import { rebuildAppCommandIndex } from "./commands/app-cache-refresh";
 import { emitDiagnosticLine } from "./compiled-runtime";
 import { readConfigCliGlobals } from "./config-cli-globals";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
@@ -106,17 +107,14 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
   const invocation = yield* CliInvocation;
   const env = options.env ?? invocation.env;
   yield* Effect.promise(() => import("../runtime/bundled-plugins"));
-  const rebuild = withDiscoveryCwd(
-    cwd,
-    refreshAppCache({ capabilities: "declared-first", purpose: "existing", cwd, env, ...cacheRoot }),
-  ).pipe(
+  const rebuild = withDiscoveryCwd(cwd, rebuildAppCommandIndex({ cwd, env, ...cacheRoot })).pipe(
     Effect.provide(
       makeLandoRuntime({
         bootstrap: "app",
         cwd,
         plugins: { policy: "discovery" },
         renderer: "json",
-        logLevel: "none",
+        logLevel: activeLogLevel(),
         telemetry: false,
         interaction: "non-interactive",
         ...cacheRoot,
@@ -132,7 +130,10 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
   );
   // Typed failures become data so routing can defer to plugin/help fallbacks and then report
   // the rebuild's own error; interruption and defects still propagate.
-  const failed = yield* withSlowRebuildNotice(receipt, options.rebuildNotice !== false, rebuild).pipe(
+  const failed = yield* withUserDataInUse(
+    withSlowRebuildNotice(receipt, options.rebuildNotice !== false, rebuild),
+    { ...invocation, env },
+  ).pipe(
     Effect.as(undefined),
     Effect.catch((error) =>
       Effect.succeed<RebuildFailedReceipt>({

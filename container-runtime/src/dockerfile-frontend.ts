@@ -27,3 +27,7 @@ export const dockerFrontendRelease = (frontend: string, release: string): string
   if (repository === undefined) return undefined;
   return `${repository}:${release}${/(?:^|-)labs$/u.test(tag ?? "") ? "-labs" : ""}`;
 };
+
+/** The Dockerfile a build uses when the project names none. Docker finds a lowercase one, and Podman doesn't. */
+export const defaultDockerfile = (inContext: (name: string) => boolean): string =>
+  !inContext("Dockerfile") && inContext("dockerfile") ? "dockerfile" : "Dockerfile";

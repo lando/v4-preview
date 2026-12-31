@@ -354,6 +354,17 @@ If the container was restarted or replaced while Lando waited and hasn't stopped
 
 If the service can be parked, the remediation also suggests `lando start -s <service> --park`. That starts the container without the command so you can install or debug inside it, for example when the command needs dependencies you haven't installed yet; see [Park a service](./park-a-service.mdx). Lando doesn't suggest it for a database or a run-to-completion job, which can't be parked.
 
+## Read a readiness failure after a checkpoint restore
+
+[`lando checkpoint:restore`](../tooling/app-checkpoints.mdx#restore-a-checkpoint) stops the services that use the restored stores, then starts them again and waits for the same readiness that `lando start` waits for. A slow or failing probe can therefore fail a restore whose data is fine. The `reason` on the `AppCheckpointRestoreError` tells the two cases apart:
+
+| `reason` | What happened | What to do |
+| --- | --- | --- |
+| `resume-failed` | The data was restored. A service didn't come back or didn't become ready. | Fix what the probe reports, then run `lando start`. Don't restore again. |
+| `restore-incomplete` | The restore stopped partway. Lando left the affected services stopped. | Recover the affected stores before starting services. If the error names a `pre-restore` checkpoint, run the restore command it shows. With `--no-snapshot`, there's no undo command. Use a known-good checkpoint or backup instead. |
+
+A worktree created with [`lando worktree:create --from-checkpoint`](../tooling/git-worktrees.mdx#seed-the-worktrees-database) fills its data stores before any of its services exist, so no probe runs during the copy. With `--start`, the app then starts and waits for readiness the ordinary way.
+
 ## Inspect configuration without claiming readiness
 
 Run `lando info --format=json` for a running app. Each service entry in the result separates `health` from `readiness`. Native `health` reports provider-observed `healthy`, `starting`, or `unhealthy`; explicitly disabled native health is `not-monitored`, and missing evidence is `unknown`, not a failure. When nothing schedules native checks, health is `unknown` too, whatever the runtime last recorded; the provider's `capabilities.serviceHealth` is then `none`. Docker Engine and the Podman machine Lando manages on macOS and Windows run native checks themselves. Your own Podman runs them through systemd timers, so the `podman` provider reports `native` only when that Podman manages cgroups through systemd. The default `lando` provider on Linux runs them inside its Podman service from Lando runtime 0.1.9, with no manual trigger and no systemd timers. With an older runtime nothing runs them there, so native health stays `unknown`. `lando doctor` reports which runtime you have as `managed-runtime-current`, and warns with the step that updates it when this Lando build installs a newer one.

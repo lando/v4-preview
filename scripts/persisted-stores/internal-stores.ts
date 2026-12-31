@@ -9,6 +9,13 @@ import {
   RESOURCE_OWNERSHIP_VERSION,
   ResourceOwnershipInventory,
 } from "../../container-runtime/src/resource-ownership.ts";
+import { CHECKPOINT_VERSION, checkpointTransitions } from "../../data-mover/src/checkpoint-store.ts";
+import {
+  PendingRecovery,
+  RECOVERY_JOURNAL_VERSION,
+  recoveryTransitions,
+} from "../../data-mover/src/recovery-journal.ts";
+import { SnapshotSidecar } from "../../data-mover/src/snapshot-catalog.ts";
 import {
   GLOBAL_RECONCILIATION_VERSION,
   GlobalReconciliationState,
@@ -29,6 +36,11 @@ import {
   pendingStartTransitions,
 } from "../../engine/src/operations/accelerated-start-record.ts";
 import type { MissingRootSource } from "../../engine/src/operations/missing-root-sources.ts";
+import {
+  WORKTREE_PROVISION_VERSION,
+  WorktreeProvision,
+  provisionTransitions,
+} from "../../engine/src/operations/worktree-provision.ts";
 import { AppDataIdentityRecord, appDataIdentityTransitions } from "../../engine/src/planner/data-identity.ts";
 import { APP_DATA_IDENTITY_VERSION } from "../../engine/src/planner/data-identity-location.ts";
 import {
@@ -52,6 +64,19 @@ import {
   UPDATE_MANIFEST_STATE_VERSION,
   UpdateManifestStateSchema,
 } from "../../engine/src/update/manifest.ts";
+import {
+  WORKSPACE_CLIENT_VERSION,
+  WorkspaceClientState,
+  workspaceClientRequestTransitions,
+} from "../../engine/src/workspaces/client-state.ts";
+import {
+  TargetState,
+  WORKSPACE_TARGET_VERSION,
+  targetOfferTransitions,
+  targetRequestTransitions,
+  targetStopTransitions,
+  targetWorkspaceTransitions,
+} from "../../engine/src/workspaces/state.ts";
 import {
   BATCH_JOURNAL_VERSION,
   BatchJournal,
@@ -79,19 +104,22 @@ import {
   transitions as windowsSyncHelperTransitions,
 } from "../../plugins/provider-lando/src/windows-sync-helper-receipt.ts";
 import { SqliteSnapshotInfo } from "../../plugins/sql/src/sqlite-snapshot.ts";
-import { SNAPSHOT_INFO_VERSION, SnapshotInfo } from "../../sdk/src/schema/data-transfer.ts";
+import { AppCheckpointInfo } from "../../sdk/src/schema/app-checkpoints.ts";
+import { SNAPSHOT_INFO_VERSION } from "../../sdk/src/schema/data-transfer.ts";
 import { HostChangeReceipts } from "../../sdk/src/schema/host-change.ts";
-import { VolumeInitializationRecord } from "../../sdk/src/schema/volume-initialization.ts";
 import {
   DATABASE_MIGRATION_VERSION,
   DatabaseMigrations,
   transitions as databaseMigrationTransitions,
 } from "../../state-store/src/database-migration.ts";
 import {
-  VOLUME_INITIALIZATION_VERSION,
   transitions as volumeInitializationTransitions,
   rootTransitions as volumeRootInitializationTransitions,
 } from "../../state-store/src/volume-initialization.ts";
+import {
+  StoredVolumeInitialization,
+  VOLUME_INITIALIZATION_VERSION,
+} from "../../state-store/src/volume-initialization-record.ts";
 import {
   VOLUME_PUBLICATION_VERSION,
   VolumePublicationRecord,
@@ -169,6 +197,46 @@ interface InternalPersistedStore {
 // not a versioned StateStore bucket, so it does not belong in this registry.
 export const INTERNAL_PERSISTED_STORES = [
   {
+    id: "workspace-client",
+    schema: WorkspaceClientState,
+    version: WORKSPACE_CLIENT_VERSION,
+    source: { file: "engine/src/workspaces/client-state.ts", schema: "WorkspaceClientState" },
+    lifecycle: {
+      fields: {
+        "projects[].workspaces[].info.state": "observed",
+        "projects[].requests[].delivery": workspaceClientRequestTransitions,
+      },
+    },
+    appOwnership: {
+      retiredBy: "Workspace removal retires the client entry, not the clone's permanent project ID.",
+      foundBy: {
+        notNeeded: "A missing checkout does not retire the clone's identity or its remote recovery requests.",
+      },
+    },
+  },
+  {
+    id: "workspace-target",
+    schema: TargetState,
+    version: WORKSPACE_TARGET_VERSION,
+    source: { file: "engine/src/workspaces/state.ts", schema: "TargetState" },
+    lifecycle: {
+      fields: {
+        "offers[].state": targetOfferTransitions,
+        "workspaces[].state": targetWorkspaceTransitions,
+        "workspaces[].expiryStop.phase": targetStopTransitions,
+        "workspaces[].removalStop.phase": targetStopTransitions,
+        "requests[].result.state": targetRequestTransitions,
+        "requests[].result.receipt.workspace.state": "observed",
+      },
+    },
+    appOwnership: {
+      retiredBy: "Workspace removal retires the hosted record and keeps a scoped tombstone.",
+      foundBy: {
+        notNeeded: "Workspaces retain their checkouts and recovery records independently of app GC.",
+      },
+    },
+  },
+  {
     id: "host-approvals",
     schema: HostApprovals,
     version: HOST_APPROVAL_VERSION,
@@ -210,8 +278,20 @@ export const INTERNAL_PERSISTED_STORES = [
     source: { file: "plugins/sql/src/sqlite-snapshot.ts", schema: "SqliteSnapshotInfo" },
     lifecycle: "none",
     appOwnership: {
-      retiredBy: "--purge-snapshots, with the snapshot",
-      foundBy: { notNeeded: "snapshots outlive their app until purged" },
+      retiredBy: "snapshot removal, destroy --purge, or approved apps:gc recovery cleanup",
+      foundBy: "recovery",
+    },
+  },
+  {
+    id: "worktree-provision",
+    schema: WorktreeProvision,
+    version: WORKTREE_PROVISION_VERSION,
+    source: { file: "engine/src/operations/worktree-provision.ts", schema: "WorktreeProvision" },
+    lifecycle: { fields: { phase: provisionTransitions } },
+    appOwnership: {
+      retiredBy:
+        "advanceProvision on success or fresh checkout after a staged-only removal; clearAppDataIdentityWhenComplete after data teardown",
+      foundBy: "dataIdentity",
     },
   },
   {
@@ -318,11 +398,11 @@ export const INTERNAL_PERSISTED_STORES = [
   },
   {
     id: "volume-initialization",
-    schema: Schema.NullOr(VolumeInitializationRecord),
+    schema: Schema.NullOr(StoredVolumeInitialization),
     version: VOLUME_INITIALIZATION_VERSION,
     source: {
-      file: "state-store/src/volume-initialization.ts",
-      schema: "Schema.NullOr(VolumeInitializationRecord)",
+      file: "state-store/src/volume-initialization-record.ts",
+      schema: "Schema.NullOr(StoredVolumeInitialization)",
     },
     lifecycle: {
       fields: {
@@ -371,14 +451,36 @@ export const INTERNAL_PERSISTED_STORES = [
     appOwnership: { retiredBy: "provider teardown, per resource it removes", foundBy: "resourceOwnership" },
   },
   {
+    id: "app-checkpoint",
+    schema: AppCheckpointInfo,
+    version: CHECKPOINT_VERSION,
+    source: { file: "data-mover/src/checkpoint-store.ts", schema: "AppCheckpointInfo" },
+    lifecycle: { presence: checkpointTransitions },
+    appOwnership: {
+      retiredBy: "checkpoint removal, destroy --purge, or approved apps:gc recovery cleanup",
+      foundBy: "recovery",
+    },
+  },
+  {
+    id: "apps-gc-recovery",
+    schema: PendingRecovery,
+    version: RECOVERY_JOURNAL_VERSION,
+    source: { file: "data-mover/src/recovery-journal.ts", schema: "PendingRecovery" },
+    lifecycle: { presence: recoveryTransitions },
+    appOwnership: {
+      retiredBy: "reapproved apps:gc recovery cleanup or destroy --purge",
+      foundBy: "recovery",
+    },
+  },
+  {
     id: "snapshot-sidecar",
-    schema: SnapshotInfo,
+    schema: SnapshotSidecar,
     version: SNAPSHOT_INFO_VERSION,
-    source: { file: "data-mover/src/snapshot-catalog.ts", schema: "SnapshotInfo" },
+    source: { file: "data-mover/src/snapshot-catalog.ts", schema: "SnapshotSidecar" },
     lifecycle: "none",
     appOwnership: {
-      retiredBy: "--purge-snapshots, with the snapshot",
-      foundBy: { notNeeded: "snapshots outlive their app until purged" },
+      retiredBy: "snapshot removal, destroy --purge, or approved apps:gc recovery cleanup",
+      foundBy: "recovery",
     },
   },
   {

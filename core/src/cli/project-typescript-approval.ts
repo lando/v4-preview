@@ -31,7 +31,9 @@ import { projectApprovalPromptEligible } from "./project-approval-interaction.ts
 export const saveRoutedProjectApprovals = (held: PendingApprovals, context: CliInvocationContext) =>
   saveHeldProjectApprovals(held).pipe(
     Effect.provideService(ProjectApprovalRootPin, context.projectApprovalRootPin),
-    Effect.provide(layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION })),
+    Effect.provide(
+      layerAt(makeLandoPaths(context).roots, { writer: CORE_VERSION }, context.privateFileAccess),
+    ),
   );
 
 /** Native routing can read TypeScript while resolving aliases, even for help. */
@@ -74,12 +76,13 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
   const files = layers.filter(({ filePath }) => filePath.endsWith(".ts")).map(({ filePath }) => filePath);
   const split = staticDispatcherSplit(argv, head);
   const globals = input.dispatcherGlobals ?? head.headGlobals;
-  const explicit = globals.includes("--trust-project");
   // Routing doesn't know the command yet. Any of the scripts can be it, and the flag can follow it.
   const separator = argv.indexOf("--");
-  const trusts = argv.slice(0, separator === -1 ? undefined : separator).includes("--trust-project");
+  const explicit = (
+    input.dispatcherGlobals ?? argv.slice(0, separator === -1 ? undefined : separator)
+  ).includes("--trust-project");
   const trustedScripts =
-    trusts && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
+    explicit && context.heldProjectApprovals !== undefined ? yield* projectScriptDigests(root) : undefined;
   const reviewed = { pin, root, explicit, trustedScripts };
   if (files.length === 0) return reviewed;
   const output = preCommandOutputMode({
@@ -88,13 +91,13 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     configRenderer: input.configRenderer,
   });
   const nonInteractive =
-    input.dispatcherGlobals === undefined ||
+    context.heldProjectApprovals !== undefined ||
     !projectApprovalPromptEligible(output, split?.command.argv ?? []);
   const interaction =
     (!nonInteractive && getInteractionServiceOverride()) ||
     makeInteractionService({ defaultMode: nonInteractive ? "non-interactive" : "auto" });
   const roots = (globalPaths ?? makeLandoPaths(context)).roots;
-  yield* admitProjectTypeScript(root, files, (request) =>
+  const admission = admitProjectTypeScript(root, files, (request) =>
     explicit
       ? Effect.succeed(true)
       : confirmProjectHostApproval(request).pipe(Effect.provideService(InteractionService, interaction)),
@@ -102,7 +105,20 @@ export const requireNativeProjectTypeScriptApproval = Effect.fnUntraced(function
     Effect.provideService(ProjectApprovalPrompt, context.projectApprovalPrompt),
     Effect.provideService(ProjectApprovalRootPin, pin),
     Effect.provideService(PendingProjectApprovals, context.heldProjectApprovals),
-    Effect.provide(Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }))),
+    Effect.provide(
+      Layer.merge(processRunnerLayer, layerAt(roots, { writer: CORE_VERSION }, context.privateFileAccess)),
+    ),
   );
+  // A preview saves no approval, so it takes no lock.
+  if (
+    context.heldProjectApprovals === undefined &&
+    input.dispatcherGlobals !== undefined &&
+    context.projectApprovalPrompt?.dryRun === undefined
+  ) {
+    const { withUserDataInUse } = yield* Effect.promise(() => import("./command-in-use"));
+    yield* withUserDataInUse(admission, context);
+  } else {
+    yield* admission;
+  }
   return reviewed;
 });

@@ -59,7 +59,7 @@ Without `--trust`, a start that can't ask (no terminal, `--yes`, or `--no-intera
 
 ## Approve what a recipe uses on your computer
 
-A recipe can mount a folder from outside the scratch app, read a secret file, or change container security settings. Lando lists each of these and asks before it starts the scratch app. When it can't ask, such as in a script, the start fails with `ScratchAppError`, caused by a `HostApprovalRequiredError` that shows the same list.
+A recipe can need the same approval as a project, for example to mount a folder from outside the scratch app, read an env file from there, or give its container extra powers. [Approve what a project can do on your computer](../config/project-approval.mdx) has the full list. Lando lists each item and asks before it starts the scratch app. When it can't ask, such as in a script, the start fails with `ScratchAppError`, caused by a `HostApprovalRequiredError` that shows the same list.
 
 Review the list, then pass `--trust-project`. For example, if `network-tools/` holds a recipe that gives its container the `NET_ADMIN` capability, run:
 
@@ -70,6 +70,8 @@ lando scratch:start --from ./network-tools --yes --detach --trust-project
 The flag approves this one scratch app and nothing in your current directory. Lando saves neither the flag nor a yes to the question, so every start needs its own approval, and `lando app:trust` doesn't apply.
 
 `--trust` is separate: it only lets a local `recipe.ts` run. A `recipe.ts` that also uses your computer in one of these ways needs both flags. Forks can use the approval of their app instead; see [Fork an app that uses files outside its folder](./fork-existing-app.mdx#fork-an-app-that-uses-files-outside-its-folder).
+
+Check the recipe's event steps when reviewing the request. Lando asks about steps that run on your computer together with the recipe's other requests. If a start step fails, Lando cleans up the scratch app unless you passed `--keep-on-failure`.
 
 ## Inspect and destroy
 

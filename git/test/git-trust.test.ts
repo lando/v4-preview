@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ResolvedNetworkTrust } from "@lando/sdk/network-trust";
 import type { ProcessSpawnOptions } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -37,9 +37,9 @@ test.each([
   const selected = proxy === "" && url.includes("remote.test") ? { ...trust, proxy: { noProxy: [] } } : trust;
   const transport = makeHostGitTransport(runner, { trust: selected, systemCaPems: () => [] });
   await transport.resolve?.({ url });
-  expect(observed).toHaveLength(1);
-  expect(observed[0]?.args).toContain(`http.proxy=${proxy}`);
-  expect(observed[0]?.env).toMatchObject({ NO_PROXY: "", no_proxy: "", GIT_TERMINAL_PROMPT: "0" });
+  expect(observed).toHaveLength(2);
+  expect(observed[1]?.args).toContain(`http.proxy=${proxy}`);
+  expect(observed[1]?.env).toMatchObject({ NO_PROXY: "", no_proxy: "", GIT_TERMINAL_PROMPT: "0" });
 });
 
 test.each(["ssh://git@remote.test/r.git", "git@remote.test:r.git"])(
@@ -62,8 +62,13 @@ test.each(["ssh://git@remote.test/r.git", "git@remote.test:r.git"])(
       },
     );
     expect(await transport.resolve?.({ url })).toBe(commit);
-    expect(observed[0]?.args).toEqual(["ls-remote", "--", url, "HEAD", "HEAD^{}"]);
-    expect(observed[0]?.env).not.toHaveProperty("NO_PROXY");
+    expect(observed).toHaveLength(2);
+    const gitDir = observed[0]?.args[1];
+    if (gitDir === undefined) throw new Error("Expected Git's private directory");
+    expect(observed[0]?.args).toEqual(["--git-dir", gitDir, "init", "-q", "--template="]);
+    expect(observed[1]?.args).toEqual(["--git-dir", gitDir, "ls-remote", "--", url, "HEAD", "HEAD^{}"]);
+    expect(observed[1]?.env).not.toHaveProperty("NO_PROXY");
+    await expect(access(dirname(gitDir))).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -103,8 +108,18 @@ test("undefined trust leaves inherited proxy and CA behavior unchanged", async (
     },
   });
   await transport.resolve?.({ url: "https://remote.test/r.git" });
-  expect(observed[0]?.args).toEqual(["ls-remote", "--", "https://remote.test/r.git", "HEAD", "HEAD^{}"]);
-  expect(observed[0]?.env).not.toHaveProperty("NO_PROXY");
+  const gitDir = observed[0]?.args[1];
+  if (gitDir === undefined) throw new Error("Expected Git's private directory");
+  expect(observed[1]?.args).toEqual([
+    "--git-dir",
+    gitDir,
+    "ls-remote",
+    "--",
+    "https://remote.test/r.git",
+    "HEAD",
+    "HEAD^{}",
+  ]);
+  expect(observed[1]?.env).not.toHaveProperty("NO_PROXY");
 });
 
 test.each([true, false])(
@@ -122,7 +137,7 @@ test.each([true, false])(
               ?.slice("http.sslCAInfo=".length);
             if (ca === undefined) throw new Error("missing CA bundle");
             bundles.push(ca);
-            expect((await stat(ca)).mode & 0o777).toBe(0o600);
+            if (process.platform !== "win32") expect((await stat(ca)).mode & 0o777).toBe(0o600);
             expect(await readFile(ca, "utf8")).toBe(trustHost ? "system-pem\ncustom-pem" : "custom-pem");
             expect(input.args).toContain(`http.proxy=${trust.proxy.https}`);
           }
@@ -150,10 +165,15 @@ test.each([true, false])(
 
 test("git failure redacts proxy credentials and still cleans up its CA bundle", async () => {
   let bundle: string | undefined;
+  let gitDir: string | undefined;
   const transport = makeHostGitTransport(
     {
       ...hostGitRunner(),
       run: (input) => {
+        if (input.args.includes("init")) {
+          gitDir = input.args[1];
+          return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
+        }
         bundle = input.args.find((arg) => arg.startsWith("http.sslCAInfo="))?.slice("http.sslCAInfo=".length);
         return Effect.succeed({
           exitCode: 1,
@@ -170,6 +190,8 @@ test("git failure redacts proxy credentials and still cleans up its CA bundle", 
   });
   expect(bundle).toBeDefined();
   if (bundle !== undefined) await expect(access(bundle)).rejects.toThrow();
+  expect(gitDir).toBeDefined();
+  if (gitDir !== undefined) await expect(access(dirname(gitDir))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("one transport resolves network trust once for ls-remote and fetch", async () => {

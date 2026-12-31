@@ -1,10 +1,20 @@
 import type { EngineHttpRequest, PodmanApiClient } from "@lando/container-runtime/engine-api";
-import { APP_LABEL, APP_ROOT_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
+import { APP_ROOT_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
+import { serviceContainerOwnershipLabels } from "@lando/container-runtime/native-ownership";
 import { bringDownObservedContainer } from "@lando/container-runtime/service-lifecycle";
 import { sameRealpath } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  type AppPlanBase,
+  type ContainerBringDownReceipt,
+  type ContainerDisposition,
+  type FileSyncQuiesceResult,
+  ProviderId,
+  ServiceName,
+  type ServiceShutdownObservation,
+} from "@lando/sdk/schema";
 import type { ProviderError, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 
@@ -38,8 +48,18 @@ const Container = Schema.Struct({
   Id: Schema.String,
   Config: Schema.Struct({ Labels: Schema.NullOr(Schema.Record(Schema.String, Schema.String)) }),
   Mounts: Schema.Array(Schema.Struct({ Type: Schema.String, Name: Schema.optionalKey(Schema.String) })),
+  State: Schema.optionalKey(Schema.Unknown),
 });
 type Container = typeof Container.Type;
+const InactiveState = Schema.Struct({
+  Status: Schema.Literals(["exited", "stopped", "dead", "created"]),
+  Running: Schema.Literal(false),
+  Restarting: Schema.optionalKey(Schema.Literal(false)),
+  Paused: Schema.optionalKey(Schema.Literal(false)),
+});
+const isInactive = Schema.is(InactiveState);
+
+type Writer = ServiceRuntimeInfo & { readonly containerId: string };
 
 const decode = <A, I>(schema: Schema.Codec<A, I>, body: string) =>
   Effect.try({
@@ -50,7 +70,7 @@ const decode = <A, I>(schema: Schema.Codec<A, I>, body: string) =>
 /**
  * Quiesce a retained start without assuming that provider.apply saved a plan.
  * Container app/root/service labels are the runtime ownership proof; names are
- * never mutation addresses. Validate every volume user before removing any
+ * never mutation addresses. Validate every volume user before acting on any
  * writer, and recheck the inventory before the caller drains persistent sync.
  * This function changes no helper, volume, session, or recovery receipt.
  */
@@ -59,7 +79,10 @@ export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesc
     api: Api,
     plan: AppPlanBase,
     targets: ReadonlyArray<RetainedWindowsSyncTarget>,
-  ): Effect.fn.Return<void, ProviderError> {
+    disposition: ContainerDisposition,
+  ): Effect.fn.Return<FileSyncQuiesceResult, ProviderError> {
+    if (disposition !== "stop" && disposition !== "remove")
+      return yield* Effect.fail(failure("Specify whether to stop or remove retained writers."));
     const ctx = { ...context, env: { ...process.env } };
     const sessions = verifiedFileSyncSessions(plan);
     if (plan.provider !== "lando" || sessions === undefined)
@@ -103,6 +126,7 @@ export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesc
           );
         }),
       );
+    const expected = new Map<string, ServiceName>();
     const inventory = Effect.gen(function* () {
       const response = yield* read({ method: "GET", path: "/containers/json?all=true" });
       if (response.status !== 200)
@@ -114,7 +138,7 @@ export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesc
       )
         return yield* Effect.fail(failure("Podman returned ambiguous retained container identities."));
       const inspected = yield* Effect.forEach(listed, ({ Id }) => inspect(Id));
-      const writers: ServiceRuntimeInfo[] = [];
+      const writers: { readonly writer: Writer; readonly state: unknown }[] = [];
       for (const container of inspected) {
         if (container === undefined) continue;
         const helperVolume = helpers.get(container.Id);
@@ -139,45 +163,86 @@ export const quiesceRetainedWindowsSyncWriters = Effect.fn("ProviderLando.quiesc
         const service = labels[SERVICE_LABEL];
         const root = labels[APP_ROOT_LABEL];
         const owned =
-          labels[APP_LABEL] === String(plan.id) &&
           root !== undefined &&
           sameRealpath(root, plan.identity?.appRoot ?? plan.root) &&
           service !== undefined &&
-          Object.hasOwn(plan.services, service);
+          Object.hasOwn(plan.services, service) &&
+          serviceContainerOwnershipLabels(labels, {
+            app: plan.id,
+            appRoot: root,
+            service,
+            providerId: plan.provider,
+            dataRoot: plan.identity?.dataRoot,
+          });
         const usesSyncVolume = container.Mounts.some(
           (mount) => mount.Type === "volume" && mount.Name !== undefined && volumes.has(mount.Name),
         );
-        if (usesSyncVolume && !owned)
+        const expectedService = expected.get(container.Id);
+        if (
+          (usesSyncVolume && !owned) ||
+          (expectedService !== undefined && (!owned || service !== expectedService))
+        )
           return yield* Effect.fail(
             failure(
               "A foreign or unplanned container uses a retained sync volume; safe quiescence cannot be confirmed.",
             ),
           );
-        if (owned && service !== undefined && root !== undefined) {
+        if (
+          owned &&
+          service !== undefined &&
+          root !== undefined &&
+          (usesSyncVolume || disposition === "remove")
+        ) {
           writers.push({
-            providerId: ProviderId.make("lando"),
-            app: plan.id,
-            appRoot: AbsolutePath.make(root),
-            service: ServiceName.make(service),
-            containerId: container.Id,
-            status: "unknown",
-            publications: { status: "unknown" },
-            labels,
+            writer: {
+              providerId: ProviderId.make("lando"),
+              app: plan.id,
+              appRoot: AbsolutePath.make(root),
+              service: ServiceName.make(service),
+              containerId: container.Id,
+              status: "unknown",
+              publications: { status: "unknown" },
+              labels,
+            },
+            state: container.State,
           });
         }
       }
       return writers;
     });
     const writers = yield* inventory;
-    for (const writer of writers) {
-      yield* bringDownObservedContainer(writer, "remove", { api, ctx, dataRoot: plan.identity?.dataRoot });
+    const containers: ContainerBringDownReceipt[] = [];
+    const observations: ServiceShutdownObservation[] = [];
+    const verified = new Set<string>();
+    for (const { writer, state } of writers) {
+      expected.set(writer.containerId, writer.service);
+      // Planned stop already handled most writers. A never-started container is idle too.
+      if (disposition === "stop" && isInactive(state)) {
+        verified.add(writer.containerId);
+        continue;
+      }
+      const { shutdownObservations, ...receipt } = yield* bringDownObservedContainer(writer, disposition, {
+        api,
+        ctx,
+        dataRoot: plan.identity?.dataRoot,
+      });
+      containers.push(receipt);
+      observations.push(...(shutdownObservations ?? []));
+      if (shutdownObservations?.some((observation) => observation.status === "exited"))
+        verified.add(writer.containerId);
     }
     const remaining = yield* inventory;
-    if (remaining.length !== 0)
+    if (
+      remaining.some(
+        ({ writer, state }) =>
+          disposition === "remove" || !verified.has(writer.containerId) || !isInactive(state),
+      )
+    )
       return yield* Effect.fail(
         failure(
-          "App writers appeared or remained during retained-start quiescence; sync data and recovery records were preserved.",
+          "App writers appeared or could not be verified as quiescent; sync data and recovery records were preserved.",
         ),
       );
+    return { containers, shutdownObservations: observations };
   },
 );

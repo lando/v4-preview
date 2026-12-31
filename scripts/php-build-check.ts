@@ -20,9 +20,20 @@ export interface PhpBuildCheck {
   /** Shell run before the step, for the layers it normally follows. */
   readonly before?: string;
   readonly step: ServiceBuildStepIntent;
-  /** Verification exits non-zero, saying why, unless the build is right. */
+  /** Verification exits non-zero, saying why, unless the build is right. PHP source must also print no error. */
   readonly verify: string | { readonly shell: string };
 }
+
+/**
+ * Runs verification in a PHP that resolves every function its extensions call as it starts. Without
+ * LD_BIND_NOW, one PHP does not have goes unnoticed until the extension calls it.
+ */
+const VERIFY_PHP = [
+  "status=0",
+  `LD_BIND_NOW=1 php -d display_errors=stderr -d display_startup_errors=1 ${MOUNT}/verify.php 2>/tmp/lando-php-errors || status=$?`,
+  "cat /tmp/lando-php-errors >&2",
+  '[ "$status" = 0 ] && [ ! -s /tmp/lando-php-errors ]',
+].join("\n");
 
 const stepShell = ({ command }: ServiceBuildStepIntent): string => {
   if (typeof command === "string") return command;
@@ -55,7 +66,7 @@ const runCheck = async (check: PhpBuildCheck): Promise<boolean> => {
         ...(check.before === undefined ? [] : [`( ${check.before} )`]),
         // The step runs in its own shell, as an image build runs it.
         `sh -c ${quoteShellPath(stepShell(check.step))}`,
-        typeof verify === "string" ? `php ${MOUNT}/verify.php` : verify.shell,
+        typeof verify === "string" ? VERIFY_PHP : verify.shell,
         "",
       ].join("\n"),
     );

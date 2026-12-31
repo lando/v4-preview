@@ -54,7 +54,7 @@ export type CommandOwner =
 
 /**
  * How a command holds a token: its id, a declared alias, a built-in's flag spelling (such as `-v`),
- * a reserved built-in name (`run`, `scratch`, `scratch:*`, `init`, `create`), a fixed alias (`start`
+ * a name held by `reservedToolingNameOwner`, a fixed alias (`start`
  * for `app:start`), a `custom` binding, or a task's own name. No alias policy touches a flag spelling,
  * a reserved name, or a fixed alias.
  */
@@ -246,9 +246,9 @@ export const resolveCommandNamespace = (input: CommandNamespaceInput): CommandNa
     if (owned !== undefined) return { kind: "command", ...owned };
     const dispatcher = dispatcherReason(token);
     if (dispatcher !== undefined) return { kind: "reserved", reason: dispatcher };
-    if (heads.has(token)) return { kind: "reserved", reason: "namespace" };
     // No alias setting touches a reserved name, so switching aliases off never makes it a disabled alias.
     if (reservedToolingNameOwner(token) !== undefined) return { kind: "reserved", reason: "reserved-name" };
+    if (heads.has(token)) return { kind: "reserved", reason: "namespace" };
     if (
       aliasDisabledByPolicy(policy, token) ||
       (!policyActive &&

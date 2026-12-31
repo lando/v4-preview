@@ -17,6 +17,9 @@ export type LocatedUninstall = UninstallOptions & { readonly paths: LandoPaths }
 export const uninstallPaths = (options: UninstallOptions, coldConfig?: ColdConfigSnapshot) =>
   makeLandoPaths({ ...options, coldConfig }, ["userDataRoot", "userCacheRoot"]);
 
+export const uninstallFallbackPaths = (options: UninstallOptions) =>
+  makeLandoPaths({ ...options, sources: { user: false, env: true } }, ["userDataRoot"]);
+
 export const runtimeBaseSeams = (options: UninstallOptions): ManagedRuntimeDirSeams => ({
   ...(options.runtimeDirSeams ?? {}),
   env: options.env ?? process.env,

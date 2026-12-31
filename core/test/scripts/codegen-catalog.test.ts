@@ -99,7 +99,7 @@ const expectedCatalogRows = [
   ["node-releases", "derived", "build-node-releases.ts", "repo"],
   ["provider-images", "derived", "build-provider-images.ts", "repo"],
   ["compose-fixture-manifest", "derived", "build-compose-fixture-manifest.ts", "repo"],
-  ["bundled-recipes", "derived", "build-bundled-recipes.ts", "repo"],
+  ["bundled-recipes", "derived", "build-bundled-recipes.ts", "repo", ["bundled-templates"]],
   ["bundled-templates", "derived", "build-bundled-templates.ts", "repo"],
   [
     "setup-plugin-flags",

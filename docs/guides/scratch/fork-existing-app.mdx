@@ -97,7 +97,9 @@ the path rules.
 
 ## Fork an app that uses files outside its folder
 
-If your Landofile mounts a folder from outside the app, or reads a [secret file](../config/secret-files.mdx) from there, approve the app once. Run this in the app you want to fork:
+In a full fork, relative paths in a secret `file:`, `env_file` on a service or in `serviceDefaults`, a `seccomp:` entry in `security_opt`, or a Compose build context still reach the same outside files or folders your app uses. If the path leads inside the app, Lando uses the copy instead. Lando follows links in the source app to make that choice. [Relative bind mounts](./mount-and-share-flags.mdx#isolation) follow the mount isolation rules instead.
+
+If your app needs [your approval](../config/project-approval.mdx), for example because it mounts a folder or reads an env file from outside the app, approve the app once. Run this in the app you want to fork:
 
 ```sh
 lando app:trust
@@ -115,6 +117,25 @@ lando scratch --fork --detach --trust-project
 This covers everything the fork uses, including a TypeScript Landofile and the Git credentials of a private include. Lando saves none of it, so the next command in the app still asks. The same goes for a question you answer while the fork starts.
 
 A full fork reads its Landofile from the copy, and your app's approval doesn't cover Git credentials there. If that fork has to sign in to fetch a private include, pass `--trust-project`.
+
+## Run Landofile events in a fork
+
+A fork runs your `pre-start` and `post-start` steps. Use a `cmd` step with a
+`service` to run a command inside the fork. For example, a `post-start` step
+that seeds a database runs against the scratch service. You can also name a
+task from the Landofile. Built-in and plugin commands
+such as `app:exec` and `db:import` can look up the source app again, so Lando
+refuses those targets in a scratch event.
+
+If a start step fails, Lando removes the fork unless you passed
+`--keep-on-failure`. During teardown, `pre-destroy` and `pre-stop` run before
+Lando removes the containers. A failed step produces a warning and cleanup
+continues.
+
+A fork checks host steps against the source app's approvals. Approval given
+while starting a fork lasts only for that invocation. A later
+`scratch:destroy` can still run container steps, but it skips host steps
+with a warning when it can't verify the original project.
 
 ## Leave the same paths out of every fork
 

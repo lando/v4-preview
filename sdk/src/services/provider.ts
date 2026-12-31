@@ -82,6 +82,7 @@ import type {
   VolumeRemovalOutcome,
   VolumeRestoreSpec,
   VolumeSnapshotArtifact,
+  VolumeSnapshotInspection,
   VolumeSnapshotRef,
   VolumeSnapshotSpec,
 } from "../schema/index.ts";
@@ -969,10 +970,11 @@ export class RuntimeProvider extends Context.Service<
       },
       ProviderError
     >;
-    /** Stop and prove absence of writers on retained sync targets when no applied plan receipt exists. */
-    readonly quiesceRetainedFileSync?: (
-      plan: AppPlanBase,
-    ) => Effect.Effect<RetainedFileSyncQuiescence, ProviderError>;
+    /** Verify retained writers are stopped, or absent before disposing their sync targets. */
+    readonly quiesceRetainedFileSync?: (input: {
+      readonly plan: AppPlanBase;
+      readonly containers: ContainerDisposition;
+    }) => Effect.Effect<RetainedFileSyncQuiescence, ProviderError>;
     /** Remove verified prepared sync resources after durable sessions are disposed. */
     readonly disposeFileSyncTargets?: (plan: AppPlanBase) => Effect.Effect<void, ProviderError>;
 
@@ -1097,13 +1099,17 @@ export class RuntimeProvider extends Context.Service<
     readonly snapshotVolume: (
       spec: VolumeSnapshotSpec,
     ) => Effect.Effect<VolumeSnapshotRef, ProviderError, Scope.Scope>;
-    /** Idempotently remove a snapshot. GC disables runtime startup/repair; purge allows it by default. */
+    /** GC disables startup/repair. If supplied, the approved engine must be verified before deletion or absence. */
     readonly removeVolumeSnapshot: (
       snapshot: VolumeSnapshotRef,
-      options?: { readonly startRuntime?: boolean },
+      options?: { readonly startRuntime?: boolean; readonly expectedEngine?: EngineIdentity },
     ) => Effect.Effect<void, ProviderError, Scope.Scope>;
     /** List native snapshot images without consulting a host snapshot index. */
     readonly listVolumeSnapshots?: () => Effect.Effect<ReadonlyArray<VolumeSnapshotArtifact>, ProviderError>;
+    /** Probe the exact native reference on one running engine. Fail on a replacement or uncertain absence. */
+    readonly inspectVolumeSnapshot?: (
+      snapshot: VolumeSnapshotRef,
+    ) => Effect.Effect<VolumeSnapshotInspection, ProviderError>;
     /**
      * Restore a native snapshot into a target volume. `beforeCommit`, when given, runs
      * after staging and target verification and immediately before publication. `onCommit` is

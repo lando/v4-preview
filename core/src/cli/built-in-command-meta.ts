@@ -6,6 +6,7 @@
  * MUST NOT import Effect, @lando/sdk runtime modules, @lando/engine runtime
  * modules, or command handlers (cold-start boundary).
  */
+import { APP_RECOVERY_COMMAND_META } from "./app-recovery-command-meta";
 import { COMPLETION_SHELL_ARGUMENTS } from "./completion/shells";
 import type { DestructivePolicy } from "./destructive-policy";
 import type { BundledSetupFlagContribution } from "./generated/setup-plugin-flags";
@@ -62,6 +63,8 @@ export interface BuiltInCommandMeta {
   readonly summary: string;
   readonly description?: string;
   readonly bootstrap: LandoBootstrapLevel;
+  /** Override shared admission for commands whose declared bootstrap does not reflect their runtime. */
+  readonly inUseLock?: "shared" | "skip";
   readonly deprecated?: LandoDeprecationNotice;
   readonly mcpAllowed?: boolean;
   /** The command can destroy or overwrite durable state, and this is how it gets consent. */
@@ -331,6 +334,7 @@ const RESTORE_POINT_FLAG = Flags.string({
 });
 
 const RAW_BUILT_IN_COMMAND_META = [
+  ...APP_RECOVERY_COMMAND_META,
   {
     id: "app:agent:skills:install",
     namespace: "app",
@@ -488,6 +492,10 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Translate an explicit source file (repeatable). Scopes translator input.",
         multiple: true,
       }),
+      "restore-php-extensions": Flags.boolean({
+        description: "Restore supported stock PHP extensions during Lando 3 to Lando 4 conversion.",
+        default: false,
+      }),
       write: Flags.boolean({
         description:
           "Write the declared v4 Landofile layers through the managed-file transaction; an immutable digest-named backup is kept beside each replaced file.",
@@ -520,6 +528,9 @@ const RAW_BUILT_IN_COMMAND_META = [
     topLevelAlias: true,
     helpGroup: "common",
     flags: {
+      "dry-run": Flags.boolean({
+        description: "Show what would be deleted and kept without tearing down the app.",
+      }),
       provider: Flags.string({
         description: "Destroy only this provider's applied app and owned resources.",
       }),
@@ -535,11 +546,11 @@ const RAW_BUILT_IN_COMMAND_META = [
         default: false,
       }),
       purge: Flags.boolean({
-        description: "Also delete this folder's snapshots, including provider-stored data.",
+        description: "Also delete this folder's snapshots and checkpoints across providers.",
         default: false,
       }),
       "purge-caches": Flags.boolean({
-        description: "Remove cache storage volumes and built images.",
+        description: "Remove unused shared cache volumes and this app's unused built images.",
         default: false,
       }),
       yes: yesFlag("Skip the confirmation prompt."),
@@ -1070,7 +1081,8 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       purge: Flags.boolean({
         default: false,
-        description: "Delete data volumes, file-sync copies of app files, and snapshots.",
+        description:
+          "Delete data volumes and file-sync copies, plus listed checkpoints and snapshots unless --provider is set.",
       }),
       "purge-caches": Flags.boolean({
         default: false,
@@ -1080,7 +1092,7 @@ const RAW_BUILT_IN_COMMAND_META = [
       approve: Flags.string({
         multiple: true,
         description:
-          "With --prune, remove only the orphaned data roots and verified private runtime storage whose approval token from apps:gc is given (repeatable). Exit 1 if a token matches nothing.",
+          "With --prune, remove the selected folder's listed backups, orphaned data-root resources or private runtime storage by token (repeatable). Omit --yes to skip general cleanup. Exit 1 if a token matches nothing.",
       }),
       yes: yesFlag(
         "Skip the confirmation prompt for missing app roots. Never approves orphaned data roots or private runtime storage.",
@@ -1208,6 +1220,139 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       "include-scratch": Flags.boolean({ description: "Include running scratch apps in the inventory." }),
       all: Flags.boolean({ description: "Include scratch apps along with every discovered user app." }),
+    },
+  },
+  {
+    id: "apps:workspace:list",
+    namespace: "apps",
+    summary: "List workspaces in this project with their live runtime state.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    rendersTable: true,
+    flags: {},
+  },
+  {
+    id: "apps:workspace:create",
+    namespace: "apps",
+    summary: "Create a local workspace and start its app.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      name: Args.string({
+        description: "Workspace name, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      ref: Flags.string({
+        description: "Commit, branch, or tag to create the workspace from (default HEAD).",
+      }),
+      cpus: Flags.string({
+        description: "CPUs to claim, as a positive decimal with at most three places.",
+      }),
+      memory: Flags.string({
+        description: "Memory to claim, as a whole number of MiB or GiB (at least 256MiB).",
+      }),
+      request: Flags.string({ description: "Retry a stored create request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:fetch",
+    namespace: "apps",
+    summary: "Bring a workspace's commits into this project without changing its branches or files.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {},
+  },
+  {
+    id: "apps:workspace:remove",
+    destructive: "when-needed",
+    namespace: "apps",
+    summary:
+      "Remove a local workspace: bring its commits into this project, then delete its folder and app data. Runs no Landofile events.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      "include-ignored": Flags.boolean({
+        description: "Also delete the files in the workspace that Git ignores.",
+        default: false,
+      }),
+      request: Flags.string({ description: "Go on with an unfinished removal by its request ID." }),
+      yes: yesFlag("Skip the confirmation prompt. Ignored files also need --include-ignored."),
+    },
+  },
+  {
+    id: "apps:workspace:start",
+    namespace: "apps",
+    summary: "Start or finish starting a local workspace.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Retry a stored start request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:status",
+    namespace: "apps",
+    summary: "Show one workspace's state and pending request.",
+    bootstrap: "provider",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Ask about one stored request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:stop",
+    namespace: "apps",
+    summary: "Stop a local workspace without removing its folder or data.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Retry a stored stop request by its request ID." }),
     },
   },
   {
@@ -1457,6 +1602,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:config",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Read or write the global Lando config.",
     description: "Read or write the global Lando config.",
@@ -1468,6 +1614,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:doctor",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
     description: "Run diagnostics for app config, host/provider setup, and plugin-contributed checks.",
@@ -1537,6 +1684,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:events:follow",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
     description: "Follow the lifecycle event trace stream for diagnostics and e2e tests.",
@@ -1824,6 +1972,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:mcp",
+    inUseLock: "skip",
     namespace: "meta",
     summary: "Serve the Model Context Protocol over stdio, or --list the effective tool catalog.",
     bootstrap: "plugins",
@@ -2117,6 +2266,29 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "meta:snapshots:forget",
+    destructive: "when-needed",
+    namespace: "meta",
+    summary:
+      "Forget one standalone managed snapshot record in this app without checking or deleting its image.",
+    bootstrap: "minimal",
+    embeddingExempt: {
+      reason: "Releasing snapshot protection requires a separate native CLI invocation.",
+      remediation:
+        "Review the record with `lando snapshots:forget ID --store STORE --dry-run` from its app folder.",
+    },
+    topLevelAlias: "snapshots:forget",
+    aliases: ["snapshots:forget"],
+    args: { id: Args.string({ description: "Exact snapshot ID, never a label.", required: true }) },
+    flags: {
+      store: Flags.string({ description: "Exact snapshot store name.", required: true }),
+      "dry-run": Flags.boolean({
+        description: "Preview the record and image protection that would be released.",
+      }),
+      yes: yesFlag("Release this record's protection without prompting. The image may remain."),
+    },
+  },
+  {
     id: "meta:snapshots:gc",
     destructive: "when-needed",
     namespace: "meta",
@@ -2195,6 +2367,7 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "meta:install",
+    inUseLock: "shared",
     namespace: "meta",
     summary: "Install the running Lando binary.",
     description: "Install this Lando binary in your user bin directory or a directory you choose.",

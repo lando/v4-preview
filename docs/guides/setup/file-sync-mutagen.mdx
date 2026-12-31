@@ -146,7 +146,9 @@ Stopping pauses the app's sessions and retains their history under the user data
 
 Mutagen stops a session for good when your project folder, or its copy in the app's volume, is suddenly emptied, deleted, or replaced by something that isn't a folder. It does this so that it doesn't copy the deletion to the other side. The next Lando command that needs the session fails, says which of these happened, and warns that the app's volume may hold the only copy of some files.
 
-Lando hasn't deleted anything at that point. `lando start` and `lando destroy` refuse before they stop or remove a container. `lando stop`, `lando restart`, and `lando rebuild` stop the containers first, then report the error, and remove nothing.
+Lando hasn't deleted anything at that point. `lando start`, `lando restart`, `lando rebuild`, and `lando destroy` refuse before they stop or remove a container. With `restart -s` or `rebuild -s`, Lando checks the services it will relaunch. You can still relaunch a service that doesn't need the halted session.
+
+`lando stop` stops the containers first, then reports the sync error and keeps the containers and volumes.
 
 Lando can't restart or replace a stopped session yet ([#4174](https://github.com/lando/v4-preview/issues/4174)). Until it can, keep the app's volumes, and check what your project folder still has before you change anything.
 

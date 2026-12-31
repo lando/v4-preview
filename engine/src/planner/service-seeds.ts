@@ -12,6 +12,7 @@ import {
   validationIssue,
 } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
+import { resolveForkEnvFiles, resolveForkServiceInputs } from "../scratch-app/fork-inputs.ts";
 import { configSource } from "./config-definition.ts";
 import { resolveDerivedServiceConfig } from "./derived-service-config.ts";
 import { loadTopLevelEnvFiles } from "./env-files.ts";
@@ -50,7 +51,7 @@ export interface PlanningUnavailableInput extends PlanningUnavailableSite {
 export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(function* (
   input: ServiceSeedInput,
 ) {
-  const { landofile, fileSystem, appRoot } = input;
+  const { landofile, appRoot } = input;
   const appSlug = input.nativeDataSlug ?? normalizeAppSlug(input.dataName ?? landofile.name, appRoot);
   const issues: PlannerIssue[] = [];
   // A service type's capability refusal stays typed for planning, so a caller holding a stricter
@@ -91,8 +92,11 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
   };
   const loadedTopLevelEnvFiles = yield* loadTopLevelEnvFiles({
     appRoot,
-    envFiles: landofile.serviceDefaults?.env_file ?? [],
-    fileSystem,
+    envFiles: yield* resolveForkEnvFiles(landofile.serviceDefaults?.env_file ?? [], {
+      appRoot,
+      file: input.landofilePath,
+      entry: ["serviceDefaults", "env_file"],
+    }),
   }).pipe(Effect.result);
   // Every service's environment includes the shared env files.
   const topLevelUnavailable =
@@ -234,12 +238,13 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       continue;
     }
     const { seed } = resolved;
-    const checked = yield* validateServiceSeed(
+    const checked = yield* validateServiceSeed({
       seed,
-      { appRoot, appSlug, serviceName: name, configs: landofile.configs },
-      input.landofilePath,
-      landofile.secrets,
-    );
+      context: { appRoot, appSlug, serviceName: name, configs: landofile.configs },
+      landofilePath: input.landofilePath,
+      secrets: landofile.secrets,
+      includeHostProxy: input.includeHostProxy,
+    });
     for (const error of checked.errors) record(error);
     documents[key] = seed.authoredService;
     pendingSites = pendingSites.filter(({ path }) => path[0] !== "services" || path[1] !== name);
@@ -284,6 +289,13 @@ export const resolveServiceSeeds = Effect.fn("AppPlanner.resolveServices")(funct
       context: serviceScopeContext({ ...input, services: serviceCredsScope }),
       file: input.landofilePath,
     }).pipe(
+      Effect.flatMap((service) =>
+        resolveForkServiceInputs(service, {
+          appRoot,
+          file: input.landofilePath,
+          entry: ["services", name],
+        }),
+      ),
       Effect.map(Result.succeed),
       Effect.catchTag("ConfigExpressionError", (error) =>
         input.mode === "diagnostic" ? Effect.succeed(Result.fail(error)) : Effect.fail(error),

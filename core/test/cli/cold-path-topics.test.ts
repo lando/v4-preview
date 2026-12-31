@@ -18,10 +18,14 @@ const expectedTopics = {
   agent: { description: "Project-local agent skill packs for this app." },
   "agent:skills": { description: "Install, update, or remove Lando agent skill files." },
   "app:cache": { description: "App plan, tooling graph, and command index cache." },
+  "app:checkpoint": { description: "Capture, inspect, and restore checkpoints of app data." },
+  checkpoint: { description: "Capture, inspect, and restore checkpoints of app data." },
   "app:config": { description: "Read/write the current app's Landofile." },
   "app:includes": { description: "Manage the app's includes lockfile." },
   "app:storage": { description: "Inspect, reset, and prune this app's data volumes." },
   storage: { description: "Inspect, reset, and prune this app's data volumes." },
+  "app:worktree": { description: "Manage isolated Lando apps in linked Git worktrees." },
+  worktree: { description: "Manage isolated Lando apps in linked Git worktrees." },
   apps: { description: "Discover and operate across Lando apps on the host." },
   "apps:scratch": { description: "Short-lived scratch apps." },
   scratch: { description: "Short-lived scratch apps." },
@@ -128,6 +132,11 @@ describe("cold-path topic and all help", () => {
   test.each([
     ["storage", ["storage:list", "storage:prune", "storage:reset"]],
     ["agent", ["agent:skills:install", "agent:skills:remove", "agent:skills:update"]],
+    [
+      "checkpoint",
+      ["checkpoint:create", "checkpoint:list", "checkpoint:prune", "checkpoint:remove", "checkpoint:restore"],
+    ],
+    ["worktree", ["worktree:create", "worktree:destroy", "worktree:list"]],
   ] as const)("the top-level alias namespace %s is a topic listing its commands", (topic, commands) => {
     // Given a namespace formed only by top-level aliases of built-in commands
     // When its topic help renders
@@ -151,6 +160,12 @@ describe("cold-path topic and all help", () => {
     expect(help).toContain("events:follow");
     expect(help).toContain("meta:events:follow");
     expect(help).not.toContain("TOPICS");
+  });
+
+  test("hidden workspace commands add no help topic and no all-help row", () => {
+    const all = render(allHelpPage());
+    expect(isHelpTopic("workspace")).toBe(false);
+    expect(all).not.toMatch(/\bworkspace:/u);
   });
 
   test("forced style wraps headers in SGR and style false stays plain", () => {

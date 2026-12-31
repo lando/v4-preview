@@ -37,11 +37,13 @@ import { withBuildProvider } from "../services/build-orchestrator.ts";
 import { OperationImagesRef, noteEventSteps } from "../services/operation-images.ts";
 import { runEphemeralToolingInvocation } from "../services/tooling-engine.ts";
 import { gpgAgentEligibleServices } from "../subsystems/gpg-agent/overlay.ts";
+import { prepareCheckpointSeedImages } from "./checkpoint-seed-image.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { GPG_HOME_SEED_SCRIPT } from "./start-gpg-agent.ts";
 import { markStepVolume } from "./start-incomplete-notice.ts";
 import { prepareStartOverlays, projectDebuggerOverlay, withStartOverlays } from "./start-overlays.ts";
 import { StepRelayHandoffRef } from "./step-relay-handoff.ts";
+import { requireWorktreeOneOff } from "./worktree-seed-guard.ts";
 
 const within = (directory: string, path: string): boolean => {
   const child = relative(directory, path);
@@ -199,22 +201,23 @@ const withServiceVolumeCoordination = Effect.fnUntraced(function* <A, E, R>(
   plan: AppPlanBase,
   service: ServicePlan | undefined,
   provider: RuntimeProviderShape,
-  body: Effect.Effect<A, E, R>,
+  body: (plan: AppPlanBase) => Effect.Effect<A, E, R>,
 ) {
   const stateStore = yield* Effect.serviceOption(StateStore);
-  if (service === undefined || Option.isNone(stateStore)) return yield* body;
+  if (service === undefined || Option.isNone(stateStore)) return yield* body(plan);
   const mounted = plan.services[service.name] ?? service;
   const stores = new Set(mounted.mounts.flatMap((mount) => (mount.type === "volume" ? [mount.store] : [])));
+  const narrowed = {
+    ...plan,
+    services: { [mounted.name]: mounted },
+    stores: plan.stores.filter((store) => stores.has(store.name)),
+  };
   return yield* withPlanVolumeCoordination({
-    plan: {
-      ...plan,
-      services: { [mounted.name]: mounted },
-      stores: plan.stores.filter((store) => stores.has(store.name)),
-    },
+    plan: narrowed,
     provider,
     stateStore: stateStore.value,
     cachePolicy: "apply",
-    body: ({ verify }) => verify.pipe(Effect.andThen(body)),
+    body: ({ verify }) => verify.pipe(Effect.andThen(body(narrowed))),
   });
 });
 
@@ -266,11 +269,28 @@ export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: 
           overlaid,
           service,
           provider,
-          Effect.flatMap(volumeCreationRecorder(provider, overlaid), (recorder) =>
-            runEphemeralToolingInvocation(overlaidInvocation, overlaid, provider, run, (fact) =>
-              markStepVolume(overlaid, fact).pipe(Effect.andThen(recorder(fact))),
-            ),
-          ),
+          Effect.fnUntraced(function* (narrowed) {
+            const recorder = yield* volumeCreationRecorder(provider, overlaid);
+            const stateStore = yield* Effect.serviceOption(StateStore);
+            if (Option.isSome(stateStore))
+              yield* requireWorktreeOneOff(narrowed).pipe(
+                Effect.provideService(StateStore, stateStore.value),
+              );
+            const guarded = Option.isSome(stateStore)
+              ? (yield* prepareCheckpointSeedImages(narrowed, provider, stateStore.value)).plan
+              : narrowed;
+            const execution =
+              guarded === narrowed
+                ? overlaid
+                : { ...overlaid, services: { ...overlaid.services, ...guarded.services } };
+            return yield* runEphemeralToolingInvocation(
+              overlaidInvocation,
+              execution,
+              provider,
+              run,
+              (fact) => markStepVolume(overlaid, fact).pipe(Effect.andThen(recorder(fact))),
+            );
+          }),
         ),
     );
     combined = {

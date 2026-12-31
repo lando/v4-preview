@@ -48,7 +48,7 @@ A local `recipe.ts` runs TypeScript on your host, so `lando run` asks before it 
 lando run --from ./tool-runner-ts --trust -- busybox --help
 ```
 
-A recipe that mounts a folder from outside the scratch app, reads a secret file, or changes container security settings also needs [your approval](./scratch-from-recipe.mdx#approve-what-a-recipe-uses-on-your-computer). Without a terminal, pass `--trust-project` to approve that one run.
+A recipe that uses your computer beyond the scratch app, for example by mounting a folder from outside it, also needs [your approval](./scratch-from-recipe.mdx#approve-what-a-recipe-uses-on-your-computer). Without a terminal, pass `--trust-project` to approve that one run.
 
 `--service` selects the service. Without it, Lando uses the
 [primary service](../landofile/your-landofile.mdx#choose-the-default-service).
@@ -70,6 +70,8 @@ lando run --no-mount -- composer --version
 `--no-mount` switches to `baked` isolation, which keeps `$PWD` out of the disposable app.
 
 ## Pipe input or work interactively
+
+A recipe can run event steps before your tool starts and during cleanup. Their output stays out of the tool's stdout, so you can pipe the tool's result into another command.
 
 Output streams as the tool writes it, value-only redacted and byte-exact, the same sink as tooling and `lando exec`. Redirect stdout and you get only the tool's output; build and start progress goes to stderr. Pipe or redirect into `lando run` and the tool reads that input to the end:
 

@@ -1,14 +1,11 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { resolveManagedRuntimeTeardown } from "@lando/container-runtime/podman/managed-runtime-dir";
 import { isPathWithin, normalizeHostPlatform } from "@lando/paths";
+import { UninstallRelocatedStorageError } from "@lando/sdk/errors";
 import type { HostChangeReceipt } from "@lando/sdk/schema";
 import { Effect, Option, Result } from "effect";
-import {
-  UninstallRelocatedStorageError,
-  inspectUninstallStorage,
-  relocatedStorageRefusalDetail,
-} from "../install/relocated-storage-refusal";
+import { inspectUninstallStorage, relocatedStorageRefusalDetail } from "../install/relocated-storage-refusal";
 import type { HostMaintenanceRegistryShape } from "../runtime/host-maintenance";
 import { classifyManagedProviderMachine } from "../runtime/managed-provider-machine";
 import { inspectGitGlobalIgnore } from "../services/git-global-ignore.ts";
@@ -19,6 +16,7 @@ import type {
   UninstallPlanStep,
 } from "./uninstall";
 import { planHostUninstallContributions } from "./uninstall-contributions";
+import { occupiedFallbackConfig } from "./uninstall-fallback";
 import { gitIgnoreUninstallStep } from "./uninstall-git-ignore.ts";
 import {
   type UnreadableReceipts,
@@ -117,6 +115,7 @@ export const buildUninstallPlanWithContributions = async (
       : nestedIgnore && typeof gitIgnorePath === "string"
         ? { kind: "file" as const, path: gitIgnorePath }
         : undefined;
+  const fallbackConfig = mode === "purge" ? occupiedFallbackConfig(options) : undefined;
   const checkProtectedPaths =
     mode === "purge"
       ? makePurgePathGuard(
@@ -126,11 +125,24 @@ export const buildUninstallPlanWithContributions = async (
             userDataRoot,
             receipts,
           },
-          gitProtection,
+          { gitProtection, preservedPaths: fallbackConfig?.paths ?? [] },
         )
       : undefined;
   const recursiveTargets = new Map<string, readonly string[]>();
   const removalStep = (step: UninstallPlanStep, additionalTarget?: string): UninstallPlanStep => {
+    if (step.id === "user-conf-root" && fallbackConfig !== undefined)
+      return { ...step, status: "manual", destructive: false, detail: fallbackConfig.detail };
+    if (
+      step.status === "owned" &&
+      (fallbackConfig?.blocksOuterRemoval(step.target) ||
+        (additionalTarget !== undefined && fallbackConfig?.blocksOuterRemoval(additionalTarget)))
+    )
+      return {
+        ...step,
+        status: "manual",
+        destructive: false,
+        detail: "Keep this folder because it overlaps another Lando installation's data.",
+      };
     recursiveTargets.set(
       step.id,
       additionalTarget === undefined ? [step.target] : [step.target, additionalTarget],
@@ -202,6 +214,24 @@ export const buildUninstallPlanWithContributions = async (
     privateRuntimeTarget,
     removalStep,
   });
+  if (platform === "win32") {
+    const { windowsSelfUninstallLeftovers } = await import("../install/windows-self-uninstall");
+    const directories = new Set([paths.binDir]);
+    if (binaryStep.target !== paths.installRecordFile) directories.add(dirname(binaryStep.target));
+    if (Bun.isStandaloneExecutable) directories.add(dirname(process.execPath));
+    const leftovers = [...directories].flatMap(windowsSelfUninstallLeftovers);
+    if (leftovers.length > 0) {
+      steps.unshift({
+        id: "windows-self-uninstall-leftovers",
+        label: "possible Windows self-uninstall leftovers",
+        target: leftovers.join(", "),
+        destructive: false,
+        status: "manual",
+        detail:
+          "Check these files from a possible earlier self-uninstall. Lando does not delete them by name.",
+      });
+    }
+  }
 
   const contributionPlan = await Effect.runPromise(
     Effect.result(
@@ -241,10 +271,6 @@ export const buildUninstallPlanWithContributions = async (
     read: checkProtectedPaths,
     targets: recursiveTargets,
     storage: join(paths.runtimeDir, "storage"),
-    installFiles:
-      binaryStep.status === "owned"
-        ? [paths.installRecordFile, binaryStep.target]
-        : [paths.installRecordFile],
   });
   return {
     steps: withMode,
