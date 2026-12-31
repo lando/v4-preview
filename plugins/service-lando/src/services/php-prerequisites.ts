@@ -83,20 +83,16 @@ const prerequisitesFor = (version: SupportedPhpVersion) =>
     : { aptPackages: PHP_APT_PACKAGES, build: PHP_EXTENSIONS_TO_BUILD };
 
 /**
- * Builds every extension from one shared source tree. `docker-php-ext-install` deletes that tree when
- * its marker file is present, so the marker goes first and the tree goes last.
+ * Builds every extension from one shared source tree. It is unpacked first, because
+ * `docker-php-ext-install` deletes a tree it had to unpack itself.
  */
-const buildExtensionsCommand = (extensions: ReadonlyArray<string>): string =>
+const buildExtensionsCommand = (version: SupportedPhpVersion, extensions: ReadonlyArray<string>): string =>
   [
     "docker-php-source extract",
     "docker-php-ext-configure gd --with-freetype --with-jpeg",
-    "rm -f /usr/src/php/.docker-delete-me",
     parallelBuildsCommand(
-      extensions.map((name) => ({
-        name,
-        label: name,
-        command: `docker-php-ext-install -j"$(nproc)" ${name}`,
-      })),
+      version,
+      extensions.map((name) => ({ name, command: `docker-php-ext-install -j"$(nproc)" ${name}` })),
     ),
     "docker-php-source delete",
   ].join(" && ");
@@ -107,7 +103,7 @@ export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string =>
     "set -eux",
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${aptPackages.join(" ")}`,
-    buildExtensionsCommand(build),
+    buildExtensionsCommand(version, build),
     `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
     `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
     "rm -rf /var/lib/apt/lists/*",

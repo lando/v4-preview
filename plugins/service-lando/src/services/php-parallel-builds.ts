@@ -1,7 +1,8 @@
+import type { SupportedPhpVersion } from "./default-images.ts";
+
 export interface PhpExtensionBuild {
+  /** What to call it when it fails, without spaces. */
   readonly name: string;
-  /** What to call it when its build fails. */
-  readonly label: string;
   readonly command: string;
 }
 
@@ -10,18 +11,16 @@ export interface PhpExtensionBuild {
  * one leaves the others idle. A failure waits for every build, then ends the output with what failed,
  * because Lando shows the last lines.
  */
-export const parallelBuildsCommand = (builds: ReadonlyArray<PhpExtensionBuild>): string => {
-  const start = builds.map(
-    ({ name, label, command }) =>
-      `{ ( ${command} ) || { { set +x; } 2>/dev/null; echo "Lando could not build the PHP extension ${label}. The output above shows why."; exit 1; }; } > "$logs/${name}" 2>&1 & builds="$builds ${name}:$!"`,
-  );
-  return [
+export const parallelBuildsCommand = (
+  version: SupportedPhpVersion,
+  builds: ReadonlyArray<PhpExtensionBuild>,
+): string =>
+  [
     'logs="$(mktemp -d)"',
     "builds=",
-    `{ ${start.join("; ")}; }`,
+    `{ ${builds.map(({ name, command }) => `( ${command} ) > "$logs/${name}" 2>&1 & builds="$builds ${name}:$!"`).join("; ")}; }`,
     "failed=",
     'for build in $builds; do wait "${build#*:}" || failed="$failed ${build%%:*}"; done',
-    'if [ -n "$failed" ]; then set +x; for ext in $failed; do cat "$logs/$ext" >&2; done; exit 1; fi',
+    `if [ -n "$failed" ]; then trap - EXIT; set +x; for ext in $failed; do cat "$logs/$ext" >&2 || :; echo "Lando could not build the PHP extension $ext for PHP ${version}. The output above shows why." >&2; done; exit 1; fi`,
     'rm -rf "$logs"',
   ].join(" && ");
-};

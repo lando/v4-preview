@@ -475,7 +475,7 @@ describe("PHP extension builds", () => {
     expect(exit).toBe(1);
     expect(output.trimEnd().split("\n").slice(-2)).toEqual([
       "intl: compiler error",
-      "Lando could not build the PHP extension intl. The output above shows why.",
+      "Lando could not build the PHP extension intl for PHP 8.6. The output above shows why.",
     ]);
     expect(output).not.toContain("noise from");
     expect(trace.filter((line) => line.startsWith("end "))).toHaveLength(8);

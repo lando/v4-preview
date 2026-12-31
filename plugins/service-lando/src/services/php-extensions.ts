@@ -168,12 +168,9 @@ const coreBuildCommands = ({ name, configure }: PlannedExtension): ReadonlyArray
   `docker-php-ext-install -j"$(nproc)" ${name}`,
 ];
 
-/**
- * Prints what failed as the build's last line, which Lando shows with the error. `doing` is empty while
- * extensions compile, because each of those names itself.
- */
+/** Prints what failed as the build's last line, which Lando shows with the error. */
 const REPORT_FAILURE =
-  'trap \'status=$?; set +x; [ "$status" = 0 ] || [ -z "$doing" ] || echo "Lando could not $doing. The output above shows why." >&2\' EXIT';
+  'trap \'status=$?; set +x; [ "$status" = 0 ] || echo "Lando could not $doing. The output above shows why." >&2\' EXIT';
 
 /**
  * One image build step that installs `names` and whatever they require, or `undefined` when there is
@@ -189,8 +186,6 @@ export const phpExtensionsBuildStep = (
     ...new Set(extensions.flatMap(({ name }) => PHP_EXTENSION_RECIPES[name].apt ?? [])),
   ].sort();
   const core = extensions.filter(({ source }) => source.kind === "core");
-  const label = ({ name, source }: PlannedExtension) =>
-    source.kind === "core" ? name : `${name} ${source.release.version}`;
   const buildCommands = (extension: PlannedExtension): ReadonlyArray<string> => {
     const { name, source, configure, iniName } = extension;
     if (source.kind === "core") return coreBuildCommands(extension);
@@ -223,14 +218,17 @@ export const phpExtensionsBuildStep = (
         ]),
     // Unpacked once here; docker-php-ext-install would unpack and delete it for every extension.
     ...(core.length === 0 ? [] : ["docker-php-source extract"]),
-    "doing=",
+    `doing='build the PHP extensions for PHP ${version}'`,
     ...[...Map.groupBy(extensions, ({ round }) => round)]
       .sort(([left], [right]) => left - right)
       .map(([, round]) =>
         parallelBuildsCommand(
+          version,
           round.map((extension) => ({
-            name: extension.name,
-            label: `${label(extension)} for PHP ${version}`,
+            name:
+              extension.source.kind === "core"
+                ? extension.name
+                : `${extension.name}-${extension.source.release.version}`,
             command: buildCommands(extension).join(" && "),
           })),
         ),
