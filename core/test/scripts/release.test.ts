@@ -523,6 +523,22 @@ describe("release orchestrator", () => {
     );
   });
 
+  test.each([
+    ["v4.0.0-dev.8", undefined, "4.0.0-dev.0"],
+    ["v4.0.0-dev.8", "v4.0.0-dev.6", "4.0.0-dev.6"],
+    ["4.0.0", undefined, "4.0.0"],
+    ["4.1.0-next.2", undefined, "4.0.0"],
+    ["4.1.0-rc.1", undefined, "4.0.0"],
+  ] as const)("builds the protocol minimum for %s with override %s", async (version, minimum, expected) => {
+    const manifest = await buildUpdateManifest({
+      version,
+      released: "2026-06-17T12:00:00.000Z",
+      allowMissingBinaries: true,
+      ...(minimum === undefined ? {} : { minimum }),
+    });
+    expect(manifest.minimum).toBe(expected);
+  });
+
   test("builds a schema-valid update manifest for every release platform", async () => {
     expect(updateChannelForReleaseVersion("4.0.0-dev.7")).toBe("dev");
     expect(updateChannelForReleaseVersion("4.0.0-alpha.2")).toBe("stable");
