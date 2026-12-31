@@ -146,7 +146,7 @@ test.each([
   ["labels", "__proto__", "is reserved", "{{ env.MISSING }}"],
   ["build.args", "", "Build argument names cannot be empty.", "{{ load('missing') }}"],
   ["build.args", "__proto__", "is reserved", "{{ env.MISSING }}"],
-  ["build.args", "A=B", 'Build argument names cannot contain "="', "${HOME}"],
+  ["build.args", "A=B", 'Build argument names cannot contain "="', "{{ env.MISSING }}"],
 ] as const)(
   "locates invalid %s map key %j without evaluating its value",
   async (field, key, message, value) => {
@@ -177,3 +177,15 @@ test.each([
     }
   },
 );
+
+test("lint reports a refused assignment map value only in its fragment", async () => {
+  await write(
+    ".lando.yml",
+    'name: lint-assignments\nservices:\n  web:\n    build:\n      args: {"A=B": "${HOME}"}\n',
+  );
+  const path = ["services", "web", "build", "args", "A=B"];
+  expect((await lint()).violations).toMatchObject([
+    { path, rule: "landofile.validation", scopes: ["fragment", "effective"] },
+    { path, rule: "landofile.load", reason: "unsupported-expression", scopes: ["fragment"] },
+  ]);
+});

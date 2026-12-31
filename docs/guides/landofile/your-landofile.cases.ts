@@ -94,6 +94,25 @@ const json = Effect.fnUntraced(function* (
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "build-argument-names",
+    reason: "An equals sign belongs in the build argument value. A bad key fails before its value runs.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const app = "name: shop\nservices:\n  web:\n    build:\n      context: .\n      args: ";
+        yield* Effect.promise(() => Bun.write(file, `${app}{"A=B": "{{ env.LANDO_MISSING_ARG }}"}\n`));
+        const invalid = yield* json(context, 1, "app:config --source resolved");
+        expect(invalid.error.issues).toMatchObject([
+          { path: ["services", "web", "build", "args", "A=B"], kind: "key-name", line: 6 },
+        ]);
+        yield* Effect.promise(() => Bun.write(file, `${app}[A=B=C, EMPTY=]\n`));
+        const valid = yield* json(context, 0, "app:config --source resolved");
+        expect(valid.result.landofile.services.web.build.args).toEqual({ A: "B=C", EMPTY: "" });
+      }),
+  },
+  {
     id: "root-flow-mappings",
     reason: "An empty mapping loads as an empty layer and a populated root map gets private repair advice",
     tags: ["landofile"],

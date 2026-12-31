@@ -107,17 +107,17 @@ describe("authoring JSON Schema publication", () => {
     // When the public encoded service schema is emitted.
     const schema = getJsonSchema("ServiceConfigInput");
     // Then the map branch retains the base contract, rather than accepting every JSON value.
+    const assignedNames = field === "environment" || field === "labels";
     expect(schema).toHaveProperty(`properties.${field}.anyOf`, [
       {
         type: "object",
         additionalProperties: { anyOf: values },
-        propertyNames:
-          field === "environment" ? { pattern: expect.any(String) } : { not: { const: "__proto__" } },
-        ...(field === "environment"
+        propertyNames: assignedNames ? { pattern: /^[\s\S]/u.source } : { not: { const: "__proto__" } },
+        ...(assignedNames
           ? {
               allOf: [
-                { propertyNames: { pattern: expect.any(String) } },
-                { propertyNames: { pattern: "^[^=]*$" } },
+                { propertyNames: { pattern: /^(?!__proto__(?![\s\S]))/u.source } },
+                ...(field === "environment" ? [{ propertyNames: { pattern: "^[^=]*$" } }] : []),
               ],
             }
           : {}),
