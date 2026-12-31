@@ -71,6 +71,8 @@ lando run --no-mount -- composer --version
 
 ## Pipe input or work interactively
 
+A recipe can run event steps before your tool starts and during cleanup. Their output stays out of the tool's stdout, so you can pipe the tool's result into another command.
+
 Output streams as the tool writes it, value-only redacted and byte-exact, the same sink as tooling and `lando exec`. Redirect stdout and you get only the tool's output; build and start progress goes to stderr. Pipe or redirect into `lando run` and the tool reads that input to the end:
 
 ```sh
