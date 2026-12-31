@@ -65,7 +65,11 @@ import {
   ServiceName,
   ToolingVarLiteral,
 } from "./primitives.ts";
-import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
+import {
+  indexedPropertyNameCheck,
+  propertyNameCheckedRecord,
+  propertyNameCheckedRecordWithProjection,
+} from "./property-name-check.ts";
 import { RouterConfig } from "./proxy.ts";
 import { DatasetBinding, RemoteConfig } from "./remote-sync.ts";
 import { RouteFilter } from "./route-filter.ts";
@@ -284,8 +288,11 @@ const LabelMap = propertyNameCheckedRecord(
   Schema.Record(Schema.String, Schema.String),
   ...assignmentMapNameChecks("labels"),
 );
-const ComposeLabelMapInput = propertyNameCheckedRecord(
-  Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null])),
+const labelValues = (numeric: typeof Schema.Number | typeof Schema.Finite) =>
+  Schema.Record(Schema.String, Schema.Union([Schema.String, numeric, Schema.Boolean, Schema.Null]));
+const ComposeLabelMapInput = propertyNameCheckedRecordWithProjection(
+  labelValues(Schema.Number),
+  labelValues(Schema.Finite),
   ...assignmentMapNameChecks("labels"),
 );
 

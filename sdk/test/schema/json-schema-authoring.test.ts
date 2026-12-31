@@ -5,6 +5,9 @@ import {
   AppLabelDefaults,
   AuthoringExpression,
   ConfigTranslateEncodeInput,
+  LandofileAuthoringFragment,
+  LandofileAuthoringFragmentNative,
+  LandofileAuthoringShape,
   ServiceConfig,
   getJsonSchema,
   getJsonSchemaWithDeprecations,
@@ -20,6 +23,20 @@ describe("authoring JSON Schema publication", () => {
     expect(decode({ labels: ["bare", "assigned="] }).labels).toEqual({ bare: "", assigned: "" });
     for (const entry of ["", "=x"]) expect(() => decode({ labels: [entry] })).toThrow();
   });
+
+  test.each([LandofileAuthoringShape, LandofileAuthoringFragment, LandofileAuthoringFragmentNative])(
+    "authored label maps require finite numbers (schema %$)",
+    (schema) => {
+      const decode = Schema.decodeUnknownResult(schema);
+      const input = (value: number) => ({
+        name: "labels",
+        services: { web: { image: "alpine", labels: { version: value } } },
+      });
+      expect(decode(input(1.5))._tag).toBe("Success");
+      for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])
+        expect(decode(input(value))._tag).toBe("Failure");
+    },
+  );
 
   test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
     "preserves non-JSON runtime numbers in non-environment maps: %p",

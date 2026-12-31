@@ -14,7 +14,16 @@ export const propertyNameCheckedRecord = <A, I>(
   record: Schema.Codec<A, I>,
   ...checks: [SchemaAST.Filter<unknown>, ...SchemaAST.Filter<unknown>[]]
 ): Schema.Codec<A, I> => {
-  const projection = record.check(...checks).ast;
+  return propertyNameCheckedRecordWithProjection(record, record, ...checks);
+};
+
+/** The authoring walk reads the JSON projection. Apply the same key checks to both value domains. */
+export const propertyNameCheckedRecordWithProjection = <A, I>(
+  record: Schema.Codec<A, I>,
+  projected: Schema.Codec<A, I>,
+  ...checks: [SchemaAST.Filter<unknown>, ...SchemaAST.Filter<unknown>[]]
+): Schema.Codec<A, I> => {
+  const projection = projected.check(...checks).ast;
   return Schema.make<Schema.Codec<A, I>>(
     new SchemaAST.Declaration(
       [record.ast],
