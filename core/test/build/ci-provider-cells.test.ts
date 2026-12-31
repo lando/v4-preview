@@ -11,10 +11,12 @@ const readWorkflow = async () =>
       jobs: Schema.Struct({
         selection: Schema.Struct({ outputs: Schema.Record(Schema.String, Schema.String) }),
         [JOB]: Schema.Struct({
+          "timeout-minutes": Schema.Number,
           strategy: Schema.Struct({ matrix: Schema.Struct({ suite: Schema.Array(Schema.String) }) }),
           steps: Schema.Array(
             Schema.Struct({
               run: Schema.optionalKey(Schema.String),
+              "timeout-minutes": Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])),
               if: Schema.optionalKey(Schema.String),
             }),
           ),
@@ -56,4 +58,13 @@ test("runs SQL Server activation only in the Linux providers matrix cell for pro
       });
     }
   }
+});
+
+test("only the providers suite reserves twelve minutes for setup and diagnostics", async () => {
+  const { jobs } = await readWorkflow();
+  const job = jobs[JOB];
+  const dispatch = job.steps.find(({ run }) => run?.includes('case "$LANDO_PROVIDER_TEST_SUITE" in'));
+  expect(job["timeout-minutes"]).toBe(50);
+  expect(job.strategy.matrix.suite).toContain("providers");
+  expect(dispatch?.["timeout-minutes"]).toBe("${{ matrix.suite == 'providers' && 38 || 50 }}");
 });
