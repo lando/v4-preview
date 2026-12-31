@@ -18,6 +18,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
+import { preflightEventHost } from "../execution/tooling-preflight.ts";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
@@ -228,6 +229,8 @@ type ActivationCall<A, E, R> = OrdinaryActivationCall<A, E, R> | StorageResetCal
 const isStorageResetCall = <A, E, R>(call: ActivationCall<A, E, R>): call is StorageResetCall<A, E, R> =>
   call[0].operation === "start" && call[0].resetStorage !== undefined;
 
+const startHooks = [...EVENTS_BEFORE_FIRST_BUILD, "post-start"] as const;
+
 function activate<A, E, R, TE, TR>(
   resolved: Effect.Effect<ResolvedAppTarget, TE, TR>,
   ...call: ActivationCall<A, E, R>
@@ -244,6 +247,10 @@ function activate<A, E, R, TE, TR>(
             { capabilities: "live", purpose: "create" },
           );
           let plan = target.plan;
+          // Reload and identity reconciliation can replace the plan. Check what will actually run
+          // under the lock, before placement, provider preparation or activation side effects.
+          if (request.operation === "start" && request.resetStorage === undefined)
+            yield* preflightEventHost(plan, startHooks);
           const verifySeed = target.app.kind === "user" ? yield* requireWorktreeLaunch(plan) : Effect.void;
           if (target.app.kind === "user" && target.landofile)
             yield* publishRecipeOptionWarnings(target.landofile);
@@ -721,6 +728,8 @@ export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(functi
   managed?: StartManagedScope,
   execution: StartExecution = {},
 ): Effect.fn.Return<StartAppResult, AppActivationError, AppActivationServices> {
+  // Applied records have no authored hooks. Their desired plan is checked under the lock.
+  if (target.phase !== "applied") yield* preflightEventHost(target.plan, startHooks);
   return yield* withAppActivation(
     {
       operation: "start",

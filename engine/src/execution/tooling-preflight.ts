@@ -7,16 +7,17 @@ import {
   toolingHostSites,
 } from "@lando/landofile/host-code";
 import { ExecutionPolicyError } from "@lando/sdk/errors";
-import type { AppPlan, EventStep, ToolingTaskShape } from "@lando/sdk/schema";
+import type { AppPlan, EventStep, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
 import { Effect } from "effect";
+import { runnableCompiledSteps } from "../planner/effective-events.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { eventReach } from "../project-approval/event-reach.ts";
 import { ExecutionAdmission, preflightHost } from "./admission.ts";
 
 const unresolved = () =>
   new ExecutionPolicyError({
-    message: "This tooling invocation has host work whose operation cannot be determined before execution.",
-    remediation: "Select a task with explicit host or service targets.",
+    message: "This invocation has host work whose operation cannot be determined before execution.",
+    remediation: "Use explicit host or service targets for each task and hook.",
   });
 
 const checkTask = Effect.fnUntraced(function* (task: ToolingTaskShape) {
@@ -47,15 +48,25 @@ export const preflightToolingHost = Effect.fnUntraced(function* (
 ) {
   if ((yield* ExecutionAdmission) === undefined) return;
   yield* checkTask(task);
-  if (!bracketed || !plan.events) return;
+  if (bracketed) yield* preflightEventHost(plan, [`pre-${name}`, `post-${name}`]);
+});
 
-  const { fired, creates } = eventReach(plan, [`pre-${name}`, `post-${name}`]);
+/** Inspect only steps eligible for dispatch, including nested tooling brackets. */
+export const preflightEventHost = Effect.fnUntraced(function* (
+  plan: AppPlan,
+  events: readonly LandofileEventName[],
+) {
+  if (!plan.events || (yield* ExecutionAdmission) === undefined) return;
+  const active = Object.fromEntries(
+    Object.entries(plan.events).map(([event, entries]) => [event, runnableCompiledSteps(entries)]),
+  );
+  const { fired, creates } = eventReach({ ...plan, events: active }, events);
   // Approval includes every lifecycle event when a command may create the app.
   // Only activation can determine the actual hooks, so do not infer a grant here.
   if (creates) {
     return yield* new ExecutionPolicyError({
-      message: "This tooling invocation may create the app or select a command at runtime.",
-      remediation: "Use explicit tooling hooks that do not require app creation.",
+      message: "This hook may create the app or select a command at runtime.",
+      remediation: "Use explicit hooks that do not require app creation.",
     });
   }
 
@@ -64,7 +75,7 @@ export const preflightToolingHost = Effect.fnUntraced(function* (
   const targets: EventHostTargets = {
     tasks: effectiveToolingForPlan(plan) ?? {},
     events: Object.fromEntries(
-      Object.entries(plan.events).map(([event, entries]) => [
+      Object.entries(active).map(([event, entries]) => [
         event,
         entries.map(({ sourceIndex: index, step }) => ({ index, step })),
       ]),
