@@ -232,6 +232,7 @@ const affectsPlatformBuild = (path: string): boolean =>
   path.startsWith("templates/plugin/files/") ||
   /^core\/src\/cli\/commands\/plugin-(?:test|build(?:-files|-package)?|publish)\.ts$/u.test(path) ||
   NATIVE_LOCK_SOURCE.test(path) ||
+  path === "engine/src/execution/admission.ts" ||
   path === "engine/src/lifecycle/failure-compensation.ts" ||
   path === "engine/src/workspaces/transients.ts" ||
   path === "engine/src/workspaces/workspace-id.ts" ||
