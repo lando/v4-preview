@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 import {
   CompiledBinaryBuildError,
@@ -12,6 +12,7 @@ import {
   createOpenTuiPruningPlugin,
   parseCompiledBinaryArgs,
   resolveOpenTuiNativeImport,
+  stageDefaultCompiledBinary,
 } from "../../../scripts/build-compiled-binary.ts";
 import { opentuiNativeCatalog } from "../../../scripts/generated/opentui-native/catalog.generated.ts";
 import { stubContainerHelperDir } from "./fixtures/container-helper-stubs.ts";
@@ -407,4 +408,77 @@ test("the build CLI refuses NODE_PRESERVE_SYMLINKS before bundling", async () =>
   } finally {
     await rm(outdir, { recursive: true, force: true });
   }
+});
+
+describe("default compiled output staging", () => {
+  test.each(["lando", "lando.exe"])("replaces %s and discards temporary maps on success", async (name) => {
+    const root = await mkdtemp(resolve(tmpdir(), "lando-build-publish-"));
+    const binary = resolve(root, name);
+    try {
+      const unrelated = resolve(root, "chunk-unrelated.js.map");
+      const custom = resolve(root, "custom");
+      await Bun.write(unrelated, "unrelated map");
+      await Bun.write(custom, "custom binary");
+
+      for (const version of ["v1", "v2"]) {
+        await stageDefaultCompiledBinary(binary, async (candidate) => {
+          expect(basename(candidate)).toBe(name);
+          expect(dirname(candidate)).not.toBe(root);
+          await Bun.write(candidate, version);
+          if (version === "v1") await Bun.write(`${candidate}.source-digest`, "stamp");
+          await Bun.write(`${candidate}.map`, "entrypoint map");
+          await Bun.write(resolve(dirname(candidate), `chunk-${version}.js.map`), "chunk map");
+        });
+        expect(await Bun.file(binary).text()).toBe(version);
+        const expected = ["chunk-unrelated.js.map", "custom", name];
+        if (version === "v1") expected.push(`${name}.source-digest`);
+        expect((await readdir(root)).sort()).toEqual(expected);
+      }
+
+      expect(await Bun.file(unrelated).text()).toBe("unrelated map");
+      expect(await Bun.file(custom).text()).toBe("custom binary");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an unusable stamp path blocks replacement of the working executable", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "lando-build-stamp-"));
+    const binary = resolve(root, "lando");
+    try {
+      await Bun.write(binary, "old binary");
+      await mkdir(`${binary}.source-digest`);
+      await expect(
+        stageDefaultCompiledBinary(binary, (candidate) => Bun.write(candidate, "new binary")),
+      ).rejects.toThrow();
+      expect(await Bun.file(binary).text()).toBe("old binary");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("failed compile leaves the previous binary and preexisting maps intact", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "lando-build-failure-"));
+    const binary = resolve(root, "lando");
+    try {
+      const map = `${binary}.map`;
+      await Bun.write(binary, "old binary");
+      await Bun.write(map, "old map");
+      await Bun.write(`${binary}.source-digest`, "old stamp");
+      await expect(
+        stageDefaultCompiledBinary(binary, async (candidate) => {
+          await Bun.write(candidate, "partial binary");
+          await Bun.write(`${candidate}.map`, "partial map");
+          throw new Error("compile failed");
+        }),
+      ).rejects.toThrow("compile failed");
+
+      expect(await Bun.file(binary).text()).toBe("old binary");
+      expect(await Bun.file(map).text()).toBe("old map");
+      expect(await Bun.file(`${binary}.source-digest`).text()).toBe("old stamp");
+      expect((await readdir(root)).sort()).toEqual(["lando", "lando.map", "lando.source-digest"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
