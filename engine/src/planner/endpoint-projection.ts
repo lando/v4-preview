@@ -222,7 +222,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         if (seed.authoredService.configFiles?.[slot] === undefined || claims.has(`configFiles.${slot}`))
           continue;
         const users = {
-          server: "MySQL, MariaDB, PostgreSQL, and MongoDB services read",
+          server: "MySQL, MariaDB, PostgreSQL, MongoDB, and Lando’s generated nginx launcher read",
           dir: "Solr services read",
           php: "PHP services read",
         }[slot];

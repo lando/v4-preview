@@ -1,7 +1,9 @@
+import { join } from "node:path";
 import { hasCompleteCommit, resolveGitCommit } from "@lando/git/commits";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import { keptWorkspaceRefs, projectNames } from "@lando/git/workspace-fetch";
 import { leavesLfsContent } from "@lando/git/workspace-removal";
+import { isPathWithin } from "@lando/paths";
 import { shellArg } from "@lando/paths/shell-quote";
 import { causeRemediation, failureOutcomeFromCause, mapFailureCause } from "@lando/sdk/command-result";
 import {
@@ -23,7 +25,7 @@ import type { ClientWorkspace } from "../client-state.ts";
 import { workspaceRef } from "../folder.ts";
 import { intentDigest } from "../intent.ts";
 import { primaryWorkspaceFailure } from "../owner-failure.ts";
-import { currentRequestIn } from "../selectors.ts";
+import { activeRemovalId } from "../selectors.ts";
 import { type TargetWorkspace, openWorkspaceTarget } from "../state.ts";
 import { makeWorkspaceTarget } from "../target.ts";
 import type { WorkspaceFetchDetails } from "./fetch.ts";
@@ -39,6 +41,7 @@ import {
   inspectRemoval,
   locateRemoval,
   makeRemoval,
+  moveAway,
   readLostCommits,
   refuse,
   refuseUndeletable,
@@ -147,12 +150,32 @@ const previewRemoval = Effect.fnUntraced(function* (
         ),
       )
     : inspect;
+  const reflogCommits = yield* readLostCommits(removal, workspace, pin).pipe(
+    Effect.catchIf(
+      (error) =>
+        error.reason === "git-redirected" &&
+        error.paths?.includes(join(repository.root, ".git")) === true &&
+        !isPathWithin(root, repository.root),
+      Effect.fnUntraced(function* () {
+        const stop = runtime === "running" || !(yield* workspaceDrained(root));
+        const advice = stop
+          ? "Stop the app before moving the folder."
+          : "Move the workspace folder aside to keep its files and commits, then remove the rest.";
+        return yield* refuse(removal, {
+          reason: stop ? "not-stopped" : "replaced",
+          message: `Lando cannot save the commits of workspace ${name} because the original project repository is missing or replaced. ${advice}`,
+          items: [],
+          commands: stop ? [`lando workspace:stop ${name}`] : yield* moveAway(root),
+        });
+      }),
+    ),
+  );
   return {
     hasApp,
     preview: {
       ...base,
       ...ignoredEntries(inspection),
-      reflogCommits: yield* readLostCommits(removal, workspace, pin),
+      reflogCommits,
       leavesLfsContent: yield* leavesLfsContent(host, {
         workspace: pin,
         project: repository,
@@ -301,12 +324,9 @@ export const removeWorkspace = <E, R>(
       // The client asks about its newest request. That can be one that had to wait for the removal, so ask
       // about the removal that the target itself names, unfinished or complete.
       const before = yield* targetState.get;
-      const hosted = before?.workspaces.find(({ id }) => id === workspaceId);
-      const current = before && hosted && currentRequestIn(before, hosted)?.intent;
       const removalId =
-        current?.method === "remove"
-          ? current.requestId
-          : before?.tombstones.find(({ id }) => id === workspaceId)?.completingRequest;
+        activeRemovalId(before, workspaceId) ??
+        before?.tombstones.find(({ id }) => id === workspaceId)?.completingRequest;
       const known = removalId === undefined ? undefined : yield* client.request(removalId);
       // The target can know more than the client: a generation, or how an interrupted request ended.
       const { pending, workspace: observed } = yield* client.status(

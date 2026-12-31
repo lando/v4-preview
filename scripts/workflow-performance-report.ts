@@ -5,6 +5,7 @@ import { Schema } from "effect";
 
 import { ImagePullFailureDiagnosticSchema } from "../core/src/cli/failure-diagnostic.ts";
 import { EVIDENCE_LIMIT } from "./_acceptance-harness.ts";
+import { CommandFailureSchema } from "./workflow-performance-diagnostic.ts";
 import {
   WORKFLOW_PERFORMANCE_LANE_IDS,
   WORKFLOW_PERFORMANCE_STEP_IDS,
@@ -50,6 +51,7 @@ const StepSchema = Schema.Struct({
   exitCode: Schema.Number,
   stdout: Schema.String.pipe(Schema.check(Schema.isMaxLength(EVIDENCE_LIMIT + "\n[truncated]".length))),
   stderr: Schema.String.pipe(Schema.check(Schema.isMaxLength(EVIDENCE_LIMIT + "\n[truncated]".length))),
+  commandFailure: Schema.optionalKey(CommandFailureSchema),
   diagnostic: Schema.optionalKey(ImagePullFailureDiagnosticSchema),
 });
 const SampleSchema = Schema.Struct({
@@ -174,6 +176,7 @@ const sanitizeWorkflowPerformanceReportForRetention = (
         exitCode: step.exitCode,
         stdout: "",
         stderr: step.stdout.length === 0 && step.stderr.length === 0 ? "" : OMITTED_DIAGNOSTIC,
+        ...(step.commandFailure === undefined ? {} : { commandFailure: step.commandFailure }),
         ...(step.diagnostic === undefined ? {} : { diagnostic: step.diagnostic }),
       })),
     })),
@@ -186,6 +189,7 @@ export type WorkflowPerformanceFailure = {
   readonly sample: string;
   readonly step: WorkflowPerformanceSample["steps"][number]["id"];
   readonly exitCode: number;
+  readonly commandFailure?: typeof CommandFailureSchema.Type;
 };
 
 export const evaluateWorkflowPerformanceReport = (
@@ -200,7 +204,13 @@ export const evaluateWorkflowPerformanceReport = (
       sample.outcome === "failed"
         ? sample.steps
             .filter((step) => step.exitCode !== 0)
-            .map((step) => ({ lane: lane.id, sample: sample.key, step: step.id, exitCode: step.exitCode }))
+            .map((step) => ({
+              lane: lane.id,
+              sample: workflowPerformanceSampleKey(lane.id, sample.index),
+              step: step.id,
+              exitCode: step.exitCode,
+              ...(step.commandFailure === undefined ? {} : { commandFailure: step.commandFailure }),
+            }))
         : [],
     ),
   );

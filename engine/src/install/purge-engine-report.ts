@@ -1,3 +1,4 @@
+import { PurgeProofFailure } from "@lando/sdk/schema";
 import { Schema } from "effect";
 import { PrivateEngineScope } from "./private-engine.ts";
 
@@ -11,6 +12,7 @@ const ScopedCounts = Schema.Struct({
 const PurgeEngineResult = Schema.Union([
   Schema.Struct({
     action: Schema.Literals(["swept", "reset", "removed-with-machine", "none"]),
+    proofFailure: Schema.optionalKey(PurgeProofFailure),
     removed: Schema.Array(Schema.String),
     retained: Schema.Array(Schema.String),
     failed: Schema.Array(Schema.String),
@@ -32,6 +34,7 @@ const SharedEngineReport = Schema.Struct({
     Schema.Struct({
       status: Schema.Literal("skipped"),
       reason: Schema.String,
+      proofFailure: Schema.optionalKey(PurgeProofFailure),
       probeAnswered: Schema.optionalKey(Schema.Boolean),
     }),
   ]),

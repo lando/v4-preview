@@ -1261,6 +1261,34 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:workspace:export",
+    embeddingExempt: {
+      reason: "Workspace export publishes a patch to a local file chosen by the caller.",
+      remediation: "Run workspace export directly from the project folder using the native CLI.",
+    },
+    namespace: "apps",
+    summary: "Export tracked changes from a stopped local workspace on Linux.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {
+      output: Flags.string({
+        description: "New patch file on a Linux filesystem that supports anonymous temporary files.",
+        required: true,
+      }),
+      "max-size": Flags.string({
+        description: "Maximum patch size in MiB. Default 8MiB, max 32MiB.",
+      }),
+    },
+  },
+  {
     id: "apps:workspace:fetch",
     namespace: "apps",
     summary: "Bring a workspace's commits into this project without changing its branches or files.",
@@ -2263,6 +2291,29 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
       }),
+    },
+  },
+  {
+    id: "meta:snapshots:forget",
+    destructive: "when-needed",
+    namespace: "meta",
+    summary:
+      "Forget one standalone managed snapshot record in this app without checking or deleting its image.",
+    bootstrap: "minimal",
+    embeddingExempt: {
+      reason: "Releasing snapshot protection requires a separate native CLI invocation.",
+      remediation:
+        "Review the record with `lando snapshots:forget ID --store STORE --dry-run` from its app folder.",
+    },
+    topLevelAlias: "snapshots:forget",
+    aliases: ["snapshots:forget"],
+    args: { id: Args.string({ description: "Exact snapshot ID, never a label.", required: true }) },
+    flags: {
+      store: Flags.string({ description: "Exact snapshot store name.", required: true }),
+      "dry-run": Flags.boolean({
+        description: "Preview the record and image protection that would be released.",
+      }),
+      yes: yesFlag("Release this record's protection without prompting. The image may remain."),
     },
   },
   {

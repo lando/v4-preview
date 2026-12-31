@@ -796,56 +796,62 @@ describe("makeLandoEventConsumer — split-footer substrate routing", () => {
     expect(lastFooter?.kind === "setFooter" && lastFooter.lines.length).toBe(0);
   });
 
-  test("completion keeps full-tail active until Esc restores the collapsed frame", async () => {
-    const { io } = ttyIo();
-    const controller = new FakeController();
-    const transcriptReader = new FakeTranscriptReader();
-    const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
-    transcriptReader.set(transcriptPath, ["raw output"]);
-    const program = Effect.gen(function* () {
-      const svc = yield* EventService;
-      yield* svc.publish(treeStart(["web"]));
-      yield* svc.publish(taskStart("web", transcriptPath));
-      yield* controller.waitForFooter(hasText("1/1 running"));
-      io.injectKey("\r");
-      yield* controller.waitForFooter(tailVisible);
-      yield* svc.publish(taskComplete("web"));
-      yield* svc.publish(treeComplete());
-      yield* checkpoint(controller);
-      expect(controller.calls.filter((call) => call.kind === "exitFullTail")).toHaveLength(0);
-      expect(tailVisible(controller.calls.findLast((call) => call.kind === "setFooter")?.lines ?? [])).toBe(
-        true,
-      );
-      io.injectKey("\x1b");
-      yield* controller.waitForFooter(hasText("╭─ done"));
-    });
-    await Effect.runPromise(
-      Effect.scoped(
-        program.pipe(
-          Effect.timeout("4 seconds"),
-          Effect.provide(
-            Layer.provideMerge(
-              makeLandoEventConsumer(io, {
-                createLiveRegion: () => Promise.resolve(controller),
-                transcriptReader,
-              }),
-              LandoEventService.layer,
+  test.each(["Esc", "dispose"])(
+    "completion keeps full-tail active until %s restores the collapsed frame",
+    async (action) => {
+      const { io } = ttyIo();
+      const controller = new FakeController();
+      const transcriptReader = new FakeTranscriptReader();
+      const transcriptPath = AbsolutePath.make("/tmp/lando/builds/web.log");
+      transcriptReader.set(transcriptPath, ["raw output"]);
+      const program = Effect.gen(function* () {
+        const svc = yield* EventService;
+        yield* svc.publish(treeStart(["web"]));
+        yield* svc.publish(taskStart("web", transcriptPath));
+        yield* controller.waitForFooter(hasText("1/1 running"));
+        io.injectKey("\r");
+        yield* controller.waitForFooter(tailVisible);
+        yield* svc.publish(taskComplete("web"));
+        yield* svc.publish(treeComplete());
+        yield* checkpoint(controller);
+        expect(controller.calls.filter((call) => call.kind === "exitFullTail")).toHaveLength(0);
+        expect(tailVisible(controller.calls.findLast((call) => call.kind === "setFooter")?.lines ?? [])).toBe(
+          true,
+        );
+        if (action === "Esc") {
+          io.injectKey("\x1b");
+          yield* controller.waitForFooter(hasText("╭─ done"));
+        }
+      });
+      await Effect.runPromise(
+        Effect.scoped(
+          program.pipe(
+            Effect.timeout("4 seconds"),
+            Effect.provide(
+              Layer.provideMerge(
+                makeLandoEventConsumer(io, {
+                  createLiveRegion: () => Promise.resolve(controller),
+                  transcriptReader,
+                }),
+                LandoEventService.layer,
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
 
-    const enter = controller.calls.findIndex((call) => call.kind === "enterFullTail");
-    const exit = controller.calls.findIndex((call) => call.kind === "exitFullTail");
-    const restored = controller.calls.findIndex(
-      (call, index) =>
-        index > exit && call.kind === "setFooter" && call.lines.some((line) => line.includes("ready")),
-    );
-    expect(enter).toBeGreaterThanOrEqual(0);
-    expect(exit).toBeGreaterThan(enter);
-    expect(restored).toBeGreaterThan(exit);
-  });
+      const enter = controller.calls.findIndex((call) => call.kind === "enterFullTail");
+      const exit = controller.calls.findIndex((call) => call.kind === "exitFullTail");
+      const restored = controller.calls.findIndex(
+        (call, index) =>
+          index > exit && call.kind === "setFooter" && call.lines.some((line) => line.includes("ready")),
+      );
+      expect(enter).toBeGreaterThanOrEqual(0);
+      expect(exit).toBeGreaterThan(enter);
+      expect(restored).toBeGreaterThan(exit);
+      expect(controller.calls.findLast((call) => call.kind === "setFooter")?.lines).toEqual([]);
+    },
+  );
 
   test("Enter reopens a completed child's tail after tree completion", async () => {
     const { io } = ttyIo();

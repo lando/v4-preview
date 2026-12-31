@@ -497,10 +497,10 @@ test("a manifest change to exports and metadata selects export importers and met
 test("keeps a broad selection for workspace manifest changes it cannot attribute to exports", async () => {
   const cases: readonly { readonly name: string; readonly manifest: string; readonly baseRef?: string }[] = [
     {
-      name: "dependency added",
+      name: "dependency and exports changed",
       manifest: JSON.stringify({
         name: "@demo/lib",
-        exports: { "./feature": "./src/feature.ts", "./other": "./src/other.ts", "./gone": "./src/gone.ts" },
+        exports: { ...libExports, "./other": "./src/other-next.ts" },
         dependencies: { effect: "1.0.0" },
       }),
       baseRef: "HEAD",
@@ -551,6 +551,247 @@ test("keeps a broad selection for workspace manifest changes it cannot attribute
   }
 });
 
+const dependencyManifest = {
+  name: "@demo/lib",
+  exports: { "./feature": "./src/feature.ts" },
+  dependencies: { base: "^1" },
+};
+const dependencyWorkspaces = {
+  "": { name: "@demo/root" },
+  lib: { name: "@demo/lib", dependencies: dependencyManifest.dependencies },
+  pkg: { name: "@demo/pkg", dependencies: { "@demo/lib": "workspace:*" } },
+};
+const dependencyPackages = {
+  "@demo/lib": ["@demo/lib@workspace:lib"],
+  "@demo/pkg": ["@demo/pkg@workspace:pkg"],
+  base: ["base@1.0.0", "", { dependencies: { leaf: "^1" } }, "sha512-base"],
+  leaf: ["leaf@1.0.0", "", {}, "sha512-leaf"],
+};
+const dependencyLock = {
+  lockfileVersion: 1,
+  configVersion: 0,
+  workspaces: dependencyWorkspaces,
+  packages: dependencyPackages,
+};
+const dependencyEligible = [
+  "lib/test/owner.test.ts",
+  "pkg/test/consumer.test.ts",
+  "scripts/direct.test.ts",
+  "test/lock-reader.test.ts",
+  "test/manifest-reader.test.ts",
+  "test/unrelated.test.ts",
+];
+
+const dependencyFixture = async (): Promise<string> => {
+  const root = await fixture();
+  await put(root, "package.json", JSON.stringify({ name: "@demo/root", workspaces: ["pkg", "lib"] }));
+  await put(root, "pkg/package.json", JSON.stringify(dependencyWorkspaces.pkg));
+  await put(root, "lib/package.json", JSON.stringify(dependencyManifest));
+  await put(root, "lib/src/feature.ts", "export {};\n");
+  await put(root, "lib/test/owner.test.ts", "export {};\n");
+  await put(root, "pkg/test/consumer.test.ts", 'import "@demo/lib/feature";\n');
+  await put(root, "scripts/direct.test.ts", 'import "@demo/lib/feature";\n');
+  await put(root, "test/lock-reader.test.ts", 'void Bun.file("bun.lock");\n');
+  await put(root, "test/manifest-reader.test.ts", 'void Bun.file("lib/package.json");\n');
+  await put(root, "test/unrelated.test.ts", "export {};\n");
+  await put(root, "bun.lock", JSON.stringify(dependencyLock));
+  await commitBase(root);
+  return root;
+};
+
+test.each([
+  ["devDependencies", ["lib/test/owner.test.ts", "test/manifest-reader.test.ts"]],
+  [
+    "dependencies",
+    [
+      "lib/test/owner.test.ts",
+      "pkg/test/consumer.test.ts",
+      "scripts/direct.test.ts",
+      "test/manifest-reader.test.ts",
+    ],
+  ],
+] as const)("attributes a workspace %s edit", async (field, selected) => {
+  const root = await dependencyFixture();
+  await put(
+    root,
+    "lib/package.json",
+    JSON.stringify({
+      ...dependencyManifest,
+      [field]: { ...(field === "dependencies" ? dependencyManifest.dependencies : {}), added: "^1" },
+    }),
+  );
+
+  const result = await selectAffectedTests({
+    root,
+    changed: ["lib/package.json"],
+    eligible: dependencyEligible,
+    baseRef: "HEAD",
+  });
+
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual(selected);
+});
+
+test("attributes a transitive lockfile resolution edit to its runtime owners and lock readers", async () => {
+  const root = await dependencyFixture();
+  const next = JSON.stringify({
+    ...dependencyLock,
+    packages: { ...dependencyPackages, leaf: ["leaf@1.0.1", "", {}, "sha512-new-leaf"] },
+  });
+  // Bun's text lockfile allows JSONC comments and trailing commas.
+  await put(root, "bun.lock", `// fixture lockfile\n${next.slice(0, -1)},}\n`);
+
+  const result = await selectAffectedTests({
+    root,
+    changed: ["bun.lock"],
+    eligible: dependencyEligible,
+    baseRef: "HEAD",
+  });
+
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "lib/test/owner.test.ts",
+    "pkg/test/consumer.test.ts",
+    "scripts/direct.test.ts",
+    "test/lock-reader.test.ts",
+  ]);
+});
+
+test.each([
+  ["!RESERVED_PLUGIN_STATE_NAMES.has(id)", false],
+  ["RESERVED_PLUGIN_STATE_NAMES.has(id)", true],
+  ["load(RESERVED_PLUGIN_STATE_NAMES)", true],
+  ["[...RESERVED_PLUGIN_STATE_NAMES]", true],
+  ['Bun.file("bun.lock")', true],
+] as const)("recognizes the plugin name denylist without losing a reader: %s", async (use, reads) => {
+  const root = await dependencyFixture();
+  const reader = "scripts/plugin.test.ts";
+  await put(root, reader, 'import "../state-store/src/plugin";');
+  await put(
+    root,
+    "state-store/src/plugin.ts",
+    `const RESERVED_PLUGIN_STATE_NAMES = new Set(["bun.lock"]); export const check = id => ${use};`,
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["bun.lock"],
+    baseRef: "HEAD",
+    eligible: [reader, "test/lock-reader.test.ts"],
+  });
+  expect(result.selected).toEqual([...(reads ? [reader] : []), "test/lock-reader.test.ts"]);
+});
+
+test("a dev-only manifest and lockfile edit stays with its owner and file readers", async () => {
+  const root = await dependencyFixture();
+  const devDependencies = { added: "^1" };
+  await put(root, "lib/package.json", JSON.stringify({ ...dependencyManifest, devDependencies }));
+  await put(
+    root,
+    "bun.lock",
+    JSON.stringify({
+      ...dependencyLock,
+      workspaces: { ...dependencyWorkspaces, lib: { ...dependencyWorkspaces.lib, devDependencies } },
+      packages: { ...dependencyPackages, added: ["added@1.0.0", "", {}, "sha512-added"] },
+    }),
+  );
+
+  const result = await selectAffectedTests({
+    root,
+    changed: ["bun.lock", "lib/package.json"],
+    eligible: dependencyEligible,
+    baseRef: "HEAD",
+  });
+
+  expect(result.broadReason).toBeUndefined();
+  expect(result.selected).toEqual([
+    "lib/test/owner.test.ts",
+    "test/lock-reader.test.ts",
+    "test/manifest-reader.test.ts",
+  ]);
+});
+
+test.each([
+  [
+    "a stale workspace",
+    {
+      ...dependencyLock,
+      workspaces: {
+        "": dependencyWorkspaces[""],
+        pkg: dependencyWorkspaces.pkg,
+        old: dependencyWorkspaces.lib,
+      },
+    },
+  ],
+  [
+    "an invalid registry tuple",
+    { ...dependencyLock, packages: { ...dependencyPackages, leaf: ["leaf@2", "", {}] } },
+  ],
+  ["an unknown format version", { ...dependencyLock, lockfileVersion: 2 }],
+  ["an override change", { ...dependencyLock, overrides: { leaf: "1.0.1" } }],
+  [
+    "an unowned package change",
+    {
+      ...dependencyLock,
+      packages: { ...dependencyPackages, orphan: ["orphan@1.0.0", "", {}, "sha512-orphan"] },
+    },
+  ],
+] as const)("keeps a broad lockfile selection with %s", async (_reason, lockfile) => {
+  const root = await dependencyFixture();
+  await put(root, "bun.lock", JSON.stringify(lockfile));
+
+  const result = await selectAffectedTests({
+    root,
+    changed: ["bun.lock"],
+    eligible: dependencyEligible,
+    baseRef: "HEAD",
+  });
+
+  expect(result.broadReason).toBeDefined();
+  expect(result.selected).toEqual(dependencyEligible);
+});
+
+test("resolves scoped nested placements and follows a removed dependency through the base graph", async () => {
+  const root = await dependencyFixture();
+  const nested = "@scope/base/@scope/leaf";
+  const workspaces = {
+    ...dependencyWorkspaces,
+    pkg: { name: "@demo/pkg", dependencies: { "@scope/leaf": "^2" } },
+    lib: { name: "@demo/lib", devDependencies: { "@scope/base": "^1" } },
+  };
+  const packages = {
+    ...dependencyPackages,
+    "@scope/base": ["@scope/base@1", "", { dependencies: { "@scope/leaf": "^1" } }, "sha512-base"],
+    "@scope/leaf": ["@scope/leaf@2", "", {}, "sha512-hoisted"],
+  };
+  const lock = (entries: object) => JSON.stringify({ ...dependencyLock, workspaces, packages: entries });
+  await put(root, "bun.lock", lock({ ...packages, [nested]: ["@scope/leaf@1", "", {}, "sha512-nested"] }));
+  await commitBase(root);
+  await put(root, "bun.lock", lock(packages));
+  const result = await selectAffectedTests({
+    root,
+    changed: ["bun.lock"],
+    eligible: dependencyEligible,
+    baseRef: "HEAD",
+  });
+  expect(result.selected).toEqual(["lib/test/owner.test.ts", "test/lock-reader.test.ts"]);
+});
+
+test("includes readers that build fixture manifest paths one segment at a time", async () => {
+  const root = await fixture();
+  await put(
+    root,
+    "pkg/test/helper.ts",
+    'void Bun.file(join(root, "docs", "guides", "demo", "fixtures", "app", "package.json"));',
+  );
+  await put(root, "pkg/test/reader.test.ts", 'import "./helper";');
+  const result = await selectAffectedTests({
+    root,
+    changed: ["docs/guides/demo/fixtures/app/package.json"],
+    eligible: ["pkg/test/reader.test.ts", "pkg/test/other.test.ts"],
+  });
+  expect(result.selected).toEqual(["pkg/test/reader.test.ts"]);
+});
+
 test("uses fixture references in imported helpers for sibling include files", async () => {
   const root = await fixture();
   await put(root, "pkg/test/fixture.test.ts", 'import "./helper";\n');
@@ -564,6 +805,29 @@ test("uses fixture references in imported helpers for sibling include files", as
   expect(result.selected).toEqual(["pkg/test/fixture.test.ts"]);
   expect(result.fixtureTests).toEqual(["pkg/test/fixture.test.ts"]);
   expect(result.unmatched).toEqual([]);
+});
+
+const toolingFixtureFiles = ["package.json", "bun.lock", "tsconfig.app.json", ".bun-version", "bunfig.toml"];
+
+test.each(
+  ["docs/guides/demo/fixtures/app", "recipes/demo/fixtures/app"].flatMap((directory) =>
+    toolingFixtureFiles.map((file) => [directory, file] as const),
+  ),
+)("selects only direct unit-test readers of %s/%s", async (directory, file) => {
+  const root = await fixture();
+  const changed = `${directory}/${file}`;
+  await put(root, changed, "");
+  await put(root, "pkg/test/reader.test.ts", `void Bun.file(${JSON.stringify(changed)});\n`);
+  await put(root, "pkg/test/unrelated.test.ts", "export {};\n");
+
+  const result = await selectAffectedTests({
+    root,
+    changed: [changed],
+    eligible: ["pkg/test/reader.test.ts", "pkg/test/unrelated.test.ts"],
+  });
+
+  expect(result.selected).toEqual(["pkg/test/reader.test.ts"]);
+  expect(result.fixtureTests).toEqual(["pkg/test/reader.test.ts"]);
 });
 
 test("reports shadowed computed calls as uncertain, with stable zero selection", async () => {
@@ -689,7 +953,7 @@ test(
 );
 
 test(
-  "finds the historical fixture and digest regressions",
+  "finds the historical guide fixture regressions",
   async () => {
     const root = resolve(import.meta.dirname, "../../..");
     const eligible = [
@@ -703,6 +967,18 @@ test(
     });
     expect(fixtureResult.selected).toEqual(eligible);
     expect(fixtureResult.fixtureTests).toEqual(eligible);
+  },
+  { timeout: 20_000 },
+);
+
+test(
+  "finds the historical digest regression",
+  async () => {
+    const root = resolve(import.meta.dirname, "../../..");
+    const eligible = [
+      "landofile/test/pipeline/golden-corpus.test.ts",
+      "sdk/test/schema/landofile-parity.test.ts",
+    ];
     const digestResult = await selectAffectedTests({
       root,
       changed: ["landofile/test/fixtures/golden-corpus-digests.json"],

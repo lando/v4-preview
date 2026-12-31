@@ -24,7 +24,7 @@ import { Effect, Schema } from "effect";
 import type { SnapshotPersistence, SnapshotSidecar } from "./snapshot-catalog.ts";
 import { containedCatalogPath, snapshotStoreIdentity } from "./snapshot-paths.ts";
 
-const nativeRecoveryReference = (info: SnapshotSidecar) => {
+export const nativeRecoveryReference = (info: SnapshotSidecar) => {
   const { native } = info;
   if (
     native === undefined ||

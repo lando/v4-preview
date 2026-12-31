@@ -226,3 +226,19 @@ test("an interrupted start whose folder is gone keeps only the copies, and says 
     },
   );
 });
+
+test("a missing workspace marker requires a stop without authored steps before a move", () =>
+  withWorkspace({ running: true }, async ({ fixture, local, folder, refused, commit, paste, removed }) => {
+    await commit(
+      'name: shop\nprovider: test\nservices:\n  web:\n    type: nginx\nevents:\n  pre-stop:\n    - service: ":host"\n      cmd: exit 7\n',
+      ".lando.yml",
+    );
+    await rm(join(folder, ".git", "lando-workspace"));
+    expect((await refused()).remediation).toBe(`lando workspace:stop fix-cart\n${again}`);
+    await Effect.runPromise(fixture.provide(local.stop({ workspace: "fix-cart" })));
+    const refusal = await refused();
+    expect(refusal.reason).toBe("replaced");
+    paste(refusal.remediation);
+    await removed();
+    expect(await exists(`${folder}.kept/.lando.yml`)).toBe(true);
+  }));

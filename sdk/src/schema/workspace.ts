@@ -137,6 +137,28 @@ export const WorkspaceFetch = Schema.Struct({
 }).annotate({ description: "Commits brought from a workspace into its project." });
 export type WorkspaceFetch = typeof WorkspaceFetch.Type;
 
+// ==== Exported changes
+
+export const WorkspaceExport = Schema.Struct({
+  path: Schema.NonEmptyString.annotate({ description: "Path to the saved patch file." }),
+  sha256: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)).annotate({
+    description: "SHA-256 digest of the patch bytes.",
+  }),
+  baseCommit: commitOid.annotate({ description: "Commit to which the exported patch applies." }),
+  headCommit: commitOid.annotate({ description: "Commit named by workspace HEAD during export." }),
+  bytes: Schema.Natural.annotate({ description: "Size of the saved patch in bytes." }),
+  complete: Schema.Boolean.annotate({ description: "Whether the export omitted no paths." }),
+  omitted: Schema.Array(
+    Schema.Struct({
+      path: Schema.String.annotate({ description: "Path relative to the workspace root." }),
+      reason: Schema.Literals(["untracked", "ignored"]).annotate({
+        description: "Why the path is outside the exported tracked changes.",
+      }),
+    }),
+  ).annotate({ description: "Workspace paths left out of the patch." }),
+}).annotate({ description: "Receipt for a saved workspace patch." });
+export type WorkspaceExport = typeof WorkspaceExport.Type;
+
 // ==== Recovery
 // A checkpoint can be resumed; an unknown delivery does not prove a request failed.
 

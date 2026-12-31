@@ -13,7 +13,9 @@ For a CLI command, SSH peer, or agent tool on the Workspaces controller in [`eng
 
 - Retry with the stored request ID and machine. Never mint a new request to learn what happened.
 - `pendingRequests` on a client list row names every request still `unknown` or `unfinished` as `{ requestId, method }`, oldest first. It includes fenced-off `unknown` requests and is `[]` when none exist; the client derives it on each list.
-- Status without a request ID, and an `inspect` action, address the latest unsettled request, not an earlier one. Keep a removal's ID to reach an unfinished removal after a later stop also lost its reply.
+- The client defaults to the latest unsettled request. Local `workspace:status` prefers an unfinished removal that the target still owns, even if a later stop is waiting. Use `--request` to inspect a specific request.
+- When the workspace folder is missing or replaced, list and status point to `lando workspace:remove <name>`. Listing leaves both records untouched. An interrupted removal may have moved the folder itself, so its recovery instructions take priority.
+- If commits cannot be brought home, removal can suggest moving the entire stopped workspace aside. Keep that directory until you have recovered your work. Stash positions change on a push, so a command that deletes by position can discard a different stash by the time someone runs it.
 - A create receipt can omit `workspace`; keep the name, drop the request from `pendingRequests`, and leave state `pending` until status reports a snapshot. Do not infer `running` from the receipt.
 - Status omits `headCommit` when it cannot read the workspace repository, such as during an unfinished create or removal. Treat that as unreadable, not moved or gone.
 - A failed `hello` proves `undelivered` only when the client can rule out every other send. On a retry it says nothing about the earlier attempt. After an explicit forget during dispatch, a failed `hello` leaves delivery `unknown` unless stronger evidence, such as an `unfinished` checkpoint, exists. A late reply never brings a forgotten workspace back.

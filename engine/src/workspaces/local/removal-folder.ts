@@ -8,6 +8,7 @@ import { fetchWorkspaceCommits, workspaceHistoryProblem } from "@lando/git/works
 import { linkedWorktrees, reflogOnlyCommits } from "@lando/git/workspace-removal";
 import {
   hiddenWorkspaceFolders,
+  inspectWorkspaceFolder,
   locateWorkspaceRepository,
   restoreWorkspaceRepository,
 } from "@lando/git/workspace-repository";
@@ -23,7 +24,7 @@ import { canonicalStopRoot } from "../../operations/stop-root.ts";
 import { isolationSlug, workspaceRef, workspacesFolder } from "../folder.ts";
 import type { TargetWorkspace } from "../state.ts";
 import { busy, inspectWorkspace } from "./fetch.ts";
-import type { WorkspaceInventory } from "./observe.ts";
+import { type WorkspaceInventory, workspaceRuntime } from "./observe.ts";
 import {
   type NamedCommit,
   type RemovalRefusal,
@@ -35,6 +36,7 @@ import {
   unbornRefusal,
   unmergedRefusal,
 } from "./removal-judgement.ts";
+import { workspaceDrained } from "./stop.ts";
 
 type HeldFailure = {
   readonly error: WorkspaceRemoveRefusedError | GitRepositoryError;
@@ -131,7 +133,7 @@ const unusedPath = (path: string) =>
     return unused;
   });
 
-const moveAway = Effect.fnUntraced(function* (path: string) {
+export const moveAway = Effect.fnUntraced(function* (path: string) {
   return keepFolder(path, yield* unusedPath(`${path}.kept`)).commands;
 });
 
@@ -179,11 +181,22 @@ export const locateRemoval = Effect.fnUntraced(function* (removal: Removal, work
   if ((yield* hiddenWorkspaceFolders(place)).removal)
     yield* withAppMutationLock({ kind: "user", id: root, root }, restoreWorkspaceRepository(place));
   const folder = yield* locateWorkspaceRepository(host, place);
-  if (folder.state === "replaced")
+  if (folder.state === "replaced") {
+    if (checkout && (yield* inspectWorkspaceFolder(checkout, workspace.id)) === "unverified") {
+      const runtime = yield* workspaceRuntime(yield* removal.inventory, root);
+      if ((runtime !== "stopped" && runtime !== "absent") || !(yield* workspaceDrained(root)))
+        return yield* refuse(removal, {
+          reason: "not-stopped",
+          message: `Workspace ${name} is missing its ownership marker. Stop the app before moving its folder.`,
+          items: [],
+          commands: [`lando workspace:stop ${name}`],
+        });
+    }
     return yield* replaced(
       `The folder at ${root} is not the one Lando created for workspace ${name}, or its record was changed. Lando will not delete it.`,
       yield* moveAway(root),
     );
+  }
   return { root, folder } satisfies WorkspacePlace;
 });
 
@@ -390,6 +403,10 @@ export const bringHome = Effect.fnUntraced(function* (
   if (refused.size === 0) return yield* changed(removal, workspace);
   return yield* refuse(
     removal,
-    unmergedRefusal({ name, root: pin.root }, { root: repository.root, ref }, now.commits, refused),
+    unmergedRefusal(
+      { name, root: pin.root, kept: yield* unusedPath(`${pin.root}.kept`) },
+      now.commits,
+      refused,
+    ),
   );
 });

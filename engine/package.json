@@ -173,6 +173,7 @@
     "./operations/service-readiness": "./src/operations/service-readiness.ts",
     "./operations/setup-provider-switch": "./src/operations/setup-provider-switch.ts",
     "./operations/share": "./src/operations/share.ts",
+    "./operations/snapshot-forget": "./src/operations/snapshot-forget.ts",
     "./operations/snapshot-gc": "./src/operations/snapshot-gc.ts",
     "./operations/source-cache-gc": "./src/operations/source-cache-gc.ts",
     "./operations/start": "./src/operations/start.ts",

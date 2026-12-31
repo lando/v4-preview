@@ -34,20 +34,16 @@ const canonicalOf = (path: string): Promise<string> =>
   mountedEntry(path) === undefined ? realpath(path) : kindOf(path).then(() => path);
 const bytesOf = async (path: string): Promise<Uint8Array> => mountedFileBytes(path) ?? (await readFile(path));
 
-/**
- * An image never contains the author's `php.ini`, so its digest identifies the mount instead of the
- * build: an edit replaces the container and keeps the image.
- */
-export const withPhpConfigIdentity = (
+/** An edit to a runtime-only config file replaces the container and keeps the image. */
+export const withConfigMountIdentity = (
   mounts: ServicePlan["mounts"],
-  sources: ReadonlyArray<ServiceConfigSource>,
+  file: ServiceConfigSource | undefined,
   appRoot: string,
 ): ServicePlan["mounts"] => {
-  const php = sources.find(({ key }) => key === "php");
-  if (php === undefined) return mounts;
-  const source = resolve(appRoot, php.authored);
+  if (file === undefined) return mounts;
+  const source = resolve(appRoot, file.authored);
   return mounts.map((mount) =>
-    mount.type === "bind" && mount.source === source ? { ...mount, sourceIdentity: php.digest } : mount,
+    mount.type === "bind" && mount.source === source ? { ...mount, sourceIdentity: file.digest } : mount,
   );
 };
 

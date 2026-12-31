@@ -205,6 +205,7 @@ test("a failing sweep keeps full engine lists in JSON and report.json", async ()
   const io = createBufferedRendererIO();
   let exitCode = 0;
   try {
+    const proofFailure = { provider: "docker", probe: "identity", reason: "request-failed" } as const;
     const retained = Array.from({ length: 7 }, (_, index) => `volume keep-${index + 1}`);
     const failed = Array.from({ length: 7 }, (_, index) => `container fail-${index + 1}`);
     const purge = () =>
@@ -221,6 +222,7 @@ test("a failing sweep keeps full engine lists in JSON and report.json", async ()
             retained,
             failed,
             outsideScope: 2,
+            proofFailure,
           }),
       });
     const prepareResourceCleanup = makePrepareUninstallCleanup(
@@ -263,7 +265,7 @@ test("a failing sweep keeps full engine lists in JSON and report.json", async ()
         scope: "data-root",
         inspection: { status: "reachable", counts: { container: 0, network: 0, volume: 0, image: 0 } },
         outsideScope: 2,
-        result: { action: "swept", removed: [], retained, failed },
+        result: { action: "swept", removed: [], retained, failed, proofFailure },
       },
     ]);
     const reportPath = envelope.result.reportPath;
