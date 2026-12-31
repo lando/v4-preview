@@ -15,6 +15,7 @@ import {
   type EventStep,
   GlobalConfig,
   type LandofileEvents,
+  PortablePath,
   ServiceName,
   type ToolingInvocationInput,
   type ToolingTaskShape,
@@ -48,7 +49,7 @@ import { Cause, Context, Effect, Exit, Layer, Option, Schema, Stream } from "eff
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { appOperations } from "../../src/app/operations.ts";
-import { ExecutionAdmission } from "../../src/execution/admission.ts";
+import { ExecutionAdmission, makeHostDecision } from "../../src/execution/admission.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -111,7 +112,14 @@ const promptedApproval = (prompts: string[]) => {
   );
 };
 
+const fixtureRoot = () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+};
+
 const harness = (input: {
+  readonly root?: string;
   readonly inertProcess?: boolean;
   readonly secretStore?: SecretStoreShape;
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
@@ -130,8 +138,7 @@ const harness = (input: {
   readonly failureOutput?: ReadonlyArray<string | Uint8Array>;
   readonly appSecrets?: (executed: ReadonlyArray<string>) => ReadonlyArray<string>;
 }) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const root = input.root ?? fixtureRoot();
   for (const [path, content] of Object.entries(input.scripts ?? {})) {
     const file = join(root, ".lando/scripts", path);
     mkdirSync(dirname(file), { recursive: true });
@@ -1183,11 +1190,13 @@ test("known step environment admission precedes the first command and respects o
   const prompts: string[] = [];
   const decisions: string[] = [];
   const storeReads: string[] = [];
+  const root = fixtureRoot();
   const h = harness({
+    root,
     inertProcess: true,
     secretStore: countingStore(storeReads),
     approval: promptedApproval(prompts),
-    events: { "post-build": [{ service: ":host", cmd: "fixture-after" }] },
+    events: { "post-build": [{ service: ":host", cmd: "fixture-after", dir: PortablePath.make(root) }] },
     tooling: {
       build: {
         service: "web",
@@ -1219,7 +1228,9 @@ test("known step environment admission precedes the first command and respects o
       }),
     ).pipe(
       Effect.provideService(ExecutionAdmission, {
-        preflightHost: () => Effect.void,
+        ...makeHostDecision(["host-shell"], Effect.void, (cwd) =>
+          cwd === h.plan.root ? Effect.succeed(cwd) : Effect.fail(denied),
+        ),
         authorizeSecret: (reference) => {
           decisions.push(reference);
           return Effect.fail(denied);
