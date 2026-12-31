@@ -9,6 +9,7 @@ import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subscriber-index";
 import { publishHostShellWarnings } from "@lando/engine/operations/host-shell-warnings";
 import { plannedServiceArtifact } from "@lando/engine/operations/planned-service-artifact";
+import { resolveCommandMetadata } from "@lando/engine/planner/command-metadata";
 import {
   toolingSourceResolverForResolution,
   toolingTaskSetForPlan,
@@ -20,7 +21,6 @@ import { toolingNameShadowWarnings } from "@lando/engine/planner/tooling-name-sh
 import { wildcardRouteTieWarnings } from "@lando/engine/planner/wildcard-route-ties";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
-import { resolveCommandMetadata } from "@lando/engine/services/planner";
 import {
   type BunShellScriptDiscoveryError,
   type BunShellScriptInspection,
