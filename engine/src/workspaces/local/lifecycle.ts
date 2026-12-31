@@ -26,7 +26,13 @@ import { type WorktreeStart, authorizeStart, performActivate } from "./activate.
 import { checkoutEvidence, performCheckout } from "./checkout.ts";
 import { probeSource, quarantine, repository } from "./git.ts";
 import { sampleHeadroom } from "./headroom.ts";
-import { type WorkspaceInventory, workspaceDetails, workspaceHead, workspaceObserver } from "./observe.ts";
+import {
+  type WorkspaceInventory,
+  workspaceDetails,
+  workspaceFolderProblem,
+  workspaceHead,
+  workspaceObserver,
+} from "./observe.ts";
 import { type ProjectLocation, refuseCreateLocation } from "./project.ts";
 import type { Removal } from "./removal-folder.ts";
 import { destroyEvidence, guardRemoval, performDestroy, performPrune, pruneEvidence } from "./remove.ts";
@@ -208,7 +214,17 @@ const mutateWorkspace = Effect.fnUntraced(function* (input: {
   const origin = { origin: "native", surface: "cli", repositoryRoot: projectRoot } as const;
   if (!("requestId" in mutation) && (mutation.method === "start" || mutation.method === "stop")) {
     // Status learns the admitted generation even when the previous client died before receiving it.
-    yield* client.status(mutation.workspace, (query) => target.status({ origin, ...query }));
+    const { workspace } = yield* client.status(mutation.workspace, (query) =>
+      target.status({ origin, ...query }),
+    );
+    if (workspace?.directory !== undefined) {
+      const problem = yield* workspaceFolderProblem(
+        yield* (yield* openWorkspaceTarget).get,
+        workspace,
+        mutation.method,
+      );
+      if (problem) return yield* problem;
+    }
   }
   const receipt = yield* client
     .mutate(mutation, (intent, _binding, metadata) =>
