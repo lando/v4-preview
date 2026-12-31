@@ -168,7 +168,7 @@ def main():
             raise SystemExit(f"changed include completed stale tooling: {code} {out!r} {err!r}")
         (app / ".lando.local.yml").write_text("services:\n  web: {type: 'unported-service:1'}\n")
         code, out, err = run(binary, ["app:cache:refresh", "--format=json"], cwd, env)
-        if code != 2 or err or b"unported-service" not in out:
+        if code != 1 or err or b"unported-service" not in out:
             raise SystemExit(f"planner refusal did not name the service: {code} {out!r} {err!r}")
         code, out, err = complete(binary, cwd, env, ["1", "lando", "ver"])
         if code or err or not out.startswith(b"lando-completion 1 none\nversion\t"):

@@ -30,7 +30,7 @@ fn settle_global(ctx: globalapp.EnsureRuntimeContext, done: globalapp.Settled)
 /// `services` and what they need, or everything when it is empty.
 pub fn global_start(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let done: Result<Completed<StartResult>, Failure> = .Err(.Cancelled)
     hold_global(ctx, { lock => done = try {
@@ -45,7 +45,7 @@ pub fn global_start(ctx: globalapp.EnsureRuntimeContext, services: Vec<str>) -> 
 
 pub fn global_restart(ctx: globalapp.EnsureRuntimeContext) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let done: Result<Completed<StartResult>, Failure> = .Err(.Cancelled)
     hold_global(ctx, { lock => done = try {
@@ -76,7 +76,7 @@ pub fn global_rebuild_targets(ctx: globalapp.EnsureRuntimeContext) -> Vec<str>
 /// whose replacement fails gets its previous container back.
 pub fn global_rebuild(ctx: globalapp.EnsureRuntimeContext) -> Completed<GlobalRebuildResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let fresh = ctx.clone()
     fresh.refresh = true
@@ -129,7 +129,7 @@ fn routed(choice: Option<plan.RouterPlan>) -> bool { !(choice is .Some(router) &
 fn start_loaded(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, loaded: globalapp.LoadedGlobal, engine: provider_runtime.CheckedEngine,
     services: Vec<str>, operation: str) -> Completed<StartResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector,
-        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, provider_runtime.ImageProgress }
+        std.os.Libc, helper_payload.HelperPayload, router.CertificateCrypto, router.RouteProof, state.StateHost, acquire.Sources, events.Sink }
     fails { Failure } {
     let selected = [name.clone() for name in loaded.plan.services.keys_view()]
     if !services.is_empty() {
@@ -149,15 +149,19 @@ fn start_loaded(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, lo
         settle_global(ctx, if served.routes.is_empty() { .RoutesWithdrawn } else { .RoutesReplaced { services: [route.service.clone() for route in served.routes] } })?
     }
     let rows = Vec.new<StartedService>()
-    for name in record.services.keys_view() {
+    for name in loaded.plan.services.keys_view() {
         let service = record.services.lookup(name) ?? continue
         for ensured in done.services { if ensured.name == name { rows.push(global_row(record, service, ensured, runs.lookup(name), view)?) } }
     }
-    let warnings = [Warning {
-        code: warning.code.clone(), message: warning.message.clone(), remediation: warning.remediation.clone(), context: warning.context.clone(),
-    } for warning in done.warnings]
-    for stale in done.stale { warnings.push(stale_warning(stale)) }
+    let warnings = global_warnings(done)
+    for found in update_router_networks(ctx, lock, .Some(engine.clone()), record) { warnings.push(found.clone()) }
     Completed { value: StartResult { app: record.name.clone(), services_started: rows }, warnings }
+}
+
+fn global_warnings(done: globalapp.EnsuredServices) -> Vec<Warning> {
+    let warnings = [global_warning(found) for found in done.warnings]
+    for stale in done.stale { warnings.push(stale_warning(stale)) }
+    warnings
 }
 
 /// A service that was seen ready and still runs.
@@ -168,15 +172,10 @@ fn global_row(record: plan.AppliedAppPlan, service: plan.ServicePlan, ensured: p
             service: service.name.clone(), reason: "not-running", exit_code: match run { .Some(found) => found.exit_code, .None => .None },
         }))
     }
-    let artifact = started_artifact(service, run)
-    if artifact is .Some(value) {
-        let outcome = match ensured.image { .Referenced => "referenced", .Reused => "reused", .Built => "built" }
-        artifact = .Some(StartedArtifact { outcome: .Some(outcome), ..value.clone() })
-    }
     StartedService {
         name: service.name.clone(), state: "ready",
         container: StartedContainer { action: match ensured.change { .Kept => "kept", .Started => "started", .Created => "created", .Replaced => "replaced" } },
-        artifact, connections: project_connections(record, service, "ready", run), routes: project_routes(record, service, "ready", view),
+        artifact: .Some(started_artifact(ensured.image)), connections: project_connections(record, service, "ready", run), routes: project_routes(record, service, "ready", view),
     }
 }
 
@@ -203,7 +202,8 @@ fn stop_global_locked(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutati
         .Engine(value) => value,
         .Down(.Idle) => {
             for wanted in services { if !known.contains(wanted) { fail unknown_global_service("stop", wanted, known) } }
-            if services.is_empty() { take_global_routes(ctx, record)? }
+            if !services.is_empty() { return Completed { value: result } }
+            take_global_routes(ctx, record)?
             return Completed { value: result }
         },
         .Down(observed) => fail runtime_failure(observed),
@@ -226,6 +226,7 @@ fn stop_global_locked(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutati
     else if record.routes.any({ route => services.contains(route.service) }) { keep_global_routes(ctx, record, services_up(record, after), traefik_runs(after))? }
     let (stops, endings) = shutdown_facts(record, down, after)
     let warnings = shutdown_warnings(endings)
+    for found in update_router_networks(ctx, lock, .Some(engine.clone()), record) { warnings.push(found.clone()) }
     Completed { value: result.stopped(down.stopped, stops, endings), warnings }
 }
 
@@ -242,6 +243,37 @@ fn take_global_routes(ctx: globalapp.EnsureRuntimeContext, record: plan.AppliedA
     settle_global(ctx, .RoutesWithdrawn)?
 }
 
+/// Every route change also puts the router on the app networks that need it and
+/// takes it off the others. That only concerns names inside containers, so a
+/// failure is a warning. An idle engine runs no router, so nothing is out of
+/// date; one that is missing or broken cannot be asked.
+fn update_router_networks(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, engine: Option<provider_runtime.CheckedEngine>, record: plan.AppliedAppPlan) -> Vec<Warning>
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } {
+    let updated: Result<Option<globalapp.GlobalWarning>, Failure> = try {
+        if engine is .None && reach_engine(global_selection(ctx, .None), ctx.cancel)? is .Down(.Idle) { return [] }
+        let ready = engine ?? fail Failure.Cancelled
+        let runs = observe_app(ready, record.id, record_root(record), ctx.cancel)?
+        if !traefik_runs(runs) { return [] }
+        globalapp.update_app_networks(ctx, ready, lock, record.topology()) catch { error => fail global_failure(error) }
+    }
+    match updated {
+        .Ok(.Some(found)) => [global_warning(found)],
+        .Ok(.None) => [],
+        .Err(_) => [router_networks_unknown()],
+    }
+}
+
+fn router_networks_unknown() -> Warning {
+    global_warning(globalapp.network_warning(globalapp.GlobalError {
+        tag: "ProxyError", message: "Traefik router app network membership failed.",
+        remediation: "Check the global Traefik service and its route-config directory, then retry.",
+    }))
+}
+
+fn global_warning(found: globalapp.GlobalWarning) -> Warning {
+    Warning { code: found.code.clone(), message: found.message.clone(), remediation: found.remediation.clone(), context: found.context.clone() }
+}
+
 /// Serve the routes of the services in `up` that the policy still wants.
 fn keep_global_routes(ctx: globalapp.EnsureRuntimeContext, record: plan.AppliedAppPlan, up: Vec<str>, router_runs: bool)
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, router.CertificateCrypto, router.RouteProof, state.StateHost } fails { Failure } {
@@ -252,8 +284,17 @@ fn keep_global_routes(ctx: globalapp.EnsureRuntimeContext, record: plan.AppliedA
     if router_runs { let _ = publish_routes(kept, ctx.paths)? }
 }
 
+struct GlobalLeftovers {
+    engine: Option<provider_runtime.CheckedEngine> = .None,
+    /// Why no engine answered.
+    down: Option<Failure> = .None,
+    /// Lando noted resources of the app when it made them.
+    noted: bool = false,
+    apps: Vec<provider_runtime.AppRemains> = [],
+}
+
 /// Containers of the global app that no record describes, for example after a start that failed.
-fn global_leftovers(ctx: globalapp.EnsureRuntimeContext, site: Site) -> (Option<provider_runtime.CheckedEngine>, bool, Vec<provider_runtime.AppRemains>)
+fn global_leftovers(ctx: globalapp.EnsureRuntimeContext, site: Site) -> GlobalLeftovers
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, state.StateHost } fails { Failure } {
     let noted = site.noted()?
     if noted is .Some(found) && found.0 != "lando" { fail global_failure(globalapp.unported("The provider ${found.0}")) }
@@ -261,23 +302,23 @@ fn global_leftovers(ctx: globalapp.EnsureRuntimeContext, site: Site) -> (Option<
         .Ok(.Engine(value)) => value,
         .Ok(.Down(observed)) => {
             if noted.is_some() && observed != .Idle { fail runtime_failure(observed) }
-            return (.None, noted.is_some(), [])
+            return GlobalLeftovers { noted: noted.is_some(), down: .Some(engine_down(observed, "/images/json")) }
         },
         .Err(error) => {
             if noted.is_some() || error is .Cancelled { fail error }
-            return (.None, false, [])
+            return GlobalLeftovers { down: .Some(error) }
         },
     }
-    let left = site.remains(engine, "lando")?.filter { app => app.app == "global" }
-    (.Some(engine), noted.is_some(), left)
+    let apps = site.remains(engine, "lando")?.filter { app => app.app == "global" }
+    GlobalLeftovers { engine: .Some(engine), noted: noted.is_some(), apps }
 }
 
 fn stop_unrecorded_global(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, services: Vec<str>, result: GlobalStopResult) -> Completed<GlobalStopResult>
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, engineapi.UnixConnector, std.os.Libc, state.StateHost } fails { Failure } {
     let site = global_site(ctx, "meta:global:stop")
-    let (engine, _, left) = global_leftovers(ctx, site)?
-    let busy = left.filter { app => !app.services.is_empty() }
-    if engine is .Some(ready) && !busy.is_empty() {
+    let found = global_leftovers(ctx, site)?
+    let busy = found.apps.filter { app => !app.services.is_empty() }
+    if found.engine is .Some(ready) && !busy.is_empty() {
         if !services.is_empty() {
             for wanted in services { if !busy[0].services.contains(wanted) { fail unknown_global_service("stop", wanted, busy[0].services.clone()) } }
             fail .AppState {
@@ -290,10 +331,14 @@ fn stop_unrecorded_global(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMu
         let (stops, endings) = shutdown_facts(record, down, observe_app(ready, "global", site.root, ctx.cancel)?)
         take_global_routes(ctx, record)?
         let warnings = shutdown_warnings(endings)
+        // Without the record nothing says which networks the router belongs on.
+        warnings.push(router_networks_unknown())
         return Completed { value: result.stopped(down.stopped, stops, endings), warnings }
     }
-    if services.is_empty() { take_global_routes(ctx, site.record_of("lando", provider_runtime.AppRemains { app: "global" }))? }
-    Completed { value: result.clone() }
+    if !services.is_empty() { return Completed { value: result.clone() } }
+    let nothing = site.record_of("lando", provider_runtime.AppRemains { app: "global" })
+    take_global_routes(ctx, nothing)?
+    Completed { value: result.clone(), warnings: if found.noted { [router_networks_unknown()] } else { update_router_networks(ctx, lock, found.engine, nothing) } }
 }
 
 // --- Destroy ------------------------------------------------------------------------
@@ -329,7 +374,7 @@ pub fn global_destroy(ctx: globalapp.EnsureRuntimeContext, options: GlobalDestro
         let result = GlobalDestroyResult { materialized: globalapp.is_materialized(ctx) }
         let warnings = Vec.new<Warning>()
         if found.present && found.engine is .Some(engine) {
-            let scope = DestroyScope.App { had_record: record.is_some(), keep_data: !options.volumes && !options.purge }
+            let scope = DestroyScope.App { had_record: record.is_some(), keep_data: !options.volumes && !options.purge, keep_images: !options.purge }
             let done = destroy_record(engine, lock, found.target, ctx.cancel, scope)?
             result = result.destroyed(done.value, service_names(found.target.services))
             warnings = done.warnings.clone()
@@ -337,8 +382,17 @@ pub fn global_destroy(ctx: globalapp.EnsureRuntimeContext, options: GlobalDestro
         } else {
             take_global_routes(ctx, found.target)?
             let _ = remove_prepared_files(found.target, ctx.paths)?
+            warnings = update_router_networks(ctx, lock, found.engine.clone(), found.target)
+            let engine = found.engine.clone()
+            if found.down is .Some(down) {
+                let built = provider_runtime.has_builds(lock, found.target) catch { error => fail provider_failure(error, "build-results") }
+                if built && options.purge { engine = .Some(ready_global_engine(ctx)?) }
+                else if built { warnings.push(images_left(down, "lando")) }
+            }
+            let images = provider_runtime.release_builds(engine, lock, found.target, !options.purge, ctx.cancel)
+            if images.incomplete is .Some(error) { warnings.push(images_left(provider_failure(error, "image.remove"), "lando")) }
+            result.built_images = image_removal(images)
         }
-        result.built_images = retire_global_images(ctx, lock, found, options.purge)?
         Completed { value: result, warnings }
     } })?
     done?
@@ -349,6 +403,7 @@ struct GlobalRemains {
     target: plan.AppliedAppPlan,
     /// False when `target` only names the app and nothing of it is left.
     present: bool,
+    down: Option<Failure> = .None,
 }
 
 /// Containers and volumes can only be removed by a running engine, so one is
@@ -362,14 +417,15 @@ fn global_remains(ctx: globalapp.EnsureRuntimeContext, site: Site, record: Optio
         for left in site.remains(engine, "lando")? { if left.app == applied.id { target = with_leftovers(target, left) } }
         return GlobalRemains { engine: .Some(engine), target, present: true }
     }
-    let (engine, noted, left) = global_leftovers(ctx, site)?
-    if engine.is_none() && noted {
-        let started = ready_global_engine(ctx)?
-        left = site.remains(started, "lando")?.filter { app => app.app == "global" }
-        engine = .Some(started)
+    let found = global_leftovers(ctx, site)?
+    if found.engine.is_none() && found.noted {
+        let engine = ready_global_engine(ctx)?
+        found.apps = site.remains(engine, "lando")?.filter { app => app.app == "global" }
+        found.engine = .Some(engine)
+        found.down = .None
     }
-    let named = if left.is_empty() { provider_runtime.AppRemains { app: "global" } } else { left[0].clone() }
-    GlobalRemains { engine, target: site.record_of("lando", named), present: !left.is_empty() }
+    let named = if found.apps.is_empty() { provider_runtime.AppRemains { app: "global" } } else { found.apps[0].clone() }
+    GlobalRemains { engine: found.engine, target: site.record_of("lando", named), present: !found.apps.is_empty(), down: found.down }
 }
 
 /// Services in reverse plan order, then those no plan names.
@@ -381,24 +437,7 @@ fn GlobalDestroyResult.destroyed(result: GlobalDestroyResult, done: DestroyResul
     GlobalDestroyResult {
         outcome: done.outcome.clone(), services_destroyed: planned.filter { name => done.services_destroyed.contains(name) },
         data_volumes_removed: done.data_volumes_removed, cache_volumes_removed: done.cache_volumes_removed,
-        shutdown_observations: if endings.is_empty() { Option.None } else { Option.Some(endings) }, ..result.clone()
-    }
-}
-
-fn retire_global_images(ctx: globalapp.EnsureRuntimeContext, lock: state.AppMutation, found: GlobalRemains, remove: bool) -> BuiltImageRemoval
-    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Unix, engineapi.UnixConnector, std.os.Libc,
-        state.StateHost } fails { Failure } {
-    let owner = record_owner(found.target).owner_key()
-    let done = provider_runtime.RetiredBuilds {}
-    let built = provider_runtime.has_image_builds(ctx.paths, "lando", owner) catch { error => fail provider_failure(error, "build-results") }
-    if remove && built {
-        let engine = match found.engine { .Some(value) => value, .None => ready_global_engine(ctx)? }
-        done = provider_runtime.remove_image_builds(engine, lock, "lando", owner, ctx.cancel) catch { error => fail provider_failure(error, "image.remove") }
-    } else if built {
-        done = provider_runtime.release_image_builds(lock, "lando", owner) catch { error => fail provider_failure(error, "build-results") }
-    }
-    BuiltImageRemoval {
-        removed: done.removed, released: done.released,
-        in_use: [BuiltImageInUse { r#ref: kept.reference.clone(), containers: kept.containers.clone(), reason: kept.reason.clone() } for kept in done.in_use],
+        shutdown_observations: if endings.is_empty() { Option.None } else { Option.Some(endings) },
+        built_images: done.built_images.clone() ?? BuiltImageRemoval {}, ..result.clone()
     }
 }

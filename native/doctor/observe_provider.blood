@@ -851,16 +851,16 @@ pub fn observe_provider_section(config_tree: state.Json, paths: state.Paths, hos
             }
         }
     }
+    if facts.state == "running" || facts.state == "idle" {
+        let host_proxy = observe_host_proxy(paths, id, facts.state == "idle")
+        for finding in host_proxy.findings { findings.push(finding.clone()) }
+        for skip in host_proxy.skipped { skipped.push(skip.clone()) }
+    }
     if facts.available && facts.state == "idle" {
         for check in ["exec-umask", "container-died-events", "runtime-oom"] {
             skipped.push(Skip { section: "provider", check: .Some(check.clone()),
                 reason: "Provider $id is idle; no live runtime was inspected." })
         }
-    }
-    if facts.state == "running" || facts.state == "idle" {
-        let host_proxy = observe_host_proxy(paths, id, facts.state == "idle")
-        for finding in host_proxy.findings { findings.push(finding.clone()) }
-        for skip in host_proxy.skipped { skipped.push(skip.clone()) }
     }
     ProviderSectionResult { provider: .Some(result.provider), findings, skipped, executable: shadow_facts }
 }

@@ -110,9 +110,8 @@ pub struct StartedArtifact {
     pub r#ref: str,
     @std.Json(omit_empty)
     pub digest: Option<str> = .None,
-    /// `referenced`, `reused` or `built`.
-    @std.Json(omit_empty)
-    pub outcome: Option<str> = .None,
+    /// `built`, `reused` or `referenced`.
+    pub outcome: str,
 }
 
 @derive(std.Json)
@@ -135,6 +134,9 @@ pub struct StartResult {
     pub services_removed: Option<Vec<str>> = .None,
     @std.Json(rename: "servicesStayedDown", omit_empty)
     pub services_stayed_down: Option<Vec<str>> = .None,
+    /// Empty when no started service has a URL to check; absent when Lando did not check the ones there are.
+    @std.Json(omit_empty)
+    pub checks: Option<Vec<std.json.Value>> = .None,
 }
 
 @derive(std.Json)
@@ -230,6 +232,8 @@ pub struct DestroyResult {
     pub outcome: str,
     @std.Json(rename: "servicesDestroyed")
     pub services_destroyed: Vec<str>,
+    @std.Json(omit_empty)
+    pub containers: Option<Vec<ContainerStop>> = .None,
     @std.Json(rename: "dataVolumesRemoved")
     pub data_volumes_removed: bool,
     @std.Json(rename: "cacheVolumesRemoved")

@@ -4,20 +4,29 @@ struct WorkerSite {
     priv app: state.AppRef
     priv data: str
     priv feature: overlays.Feature
+    priv run: str
+}
+
+fn worker_site(data: str, app: state.AppRef, feature: overlays.Feature) -> WorkerSite {
+    let run = host_proxy_run_dir(data, app.id, app.root)
+    WorkerSite { app: app.clone(), data: data.clone(), feature,
+        run: match feature { .Proxy => run, .Ssh => "$run-ssh-agent", .Gpg => "$run-gpg-agent" } }
 }
 
 fn OverlayConfig.site(config: OverlayConfig, app: plan.AppPlan, feature: overlays.Feature) -> WorkerSite {
-    WorkerSite { app: .{ id: app.id.clone(), root: app.root.clone() }, data: config.data_root.clone(), feature }
+    worker_site(config.data_root, .{ id: app.id.clone(), root: app.root.clone() }, feature)
 }
 
 fn WorkerSite.kind(site: WorkerSite) -> str {
     match site.feature { .Ssh => "ssh", .Gpg => "gpg", .Proxy => "proxy" }
 }
 
-fn WorkerSite.directory(site: WorkerSite) -> str {
-    let run = host_proxy_run_dir(site.data, site.app.id, site.app.root)
-    if site.feature == .Proxy { run } else { "$run-${site.kind()}-agent" }
-}
+fn WorkerSite.label(site: WorkerSite) -> str { if site.feature == .Proxy { "host-proxy" } else { "agent-relay" } }
+
+/// The app's worker directory. Its name is the app's, so it is also what the lock is for.
+fn WorkerSite.directory(site: WorkerSite) -> str { site.run.clone() }
+
+fn WorkerSite.record_path(site: WorkerSite) -> str { "${site.run}/worker.json" }
 
 fn WorkerSite.socket_name(site: WorkerSite) -> str {
     match site.feature { .Ssh => "agent.sock", .Gpg => "S.gpg-agent", .Proxy => HOST_PROXY_SOCKET_NAME }
@@ -28,19 +37,35 @@ fn WorkerSite.bound(site: WorkerSite) -> str {
 }
 
 fn WorkerSite.endpoint(site: WorkerSite) -> str { "${site.bound()}/${site.socket_name()}" }
+/// A socket path this system cannot bind. Linux binds through the open
+/// directory. Elsewhere std first binds `.bs` and eight digits, then `/s`.
+fn WorkerSite.unbindable(site: WorkerSite, linux: bool) -> Option<WorkerError> {
+    if linux { return .None }
+    let name = site.socket_name().len()
+    let limit = if name < 13 { 103 - (13 - name) } else { 103u64 }
+    let bytes = site.endpoint().len()
+    if bytes <= limit { return .None }
+    let remediation = "Use a shorter app name or a shorter Lando data directory, then start the app again."
+    let message = "The ${site.label()} socket path is $bytes bytes, over the $limit-byte Unix socket limit."
+    .Some(if site.feature == .Proxy { .HostProxy { message, socket: site.endpoint(), remediation } }
+        else { .AgentRelay { gpg: site.feature == .Gpg, message, remediation } })
+}
+
 fn WorkerSite.keyring(site: WorkerSite) -> str { "${site.directory()}/keyring" }
 fn WorkerSite.mode(site: WorkerSite) -> u16 { if site.feature == .Proxy { 0o700 } else { 0o711 } }
 
 fn WorkerSite.claim(site: WorkerSite) -> state.LockHandle
     needs { std.sys.Clock, std.sys.Fs, std.sys.Process, state.StateHost } fails { WorkerError } {
-    let label = if site.feature == .Proxy { "host-proxy-worker" } else { "agent-relay-worker" }
+    let label = "${site.label()}-worker"
     let key = "$label-${sha256_hex(std.path.normalize(site.directory()))}"
     let owner = state.LockOwner {
         token: "$label-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}", resource: label.clone(), command: label, app: site.app.id.clone(),
     }
-    let .Ok(lock) = state.lock_acquire_simple(.Sentinel { path: "${site.data}/operation-locks/$key.lck" }, owner,
-        state.LockOptions { wait: .Operation }) else { fail .Lock }
-    lock
+    match state.lock_acquire_simple(.Sentinel { path: "${site.data}/operation-locks/$key.lck" }, owner,
+        state.LockOptions { wait: .Operation }) {
+        .Ok(lock) => move lock,
+        .Err(error) => fail .Lock(error.message()),
+    }
 }
 
 priv fn entry_mode(path: str) -> Option<u16> needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
@@ -51,77 +76,43 @@ priv fn entry_mode(path: str) -> Option<u16> needs { std.sys.Fs, std.os.Libc } f
     }
 }
 
-priv fn worker_dir(path: str, mode: u16, create: bool) -> bool
-    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+/// A directory of ours at exactly this mode, made or repaired.
+priv fn worker_dir(path: str, mode: u16) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
     if entry_mode(path)? is .Some(current) {
-        if (current & 0xf000) != 0x4000 || (current & 0o022) != 0 { fail .UnsafeState }
-        if (current & 0o777) == mode { return true }
-        if !create { fail .UnsafeState }
+        if current == (0x4000 | mode) { return }
+        if (current & 0xf000) != 0x4000 { fail .UnsafeState }
     } else {
-        if !create { return false }
         if (try std.sys.Fs.create_dir_mode(path, mode.to_u32())) is .Err(error) && !(error.kind is .Exists) {
             fail .Delivery
         }
         if ((entry_mode(path)? ?? fail .UnsafeState) & 0xf000) != 0x4000 { fail .UnsafeState }
     }
     if !chmod_path(path, mode.to_u32()) { fail .Delivery }
-    true
 }
 
-fn WorkerSite.prepare(site: WorkerSite, create: bool) -> bool
-    needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+fn WorkerSite.prepare(site: WorkerSite) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
     if !site.data.starts_with("/") || !site.app.root.starts_with("/") || site.app.id.is_empty() { fail .UnsafeState }
-    if !worker_dir("${site.data}/run", 0o700, create)? { return false }
-    if !worker_dir(site.directory(), site.mode(), create)? { return false }
-    let _ = worker_dir(site.bound(), 0o711, create)?
-    true
+    worker_dir("${site.data}/run", 0o700)?
+    worker_dir(site.directory(), site.mode())?
+    worker_dir(site.bound(), 0o711)?
 }
 
-// Never recursively delete an unrecognized entry. The bound directories and
-// generation survive both replacement and ordinary stop.
-priv fn unlink_owned(path: str, kind: u16) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
-    let .Some(mode) = entry_mode(path)? else { return }
-    if (mode & 0xf000) != kind { fail .UnsafeState }
-    std.sys.Fs.remove(path) ?? fail .Delivery
+/// The host-proxy claim of a record only this user can have written. Anything
+/// else at that path claims nothing.
+fn WorkerSite.proxy_claim(site: WorkerSite) -> Option<ProxyClaim> needs { std.sys.Fs, std.os.Libc } {
+    if ((owned_mode(site.directory()) ?? return .None) & 0xf000) != 0x4000 { return .None }
+    ProxyClaim.decode((read_worker_json(site.directory()) ?? return .None) ?? return .None)
 }
 
-priv fn retire_empty(path: str) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
-    if entry_mode(path)?.is_some() { std.os.rmdir(path) ?? fail .UnsafeState }
-}
-
-fn WorkerSite.clear(site: WorkerSite, cleanup: WorkerCleanup) needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
-    unlink_owned(site.endpoint(), 0xc000)?
-    if site.feature == .Proxy {
-        unlink_owned("${site.bound()}/$HOST_PROXY_CREDENTIALS_NAME", 0x8000)?
-        // The private directory is ours; unlink the claim without following
-        // a symlink or trusting the record's metadata.
-        let dir = std.os.DirFd.open_dir_nofollow(site.directory()) ?? fail .UnsafeState
-        defer std.os.DirFd.close_quiet(move dir)
-        if (try dir.unlink_at("worker.json", 0)) is .Err(error) && error.code != std.os.ENOENT { fail .Delivery }
-    } else {
-        unlink_owned("${site.directory()}/worker.json", 0x8000)?
-    }
-    if cleanup is .Retire {
-        if site.feature == .Proxy {
-            unlink_owned("${site.bound()}/$HOST_PROXY_GENERATION_NAME", 0x8000)?
-            unlink_owned("${site.directory()}/lando", 0x8000)?
-        }
-        if site.feature == .Gpg && worker_dir(site.keyring(), 0o711, false)? {
-            unlink_owned("${site.keyring()}/pubring.gpg", 0x8000)?
-            unlink_owned("${site.keyring()}/otrust.txt", 0x8000)?
-            retire_empty(site.keyring())?
-        }
-        retire_empty(site.bound())?
-        retire_empty(site.directory())?
-    }
-}
-
-fn WorkerSite.read_claim(site: WorkerSite) -> Option<WorkerRecord>
+fn WorkerSite.relay_record(site: WorkerSite) -> Option<WorkerRecord>
     needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
-    match try site.read_record() {
-        .Ok(record) => record,
-        .Err(_) => if site.feature == .Proxy { .None } else { fail .RelayState },
-    }
+    let mode = (entry_mode(site.directory()) ?? fail .RelayState) ?? return .None
+    if (mode & 0xf000) != 0x4000 { return .None }
+    site.read_record() ?? fail .RelayState
+}
+
+fn WorkerSite.present(site: WorkerSite) -> bool needs { std.sys.Fs } {
+    !((try std.sys.Fs.lstat(site.directory())) is .Err(std.sys.IoError { kind: .NotFound, .. }))
 }
 
 priv fn stop_one(site: WorkerSite, cleanup: WorkerCleanup, session: Option<str>)
@@ -129,23 +120,44 @@ priv fn stop_one(site: WorkerSite, cleanup: WorkerCleanup, session: Option<str>)
         std.sys.Poll, state.StateHost } fails { WorkerError } {
     let lock = site.claim()?
     defer lock.release()
-    if !site.prepare(false)? { return }
-    let current = site.read_claim()?
-    if session is .Some(id) && !(current is .Some(r) && r.input.session == id) { return }
-    if current is .Some(record) { record.shutdown(site)? }
+    if !site.present() { return }
+    if site.feature == .Proxy {
+        let claim = site.proxy_claim()
+        if session is .Some(id) && !(claim is .Some(ProxyClaim { session: .Some(login), .. }) && login.id == id) { return }
+        if claim is .Some(worker) && worker.names(site.app) { worker.stop()? }
+    } else {
+        let record = site.relay_record()?
+        if session is .Some(id) && !(record is .Some(r) && r.input.session == id) { return }
+        if record is .Some(worker) { worker.stop_relay(site)? }
+    }
     site.clear(cleanup)?
 }
 
-pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup)
+/// A worker that may still run, with the record that names it.
+pub struct WorkerLeft {
+    pub worker: str
+    pub record: str
+    pub error: WorkerError
+}
+
+/// Stops every worker of an app and reports the ones that could not be stopped.
+pub fn stop_workers(app: state.AppRef, data_root: str, cleanup: WorkerCleanup) -> Vec<WorkerLeft>
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
-        std.sys.Poll, state.StateHost } fails { WorkerError } {
-    if app.id == "global" { return }
-    let failure: Option<WorkerError> = .None
-    for feature in [overlays.Feature.Proxy, .Ssh, .Gpg] {
-        let site = WorkerSite { app: app.clone(), data: data_root.clone(), feature }
-        if (try stop_one(site, cleanup, .None)) is .Err(error) { failure = .Some(error) }
+        std.sys.Poll, state.StateHost } {
+    let left = Vec.new<WorkerLeft>()
+    if app.id == "global" { return left }
+    for feature in [overlays.Feature.Ssh, .Gpg, .Proxy] {
+        let site = worker_site(data_root, app, feature)
+        if (try stop_one(site, cleanup, .None)) is .Err(error) {
+            left.push(WorkerLeft { error, record: site.record_path(),
+                worker: if feature == .Proxy { "host-proxy" } else { "${site.kind()}-agent" } })
+        }
     }
-    if failure is .Some(error) { fail error }
+    left
+}
+
+priv fn feature_of(name: str) -> overlays.Feature {
+    if name.ends_with("-ssh-agent") { .Ssh } else if name.ends_with("-gpg-agent") { .Gpg } else { .Proxy }
 }
 
 priv fn recorded_site(data: str, name: str) -> Option<WorkerSite>
@@ -153,15 +165,12 @@ priv fn recorded_site(data: str, name: str) -> Option<WorkerSite>
     let directory = "$data/run/$name"
     let mode = entry_mode(directory)? ?? return .None
     if (mode & 0xf000) != 0x4000 { return .None }
-    if (mode & 0o022) != 0 { fail .UnsafeState }
     let obj = read_worker_json(directory)? ?? return .None
     let app = state.AppRef {
         id: json_string(obj, "appId") ?? fail .Identity,
         root: json_string(obj, "appRoot") ?? fail .Identity,
     }
-    let feature = if name.ends_with("-ssh-agent") { overlays.Feature.Ssh }
-        else if name.ends_with("-gpg-agent") { overlays.Feature.Gpg } else { overlays.Feature.Proxy }
-    let site = WorkerSite { app, data: data.clone(), feature }
+    let site = worker_site(data, app, feature_of(name))
     if site.directory() != directory { fail .Identity }
     .Some(site)
 }
@@ -170,12 +179,9 @@ priv fn recorded_site(data: str, name: str) -> Option<WorkerSite>
 pub struct WorkerOwner { pub id: str, pub root: str, pub provider: str, priv proof: str }
 
 pub fn worker_owners(data: str) -> Vec<WorkerOwner> needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
-    if !worker_dir("$data/run", 0o700, false)? { return [] }
-    let .Ok(names) = list_directory("$data/run") else { fail .UnsafeState }
-    names.sort()
+    let names = worker_directories(data)?
     let owners = Vec.new<WorkerOwner>()
     for name in names {
-        if name == "tunnels" { continue }
         let site = recorded_site(data, name)? ?? continue
         let record = site.read_record()? ?? fail .UnsafeState
         owners.push(WorkerOwner { id: site.app.id.clone(), root: site.app.root.clone(),
@@ -184,42 +190,80 @@ pub fn worker_owners(data: str) -> Vec<WorkerOwner> needs { std.sys.Fs, std.os.L
     owners
 }
 
-priv fn stop_recorded_worker(data: str, name: str, agent_root: Option<str>)
+priv fn worker_directories(data: str) -> Vec<str> needs { std.sys.Fs, std.os.Libc } fails { WorkerError } {
+    if !data.starts_with("/") { fail .UnsafeState }
+    let mode = entry_mode("$data/run")? ?? return []
+    if (mode & 0xf000) != 0x4000 { fail .UnsafeState }
+    let .Ok(names) = list_directory("$data/run") else { fail .UnsafeState }
+    names.sort()
+    [name.clone() for name in names if name != "tunnels"]
+}
+
+/// Stops the host proxy in a directory nobody has tied to an app yet. Its
+/// record is read under its own lock, because a start may be replacing it.
+priv fn stop_found_proxy(data: str, name: str)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
-    let site = recorded_site(data, name)? ?? return
-    if agent_root is .Some(root) && root != site.app.root { return }
-    // The read above only locates the owner. Re-read and verify under its lock.
-    stop_one(site, .Stop, .None)?
+    let site = WorkerSite { app: .{ id: "", root: "" }, data: data.clone(), feature: .Proxy, run: "$data/run/$name" }
+    let lock = site.claim()?
+    defer lock.release()
+    if ((owned_mode(site.directory()) ?? return) & 0xf000) != 0x4000 { return }
+    let mode = match try std.sys.Fs.lstat(site.record_path()) {
+        .Err(_) => return,
+        .Ok(_) => owned_mode(site.record_path()) ?? 0,
+    }
+    if (mode & 0xf000) == 0x8000 && (mode & 0o077) == 0 {
+        // A record that says nothing, or names another directory, is not proof that this one is unused.
+        let claim = site.proxy_claim() ?? return
+        let expected = if claim.root is .Some(root) { host_proxy_run_dir(data, claim.app, root) }
+            else { "$data/run/${sanitize_app_name(claim.app)}" }
+        if expected != site.directory() { return }
+        claim.stop()?
+    }
+    site.clear(.Stop)?
 }
 
 /// Poweroff holds the installation lock. Even a start that never published
 /// an applied plan can have left a worker. Preserve mounts for stopped apps.
+/// A relay that cannot be proven keeps its record and does not stop the rest.
 pub fn stop_all_workers(data_root: str)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
-    stop_recorded(data_root, .None)?
+    let failure: Option<WorkerError> = .None
+    for name in worker_directories(data_root)? {
+        if feature_of(name) == .Proxy {
+            if (try stop_found_proxy(data_root, name)) is .Err(error) { failure = .Some(error) }
+        } else if (try recorded_site(data_root, name)) is .Ok(.Some(site)) {
+            // The read above only locates the owner. Re-read and verify under its lock.
+            let _ = try stop_one(site, .Stop, .None)
+        }
+    }
+    if failure is .Some(error) { fail error }
 }
 
 /// Revocation must work even when the project has been renamed or no longer parses.
 pub fn revoke_agents(data_root: str, app_root: str)
     needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
         std.sys.Poll, state.StateHost } fails { WorkerError } {
-    stop_recorded(data_root, .Some(app_root.clone()))?
-}
-
-priv fn stop_recorded(data_root: str, agent_root: Option<str>)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, engineapi.UnixConnector, std.sys.Net,
-        std.sys.Poll, state.StateHost } fails { WorkerError } {
-    if !data_root.starts_with("/") { fail .UnsafeState }
-    let directory = "$data_root/run"
-    if !worker_dir(directory, 0o700, false)? { return }
-    let .Ok(names) = list_directory(directory) else { fail .UnsafeState }
     let failure: Option<WorkerError> = .None
-    for name in names {
-        if name == "tunnels" { continue }
-        if agent_root.is_some() && !name.ends_with("-ssh-agent") && !name.ends_with("-gpg-agent") { continue }
-        if (try stop_recorded_worker(data_root, name, agent_root)) is .Err(error) { failure = .Some(error) }
+    for name in worker_directories(data_root)? {
+        if feature_of(name) == .Proxy { continue }
+        match try recorded_site(data_root, name) {
+            .Ok(.Some(site)) => if site.app.root == app_root && (try stop_one(site, .Stop, .None)) is .Err(error) { failure = .Some(error) },
+            .Ok(.None) => {},
+            .Err(error) => failure = .Some(error),
+        }
     }
     if failure is .Some(error) { fail error }
+}
+
+test "a socket path too long for the system is refused before a worker is replaced" {
+    let app = state.AppRef { id: "a", root: "/a", name: "a", kind: "user" }
+    // The data directory is followed by the 34 bytes of "/run/a-<12 digits>/container/sock".
+    let fits = "/${std.text.repeat("d", 94 - 1 - 34)}"
+    let (longest, longer) = (worker_site(fits, app, .Proxy), worker_site("${fits}d", app, .Proxy))
+    assert longest.endpoint().len() == 94
+    assert longest.unbindable(false).is_none() && longer.unbindable(true).is_none()
+    assert longer.unbindable(false) is .Some(.HostProxy { message, .. }) &&
+        message == "The host-proxy socket path is 95 bytes, over the 94-byte Unix socket limit."
 }

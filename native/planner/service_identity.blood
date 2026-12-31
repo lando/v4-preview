@@ -12,7 +12,7 @@ const SHADOW_ROOT_MODE: i64 = 493  // 0755
 
 // Homes a type's repository keeps at every tag. The account an image runs as
 // and the homes Lando prepares are specific to one build.
-fn homes_at_any_tag(identity: ImageIdentity) -> ImageIdentity {
+pub fn homes_at_any_tag(identity: ImageIdentity) -> ImageIdentity {
     let runs_as = user_principal(identity.default_user)
     let as_root = runs_as == "root"
     let homes: Vec<(str, str)> = []
@@ -112,7 +112,7 @@ fn resolve_project_user(ctx: PlannerContext, draft: ServiceDraft) -> std.Result<
     if draft.config.project_user is .Some(.Str { value }) {
         candidate = .Some(authored_project_user(draft, value)?)
     }
-    if ctx.global { return .Ok(no_project_user(.NotApplicable, explicit, "The project user applies only to user apps.")) }
+    if ctx.global || ctx.scratch { return .Ok(no_project_user(.NotApplicable, explicit, "The project user applies only to user apps.")) }
     if draft.app_mount is .None {
         return .Ok(no_project_user(.NotApplicable, explicit,
             "The service does not mount the app source, so it has no host content to own."))

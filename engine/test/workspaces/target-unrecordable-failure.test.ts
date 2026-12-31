@@ -137,12 +137,7 @@ test.each([
         : new WorkspaceNotStartedError({ ...props, reason });
     let activated = false;
     let checkingStopped = false;
-    let stopDispatches = 0;
     const host = yield* fixture({
-      before: ({ entry }) =>
-        Effect.sync(() => {
-          if (checkingStopped && entry.step === "stop") stopDispatches += 1;
-        }),
       after: ({ entry }) =>
         Effect.sync(() => {
           if (entry.step === "activate") activated = true;
@@ -177,10 +172,9 @@ test.each([
     expect(outcome.workspaceReceipt).toMatchObject({
       requestId: intent.requestId,
       delivery: "unfinished",
-      completed: method === "create" ? ["checkout", "activate"] : [],
+      completed: method === "create" ? ["checkout", "activate"] : ["stop"],
       workspace: { state: "partial" },
     });
-    expect(stopDispatches).toBe(0);
     activated = false;
     checkingStopped = false;
     const status = yield* host.target.status({ ...intent, origin: host.origin });

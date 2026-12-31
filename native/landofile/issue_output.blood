@@ -37,6 +37,7 @@ pub fn path_json(path: Vec<PathPart>) -> std.json.Value {
 
 pub fn Issue.validation_json(issue: Issue) -> std.json.Value {
     let wire = std.json.object()
+    if !issue.rule.is_empty() { wire.push("rule", .Str(issue.rule.clone())) }
     if !issue.reason.is_empty() { wire.push("reason", .Str(issue.reason.clone())) }
     wire.push("path", path_json(issue.path))
     if issue.kind is .Some(kind) {

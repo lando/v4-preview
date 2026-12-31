@@ -2,18 +2,52 @@ namespace lando
 
 enum SetupTargetPlan { Skipped, Managed(setup.SetupPlan), External(setup.ExternalSetupPlan) }
 
-fn setup_failure(inv: Invocation, error: setup.Failure, status: u8) -> support.Response {
-    let doc = ui.Envelope { command: "meta:setup", outcome: .Failure(ui.CommandFailure {
-        error: ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation() },
+/// What a failure of this run reports besides the error itself.
+struct SetupContext { paths: Option<state.Paths> = .None, warnings: Vec<ui.CommandWarning> = [] }
+
+fn setup_failure(inv: Invocation, context: SetupContext, error: setup.Failure, status: u8) -> support.Response needs { std.sys.Fs } {
+    let redactor = ui.redactor([])
+    let fields = Vec.new<(str, std.json.Value)>()
+    let shown = Vec.new<ui.Detail>()
+    let provider = ""
+    for field in error.fields() {
+        let key = field.0.clone()
+        if key == "providerId" { provider = "lando" }
+        let safe = if field.1 is .Str(text) { std.json.Value.Str(redactor.text(text)) } else { field.1.clone() }
+        let words = Vec.new<str>()
+        match safe {
+            .Str(text) => words.push(text.clone()),
+            .List(items) => { for item in items.view_of() { if item is .Str(word) { words.push(word.clone()) } } },
+            .Number(_) | .Bool(_) => words.push(std.json.encode(safe)),
+            .Object { .. } | .Null => {},
+        }
+        if key != "providerId" && !words.is_empty() { shown.push(ui.Detail { key: key.clone(), value: std.text.join(words, ", ") }) }
+        fields.push((key, safe))
+    }
+    let doc = ui.Envelope { command: "meta:setup", warnings: context.warnings.clone(), outcome: .Failure(ui.CommandFailure {
+        error: ui.TaggedError { tag: error.tag(), message: error.message(), remediation: error.remediation(), extra: fields },
     }) }
     if inv.format == "json" { return support.Response { text: ui.json_envelope(doc), status } }
     if inv.format == "yaml" {
         let text = ui.yaml_envelope(doc) ?? ui.json_envelope(doc)
         return support.Response { text, status }
     }
-    text_failure(inv, ui.Report { command_id: "meta:setup", usage: status == 2,
-        primary: ui.Failure { code: error.tag(), body: error.message(), remediation: error.remediation() },
-    }, status)
+    let report = ui.Report { command_id: "meta:setup", provider_id: provider, usage: status == 2,
+        primary: ui.Failure { code: error.tag(), body: error.message(), remediation: error.remediation(), extra: shown },
+    }
+    let .Some(paths) = context.paths else { return text_failure(inv, report, status) }
+    report.logs_dir = paths.logs_dir.clone()
+    report.cache_dir = paths.roots.user_cache_root.clone()
+    let response = text_failure(inv, report, status)
+    response.text.push("\nLANDO_INSTALL_DIR=${std.json.encode(profile_bin_dir(paths))}")
+    response
+}
+
+fn setup_runtime_base(paths: state.Paths, env: state.Env) -> setup.RuntimeBase
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, state.StateHost } {
+    let facts = doctor.observe_managed_runtime_dir("lando", state.current_host(), paths, env)
+    setup.RuntimeBase { usable: facts.private_runtime_dir.is_some(), remedy: doctor.managed_runtime_base_remediation(facts.rejected),
+        rejected: facts.rejected.map({ item => setup.RejectedBase { path: item.path.clone(), reason: item.reason.clone(), mode: item.mode.clone() } }) }
 }
 
 fn setup_config_failure() -> setup.Failure {
@@ -41,12 +75,13 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     let env = state.Env.from_process()
     let sources = state.read_sources(host, env, state.RootOverrides {}, true, true)
     if sources.has_errors() || sources.has_env_rejections() || !sources.valid_installation() {
-        return setup_failure(inv, setup_config_failure(), 1)
+        return setup_failure(inv, SetupContext {}, setup_config_failure(), 1)
     }
     let .Ok(roots) = sources.resolve_roots(["userConfRoot", "userCacheRoot", "userDataRoot", "systemPluginRoot"]) else {
-        return setup_failure(inv, setup_config_failure(), 1)
+        return setup_failure(inv, SetupContext {}, setup_config_failure(), 1)
     }
     let paths = state.paths_for(roots, host)
+    let context = SetupContext { paths: .Some(paths.clone()) }
     let override = input.values("provider").get_cloned(0)
     let selection = provider_runtime.host_provider(sources, env, override)
     let provider_id = selection.provider
@@ -62,10 +97,10 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     }
     let skip_shell = options.skip_shell_integration || input.values("no-interactive") == ["true"]
     let external = provider_id == "docker" || provider_id == "podman"
-    let manager: Vec<setup.ManagerOffer> = if provider_id != "lando" || options.skip_provider { [] } else {
-        match setup.plan_user_manager(paths) {
+    let prerequisites: Vec<setup.Prerequisite> = if provider_id != "lando" || options.skip_provider { [] } else {
+        match setup.plan_prerequisites(paths, setup_runtime_base(paths, env)) {
             .Ok(value) => value,
-            .Err(error) => return setup_failure(inv, error, 1),
+            .Err(error) => return setup_failure(inv, context, error, 1),
         }
     }
     let plan: SetupTargetPlan = if options.skip_provider && (provider_id == "lando" || external) {
@@ -74,76 +109,58 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
         let persist = source == "flag" && !(sources.setting(["defaultProvider"]) is .Known { value: .Str(id), .. } && id == provider_id)
         match setup.plan_external_setup(paths, options, persist) {
             .Ok(value) => .External(value),
-            .Err(error) => return setup_failure(inv, error, 1),
+            .Err(error) => return setup_failure(inv, context, error, 1),
         }
     } else {
         match setup.plan_setup(paths, options) {
             .Ok(value) => .Managed(value),
-            .Err(error) => return setup_failure(inv, error, 2),
+            .Err(error) => return setup_failure(inv, context, error, 2),
         }
     }
-    let interaction = setup.RouterInteraction { yes: input.values("yes") == ["true"],
+    let interaction = setup.RouterInteraction { yes: input.values("yes") == ["true"], linger,
         terminal: input.values("no-interactive") != ["true"] &&
             std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) }
     let trust_offer: Option<setup.TrustOffer> = if options.skip_install_ca { .None } else {
         match setup.plan_trust(paths) {
             .Ok(value) => value,
-            .Err(error) => return setup_failure(inv, error, 1),
+            .Err(error) => return setup_failure(inv, context, error, 1),
         }
     }
     let offer: Option<setup.RouterOffer> = if options.skip_proxy || provider_id != "lando" { .None } else {
         let router = if sources.setting(["router"]) is .Known { value, .. } { value } else { state.Json.Null }
         match setup.plan_router(paths, router) {
             .Ok(value) => value,
-            .Err(error) => return setup_failure(inv, error, 1),
+            .Err(error) => return setup_failure(inv, context, error, 1),
         }
     }
     if dry_run {
-        let change_rows = Vec.new<str>()
-        let lines = Vec.new<str>()
-        for offer in manager {
-            let (row, text) = setup.manager_preview(offer, interaction, linger)
-            change_rows.push(row)
-            lines.push(text)
-        }
-        if trust_offer is .Some(trust) {
-            change_rows.push(setup.trust_preview(trust, interaction))
-            lines.push(setup.trust_preview_text(trust, interaction))
-        }
-        if offer is .Some(helper) {
-            change_rows.push(setup.router_preview(helper, interaction))
-            lines.push(setup.router_preview_text(helper, interaction))
-        }
-        let changes = "[${std.text.join(change_rows, ",")}]"
-        let (summary, elevation) = if lines.is_empty() { ("No host changes planned.", "{\"state\":\"not-needed\"}") }
-        else {
-            let credentials = setup.host_elevation(interaction)
-            ("Host changes setup would make:\n${std.text.join(lines, "\n")}\n${credentials.text()}", credentials.json())
-        }
+        let planned = setup.setup_changes(prerequisites, trust_offer, offer)
+        let access: setup.RouterElevation = if planned.is_empty() { .NotNeeded } else { setup.host_elevation(interaction) }
+        let elevation = access.json()
+        let changes = setup.preview_json(planned, interaction)
+        let summary = setup.preview_text(planned, interaction, access)
         let payload = "{\"dryRun\":true,\"providerId\":${std.json.encode(provider_id)},\"selectionSource\":${std.json.encode(source)},\"elevation\":$elevation,\"changes\":$changes,\"notices\":[\"The network trust probe was skipped.\"]}"
         let text = "lando setup --dry-run: provider $provider_id ($source). Nothing was changed.\n$summary\nThe network trust probe was skipped."
         return setup_result(inv, text, payload, [])
     }
     let owns_ticket = std.cell.Cell.new(false)
-    let approvals = match setup.approve_setup_host_changes(trust_offer, offer, interaction, owns_ticket, manager, linger) {
+    let approvals = match setup.approve_setup_host_changes(prerequisites, trust_offer, offer, interaction, owns_ticket) {
         .Ok(value) => value,
-        .Err(error) => return setup_failure(inv, error, 1),
+        .Err(error) => return setup_failure(inv, context, error, 1),
     }
     defer setup.close_setup_privilege(approvals.session, owns_ticket)
-    let warnings = Vec.new<ui.CommandWarning>()
-    if trust_offer is .Some(trust) && approvals.trust.is_none() {
-        let notice = setup.trust_skipped_notice(trust)
-        let redactor = ui.redactor([])
+    let redactor = ui.redactor([])
+    for notice in approvals.skipped {
         let message = redactor.text(notice.message)
         let remediation = redactor.text(notice.remediation)
         if inv.format == "text" {
             let line = ui.escape_diagnostic("$message $remediation")
             let _ = try std.sys.Stdio.write_err_bytes_no_sigpipe(std.bytes.of_str("⚠ $line\n"))
         } else {
-            let context = Map.new<str, str>()
-            context.insert("change", notice.id)
-            warnings.push(ui.CommandWarning { code: "LANDO_HOST_CHANGE_SKIPPED", message,
-                remediation: .Some(remediation), context: .Some(context) })
+            let details = Map.new<str, str>()
+            details.insert("change", notice.id.clone())
+            context.warnings.push(ui.CommandWarning { code: "LANDO_HOST_CHANGE_SKIPPED", message,
+                remediation: .Some(remediation), context: .Some(details) })
         }
     }
     let approved = approvals.router
@@ -151,34 +168,31 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     let body = if profile is .Some(target) {
         match profile_body(target.syntax, paths) {
             .Ok(text) => text,
-            .Err(error) => return setup_failure(inv, error, 1),
+            .Err(error) => return setup_failure(inv, context, error, 1),
         }
     } else { "" }
     let host_changes = Vec.new<str>()
-    if approvals.session is .Some(session) {
-        for change in approvals.manager {
-            match setup.install_user_manager(paths, change, session, owns_ticket, HostSignals.cancel_fd()) {
-                .Ok(outcome) => host_changes.push(setup.manager_outcome(change, outcome)),
-                .Err(error) => return setup_failure(inv, error, 1),
-            }
-        }
-    }
     let applied: Result<setup.ReadyRuntime, setup.Failure> = match plan {
         .Skipped => setup.apply_setup_without_provider(paths, options),
-        .Managed(value) => setup.apply_setup(setup.approve_setup(value)),
+        .Managed(value) => setup.apply_setup(setup.approve_setup(value), { =>
+            if approvals.session is .Some(session) {
+                host_changes = setup.install_prerequisites(paths, approvals.prerequisites, session, owns_ticket, HostSignals.cancel_fd())?
+            }
+            setup.check_prerequisites(setup_runtime_base(paths, env))
+        }),
         .External(value) => setup.apply_external_setup(value),
     }
     let runtime = match applied {
         .Ok(value) => value,
-        .Err(.BundleFetch(download)) => return setup_bundle_failure(inv, paths, download, warnings,
+        .Err(.BundleFetch(download)) => return setup_bundle_failure(inv, paths, download, context.warnings,
             input.values("smoke") == ["true"]),
-        .Err(.UnportedSetup { features }) => return setup_failure(inv, .UnportedSetup { features: features.clone() }, 2),
-        .Err(error) => return setup_failure(inv, error, 1),
+        .Err(.UnportedSetup { features }) => return setup_failure(inv, context, .UnportedSetup { features: features.clone() }, 2),
+        .Err(error) => return setup_failure(inv, context, error, 1),
     }
     if plan is .Managed(_) && input.values("smoke") == ["true"] {
         let token = provider_runtime.CancelToken { cancel_fd: HostSignals.cancel_fd(), deadline_ms: 30000 }
         if (try provider_runtime.smoke_managed_setup(paths, runtime.container_cgroups == "delegated", token)).is_err() {
-            return setup_failure(inv, .Unavailable {
+            return setup_failure(inv, context, .Unavailable {
                 message: "The managed runtime smoke checks did not complete successfully.",
                 remediation: "Run `lando doctor` to check Podman storage, cgroups, and registry access, then retry `lando setup --smoke`.",
             }, 1)
@@ -188,7 +202,7 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     let trust_result: Option<setup.TrustResult> = if approvals.trust is .Some(change) && approvals.session is .Some(session) {
         match setup.install_trust(paths, change, runtime, session, owns_ticket, HostSignals.cancel_fd()) {
             .Ok(applied) => .Some(applied),
-            .Err(error) => return setup_failure(inv, error, 1),
+            .Err(error) => return setup_failure(inv, context, error, 1),
         }
     } else { .None }
     let trust_stores = if trust_result is .Some(.Applied { .. }) {
@@ -196,38 +210,38 @@ fn run_setup(inv: Invocation) -> support.Response needs { std.sys.Env, std.sys.F
     } else { trust_before.clone() }
     if approved is .Some(change) && approvals.session is .Some(session) {
         if setup.install_router(change, runtime, session, interaction.terminal, owns_ticket) is .Err(error) {
-            return setup_failure(inv, error, 1)
+            return setup_failure(inv, context, error, 1)
         }
     }
     if !options.skip_install_ca {
         for row in trust_stores {
-            if row.state != "trusted" { warnings.push(setup_trust_warning(row)) }
+            if row.state != "trusted" { context.warnings.push(setup_trust_warning(row)) }
         }
     }
     if setup.router_declined_notice(offer, approved) is .Some(message) {
-        warnings.push(ui.CommandWarning { code: "LANDO_LEGACY_PORT_HELPER", message: message.clone(),
+        context.warnings.push(ui.CommandWarning { code: "LANDO_LEGACY_PORT_HELPER", message: message.clone(),
             remediation: .Some("Run `lando setup` interactively to review the takeover."), context: .None })
     }
     if profile is .Some(target) {
         match setup.install_shell_profile(target, body, paths.roots.user_data_root) {
             .Ok(result) => {
-                if profile_warning(result.outcome) is .Some(warning) { warnings.push(warning) }
+                if profile_warning(result.outcome) is .Some(warning) { context.warnings.push(warning) }
                 if result.receipt is .Some(receipt) && record_install_profile(paths.install_record_file, receipt) is .Err(error) {
-                    return setup_failure(inv, error, 1)
+                    return setup_failure(inv, context, error, 1)
                 }
             },
-            .Err(error) => return setup_failure(inv, error, 1),
+            .Err(error) => return setup_failure(inv, context, error, 1),
         }
     }
     let install_dir = profile_bin_dir(paths)
     if setup.trust_outcome(trust_offer, trust_result) is .Some(row) { host_changes.push(row.clone()) }
     if setup.router_outcome(offer, approved) is .Some(row) { host_changes.push(row.clone()) }
     if setup.finish_setup_readiness(paths, runtime, options, trust_stores) is .Err(error) {
-        return setup_failure(inv, error, 1)
+        return setup_failure(inv, context, error, 1)
     }
     let payload = "{\"dryRun\":false,\"providerId\":${std.json.encode(provider_id)},\"installDir\":${std.json.encode(install_dir)},\"fileSyncStatus\":\"satisfied\",\"caInheritConfigured\":false,\"trustStores\":${std.json.encode(trust_stores)},\"hostChanges\":[${std.text.join(host_changes, ",")}]}"
     let text = "setup complete: Lando runtime ($provider_id)\nfile-sync: already satisfied (ordinary bind mounts)\nLANDO_INSTALL_DIR=${std.json.encode(install_dir)}"
-    setup_result(inv, text, payload, warnings)
+    setup_result(inv, text, payload, context.warnings)
 }
 
 fn setup_trust_warning(row: setup.TrustStore) -> ui.CommandWarning {

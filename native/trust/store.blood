@@ -66,6 +66,10 @@ fn flatten(request: ProjectRequest, grants: Vec<ProjectGrant>) -> Vec<ProjectRec
     out
 }
 
+/// What a yes to `intent` allows, for a caller that keeps the answer for one
+/// command instead of saving it.
+pub fn ProjectIntent.answered(intent: ProjectIntent) -> Vec<ProjectRecord> { flatten(intent.request, intent.missing) }
+
 fn equivalent_rows(a: Vec<ProjectRecord>, b: Vec<ProjectRecord>) -> bool {
     a.len() == b.len() && a.all { row => b.contains(row) }
 }

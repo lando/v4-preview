@@ -38,7 +38,7 @@ priv fn init_failure(inv: Invocation, error: InitDiagnostic) -> u8 needs { std.s
 priv fn init_unavailable(inv: Invocation, recipe: str, reason: str) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
     let _ = init_failure(inv, InitDiagnostic { tag: "NotImplementedError",
         message: "Native apps:init cannot initialize recipe $recipe: $reason",
-        remediation: "Use the reference CLI for this input." })
+        remediation: "Choose another recipe or other answers, then retry. This build does not support this input." })
     2
 }
 
@@ -143,19 +143,18 @@ priv fn initialize_with_sources(inv: Invocation, input: CommandInput, rows: Vec<
     init_unavailable(inv, selected, "not a bundled recipe.")
 }
 
-priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifest, destination: str, data_root: str, settings: state.Json) -> u8
-    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost, HostSignals } {
-    let cwd = try { std.sys.Fs.resolve(".")? } catch { std.sys.IoError { .. } => return init_unavailable(inv, row.id, "cannot resolve the working directory.") }
-    let directory = std.path.normalize(if destination.starts_with("/") { destination.clone() } else { std.path.join(cwd, destination) })
+/// The answers given in the answers file and on the command line, by option
+/// name. The command line wins. `Err` says why the file cannot be used.
+fn init_supplied(input: CommandInput) -> Result<std.json.Value, str> needs { std.sys.Fs } {
     let supplied = landofile.json_object()
     if input.values("answers").get_cloned(0) is .Some(path) {
         let text: Option<str> = try std.sys.Fs.read_text(path)
-        let .Some(text) = text else { return init_unavailable(inv, row.id, "cannot read the answers file.") }
-        let .Ok(wire) = try std.json.Value.parse(text) else { return init_unavailable(inv, row.id, "invalid answers file.") }
-        if !wire.is_object() { return init_unavailable(inv, row.id, "invalid answers file.") }
+        let .Some(text) = text else { return .Err("cannot read the answers file.") }
+        let .Ok(wire) = try std.json.Value.parse(text) else { return .Err("invalid answers file.") }
+        if !wire.is_object() { return .Err("invalid answers file.") }
         for key in landofile.object_keys(wire) {
             let value = landofile.object_get(wire, key) ?? .Null
-            if !(value is .Str(_)) { return init_unavailable(inv, row.id, "invalid answers file value.") }
+            if !(value is .Str(_)) { return .Err("invalid answers file value.") }
         }
         supplied = wire
     }
@@ -167,6 +166,17 @@ priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifes
         let key = answer[..index].trim()
         if key.is_empty() { continue }
         supplied = landofile.object_put(supplied, key, landofile.json_str(answer[index + 1..].clone()))
+    }
+    .Ok(supplied)
+}
+
+priv fn initialize_recipe(inv: Invocation, input: CommandInput, row: InitManifest, destination: str, data_root: str, settings: state.Json) -> u8
+    needs { templates.Publication, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, state.StateHost, HostSignals } {
+    let cwd = try { std.sys.Fs.resolve(".")? } catch { std.sys.IoError { .. } => return init_unavailable(inv, row.id, "cannot resolve the working directory.") }
+    let directory = std.path.normalize(if destination.starts_with("/") { destination.clone() } else { std.path.join(cwd, destination) })
+    let supplied = match init_supplied(input) {
+        .Ok(found) => found,
+        .Err(reason) => return init_unavailable(inv, row.id, reason),
     }
     let name = (input.values("name").get_cloned(0) ?? field_text(supplied, "name")).trim().clone()
     let interactive = init_is_interactive(inv, input)

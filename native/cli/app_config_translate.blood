@@ -160,7 +160,7 @@ fn app_config_translate(id: str, inv: Invocation) -> support.Response
         .Unported(file) => cli_failure(id, inv, cli_report(id, ui.Failure {
             code: "NativeTranslationUnsupportedError",
             body: "Native conversion cannot yet translate $file.",
-            remediation: "Use the TypeScript Lando CLI for this conversion. No project files were changed.",
+            remediation: "Rewrite this file by hand, because this build cannot convert it. No project files were changed.",
             extra: [ui.Detail { key: "file", value: file }],
         }), 2),
     }

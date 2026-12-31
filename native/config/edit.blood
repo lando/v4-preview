@@ -172,6 +172,39 @@ priv fn EditSyntax.locate(s: EditSyntax, root: yaml.NodeId, path: Vec<Segment>, 
     fail .Path
 }
 
+/// The other paths an edit inside an anchored collection changes.
+priv fn EditSyntax.shared_paths(s: EditSyntax, root: yaml.NodeId, path: Vec<Segment>) -> Vec<Vec<Segment>>
+    fails { ConfigChangeError } {
+    let out: Vec<Vec<Segment>> = []
+    let scope = root
+    for at in 0..path.len() {
+        let map = s.tree.kind(scope) == .Map
+        if !map && s.tree.kind(scope) != .Seq { return out }
+        if s.tree.anchor(scope).is_some() {
+            let found: Vec<str> = []
+            s.aliases(root, scope, "", mut found)?
+            for selector in found {
+                let alias = segments(selector) ?? fail .Path
+                for part in path[at..] { alias.push(part.clone()) }
+                out.push(alias)
+            }
+        }
+        let next: Option<yaml.NodeId> = .None
+        let child = s.tree.first_child(scope)
+        let count = 0u64
+        while child is .Some(key) {
+            let value = if map { s.tree.next_child(scope, key) ?? fail .Syntax } else { key }
+            let same = if map { s.tree.as_str(key) == mapping_key(path[at]) } else { sequence_index(path[at]) == Option.Some(count) }
+            if same { next = .Some(value) }
+            count += 1
+            child = s.tree.next_child(scope, value)
+        }
+        let .Some(found) = next else { return out }
+        scope = found
+    }
+    out
+}
+
 priv fn EditSyntax.aliases(s: EditSyntax, scope: yaml.NodeId, target: yaml.NodeId, path: str, mut found: Vec<str>)
     fails { ConfigChangeError } {
     if s.tree.tag(scope).is_some() { fail .Reference }
@@ -189,7 +222,7 @@ priv fn EditSyntax.aliases(s: EditSyntax, scope: yaml.NodeId, target: yaml.NodeI
         let selector = if map {
             let field = s.tree.as_str(key) ?? fail .Syntax
             if field == "<<" { fail .Reference }
-            edit_key_path(path, field)
+            key_path(path, field)
         } else { "$path[$index]" }
         s.aliases(value, target, selector, mut found)?
         index += 1
@@ -270,6 +303,7 @@ pub fn plan_config_edit(text: str, selector: str, change: ConfigChange) -> Confi
             expected = alter(expected, alias, 0, change)?
         }
     }
+    for alias in syntax.shared_paths(root, path)? { expected = alter(expected, alias, 0, change)? }
     let affected_paths = edit_impact(original, expected, selector)
     ConfigEdit { site, expected, affected_paths }
 }

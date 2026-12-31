@@ -13,9 +13,9 @@ test "an unresolved union branch cannot fall through to an unrefined string" {
 
 test "strict decode prioritizes unresolved rules over ordinary failures" {
     let doc = document()
-    let root = parse(mut doc,"a","base","name: 9\nlando: '≥4'\n")?
+    let root = parse(mut doc,"a","base","name: 9\nservices:\n  app:\n    schedule: [{name: demo, every: '0 0 * MON–FRI *', run: test}]\n")?
     let .Err(err) = try decode(mut doc,root) else { assert false; return }
-    assert err.tag == "Unsupported" && err.path == "lando"
+    assert err.tag == "Unsupported" && err.path == "services.app.schedule[0].every"
 }
 
 test "a truncated report cannot certify an unvisited approximate field" {
@@ -33,7 +33,7 @@ test "a truncated report cannot certify an unvisited approximate field" {
 test "inspect does not inherit suppression from a reused output report" {
     let doc = document()
     let report = Diagnostics { truncated: true, inconclusive: true }
-    let bad = parse(mut doc,"a","base","lando: '≥4'")?
+    let bad = parse(mut doc,"a","base","services:\n  app:\n    schedule: [{name: demo, every: '0 0 * MON–FRI *', run: test}]\n")?
     assert inspect(mut doc,bad,mut report).is_none()
     assert report.inconclusive && !report.truncated && report.issues.len() == 1
     let good = parse(mut doc,"b","base","name: demo")?

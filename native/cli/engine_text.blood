@@ -6,10 +6,26 @@ fn engine_text(text: str) -> str needs { std.sys.Env } { ui.redactor(shell_secre
 
 fn shell_secrets(vars: Vec<(str, str)>) -> Vec<str> {
     let out = Vec.new<str>()
-    for pair in vars {
-        if ui.secret_field(pair.0) && (pair.0.starts_with("LANDO_SECRET_") || looks_secret(pair.1)) { out.push(pair.1.clone()) }
+    for (name, value) in vars {
+        if is_shell_secret(name, value) { out.push(value.clone()) }
+        if !value.trim_start().starts_with("{") { continue }
+        let .Ok(held) = try std.json.Value.parse(value) else { continue }
+        if held is .Object { keys, values } {
+            let plain = true
+            for i in 0..values.len() { if !(values[i] is .Str(_)) { plain = false } }
+            if !plain { continue }
+            for i in 0..keys.len() {
+                let .Str(text) = values[i].clone() else { continue }
+                if is_shell_secret(if name.starts_with("LANDO_SECRET_") && ui.secret_variable(keys[i]) { name } else { keys[i] }, text) { out.push(text) }
+            }
+        }
     }
     out
+}
+
+priv fn is_shell_secret(name: str, value: str) -> bool {
+    if value.trim().is_empty() || value is "lando" | "landolando" | "Landolando1" | "safe.directory" { return false }
+    ui.secret_variable(name) && (name.starts_with("LANDO_SECRET_") || looks_secret(value))
 }
 
 /// A name only suggests a secret. Hiding `root` or `true` would garble ordinary text.
@@ -32,9 +48,10 @@ fn looks_secret(value: str) -> bool {
 
 test "a secret from the shell is hidden, an ordinary word is not" {
     let vars: Vec<(str, str)> = [("DB_PASSWORD", "root"), ("REGISTRY_TOKEN", "abc-123-xyz"), ("HOME", "/home/me-and-you"), ("API_SECRET", "Password"),
-        ("PIN", "123456"), ("LANDO_SECRET_X", "short")]
+        ("PIN", "123456"), ("LANDO_SECRET_X", "short"), ("PWD", "/home/me-and-you/shop"), ("LOGIN", r#"{"apiToken":"tok-1234"}"#)]
     let hide = ui.redactor(shell_secrets(vars))
     assert hide.text("root sent abc-123-xyz from /home/me-and-you") == "root sent [redacted] from /home/me-and-you"
+    assert hide.text("/home/me-and-you/shop: tok-1234") == "/home/me-and-you/shop: [redacted]"
     assert hide.text("Password 123456") == "Password 123456"
     assert hide.text("a short one") == "a [redacted] one"
 }

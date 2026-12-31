@@ -133,7 +133,7 @@ executable it did not install.
 `lando setup --provider=docker` can verify an existing Linux Docker engine
 through a local Unix socket and record Docker as the default provider. It
 does not install or launch a Docker daemon or a managed Podman runtime.
-Use the reference CLI to switch a data root that already has global services.
+A data root that already has global services cannot switch provider in this build.
 `bash setup/test-docker.sh` exercises setup without a real Docker daemon.
 
 ## Not ported yet

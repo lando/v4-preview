@@ -58,14 +58,30 @@ fn dropped_plugin_setting(file: str, key: str, range: config.SourceRange) -> Tra
     }
 }
 
+// Numbers go before text.
+priv fn compare_key_paths(left: Vec<landofile.PathPart>, right: Vec<landofile.PathPart>) -> Ordering {
+    for i in 0..std.num.min(left.len(), right.len()) {
+        if left[i] is .Index(a) {
+            if !(right[i] is .Index(_)) { return .Less }
+            if right[i] is .Index(b) && a != b { return a.cmp(b) }
+        } else {
+            if right[i] is .Index(_) { return .Greater }
+            let a = path_step(left[i])
+            let b = path_step(right[i])
+            if a != b { return a.cmp(b) }
+        }
+    }
+    left.len().cmp(right.len())
+}
+
 fn order_legacy_diagnostics(left: TranslateDiagnostic, right: TranslateDiagnostic) -> Ordering {
-    let .Some(left_span) = left.span else { return if right.span.is_none() { .Equal } else { .Less } }
+    let .Some(left_span) = left.span else { return if right.span.is_none() { compare_key_paths(left.keyPath, right.keyPath) } else { .Less } }
     let .Some(right_span) = right.span else { return .Greater }
     let l = left_span.start
     let r = right_span.start
     if l.line != r.line { return l.line.cmp(r.line) }
     if l.column != r.column { return l.column.cmp(r.column) }
-    legacy_diagnostic_path(left).cmp(legacy_diagnostic_path(right))
+    compare_key_paths(left.keyPath, right.keyPath)
 }
 
 fn public_translation_diagnostics(entries: Vec<TranslateDiagnostic>, redactor: ui.Redactor) -> Vec<TranslateDiagnostic> {

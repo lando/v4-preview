@@ -1,47 +1,54 @@
 namespace router
 
-fn WorkerRecord.shutdown(record: WorkerRecord, site: WorkerSite)
+/// The relay is asked who it is before it gets a signal. A live process that
+/// is not the recorded relay keeps its record, so the user can look at both.
+fn WorkerRecord.stop_relay(record: WorkerRecord, site: WorkerSite)
     needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.os.Libc }
     fails { WorkerError } {
-    if site.feature != .Proxy {
-        if !record.alive() { return }
-        record.verify(site) ?? fail .RelayState
-        std.sys.Process.kill(record.pid, 15) ?? fail .RelayState
-        if !(record.await_exit() ?? fail .RelayState) { fail .RelayState }
-        return
-    }
-    // Unlike relays, an unproven proxy claim is disposable. Neither signal
-    // zero nor possession of the record alone authorizes signaling the PID.
-    if !record.owns_proxy(site, .Session) && !record.owns_proxy(site, .Token) { return }
-    if (try record.proxy_request(site, .Shutdown, .Session)).is_err() {
-        let _ = record.proxy_request(site, .Shutdown, .Token) ?? ""
+    if !process_alive(record.pid) { return }
+    if (try record.verify(site)) is .Err(error) { fail if error is .RelayUnverified { WorkerError.RelayUnverified } else { WorkerError.RelayState } }
+    std.sys.Process.kill(record.pid, 15) ?? fail .RelayState
+    if !(await_exit(record.pid) ?? fail .RelayState) { fail .RelayState }
+}
+
+/// Unlike relays, an unproven proxy claim is disposable. Neither signal zero
+/// nor possession of the record alone authorizes signaling the PID.
+fn ProxyClaim.stop(claim: ProxyClaim)
+    needs { engineapi.UnixConnector, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.os.Libc }
+    fails { WorkerError } {
+    if !claim.owns(.Session) && !claim.owns(.Token) { return }
+    if (try claim.request(.Shutdown, .Session)).is_err() {
+        let _ = claim.request(.Shutdown, .Token) ?? ""
     }
     let until = std.perf.now_ns() + 5_000_000_000
-    while std.perf.now_ns() < until && (try record.proxy_identity(site, .Token)).is_ok() {
+    while std.perf.now_ns() < until && (try claim.identify(.Token)).is_ok() {
         std.sys.Clock.sleep(std.time.millis(200))
     }
-    if record.await_exit()? { return }
-    record.signal(15)?
-    if record.await_exit()? { return }
-    record.signal(9)?
-    if !record.await_exit()? { fail .Shutdown }
+    if await_exit(claim.pid)? { return }
+    signal_worker(claim.pid, 15)?
+    if await_exit(claim.pid)? { return }
+    signal_worker(claim.pid, 9)?
+    if !await_exit(claim.pid)? { fail .Shutdown }
 }
 
-priv fn WorkerRecord.signal(record: WorkerRecord, signal: i32) needs { std.sys.Process } fails { WorkerError } {
-    if (try std.sys.Process.kill(record.pid, signal)) is .Err(error) && error.code != std.os.ESRCH { fail .Shutdown }
+priv fn signal_worker(pid: u64, signal: i32) needs { std.sys.Process } fails { WorkerError } {
+    if (try std.sys.Process.kill(pid, signal)) is .Err(error) && error.code != std.os.ESRCH { fail .Shutdown }
 }
 
-priv fn WorkerRecord.await_exit(record: WorkerRecord) -> bool
+priv fn await_exit(worker: u64) -> bool
     needs { std.sys.Process, std.sys.Clock, std.os.Libc } fails { WorkerError } {
     let until = std.perf.now_ns() + 5_000_000_000
-    while record.alive() {
-        // During startup rollback we still parent the detached worker. A
-        // zombie answers signal zero until reaped; other CLIs get ECHILD.
-        let status = std.sys.SpawnStatus { value: 0 }
-        let pid = record.pid.to_i32()
-        match provide { std.sys.ProcSys } { try std.sys.ProcSys.wait(pid, mut status, std.sys.WNOHANG) } {
-            .Ok(reaped) => if reaped == pid { return true },
-            .Err(error) => if error.code != std.os.ECHILD && error.code != std.os.EINTR { fail .Shutdown },
+    while process_alive(worker) {
+        // Windows has no zombies to reap.
+        if !(std.os.target() is .Windows) {
+            // During startup rollback we still parent the detached worker. A
+            // zombie answers signal zero until reaped; other CLIs get ECHILD.
+            let status = std.sys.SpawnStatus { value: 0 }
+            let pid = worker.to_i32()
+            match provide { std.sys.ProcSys } { try std.sys.ProcSys.wait(pid, mut status, std.sys.WNOHANG) } {
+                .Ok(reaped) => if reaped == pid { return true },
+                .Err(error) => if error.code != std.os.ECHILD && error.code != std.os.EINTR { fail .Shutdown },
+            }
         }
         if std.perf.now_ns() >= until { return false }
         std.sys.Clock.sleep(std.time.millis(25))

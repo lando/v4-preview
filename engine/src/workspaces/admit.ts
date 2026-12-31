@@ -147,8 +147,9 @@ const admitOnce = Effect.fnUntraced(function* (
           result: { _tag: "Work", workspace, journal, warnings },
         };
       }
+      const { reason: _reason, ...advanced } = yield* move(previous, refresh ? "refresh" : method);
       const workspace = {
-        ...(yield* move(previous, refresh ? "refresh" : method)),
+        ...advanced,
         currentRequest: intent.requestId,
         generation,
         updatedAt: iso(now),

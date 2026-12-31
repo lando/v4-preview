@@ -122,7 +122,7 @@ fn command_frames(id: str, inv: Invocation) -> FrameDelivery
     if !inv.error.is_empty() { return early }
     let spec = load_spec(id) ?? return early
     if !spec.streaming || !format_allowed(spec, inv.format) { return early }
-    let input = parse_command(spec, inv.rest)
+    let input = command_input(spec, inv)
     if !input.error.is_empty() || input_rejected_before_lifecycle(spec, input) { return early }
     if spec.strict && input.positionals.len() > spec.args.len() && !spec.args.any({ arg => arg.multiple }) { return early }
     for i in 0..spec.args.len() {

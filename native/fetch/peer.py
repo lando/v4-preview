@@ -24,6 +24,7 @@ class Peer(socketserver.ThreadingTCPServer):
         self.requests: list[tuple[str, http.client.HTTPMessage, bytes]] = []
         self.payload: bytes | None = None
         self.routes: dict[str, bytes] = {}
+        self.statuses: dict[str, int] = {}
         self.upload: Callable[[bytes], bytes] | None = None
         self.sni: list[str | None] = []
         self.alpn: list[str | None] = []
@@ -70,6 +71,8 @@ class Handler(socketserver.BaseRequestHandler):
                     payload = peer.upload(peer.requests[-1][2])
                 if path.startswith("/private.git/"):
                     conn.sendall(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+                elif path in peer.statuses:
+                    conn.sendall(f"HTTP/1.1 {peer.statuses[path]} Status\r\nContent-Length: 0\r\n\r\n".encode())
                 elif payload is not None:
                     conn.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
                     conn.sendall(payload)

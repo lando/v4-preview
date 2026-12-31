@@ -96,7 +96,7 @@ priv fn project_rejection(doc: Document, root: u64, err: Diagnostic, names: Vec<
     let .Found(id) = walk_selector(doc,root,parts) else { return .Suppressed }
     let node = doc.nodes[id]
     if node.kind != .String || node.line != err.line || node.column != err.column { return .Suppressed }
-    if err.path == "lando" && strict_range(node.text) == .Reject { return .SuppressedRange }
+    if err.path == "lando" && !landofile_range(node.text) { return .SuppressedRange }
     if parts.len() < 4 { return .Suppressed }
     let .Bare(owner) = parts[1] else { return .Suppressed }
     if !public_name(names,owner) { return .Suppressed }

@@ -238,9 +238,8 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
                 .Some(map) => labels_from_map(map),
                 .None => Labels {},
             }
-            if !volume_labels_owned(plan, store, labels) {
-                fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
-            }
+            // A volume of this name that another app made is that app's data: it stays.
+            if !volume_labels_owned(plan, store, labels) { continue }
             if client.purge_volumes is .Some(approved) &&
                 (labels.instance.is_none() || approved.lookup(store.name) != labels.instance) {
                 fail invalid_record("uninstall.volume.changed")
@@ -259,9 +258,7 @@ fn remove_base(client: Client, plan: plan.AppPlanBase, control: engineapi.Contro
                 .Some(map) => labels_from_map(map),
                 .None => Labels {},
             }
-            if !volume_labels_owned(plan, store, again_labels) {
-                fail Failure.Refused { message: OWNERSHIP_REFUSED.clone() }
-            }
+            if !volume_labels_owned(plan, store, again_labels) { continue }
             if (again_labels.instance ?? "") != owned_volume_generation(claimed) { continue }
             check_purge_scope(client, .Volume, owned_volume_name(claimed), control)?
             let deleted = delete(client, volume_path(client, owned_volume_name(claimed)), control, "volume.remove")?

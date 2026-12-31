@@ -1,0 +1,240 @@
+namespace planner
+
+// The package manager that a Node project names in its package.json, as npm
+// and Corepack define it. Lando installs pnpm and Yarn; Node brings npm.
+
+const NODE_MANAGER_LAUNCHER: str = "host-npm-v1"
+const NODE_MANAGER_ROOT: str = "/usr/local/lib/lando/package-managers"
+
+struct NodeManager {
+    name: str,
+    /// An exact version of pnpm or Yarn. The others keep what the project wrote.
+    version: str,
+    integrity: Option<str>,
+    source_path: str,
+    source_field: str,
+}
+
+fn NodeManager.installed(manager: NodeManager) -> bool { installed_manager(manager.name) }
+
+fn installed_manager(name: str) -> bool { name is "pnpm" | "yarn" }
+
+fn NodeManager.major(manager: NodeManager) -> u64 {
+    if config.Version.parse(manager.version) is .Some(version) { version.numbers[0] } else { 0 }
+}
+
+fn NodeManager.is_berry(manager: NodeManager) -> bool { manager.name == "yarn" && manager.major() >= 2 }
+
+struct ManagerSpec { name: str, version: str, integrity: Option<str> }
+
+struct DevManager { spec: ManagerSpec, range: Option<str>, strict: bool }
+
+// One project file with a problem.
+struct ProjectSource { service: str, file: str }
+
+fn ProjectSource.issue(source: ProjectSource, message: str, remediation: str) -> Issue {
+    validation_issue(["services", source.service.clone()], message, remediation)
+}
+
+fn ProjectSource.inexact(source: ProjectSource) -> Issue {
+    source.issue("The package manager must pin an exact version.", "Use an exact \"<name>@<version>\" spec such as \"yarn@4.5.3\" or \"pnpm@9.15.0+sha512.<hex>\".")
+}
+
+fn ProjectSource.manager_name(source: ProjectSource, name: str) -> std.Result<(), Issue> {
+    if name is "yarn" | "pnpm" | "npm" | "bun" { return .Ok(()) }
+    .Err(source.issue("The declaration names \"$name\", which Lando does not recognize.",
+        "Use a supported manager (yarn, pnpm, npm, bun), remove the declaration, or use an explicit Node type with a custom image that provides the toolchain."))
+}
+
+// `VERSION` or `VERSION+ALGORITHM.HEX`.
+fn ProjectSource.versioned(source: ProjectSource, name: str, written: str) -> std.Result<ManagerSpec, Issue> {
+    let parts = written.split("+")
+    if parts.len() > 2 { return .Err(source.issue("Expected at most one integrity suffix.", "Remove the extra suffix.")) }
+    if parts.len() == 2 && integrity_parts(parts[1]).is_none() {
+        return .Err(source.issue("The integrity hash is invalid.", "Use the correct algorithm and lowercase hex digest, or omit the integrity suffix."))
+    }
+    .Ok(ManagerSpec { name: name.clone(), version: parts[0].clone(), integrity: parts.get_cloned(1) })
+}
+
+fn integrity_parts(text: str) -> Option<(str, str)> {
+    let dot = text.find(".") ?? return .None
+    let (algorithm, hex) = (text[..dot].clone(), text[dot + 1..].clone())
+    let length = match algorithm { "sha224" => 56u64, "sha256" => 64u64, "sha384" => 96u64, "sha512" => 128u64, _ => return .None }
+    let digits = std.text.skip_bytes(hex, 0, { byte => std.text.is_ascii_digit(byte) || byte >= 'a' && byte <= 'f' })
+    if hex.len() == length && digits == length { .Some((algorithm, hex)) } else { .None }
+}
+
+fn ProjectSource.top_level(source: ProjectSource, raw: std.json.Value) -> std.Result<ManagerSpec, Issue> {
+    let .Str { value: written } = raw else { return .Err(source.inexact()) }
+    let at = written.find("@") ?? 0
+    if at == 0 || at + 1 == written.len() { return .Err(source.inexact()) }
+    let name = written[..at].clone()
+    let known = std.text.skip_bytes(name, 0, { byte => byte >= 'a' && byte <= 'z' || std.text.is_ascii_digit(byte) || byte == '.' || byte == '_' || byte == '-' })
+    if known != name.len() || name.byte(0) < 'a' || name.byte(0) > 'z' { return .Err(source.inexact()) }
+    source.manager_name(name)?
+    let spec = source.versioned(name, written[at + 1..].clone())?
+    if installed_manager(name) {
+        if !config.exact_version(spec.version) { return .Err(source.inexact()) }
+    } else if !config.valid_range(spec.version) {
+        return .Err(source.issue("Expected a valid package manager spec.", "Use a \"<name>@<version or range>\" spec such as \"npm@10.9.2\"."))
+    }
+    .Ok(spec)
+}
+
+fn ProjectSource.dev_version(source: ProjectSource, exact: bool) -> Issue {
+    if exact { source.issue("The package manager must pin an exact version.", "Use an exact version such as \"9.15.0\".") }
+    else { source.issue("Expected a valid version or semver range.", "Use a version or range such as \"9.15.0\" or \"^9\".") }
+}
+
+// `alone` when no `packageManager` pins the version.
+fn ProjectSource.dev_engines(source: ProjectSource, engines: std.json.Value, alone: bool) -> std.Result<Option<DevManager>, Issue> {
+    if !(engines is .Object { .. }) { return .Err(source.issue("Expected an object.", "Put the package manager declaration inside a devEngines object.")) }
+    let .Some(entry) = object_field(engines, "packageManager") else { return .Ok(.None) }
+    if !(entry is .Object { .. }) { return .Err(source.issue("Expected a package manager object.", "Use an object with separate name and version fields.")) }
+    let name = object_str(entry, "name") ?? ""
+    if name.is_empty() || name.contains("@") {
+        return .Err(source.issue("Expected a non-empty manager name without a version.", "Use \"pnpm\", \"yarn\", \"npm\", or \"bun\"."))
+    }
+    source.manager_name(name)?
+    let exact = alone && installed_manager(name)
+    let written = object_field(entry, "version")
+    let version = object_str(entry, "version") ?? ""
+    if written.is_none() && exact || written.is_some() && (version.is_empty() || !config.valid_range(version)) { return .Err(source.dev_version(exact)) }
+    let on_fail = object_field(entry, "onFail") ?? json_str("error")
+    if !(on_fail is .Str { value } && (value is "error" | "warn" | "ignore")) {
+        return .Err(source.issue("Expected \"error\", \"warn\", or \"ignore\".", "Remove the option to use the default policy."))
+    }
+    let spec = if written.is_some() { source.versioned(name, version)? } else { ManagerSpec { name, version: "*", integrity: .None } }
+    let range: Option<str> = if written.is_some() { .Some(spec.version.clone()) } else { .None }
+    .Ok(.Some(DevManager { spec, range, strict: on_fail == json_str("error") }))
+}
+
+fn ProjectSource.agree(source: ProjectSource, top: ManagerSpec, dev: DevManager) -> std.Result<(), Issue> {
+    if dev.spec.integrity is .Some(second) {
+        let .Some(first) = top.integrity else {
+            return .Err(source.issue("The secondary integrity hash is ambiguous because the top-level pin has no hash.", "Move the integrity hash onto the winning packageManager spec."))
+        }
+        if first != second { return .Err(source.issue("The declarations have different integrity hashes.", "Keep one integrity hash on the winning packageManager spec.")) }
+    }
+    if !dev.strict { return .Ok(()) }
+    if dev.spec.name != top.name {
+        return .Err(source.issue("The declared manager \"${dev.spec.name}\" conflicts with the top-level pin for \"${top.name}\".",
+            "Make both fields name the same manager, or remove devEngines.packageManager."))
+    }
+    if dev.range is .Some(range) && config.exact_version(top.version) && !config.satisfies(top.version, range) {
+        return .Err(source.issue("The range \"$range\" does not allow the top-level pin ${top.name}@${top.version}.", "Widen the range or choose a top-level pin it allows."))
+    }
+    .Ok(())
+}
+
+fn ProjectSource.manager(source: ProjectSource, text: str) -> std.Result<Option<NodeManager>, Issue> {
+    let manifest = landofile.read_json(text) ?? return .Err(source.issue("Expected valid JSON.", "Fix the manifest's JSON syntax."))
+    if !(manifest is .Object { .. }) { return .Err(source.issue("Expected a JSON object.", "Use a JSON object for the manifest.")) }
+    let written = object_field(manifest, "packageManager")
+    let dev: Option<DevManager> = if object_field(manifest, "devEngines") is .Some(engines) { source.dev_engines(engines, written.is_none())? } else { .None }
+    let field = "packageManager"
+    let spec = if written is .Some(raw) {
+        let top = source.top_level(raw)?
+        if dev is .Some(second) { source.agree(top, second)? }
+        top
+    } else {
+        let .Some(only) = dev else { return .Ok(.None) }
+        if installed_manager(only.spec.name) && !config.exact_version(only.spec.version) { return .Err(source.dev_version(true)) }
+        field = "devEngines.packageManager"
+        only.spec.clone()
+    }
+    .Ok(.Some(NodeManager { name: spec.name, version: spec.version, integrity: spec.integrity, source_path: source.file.clone(), source_field: field }))
+}
+
+/// The manager that a project selects. The package's own manifest comes first,
+/// then the one at the app's root, where a workspace keeps it.
+fn node_manager(ctx: PlannerContext, service: str, settings: ServiceConfig) -> std.Result<Option<NodeManager>, Issue> {
+    for file in node_project_files(settings) {
+        if !file.ends_with("package.json") { continue }
+        let .Some(fact) = ctx.files.lookup(file) else { continue }
+        if !fact.present { continue }
+        let source = ProjectSource { service: service.clone(), file: file.clone() }
+        let .Some(manager) = source.manager(fact.text)? else { continue }
+        if manager.is_berry() && predates_npm(manager.version) {
+            return .Err(source.issue("Yarn ${manager.version} predates the supported npm CLI distribution.",
+                "Upgrade Yarn to 2.4.1 or newer, or use an explicit Node type with a custom image."))
+        }
+        if manager.installed() && manager.destination().len() > 256 {
+            return .Err(source.issue("Expected a value with a length of at most 256\n  at [\"destination\"]", "Correct the service-lando.node feature configuration in the Landofile, then re-run."))
+        }
+        return .Ok(.Some(manager))
+    }
+    .Ok(.None)
+}
+
+fn predates_npm(version: str) -> bool {
+    let .Some(found) = config.Version.parse(version) else { return false }
+    let numbers = found.numbers
+    numbers[0] == 2 && (numbers[1] < 4 || numbers[1] == 4 && numbers[2] == 0)
+}
+
+/// Whether Yarn keeps packages out of `node_modules`. The package's own
+/// `.yarnrc.yml` wins over the one at the app's root, but both must be valid.
+fn uses_yarn_pnp(ctx: PlannerContext, service: str, settings: ServiceConfig, manager: NodeManager) -> std.Result<bool, Issue> {
+    if !manager.is_berry() { return .Ok(false) }
+    let linker: Option<str> = .None
+    for file in node_project_files(settings) {
+        if !file.ends_with(".yarnrc.yml") { continue }
+        let .Some(fact) = ctx.files.lookup(file) else { continue }
+        if !fact.present { continue }
+        let source = ProjectSource { service: service.clone(), file: file.clone() }
+        let found = config.yaml_text_setting(fact.text, "nodeLinker") catch {
+            config.SettingProblem.NotYaml => return .Err(source.issue("Expected valid YAML.", "Fix the YAML syntax.")),
+            config.SettingProblem.NotMapping => return .Err(source.issue("Expected a YAML mapping.", "Put nodeLinker in a top-level mapping.")),
+            config.SettingProblem.NotText => return .Err(source.issue("Expected nodeLinker to be a string.", "Use \"pnp\", \"node-modules\", or \"pnpm\", or remove nodeLinker for the default.")),
+        }
+        if linker.is_none() { linker = found }
+    }
+    .Ok((linker ?? "pnp") == "pnp")
+}
+
+fn npm_integrity(manager: NodeManager) -> Option<plan.ServiceBuildAcquisitionNpmIntegrity> {
+    let (algorithm, hex) = integrity_parts(manager.integrity ?? return .None) ?? return .None
+    // Corepack hashes Yarn's own script; the npm package around it has another hash.
+    let file: Option<str> = if manager.is_berry() { .Some("bin/yarn.js") } else { .None }
+    .Some(match algorithm {
+        "sha224" => .Sha224 { value: plan.ServiceBuildAcquisitionNpmIntegritySha224 { hex, file } },
+        "sha256" => .Sha256 { value: plan.ServiceBuildAcquisitionNpmIntegritySha256 { hex, file } },
+        "sha384" => .Sha384 { value: plan.ServiceBuildAcquisitionNpmIntegritySha384 { hex, file } },
+        _ => .Sha512 { value: plan.ServiceBuildAcquisitionNpmIntegritySha512 { hex, file } },
+    })
+}
+
+fn NodeManager.destination(manager: NodeManager) -> str { "$NODE_MANAGER_ROOT/${manager.name}/${manager.version}" }
+
+/// Installs pnpm or Yarn from the npm package that Lando fetches on the host.
+fn NodeManager.build_step(manager: NodeManager) -> BuildStepSpec {
+    let package = if manager.is_berry() { "@yarnpkg/cli-dist" } else { manager.name.clone() }
+    let destination = manager.destination()
+    let exports = if manager.is_berry() { "YARN_IGNORE_PATH=1" }
+        else if manager.name == "yarn" { "YARN_IGNORE_PATH=1 SKIP_YARN_COREPACK_CHECK=1" }
+        else if manager.major() >= 11 { "pnpm_config_pm_on_fail=ignore" }
+        else { "npm_config_manage_package_manager_versions=false npm_config_package_manager_strict=false npm_config_package_manager_strict_version=false" }
+    let inputs = Map.new<str, std.json.Value>()
+    inputs.insert("launcher", json_str(NODE_MANAGER_LAUNCHER))
+    inputs.insert("sourcePolicy", json_str("npm-configured-registry-exact-v1"))
+    BuildStepSpec {
+        id: "service-lando.node:package-manager", phase: "build", user: .Some("root"), build_key_inputs: .Some(inputs),
+        acquisitions: .Some([.Npm { value: plan.ServiceBuildAcquisitionNpm {
+            name: package.clone(), version: manager.version.clone(), context_name: "node-package-manager",
+            destination: destination.clone(), integrity: npm_integrity(manager),
+        } }]),
+        command: .Argv { value: ["/usr/local/bin/node", "-e", node_manager_publisher(), "$destination/package", package,
+            manager.name.clone(), manager.version.clone(), "export $exports; "] },
+    }
+}
+
+fn NodeManager.provenance(manager: NodeManager) -> std.json.Value {
+    let fields: Vec<(str, std.json.Value)> = [
+        ("name", json_str(manager.name)), ("version", json_str(manager.version)),
+        ("sourcePath", json_str(manager.source_path)), ("sourceField", json_str(manager.source_field)),
+    ]
+    if manager.integrity is .Some(hash) { fields.push(("integrity", json_str(hash))) }
+    fields.push(("launcher", json_str(NODE_MANAGER_LAUNCHER)))
+    json_object(fields)
+}

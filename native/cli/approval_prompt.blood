@@ -8,8 +8,11 @@ fn approval_consent(inv: Invocation) -> ops.Consent needs { std.sys.Stdio } {
     if inv.format == "text" && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(2) { .Ask } else { .Unavailable }
 }
 
-fn approval_question(root: str, items: Vec<trust.ApprovalItem>) -> str {
-    let blocks: Vec<str> = ["${quote_project(root)} wants to use your computer:"]
+fn approval_question(root: str, items: Vec<trust.ApprovalItem>) -> str { approval_question_of(quote_project(root), root, items) }
+
+/// The question about the project in `root`, which the user knows as `name`.
+fn approval_question_of(name: str, root: str, items: Vec<trust.ApprovalItem>) -> str {
+    let blocks: Vec<str> = ["$name wants to use your computer:"]
     for item in items { blocks.push(item_text(item, root, { text => text.clone() })) }
     if approval_limits(items) is .Some(limits) { blocks.push(limits) }
     blocks.push(if items.len() == 1 { "Allow this? (y/N): " } else { "Allow all ${items.len()}? (y/N): " })

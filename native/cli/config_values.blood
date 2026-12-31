@@ -1,0 +1,103 @@
+namespace lando
+
+/// What a value written on the command line can mean, best guess first.
+/// An error says why it is not a value of the requested type.
+fn written_values(raw: str, kind: str) -> Result<Vec<std.json.Value>, str> {
+    let text = raw.trim()
+    let value: Result<std.json.Value, str> = match kind {
+        "string" => .Ok(.Str(raw.clone())),
+        "number" => match js_number(text) { .Some(number) => .Ok(number), .None => .Err("`$raw` is not a finite number.") },
+        "boolean" => match text {
+            "true" => .Ok(.Bool(true)), "false" => .Ok(.Bool(false)),
+            _ => .Err("`$raw` is not a boolean (expected `true` or `false`)."),
+        },
+        "json" => match try std.json.Value.parse(raw) {
+            .Ok(value) => .Ok(value), .Err(_) => .Err("`$raw` is not valid JSON: JSON Parse error: ${json_problem(text)}"),
+        },
+        "yaml" => yaml_value(raw),
+        _ => {
+            let written = std.json.Value.Str(raw.clone())
+            let .Ok(value) = yaml_value(raw) else { return .Ok([written]) }
+            return .Ok(match value { .Str(_) => [written], .Bool(_) if raw is "true" | "false" => [value, written], _ => [written, value] })
+        },
+    }
+    match value { .Ok(found) => .Ok([found]), .Err(message) => .Err(message) }
+}
+
+priv fn js_number(text: str) -> Option<std.json.Value> {
+    for (prefix, radix) in [("0x", 16u8), ("0o", 8u8), ("0b", 2u8)] {
+        if std.text.ascii_lower_str(text).starts_with(prefix) {
+            return .Some(std.json.Value.from_u64(std.num.parse_u64_radix(text[2..].clone(), radix) ?? return .None))
+        }
+    }
+    let numeric = std.bytes.of_str(text).all { b => std.text.is_ascii_digit(b) || b == '+' || b == '-' || b == '.' || b == 'e' || b == 'E' }
+    if text.is_empty() || !numeric {
+        return .None
+    }
+    let plain = if text.starts_with("+") { text[1..].clone() } else { text.clone() }
+    let value = std.num.parse_f64(plain) ?? return .None
+    if std.f64.is_finite(value) { .Some(landofile.json_number(value)) } else { .None }
+}
+
+priv fn json_problem(text: str) -> str {
+    if text.is_empty() { return "Unexpected EOF" }
+    let first = text.byte(0)
+    if first == '\'' { return "Single quotes (') are not allowed in JSON" }
+    if first == '"' { return "Unterminated string" }
+    if first == '{' { return "Expected '}'" }
+    if first == '[' { return if text.ends_with(",]") { "Unexpected comma at the end of array expression" } else { "Expected ']'" } }
+    if std.text.is_ascii_alpha(first) {
+        let end = 0u64
+        while end < text.len() && std.text.is_ascii_alnum(text.byte(end)) { end += 1 }
+        return "Unexpected identifier \"${text[..end]}\""
+    }
+    "Unable to parse JSON string"
+}
+
+priv fn yaml_value(raw: str) -> Result<std.json.Value, str> {
+    let rows = raw.split("\n")
+    for row in rows {
+        if row.starts_with("---") || row.starts_with("...") {
+            let rest = row[3..]
+            if rest.is_empty() || rest.starts_with(" ") || rest.starts_with("\t") || rest.starts_with("\r") {
+                return .Err("A config value is one YAML document without `---` or `...` markers.")
+            }
+        }
+    }
+    if has_yaml_tag(raw) {
+        return .Err("A config value cannot carry a YAML tag. Remove the tag, quote it inside the value, or pass `--type string` to store the text as written.")
+    }
+    let body = if rows.len() == 1 { "value: $raw\n" } else { "value:\n${std.text.join(["  $row" for row in rows], "\n")}\n" }
+    match edit_authored(body) {
+        .Some(doc) => .Ok(doc.get("value") ?? .Null),
+        .None => .Err("The value is not valid YAML."),
+    }
+}
+
+priv fn has_yaml_tag(raw: str) -> bool {
+    let quote = 0u8
+    let opens = true
+    for i in 0..raw.len() {
+        let c = raw.byte(i)
+        if quote != 0 { if c == quote { quote = 0 } }
+        else if opens && (c == '\'' || c == '"') { quote = c }
+        else if opens && c == '!' { return true }
+        opens = c == '[' || c == '{' || c == ',' || c == '\n' || c == ' ' && (opens || i > 0 && (raw.byte(i - 1) == ':' || raw.byte(i - 1) == '-'))
+    }
+    false
+}
+
+priv fn shown_values(raw: str, kind: str) -> str {
+    match written_values(raw, kind) {
+        .Ok(values) => std.text.join([value.encode() for value in values], " "), .Err(message) => message.clone(),
+    }
+}
+
+test "command line values keep what was typed" {
+    assert shown_values("7", "") == "\"7\" 7" && shown_values("true", "") == "true \"true\"" && shown_values("a b!", "") == "\"a b!\""
+    assert shown_values("{a: [1, x]}", "") == r#""{a: [1, x]}" {"a":[1,"x"]}"#
+    assert shown_values("a: 1\nb: 2", "yaml") == r#"{"a":1,"b":2}"#
+    assert shown_values("0x10", "number") == "16" && shown_values("+1.50", "number") == "1.5" && shown_values("1e400", "number").contains("not a finite")
+    assert shown_values("!x 1", "yaml").contains("YAML tag") && shown_values("'!x'", "yaml") == "\"!x\""
+    assert shown_values("--- 1", "yaml").contains("one YAML document") && shown_values("5", "boolean").contains("not a boolean")
+}
