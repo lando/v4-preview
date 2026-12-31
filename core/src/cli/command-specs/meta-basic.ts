@@ -113,6 +113,7 @@ export const metaConfigOptionsFromInput = (
   const source = stringFlag(specFlagsOf(input), "source");
   const opts = {
     ...parsed,
+    cwd: context.cwd,
     ...(source === "raw" || source === "resolved" ? { source } : {}),
     editorRunner:
       parsed.editor === undefined
@@ -130,7 +131,17 @@ export const metaConfigSpec: LandoCommandSpec<ConfigResult> = withMaskedSelectio
   validateInput: (input) => validateConfigInput("meta:config", input),
   redactionTokens: configRedactionTokens,
   run: Effect.fn("ConfigCommand.run")(function* (input: unknown) {
-    return yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
+    const result = yield* runConfig(metaConfigOptionsFromInput(input, yield* CliInvocation));
+    // A view carries host-event tokens attached by the operation; merge the name-based document
+    // tokens a view without them would compute, so neither set displaces the other.
+    if (!("config" in result) && !("raw" in result)) return result;
+    const attached = "redactionTokens" in result ? (result.redactionTokens ?? []) : [];
+    return {
+      ...result,
+      redactionTokens: [
+        ...new Set([...attached, ...configRedactionTokens({ ...result, redactionTokens: undefined })]),
+      ],
+    };
   }),
   render: (result) => presentConfigResult(result),
 });

@@ -48,6 +48,7 @@ import type { setupRouter } from "../lifecycle/routes.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { liveInventoryObservable, observeRuntime } from "../providers/runtime-observation.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
+import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { currentDataRoot } from "./data-root-scope.ts";
 import { admitGlobalRebuild } from "./global-activation.ts";
@@ -156,6 +157,7 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
     const { recordedPlan, bindings } = yield* prepareGlobalRebuildRecord(loaded.plan, prior);
     const events = yield* EventService;
     const builder = yield* BuildOrchestrator;
+    yield* registerPlanRedaction(loaded.plan);
 
     const { builtPlan, servicesRebuilt, credentialChanges } = yield* withGlobalLifecycleEvents(
       {

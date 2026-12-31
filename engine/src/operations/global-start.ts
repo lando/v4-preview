@@ -42,6 +42,7 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import type { setupRouter } from "../lifecycle/routes.ts";
+import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { type AdmittedGlobalStart, admitGlobalStart } from "./global-activation.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
 
@@ -116,6 +117,7 @@ export const launchGlobalStart: (
   function* (admission: AdmittedGlobalStart, signal?: AbortSignal) {
     const { loaded, router, preparedOverlays, verifyAdmission } = admission;
     const events = yield* EventService;
+    yield* registerPlanRedaction(loaded.plan);
 
     return yield* withGlobalLifecycleEvents(
       {

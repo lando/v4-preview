@@ -27,6 +27,7 @@ import {
   mergeLandofileRedactionValues,
   registerLandofileRedaction,
   registerResolvedLandofileRedaction,
+  withEventCommandRedaction,
 } from "../services/app-plan-redaction.ts";
 import { findDiscoveredLandofilePath, scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
 
@@ -74,8 +75,14 @@ const sourceValue = (value: unknown) =>
   }).pipe(Effect.flatMap(inspectionValue));
 
 /** Register tiers; only substring values travel on the command result. */
-const attachRedaction = Effect.fnUntraced(function* (...parts: LandofileRedactionValues[]) {
-  const values = yield* registerLandofileRedaction(mergeLandofileRedactionValues(...parts));
+const attachRedaction = Effect.fnUntraced(function* (
+  parts: readonly LandofileRedactionValues[],
+  documents: Iterable<unknown>,
+  appRoot: string,
+) {
+  const values = yield* registerLandofileRedaction(
+    yield* withEventCommandRedaction(mergeLandofileRedactionValues(...parts), documents, { appRoot }),
+  );
   return values.substring;
 });
 
@@ -146,7 +153,11 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
             ),
           ),
         );
-        const redactionTokens = yield* attachRedaction(...sourceValues);
+        const redactionTokens = yield* attachRedaction(
+          sourceValues,
+          acquired.sources.map(({ source }) => source.value),
+          appRoot,
+        );
         if (options.subcommand === "get")
           return {
             source,
@@ -166,7 +177,11 @@ export const appConfigView = Effect.fn("AppOperation.configView")(function* (opt
           Effect.map((authored) => collectAuthoredRedactionTokens(authored.value, authored.provenance)),
         ),
       );
-      const redactionTokens = yield* attachRedaction(...sourceValues);
+      const redactionTokens = yield* attachRedaction(
+        sourceValues,
+        [composed.merged.value, ...composed.documents.map(({ document }) => document)],
+        appRoot,
+      );
       const landofile = yield* sourceValue(composed.merged.value);
       if (selector === undefined)
         return {

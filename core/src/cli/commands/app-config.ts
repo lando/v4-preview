@@ -3,7 +3,11 @@ import { describeConfigKey } from "@lando/engine/config-write/key-schema";
 import { type AppConfigResult, AppConfigResultSchema } from "@lando/engine/operations/app-config-result";
 import { type AppConfigViewOptions, appConfigView } from "@lando/engine/operations/app-config-view";
 import * as Writes from "@lando/engine/operations/app-config-write";
-import { collectAuthoredRedactionTokens } from "@lando/engine/services/app-plan-redaction";
+import {
+  collectAuthoredRedactionTokens,
+  registerLandofileRedaction,
+  withEventCommandRedaction,
+} from "@lando/engine/services/app-plan-redaction";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { isPlainRecord } from "@lando/sdk/landofile";
@@ -386,15 +390,26 @@ export const appConfig = Effect.fn("AppConfig.run")(function* (options: AppConfi
         ...("layerFiles" in inspected ? { layerFiles: inspected.layerFiles } : {}),
       };
       if (!("source" in result) || result.source !== "resolved" || !("landofile" in result)) return result;
+      const root = (yield* findAppRoot(options.cwd)) ?? (yield* discoveryCwd());
       const hostEvents = yield* hostEventStatusesForPlan({
         name: result.app,
-        root: (yield* findAppRoot(options.cwd)) ?? (yield* discoveryCwd()),
+        root,
         services: result.landofile.services ?? {},
         primary: result.landofile.primary,
         uncertainPaths: "pendingPaths" in inspected ? inspected.pendingPaths : undefined,
         ...(result.landofile.events === undefined ? {} : { events: result.landofile.events }),
       });
-      return { ...result, ...(hostEvents.length === 0 ? {} : { hostEvents }) };
+      if (hostEvents.length === 0) return result;
+      // The attached statuses carry the global config's host steps, which the view's own
+      // tokens never saw; collect theirs before the result can print.
+      const values = yield* registerLandofileRedaction(
+        yield* withEventCommandRedaction(
+          { substring: result.redactionTokens, wholeToken: [], publicValues: new Set() },
+          [result.landofile, { hostEvents: { attached: hostEvents.map(({ step }) => step) } }],
+          { appRoot: root },
+        ),
+      );
+      return { ...result, hostEvents, redactionTokens: values.substring };
     }
     default: {
       const exhaustive: never = subcommand;

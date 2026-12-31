@@ -286,3 +286,10 @@ test("masks a registered value even where it is a count of tokens", () => {
   });
   expect(redactor.redactString("max_tokens=128000")).toBe(`max_tokens=${REDACTED}`);
 });
+
+test("collects finite numbers given to sensitive inputs, never booleans", () => {
+  const values = { pin: 123456, bundle: [7654321, true, { inner: 2222 }], note: 999999 };
+  expect(
+    collectSensitiveInputTokens(values, { pin: { sensitive: true }, bundle: { sensitive: true } }),
+  ).toEqual(["123456", "7654321", "2222"]);
+});

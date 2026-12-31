@@ -51,6 +51,7 @@ import { type ConfigWriteAttempt, configStore, editConfig, mutateConfig } from "
 import { type ConfigMasking, readConfigValue } from "../config-write/selector.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs";
 import type { ValueType } from "../config-write/write-core";
+import { registerLandofileRedaction, withEventCommandRedaction } from "../services/app-plan-redaction.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { GlobalConfigSources } from "../services/config.ts";
 
@@ -81,6 +82,8 @@ export interface ConfigOptions {
   readonly editor?: string;
   readonly configPath?: string;
   readonly editorRunner?: EditorRunner;
+  /** Working directory a bootstrap-none view resolves app plugins from, for host-step masking. */
+  readonly cwd?: string;
 }
 
 const ConfigValueResultSchema = Schema.Struct({
@@ -276,6 +279,20 @@ const hostEventsWriteError = (key: string, file: string): LandofileWriteValidati
   });
 
 export const configMasking: ConfigMasking = { policy: structuralRedaction(GlobalConfigView) };
+
+/** Sensitive values the global config's `hostEvents` steps give their commands, registered and carried on the result. */
+const hostEventRedactionTokens = (
+  document: unknown,
+  env: Readonly<Record<string, string | undefined>>,
+  cwd: string | undefined,
+) =>
+  withEventCommandRedaction({ substring: [], wholeToken: [], publicValues: new Set() }, [document], {
+    coldEnv: env,
+    ...(cwd === undefined ? {} : { coldCwd: cwd, appRoot: cwd }),
+  }).pipe(
+    Effect.flatMap(registerLandofileRedaction),
+    Effect.map((values) => values.substring),
+  );
 
 const unknownKeyError = (
   verb: "set" | "get",
@@ -487,9 +504,9 @@ export const describeConfig = Effect.fn("AppOperation.configDescribe")(function*
 export const config = Effect.fn("AppOperation.config")(function* (
   inputOptions: ConfigOptions = {},
 ): Effect.fn.Return<
-  | typeof ConfigMutationResultSchema.Type
-  | typeof ConfigValueResultSchema.Type
-  | typeof ConfigReadResultSchema.Type,
+  | (typeof ConfigMutationResultSchema.Type & { readonly redactionTokens?: readonly string[] })
+  | (typeof ConfigValueResultSchema.Type & { readonly redactionTokens?: readonly string[] })
+  | (typeof ConfigReadResultSchema.Type & { readonly redactionTokens?: readonly string[] }),
   | ConfigError
   | ConfigWriteConflictError
   | LandoCommandError
@@ -570,7 +587,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
     const raw = yield* inputs.sources.user
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
       : Effect.succeed({});
-    return key === undefined ? { raw, format } : yield* select(raw, key, configMasking);
+    const redactionTokens = yield* hostEventRedactionTokens(raw, inputs.env, options.cwd);
+    return key === undefined
+      ? { raw, format, redactionTokens }
+      : { ...(yield* select(raw, key, configMasking)), redactionTokens };
   }
   const path = parseValidationIssuePath(key ?? "") ?? [];
   const unknown = unknownConfigKey(path);
@@ -591,7 +611,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ),
   );
 
-  return key === undefined ? { config: merged, format } : yield* select(merged, key, configMasking);
+  const redactionTokens = yield* hostEventRedactionTokens(merged, inputs.env, options.cwd);
+  return key === undefined
+    ? { config: merged, format, redactionTokens }
+    : { ...(yield* select(merged, key, configMasking)), redactionTokens };
 });
 
 /** Every `meta:config` subcommand, including the schema-only `describe`. */

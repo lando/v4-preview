@@ -476,9 +476,11 @@ export const runAppEvent = Effect.fn("AppOperation.runEvent")(function* (
         );
         const values = yield* registerPlanRedaction(plan, envValues);
         const redactionTokens = [
-          ...(sources.directTokens ?? []),
-          ...values.substring,
-          ...collectRecords(sources.input),
+          ...new Set([
+            ...(sources.directTokens ?? []),
+            ...values.substring,
+            ...collectRecords(sources.input),
+          ]),
         ];
         yield* redactionOption.value.registerValues(redactionTokens);
         const scopeOptions = yield* diagnosticRedactionOptions(redactionTokens);
@@ -666,6 +668,8 @@ export const publishAndRunAppEvent = Effect.fnUntraced(function* (
   event: LandoEvent & ExpressionContext["event"],
 ) {
   const events = yield* EventService;
+  // The frame carries the whole plan, so its sensitive values register before it is published.
+  yield* registerPlanRedaction(plan);
   yield* events.publish(event);
   yield* runAppEvent(plan, name, event);
 });
@@ -676,6 +680,7 @@ export const publishAndRunPostAppEvent = Effect.fnUntraced(function* (
   event: LandoEvent & ExpressionContext["event"],
 ) {
   const events = yield* EventService;
+  yield* registerPlanRedaction(plan);
   yield* events.publish(event);
   return yield* runPostAppEvent(plan, name, event);
 });
