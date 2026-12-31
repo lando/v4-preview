@@ -350,6 +350,33 @@ export const findWorkspaceRepository = (host: InertGitHost, { path, token }: Wor
     }),
   );
 
+const isPinned = (info: BigIntStats | undefined, { rootIdentity }: GitWorktreePin) => {
+  if (info?.isDirectory() !== true) return false;
+  const { inode, birthtime } = pinIdentity(info);
+  return inode === rootIdentity.inode && birthtime === rootIdentity.birthtime;
+};
+
+/**
+ * What a removal finds at a workspace's path. The folder is the workspace when it is the pinned one and records
+ * the token. Without a pin, because the creation died before it was saved, the token alone decides.
+ */
+export const locateWorkspaceRepository = (host: InertGitHost, workspace: RemovedWorkspace) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { path, token, pin } = workspace;
+      const info = yield* gitFs(() => optionalStat(path), "Could not check the workspace folder.");
+      if (info === undefined) return { state: "absent" } as const;
+      const recorded = yield* recordsToken(path, token);
+      if (pin === undefined ? !recorded : !recorded && !isPinned(info, pin))
+        return { state: "foreign" } as const;
+      if (pin === undefined)
+        return { state: "created", pin: (yield* openGitWorktree(host, path)).pin } as const;
+      return recorded && isPinned(info, pin)
+        ? ({ state: "created", pin } as const)
+        : ({ state: "replaced" } as const);
+    }),
+  );
+
 /** Remove what an interrupted creation left beside `path`. A finished workspace is never touched. */
 export const discardUnfinishedWorkspace = (location: WorkspaceLocation) =>
   Effect.scoped(
@@ -454,6 +481,64 @@ const requireMoved = Effect.fnUntraced(function* (moved: FolderMove) {
   );
 });
 
+type RemovedWorkspace = WorkspaceLocation & { readonly pin?: GitWorktreePin };
+
+/** Put back a folder that a killed removal moved and did not verify. It can hold work made meanwhile. */
+const restoreRemovalFolder = Effect.fnUntraced(function* (
+  parent: OwnedDirectory,
+  { path, token, pin }: RemovedWorkspace,
+) {
+  const removal = removalFolder({ path, token });
+  const left = yield* parent.stat(basename(removal));
+  if (left === undefined) return;
+  if (pin === undefined ? !(yield* recordsToken(removal, token)) : !isPinned(left, pin))
+    return yield* keptWorkspace(removal, "It is not the folder Lando moved there.");
+  yield* putBack(parent, { path, token });
+});
+
+const putBack = (parent: OwnedDirectory, { path, token }: WorkspaceLocation) => {
+  const name = basename(path);
+  const removal = removalFolder({ path, token });
+  return Effect.gen(function* () {
+    if ((yield* parent.stat(name)) !== undefined)
+      return yield* repositoryError("path-conflict", `Something else is at ${JSON.stringify(path)}.`);
+    yield* requireMoved(yield* parent.move(basename(removal), parent, name));
+  }).pipe(
+    mapFailures((error) => keptWorkspace(removal, error.message)),
+    Effect.uninterruptible,
+  );
+};
+
+/**
+ * Put the workspace back in its place after a killed removal, so that it can be inspected again. The caller
+ * makes sure that no removal runs. Nothing happens when no removal was killed halfway.
+ */
+export const restoreWorkspaceRepository = (workspace: RemovedWorkspace) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const exists = yield* gitFs(
+        () => optionalStat(dirname(resolve(workspace.path))),
+        "Could not inspect the workspace's parent folder.",
+      );
+      if (exists === undefined) return;
+      const { parent: folder, target } = yield* resolveWorkspaceLocation(workspace.path);
+      const parent = yield* Effect.acquireRelease(openOwnedDirectory(folder), ({ close }) => close);
+      yield* restoreRemovalFolder(parent, { ...workspace, path: target });
+    }),
+  );
+
+/** The hidden folders that a removal or a creation left beside a workspace's path. */
+export const hiddenWorkspaceFolders = Effect.fnUntraced(function* (location: WorkspaceLocation) {
+  const exists = (path: string) =>
+    gitFs(() => optionalStat(path), "Could not check the workspace's hidden folders.").pipe(
+      Effect.map((info) => info !== undefined),
+    );
+  return {
+    removal: yield* exists(removalFolder(location)),
+    disposable: yield* exists(unfinishedFolder(location)),
+  };
+});
+
 /**
  * Delete the workspace that `pin` and `token` name. `check` decides whether it may go. It runs while the
  * folder is in its place, and any change after it started keeps the workspace.
@@ -476,11 +561,6 @@ export const removeWorkspaceRepository = Effect.fnUntraced(function* <E, R>({
   const removalName = basename(removal);
   const disposable = unfinishedFolder({ path, token });
   const disposableName = basename(disposable);
-  const isPinned = (info: BigIntStats | undefined) => {
-    if (info?.isDirectory() !== true) return false;
-    const { inode, birthtime } = pinIdentity(info);
-    return inode === pin.rootIdentity.inode && birthtime === pin.rootIdentity.birthtime;
-  };
   const named = (folder: string, action: string) =>
     mapFailures(
       (error: GitRepositoryError) =>
@@ -503,21 +583,9 @@ export const removeWorkspaceRepository = Effect.fnUntraced(function* <E, R>({
       const move = (from: string, to: string) =>
         Effect.flatMap(parent.move(from, parent, to), requireMoved).pipe(named(path, "move"));
       const dispose = parent.remove(disposableName).pipe(named(disposable, "delete"));
-      const putBack = Effect.gen(function* () {
-        if ((yield* parent.stat(name)) !== undefined)
-          return yield* repositoryError("path-conflict", `Something else is at ${JSON.stringify(path)}.`);
-        yield* requireMoved(yield* parent.move(removalName, parent, name));
-      }).pipe(
-        mapFailures((error) => keptWorkspace(removal, error.message)),
-        Effect.uninterruptible,
-      );
-      const left = yield* parent.stat(removalName);
-      if (left !== undefined) {
-        if (!isPinned(left)) return yield* keptWorkspace(removal, "It is not the folder Lando moved there.");
-        yield* putBack;
-      }
+      yield* restoreRemovalFolder(parent, { path, token, pin });
       yield* dispose;
-      const pinned = isPinned(yield* parent.stat(name));
+      const pinned = isPinned(yield* parent.stat(name), pin);
       const recorded = yield* recordsToken(yield* parent.childPath(name), token);
       if (!pinned && !recorded) return;
       if (!pinned || !recorded)
@@ -544,7 +612,7 @@ export const removeWorkspaceRepository = Effect.fnUntraced(function* <E, R>({
             Effect.exit,
           );
           if (Exit.isFailure(verified)) {
-            yield* putBack;
+            yield* putBack(parent, { path, token });
             return yield* verified;
           }
           yield* dispose;

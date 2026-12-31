@@ -284,7 +284,7 @@ const inspectRemovable = Effect.fnUntraced(function* (
       inspection.ignored.length === 0 &&
       inspection.operation === undefined &&
       inspection.blockedFilters.length !== 0 &&
-      inspection.changed.every((file) => inspection.blockedFilters.includes(file));
+      inspection.changed.every((file) => inspection.blockedFilters.some(({ path }) => path === file));
     return yield* onlyFiltered ? worktreeFilteredFiles(path) : worktreeFilesDirty(path);
   }
 });

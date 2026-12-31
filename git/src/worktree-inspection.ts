@@ -21,7 +21,7 @@ import {
   requireCommit,
   resolveCommit,
 } from "./worktree-pin.ts";
-import { readFilteredChanges, readStatus } from "./worktree-status.ts";
+import { type BlockedFilter, readFilteredChanges, readStatus } from "./worktree-status.ts";
 
 type Submodule = { readonly path: string; readonly state: "unpopulated" | "clean" | "changed" };
 type WorktreeState = {
@@ -34,7 +34,9 @@ type WorktreeState = {
   readonly submoduleMetadata: readonly string[];
   readonly links: readonly GitlinkChange[];
   readonly preservedFilters: ReadonlySet<string>;
-  readonly blockedFilters: readonly string[];
+  readonly blockedFilters: readonly BlockedFilter[];
+  /** Changed files that an index flag hides from Git, so `git add` skips them. */
+  readonly flagged: readonly string[];
   readonly index: Effect.Success<ReturnType<typeof copyWorktreeIndex>>;
   readonly view: Effect.Success<ReturnType<typeof openWorktreeView>>;
   readonly identity: string;
@@ -138,7 +140,8 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
         if (dirty || moved) changed.add(entry.path);
         for (const file of nested.untracked) untracked.add(`${entry.path}/${file}`);
         for (const file of nested.ignored) ignored.add(`${entry.path}/${file}`);
-        for (const file of nested.blockedFilters) blockedFilters.push(`${entry.path}/${file}`);
+        for (const { path: file, filter } of nested.blockedFilters)
+          blockedFilters.push({ path: `${entry.path}/${file}`, filter });
         submodules.push({ path, state: dirty || moved ? "changed" : "clean" }, ...nested.submodules);
         submoduleMetadata.push(...nested.submoduleMetadata);
         for (const folder of nested.nestedRepositories) submoduleRepositories.push(`${entry.path}/${folder}`);
@@ -189,6 +192,7 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
     links,
     preservedFilters: filters.preserved,
     blockedFilters,
+    flagged: index.flagged.filter((path) => changed.has(path)),
     index,
     view,
     identity: digest.digest("hex"),
@@ -210,6 +214,7 @@ const unfinishedOperation = Effect.fnUntraced(function* ({ pin, refs, config }: 
     return yield* named(name);
   });
   // A stopped rebase also names the commit it picked, so look for the rebase first.
+  if (yield* exists("rebase-apply/applying")) return "am";
   if ((yield* exists("rebase-merge")) || (yield* exists("rebase-apply"))) return "rebase";
   if (yield* namedOrFile("MERGE_HEAD")) return "merge";
   if (yield* namedOrFile("REVERT_HEAD")) return "revert";
@@ -244,7 +249,11 @@ const inspectWorktree = Effect.fnUntraced(function* <A>(
     changed: snapshot.changed.map(displayGitPath),
     untracked: snapshot.untracked.map(displayGitPath),
     ignored: snapshot.ignored.map(displayGitPath),
-    blockedFilters: snapshot.blockedFilters.map(displayGitPath),
+    blockedFilters: snapshot.blockedFilters.map(({ path, filter }) => ({
+      path: displayGitPath(path),
+      filter,
+    })),
+    flagged: snapshot.flagged.map(displayGitPath),
     nestedRepositories: snapshot.nestedRepositories.map(displayGitPath),
     submodules: snapshot.submodules.map(({ path, state }) => ({ path: displayGitPath(path), state })),
     submoduleMetadata: snapshot.submoduleMetadata.map(displayGitPath),

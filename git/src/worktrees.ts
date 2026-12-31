@@ -12,7 +12,11 @@ export { type WorktreePreflight, gitAddWorktree } from "./worktree-create.ts";
 export { requireWorktreeDestinationPath } from "./worktree-destination.ts";
 export { gitHeadInfo } from "./worktree-head.ts";
 export { verifyWorktreeIncarnation, worktreeIncarnation } from "./worktree-incarnation.ts";
-export { type ManagedWorktreeLocalProof, readWorktreeLocalForRemoval } from "./worktree-removal-files.ts";
+export {
+  type ManagedWorktreeLocalProof,
+  managedLocalReceipt,
+  readWorktreeLocalForRemoval,
+} from "./worktree-removal-files.ts";
 export { gitRemoveWorktree, recoverWorktreeRemoval, requireRemovableWorktree } from "./worktree-remove.ts";
 export type { GitWorktree } from "./worktree-repository.ts";
 

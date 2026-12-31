@@ -30,6 +30,7 @@
     "./transport": "./src/transport.ts",
     "./transport-error": "./src/transport-error.ts",
     "./workspace-fetch": "./src/workspace-fetch.ts",
+    "./workspace-removal": "./src/workspace-removal.ts",
     "./workspace-repository": "./src/workspace-repository.ts",
     "./worktree-inspection": "./src/worktree-inspection.ts",
     "./worktree-patch": "./src/worktree-patch.ts",

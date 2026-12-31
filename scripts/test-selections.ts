@@ -170,6 +170,7 @@ export const TEST_SELECTIONS = [
       "git/test/repository.test.ts",
       "git/test/staging.test.ts",
       "git/test/workspace-fetch.test.ts",
+      "git/test/workspace-removal.test.ts",
       "git/test/workspace-remove.test.ts",
       "git/test/workspace-repository.test.ts",
       "git/test/workspace-transfer.test.ts",
