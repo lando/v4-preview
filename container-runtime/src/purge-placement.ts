@@ -238,10 +238,8 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
           .remove(claimState, id)
           .pipe(mapFailures((cause) => failure(cause.message, cause.remediation))),
     });
-    const result =
-      found.kind === "reachable" && (selected !== undefined || proven.length === 0)
-        ? yield* found.sweep()
-        : emptyResult();
+    // Waiving records does not establish that an unverified but reachable store is empty.
+    const result = found.kind === "reachable" ? yield* found.sweep() : emptyResult();
     const proofFailure =
       result.proofFailure ??
       (selected === undefined && result.retained.length > 0 ? diagnosis(checked?.failure) : undefined);

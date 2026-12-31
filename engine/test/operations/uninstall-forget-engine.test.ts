@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { engineIdentityId } from "@lando/container-runtime/engine-identity";
 import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
@@ -315,7 +316,7 @@ test("a recorded symlink alias verifies by fingerprint without contacting its en
   expect(result.steps.some((entry) => entry.outcome === "failed")).toBe(false);
 });
 
-test("an unreadable identity refuses without blaming the recorded engine, and still takes a waiver", async () => {
+test.each([true, false])("an unreadable store only permits empty retirement (owned: %s)", async (owned) => {
   const roots = makeUninstallRoots("lando-uninstall-engines-unknown-");
   const access = { enforce: async () => undefined, verify: async () => undefined };
   const pluginId = "@lando/provider-podman";
@@ -343,8 +344,9 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
     extensions: {},
     engineIdentity: recorded,
   };
-  await Effect.runPromise(makeResourceOwnershipStore("podman", state, recorded).prepare(inventoryPlan));
-  let owned = true;
+  const inventory = makeResourceOwnershipStore("podman", state, recorded);
+  await Effect.runPromise(inventory.prepare(inventoryPlan));
+  const writes: string[] = [];
   const hook = (input: Parameters<ProviderPurgeHook>[0]) =>
     preflightRecordedPurge(
       { providerId: "podman", remediation: "Start the engine and retry.", env: {} },
@@ -355,6 +357,7 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
           info: Effect.die("Native Podman proof does not use /info"),
           request: ({ method, path }) =>
             Effect.sync(() => {
+              if (method !== "GET") writes.push(`${method} ${path}`);
               if (path.endsWith("/_ping")) return { status: 200, body: "" };
               if (path === markerPath) return { status: 503, body: "" };
               if (path.startsWith("/volumes")) return { status: 200, body: '{"Volumes":null}' };
@@ -378,10 +381,6 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
                     },
                   }),
                 };
-              if (method === "DELETE" && path.startsWith("/containers/here")) {
-                owned = false;
-                return { status: 204, body: "" };
-              }
               return { status: 200, body: "[]" };
             }),
         },
@@ -406,19 +405,31 @@ test("an unreadable identity refuses without blaming the recorded engine, and st
   const blocked = await Effect.runPromise(found?.sweep?.() ?? Effect.die("no sweep"));
   expect(blocked.retained.join(" ")).toContain("could not read its engine identity");
   expect(blocked.retained.join(" ")).not.toContain("cannot verify 1 recorded");
-  // A waiver still finishes the purge without reaching the engine.
-  const waived = await Effect.runPromise(
-    hook({
-      platform: "linux",
-      env: {},
-      dataRoot: roots.userDataRoot,
-      buildStore: "test",
-      forgetEngines: built.claims?.map((claim) => claim.id) ?? [],
-    }),
+  const result = await Effect.runPromise(
+    uninstall(
+      sandboxUninstallOptions(roots, {
+        purge: true,
+        yes: true,
+        forgetEngines: [engineIdentityId(recorded)],
+        prepareResourceCleanup: prepare,
+      }),
+    ),
   );
-  const forgotten = await Effect.runPromise(waived?.sweep?.() ?? Effect.die("no sweep"));
-  expect(forgotten.forgotten?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
-  expect(owned).toBe(true);
+  expect({ failed: result.failed, dataRootExists: existsSync(roots.userDataRoot) }).toEqual({
+    failed: owned,
+    dataRootExists: owned,
+  });
+  expect(result.forgottenEngines?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
+  expect(writes).toEqual([]);
+  const sweep = result.engines?.find((entry) => entry.provider === "podman")?.result;
+  expect(sweep).toMatchObject({ action: "swept", removed: [], failed: [] });
+  expect(sweep?.retained).toHaveLength(owned ? 1 : 0);
+  if (owned) {
+    expect(sweep).toMatchObject({
+      proofFailure: { provider: "podman", probe: "identity", reason: "http-error" },
+    });
+    expect(await Effect.runPromise(inventory.load(appRoot))).toBeUndefined();
+  }
 });
 
 /**
