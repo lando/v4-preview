@@ -1,4 +1,5 @@
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
+import { isDownloadError } from "@lando/http-client/downloader-errors";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { DownloadFetchError, RecipeSourceError, causeMessage } from "@lando/sdk/errors";
 import { displaySource } from "@lando/source-acquisition";
@@ -130,7 +131,7 @@ export const defaultNpmRegistryClient = (
         kind: auth ? "auth" : "download-failed",
         remediation: auth
           ? config.authRemediation(registry)
-          : cause instanceof DownloadFetchError
+          : isDownloadError(cause)
             ? redactText(cause.remediation, config)
             : "Check the tarball URL, network access, and certificate trust, then retry.",
       });

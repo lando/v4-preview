@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { HttpJsonOptions } from "@lando/engine/services/json-fetch";
-import { DownloadFetchError, RecipeSourceError } from "@lando/sdk/errors";
+import { DownloadFetchError, DownloadOfflineError, RecipeSourceError } from "@lando/sdk/errors";
 import { defaultNpmRegistryClient } from "../../src/recipes/npm-registry-client";
 import { loadNpmRegistryConfig, parseNpmRegistryConfig } from "../../src/recipes/npm-registry-config";
 
@@ -223,6 +223,34 @@ describe("npm registry requests", () => {
       kind: "download-failed",
       source: packageName,
       remediation: expect.stringContaining("wait 1 hour"),
+    });
+    expect(JSON.stringify(error)).not.toContain(token);
+  });
+
+  test("preserves redacted remediation for non-fetch Downloader errors on tarballs", async () => {
+    const client = defaultNpmRegistryClient({
+      fetchJson: async () => ({ status: 200, bytes: bytes(metadata) }),
+      snapshot: async () => config(),
+      archive: {
+        fetch: async () => {
+          throw new DownloadOfflineError({
+            message: `Offline miss (${token}).`,
+            urlOrigin: "https://npm.example.test",
+            remediation: `Disable offline mode or seed the cache (${token}).`,
+          });
+        },
+      },
+    });
+
+    const error = await client
+      .tarball({ packageName, dist: metadata.versions["1.0.0"].dist })
+      .catch((cause: unknown) => cause);
+
+    expect(error).toBeInstanceOf(RecipeSourceError);
+    expect(error).toMatchObject({
+      kind: "download-failed",
+      source: packageName,
+      remediation: expect.stringContaining("Disable offline mode"),
     });
     expect(JSON.stringify(error)).not.toContain(token);
   });

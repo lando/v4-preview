@@ -1,5 +1,5 @@
 /**
- * Bounded transient retry for one verified download, driven by `runProbe`.
+ * Bounded transient retry for one verified download, driven by `runProbeDetailed`.
  *
  * Each attempt is a complete scoped transfer (GET + body + verify + persist),
  * so a failed attempt's response, temp file, and file handle are released

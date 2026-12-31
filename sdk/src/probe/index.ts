@@ -74,9 +74,10 @@ export interface ClassifyFn {
 }
 
 /**
- * Schema for {@link ProbeSpec}. The `classify` function is intentionally not
- * part of the decoded wire form (functions are not serializable), so the schema
- * validates `id` and `policy` only; a decoded value omits `classify`.
+ * Schema for {@link ProbeSpec}. The `classify` and `requestedDelay` callbacks
+ * are intentionally not part of the decoded wire form (functions are not
+ * serializable), so the schema validates `id` and `policy` only; a decoded
+ * value omits both callbacks.
  */
 export const ProbeSpec = Schema.Struct({
   id: Schema.String,
