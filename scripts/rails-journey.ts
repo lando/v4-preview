@@ -5,6 +5,7 @@ import {
   type JourneyStep,
   type JourneyStepResult,
   evidenceFor,
+  journeyStepFailure,
   runJourneySteps,
   valueAfter,
   writeAcceptanceReport,
@@ -53,19 +54,8 @@ const stdoutHasUrl = (stdout: string): boolean => stdout.includes("http://") || 
 export const classifyRailsJourney = (
   steps: readonly RailsJourneyStepResult[],
 ): RailsJourneyClassification => {
-  if (steps.length !== RAILS_JOURNEY_STEP_IDS.length) {
-    return failed(`Expected ${RAILS_JOURNEY_STEP_IDS.length} steps, got ${steps.length}.`);
-  }
-
-  for (const [index, expectedId] of RAILS_JOURNEY_STEP_IDS.entries()) {
-    const step = steps[index];
-    if (step === undefined || step.id !== expectedId) {
-      return failed(`Step ${index} was not ${expectedId}.`);
-    }
-    if (step.exitCode !== 0) {
-      return failed(`Step ${expectedId} exited with code ${step.exitCode}.`);
-    }
-  }
+  const reason = journeyStepFailure(RAILS_JOURNEY_STEP_IDS, steps);
+  if (reason !== undefined) return failed(reason);
 
   const info = steps.find((step) => step.id === "info");
   if (info === undefined || !stdoutHasUrl(info.stdout)) {

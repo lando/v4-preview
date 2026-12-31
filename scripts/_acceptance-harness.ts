@@ -34,8 +34,29 @@ export type JourneyStep<Id extends string> = {
 export type JourneyStepResult<Id extends string> = {
   readonly id: Id;
   readonly exitCode: number;
+  readonly runnerError?: true;
   readonly stdout: string;
   readonly stderr: string;
+};
+
+/** The runner stops on failure, so a short report can still explain why it stopped. */
+export const journeyStepFailure = (
+  expected: readonly string[],
+  steps: readonly JourneyStepResult<string>[],
+): string | undefined => {
+  if (
+    steps.length > expected.length ||
+    (steps.length < expected.length && steps.every((step) => step.exitCode === 0))
+  ) {
+    return `Expected ${expected.length} steps, got ${steps.length}.`;
+  }
+  for (const [index, id] of expected.entries()) {
+    const step = steps[index];
+    if (step?.id !== id) return `Step ${index} was not ${id}.`;
+    if (step.runnerError) return `Could not run step ${id}.`;
+    if (step.exitCode !== 0) return `Step ${id} exited with code ${step.exitCode}.`;
+  }
+  return undefined;
 };
 
 export const evidenceFor = <Id extends string>(
@@ -73,7 +94,7 @@ export const runJourneySteps = async <Id extends string>(
       result = { id: step.id, exitCode, stdout, stderr };
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
-      result = { id: step.id, exitCode: 1, stdout: "", stderr: bounded(message) };
+      result = { id: step.id, exitCode: 1, runnerError: true, stdout: "", stderr: bounded(message) };
     }
     steps.push(result);
     if (result.exitCode !== 0) break;

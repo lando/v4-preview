@@ -64,6 +64,14 @@ describe("rails journey classification", () => {
     expect(classification).toEqual({ outcome: "passed", exitCode: 0 });
   });
 
+  test("reports the step count when a successful prefix is incomplete", () => {
+    expect(classifyRailsJourney(passingSteps().slice(0, 2))).toEqual({
+      outcome: "failed",
+      exitCode: 1,
+      reason: "Expected 6 steps, got 2.",
+    });
+  });
+
   test("classify fails when any step has non-zero exit even if others pass", () => {
     // Given: a passing journey except start exits 1.
     // When: classifyRailsJourney is called.
@@ -111,10 +119,7 @@ describe("rails journey module source", () => {
 });
 
 describe("rails journey runner", () => {
-  test("stops after failed init and still writes the JSON report", async () => {
-    // Given: a stub binary that fails init and records every invoked command.
-    // When: rails-journey.ts is run against that stub.
-    // Then: only init is invoked, the report is written, and classification is failed.
+  test("reports the failed init and its exit code without printing command output", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rails-journey-"));
     const trace = join(dir, "trace");
     const stub = join(dir, "lando-stub");
@@ -124,8 +129,9 @@ describe("rails journey runner", () => {
       stub,
       `#!/usr/bin/env bash
 echo "$1" >> "${trace}"
-if [ "$1" = "init" ]; then exit 1; fi
-exit 0
+echo "private stdout"
+echo "private stderr" >&2
+exit 37
 `,
     );
     await chmod(stub, 0o755);
@@ -144,7 +150,13 @@ exit 0
         readonly classification: RailsJourneyClassification;
         readonly steps: readonly RailsJourneyStepResult[];
       };
-      expect(written.classification.outcome).toBe("failed");
+      expect(written.classification).toEqual({
+        outcome: "failed",
+        exitCode: 1,
+        reason: "Step init exited with code 37.",
+      });
+      expect(await new Response(proc.stdout).json()).toEqual({ report, ...written.classification });
+      expect(await new Response(proc.stderr).text()).toBe("");
       expect(written.steps.map((step) => step.id)).toEqual(["init"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
