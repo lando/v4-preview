@@ -6,6 +6,7 @@ import {
   type AppPlanBase,
   BUILD_PREPARE_EXTENSION_KEY,
   BuildPrepareStamp,
+  type FileSyncSessionInfo,
   type FileSyncSessionRef,
 } from "@lando/sdk/schema";
 import type { FileSyncEngineShape, FileSyncError } from "@lando/sdk/services";
@@ -103,6 +104,32 @@ const runFileSyncSetup = Effect.fnUntraced(function* (engine: FileSyncEngineShap
   yield* tree.completeTask("setup", "File-sync setup complete");
 });
 
+/** Use the same diagnostic before a relaunch stops writers and when start reuses a session. */
+export const fileSyncSessionFailure = (engineId: string, session: FileSyncSessionInfo) => {
+  if (session.status !== "errored") return undefined;
+  const { service, mountKey, ref, conflictedPaths } = session;
+  if (conflictedPaths !== undefined) {
+    const detail = session.detail?.trim();
+    return new FileSyncDriftError({
+      engineId,
+      sessionRef: ref,
+      conflictedPaths,
+      message: `Existing file-sync session for ${service}/${mountKey} has unresolved synchronization conflicts${conflictedPaths.length > 0 ? `: ${conflictedPaths.join(", ")}` : ""}`,
+      remediation:
+        detail === undefined || detail.length === 0
+          ? `Preserve both file versions and inspect session ${ref} before resolving these conflicts. Retry start after the session is healthy.`
+          : `${detail} Retry start after the session is healthy.`,
+    });
+  }
+  return new FileSyncStartError({
+    engineId,
+    sessionSpec: session.spec,
+    message: `Existing file-sync session for ${service}/${mountKey} is ${session.status}`,
+    remediation:
+      session.detail ?? "Resolve the unhealthy session before retrying start. Lando has left it untouched.",
+  });
+};
+
 export const startFileSyncSessions = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   events: ProgressEmitter,
@@ -182,33 +209,8 @@ export const startFileSyncSessions = Effect.fnUntraced(function* (
                     }),
                   );
                 }
-                if (existingSession.status !== "running" && existingSession.status !== "paused") {
-                  if (existingSession.conflictedPaths !== undefined) {
-                    const detail = existingSession.detail?.trim();
-                    return yield* Effect.fail(
-                      new FileSyncDriftError({
-                        engineId: engine.id,
-                        sessionRef: existingSession.ref,
-                        conflictedPaths: existingSession.conflictedPaths,
-                        message: `Existing file-sync session for ${session.service}/${session.mountKey} has unresolved synchronization conflicts${existingSession.conflictedPaths.length > 0 ? `: ${existingSession.conflictedPaths.join(", ")}` : ""}`,
-                        remediation:
-                          detail === undefined || detail.length === 0
-                            ? `Preserve both file versions and inspect session ${existingSession.ref} before resolving these conflicts. Retry start after the session is healthy.`
-                            : `${detail} Retry start after the session is healthy.`,
-                      }),
-                    );
-                  }
-                  return yield* Effect.fail(
-                    new FileSyncStartError({
-                      engineId: engine.id,
-                      sessionSpec: session,
-                      message: `Existing file-sync session for ${session.service}/${session.mountKey} is ${existingSession.status}`,
-                      remediation:
-                        existingSession.detail ??
-                        "Resolve the unhealthy session before retrying start. Lando has left it untouched.",
-                    }),
-                  );
-                }
+                const failure = fileSyncSessionFailure(engine.id, existingSession);
+                if (failure !== undefined) return yield* Effect.fail(failure);
                 if (existingSession.status === "paused") {
                   yield* Effect.uninterruptibleMask(() =>
                     Effect.gen(function* () {

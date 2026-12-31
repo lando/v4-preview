@@ -4,6 +4,7 @@ import { FileSyncDriftError } from "@lando/sdk/errors";
 import {
   type AppPlan,
   type AppliedAppPlan,
+  type FileSyncSessionInfo,
   FileSyncSessionRef,
   PortablePath,
   ServiceName,
@@ -222,6 +223,104 @@ test.each([
     ),
   );
   expect(previewed).toMatchObject({ _tag: error._tag, message: error.message });
+});
+
+const haltedRelaunch = async (
+  options: { readonly late?: boolean; readonly conflictedPaths?: readonly string[] } = {},
+) => {
+  const mutations: string[] = [];
+  let sessions: FileSyncSessionInfo[] = [];
+  let observations = 0;
+  const harness = await Effect.runPromise(
+    recoveryHarness({
+      phase: "absent",
+      engineOverrides: options.late
+        ? {
+            // The first app inventory is healthy. The next read must catch the halt before stop.
+            listSessions: () =>
+              Effect.sync(() =>
+                observations++ === 0
+                  ? sessions.map((entry) => ({ ...entry, status: "running" as const }))
+                  : sessions,
+              ),
+          }
+        : {},
+      harnessOptions: {
+        plannedApp: desired,
+        appliedPlans: [desired],
+        resolveAppliedPlan: () => Effect.succeed(desired),
+        appliedFileSyncState: "accelerated",
+        onStop: ({ service }) => mutations.push(`stop:${service}`),
+        onDestroy: () => mutations.push("destroy"),
+        onApply: (wave) => {
+          mutations.push(...Object.keys(wave.services).map((service) => `apply:${service}`));
+        },
+      },
+    }),
+  );
+  sessions = harness.sessions;
+  const initial = sessions[0];
+  const spec = desired.fileSync[1]?.session;
+  if (initial === undefined || spec === undefined) throw new TypeError("missing sync fixtures");
+  harness.sessions.splice(
+    0,
+    1,
+    {
+      ...initial,
+      status: "errored",
+      detail: "Mutagen halted because the source was emptied.",
+      ...(options.conflictedPaths === undefined ? {} : { conflictedPaths: options.conflictedPaths }),
+    },
+    { ...initial, ...spec, spec, ref: FileSyncSessionRef.make("worker") },
+  );
+  return { ...harness, mutations };
+};
+
+for (const [name, relaunch] of [
+  ["restart", restartApp],
+  ["rebuild", rebuildApp],
+] as const) {
+  for (const [scope, options] of [
+    ["whole", {}],
+    ["selected", { services: [web.name] }],
+  ] as const) {
+    test.each([false, true])(
+      `${scope} ${name} refuses halted sync before changing containers (late: %p)`,
+      async (late) => {
+        const { layer, mutations, calls } = await haltedRelaunch({ late });
+        const failure = await Effect.runPromise(
+          relaunch(options, launch).pipe(Effect.flip, Effect.provide(layer)),
+        );
+        expect(failure).toMatchObject({
+          _tag: "FileSyncStartError",
+          remediation: "Mutagen halted because the source was emptied.",
+        });
+        expect(mutations).toEqual([]);
+        if (!late) expect(calls).toEqual([]);
+      },
+    );
+  }
+}
+
+test("restart preserves conflicting paths when refusing an errored sync", async () => {
+  const conflictedPaths = ["sites/default/settings.php", "vendor/autoload.php"];
+  const { layer, mutations, calls } = await haltedRelaunch({ conflictedPaths });
+  const failure = await Effect.runPromise(restartApp({}, launch).pipe(Effect.flip, Effect.provide(layer)));
+  expect(failure).toMatchObject({ _tag: "FileSyncDriftError", conflictedPaths });
+  expect({ mutations, calls }).toEqual({ mutations: [], calls: [] });
+});
+
+test.each([
+  ["restart", restartApp],
+  ["rebuild", rebuildApp],
+] as const)("selected %s leaves an unselected halted sync session alone", async (_, relaunch) => {
+  const { layer, mutations, calls, sessions } = await haltedRelaunch();
+  const halted = { ...sessions[0] };
+  await Effect.runPromise(relaunch({ services: [worker] }, launch).pipe(Effect.provide(layer)));
+  expect(mutations).toContain("apply:worker");
+  expect(mutations.filter((mutation) => !mutation.endsWith(":worker"))).toEqual([]);
+  expect(calls).not.toContain("terminate:old");
+  expect(sessions[0]).toEqual(halted);
 });
 
 test.each([false, true])(
