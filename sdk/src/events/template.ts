@@ -14,5 +14,7 @@ const outcome = Schema.Literals(["success", "failure", "interrupted"]).annotate(
 export const TemplateEvent = Schema.Union([
   Schema.TaggedStruct("pre-template-acquire", source),
   Schema.TaggedStruct("post-template-acquire", { ...source, outcome }),
+  Schema.TaggedStruct("pre-template-run", source),
+  Schema.TaggedStruct("post-template-run", { ...source, outcome }),
 ]).annotate({ description: "Template lifecycle events without source addresses, files or answers." });
 export type TemplateEvent = typeof TemplateEvent.Type;
