@@ -14,7 +14,6 @@ import {
 import type { AbsolutePath, WorkspaceRemoveResult } from "@lando/sdk/schema";
 import { type Cause, Effect, Ref, type Scope } from "effect";
 import { previewSnapshotCatalogs } from "../../operations/destroy-snapshots.ts";
-import type { HostInventory } from "../../operations/host-inventory.ts";
 import { ProjectApprovalPrompt } from "../../project-approval/authorize.ts";
 import { publishCommandWarnings } from "../../services/command-warnings.ts";
 import { makeEngineGitHost } from "../../services/git-host.ts";
@@ -33,7 +32,7 @@ import {
   attachFailureDirectory,
   makeLocalWorkspaceCapabilities,
 } from "./lifecycle.ts";
-import { workspaceRuntime } from "./observe.ts";
+import type { WorkspaceInventory } from "./observe.ts";
 import type { ProjectLocation } from "./project.ts";
 import {
   type Removal,
@@ -46,7 +45,7 @@ import {
   withRemovalTask,
 } from "./removal-folder.ts";
 import { destroyInside, ignoredEntries, judgeIgnored } from "./removal-judgement.ts";
-import { hasUnlistedVolumes, unreadableRuntime, workspaceResources } from "./remove.ts";
+import { hasUnlistedVolumes, requireKnownRuntime, workspaceResources } from "./remove.ts";
 import { startIsUnfinished, workspaceDrained } from "./stop.ts";
 
 export type RemoveWorkspaceOptions = WorkspacePowerOptions & {
@@ -92,8 +91,7 @@ const previewRemoval = Effect.fnUntraced(function* (
   const { root, folder } = yield* locateRemoval(removal, workspace);
   if (folder.state === "created") yield* refuseUndeletable(removal, workspace, root);
   const inventory = yield* removal.inventory;
-  const runtime = workspaceRuntime(inventory, root);
-  if (runtime === "unknown") return yield* refuse(removal, unreadableRuntime(name));
+  const runtime = yield* requireKnownRuntime(removal, workspace, inventory, root);
   if (folder.state === "created" && (yield* startIsUnfinished(root)) !== undefined) {
     const { advice, commands } = destroyInside(root, repository.root, " --keep-data");
     return yield* refuse(removal, {
@@ -105,7 +103,7 @@ const previewRemoval = Effect.fnUntraced(function* (
   }
 
   const { containers, volumes, recorded } = workspaceResources(inventory, root);
-  const volumesUnlisted = hasUnlistedVolumes(workspace, inventory);
+  const volumesUnlisted = yield* hasUnlistedVolumes(workspace, inventory, root);
   const hasApp = containers.length > 0 || volumes.length > 0 || volumesUnlisted || recorded;
   const base = {
     volumesUnlisted,
@@ -236,7 +234,7 @@ const invalidState = (message: string, remediation: string) =>
 export const removeWorkspace = <E, R>(
   location: ProjectLocation,
   options: RemoveWorkspaceOptions,
-  inventory: Effect.Effect<HostInventory, never, Scope.Scope>,
+  inventory: Effect.Effect<WorkspaceInventory, never, Scope.Scope>,
   confirm: (preview: RemovalPreview) => Effect.Effect<readonly string[], E, R>,
 ) =>
   Effect.scoped(

@@ -2,7 +2,6 @@ import type { InertGitHost } from "@lando/git/inert-git";
 import { annotateWorkspaceReceipt, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { AbsolutePath, WorkspaceReceipt } from "@lando/sdk/schema";
 import { type Cause, Effect, Exit, Schema, type Scope } from "effect";
-import type { HostInventory } from "../../operations/host-inventory.ts";
 import { startApp } from "../../operations/start.ts";
 import { ProjectApprovalPrompt } from "../../project-approval/authorize.ts";
 import { makeEngineGitHost } from "../../services/git-host.ts";
@@ -27,14 +26,14 @@ import { type WorktreeStart, authorizeStart, performActivate } from "./activate.
 import { checkoutEvidence, performCheckout } from "./checkout.ts";
 import { probeSource, quarantine, repository } from "./git.ts";
 import { sampleHeadroom } from "./headroom.ts";
-import { workspaceDetails, workspaceHead, workspaceObserver } from "./observe.ts";
+import { type WorkspaceInventory, workspaceDetails, workspaceHead, workspaceObserver } from "./observe.ts";
 import { type ProjectLocation, refuseCreateLocation } from "./project.ts";
 import type { Removal } from "./removal-folder.ts";
 import { destroyEvidence, guardRemoval, performDestroy, performPrune, pruneEvidence } from "./remove.ts";
 import { checkWorkspaceSource, validateWorkspaceName } from "./source-checks.ts";
 import { performStop, resolveStop, stopEvidence, workspaceDrained } from "./stop.ts";
 
-type Inventory = Effect.Effect<HostInventory, never, Scope.Scope>;
+type Inventory = Effect.Effect<WorkspaceInventory, never, Scope.Scope>;
 type LocalMutation = Extract<ClientMutation, { readonly method: "create" | "start" | "stop" }>;
 
 const failUnavailable = <A = never>(): Effect.Effect<A, WorkspaceCapabilityError, Scope.Scope> =>

@@ -2,11 +2,13 @@ import { resolveGitCommit } from "@lando/git/commits";
 import type { InertGitHost } from "@lando/git/inert-git";
 import type { GitRepositoryError } from "@lando/git/repository-error";
 import {
-  type AbsolutePath,
+  AbsolutePath,
+  ProviderId,
   clonedServiceParent,
   isActiveRunStatus,
   isIdleRunStatus,
 } from "@lando/sdk/schema";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Duration, Effect, Option, type Scope } from "effect";
 import {
   observePlanRoutes,
@@ -29,47 +31,104 @@ export type WorkspaceDetails = {
 
 const HEAD_TIMEOUT_MS = 5_000;
 
-export const workspaceRuntime = (inventory: HostInventory, root: string): WorkspaceObservation["runtime"] => {
-  const runtime = inventory.snapshots.flatMap((snapshot) =>
-    snapshot.services.filter(({ appRoot, app }) => appRoot === root && app !== "global"),
-  );
-  if (runtime.some(({ status }) => isActiveRunStatus(status))) return "running";
-  if (!runtime.every(({ status }) => isIdleRunStatus(status))) return "unknown";
-  if (inventory.providerIds.length === 0) return "unknown";
-  if (inventory.listError !== undefined || inventory.dataRootError !== undefined) return "unknown";
-
-  const holders = new Set<string>();
-  for (const plan of inventory.appliedPlans) {
-    if (exactUserPlan(plan, root)) holders.add(String(plan.provider));
-  }
-  for (const service of runtime) holders.add(String(service.providerId));
-
-  if (holders.size === 0) {
-    return inventory.appliedStateErrors.length > 0 ||
-      inventory.unobservedHoldingsFailures.length > 0 ||
-      inventory.newerVersionIssues.length > 0 ||
-      inventory.ownershipErrors.size > 0
-      ? "unknown"
-      : "absent";
-  }
-  const confirmed = new Set(inventory.confirmedProviderIds.map(String));
-  const idle = new Set(inventory.idleProviderIds.map(String));
-  return [...holders].some((providerId) => !confirmed.has(providerId) && !idle.has(providerId))
-    ? "unknown"
-    : "stopped";
+/** What every provider says, and which of the silent ones have something recorded for an app folder. */
+export type WorkspaceInventory = HostInventory & {
+  /**
+   * Of the providers that could not be observed or are not running, those whose records name this folder, or
+   * cannot be read. The others never held anything of its app.
+   */
+  readonly recordedAt: (root: string) => Effect.Effect<ReadonlySet<string>>;
 };
 
-export const workspaceDetails = Effect.fnUntraced(function* (inventory: HostInventory, root: string) {
-  const plans = inventory.appliedPlans.filter((plan) => exactUserPlan(plan, root));
-  const runtime = inventory.snapshots.flatMap((snapshot) =>
-    snapshot.services.filter(({ appRoot, app }) => appRoot === root && app !== "global"),
+export const withRecordedOwners = Effect.fnUntraced(function* (inventory: HostInventory) {
+  const { resourceOwnership } = yield* RuntimeProviderRegistry;
+  const silent = [
+    ...new Set([
+      ...inventory.unobservedHoldingsFailures.map(({ providerId }) => ProviderId.make(providerId)),
+      ...inventory.idleProviderIds,
+    ]),
+  ];
+  return {
+    ...inventory,
+    recordedAt: Effect.fnUntraced(function* (root: string) {
+      const recorded = yield* Effect.filter(silent, (id) =>
+        resourceOwnership === undefined
+          ? Effect.succeed(true)
+          : resourceOwnership(id, AbsolutePath.make(root)).pipe(
+              Effect.map(
+                (record) =>
+                  record !== undefined && (record.appIds.length > 0 || (record.members?.length ?? 0) > 0),
+              ),
+              Effect.orElseSucceed(() => true),
+            ),
+      );
+      return new Set(recorded.map(String));
+    }),
+  } satisfies WorkspaceInventory;
+});
+
+const workspaceServices = ({ snapshots }: HostInventory, root: string) =>
+  snapshots.flatMap(({ services }) =>
+    services.filter(({ appRoot, app }) => appRoot === root && app !== "global"),
   );
+
+/** The providers that hold the workspace's app, by its applied plan or its containers. */
+export const holderProviders = (inventory: HostInventory, root: string): ReadonlySet<string> =>
+  new Set([
+    ...inventory.appliedPlans.flatMap((plan) => (exactUserPlan(plan, root) ? [String(plan.provider)] : [])),
+    ...workspaceServices(inventory, root).map(({ providerId }) => String(providerId)),
+  ]);
+
+const silentHolders = (inventory: HostInventory, root: string) => {
+  const answered = new Set([...inventory.confirmedProviderIds, ...inventory.idleProviderIds].map(String));
+  return [...holderProviders(inventory, root)].filter((id) => !answered.has(id));
+};
+
+/** The providers that may hold something of the workspace's app and did not say what. */
+export const silentProviders = Effect.fnUntraced(function* (inventory: WorkspaceInventory, root: string) {
+  const recorded = yield* inventory.recordedAt(root);
+  const unobserved = inventory.unobservedHoldingsFailures.map(({ providerId }) => providerId);
+  // An applied state that cannot be read does not say whose it is, so it can be the one that is missing.
+  const unreadable =
+    holderProviders(inventory, root).size > 0
+      ? []
+      : [
+          ...inventory.appliedStateErrors.map(({ providerId }) => providerId),
+          ...inventory.newerVersionIssues.map(({ providerId }) => providerId),
+          ...inventory.ownershipErrors.keys(),
+        ];
+  return [
+    ...new Set([
+      ...silentHolders(inventory, root),
+      ...unobserved.filter((id) => recorded.has(id)),
+      ...unreadable.map(String),
+    ]),
+  ];
+});
+
+export const workspaceRuntime = Effect.fnUntraced(function* (
+  inventory: WorkspaceInventory,
+  root: string,
+): Effect.fn.Return<WorkspaceObservation["runtime"]> {
+  const services = workspaceServices(inventory, root);
+  if (services.some(({ status }) => isActiveRunStatus(status))) return "running";
+  if (!services.every(({ status }) => isIdleRunStatus(status))) return "unknown";
+  if (inventory.providerIds.length === 0) return "unknown";
+  if (inventory.listError !== undefined || inventory.dataRootError !== undefined) return "unknown";
+  if (holderProviders(inventory, root).size > 0)
+    return silentHolders(inventory, root).length > 0 ? "unknown" : "stopped";
+  return (yield* silentProviders(inventory, root)).length > 0 ? "unknown" : "absent";
+});
+
+export const workspaceDetails = Effect.fnUntraced(function* (inventory: WorkspaceInventory, root: string) {
+  const plans = inventory.appliedPlans.filter((plan) => exactUserPlan(plan, root));
+  const runtime = workspaceServices(inventory, root);
   const plan =
     plans.find((entry) => runtime.some((row) => row.providerId === entry.provider && row.app === entry.id)) ??
     plans[0];
 
   const routes = new Set<string>();
-  let routesUnknown = workspaceRuntime(inventory, root) === "unknown";
+  let routesUnknown = (yield* workspaceRuntime(inventory, root)) === "unknown";
   for (const entry of plans) {
     const routeEvidence = yield* observePlanRoutes(entry);
     const observations = runtime
@@ -104,7 +163,7 @@ export const workspaceDetails = Effect.fnUntraced(function* (inventory: HostInve
 export const workspaceObserver =
   (
     host: InertGitHost,
-    inventory: Effect.Effect<HostInventory, never, Scope.Scope>,
+    inventory: Effect.Effect<WorkspaceInventory, never, Scope.Scope>,
     drained?: (root: AbsolutePath, workspace: TargetWorkspace) => Effect.Effect<boolean>,
   ) =>
   (workspace: TargetWorkspace) =>
@@ -113,7 +172,7 @@ export const workspaceObserver =
       if (result._tag === "Failure") return { runtime: "unknown" };
       const root = result.success;
       if (root === undefined) return { runtime: "absent", drained: true };
-      const runtime = workspaceRuntime(yield* inventory, root);
+      const runtime = yield* workspaceRuntime(yield* inventory, root);
       return runtime === "stopped" || runtime === "absent"
         ? { runtime, drained: yield* drained?.(root, workspace) ?? Effect.succeed(false) }
         : { runtime };

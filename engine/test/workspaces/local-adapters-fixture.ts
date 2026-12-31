@@ -5,7 +5,7 @@ import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeDiskBackend, makeManagedFileService } from "@lando/managed-file/service";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { HostApprovalRequiredError, type ProxyError } from "@lando/sdk/errors";
+import { HostApprovalRequiredError, ProviderUnavailableError, type ProxyError } from "@lando/sdk/errors";
 import {
   AbsoluteContainerPath,
   AbsolutePath,
@@ -15,6 +15,7 @@ import {
   type FileSyncSessionInfo,
   LANDO_DATA_ROOT_LABEL,
   ProviderId,
+  type ResourceOwnership,
   ServiceName,
   appIdentityKey,
 } from "@lando/sdk/schema";
@@ -131,6 +132,13 @@ export type LocalFixtureOptions = {
   readonly beforeBringDown?: Effect.Effect<void, ProviderError>;
   /** The runtime is not running, so it lists neither services nor volumes. */
   readonly idle?: () => boolean;
+  /** A second provider that does not answer, or is not running, and what its records say about an app folder. */
+  readonly other?: {
+    readonly state: "unreachable" | "idle";
+    readonly records: (
+      root: AbsolutePath,
+    ) => Effect.Effect<ResourceOwnership | undefined, ProviderUnavailableError>;
+  };
   readonly beforeRemoveRoutes?: Effect.Effect<void, ProxyError>;
   readonly onEvent?: (event: LandoEvent) => void;
   readonly observeServices?: (
@@ -142,6 +150,8 @@ export type LocalFixtureOptions = {
     import("@lando/sdk/services").RuntimeProviderShape["inspectAppliedFileSync"]
   >;
 };
+
+const otherProviderId = ProviderId.make("other");
 
 const isStep = <S extends WorkspaceStep>(
   command: StepCommand<WorkspaceStep>,
@@ -279,6 +289,20 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
       ? {}
       : { inspectAppliedFileSync: options.inspectAppliedFileSync }),
   } as const;
+  const { other } = options;
+  const otherError = new ProviderUnavailableError({
+    providerId: otherProviderId,
+    operation: "getStatus",
+    message: "There is no socket.",
+    remediation: "Start it.",
+  });
+  const otherProvider = {
+    ...testProvider,
+    id: otherProviderId,
+    getStatus: Effect.suspend(() =>
+      other?.state === "idle" ? Effect.succeed({ state: "idle" as const }) : Effect.fail(otherError),
+    ),
+  };
   const router = makeTestRouterService();
   const home = join(parent, "home");
   const xdg = join(home, "xdg");
@@ -531,8 +555,15 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        list: Effect.succeed([provider.id]),
-        select: () => Effect.succeed(provider),
+        list: Effect.succeed([provider.id, ...(other === undefined ? [] : [otherProviderId])]),
+        select: (target) => Effect.succeed(target === otherProviderId ? otherProvider : provider),
+        ...(other === undefined
+          ? {}
+          : {
+              hasRecordedOwnership: (id: ProviderId) => Effect.succeed(id === otherProviderId),
+              resourceOwnership: (id: ProviderId, root: AbsolutePath) =>
+                id === otherProviderId ? other.records(root) : Effect.sync(() => ownership(root)),
+            }),
         observeRuntime: Effect.sync(() => {
           observeCalls += 1;
         }).pipe(
@@ -568,9 +599,24 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
                         }),
                   })),
                 },
+            ...(other === undefined
+              ? []
+              : [
+                  {
+                    providerId: otherProviderId,
+                    runtimeObservation:
+                      other.state === "idle"
+                        ? { state: "idle" as const }
+                        : { state: "unavailable" as const, error: otherError },
+                    appliedPlans: [],
+                    services: [],
+                    volumes: [],
+                  },
+                ]),
           ]),
         ),
-        appliedStateInventory: () => Effect.succeed({ plans: [...appliedPlans], unreadable: [] }),
+        appliedStateInventory: (id) =>
+          Effect.succeed({ plans: id === otherProviderId ? [] : [...appliedPlans], unreadable: [] }),
         divergent: {
           resolveAppliedPlan: (root, _app, lookup) =>
             Effect.sync(() => (lookup === "exact" ? recordedPlan(root) : undefined)),

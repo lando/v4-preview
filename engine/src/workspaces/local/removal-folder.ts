@@ -19,11 +19,11 @@ import { EventService } from "@lando/sdk/services";
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { Effect, Ref, type Scope } from "effect";
 import { withAppMutationLock } from "../../operations/app-mutation-lock.ts";
-import type { HostInventory } from "../../operations/host-inventory.ts";
 import { canonicalStopRoot } from "../../operations/stop-root.ts";
 import { isolationSlug, workspaceRef, workspacesFolder } from "../folder.ts";
 import type { TargetWorkspace } from "../state.ts";
 import { busy, inspectWorkspace } from "./fetch.ts";
+import type { WorkspaceInventory } from "./observe.ts";
 import {
   type NamedCommit,
   type RemovalRefusal,
@@ -52,7 +52,7 @@ type Approval = {
 /** One attempt at a removal, from its preview to its last step. */
 export type Removal = {
   readonly host: InertGitHost;
-  readonly inventory: Effect.Effect<HostInventory, never, Scope.Scope>;
+  readonly inventory: Effect.Effect<WorkspaceInventory, never, Scope.Scope>;
   /** The controller words a stored failure anew, so the command takes text and commands from here. */
   readonly refused: Ref.Ref<HeldFailure | undefined>;
   readonly approved: Ref.Ref<Approval>;

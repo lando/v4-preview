@@ -466,7 +466,7 @@ test("a runtime that stops answering before the app goes is not called a change,
       const requestId = refusal.receipt?.requestId ?? "";
       expect(refusal).toMatchObject({
         reason: "not-stopped",
-        message: expect.stringContaining("a provider did not answer"),
+        message: expect.stringContaining("it got no complete answer from provider test."),
         remediation: `lando doctor\n${again}`,
         receipt: { delivery: "unfinished", completed: [] },
       });

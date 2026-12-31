@@ -4,9 +4,8 @@ import { type WorkspaceUnavailableError, causeMessage } from "@lando/sdk/errors"
 import type { LandoCommandWarning, WorkspaceInfo } from "@lando/sdk/schema";
 import { HostEnvironment, type LandoPaths, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, type Scope } from "effect";
-import { type HostInventory, observeHostInventory } from "../operations/host-inventory.ts";
+import { observeHostInventory } from "../operations/host-inventory.ts";
 import { resolveProviderInventoryRegistry } from "../operations/provider-inventory-registry.ts";
-import { exactUserPlan } from "../operations/worktree-observation.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { makeEngineGitHost } from "../services/git-host.ts";
 import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
@@ -21,7 +20,15 @@ import {
   changeWorkspacePower,
   createWorkspace,
 } from "./local/lifecycle.ts";
-import { workspaceDetails, workspaceHead, workspaceObserver } from "./local/observe.ts";
+import {
+  type WorkspaceInventory,
+  holderProviders,
+  silentProviders,
+  withRecordedOwners,
+  workspaceDetails,
+  workspaceHead,
+  workspaceObserver,
+} from "./local/observe.ts";
 import type { ProjectLocation } from "./local/project.ts";
 import {
   type RemovalPreview,
@@ -42,12 +49,12 @@ export type {
   RemovedWorkspaceDetails,
 } from "./local/remove-workspace.ts";
 
-type Inventory = Effect.Effect<HostInventory, never, Scope.Scope>;
+type Inventory = Effect.Effect<WorkspaceInventory, never, Scope.Scope>;
 
 const failUnavailable = <A>(): Effect.Effect<A, WorkspaceUnavailableError, Scope.Scope> =>
   Effect.fail(unavailable());
 
-const emptyInventory = (listError: unknown): HostInventory => ({
+const emptyInventory = (listError: unknown): WorkspaceInventory => ({
   dataRoot: undefined,
   providerIds: [],
   snapshots: [],
@@ -59,6 +66,7 @@ const emptyInventory = (listError: unknown): HostInventory => ({
   ownershipErrors: new Map(),
   unobservedHoldingsFailures: [],
   recordedOwnershipFailures: [],
+  recordedAt: () => Effect.succeed(new Set()),
   dataRootError: undefined,
   listError,
 });
@@ -68,7 +76,7 @@ const inventoryEffect = Effect.fnUntraced(function* (
   retryCommand: string,
   env: Readonly<Record<string, string | undefined>>,
   paths: LandoPaths,
-): Effect.fn.Return<HostInventory, never, Scope.Scope> {
+): Effect.fn.Return<WorkspaceInventory, never, Scope.Scope> {
   const resolved = yield* Effect.result(
     resolveProviderInventoryRegistry(
       {
@@ -81,6 +89,7 @@ const inventoryEffect = Effect.fnUntraced(function* (
   );
   if (resolved._tag === "Failure") return emptyInventory(resolved.failure);
   return yield* observeHostInventory({ retryCommand }).pipe(
+    Effect.flatMap(withRecordedOwners),
     Effect.provideService(RuntimeProviderRegistry, resolved.success),
     Effect.provideService(PathsService, paths),
     Effect.provideService(HostEnvironment, env),
@@ -121,19 +130,6 @@ const warning = (providerId: string, cause: unknown, retryCommand: string): Land
   };
 };
 
-const holderProviders = (inventory: HostInventory, root: string): readonly string[] => {
-  const providers = new Set<string>();
-  for (const plan of inventory.appliedPlans) {
-    if (exactUserPlan(plan, root)) providers.add(String(plan.provider));
-  }
-  for (const snapshot of inventory.snapshots) {
-    for (const service of snapshot.services) {
-      if (service.appRoot === root && service.app !== "global") providers.add(String(service.providerId));
-    }
-  }
-  return [...providers];
-};
-
 const unconfirmed = { message: "Lando could not confirm whether this workspace is running." } as const;
 
 const warnUnconfirmed = Effect.fnUntraced(function* (
@@ -151,7 +147,16 @@ const warnUnconfirmed = Effect.fnUntraced(function* (
   const add = (providerId: string, cause: unknown) => {
     if (!warnings.has(providerId)) warnings.set(providerId, warning(providerId, cause, retryCommand));
   };
-  for (const item of snapshot.unobservedHoldingsFailures) add(String(item.providerId), item.error);
+  // A provider that has nothing of these workspaces is not why they could not be confirmed.
+  const silent = new Set(
+    (yield* Effect.forEach(pending, ({ directory }) =>
+      directory === undefined
+        ? Effect.succeed(snapshot.unobservedHoldingsFailures.map(({ providerId }) => providerId))
+        : silentProviders(snapshot, directory),
+    )).flat(),
+  );
+  for (const item of snapshot.unobservedHoldingsFailures)
+    if (silent.has(item.providerId)) add(String(item.providerId), item.error);
   for (const item of snapshot.appliedStateErrors) add(String(item.providerId), item.error);
   for (const item of snapshot.newerVersionIssues) add(String(item.providerId), item.error);
   for (const [providerId, error] of snapshot.ownershipErrors) add(String(providerId), error);
@@ -159,7 +164,7 @@ const warnUnconfirmed = Effect.fnUntraced(function* (
   if (snapshot.dataRootError !== undefined) add("all", snapshot.dataRootError);
 
   for (const row of pending) {
-    const holders = row.directory === undefined ? [] : holderProviders(snapshot, row.directory);
+    const holders = row.directory === undefined ? [] : [...holderProviders(snapshot, row.directory)];
     if (holders.length === 0) {
       // Without a holder, a provider that failed above is already the reason.
       if (warnings.size === 0) add("all", unconfirmed.message);

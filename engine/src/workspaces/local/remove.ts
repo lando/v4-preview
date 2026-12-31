@@ -21,7 +21,7 @@ import type {
 } from "../capabilities.ts";
 import { workspacesFolder } from "../folder.ts";
 import type { TargetWorkspace } from "../state.ts";
-import { workspaceRuntime } from "./observe.ts";
+import { type WorkspaceInventory, holderProviders, silentProviders, workspaceRuntime } from "./observe.ts";
 import {
   type Removal,
   bringHome,
@@ -50,24 +50,45 @@ export const workspaceResources = (inventory: HostInventory, root: string) => ({
   recorded: inventory.appliedPlans.some((plan) => exactUserPlan(plan, root)),
 });
 
-/** A runtime that is not running lists no volumes, and a removal starts it to delete them. */
-export const hasUnlistedVolumes = ({ checkout }: TargetWorkspace, { idleProviderIds }: HostInventory) =>
-  checkout !== undefined && idleProviderIds.length > 0;
+/** A runtime that is not running lists no volumes, and a removal starts it to delete the app's. */
+export const hasUnlistedVolumes = Effect.fnUntraced(function* (
+  { checkout }: TargetWorkspace,
+  inventory: WorkspaceInventory,
+  root: string,
+) {
+  if (checkout === undefined) return false;
+  const holders = holderProviders(inventory, root);
+  const recorded = yield* inventory.recordedAt(root);
+  return inventory.idleProviderIds.some((id) => holders.has(id) || recorded.has(id));
+});
 
-export const unreadableRuntime = (name: string) => ({
-  reason: "not-stopped" as const,
-  message: `Lando could not check whether workspace ${name} is stopped, because a provider did not answer.`,
-  items: [],
-  commands: ["lando doctor"],
+/** Refuses while a provider that may hold something of the app is silent: the removal could not delete it. */
+export const requireKnownRuntime = Effect.fnUntraced(function* (
+  removal: Removal,
+  { name }: TargetWorkspace,
+  inventory: WorkspaceInventory,
+  root: string,
+) {
+  const runtime = yield* workspaceRuntime(inventory, root);
+  const silent = yield* silentProviders(inventory, root);
+  if (runtime !== "unknown" && silent.length === 0) return runtime;
+  const from = silent.length === 0 ? "a provider" : `provider ${silent.join(", ")}`;
+  return yield* refuse(removal, {
+    reason: "not-stopped",
+    message: `Lando could not check whether workspace ${name} is stopped, because it got no complete answer from ${from}.`,
+    items: [],
+    commands: ["lando doctor"],
+  });
 });
 
 const refuseResources = Effect.fnUntraced(function* (
   removal: Removal,
-  { name, repository }: TargetWorkspace,
+  workspace: TargetWorkspace,
   { root, folder }: Pick<Effect.Success<ReturnType<typeof locateRemoval>>, "root" | "folder">,
 ) {
+  const { name, repository } = workspace;
   const inventory = yield* removal.inventory;
-  if (workspaceRuntime(inventory, root) === "unknown") return yield* refuse(removal, unreadableRuntime(name));
+  yield* requireKnownRuntime(removal, workspace, inventory, root);
   const { containers, volumes, recorded } = workspaceResources(inventory, root);
   if (containers.length === 0 && volumes.length === 0 && !recorded) return;
   const items = [
@@ -162,10 +183,9 @@ export const performDestroy = Effect.fnUntraced(function* (
       yield* Ref.update(removal.progress, (progress) => (progress === "new" ? "checking" : progress));
       const place = yield* repeatGuard(removal, command);
       const inventory = yield* removal.inventory;
-      const runtime = workspaceRuntime(inventory, root);
-      if (runtime === "unknown") return yield* refuse(removal, unreadableRuntime(workspace.name));
+      const runtime = yield* requireKnownRuntime(removal, workspace, inventory, root);
       const { volumes } = workspaceResources(inventory, root);
-      const unlisted = hasUnlistedVolumes(workspace, inventory);
+      const unlisted = yield* hasUnlistedVolumes(workspace, inventory, root);
       const approved = yield* Ref.get(removal.approved);
       if (
         !approved.volumesUnlisted &&

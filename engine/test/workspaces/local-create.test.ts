@@ -16,11 +16,10 @@ import {
 import { AbsolutePath, AppId, ProviderId, ServiceName, WorkspaceReceipt } from "@lando/sdk/schema";
 import { ProcessRunner, StateStore } from "@lando/sdk/services";
 import { Deferred, Effect, Exit, Fiber } from "effect";
-import type { HostInventory } from "../../src/operations/host-inventory.ts";
 import { projectTypeScriptApprovalLayer } from "../../src/project-approval/typescript.ts";
 import { workspaceClient } from "../../src/workspaces/client.ts";
 import { workspaceFolder } from "../../src/workspaces/folder.ts";
-import { workspaceObserver } from "../../src/workspaces/local/observe.ts";
+import { type WorkspaceInventory, workspaceObserver } from "../../src/workspaces/local/observe.ts";
 import { type CreateWorkspaceOptions, openLocalWorkspaces, whereAmI } from "../../src/workspaces/local.ts";
 import { type LocalFixture, withLocalFixture } from "./local-adapters-fixture.ts";
 
@@ -66,7 +65,7 @@ const clientRequestId = async (fixture: LocalFixture) => {
   return request.requestId;
 };
 
-const runningInventory = (root: string): HostInventory => {
+const runningInventory = (root: string): WorkspaceInventory => {
   const providerId = ProviderId.make("test");
   const base = {
     app: AppId.make("shop-workspace"),
@@ -97,6 +96,7 @@ const runningInventory = (root: string): HostInventory => {
     recordedOwnershipFailures: [],
     dataRootError: undefined,
     listError: undefined,
+    recordedAt: () => Effect.succeed(new Set()),
   };
 };
 
@@ -496,7 +496,7 @@ test("no-pin observe checks runtime only for a verified checkout", () =>
   withLocalFixture({}, async (fixture) => {
     const workspace = fixture.workspaceState();
     const path = workspaceFolder(fixture.projectRoot, fixture.workspaceName, fixture.workspaceId);
-    const observe = (inventory: Effect.Effect<HostInventory>) =>
+    const observe = (inventory: Effect.Effect<WorkspaceInventory>) =>
       Effect.runPromise(Effect.scoped(workspaceObserver(fixture.host, inventory)(workspace)));
     const never = Effect.die(new Error("The inventory must not be observed without a verified folder."));
     expect(await observe(never)).toEqual({

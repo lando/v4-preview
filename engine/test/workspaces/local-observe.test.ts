@@ -20,10 +20,14 @@ import {
 } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeServicePlanFixture, makeTestRouterService } from "@lando/sdk/test";
 import { Effect } from "effect";
-import type { HostInventory } from "../../src/operations/host-inventory.ts";
 import { makeEngineGitHost } from "../../src/services/git-host.ts";
 import type { WorkspaceObservation } from "../../src/workspaces/capabilities.ts";
-import { workspaceDetails, workspaceHead, workspaceRuntime } from "../../src/workspaces/local/observe.ts";
+import {
+  type WorkspaceInventory,
+  workspaceDetails,
+  workspaceHead,
+  workspaceRuntime,
+} from "../../src/workspaces/local/observe.ts";
 import { unavailable } from "../../src/workspaces/receipts.ts";
 import { reconcileRecord } from "../../src/workspaces/settlement.ts";
 import type { TargetState, TargetWorkspace } from "../../src/workspaces/state.ts";
@@ -33,7 +37,7 @@ import { scope, targetStateFor, withLocalRoot } from "./local-fixture.ts";
 
 const providerId = ProviderId.make("lando");
 
-const emptyInventory = (overrides: Partial<HostInventory> = {}): HostInventory => ({
+const emptyInventory = (overrides: Partial<WorkspaceInventory> = {}): WorkspaceInventory => ({
   dataRoot: "/data",
   providerIds: [providerId],
   snapshots: [],
@@ -47,6 +51,7 @@ const emptyInventory = (overrides: Partial<HostInventory> = {}): HostInventory =
   recordedOwnershipFailures: [],
   dataRootError: undefined,
   listError: undefined,
+  recordedAt: () => Effect.succeed(new Set()),
   ...overrides,
 });
 
@@ -107,7 +112,7 @@ test.each([
     snapshots: [snapshot([serviceRow(status)])],
     confirmedProviderIds: [providerId],
   });
-  expect(workspaceRuntime(inventory, root)).toBe(expected);
+  expect(Effect.runSync(workspaceRuntime(inventory, root))).toBe(expected);
 });
 
 test("workspaceRuntime ignores a global service and reports absent without holders or failures", () => {
@@ -115,14 +120,14 @@ test("workspaceRuntime ignores a global service and reports absent without holde
     snapshots: [snapshot([serviceRow("running", { app: AppId.make("global") })])],
     confirmedProviderIds: [providerId],
   });
-  expect(workspaceRuntime(inventory, root)).toBe("absent");
+  expect(Effect.runSync(workspaceRuntime(inventory, root))).toBe("absent");
 });
 
 test.each([
   ["listError", emptyInventory({ listError: new Error("provider list failed") })],
   ["dataRootError", emptyInventory({ dataRootError: new Error("data root unreadable") })],
 ])("workspaceRuntime reports unknown when %s is set", (_name, inventory) => {
-  expect(workspaceRuntime(inventory, root)).toBe("unknown");
+  expect(Effect.runSync(workspaceRuntime(inventory, root))).toBe("unknown");
 });
 
 test.each([
@@ -139,6 +144,7 @@ test.each([
           error: unavailableError("silent"),
         },
       ],
+      recordedAt: () => Effect.succeed(new Set(["lando"])),
     },
   ],
   [
@@ -160,14 +166,14 @@ test.each([
   ],
   ["ownershipErrors", { ownershipErrors: new Map([[providerId, unavailableError("ownership")]]) }],
 ])("workspaceRuntime reports unknown with no holders and %s", (_name, failure) => {
-  expect(workspaceRuntime(emptyInventory(failure), root)).toBe("unknown");
+  expect(Effect.runSync(workspaceRuntime(emptyInventory(failure), root))).toBe("unknown");
 });
 
 test.each([
   ["no provider installed", emptyInventory({ providerIds: [] }), "unknown"],
   ["no holders and no failures", emptyInventory(), "absent"],
 ] as const)("workspaceRuntime reports %s", (_name, inventory, expected) => {
-  expect(workspaceRuntime(inventory, root)).toBe(expected);
+  expect(Effect.runSync(workspaceRuntime(inventory, root))).toBe(expected);
 });
 
 test.each([
@@ -180,7 +186,7 @@ test.each([
     confirmedProviderIds: confirmed,
     idleProviderIds: name === "idle" ? [providerId] : [],
   });
-  expect(workspaceRuntime(inventory, root)).toBe(expected);
+  expect(Effect.runSync(workspaceRuntime(inventory, root))).toBe(expected);
 });
 
 test.each([
@@ -191,11 +197,13 @@ test.each([
     snapshots: [snapshot([serviceRow()])],
     confirmedProviderIds: confirmed,
   });
-  expect(workspaceRuntime(inventory, root)).toBe(expected);
+  expect(Effect.runSync(workspaceRuntime(inventory, root))).toBe(expected);
 });
 
 test("workspaceRuntime ignores an applied plan at another root", () => {
-  expect(workspaceRuntime(emptyInventory({ appliedPlans: [planAt("/elsewhere")] }), root)).toBe("absent");
+  expect(
+    Effect.runSync(workspaceRuntime(emptyInventory({ appliedPlans: [planAt("/elsewhere")] }), root)),
+  ).toBe("absent");
 });
 
 const routedPlan = (path: string) => {
