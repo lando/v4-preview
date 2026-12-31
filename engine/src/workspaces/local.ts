@@ -13,6 +13,7 @@ import type { WorkspaceGitCapability, WorkspaceLifecycleCapability } from "./cap
 import { workspaceClient } from "./client.ts";
 import type { RecordedWorkspace } from "./client-list.ts";
 import type { WorkspaceScope } from "./intent.ts";
+import { type ExportWorkspaceOptions, exportWorkspace } from "./local/export.ts";
 import { fetchWorkspace } from "./local/fetch.ts";
 import {
   type CreateWorkspaceOptions,
@@ -292,7 +293,7 @@ const fetchFromWorkspace = Effect.fnUntraced(function* (projectRoot: string, sel
 export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
   const paths = yield* PathsService;
   const env = (yield* resolveScopedHostEnv()) ?? {};
-  const inventory = (method: "create" | "start" | "stop" | "remove") =>
+  const inventory = (method: "create" | "start" | "stop" | "remove" | "export") =>
     inventoryEffect(`apps:workspace:${method}`, "lando workspace:list", env, paths);
   return {
     create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory("create")),
@@ -301,6 +302,23 @@ export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (
     stop: (options: WorkspacePowerOptions) =>
       changeWorkspacePower(location.projectRoot, { method: "stop", ...options }, inventory("stop")),
     fetch: (selector: string) => fetchFromWorkspace(location.projectRoot, selector),
+    export: (selector: string, options: ExportWorkspaceOptions) =>
+      Effect.scoped(
+        resolveProviderInventoryRegistry(
+          {
+            commandId: "apps:workspace:export",
+            retryCommand: "lando workspace:list",
+            plugins: { policy: "discovery", discovery: { app: false } },
+          },
+          env,
+        ).pipe(
+          Effect.flatMap((registry) =>
+            exportWorkspace(location.projectRoot, selector, options, inventory("export")).pipe(
+              Effect.provideService(RuntimeProviderRegistry, registry),
+            ),
+          ),
+        ),
+      ),
     remove: <E, R>(
       options: RemoveWorkspaceOptions,
       confirm: (preview: RemovalPreview) => Effect.Effect<readonly string[], E, R>,
