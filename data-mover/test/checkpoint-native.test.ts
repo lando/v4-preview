@@ -370,7 +370,18 @@ test.each(["before", "after", "receipt", "unlink"] as const)(
       runtime.listed = false;
       const retry = resolveCheckpointRemoval(f.owner, checkpoint.id).pipe(Effect.flatMap(deleteCheckpoint));
       if (point !== "unlink") {
-        expect(await run(retry.pipe(Effect.flip))).toMatchObject({ operation: "inspectVolumeSnapshot" });
+        const resume = deleteCheckpoint(checkpoint, {
+          resume: true,
+          onRetired: () => expect.unreachable(),
+          onComplete: () => expect.unreachable(),
+        });
+        for (const attempt of [retry, resume]) {
+          expect(await run(attempt.pipe(Effect.flip))).toMatchObject({
+            operation: "inspectVolumeSnapshot",
+            message: expect.stringContaining(checkpoint.id),
+            remediation: expect.stringContaining("An empty listing cannot confirm deletion"),
+          });
+        }
         expect(await Bun.file(journal).exists()).toBe(true);
         expect((await run(readSnapshot(f, handle)))?.checkpointRefs).toEqual([checkpoint.id]);
         expect(removed).toHaveLength(point === "before" ? 0 : 1);
@@ -391,6 +402,30 @@ test.each(["before", "after", "receipt", "unlink"] as const)(
       if (point === "unlink") expect(f.artifacts.get("image")?.digest).toBe("replacement");
     }),
 );
+
+test("a newly available inspector cannot prove unbound deletion on an empty engine", () =>
+  withCatalog(async (f) => {
+    const { run, checkpoint, handle, runtime, removed, journal } = await fixture(f, "listing");
+    await run(publishCheckpoint(checkpoint));
+    runtime.interrupt = true;
+    expect(Exit.hasInterrupts(await run(deleteCheckpoint(checkpoint).pipe(Effect.exit)))).toBe(true);
+    const inspector = f.provider({
+      inspectVolumeSnapshot: () => Effect.succeed({ status: "absent", engine: foreign }),
+    });
+    const retry = deleteCheckpoint(checkpoint).pipe(
+      Effect.provideService(
+        RuntimeProviderRegistry,
+        makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(inspector) }),
+      ),
+    );
+    expect(await run(retry.pipe(Effect.flip))).toMatchObject({
+      operation: "inspectVolumeSnapshot",
+      remediation: expect.stringContaining("no recorded engine"),
+    });
+    expect(await Bun.file(journal).exists()).toBe(true);
+    expect((await run(readSnapshot(f, handle)))?.checkpointRefs).toEqual([checkpoint.id]);
+    expect(removed).toHaveLength(1);
+  }));
 
 test("a changed receipt cannot authorize another delete or a new checkpoint pin", () =>
   withCatalog(async (f) => {
@@ -413,7 +448,10 @@ test("a changed receipt cannot authorize another delete or a new checkpoint pin"
       onRetired: (id) => expect(id).toBe(checkpoint.id),
       onComplete: (id) => expect(id).toBe(checkpoint.id),
     });
-    expect(await run(resume.pipe(Effect.flip))).toMatchObject({ operation: "inspectVolumeSnapshot" });
+    expect(await run(resume.pipe(Effect.flip))).toMatchObject({
+      operation: "inspectVolumeSnapshot",
+      remediation: expect.stringContaining("Reconnecting cannot repair"),
+    });
     const direct = DataMover.use((mover) => mover.removeSnapshot(handle));
     expect(await run(direct.pipe(Effect.flip))).toMatchObject({ operation: "verify-sidecar" });
     expect(await Bun.file(journal).exists()).toBe(true);

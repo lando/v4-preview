@@ -1887,6 +1887,28 @@ Flags:
 | --- | --- |
 | `--shell` | Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `sh`, `bash`, `zsh`, `ksh`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
 
+## `lando meta:snapshots:forget`
+
+Forget one standalone managed snapshot record in this app without checking or deleting its image.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Aliases: `lando snapshots:forget`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `id` | Exact snapshot ID, never a label. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--dry-run` | Preview the record and image protection that would be released. |
+| `--store` | Exact snapshot store name. |
+| `--yes, -y` | Release this record's protection without prompting. The image may remain. |
+
 ## `lando meta:snapshots:gc`
 
 Inspect orphaned native volume snapshots.

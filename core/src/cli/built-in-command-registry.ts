@@ -192,6 +192,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "meta:recipes:validate": () => loadMetaRecipes().then((m) => m.metaRecipesValidateSpec),
   "meta:setup": () => loadMetaSetup().then((m) => m.setupSpec),
   "meta:shellenv": () => loadMetaBasic().then((m) => m.shellenvSpec),
+  "meta:snapshots:forget": () => loadMetaBasic().then((m) => m.metaSnapshotsForgetSpec),
   "meta:snapshots:gc": () => loadMetaBasic().then((m) => m.metaSnapshotsGcSpec),
   "meta:sources:gc": () => loadMetaBasic().then((m) => m.metaSourcesGcSpec),
   "meta:uninstall": () => loadMetaBasic().then((m) => m.metaUninstallSpec),

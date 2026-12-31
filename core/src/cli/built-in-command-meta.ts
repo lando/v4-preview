@@ -2266,6 +2266,29 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "meta:snapshots:forget",
+    destructive: "when-needed",
+    namespace: "meta",
+    summary:
+      "Forget one standalone managed snapshot record in this app without checking or deleting its image.",
+    bootstrap: "minimal",
+    embeddingExempt: {
+      reason: "Releasing snapshot protection requires a separate native CLI invocation.",
+      remediation:
+        "Review the record with `lando snapshots:forget ID --store STORE --dry-run` from its app folder.",
+    },
+    topLevelAlias: "snapshots:forget",
+    aliases: ["snapshots:forget"],
+    args: { id: Args.string({ description: "Exact snapshot ID, never a label.", required: true }) },
+    flags: {
+      store: Flags.string({ description: "Exact snapshot store name.", required: true }),
+      "dry-run": Flags.boolean({
+        description: "Preview the record and image protection that would be released.",
+      }),
+      yes: yesFlag("Release this record's protection without prompting. The image may remain."),
+    },
+  },
+  {
     id: "meta:snapshots:gc",
     destructive: "when-needed",
     namespace: "meta",

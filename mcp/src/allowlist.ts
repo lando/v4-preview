@@ -19,13 +19,14 @@ export const MCP_ALLOWLIST_FORBIDDEN_IDS: ReadonlyArray<string> = [
   "meta:global:disable",
   "meta:global:reconcile",
   "meta:templates:trust",
+  "meta:snapshots:forget",
 ];
 
 const FORBIDDEN_ID_SET = new Set(MCP_ALLOWLIST_FORBIDDEN_IDS);
 
 /**
  * Ids MCP never exposes, whatever their provenance, descriptor, or explicit allowance.
- * Tether is an interactive-only foreground session; template consent management is native-CLI-only.
+ * Tether is an interactive-only foreground session; template consent and snapshot record removal are native-CLI-only.
  */
 export const MCP_NEVER_ALLOWED_IDS: ReadonlySet<string> = new Set([
   "app:remote:tether",
@@ -38,6 +39,7 @@ export const MCP_NEVER_ALLOWED_IDS: ReadonlySet<string> = new Set([
   "apps:workspace:stop",
   "db:creds:apply",
   "meta:templates:trust",
+  "meta:snapshots:forget",
 ]);
 
 export const isMcpNeverAllowed = (id: string): boolean => MCP_NEVER_ALLOWED_IDS.has(id);

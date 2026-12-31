@@ -96,7 +96,7 @@ import {
   renderShareResult,
   renderShareStopResult,
 } from "../../src/cli/commands/share.ts";
-import { renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc.ts";
+import { renderSnapshotForget, renderSnapshotGcReport } from "../../src/cli/commands/snapshots-gc.ts";
 import { renderSourceGcReport } from "../../src/cli/commands/sources-gc.ts";
 import { renderStopAppResult } from "../../src/cli/commands/stop.ts";
 import { renderStorageListResult } from "../../src/cli/commands/storage.ts";
@@ -1222,6 +1222,22 @@ const surfaces: ReadonlyArray<{
   {
     name: "meta:templates:list",
     render: (ctx) => renderedText(templatesListSpec.render?.({ templates: [] }, undefined, ctx), ctx) ?? "",
+  },
+  {
+    name: "meta:snapshots:forget",
+    render: (ctx) =>
+      renderSnapshotForget(
+        {
+          id: "example",
+          app: "demo",
+          store: "files",
+          ownerKey: "a".repeat(64),
+          digest: "sha256:example",
+          forgotten: false,
+          imageStatus: "unknown",
+        },
+        ctx,
+      ),
   },
   {
     name: "meta:snapshots:gc",

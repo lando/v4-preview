@@ -1,16 +1,24 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { publishCheckpoint } from "@lando/data-mover/checkpoints";
+import { openSnapshot } from "@lando/data-mover/snapshot-catalog";
 import { listAppCheckpoints } from "@lando/engine/operations/app-checkpoint";
 import { startApp } from "@lando/engine/operations/start";
-import { AbsolutePath, ServiceName, planAppIdentity, planDataId } from "@lando/sdk/schema";
-import { DataMover, RuntimeProvider, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { AbsolutePath, ServiceName, planAppIdentity, planDataId, snapshotHandle } from "@lando/sdk/schema";
+import {
+  DataMover,
+  PathsService,
+  RuntimeProvider,
+  RuntimeProviderRegistry,
+  StateStore,
+} from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 import { runFixtureGit } from "../../_support/git-repository.ts";
 import { atApp, type storageTestApp } from "../../_support/storage-reset-cli.ts";
 
 export const checkpointId = "ed645274-0ca8-44cb-b49d-453acdefcb71";
 export const checkpointLabel = "confirmation-fixture";
+export const standaloneId = "standalone-native";
 export const linkedPath = "../linked";
 
 export const prepareRecoveryRefusals = async (
@@ -64,8 +72,35 @@ export const prepareRecoveryRefusals = async (
       ),
     );
 
+  const image = { id: standaloneId, digest: "sha256:standalone", sizeBytes: 1024 };
+  const standalone = {
+    owner: checkpoint.owner,
+    ...image,
+    store: { app: checkpoint.dataName, store: "files" },
+    createdAt: checkpoint.createdAt,
+    native: { ...image, provider: "lando", format: "native" },
+  } as const;
+  const prepareStandalone = () =>
+    Effect.runPromise(
+      Effect.scoped(
+        atApp(
+          source,
+          Effect.gen(function* () {
+            const access = { paths: yield* PathsService, stateStore: yield* StateStore };
+            const bucket = yield* openSnapshot(access, snapshotHandle(standalone));
+            yield* bucket.set(standalone);
+          }),
+        ),
+      ),
+    );
+
   const landofile = "name: linked-refusal\nservices:\n  web:\n    type: compose\n    image: alpine\n";
-  return { checkpointState, ...(await prepareLinkedWorktree(source, directory, landofile)) };
+  return {
+    checkpointState,
+    standalone,
+    prepareStandalone,
+    ...(await prepareLinkedWorktree(source, directory, landofile)),
+  };
 };
 
 export const prepareLinkedWorktree = async (

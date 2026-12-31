@@ -194,6 +194,7 @@ describe("registry-wide confirmation flags", () => {
         "db:snapshots:prune",
         "meta:global:rebuild",
         "meta:plugin:remove",
+        "meta:snapshots:forget",
         "meta:snapshots:gc",
       ],
       // Only what the user can recreate in one command: a new entry skips the CLI question.
