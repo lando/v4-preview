@@ -24,6 +24,9 @@ fn run_registered(id: str, inv: Invocation, host: ui.Host) -> Option<support.Res
     if id == "meta:config" { return .Some(meta_config(id, inv)) }
     if id == "meta:global:config" { return .Some(global_config(id, inv)) }
     if id == "meta:global:config:validate" { return .Some(global_config(id, inv)) }
+    if id == "meta:global:config:set" { return .Some(global_config_write(id, inv)) }
+    if id == "meta:global:config:unset" { return .Some(global_config_write(id, inv)) }
+    if id == "meta:global:config:edit" { return .Some(global_config_write(id, inv)) }
     if id == "meta:global:list" { return .Some(global_list(inv)) }
     if id == "meta:global:status" { return .Some(observed_global(id, inv)) }
     if id == "meta:global:info" { return .Some(observed_global(id, inv)) }
