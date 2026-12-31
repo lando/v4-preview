@@ -116,7 +116,7 @@
     "codegen:php-extension-reference": "bun run scripts/build-php-extension-reference.ts",
     "codegen:recipe-readmes": "bun run scripts/build-recipe-readmes.ts",
     "codegen:recipe-fixtures": "bun run scripts/build-recipe-fixtures.ts",
-    "codegen:bundled-recipes": "bun run scripts/build-bundled-recipes.ts",
+    "codegen:bundled-recipes": "bun run scripts/build-bundled-templates.ts && bun run scripts/build-bundled-recipes.ts",
     "codegen:schema-snapshot": "bun run scripts/build-schema-snapshot.ts",
     "codegen:docker-cli-versions": "bun run scripts/build-docker-cli-versions.ts",
     "codegen:schema-deprecations": "bun run scripts/build-schema-deprecations.ts",

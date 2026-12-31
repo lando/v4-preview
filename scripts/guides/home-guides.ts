@@ -1534,7 +1534,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "template-node-postgres",
     guide: "templates/node-postgres/README.mdx",
-    sources: ["templates/node-postgres/template.yml"],
+    sources: ["templates/node-postgres/template.yml", "templates/node-postgres/files/**"],
   },
   {
     feature: "template-plugin",

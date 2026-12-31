@@ -8,7 +8,9 @@ tags: [template, node-postgres, node, postgres]
 # Create a Node + Postgres project
 
 From the directory where you want the new project folder, run the create command.
-The bundled starter works before you run `lando setup`.
+The bundled starter works before you run `lando setup`. It writes `.lando.yml`,
+`package.json`, and `server.js`. The app and package take their name from the
+new folder. Pass `--name` to choose a different name for both.
 
 After [provider setup](../../docs/guides/install/path-and-setup.mdx), run the
 remaining commands from `my-node-pg`. Open the `web` URL from `lando info` in a
@@ -58,4 +60,6 @@ Add `--dry-run` to preview the files before creating the project. See the
 configuration.
 
 Already have a Node project with a `server.js` entry point? Run
-`lando init . --recipe node-postgres --yes` from its root.
+`lando init . --recipe node-postgres --yes` from its root. If you already have
+`package.json` or `server.js`, Lando skips both starter files and writes only
+the Landofile.
