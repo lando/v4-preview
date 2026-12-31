@@ -570,6 +570,19 @@ Separate checks build the extension examples on real containers.
     </Step>
   </Scenario>
 
+  <Scenario id="composer-package-extension-live" layer="e2e" timeout={900000} render={false} reason="Follow the hint after an image build fails because a Composer package needs an extension, until the app starts">
+    <Step name="image-build">
+      <UseFixture name="composer-package-extension" />
+      <Verify command="lando start" expectExit={1} expect={{ stderr: { regex: "Lando: this service does not have this PHP extension: soap\\.[\\s\\S]*Add soap to this service's extensions: in your Landofile, then run lando start\\." } }} />
+      <Run command="lando app:config:set 'services.app.extensions[+]' soap" />
+      <Run command="lando start" />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
   <Scenario id="extra-extension-plan" render>
     <Step name="scaffold">
       <UseFixture name="extra-extension" />

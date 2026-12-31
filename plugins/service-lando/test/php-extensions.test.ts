@@ -21,6 +21,7 @@ import {
 import pins from "../src/services/php-extension-pins.json" with { type: "json" };
 import { resolvePhpExtensions } from "../src/services/php-extensions.ts";
 import { resolvePhpRuntimePolicy } from "../src/services/php-runtime-policy.ts";
+import { inlineMountFrom } from "./support/error-pages.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
 
 const web = ServiceName.make("web");
@@ -240,6 +241,36 @@ describe("PHP extensions", () => {
     const targets = step?.acquisitions?.map((file) => file.kind === "file" && file.path) ?? [];
     expect(targets.length).toBeGreaterThan(0);
     expect(new Set(targets).size).toBe(targets.length);
+  });
+});
+
+describe("The extension names Composer's hint offers", () => {
+  const LIST = "/usr/local/share/lando/php-extensions.txt";
+
+  test.each([...SUPPORTED_PHP_VERSIONS])(
+    "are mounted, not built into the image, on PHP %s",
+    async (version) => {
+      // Given / When
+      const plan = await planWeb({ type: `php:${version}` });
+      // Then
+      expect(inlineMountFrom(plan, LIST)).toMatchObject({
+        content: `${installablePhpExtensions(version).join("\n")}\n`,
+        mode: 0o444,
+        readOnly: true,
+      });
+      // A catalog change must not rebuild a service that installs none of it. XHProf has a key of its own.
+      const build = JSON.stringify(buildSteps(plan));
+      expect(
+        installablePhpExtensions(version).filter((name) => new RegExp(`\\b${name}\\b`, "u").test(build)),
+      ).toEqual(["xhprof"]);
+    },
+  );
+
+  test("give way to an authored mount, and are left out without Lando's Composer", async () => {
+    const authored = await planWeb({ volumes: ["./tools:/usr/local/share/lando"] });
+    expect(inlineMountFrom(authored, LIST)).toBeUndefined();
+    expect(inlineMountFrom(await planWeb({ composer: false }), LIST)).toBeUndefined();
+    expect(inlineMountFrom(await planWeb({ image: "php:8.3-cli-bookworm" }), LIST)).toBeUndefined();
   });
 });
 

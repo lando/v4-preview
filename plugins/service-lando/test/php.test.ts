@@ -185,7 +185,11 @@ describe("php:8.2 ServiceType", () => {
       plan.mounts
         .filter((mount) => mount.type !== "volume" && (mount.type !== "bind" || mount.role !== "app"))
         .map((mount) => String(mount.target)),
-    ).toEqual([`${LANDO_ERROR_PAGE_DIR}/403.html`, `${LANDO_ERROR_PAGE_DIR}/404.html`]);
+    ).toEqual([
+      "/usr/local/share/lando/php-extensions.txt",
+      `${LANDO_ERROR_PAGE_DIR}/403.html`,
+      `${LANDO_ERROR_PAGE_DIR}/404.html`,
+    ]);
 
     expect(plan.endpoints).toEqual([
       { kind: "internal", port: 80, protocol: "http", name: "web", primary: true },
