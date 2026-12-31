@@ -1,5 +1,6 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import type { LandofileWriteValidationError } from "@lando/sdk/errors";
+import { emitLandofileYamlEither, isPlainRecord } from "@lando/sdk/landofile";
 import {
   type ValidationIssue,
   type ValidationIssuePath,
@@ -15,6 +16,7 @@ import {
   resolveDocumentEffect as resolve,
   validateWrite,
 } from "./document.ts";
+import { getAtPath, unsetAtPath } from "./dot-path.ts";
 import { prepareConfigEdit } from "./prepare-edit";
 import { selectedEntryRefusal } from "./selected-entry.ts";
 import {
@@ -89,6 +91,15 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const key = selection?.key ?? input.key;
   const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
   const document = readEditDocument(source, input.syntax.policy);
+  const withoutSelection = (path: ValidationIssuePath) => {
+    // Expanded YAML aliases can retain the removed value at another path.
+    if (Result.isFailure(document) || document.success.anchors.size !== 0) return undefined;
+    if (getAtPath(tree, path) === undefined) return source;
+    const { changed, next } = unsetAtPath(tree, path);
+    if (!changed || !isPlainRecord(next)) return undefined;
+    const comparison = emitLandofileYamlEither(next);
+    return Result.isSuccess(comparison) ? comparison.success : undefined;
+  };
   const attemptSet = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
     const issueTarget = { file: input.file, key: input.key, path };
     const denied = input.checkPath?.(path);
@@ -135,7 +146,9 @@ export const runSetVerb = Effect.fnUntraced(function* <
           original: { text: source, tree },
           candidate: { text, tree: candidate.next },
           paths: [path, ...paths],
-          ...(input.redactValue && { redactDiagnostics: { path, changed } }),
+          ...(input.redactValue && {
+            redactDiagnostics: { path, comparisonText: () => withoutSelection(path) },
+          }),
         },
         baseline,
       );

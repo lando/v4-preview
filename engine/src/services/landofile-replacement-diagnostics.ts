@@ -16,10 +16,10 @@ import { Context, type Effect, Schema } from "effect";
 type Replacement = Parameters<typeof validateLandofileReplacement>[0];
 type ReplacementFailure = Effect.Error<ReturnType<typeof validateLandofileReplacement>>;
 
-interface ReplacementDiagnostics {
+export interface ReplacementDiagnostics {
   readonly path: ValidationIssuePath;
-  /** Omitted when the saved selection is also the supplied value. */
-  readonly baseline?: string;
+  /** Saved configuration without the selected value, or no proof when it cannot be removed safely. */
+  readonly comparisonText: () => string | undefined;
 }
 
 export const ReplacementPolicyDiagnostics = Context.Reference<ReplacementDiagnostics | undefined>(

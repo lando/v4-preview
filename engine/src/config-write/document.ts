@@ -12,7 +12,10 @@ import { LANDOFILE_YAML_POLICY, PLAIN_YAML_POLICY, type YamlReadPolicy } from "@
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
-import { ReplacementPolicyDiagnostics } from "../services/landofile-replacement-diagnostics.ts";
+import {
+  type ReplacementDiagnostics,
+  ReplacementPolicyDiagnostics,
+} from "../services/landofile-replacement-diagnostics.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import type { ConfigWriteAdvice } from "./write-advice.ts";
@@ -82,7 +85,7 @@ export const validateWrite = Effect.fnUntraced(function* <
     readonly original: Revision;
     readonly candidate: Revision;
     readonly paths: readonly ValidationIssuePath[];
-    readonly redactDiagnostics?: { readonly path: ValidationIssuePath; readonly changed: boolean };
+    readonly redactDiagnostics?: ReplacementDiagnostics;
   },
   baseline?: readonly ValidationIssue[],
 ) {
@@ -91,12 +94,7 @@ export const validateWrite = Effect.fnUntraced(function* <
   const evaluated = yield* captureCommandWarnings(
     redactDiagnostics === undefined
       ? candidate
-      : candidate.pipe(
-          Effect.provideService(ReplacementPolicyDiagnostics, {
-            path: redactDiagnostics.path,
-            ...(redactDiagnostics.changed ? { baseline: change.original.text } : {}),
-          }),
-        ),
+      : candidate.pipe(Effect.provideService(ReplacementPolicyDiagnostics, redactDiagnostics)),
   );
   const decoded = evaluated.value;
   const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];

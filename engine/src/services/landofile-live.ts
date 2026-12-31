@@ -179,12 +179,15 @@ export const validateLandofileReplacement = Effect.fnUntraced(function* (
   return yield* validate.pipe(
     Effect.catchCause((cause) =>
       Effect.gen(function* () {
-        const { baseline, path } = diagnostics;
-        // This diagnostic replay may read the saved document, but may not run author or plugin code.
-        const comparison =
-          baseline !== undefined &&
+        const { comparisonText, path } = diagnostics;
+        const baseline =
           cause.reasons.every(Cause.isFailReason) &&
           cause.reasons.some(({ error }) => hasReplacementDiagnostics(error))
+            ? comparisonText()
+            : undefined;
+        // This diagnostic replay may read the saved document, but may not run author or plugin code.
+        const comparison =
+          baseline !== undefined
             ? yield* captureCommandWarnings(
                 Effect.exit(
                   validateLandofileReplacementPackage(

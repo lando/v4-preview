@@ -69,7 +69,7 @@ test("a missing include from a file-sourced value does not disclose its path", a
   expect(await Bun.file(localFile()).exists()).toBe(false);
 });
 
-test.each([
+const independentSiblingFailures = [
   { file: ".lando.local.yml", content: "services: [oops\n", tag: "LandofileParseError" },
   { file: ".lando.local.yml", content: "includes: [./existing-missing.yml]\n", tag: "LandofileIncludeError" },
   {
@@ -82,9 +82,19 @@ test.each([
     content: 'export default { name: "base" };\n',
     tag: "HostApprovalRequiredError",
   },
-] as const)("a file-sourced edit retains an independent $tag", async ({ file, content, tag }) => {
+] as const;
+
+test.each(
+  independentSiblingFailures.flatMap((failure) => [
+    { ...failure, mode: "changed", stored: "before" },
+    { ...failure, mode: "unchanged", stored: "benign-canary" },
+  ]),
+)("a $mode file-sourced edit retains an independent $tag", async ({ file, content, tag, stored }) => {
   const sibling = Bun.file(join(root, file));
   await Bun.write(sibling, content);
+  const canonical = Bun.file(join(root, ".lando.yml"));
+  const saved = `name: canonical\nx-check: ${stored}\n`;
+  await Bun.write(canonical, saved);
   const options = { cwd: root, key: "x-check", value: "benign-canary" };
   const positional = await run(Effect.result(appConfigSet(options)));
   const fromFile = await run(Effect.result(appConfigSet({ ...options, redactValue: true })));
@@ -93,28 +103,37 @@ test.each([
   if (positional._tag === "Failure" && positional.failure._tag === "HostApprovalRequiredError")
     expect(positional.failure.items).toMatchObject([{ kind: "typescript", file: sibling.name }]);
   expect(JSON.stringify(fromFile)).toEqual(JSON.stringify(positional));
-  expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
+  expect(await canonical.text()).toBe(saved);
   expect(await sibling.text()).toBe(content);
 });
 
-test("a candidate include failure does not erase an independent include failure", async () => {
-  await Bun.write(localFile(), "includes: [./existing-missing.yml]\n");
-  const result = await run(
-    Effect.result(
-      appConfigSet({
-        cwd: root,
-        key: "includes",
-        value: "[./candidate-canary.yml]",
-        type: "yaml",
-        redactValue: true,
-      }),
-    ),
-  );
-  expect(result._tag).toBe("Failure");
-  expect(JSON.stringify(result)).toContain("existing-missing.yml");
-  expect(JSON.stringify(result)).not.toContain("candidate-canary");
-  expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
-});
+test.each([
+  { mode: "new", saved: "", supplied: "[./other-canary.yml]", hidden: ["other-canary"] },
+  {
+    mode: "overlapping",
+    saved: "includes: [./same-canary.yml]\n",
+    supplied: "[./same-canary.yml, ./other-canary.yml]",
+    hidden: ["same-canary", "other-canary"],
+  },
+])(
+  "a $mode include selection masks its own failures but keeps the sibling's failure",
+  async ({ saved, supplied, hidden }) => {
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    const content = `name: canonical\n${saved}`;
+    await Bun.write(canonical, content);
+    await Bun.write(localFile(), "includes: [./existing-missing.yml]\n");
+    const result = await run(
+      Effect.result(
+        appConfigSet({ cwd: root, key: "includes", value: supplied, type: "yaml", redactValue: true }),
+      ),
+    );
+    expect(result._tag).toBe("Failure");
+    const diagnostic = JSON.stringify(result);
+    expect(diagnostic).toContain("existing-missing.yml");
+    for (const text of hidden) expect(diagnostic).not.toContain(text);
+    expect(await canonical.text()).toBe(content);
+  },
+);
 
 test("an include's candidate-derived approval keeps app:trust guidance without the environment name", async () => {
   const value = JSON.stringify([
@@ -146,18 +165,25 @@ test("an include's candidate-derived approval keeps app:trust guidance without t
   expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
 });
 
-test("a no-op file-sourced set still masks the stored selection's diagnostic", async () => {
-  const value = '{{ { canarytask: { cmds: [{ cmd: "echo ok", defer: true }] } } }}';
-  const content = `name: canonical\ntooling: '${value}'\n`;
-  const canonical = Bun.file(join(root, ".lando.yml"));
-  await Bun.write(canonical, content);
-  const result = await run(
-    Effect.result(appConfigSet({ cwd: root, key: "tooling", value, type: "string", redactValue: true })),
-  );
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "NotImplementedError" } });
-  expect(JSON.stringify(result)).not.toContain("canarytask");
-  expect(await canonical.text()).toBe(content);
-});
+test.each(["unchanged", "overlapping"] as const)(
+  "a file-sourced set masks the diagnostic of an %s selection",
+  async (mode) => {
+    const task = 'canarytask: { cmds: [{ cmd: "echo ok", defer: true }] }';
+    const value = `{{ { ${task} } }}`;
+    const content = `name: canonical\ntooling: '${value}'\n`;
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    await Bun.write(canonical, content);
+    const supplied = mode === "unchanged" ? value : `{{ { ${task}, added: { cmd: "echo ok" } } }}`;
+    const result = await run(
+      Effect.result(
+        appConfigSet({ cwd: root, key: "tooling", value: supplied, type: "string", redactValue: true }),
+      ),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "NotImplementedError" } });
+    expect(JSON.stringify(result)).not.toContain("canarytask");
+    expect(await canonical.text()).toBe(content);
+  },
+);
 
 test.each([
   {
