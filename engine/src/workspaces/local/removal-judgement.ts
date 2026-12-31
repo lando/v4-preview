@@ -27,7 +27,7 @@ export type RemovalRefusal = {
   readonly commands: readonly string[];
 };
 
-type NamedCommit = { readonly name: string; readonly commit: string };
+export type NamedCommit = { readonly name: string; readonly commit: string };
 
 // What `fetchWorkspaceCommits` answers when the project, not the workspace, is in the way.
 const refTaken = "Delete that ref in the project";

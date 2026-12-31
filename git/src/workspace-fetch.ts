@@ -2,9 +2,9 @@ import { join, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
 import { createGitBundle, quarantineGitBundle } from "./bundle.ts";
-import { independentCommits, recentCommits, unpreservedCommits } from "./commits.ts";
+import { independentCommits, recentCommits, revisions, unpreservedCommits } from "./commits.ts";
 import { isShallowRepository } from "./incomplete-history.ts";
-import { type InertGitHost, gitOutput } from "./inert-git.ts";
+import { type InertGitHost, gitLines, gitOutput } from "./inert-git.ts";
 import { namedCommits } from "./named-commits.ts";
 import { isPlainRefName } from "./ref.ts";
 import { type WorkspaceRefMove, readWorkspaceRef, setWorkspaceRefs } from "./ref-mutation.ts";
@@ -261,6 +261,25 @@ export const fetchWorkspaceCommits = Effect.fnUntraced(function* (input: FetchIn
     left: tips.size,
   };
 });
+
+/** The project's `<ref>.<commit>` refs whose commit no branch, remote branch or tag of the project has. */
+export const keptWorkspaceRefs = (host: InertGitHost, project: GitWorktreePin, ref: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { refs } = yield* pinnedGit(host, project);
+      const listed = yield* gitOutput(refs, ["for-each-ref", "--format=%(objectname)", `${ref}.*`]);
+      const commits = new Set(listed.split("\n").filter((commit) => commit !== ""));
+      const alone: string[] = [];
+      if (commits.size > 0)
+        yield* gitLines(
+          refs,
+          ["rev-list", "--ignore-missing", "--stdin", "--not", "--branches", "--remotes", "--tags"],
+          revisions(commits, []),
+          (commit) => commits.has(commit) && alone.push(commit),
+        );
+      return alone.map((commit) => ({ commit, ref: `${ref}.${commit}` }));
+    }),
+  ).pipe(inRepository("project", project));
 
 /** The short names of the project's branches and tags, and whether its branch `name` contains the commit. */
 export const projectNames = (

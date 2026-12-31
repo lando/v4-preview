@@ -102,13 +102,19 @@ for (const [name, { point, finishedBy, leaves }] of Object.entries(crashes))
         { parent, services: "  web:\n    type: nginx\n", routes: false, database: true },
         async (next) => {
           const { removed, refused, row, ref } = removalContext(next, folder);
-          if (finishedBy === "a new removal") await removed();
+          let result: Awaited<ReturnType<typeof removed>>["result"];
+          if (finishedBy === "a new removal") ({ result } = await removed());
           else {
             const { remediation } = await refused();
             const requestId = remediation.split("lando workspace:remove --request ")[1] ?? "";
             expect(requestId).toStartWith("req_");
-            await removed({ requestId });
+            ({ result } = await removed({ requestId }));
           }
+          // With the folder, the name is gone too.
+          const hasFolder = result.removed.includes(folder);
+          expect(result.kept).toEqual([
+            { name: hasFolder ? "refs/heads/side" : side.slice(0, 7), commit: side, ref: `${ref}.${side}` },
+          ]);
           expect(await row()).toBeUndefined();
           expect(next.appliedPlans).toEqual([]);
           expect(next.volumes.size).toBe(0);

@@ -1,6 +1,6 @@
 import { hasCompleteCommit, resolveGitCommit } from "@lando/git/commits";
 import { GitRepositoryError } from "@lando/git/repository-error";
-import { projectNames } from "@lando/git/workspace-fetch";
+import { keptWorkspaceRefs, projectNames } from "@lando/git/workspace-fetch";
 import { shellArg } from "@lando/paths/shell-quote";
 import { causeRemediation, failureOutcomeFromCause, mapFailureCause } from "@lando/sdk/command-result";
 import {
@@ -386,11 +386,23 @@ export const removeWorkspace = <E, R>(
       const refCommit = yield* resolveGitCommit(host, workspace.repository, ref).pipe(
         Effect.orElseSucceed(() => undefined),
       );
+      // The workspace is gone by now, so nothing below may turn that into a failure.
+      const keptRefs = yield* keptWorkspaceRefs(host, workspace.repository, ref).pipe(
+        Effect.orElseSucceed(() => []),
+      );
+      const named = (yield* Ref.get(removal.named)).toSorted(
+        (a, b) => Number(b.name.startsWith("refs/heads/")) - Number(a.name.startsWith("refs/heads/")),
+      );
       const deletedVolumes = yield* Ref.get(removal.deletedVolumes);
       const result: WorkspaceRemoveResult = {
         workspaceId,
         ...(refCommit === undefined ? {} : { ref }),
-        kept: yield* Ref.get(removal.kept),
+        kept: keptRefs
+          .filter(({ commit }) => commit !== refCommit)
+          .map((item) => ({
+            name: named.find(({ commit }) => commit === item.commit)?.name ?? item.commit.slice(0, 7),
+            ...item,
+          })),
         removed: [
           ...(preview.folderState === "created" ? [root] : []),
           ...(deletedVolumes === "unlisted"
@@ -409,7 +421,6 @@ export const removeWorkspace = <E, R>(
           ? {}
           : {
               refCommit,
-              // The workspace is gone by now, so this must not turn it into a failure.
               ...(yield* projectNames(host, workspace.repository, { name, commit: refCommit }).pipe(
                 Effect.orElseSucceed(() => ({})),
               )),

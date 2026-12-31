@@ -222,7 +222,8 @@ export const WorkspaceRemoveResult = Schema.Struct({
       "Project ref that keeps the workspace's HEAD commit. Absent when a branch, tag or other ref already did.",
   }),
   kept: keptCommits.annotate({
-    description: "Other named commits this removal put under a ref of their own.",
+    description:
+      "Other commits of this workspace that only a ref of their own keeps in the project. The name is a short commit ID when the workspace no longer had one for it.",
   }),
   removed: Schema.Array(Schema.String).annotate({
     description:

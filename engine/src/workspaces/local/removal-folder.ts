@@ -14,7 +14,7 @@ import {
 import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import { shellArg } from "@lando/paths/shell-quote";
 import { WorkspaceRemoveRefusedError } from "@lando/sdk/errors";
-import { AbsolutePath, type WorkspaceFetch } from "@lando/sdk/schema";
+import { AbsolutePath } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { Effect, Ref, type Scope } from "effect";
@@ -25,6 +25,7 @@ import { isolationSlug, workspaceRef, workspacesFolder } from "../folder.ts";
 import type { TargetWorkspace } from "../state.ts";
 import { busy, inspectWorkspace } from "./fetch.ts";
 import {
+  type NamedCommit,
   type RemovalRefusal,
   gitIn,
   ignoredEntries,
@@ -56,8 +57,8 @@ export type Removal = {
   readonly approved: Ref.Ref<Approval>;
   /** The names of the volumes this attempt deleted, or of none when Lando could not list them. */
   readonly deletedVolumes: Ref.Ref<readonly string[] | "unlisted">;
-  /** Commits other than `HEAD` that this attempt brought home. */
-  readonly kept: Ref.Ref<WorkspaceFetch["kept"]>;
+  /** What the workspace named when all of it was home. */
+  readonly named: Ref.Ref<readonly NamedCommit[]>;
   /** "checking": no attempt deleted anything yet, and `destroy` is still making sure that it may. */
   readonly progress: Ref.Ref<"new" | "checking" | "deleting">;
 };
@@ -69,7 +70,7 @@ export const makeRemoval = Effect.fnUntraced(function* (host: InertGitHost, inve
     refused: yield* Ref.make<HeldFailure | undefined>(undefined),
     approved: yield* Ref.make<Approval>({ volumes: [], volumesUnlisted: false, reflogCommits: [] }),
     deletedVolumes: yield* Ref.make<readonly string[] | "unlisted">([]),
-    kept: yield* Ref.make<WorkspaceFetch["kept"]>([]),
+    named: yield* Ref.make<readonly NamedCommit[]>([]),
     progress: yield* Ref.make<"new" | "checking" | "deleting">("new"),
   } satisfies Removal;
 });
@@ -344,7 +345,7 @@ export const bringHome = Effect.fnUntraced(function* (
   inspection: Inspection,
   confirmed: readonly string[],
 ) {
-  const { host, kept } = removal;
+  const { host } = removal;
   const { name, id, repository, commit: base } = workspace;
   if ((yield* unkeptCommits(removal, workspace, inspection)).size === 0) return inspection;
   const ref = workspaceRef(name, id);
@@ -364,7 +365,6 @@ export const bringHome = Effect.fnUntraced(function* (
         return yield* busy(name, {
           message: `Other commands kept moving ${ref} while Lando fetched into it.`,
         });
-      yield* Ref.update(kept, (before) => [...before, ...fetched.kept]);
       for (const { commit, reason } of fetched.failed) failed.set(commit, reason);
       left = fetched.left;
     }

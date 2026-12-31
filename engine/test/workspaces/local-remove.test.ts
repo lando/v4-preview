@@ -43,6 +43,26 @@ test("commits the project already has get no ref", () =>
     expect((await removed().catch((error) => error))._tag).toBe("WorkspaceNotFoundError");
   }));
 
+test("what the project keeps is listed whichever command brought it, until a branch or tag has it", () =>
+  withWorkspace({}, async ({ fixture, folder, ref, local, removed, commit }) => {
+    const { git, projectRoot } = fixture;
+    await commit("one");
+    const make = (message: string) =>
+      git(folder, "commit-tree", "-p", "HEAD~1", "-m", message, "HEAD^{tree}");
+    const [branch, tagged, unnamed] = [make("branch"), make("tagged"), make("unnamed")];
+    git(folder, "branch", "side", branch);
+    git(folder, "tag", "v1", tagged);
+    git(folder, "branch", "gone", unnamed);
+    await Effect.runPromise(fixture.provide(local.fetch(workspace)));
+    git(folder, "branch", "-qD", "gone");
+    git(projectRoot, "tag", "mine", `${ref}.${tagged}`);
+    const { result } = await removed();
+    expect(result.kept.toSorted((a, b) => a.name.length - b.name.length)).toEqual([
+      { name: unnamed.slice(0, 7), commit: unnamed, ref: `${ref}.${unnamed}` },
+      { name: "refs/heads/side", commit: branch, ref: `${ref}.${branch}` },
+    ]);
+  }));
+
 test("130 tips all come home", () =>
   withWorkspace({}, async ({ fixture, folder, removed }) => {
     const { git, projectRoot } = fixture;

@@ -117,6 +117,7 @@ export const guardRemoval = Effect.fnUntraced(function* (
     yield* inspectRemoval(removal, workspace, pin, confirmed),
     confirmed,
   );
+  yield* Ref.set(removal.named, inspection.commits);
   yield* requireCountedCommits(removal, workspace, pin);
   return { _tag: "Inspected", inspectionDigest: inspection.identity } satisfies RemovalGuard;
 });
