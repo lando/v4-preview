@@ -214,6 +214,7 @@ test.each([false, true])(
           join(f.sourceRoot, ".lando.yml"),
           `${landofile}events:
   pre-destroy: [{ cmd: echo backup, service: web }]
+  pre-stop: [{ cmd: echo stop, service: web }]
 `,
         );
         const result = await Effect.runPromise(
@@ -225,6 +226,7 @@ test.each([false, true])(
         );
         if (Exit.isSuccess(result)) throw new Error("Expected the hook defect to surface.");
         expect(Cause.pretty(result.cause)).toContain("pre-destroy crashed");
+        expect(Cause.pretty(result.cause)).toContain("pre-stop crashed");
         if (failNotification)
           expect(result.cause.reasons).toContainEqual(
             expect.objectContaining({

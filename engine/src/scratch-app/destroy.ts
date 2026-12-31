@@ -213,10 +213,9 @@ export const makeScratchReaper = Effect.gen(function* () {
         return bounded.pipe(
           Effect.catchCause((cause) =>
             Effect.sync(() => {
-              hookFailures = Cause.combine(
-                hookFailures,
-                mapDefectCause(cause, () => `Scratch app ${input.id}: ${event._tag} crashed.`),
-              );
+              const failure = mapDefectCause(cause, () => `Scratch app ${input.id}: ${event._tag} crashed.`);
+              hookFailures =
+                hookFailures.reasons.length === 0 ? failure : mergeFailure(hookFailures, failure, "cleanup");
             }),
           ),
         );
