@@ -180,8 +180,8 @@ export const remediationForReceipt = (
 export const uncertainRemediation = (value: WorkspaceReceipt) => {
   const local = value.machine?.alias === "local";
   const subject = shellArg(value.workspace?.name ?? value.workspaceId);
-  if (local && value.method === "stop" && value.delivery === "unfinished")
-    return `Run \`lando workspace:stop ${subject}\` again to finish stopping it.`;
+  if (local && value.delivery === "unfinished" && (value.method === "stop" || value.method === "remove"))
+    return `Run \`lando workspace:${value.method} ${subject}\` again to finish ${value.method === "stop" ? "stopping" : "removing"} it.`;
   const finish = value.next.some(({ kind, id }) => kind === "supersede" && id === "apps:workspace:start");
   if (finish && value.workspace !== undefined)
     return local

@@ -181,27 +181,25 @@ const explainRefusal = Effect.fnUntraced(function* <E extends { readonly _tag: s
   { refused }: Removal,
   name: string,
   flags: RemoveWorkspaceOptions["flags"],
-  progress: { readonly requestId?: string | undefined; readonly stopped: boolean },
+  progress: { readonly unfinished: boolean; readonly stopped: boolean },
   cause: Cause.Cause<E>,
 ) {
   const held = yield* Ref.get(refused);
   const { workspaceReceipt } = failureOutcomeFromCause(cause);
-  const unfinished =
-    progress.requestId ??
-    (workspaceReceipt?.delivery === "unfinished" ? workspaceReceipt.requestId : undefined);
+  const unfinished = progress.unfinished || workspaceReceipt?.delivery === "unfinished";
   return yield* Effect.failCause(
     mapFailureCause(cause, (error, role): E | RemovalFailure => {
       if (error instanceof WorkspaceAdmissionError) return lookFirst(name, error);
       if (held === undefined || role !== undefined || error._tag !== held.error._tag) return error;
       const again = [
         "lando workspace:remove",
-        unfinished === undefined ? name : `--request ${unfinished}`,
+        name,
         ...new Set([...flags, ...(held.error.reason === "ignored" ? ["--include-ignored"] : [])]),
       ].join(" ");
       const props = {
         message: [
           held.error.message,
-          ...(unfinished === undefined ? ["Nothing was removed."] : []),
+          ...(unfinished ? [] : ["Nothing was removed."]),
           ...(progress.stopped
             ? [`Its app is stopped now. Start it again: lando workspace:start ${name}.`]
             : []),
@@ -243,7 +241,7 @@ export const removeWorkspace = <E, R>(
   Effect.scoped(
     Effect.gen(function* () {
       const { projectRoot } = location;
-      const { flags, requestId } = options;
+      const { flags } = options;
       const host = yield* makeEngineGitHost();
       const removal = yield* makeRemoval(host, inventory);
       const capabilities = yield* makeLocalWorkspaceCapabilities({ host, inventory, removal }).pipe(
@@ -301,18 +299,24 @@ export const removeWorkspace = <E, R>(
       if (location.kind === "workspace" && location.row.id === workspaceId)
         return yield* insideFolder(location, name, flags);
       // The target can know more than the client: a generation, or how an interrupted request ended.
-      const { pending } = yield* client.status(
+      const { pending, workspace: observed } = yield* client.status(
         workspaceId,
         (query) => target.status({ origin, ...query }),
-        requestId,
+        options.requestId,
       );
       if (pending?.method === "remove" && pending.outcome === "success")
         return yield* replay(pending.requestId);
-      if (pending?.method === "remove" && pending.delivery === "unfinished" && requestId === undefined)
-        return yield* invalidState(
-          `A removal of workspace ${name} is unfinished.`,
-          ["lando workspace:remove --request", pending.requestId, ...flags].join(" "),
-        );
+      const unfinished =
+        pending?.method === "remove" && pending.delivery === "unfinished" ? pending.requestId : undefined;
+      // A removal that died is `partial`, so another command is at work on this one.
+      if (options.requestId === undefined && unfinished !== undefined && observed?.state === "removing")
+        return yield* new WorkspaceAdmissionError({
+          reason: "in-progress",
+          message: `Another command is removing workspace ${name}.`,
+          remediation: `lando workspace:status ${name}`,
+        });
+      // Only the request that began a removal can finish it.
+      const requestId = options.requestId ?? unfinished;
       const recorded = yield* client.lookup(workspaceId);
       const state = yield* (yield* openWorkspaceTarget).get;
       const workspace = state?.workspaces.find(({ id }) => id === workspaceId);
@@ -329,7 +333,7 @@ export const removeWorkspace = <E, R>(
         progress: Parameters<typeof explainRefusal>[3],
       ) => Effect.catchCause(work, (cause) => explainRefusal(removal, name, flags, progress, cause));
       const { preview, hasApp } = yield* explained(previewRemoval(removal, workspace, recorded), {
-        requestId,
+        unfinished: requestId !== undefined,
         stopped: false,
       });
       const root = preview.folder;
@@ -339,7 +343,10 @@ export const removeWorkspace = <E, R>(
       const confirmed = hasApp || preview.folderState === "created" ? yield* confirm(preview) : [];
       const unconfirmed = judgeIgnored(name, preview, confirmed);
       if (unconfirmed !== undefined)
-        return yield* explained(refuse(removal, unconfirmed), { requestId, stopped: false });
+        return yield* explained(refuse(removal, unconfirmed), {
+          unfinished: requestId !== undefined,
+          stopped: false,
+        });
       yield* Ref.set(removal.approved, preview);
 
       const mustStop =
@@ -373,7 +380,7 @@ export const removeWorkspace = <E, R>(
             : { method: "remove", requestId },
           confirmed,
         ),
-        { stopped: mustStop },
+        { unfinished: false, stopped: mustStop },
       );
 
       if (preview.folderState === "foreign")

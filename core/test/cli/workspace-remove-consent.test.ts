@@ -107,7 +107,7 @@ describe("who may say yes to a removal", () => {
       "lando workspace:remove fix-cart --yes",
     );
     expect((await ask(plain, { ...flags, request: "req_1" }, answer)).refusal?.remediation).toBe(
-      "lando workspace:remove --request req_1 --yes",
+      "lando workspace:remove fix-cart --yes",
     );
   });
 

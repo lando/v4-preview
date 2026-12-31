@@ -7,7 +7,7 @@ import type { WorkspaceRemoveResult } from "@lando/sdk/schema";
 import { type UiDocument, uiCode, uiDocument, uiKv, uiText } from "@lando/sdk/ui";
 import { Effect } from "effect";
 import { canConfirmCommand, confirmCommand } from "../require-confirmation";
-import { booleanFlag, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { booleanFlag, specFlagsOf } from "../spec/input-coercion";
 import { continueCommands, count, keptHeading, keptLines, nameOffers } from "./apps-workspace-fetch";
 
 /** A question names at most this many ignored entries, and a "yes" covers only what it names. */
@@ -104,7 +104,6 @@ const removalSteps = (preview: RemovalPreview, ignored: readonly string[]): read
 export const confirmWorkspaceRemoval = Effect.fnUntraced(function* (input: unknown, preview: RemovalPreview) {
   const flags = specFlagsOf(input);
   const includeIgnored = booleanFlag(flags, "include-ignored");
-  const requestId = stringFlag(flags, "request");
   const ignored = [...new Set([...preview.entries, ...preview.repositories])];
   // An entry that nobody agreed to is refused by name, with the flag that covers it.
   if (booleanFlag(flags, "yes")) return includeIgnored ? ignored : [];
@@ -121,7 +120,7 @@ export const confirmWorkspaceRemoval = Effect.fnUntraced(function* (input: unkno
           message: error.message,
           remediation: [
             "lando workspace:remove",
-            requestId === undefined ? preview.name : `--request ${requestId}`,
+            preview.name,
             "--yes",
             ...(ignored.length === 0 ? [] : ["--include-ignored"]),
           ].join(" "),

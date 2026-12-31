@@ -87,7 +87,6 @@ test("a commit that only the reflog has, and that the question did not count, st
 
       const asked: RemovalPreview[] = [];
       await removed({
-        requestId: late.receipt?.requestId ?? "",
         confirm: (preview) => Effect.sync(() => void asked.push(preview)).pipe(Effect.as([])),
       });
       expect(asked[0]?.reflogCommits).toHaveLength(3);

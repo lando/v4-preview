@@ -427,20 +427,15 @@ test("a commit made after the app is gone stops the removal before the folder go
       const refusal = await refused();
       whileDestroying = async () => {};
       const requestId = refusal.receipt?.requestId ?? "";
-      const resume = `lando workspace:remove --request ${requestId}`;
       expect(refusal).toMatchObject({
         reason: "changed",
-        remediation: resume,
+        remediation: again,
         receipt: { delivery: "unfinished", completed: ["destroy"] },
       });
       expect(refusal.message).not.toContain("Nothing was removed.");
       expect((await row())?.state).toBe("partial");
-      expect(await refused()).toMatchObject({
-        _tag: "WorkspaceRequestError",
-        reason: "invalid-state",
-        remediation: resume,
-      });
-      const { result } = await removed({ requestId });
+      const { result } = await removed();
+      expect(result.receipt).toMatchObject({ requestId, delivery: "settled" });
       expect(fixture.git(fixture.projectRoot, "rev-parse", result.ref ?? "")).toBe(late);
       expect((await removed({ requestId })).result.receipt).toMatchObject({ requestId, delivery: "settled" });
     },
@@ -471,15 +466,16 @@ test("a runtime that stops answering before the app goes is not called a change,
       expect(refusal).toMatchObject({
         reason: "not-stopped",
         message: expect.stringContaining("a provider did not answer"),
-        remediation: `lando doctor\nlando workspace:remove --request ${requestId}`,
+        remediation: `lando doctor\n${again}`,
         receipt: { delivery: "unfinished", completed: [] },
       });
       expect(fixture.volumes.size).toBe(1);
       expect(await exists(folder)).toBe(true);
-      expect(await refused({ requestId })).toMatchObject({ reason: "not-stopped" });
+      expect(await refused()).toMatchObject({ reason: "not-stopped" });
+      expect(await refused({ requestId })).toMatchObject({ remediation: `lando doctor\n${again}` });
 
       answering = true;
-      await removed({ requestId });
+      expect((await removed()).result.receipt.requestId).toBe(requestId);
       expect(await row()).toBeUndefined();
       expect(await exists(folder)).toBe(false);
     },
@@ -515,19 +511,17 @@ test("a resume looks and asks again, and a change after a failed deletion keeps 
       const requestId = receipt?.requestId ?? "";
       await commit("two");
       const refusal = await refused({
-        requestId,
         race: { at: "update-ref", run: () => writeFile(join(folder, "new.txt"), "") },
       });
       expect(refusal).toMatchObject({
         reason: "changed",
-        receipt: { delivery: "unfinished" },
-        remediation: `lando workspace:remove --request ${requestId}`,
+        receipt: { requestId, delivery: "unfinished" },
+        remediation: again,
       });
       await rm(join(folder, "new.txt"));
       await writeFile(join(folder, "debug.log"), "");
       const asked: string[] = [];
       await removed({
-        requestId,
         confirm: ({ entries }) => {
           asked.push(...entries);
           return Effect.succeed(entries);
@@ -554,15 +548,13 @@ test("a second removal at the same time is told to look first", () => {
       const first = Effect.runFork(remove());
       await Effect.runPromise(Deferred.await(reached).pipe(Effect.timeout("20 seconds")));
       const requestId = (await row())?.currentRequest ?? "";
-      expect(await refused()).toMatchObject({
-        reason: "invalid-state",
-        remediation: `lando workspace:remove --request ${requestId}`,
-      });
-      expect(await refused({ requestId })).toMatchObject({
+      const lookFirst = {
         _tag: "WorkspaceAdmissionError",
         reason: "in-progress",
         remediation: "lando workspace:status fix-cart",
-      });
+      };
+      expect(await refused({ confirm: () => Effect.die("asked") })).toMatchObject(lookFirst);
+      expect(await refused({ requestId })).toMatchObject(lookFirst);
       await Effect.runPromise(Deferred.succeed(go, undefined));
       await Effect.runPromise(Fiber.join(first));
       expect((await removed({ requestId })).result.receipt).toMatchObject({ requestId, delivery: "settled" });

@@ -10,8 +10,6 @@ setDefaultTimeout(60_000);
 
 type Crash = {
   readonly point: CrashPoint;
-  /** Whether a new removal finishes it, or only the one that was killed. */
-  readonly finishedBy: "a new removal" | "the same request";
   /** What the killed process still had time for. */
   readonly leaves?: (folder: string, id: string) => Promise<void>;
 };
@@ -24,39 +22,32 @@ const hidden = (folder: string, identity: string) =>
   );
 
 const crashes: Readonly<Record<string, Crash>> = {
-  "before the first bundle": { point: { git: "bundle" }, finishedBy: "a new removal" },
-  "after the objects arrived": { point: { git: "index-pack", after: true }, finishedBy: "a new removal" },
+  "before the first bundle": { point: { git: "bundle" } },
+  "after the objects arrived": { point: { git: "index-pack", after: true } },
   "after the first ref was written": {
     point: { git: "update-ref", after: true },
-    finishedBy: "a new removal",
   },
-  "between two tips": { point: { git: "update-ref", times: 2 }, finishedBy: "a new removal" },
+  "between two tips": { point: { git: "update-ref", times: 2 } },
   "after the commits came home": {
     point: { tree: "Save the commits", event: "task.tree.complete" },
-    finishedBy: "a new removal",
   },
   "before the first container goes": {
     point: { tree: "Destroy", event: "task.tree.start" },
-    finishedBy: "the same request",
   },
-  "while the app goes": { point: { runtime: "whole" }, finishedBy: "the same request" },
-  "with only the volumes left": { point: { runtime: "half" }, finishedBy: "the same request" },
+  "while the app goes": { point: { runtime: "whole" } },
+  "with only the volumes left": { point: { runtime: "half" } },
   "after the app is gone": {
     point: { tree: "Destroy", event: "task.tree.complete" },
-    finishedBy: "the same request",
   },
   "before the folder moves": {
     point: { tree: "Delete the folder", event: "task.tree.start" },
-    finishedBy: "the same request",
   },
   "with the folder at its removal name": {
     point: { tree: "Delete the folder", event: "task.tree.start" },
-    finishedBy: "the same request",
     leaves: (folder, id) => rename(folder, hidden(folder, JSON.stringify(["removal", id]))),
   },
   "with half the folder at its disposable name": {
     point: { tree: "Delete the folder", event: "task.tree.start" },
-    finishedBy: "the same request",
     leaves: async (folder, id) => {
       await rename(folder, hidden(folder, id));
       await rm(join(hidden(folder, id), ".git", "HEAD"));
@@ -64,7 +55,6 @@ const crashes: Readonly<Record<string, Crash>> = {
   },
   "after the folder is gone": {
     point: { tree: "Delete the folder", event: "task.tree.complete" },
-    finishedBy: "the same request",
   },
 };
 
@@ -85,8 +75,8 @@ const removeUntil = async (parent: string, folder: string, point: CrashPoint) =>
   if (child.signalCode !== "SIGKILL") throw new Error(`The removal did not reach its end: ${stderr}`);
 };
 
-for (const [name, { point, finishedBy, leaves }] of Object.entries(crashes))
-  test(`one more command finishes a removal killed ${name}`, () =>
+for (const [name, { point, leaves }] of Object.entries(crashes))
+  test(`the same command finishes a removal killed ${name}`, () =>
     withWorkspace({}, async ({ fixture, folder, commit, row }) => {
       const { git, projectRoot, parent } = fixture;
       const head = await commit("one");
@@ -101,15 +91,8 @@ for (const [name, { point, finishedBy, leaves }] of Object.entries(crashes))
       await withLocalFixture(
         { parent, services: "  web:\n    type: nginx\n", routes: false, database: true },
         async (next) => {
-          const { removed, refused, row, ref } = removalContext(next, folder);
-          let result: Awaited<ReturnType<typeof removed>>["result"];
-          if (finishedBy === "a new removal") ({ result } = await removed());
-          else {
-            const { remediation } = await refused();
-            const requestId = remediation.split("lando workspace:remove --request ")[1] ?? "";
-            expect(requestId).toStartWith("req_");
-            ({ result } = await removed({ requestId }));
-          }
+          const { removed, row, ref } = removalContext(next, folder);
+          const { result } = await removed();
           // With the folder, the name is gone too.
           const hasFolder = result.removed.includes(folder);
           expect(result.kept).toEqual([
