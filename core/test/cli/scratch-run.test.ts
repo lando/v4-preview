@@ -80,6 +80,7 @@ import { GIT_APP_MOUNT_TRUST } from "../_support/git-mount-trust.ts";
 import * as TestLandofileServiceLayer from "../_support/landofile-layer.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { approvedProjectsLayer } from "../_support/project-approval.ts";
+import { withScratchAppliedState } from "../_support/scratch-applied-state.ts";
 import { agentEnvConfigServiceLayer } from "./agent-env-test-config.ts";
 
 const providerId = ProviderId.make("lando");
@@ -168,7 +169,7 @@ const die = (operation: string) =>
   Effect.die(new Error(`scratch run test provider should not call ${operation}`));
 
 const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
-  const provider: RuntimeProviderShape = RuntimeProvider.of({
+  const baseProvider: RuntimeProviderShape = RuntimeProvider.of({
     id: String(providerId),
     displayName: "Scratch Run Test Provider",
     version: "0.0.0",
@@ -278,6 +279,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
     exportArtifact: () => Stream.die("scratch run test provider should not call exportArtifact"),
     importArtifact: () => die("importArtifact"),
   });
+  const { provider, registry } = withScratchAppliedState(baseProvider);
 
   const plannerLive = AppPlannerLayer.layer.pipe(
     Layer.provide(Layer.mergeAll(pluginRegistryLive, AppCacheService.layer, LandoConfigService.layer)),
@@ -288,6 +290,7 @@ const makeHarnessLayer = (recorded: Recorded, options: HarnessOptions = {}) => {
   const registryLive = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
+      ...registry,
       list: Effect.succeed([providerId]),
       select: () => Effect.succeed(provider),
     }),

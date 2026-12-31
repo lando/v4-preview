@@ -30,15 +30,19 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect, Layer, Schema } from "effect";
 import { BUNDLED_PLUGIN_MODULES } from "../../src/plugins/generated/bundled.ts";
 import { testStateStoreLayer } from "./landofile-layer.ts";
+import { withScratchAppliedState } from "./scratch-applied-state.ts";
 
 /** Run global admission independently of the caller's scratch failure hooks. */
-export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderShape) => {
+export const scratchGlobalAdmissionFixture = (
+  scratchProvider: RuntimeProviderShape,
+  resourceOwnership?: RuntimeProviderRegistry["Service"]["resourceOwnership"],
+) => {
   // Match the planner's platform-default CA id (`mkcert`) so apply can issue certificates
   // in memory without a host tool.
   const certificateAuthority = makeMintingCertificateAuthority({ id: "mkcert" });
   let applied: AppliedAppPlan | undefined;
   const providerId = ProviderId.make(scratchProvider.id);
-  const provider: RuntimeProviderShape = {
+  const { provider, registry } = withScratchAppliedState({
     ...scratchProvider,
     appliedPlans: Effect.sync(() => (applied === undefined ? [] : [applied])),
     apply: (plan, options) => {
@@ -109,10 +113,12 @@ export const scratchGlobalAdmissionFixture = (scratchProvider: RuntimeProviderSh
           );
         }),
       ),
-  };
+  });
   const registryLayer = Layer.succeed(
     RuntimeProviderRegistry,
     makeTestRuntimeProviderRegistry({
+      ...registry,
+      ...(resourceOwnership === undefined ? {} : { resourceOwnership }),
       appliedState: (root) =>
         Effect.sync(() =>
           applied?.root === root ? { kind: "applied" as const, plan: applied } : { kind: "absent" as const },
