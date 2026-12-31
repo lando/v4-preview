@@ -2442,6 +2442,7 @@
       "VolumeSnapshotSpec",
       "WorkspaceAction",
       "WorkspaceClaim",
+      "WorkspaceExport",
       "WorkspaceFetch",
       "WorkspaceHeadroom",
       "WorkspaceInfo",

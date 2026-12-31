@@ -31,6 +31,7 @@ export const MCP_NEVER_ALLOWED_IDS: ReadonlySet<string> = new Set([
   "app:remote:tether",
   "apps:workspace:create",
   "apps:workspace:fetch",
+  "apps:workspace:export",
   "apps:workspace:list",
   "apps:workspace:remove",
   "apps:workspace:start",

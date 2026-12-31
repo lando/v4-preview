@@ -1,6 +1,7 @@
 import { readdir, rm } from "node:fs/promises";
 import { Effect } from "effect";
 import { completeCommit } from "./commits.ts";
+import { openWorktreeView } from "./git-view.ts";
 import {
   type Git,
   type InertGitHost,
@@ -16,10 +17,16 @@ import {
 } from "./inert-git.ts";
 import { repositoryError } from "./repository-error.ts";
 import type { GitlinkChange } from "./submodules.ts";
-import { readStagedPaths, treeValues } from "./worktree-index.ts";
+import { copyWorktreeIndex, readStagedPaths, treeValues } from "./worktree-index.ts";
 import { snapshotWorktree } from "./worktree-inspection.ts";
 import { readWorktreePath } from "./worktree-paths.ts";
-import { type GitWorktreePin, type PinnedGit, pinnedGit, recheckGitWorktreePin } from "./worktree-pin.ts";
+import {
+  type GitWorktreePin,
+  type PinnedGit,
+  pinnedGit,
+  recheckGitWorktreePin,
+  requireCommit,
+} from "./worktree-pin.ts";
 import { readTrackedChanges } from "./worktree-status.ts";
 
 export const freezeWorktree = Effect.fnUntraced(function* (
@@ -262,3 +269,24 @@ export const createGitPatch = Effect.fnUntraced(function* (
     ),
   );
 });
+
+/** Check the project's ignore rules without running its hooks or consulting an untrusted fsmonitor. */
+export const ignoredPatchDestination = Effect.fnUntraced(function* (
+  host: InertGitHost,
+  project: GitWorktreePin,
+  path: string,
+) {
+  const repo = yield* pinnedGit(host, project);
+  const head = yield* requireCommit(repo.refs, "HEAD", "The project has no usable HEAD commit.");
+  const view = yield* openWorktreeView(host, repo, { head });
+  const { original } = yield* copyWorktreeIndex(repo, view);
+  // check-ignore rejects literal pathspec magic. Prefix the path so a leading colon stays data.
+  const result = yield* original.run([
+    "--no-literal-pathspecs",
+    "check-ignore",
+    "--quiet",
+    "--",
+    `./${path}`,
+  ]);
+  return result.exitCode === 0 && result.stderr === "";
+}, Effect.scoped);

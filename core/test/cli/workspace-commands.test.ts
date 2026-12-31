@@ -26,6 +26,7 @@ import { eventCommandsOf } from "../../src/cli/built-in-event-commands.ts";
 import { buildCommandCatalog } from "../../src/cli/command-catalog.ts";
 import {
   workspaceCreateOptionsFromInput,
+  workspaceExportOptionsFromInput,
   workspaceListSpec,
   workspaceStatusSpec,
 } from "../../src/cli/command-specs/apps-workspace.ts";
@@ -85,12 +86,45 @@ const status = (
 describe("workspace command surface", () => {
   test("event steps refuse every workspace command id", () => {
     const refused = eventCommandsOf(BUILT_IN_COMMAND_META).refused;
-    for (const id of ["apps:workspace:fetch", "apps:workspace:list", "apps:workspace:status"])
+    for (const id of [
+      "apps:workspace:export",
+      "apps:workspace:fetch",
+      "apps:workspace:list",
+      "apps:workspace:status",
+    ])
       expect(refused.get(id), id).toMatchObject({
         message: "A Landofile event step cannot run a workspace command.",
         // Some of these commands need a name, so a bare command line here would fail when pasted.
         remediation: expect.not.stringContaining("lando "),
       });
+  });
+
+  test("workspace export requires a file and bounds the maximum patch size", async () => {
+    const parsed = (flags: Record<string, string>) =>
+      workspaceExportOptionsFromInput({ args: { workspace: "fix-cart" }, flags });
+    const output = "project.patch";
+    expect(await Effect.runPromise(parsed({ output }))).toEqual({
+      workspace: "fix-cart",
+      output,
+      maxBytes: 8 * 1024 ** 2,
+    });
+    expect(await Effect.runPromise(parsed({ output, "max-size": "32MiB" }))).toMatchObject({
+      maxBytes: 32 * 1024 ** 2,
+    });
+    expect(await Effect.runPromise(Effect.flip(parsed({})))).toMatchObject({
+      field: "output",
+      reason: "required",
+    });
+    expect(await Effect.runPromise(Effect.flip(parsed({ output: "-" })))).toMatchObject({
+      field: "output",
+      reason: "invalid",
+    });
+    for (const size of ["0MiB", "1KiB", "1B", "33MiB", "1.5MiB", "999999999999999999B"]) {
+      expect(await Effect.runPromise(Effect.flip(parsed({ output, "max-size": size })))).toMatchObject({
+        field: "max-size",
+        reason: "invalid",
+      });
+    }
   });
 
   test("completion offers no workspace command", () => {
