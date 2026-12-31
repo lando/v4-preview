@@ -130,13 +130,6 @@ const reserve = Effect.fnUntraced(function* (project: ClientProject, input: Fres
       if (found.info.generation === undefined || found.scope.installationId !== installationId) {
         return yield* invalidState(found.info.name);
       }
-      if (input.method === "remove" && input.includeIgnored && found.scope.offer) {
-        return yield* new WorkspaceRemoveRefusedError({
-          reason: "not-host",
-          message: "Ignored files may only be removed on the hosting machine.",
-          remediation: "Run the removal on the host, or omit --include-ignored.",
-        });
-      }
       if (
         input.method === "remove" &&
         input.preservedCommit !== undefined &&

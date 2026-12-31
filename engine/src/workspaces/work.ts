@@ -30,7 +30,6 @@ export type WorkContext = {
   readonly agentAllowed: boolean;
   readonly preparation?: CreatePreparation;
   readonly removal?: RemovalGuard;
-  readonly confirmedRepositories?: readonly string[];
   readonly warnings: readonly string[];
 };
 
@@ -49,9 +48,9 @@ const executeStep = Effect.fnUntraced(function* (context: WorkContext, cursor: C
     agentAllowed: context.agentAllowed,
     ...(context.preparation?.source === "quarantined" ? { quarantine: context.preparation.quarantine } : {}),
     ...(context.removal === undefined ? {} : { removal: context.removal }),
-    ...(context.confirmedRepositories === undefined
+    ...(context.input.confirmedIgnored === undefined
       ? {}
-      : { confirmedRepositories: context.confirmedRepositories }),
+      : { confirmedIgnored: context.input.confirmedIgnored }),
   } satisfies StepCommand<WorkspaceStep>;
   const run = Effect.fnUntraced(function* <S extends WorkspaceStep, A, E>(
     selected: S,

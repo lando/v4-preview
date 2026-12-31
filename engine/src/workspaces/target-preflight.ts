@@ -220,11 +220,10 @@ export const prepareExisting = Effect.fnUntraced(function* (
     readonly lifecycle: WorkspaceLifecycleCapability;
     readonly requireWorkspaceTrust: boolean;
     readonly agentAllowed: boolean;
-    readonly confirmedRepositories?: readonly string[];
   },
 ) {
   const { workspace } = found;
-  const { intent, origin } = input;
+  const { intent, origin, confirmedIgnored } = input;
   const { lifecycle, ...conditions } = context;
   const journal = found._tag === "Resume" ? found.journal : undefined;
   if (
@@ -247,5 +246,6 @@ export const prepareExisting = Effect.fnUntraced(function* (
     origin,
     intent,
     ...(journal === undefined ? {} : { checkpoint: journal }),
+    ...(confirmedIgnored === undefined ? {} : { confirmedIgnored }),
   });
 });

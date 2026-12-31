@@ -33,7 +33,7 @@ type Dispatch = {
   readonly digest: string;
   readonly receive?: BundleReceiver;
   readonly resume?: boolean;
-  readonly confirmedRepositories?: readonly string[];
+  readonly confirmedIgnored?: readonly string[];
 };
 
 /** Internal target controller; peer provenance is supplied by the transport, never decoded from the intent. */
@@ -45,7 +45,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
     const intent = yield* Schema.decodeUnknownEffect(WorkspaceIntent)(dispatch.intent, {
       onExcessProperty: "error",
     }).pipe(mapFailures(() => failureError({ tag: "machine", reason: "protocol" })));
-    const input = makeInput(dispatch.origin, intent);
+    const input = makeInput(dispatch.origin, intent, dispatch.confirmedIgnored);
     if (input.digest !== dispatch.digest)
       return yield* failureError({ tag: "request", reason: "intent-changed" });
     let preflight: PreflightEvidence = "unread";
@@ -129,8 +129,6 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                     ? warnings
                     : [...warnings, ...capacityWarnings(state, sample)],
               });
-            const { confirmedRepositories } = dispatch;
-            const confirmed = confirmedRepositories === undefined ? {} : { confirmedRepositories };
             const policy = offerPolicy(
               offerIn(state, found.workspace?.scope.offer ?? intent.scope.offer),
               dispatch.origin,
@@ -172,7 +170,7 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                       ...policy,
                     })
                   : ready;
-                return yield* prepareExisting(input, current, { lifecycle, ...policy, ...confirmed });
+                return yield* prepareExisting(input, current, { lifecycle, ...policy });
               }),
             );
             if (Exit.isFailure(checked)) return yield* rejectReady(checked.cause);
@@ -200,7 +198,6 @@ export const makeWorkspaceTarget = Effect.fnUntraced(function* (capabilities: Wo
                 warnings: result.warnings,
                 ...(preparation === undefined ? {} : { preparation }),
                 ...(removal === undefined ? {} : { removal }),
-                ...confirmed,
               },
               result,
             );

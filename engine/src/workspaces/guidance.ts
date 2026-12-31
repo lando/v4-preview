@@ -133,7 +133,7 @@ const unfinishedRemovalAction = (reason: keyof typeof removalGuidance, remediati
     case "changed":
       return undefined;
     case "ignored":
-      return "Preserve them outside the workspace folder, or confirm them again if the original request used --include-ignored.";
+      return "Preserve them outside the workspace folder, or confirm their removal with --include-ignored.";
     default:
       return remediation;
   }
