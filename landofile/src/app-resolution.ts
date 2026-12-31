@@ -131,15 +131,15 @@ export const reservedLandofileNameError = (landofile: LoadScopedLandofile): AppI
   reservedAppNameError(landofile.document.name, landofileNameSource(landofile).kind);
 
 /**
- * The refusal for the name an app root ends up with, read from its layers' text so it works on a
+ * The name an app root ends up with, read from its layers' text so it works on a
  * Landofile that does not validate. `replaced` stands in for the layers a write would change; an
  * `undefined` document is one that cannot be read. Includes cannot declare a name, and a root whose
  * layers set none is named after its folder. Returns nothing at a TypeScript or unreadable layer;
  * loading still refuses the name with a clear error.
  */
-export const findReservedAppName = Effect.fnUntraced(function* (
+export const findStaticAppName = Effect.fnUntraced(function* (
   appRoot: string,
-  replaced: ReadonlyMap<LandofileLayer, Readonly<Record<string, unknown>> | undefined>,
+  replaced: ReadonlyMap<LandofileLayer, Readonly<Record<string, unknown>> | undefined> = new Map(),
 ) {
   let unnamed: { readonly layer: LandofileLayer; readonly file: string } = {
     layer: "canonical",
@@ -165,13 +165,20 @@ export const findReservedAppName = Effect.fnUntraced(function* (
     }
     const name = isLandofileOverride(document.name) ? document.name.value : document.name;
     if (typeof name !== "string" || containsExpressionOpener(name)) return undefined;
-    const refusal = reservedAppNameError(name);
-    return refusal === undefined
-      ? undefined
-      : { layer, file: yamlPath, refusal, source: "landofile" as const };
+    return { layer, file: yamlPath, name, source: "landofile" as const };
   }
-  const refusal = reservedAppNameError(yield* folderAppName(appRoot), "folder");
-  return refusal === undefined ? undefined : { ...unnamed, refusal, source: "folder" as const };
+  return { ...unnamed, name: yield* folderAppName(appRoot), source: "folder" as const };
+});
+
+export const findReservedAppName = Effect.fnUntraced(function* (
+  appRoot: string,
+  replaced: ReadonlyMap<LandofileLayer, Readonly<Record<string, unknown>> | undefined>,
+) {
+  const found = yield* findStaticAppName(appRoot, replaced);
+  if (found === undefined) return undefined;
+  const { name, ...origin } = found;
+  const refusal = reservedAppNameError(name, origin.source);
+  return refusal === undefined ? undefined : { ...origin, refusal };
 });
 
 export const assertUserAppIdNotReserved = (
