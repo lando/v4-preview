@@ -14,6 +14,7 @@ import {
   type EventStep,
   GlobalConfig,
   type LandofileEvents,
+  PortablePath,
   ServiceName,
   type ToolingInvocationInput,
   type ToolingTaskShape,
@@ -45,7 +46,7 @@ import { Cause, Context, Effect, Exit, Layer, Option, Schema, Stream } from "eff
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { appOperations } from "../../src/app/operations.ts";
-import { ExecutionAdmission } from "../../src/execution/admission.ts";
+import { ExecutionAdmission, makeHostDecision } from "../../src/execution/admission.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -107,7 +108,14 @@ const promptedApproval = (prompts: string[]) => {
   );
 };
 
+const fixtureRoot = () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+};
+
 const harness = (input: {
+  readonly root?: string;
   readonly inertProcess?: boolean;
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
   readonly provenance?: ToolingProvenance;
@@ -125,8 +133,7 @@ const harness = (input: {
   readonly failureOutput?: ReadonlyArray<string | Uint8Array>;
   readonly appSecrets?: (executed: ReadonlyArray<string>) => ReadonlyArray<string>;
 }) => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "lando-tooling-events-")));
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const root = input.root ?? fixtureRoot();
   for (const [path, content] of Object.entries(input.scripts ?? {})) {
     const file = join(root, ".lando/scripts", path);
     mkdirSync(dirname(file), { recursive: true });
@@ -963,13 +970,16 @@ test.each([
   const deep = hook === "pre-grand";
   const prompts: string[] = [];
   const decisions: string[] = [];
+  const root = fixtureRoot();
+  const dir = PortablePath.make(root);
   const h = harness({
+    root,
     inertProcess: true,
     tooling: {
       build: { service: "web", cmd: "fixture-body" },
       child: { service: "web", cmd: "fixture-child" },
       grand: { service: "web", cmd: "fixture-grand" },
-      leaf: { service: ":host", cmd: ["fixture-argv"] },
+      leaf: { service: ":host", cmd: ["fixture-argv"], dir },
     },
     events: {
       ...(deep ? { "pre-child": [{ lando: "app:grand" }] } : {}),
@@ -979,7 +989,7 @@ test.each([
           ? { task: "leaf" }
           : mode === "unknown"
             ? { task: "unknown-script" }
-            : { service: ":host", cmd: "fixture-hook", if: mode !== "inactive" },
+            : { service: ":host", cmd: "fixture-hook", dir, if: mode !== "inactive" },
       ],
     },
     approval: promptedApproval(prompts),
@@ -988,6 +998,12 @@ test.each([
     message: "Fixture denied.",
     remediation: "Use a permitted fixture.",
   });
+  const host =
+    mode === "argv" || mode === "allow" || mode === "deep-allow"
+      ? makeHostDecision([mode === "argv" ? "host-argv" : "host-shell"], Effect.void, (cwd) =>
+          cwd === root ? Effect.succeed(cwd) : Effect.fail(denied),
+        )
+      : undefined;
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
@@ -1003,13 +1019,12 @@ test.each([
         return yield* run.pipe(
           Effect.provideService(ExecutionAdmission, {
             authorizeSecret: () => Effect.die("unexpected secret"),
+            ...host,
             preflightHost: (kind) => {
               if (decisions.length === 0)
                 expect([prompts.length, h.selections.length, h.executed.length]).toEqual([0, 0, 0]);
               decisions.push(kind);
-              return mode === "allow" || mode === "deep-allow" || mode === "argv"
-                ? Effect.void
-                : Effect.fail(denied);
+              return host?.preflightHost(kind) ?? Effect.fail(denied);
             },
           }),
         );
