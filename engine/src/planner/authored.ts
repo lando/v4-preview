@@ -41,7 +41,7 @@ import {
 import { appendExtraArgs } from "./extra-args.ts";
 import { serviceHomeIntent } from "./home.ts";
 import { servicePullPolicy } from "./pull-policy.ts";
-import { withPhpConfigIdentity } from "./service-config-files.ts";
+import { withConfigMountIdentity } from "./service-config-files.ts";
 import { type PlannedServiceDraft, type ResolvedService, servicePlanError } from "./service-types.ts";
 import { plannedContainerDestination } from "./storage.ts";
 
@@ -212,10 +212,13 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
       process: composition.plan,
       launcher: composition.extraArgsLauncher,
     });
+    const runtimeConfig = configSourceInputs.find(
+      ({ key }) => key === "php" || (key === "server" && serviceType.id === "nginx"),
+    );
     const processPlan = {
       ...composition.plan,
       ...(extraArgsProcess === undefined ? {} : { command: extraArgsProcess.command }),
-      mounts: withPhpConfigIdentity(composition.plan.mounts, configSourceInputs, appRoot),
+      mounts: withConfigMountIdentity(composition.plan.mounts, runtimeConfig, appRoot),
     };
     const authoredServicePlanWithoutLabels = applyAuthoredDependencies(
       yield* applyAuthoredSqlite(applyAuthoredHealthcheck(processPlan, service), service, appRoot),
@@ -327,7 +330,7 @@ export const planServiceDrafts = Effect.fn("AppPlanner.planServices")(function* 
     });
     if (draft instanceof ServiceFeatureError)
       return yield* servicePlanError({ appRoot, serviceName: name, cause: draft });
-    const buildConfigSources = configSourceInputs.filter(({ key }) => key !== "php");
+    const buildConfigSources = configSourceInputs.filter((source) => source !== runtimeConfig);
     plannedServiceDrafts.push({
       name,
       ...(extraArgsProcess === undefined ? {} : { extraArgsProcess }),

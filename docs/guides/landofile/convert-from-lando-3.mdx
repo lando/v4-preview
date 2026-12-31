@@ -697,7 +697,9 @@ Any variable but `PORT` that disagrees with the service's `port:`, or a value th
 
 Lando 4 starts nginx with its own configuration, so an nginx file from Lando 3 would do nothing or stop nginx from starting. Conversion leaves it out and writes a note. Until you follow it, Lando's own nginx site serves the app.
 
-To use a `config.vhosts` file with nginx, edit a copy and mount it:
+If you need only extra locations or rewrites, put those rules in a file without the surrounding `server` block. Set [`configFiles.server`](../services/nginx.mdx#add-a-location-or-rewrite) on the nginx service to that file's app-relative path. Lando keeps the listener, web root and PHP backend.
+
+To use a complete `config.vhosts` site with nginx, edit a copy and mount it:
 
 1. Add `default_server` to its `listen 80` line, so it answers instead of Lando's site.
 2. Replace `{{LANDO_WEBROOT}}` with the web root in the container, such as `/app/web`.

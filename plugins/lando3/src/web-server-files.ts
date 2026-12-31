@@ -67,18 +67,19 @@ export const webServerFile = (key: WebServerKey, source: string, server: WebServ
   if (server.id === "nginx") {
     const { php, service } = server;
     const { certPath, keyPath } = serviceLeafCertificatePaths(service);
+    const snippet = `For extra locations or rewrites, put just those rules in a file and set services.${service}.configFiles.server to its app-relative path. Leave out the surrounding server block.`;
     return key === "server"
       ? {
           kind: "needs-review",
           message:
             "Lando 4 starts nginx with its own main configuration, so this file isn't mounted and none of it applies.",
-          remediation: `Put the settings you still need, such as gzip or add_header, in a file of their own and mount it on ${service} at /etc/nginx/conf.d/extra.conf. Leave out what Lando sets itself, such as keepalive_timeout: nginx doesn't start when a setting is there twice.`,
+          remediation: `${snippet} Put HTTP-wide settings such as gzip or add_header in a separate file and mount it on ${service} at /etc/nginx/conf.d/extra.conf. Leave out what Lando sets itself, such as keepalive_timeout: nginx doesn't start when a setting is there twice.`,
         }
       : {
           kind: "needs-review",
           message:
             "Lando 4's own nginx server block answers the app's URLs, so this file isn't mounted and none of it applies.",
-          remediation: `Mount it on ${service} at /etc/nginx/conf.d/default.conf once it says: listen 80 default_server; your web root, such as /app/web, for {{LANDO_WEBROOT}}; ${php === undefined ? "" : `${php}:9000 for fpm:9000; /etc/nginx/fastcgi_params for fastcgi_params; `}and, with tls.cert: true on ${service}, ${certPath} and ${keyPath} for the files in /certs.`,
+          remediation: `${snippet} For a complete site, mount it on ${service} at /etc/nginx/conf.d/default.conf once it says: listen 80 default_server; your web root, such as /app/web, for {{LANDO_WEBROOT}}; ${php === undefined ? "" : `${php}:9000 for fpm:9000; /etc/nginx/fastcgi_params for fastcgi_params; `}and, with tls.cert: true on ${service}, ${certPath} and ${keyPath} for the files in /certs.`,
         };
   }
   if (server.id === "php")
