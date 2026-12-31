@@ -156,7 +156,7 @@ describe.skipIf(Bun.which("git") === null)("bounded inert Git bytes", () => {
             host: f.host,
             pin,
             bundle,
-            commit,
+            commits: [commit],
             sha256: "0".repeat(64),
             maxBytes: 8192,
             maxExpandedBytes: 8192,

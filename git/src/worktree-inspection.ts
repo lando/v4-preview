@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { Effect, type Scope } from "effect";
-import { namedCommits } from "./commits.ts";
 import { openWorktreeView } from "./git-view.ts";
 import { type InertGitHost, displayGitPath, gitFs, gitOutput, nulBytes, optionalStat } from "./inert-git.ts";
+import { namedCommits } from "./named-commits.ts";
 import { type GitRepositoryError, repositoryError } from "./repository-error.ts";
 import { type GitlinkChange, readSubmodule, readSubmoduleMetadata } from "./submodules.ts";
 import { copyWorktreeIndex, readStagedPaths, rebuildIndex } from "./worktree-index.ts";
@@ -258,7 +258,7 @@ export const inspectOpenedWorktree = (
   host: InertGitHost,
   repo: PinnedGit,
   options: { readonly unchanged?: readonly IgnoreReceipt[] } = {},
-) => inspectWorktree(host, repo, options, (head) => namedCommits(repo.refs, head));
+) => inspectWorktree(host, repo, options, (head) => namedCommits(repo, head));
 
 export const inspectRemovalWorktree = (
   host: InertGitHost,

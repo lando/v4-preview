@@ -1257,6 +1257,22 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:workspace:fetch",
+    namespace: "apps",
+    summary: "Bring a workspace's commits into this project without changing its branches or files.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {},
+  },
+  {
     id: "apps:workspace:start",
     namespace: "apps",
     summary: "Start or finish starting a local workspace.",

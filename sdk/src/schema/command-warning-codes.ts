@@ -1061,6 +1061,13 @@ export const COMMAND_WARNING_CODES = {
     context: { omitted: "Number of additional warnings omitted." },
     owner: "@lando/sdk",
   },
+  LANDO_WORKSPACE_NOT_INSPECTED: {
+    summary:
+      "Lando fetched a stopped workspace's commits but could not check its folder for changes that are not committed.",
+    remediation: "Run `git status` in the workspace folder to see what is wrong with it.",
+    context: { workspace: "Workspace name." },
+    owner: "@lando/engine",
+  },
   LANDO_WORKER_NOT_STOPPED: {
     summary:
       "A host worker that served an app could not be stopped during `lando destroy`, so its record was kept.",

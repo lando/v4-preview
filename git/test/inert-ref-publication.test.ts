@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ProcessExecError } from "@lando/sdk/errors";
 import { Effect } from "effect";
-import { setWorkspaceRef } from "../src/ref-mutation.ts";
+import { setWorkspaceRefs } from "../src/ref-mutation.ts";
 import { pinGitWorktree } from "../src/worktree-pin.ts";
 import { withGitFixture } from "./inert-fixture.ts";
 
@@ -29,8 +29,8 @@ describe.skipIf(Bun.which("git") === null)("verified ref publication", () => {
             ...runner,
             run: (request: Parameters<typeof runner.run>[0]) =>
               Effect.gen(function* () {
-                const update = request.args.includes("update-ref") && request.args.includes(ref);
-                const undo = update && request.args.includes("-d");
+                const update = request.args.includes("update-ref");
+                const undo = update && String(request.stdin).startsWith("delete");
                 const result = undo ? undefined : yield* runner.run(request);
                 if (update && !undo) published = true;
                 if (lost === "publication" ? !update : !(undo || (published && !update)))
@@ -44,7 +44,9 @@ describe.skipIf(Bun.which("git") === null)("verified ref publication", () => {
           },
         };
 
-        await expect(run(setWorkspaceRef({ host, pin, ref, commit }))).rejects.toMatchObject({
+        await expect(
+          run(setWorkspaceRefs(host, pin, [{ ref, commit, expected: undefined }])),
+        ).rejects.toMatchObject({
           reason: "git-failed",
           message: expect.stringMatching(/refs\/lando\/workspaces\/received.*may have been updated/iu),
         });
@@ -57,7 +59,7 @@ describe.skipIf(Bun.which("git") === null)("verified ref publication", () => {
     { during: "lookup", winner: "other" },
     { during: "update", winner: "same" },
     { during: "update", winner: "other" },
-  ] as const)("names the commit when a fetch of the $winner commit wins during the $during", (race) =>
+  ] as const)("a ref that moved to the $winner commit during the $during is never overwritten", (race) =>
     withGitFixture(async (f) => {
       const source = await f.init("source");
       const commits = { other: "", same: "" };
@@ -87,14 +89,36 @@ describe.skipIf(Bun.which("git") === null)("verified ref publication", () => {
         },
       };
 
-      await run(setWorkspaceRef({ host, pin, ref, commit: commits.same }));
+      const publish = run(setWorkspaceRefs(host, pin, [{ ref, commit: commits.same, expected: undefined }]));
+      if (race.winner === "same") await publish;
+      else await expect(publish).rejects.toMatchObject({ reason: "ref-conflict" });
 
       expect(raced).toBe(true);
-      expect(f.git(source, "rev-parse", ref)).toBe(commits.same);
+      expect(f.git(source, "rev-parse", ref)).toBe(commits[race.winner]);
     }),
   );
 
-  test("reports a ref that Git cannot update instead of trying again", () =>
+  test("moves a ref only from the value the caller read", () =>
+    withGitFixture(async (f) => {
+      const source = await f.init("source");
+      await f.file(source, "file", "first");
+      const first = f.commit(source);
+      await f.file(source, "file", "second");
+      const second = f.commit(source);
+      const pin = await run(pinGitWorktree(f.host, source));
+      const ref = "refs/lando/workspaces/received";
+      const publish = (commit: string, expected: string | undefined) =>
+        run(setWorkspaceRefs(f.host, pin, [{ ref, commit, expected }]));
+
+      await expect(publish(first, second)).rejects.toMatchObject({ reason: "ref-conflict" });
+      expect(f.git(source, "for-each-ref", ref)).toBe("");
+      await publish(first, undefined);
+      await publish(second, first);
+      await expect(publish(first, undefined)).rejects.toMatchObject({ reason: "ref-conflict" });
+      expect(f.git(source, "rev-parse", ref)).toBe(second);
+    }));
+
+  test("names the lock file that a killed Git left behind", () =>
     withGitFixture(async (f) => {
       const source = await f.init("source");
       await f.file(source, "file", "base\n");
@@ -105,8 +129,20 @@ describe.skipIf(Bun.which("git") === null)("verified ref publication", () => {
       await writeFile(join(directory, "received.lock"), "");
 
       await expect(
-        run(setWorkspaceRef({ host: f.host, pin, ref: "refs/lando/workspaces/received", commit })),
-      ).rejects.toMatchObject({ reason: "git-failed", message: expect.stringContaining("received.lock") });
+        run(
+          setWorkspaceRefs(f.host, pin, [
+            {
+              ref: "refs/lando/workspaces/received",
+              commit,
+              expected: undefined,
+            },
+          ]),
+        ),
+      ).rejects.toMatchObject({
+        reason: "git-failed",
+        message: expect.stringContaining("received.lock"),
+        remediation: expect.stringMatching(/no other Git command.*delete .*received\.lock/su),
+      });
     }));
 
   test("refuses names outside the workspace namespace and commits the repository does not hold", () =>
@@ -118,14 +154,18 @@ describe.skipIf(Bun.which("git") === null)("verified ref publication", () => {
       const ref = "refs/lando/workspaces/received";
 
       for (const name of ["refs/heads/main", `${ref}/base`, "refs/lando/workspaces/-x~1", "HEAD"])
-        await expect(run(setWorkspaceRef({ host: f.host, pin, ref: name, commit }))).rejects.toMatchObject({
+        await expect(
+          run(setWorkspaceRefs(f.host, pin, [{ ref: name, commit, expected: undefined }])),
+        ).rejects.toMatchObject({
           reason: "ref-conflict",
         });
       await expect(
-        run(setWorkspaceRef({ host: f.host, pin, ref, commit: `${"0".repeat(39)}1` })),
+        run(setWorkspaceRefs(f.host, pin, [{ ref, commit: `${"0".repeat(39)}1`, expected: undefined }])),
       ).rejects.toMatchObject({ reason: "commit-missing" });
       f.git(source, "symbolic-ref", ref, "refs/heads/main");
-      await expect(run(setWorkspaceRef({ host: f.host, pin, ref, commit }))).rejects.toMatchObject({
+      await expect(
+        run(setWorkspaceRefs(f.host, pin, [{ ref, commit, expected: undefined }])),
+      ).rejects.toMatchObject({
         reason: "ref-conflict",
       });
       expect(f.git(source, "for-each-ref", "--format=%(refname) %(symref)")).toBe(

@@ -82,6 +82,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "apps:list": "never",
   // Workspace commands are refused by id prefix before an event step runs.
   "apps:workspace:create": "never",
+  "apps:workspace:fetch": "never",
   "apps:workspace:list": "never",
   "apps:workspace:start": "never",
   "apps:workspace:status": "never",

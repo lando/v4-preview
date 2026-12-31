@@ -14,6 +14,7 @@ import type { WorkspaceGitCapability, WorkspaceLifecycleCapability } from "./cap
 import { workspaceClient } from "./client.ts";
 import type { RecordedWorkspace } from "./client-list.ts";
 import type { WorkspaceScope } from "./intent.ts";
+import { fetchWorkspace } from "./local/fetch.ts";
 import {
   type CreateWorkspaceOptions,
   type WorkspacePowerOptions,
@@ -26,6 +27,7 @@ import { unavailable } from "./receipts.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
 export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
+export type { WorkspaceFetchDetails } from "./local/fetch.ts";
 export type { CreateWorkspaceOptions, WorkspacePowerOptions } from "./local/lifecycle.ts";
 export type { WorkspaceDetails } from "./local/observe.ts";
 export { type ProjectLocation, whereAmI } from "./local/project.ts";
@@ -263,6 +265,15 @@ export const openLocalWorkspaceReads = Effect.fn("Workspaces.openLocalReads")(fu
   };
 });
 
+const fetchFromWorkspace = Effect.fnUntraced(function* (projectRoot: string, selector: string) {
+  const host = yield* makeEngineGitHost();
+  const target = yield* makeWorkspaceTarget({
+    git: gitCapability(host),
+    lifecycle: lifecycleCapability(() => failUnavailable()),
+  });
+  return yield* fetchWorkspace({ projectRoot, selector, host, target });
+}, Effect.scoped);
+
 export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
   const paths = yield* PathsService;
   const env = (yield* resolveScopedHostEnv()) ?? {};
@@ -274,5 +285,6 @@ export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (
       changeWorkspacePower(location.projectRoot, { method: "start", ...options }, inventory("start")),
     stop: (options: WorkspacePowerOptions) =>
       changeWorkspacePower(location.projectRoot, { method: "stop", ...options }, inventory("stop")),
+    fetch: (selector: string) => fetchFromWorkspace(location.projectRoot, selector),
   };
 });

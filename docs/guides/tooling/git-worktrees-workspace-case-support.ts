@@ -1,7 +1,7 @@
 import { expect } from "bun:test";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
+import { WorkspaceFetch, WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 import { git, lando, repository, succeed, write } from "./git-worktrees-case-support.ts";
@@ -250,5 +250,80 @@ export const workspaceStartRedirected: GuideCase["run"] = (context) =>
       _tag: "GitRepositoryError",
       reason: "git-redirected",
       context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+    });
+  });
+
+const fetchableWorkspace = Effect.fnUntraced(function* (context: Context) {
+  const shop = yield* repository(context, "shop", { landofile: unroutedWorkspaceApp });
+  const created = yield* workspaceReceipt(context, shop, [
+    "workspace:create",
+    "spike",
+    ...smallWorkspaceClaim,
+  ]);
+  const folder = created.workspace?.directory;
+  if (folder === undefined) throw new Error("Workspace checkout was not published.");
+  return { shop, folder };
+});
+
+export const workspaceFetchCommits: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const { shop, folder } = yield* fetchableWorkspace(context);
+    git(context, folder, "commit", "--quiet", "--allow-empty", "--message", "On another branch");
+    git(context, folder, "branch", "other");
+    git(context, folder, "reset", "--quiet", "--hard", "HEAD~1");
+    yield* write(join(folder, "notes.txt"), "stashed\n");
+    git(context, folder, "add", "notes.txt");
+    git(context, folder, "stash", "push", "--quiet");
+    yield* write(join(folder, "cart.txt"), "fixed\n");
+    git(context, folder, "add", "cart.txt");
+    git(context, folder, "commit", "--quiet", "--message", "Fix the cart");
+    const head = git(context, folder, "rev-parse", "HEAD");
+    yield* write(join(shop, "mine.txt"), "not committed\n");
+    const project = () => [
+      git(context, shop, "rev-parse", "HEAD"),
+      git(context, shop, "status", "--porcelain"),
+      git(context, shop, "for-each-ref", "refs/heads"),
+    ];
+    const before = project();
+
+    const fetched = yield* context.runCli(["lando", "--renderer=plain", "workspace:fetch", "spike"], {
+      cwd: folder,
+    });
+    expect(fetched.exitCode, fetched.stderr).toBe(0);
+    expect(fetched.stdout).toContain("Fetched workspace spike: 1 new commit.");
+    expect(project()).toEqual(before);
+
+    const commands = [...fetched.stdout.matchAll(/git -C .*$/gmu)].map(([command]) => command);
+    expect(commands).toHaveLength(3);
+    for (const command of commands) git(context, folder, ...command.split(" ").slice(1));
+    expect(git(context, shop, "rev-parse", "spike")).toBe(head);
+    expect(git(context, shop, "log", "-1", "--format=%s", "other")).toBe("On another branch");
+    expect(yield* Effect.promise(() => Bun.file(join(shop, "notes.txt")).text())).toBe("stashed\n");
+
+    yield* workspaceReceipt(context, shop, ["workspace:stop", "spike"]);
+    yield* write(join(folder, "cart.txt"), "changed\n");
+    const again = Schema.decodeUnknownSync(WorkspaceFetch)(
+      yield* workspaceSucceed(context, shop, ["workspace:fetch", "spike"]),
+    );
+    expect(again).toMatchObject({ headCommit: head, commits: 0, kept: [], left: 0, dirty: true });
+    expect(again.bytes).toBeUndefined();
+  });
+
+export const workspaceFetchShallow: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const { shop, folder } = yield* fetchableWorkspace(context);
+    git(context, shop, "commit", "--quiet", "--allow-empty", "--message", "Newer");
+    git(context, folder, "remote", "add", "origin", `file://${shop}`);
+    git(context, folder, "fetch", "--quiet", "--depth", "1", "origin", "main");
+    git(context, folder, "commit", "--quiet", "--allow-empty", "--message", "Mine");
+    const { error } = yield* workspaceRefuse(context, shop, ["workspace:fetch", "spike"]);
+    expect(error).toMatchObject({
+      _tag: "WorkspaceSourceError",
+      reason: "incomplete-history",
+      remediation: expect.stringMatching(/^git -C .* fetch --unshallow origin$/u),
+    });
+    git(context, folder, "fetch", "--quiet", "--unshallow");
+    expect(yield* workspaceSucceed(context, shop, ["workspace:fetch", "spike"])).toMatchObject({
+      commits: 1,
     });
   });

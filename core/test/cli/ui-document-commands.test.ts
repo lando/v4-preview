@@ -21,6 +21,7 @@ import { appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
 import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
 import {
   workspaceCreateSpec,
+  workspaceFetchSpec,
   workspaceListSpec,
   workspaceStartSpec,
   workspaceStatusSpec,
@@ -242,6 +243,35 @@ const surfaces: ReadonlyArray<{
         ctx,
       ) ?? "",
   })),
+  {
+    name: "apps:workspace:fetch",
+    render: (ctx) =>
+      renderedText(
+        workspaceFetchSpec.render?.(
+          {
+            workspaceId: "ws_1",
+            projectRoot: "/tmp/shop",
+            baseCommit: "a".repeat(40),
+            headCommit: "b".repeat(40),
+            previousCommit: "c".repeat(40),
+            commits: 2,
+            ref: "refs/lando/workspaces/fix-cart-3f2a9c1e",
+            kept: [],
+            failed: [
+              {
+                name: "refs/heads/spike",
+                commit: "d".repeat(40),
+                reason: `Git rejects it: object ${"d".repeat(40)}: missingEmail: invalid author line`,
+              },
+            ],
+            left: 1,
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
   {
     name: "apps:workspace:list",
     render: (ctx) =>

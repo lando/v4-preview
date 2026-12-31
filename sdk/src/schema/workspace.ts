@@ -80,6 +80,61 @@ export const WorkspaceInfo = Schema.Struct({
 }).annotate({ description: "Live or recorded state of one workspace in a client project." });
 export type WorkspaceInfo = typeof WorkspaceInfo.Type;
 
+// ==== Fetched commits
+
+export const WorkspaceFetch = Schema.Struct({
+  workspaceId,
+  projectRoot: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Project checkout whose repository holds the refs, disclosed only to the native CLI on the hosting machine.",
+  }),
+  baseCommit: commitOid.annotate({ description: "Commit the workspace was created from." }),
+  headCommit: commitOid.annotate({ description: "Commit the workspace's HEAD named when it was read." }),
+  previousCommit: Schema.optionalKey(commitOid).annotate({
+    description: "Commit the ref named before this fetch. Absent when there was no ref.",
+  }),
+  commits: Schema.Natural.annotate({
+    description: "Commits on HEAD that neither the base commit nor the previous fetch had.",
+  }),
+  ref: Schema.String.annotate({ description: "Project ref that now names headCommit." }),
+  bytes: Schema.optionalKey(Schema.Natural).annotate({
+    description: "Size of the transfer for HEAD. Absent when the project already had it.",
+  }),
+  sha256: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))).annotate({
+    description: "SHA-256 digest of the transfer for HEAD.",
+  }),
+  kept: Schema.Array(
+    Schema.Struct({
+      name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),
+      commit: commitOid.annotate({ description: "Commit the name had when it was read." }),
+      ref: Schema.String.annotate({ description: "Project ref that now names the commit." }),
+    }),
+  ).annotate({ description: "Other named commits this fetch put under a ref of their own." }),
+  failed: Schema.Array(
+    Schema.Struct({
+      name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),
+      commit: commitOid.annotate({ description: "Commit the name had when it was read." }),
+      reason: Schema.String.annotate({ description: "Why the commit could not come." }),
+    }),
+  ).annotate({ description: "Every other name whose commit could not come. They are not counted in left." }),
+  left: Schema.Natural.annotate({ description: "Named commits that another fetch still has to bring." }),
+  dirty: Schema.optionalKey(Schema.Boolean).annotate({
+    description:
+      "Whether a stopped workspace has uncommitted changes or an unfinished Git operation. Absent when Lando did not or could not check.",
+  }),
+  omitted: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        path: Schema.String.annotate({ description: "Path in the workspace folder." }),
+        reason: Schema.Literals(["untracked", "ignored"]).annotate({
+          description: "Why Git does not have the path.",
+        }),
+      }),
+    ),
+  ).annotate({ description: "Files of a stopped workspace that are in no commit." }),
+}).annotate({ description: "Commits brought from a workspace into its project." });
+export type WorkspaceFetch = typeof WorkspaceFetch.Type;
+
 // ==== Recovery
 // A checkpoint can be resumed; an unknown delivery does not prove a request failed.
 
