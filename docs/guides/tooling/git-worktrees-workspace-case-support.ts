@@ -335,12 +335,16 @@ export const workspaceRemoveRefusals: GuideCase["run"] = (context) =>
     const followed = (remediation: string | undefined) => {
       const commands = remediation?.split("\n") ?? [];
       const last = commands.pop() ?? "";
-      expect(
-        Bun.spawnSync(["bash", "-ec", commands.join("\n")], {
-          cwd: shop,
-          env: { ...process.env, ...gitEnv(context) },
-        }).success,
-      ).toBe(true);
+      // They are written for the shell of the host.
+      const shell =
+        process.platform === "win32"
+          ? ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+          : ["bash", "-ec"];
+      const env = { ...process.env, ...gitEnv(context) };
+      for (const command of commands) {
+        const run = Bun.spawnSync([...shell, command], { cwd: shop, env });
+        expect(run.exitCode, `${command}\n${run.stderr}`).toBe(0);
+      }
       expect(last).toStartWith("lando workspace:remove spike");
       return last.split(" ").slice(1);
     };

@@ -98,7 +98,7 @@ export const unbornRefusal = ({ name, root }: WorkspaceFolder, branch: string): 
   reason: "dirty",
   message: `Workspace ${name} is on a branch that has no commit yet (${branch}).`,
   items: [],
-  commands: [`${gitIn(root)} add -A`, `${gitIn(root)} commit --allow-empty -m 'work in progress'`],
+  commands: [`${gitIn(root)} add -A`, `${gitIn(root)} commit --allow-empty -m "work in progress"`],
 });
 
 const sentence = (text: string) => (/[.!?]$/u.test(text) ? text : `${text}.`);
@@ -216,7 +216,7 @@ const findLoss = (
   const commit = [
     ...(sparse ? [`${git} sparse-checkout disable`] : []),
     `${git} add -A`,
-    `${git} commit -m 'work in progress'`,
+    `${git} commit -m "work in progress"`,
   ];
 
   if (linked.length > 0) {
