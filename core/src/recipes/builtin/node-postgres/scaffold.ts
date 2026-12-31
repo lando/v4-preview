@@ -1,10 +1,4 @@
-import { starterFiles } from "../starter-files.ts";
+import { starterFiles, starterPackageJson } from "../starter-files.ts";
 
-const starter = starterFiles("node-postgres");
-
-// Direct init uses the recipe renderer. Preserve its placeholder and snapshot digest.
-export const NODE_POSTGRES_PACKAGE_JSON_TEMPLATE = starter("package.json.tmpl").replace(
-  "{{ json(instance) }}",
-  '"{{ app.name }}"',
-);
-export const NODE_POSTGRES_SERVER_JS = starter("server.js");
+export const NODE_POSTGRES_PACKAGE_JSON_TEMPLATE = starterPackageJson("node-postgres");
+export const NODE_POSTGRES_SERVER_JS = starterFiles("node-postgres")("server.js");
