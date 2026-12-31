@@ -97,6 +97,7 @@ describe("MCP allowlist forbidden-id guard", () => {
     "apps:workspace:create",
     "apps:workspace:fetch",
     "apps:workspace:list",
+    "apps:workspace:remove",
     "apps:workspace:start",
     "apps:workspace:status",
     "apps:workspace:stop",

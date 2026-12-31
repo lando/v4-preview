@@ -40,7 +40,7 @@ const decodeWorktree = Schema.decodeUnknownSync(Schema.toEncoded(AppWorktreeInfo
 const decodeWorktrees = Schema.decodeUnknownSync(Schema.toEncoded(AppWorktreeListResult));
 
 /** Git reads no host configuration, so a contributor's hooks, signing, and identity stay out. */
-const gitEnv = (context: Context) => ({
+export const gitEnv = (context: Context) => ({
   GIT_CONFIG_GLOBAL: join(context.testDir, "gitconfig"),
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_AUTHOR_NAME: "Guide",

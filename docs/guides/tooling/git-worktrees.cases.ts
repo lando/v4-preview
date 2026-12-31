@@ -44,6 +44,8 @@ import {
   workspaceList,
   workspaceReceipt,
   workspaceRefuse,
+  workspaceRemoveRefusals,
+  workspaceRemoveWithoutFolder,
   workspaceStartApproval,
   workspaceStartRedirected,
   workspaceStatus,
@@ -577,6 +579,22 @@ export const cases: readonly GuideCase[] = [
     tags: ["workspace", "git"],
     layer: "scenario",
     run: workspaceFetchShallow,
+  },
+  {
+    id: "workspace-remove-refusals",
+    reason:
+      "Removing a workspace stops for work that would be lost, and following each printed command removes it with its commits in the project.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceRemoveRefusals,
+  },
+  {
+    id: "workspace-remove-without-folder",
+    reason:
+      "A workspace whose folder was replaced by hand is removed, and a person and a script both learn that the other folder stays.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceRemoveWithoutFolder,
   },
   {
     id: "workspace-create-status-list-and-stop",

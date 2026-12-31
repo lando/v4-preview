@@ -14,11 +14,11 @@ export type WorkspaceFetchView = {
 
 const maxKeptLines = 10;
 
-const count = (value: number, singular: string, plural = `${singular}s`) =>
+export const count = (value: number, singular: string, plural = `${singular}s`) =>
   `${value} ${value === 1 ? singular : plural}`;
 
 /** Offers each name once: Git refuses a name in use, and a branch below or above one, whatever its case. */
-const nameOffers = (taken: readonly string[]) => {
+export const nameOffers = (taken: readonly string[]) => {
   const used = taken.map((name) => name.toLowerCase());
   return (name: string): boolean => {
     const wanted = name.toLowerCase();
@@ -57,7 +57,7 @@ const keptRow = ({ name, ref }: Kept, { git, offer }: Printing) => {
   return { label, command: `${git} ${kind === "heads" ? "switch -c" : "tag"} ${short} ${ref}` };
 };
 
-const keptLines = (kept: readonly Kept[], ref: string, printing: Printing) => {
+export const keptLines = (kept: readonly Kept[], ref: string, printing: Printing) => {
   const rows = kept.slice(0, maxKeptLines).map((tip) => {
     const { label, command } = keptRow(tip, printing);
     return { label: escapeDiagnosticText(label), command, ref: tip.ref };
@@ -78,9 +78,9 @@ const failedRows = (failed: WorkspaceFetch["failed"]) =>
     value: escapeDiagnosticText(reason),
   }));
 
-const continueCommands = (
-  { ref }: WorkspaceFetch,
-  { name, branch }: WorkspaceFetchDetails,
+export const continueCommands = (
+  { ref }: Pick<WorkspaceFetch, "ref">,
+  { name, branch }: Pick<WorkspaceFetchDetails, "name" | "branch">,
   { git, offer }: Printing,
 ) => {
   switch (branch) {
@@ -152,7 +152,7 @@ const present = ({ result, details, inProject }: WorkspaceFetchView) => {
   };
 };
 
-const keptHeading = "Also kept, because no branch or tag of this project has them:";
+export const keptHeading = "Also kept, because no branch or tag of this project has them:";
 const failedHeading = "Not fetched:";
 
 export const buildWorkspaceFetchDocument = (view: WorkspaceFetchView, note?: string): UiDocument => {

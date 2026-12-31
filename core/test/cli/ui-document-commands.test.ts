@@ -23,6 +23,7 @@ import {
   workspaceCreateSpec,
   workspaceFetchSpec,
   workspaceListSpec,
+  workspaceRemoveSpec,
   workspaceStartSpec,
   workspaceStatusSpec,
   workspaceStopSpec,
@@ -243,6 +244,23 @@ const surfaces: ReadonlyArray<{
         ctx,
       ) ?? "",
   })),
+  {
+    name: "apps:workspace:remove",
+    render: (ctx) =>
+      renderedText(
+        workspaceRemoveSpec.render?.(
+          {
+            workspaceId: "ws_1",
+            ref: "refs/lando/workspaces/fix-cart-3f2a9c1e",
+            kept: [],
+            removed: ["/tmp/shop.workspaces/fix-cart-3f2a9c1e", "volume shop_database"],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
   {
     name: "apps:workspace:fetch",
     render: (ctx) =>

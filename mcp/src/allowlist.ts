@@ -32,6 +32,7 @@ export const MCP_NEVER_ALLOWED_IDS: ReadonlySet<string> = new Set([
   "apps:workspace:create",
   "apps:workspace:fetch",
   "apps:workspace:list",
+  "apps:workspace:remove",
   "apps:workspace:start",
   "apps:workspace:status",
   "apps:workspace:stop",

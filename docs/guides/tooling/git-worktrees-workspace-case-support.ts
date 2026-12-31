@@ -1,10 +1,10 @@
 import { expect } from "bun:test";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { exists, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkspaceFetch, WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
+import { WorkspaceFetch, WorkspaceReceipt, WorkspaceRemoveResult, WorkspaceStatus } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
-import { git, lando, repository, succeed, write } from "./git-worktrees-case-support.ts";
+import { git, gitEnv, lando, repository, succeed, write } from "./git-worktrees-case-support.ts";
 
 type Context = Parameters<GuideCase["run"]>[0];
 
@@ -326,4 +326,91 @@ export const workspaceFetchShallow: GuideCase["run"] = (context) =>
     expect(yield* workspaceSucceed(context, shop, ["workspace:fetch", "spike"])).toMatchObject({
       commits: 1,
     });
+  });
+
+export const workspaceRemoveRefusals: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const { shop, folder } = yield* fetchableWorkspace(context);
+    /** Runs printed Git commands as they stand, and gives back the last line, which is Lando's own. */
+    const followed = (remediation: string | undefined) => {
+      const commands = remediation?.split("\n") ?? [];
+      const last = commands.pop() ?? "";
+      expect(
+        Bun.spawnSync(["bash", "-ec", commands.join("\n")], {
+          cwd: shop,
+          env: { ...process.env, ...gitEnv(context) },
+        }).success,
+      ).toBe(true);
+      expect(last).toStartWith("lando workspace:remove spike");
+      return last.split(" ").slice(1);
+    };
+    yield* write(join(folder, ".gitignore"), "cache/\n");
+    yield* write(join(folder, "cart.txt"), "fixed\n");
+    yield* write(join(folder, "cache", "page"), "\n");
+    const project = () => [
+      git(context, shop, "rev-parse", "HEAD"),
+      git(context, shop, "status", "--porcelain"),
+      git(context, shop, "for-each-ref", "refs/heads"),
+    ];
+    const before = project();
+
+    const uncommitted = yield* workspaceRefuse(context, shop, ["workspace:remove", "spike", "--yes"]);
+    expect(uncommitted.error).toMatchObject({
+      _tag: "WorkspaceRemoveRefusedError",
+      reason: "dirty",
+      items: [".gitignore", "cart.txt"],
+    });
+    expect((yield* workspaceStatus(context, shop, "spike")).workspace?.state).toBe("running");
+
+    const unconfirmed = yield* workspaceRefuse(
+      context,
+      shop,
+      followed(uncommitted.error.remediation).slice(0, 2),
+    );
+    expect(unconfirmed.error).toMatchObject({
+      _tag: "CommandConfirmationError",
+      reason: "non-interactive",
+      remediation: "lando workspace:remove spike --yes --include-ignored",
+    });
+    const ignored = yield* workspaceRefuse(context, shop, ["workspace:remove", "spike", "--yes"]);
+    expect(ignored.error).toMatchObject({ reason: "ignored", items: ["cache"] });
+    expect((yield* workspaceStatus(context, shop, "spike")).workspace?.state).toBe("running");
+
+    const removed = Schema.decodeUnknownSync(WorkspaceRemoveResult)(
+      yield* workspaceSucceed(context, shop, followed(ignored.error.remediation)),
+    );
+    expect(removed).toMatchObject({ kept: [], receipt: { completed: ["destroy", "prune"], next: [] } });
+    expect(removed.removed).toContain(folder);
+    expect(git(context, shop, "show", `${removed.ref}:cart.txt`)).toBe("fixed");
+    expect(project()).toEqual(before);
+    expect(yield* Effect.promise(() => exists(folder))).toBe(false);
+    expect((yield* workspaceList(context, shop)).workspaces).toEqual([]);
+  });
+
+export const workspaceRemoveWithoutFolder: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const { shop, folder } = yield* fetchableWorkspace(context);
+    yield* Effect.promise(() => rm(folder, { recursive: true }));
+    yield* write(join(folder, "theirs.txt"), "\n");
+    const run = yield* lando(context, shop, ["workspace:remove", "spike", "--yes"]);
+    expect(run.exitCode, run.stdout + run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toMatchObject({
+      ok: true,
+      warnings: [{ code: "LANDO_WORKSPACE_FOLDER_KEPT", context: { workspace: "spike" } }],
+    });
+    expect(yield* Effect.promise(() => exists(join(folder, "theirs.txt")))).toBe(true);
+
+    yield* workspaceReceipt(context, shop, ["workspace:create", "spike", ...smallWorkspaceClaim]);
+    const again = (yield* workspaceStatus(context, shop, "spike")).workspace?.directory ?? "";
+    yield* Effect.promise(() => rm(again, { recursive: true }));
+    yield* write(join(again, "theirs.txt"), "\n");
+    const person = yield* context.runCli(
+      ["lando", "--renderer=plain", "workspace:remove", "spike", "--yes"],
+      {
+        cwd: shop,
+      },
+    );
+    expect(person.exitCode, person.stderr).toBe(0);
+    expect(person.stdout).toContain("Removed workspace spike.");
+    expect(person.stdout + person.stderr).toContain("so it was left alone.");
   });

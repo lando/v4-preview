@@ -8,6 +8,7 @@ import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt
 import { globalStart } from "@lando/engine/operations/global-start";
 import { startApp } from "@lando/engine/operations/start";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
+import { WorkspaceListResultSchema } from "@lando/engine/workspaces/local";
 import type { CommandConfirmationError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import {
@@ -19,17 +20,19 @@ import {
   PluginTrustStore,
   ProcessRunner,
   RemoteSource,
+  RuntimeCwd,
   RuntimeProvider,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Exit, Layer, Scope } from "effect";
+import { DateTime, Effect, Exit, Layer, Schema, Scope } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { appConfigMigrateOptionsFromInput } from "../../src/cli/command-specs/app-config.ts";
 import { confirmationFacts } from "../../src/cli/destructive-policy.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 import { builtInSpec, loadedBuiltIns } from "../_support/built-in-specs.ts";
+import { runFixtureGit } from "../_support/git-repository.ts";
 import * as TestLandofile from "../_support/landofile-layer.ts";
 import { appConfigMigrateWithOwnerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
@@ -233,6 +236,31 @@ const configMigrate = async (): Promise<Prepared> => {
   };
 };
 
+const workspaceRemove = async (): Promise<Prepared> => {
+  const root = await realpath(await mkdtemp(join(directory, "workspace-")));
+  await runFixtureGit(root, ["init", "--quiet", "--initial-branch=main"]);
+  await Bun.write(
+    join(root, ".lando.yml"),
+    "name: shop\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n",
+  );
+  await runFixtureGit(root, ["add", ".lando.yml"]);
+  await runFixtureGit(root, ["commit", "--quiet", "--no-gpg-sign", "-m", "Add app"]);
+  const project = { ...app, root, host: { ...app.host, cwd: root } };
+  const inProject = (id: string, input: unknown) =>
+    atApp(project, specRun(id, input).pipe(Effect.provideService(RuntimeCwd, root))) as Runnable;
+  const command = (id: string, argv: readonly string[]) =>
+    inProject(id, compiledCommandInputFromArgv(id, argv));
+  await Effect.runPromise(command("apps:workspace:create", ["spike", "--cpus=0.125", "--memory=256MiB"]));
+  return {
+    run: (input) => inProject("apps:workspace:remove", input),
+    // Looking at a workspace records when that was, and the commit it saw.
+    state: async () =>
+      Schema.decodeUnknownSync(WorkspaceListResultSchema)(
+        await Effect.runPromise(command("apps:workspace:list", [])),
+      ).workspaces.map(({ observedAt: _at, headCommit: _head, ...workspace }) => workspace),
+  };
+};
+
 const commands: Readonly<
   Record<
     string,
@@ -330,6 +358,15 @@ const commands: Readonly<
   "apps:poweroff": {
     steps: ["Stop running Lando apps.", "Delete scratch app try and its data."],
     prepare: poweroff,
+  },
+  "apps:workspace:remove": {
+    argv: ["spike"],
+    steps: [
+      "Stop workspace spike.",
+      "Bring the commits of workspace spike into this project.",
+      "Delete the folder of workspace spike.",
+    ],
+    prepare: workspaceRemove,
   },
   "meta:global:destroy": {
     argv: ["--purge"],
