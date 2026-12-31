@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { leavesLfsContent, linkedWorktrees, reflogOnlyCommits } from "@lando/git/workspace-removal";
 import {
   createWorkspaceRepository,
@@ -105,9 +105,11 @@ describe.skipIf(Bun.which("git") === null)("what a workspace removal looks at", 
       const linked = join(f.root, "linked");
       f.git(root, "worktree", "add", "-q", "--detach", linked);
       f.git(root, "worktree", "lock", linked);
-      expect(await list()).toEqual([{ name: "linked", locked: true, path: linked, present: true }]);
+      // Git writes forward slashes on Windows too.
+      const path = linked.split(sep).join("/");
+      expect(await list()).toEqual([{ name: "linked", locked: true, path, present: true }]);
       await rm(linked, { recursive: true });
-      expect(await list()).toEqual([{ name: "linked", locked: true, path: linked, present: false }]);
+      expect(await list()).toEqual([{ name: "linked", locked: true, path, present: false }]);
     }));
 
   test("lists commits that only the reflog names", () =>

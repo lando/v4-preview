@@ -4,6 +4,7 @@ import { AbsolutePath } from "@lando/sdk/schema";
 import { InteractionService } from "@lando/sdk/services";
 import { Effect, Option, Result } from "effect";
 import { confirmWorkspaceRemoval } from "../../src/cli/commands/apps-workspace-remove.ts";
+import { CliInvocation, processInvocationContext } from "../../src/runtime/invocation-context.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 
 const folder = AbsolutePath.make("/home/me/shop.workspaces/fix-cart-3f2a9c1e");
@@ -26,6 +27,7 @@ const ask = async (
   preview: RemovalPreview,
   flags: Readonly<Record<string, string | boolean>> = {},
   answer: boolean | "no terminal" = true,
+  env: NodeJS.ProcessEnv = {},
 ) => {
   const questions: string[] = [];
   const result = await Effect.runPromise(
@@ -39,6 +41,7 @@ const ask = async (
             return answer === true;
           }),
       }),
+      Effect.provideService(CliInvocation, { ...processInvocationContext(), env }),
       Effect.result,
     ),
   );
@@ -82,12 +85,18 @@ describe("who may say yes to a removal", () => {
     expect((await ask(plain, { yes: true })).confirmed).toEqual([]);
   });
 
-  test.each([
+  test.each<{
+    readonly why: string;
+    readonly flags: Readonly<Record<string, string | boolean>>;
+    readonly answer: boolean | "no terminal";
+    readonly env?: NodeJS.ProcessEnv;
+  }>([
     { why: "no terminal", flags: {}, answer: "no terminal" },
     { why: "JSON output", flags: { format: "json" }, answer: true },
     { why: "--no-interactive", flags: { "no-interactive": true }, answer: true },
-  ] as const)("$why never asks, and names every flag it needs", async ({ flags, answer }) => {
-    const { questions, refusal } = await ask(withIgnored, flags, answer);
+    { why: "CI", flags: {}, answer: true, env: { CI: "true" } },
+  ])("$why never asks, and names every flag it needs", async ({ flags, answer, env }) => {
+    const { questions, refusal } = await ask(withIgnored, flags, answer, env);
     expect(questions).toEqual([]);
     expect(refusal).toMatchObject({
       _tag: "CommandConfirmationError",
@@ -103,10 +112,10 @@ describe("who may say yes to a removal", () => {
       ],
     });
     expect(JSON.stringify(refusal)).not.toContain(folder);
-    expect((await ask(plain, flags, answer)).refusal?.remediation).toBe(
+    expect((await ask(plain, flags, answer, env)).refusal?.remediation).toBe(
       "lando workspace:remove fix-cart --yes",
     );
-    expect((await ask(plain, { ...flags, request: "req_1" }, answer)).refusal?.remediation).toBe(
+    expect((await ask(plain, { ...flags, request: "req_1" }, answer, env)).refusal?.remediation).toBe(
       "lando workspace:remove fix-cart --yes",
     );
   });
