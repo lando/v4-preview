@@ -95,6 +95,7 @@ describe("MCP allowlist forbidden-id guard", () => {
 
   test.each([
     "apps:workspace:create",
+    "apps:workspace:fetch",
     "apps:workspace:list",
     "apps:workspace:start",
     "apps:workspace:status",

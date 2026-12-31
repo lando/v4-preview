@@ -10,6 +10,7 @@ import {
 import {
   WorkspaceAction,
   WorkspaceClaim,
+  WorkspaceFetch,
   WorkspaceInfo,
   type WorkspaceReceipt,
   WorkspaceStatus,
@@ -31,6 +32,29 @@ const info = {
 } satisfies WorkspaceInfo;
 const requested = { cpus: 0.125, memoryBytes: 256 * 1024 * 1024 };
 const failureFields = { message: "Request failed.", remediation: "Check workspace status." };
+
+describe("workspace fetch contract", () => {
+  const commit = "b".repeat(40);
+  const fetched = {
+    workspaceId,
+    baseCommit: "a".repeat(40),
+    headCommit: commit,
+    commits: 0,
+    ref: "refs/lando/workspaces/spike-01jd8z4k",
+    kept: [],
+    failed: [{ name: "refs/heads/old", commit, reason: "Git rejects it." }],
+    left: 0,
+  } satisfies WorkspaceFetch;
+  const accepts = (value: unknown) =>
+    Result.isSuccess(Schema.decodeUnknownResult(WorkspaceFetch, strict)(value));
+
+  test("always says what could not come, and names commits in full", () => {
+    const { failed: _failed, ...silent } = fetched;
+    expect(accepts(fetched)).toBe(true);
+    expect(accepts(silent)).toBe(false);
+    expect(accepts({ ...fetched, previousCommit: commit.slice(0, 7) })).toBe(false);
+  });
+});
 
 describe("workspace recovery contracts", () => {
   test("a lost create response preserves the chosen installation and exact resume inputs", () => {

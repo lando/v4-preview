@@ -39,6 +39,8 @@ import { checkpointExperiments, seededWorktrees } from "./git-worktrees-seeded-c
 import {
   smallWorkspaceClaim,
   workspaceApprovalRequired,
+  workspaceFetchCommits,
+  workspaceFetchShallow,
   workspaceList,
   workspaceReceipt,
   workspaceRefuse,
@@ -559,6 +561,22 @@ export const cases: readonly GuideCase[] = [
     tags: ["workspace", "git"],
     layer: "scenario",
     run: workspaceStartRedirected,
+  },
+  {
+    id: "workspace-fetch-commits",
+    reason:
+      "Fetch brings a workspace's branches and stashes home without changing the project, and every command it prints works there.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceFetchCommits,
+  },
+  {
+    id: "workspace-fetch-shallow",
+    reason:
+      "A workspace made shallow by hand names the command that completes it, and then its commits come.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    run: workspaceFetchShallow,
   },
   {
     id: "workspace-create-status-list-and-stop",
