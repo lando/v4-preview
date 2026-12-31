@@ -23,6 +23,7 @@ const storage = () => {
   const original = podmanStorage(endpoint).identity;
   const replacement = podmanStorage(endpoint, true).identity;
   let current = original;
+  let markerReadable = true;
   let replaceOnReclaim = false;
   const helpers = new Map([
     [original, new Set(["original-stale-helper"])],
@@ -50,10 +51,13 @@ const storage = () => {
       });
     };
   return {
-    readEngineIdentity: Effect.sync(() => current),
+    readEngineIdentity: Effect.sync(() => (markerReadable ? current : undefined)),
     wrapHolders,
     replace: () => {
       current = replacement;
+    },
+    loseMarker: () => {
+      markerReadable = false;
     },
     replaceAtDispatch: () => {
       replaceOnReclaim = true;
@@ -62,14 +66,14 @@ const storage = () => {
   };
 };
 
-test("approved planless prune cannot reclaim helpers after the store changes at dispatch", async () => {
+const pruneFixture = async (engine: ReturnType<typeof storage>, afterInventory?: () => void) => {
   const root = AbsolutePath.make(await mkdtemp(join(tmpdir(), "lando-prune-binding-")));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const prior = { ...desired, root, identity: planAppIdentity({ root }) };
   const wanted = { ...prior, stores: prior.stores.filter(({ name }) => name !== queueStore) };
   await writeFile(join(root, ".lando.yml"), `name: ${wanted.name}\nservices: {}\n`);
   const provider = resetProvider();
-  const engine = storage();
+  const volumeHolders = engine.wrapHolders(queueStore, provider);
   const f = fixture({
     wanted,
     prior: null,
@@ -78,7 +82,14 @@ test("approved planless prune cannot reclaim helpers after the store changes at 
       listVolumes: provider.listVolumes,
       providerOverrides: {
         readEngineIdentity: engine.readEngineIdentity,
-        volumeHolders: engine.wrapHolders(queueStore, provider),
+        volumeHolders: (ref, options) =>
+          volumeHolders(ref, options).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (ref.store === queueStore && options?.reclaimStaleHelpers !== true) afterInventory?.();
+              }),
+            ),
+          ),
       },
     },
   });
@@ -97,17 +108,55 @@ test("approved planless prune cannot reclaim helpers after the store changes at 
   const preview = await Effect.runPromise(previewStoragePrune(target).pipe(Effect.provide(f.layer)));
   const approved = preview.volumes.flatMap(({ approval }) => (approval === undefined ? [] : [approval]));
   expect(approved).toHaveLength(1);
+  return { ...f, target, approved };
+};
+
+test("approved planless prune cannot reclaim helpers after the store changes at dispatch", async () => {
+  const engine = storage();
+  const f = await pruneFixture(engine);
   const generations = await f.generations();
   engine.replaceAtDispatch();
 
   const result = await Effect.runPromise(
-    pruneAppStorage({ approved }, target).pipe(Effect.provide(f.layer), Effect.result),
+    pruneAppStorage({ approved: f.approved }, f.target).pipe(Effect.provide(f.layer), Effect.result),
   );
 
   expect(engine.replacementHelpers()).toEqual(["replacement-stale-helper"]);
   expect(await f.generations()).toEqual(generations);
   expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
 });
+
+test.each(["replacement after explicit approval", "missing marker with --yes"] as const)(
+  "planless prune reports lost engine proof as unproven: %s",
+  async (scenario) => {
+    const engine = storage();
+    let pruning = false;
+    const explicitlyApproved = scenario === "replacement after explicit approval";
+    const f = await pruneFixture(engine, () => {
+      if (!pruning) return;
+      if (explicitlyApproved) engine.replace();
+      else engine.loseMarker();
+    });
+    const before = await f.generations();
+    pruning = true;
+
+    const result = await Effect.runPromise(
+      pruneAppStorage(explicitlyApproved ? { approved: f.approved } : undefined, f.target).pipe(
+        Effect.provide(f.layer),
+      ),
+    );
+
+    expect(result).toMatchObject({
+      removed: [],
+      containersRemoved: [],
+      skipped: [
+        { store: queueStore, reason: "unproven", detail: expect.stringContaining("engine identity") },
+      ],
+    });
+    expect(result.unmatchedApprovals).toBeUndefined();
+    expect(await f.generations()).toEqual(before);
+  },
+);
 
 test.each(["before admission", "at dispatch"] as const)(
   "reviewed planless reset cannot reclaim helpers when its store changes %s",

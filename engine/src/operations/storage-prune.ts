@@ -18,7 +18,12 @@ import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";
 import { observePruneTarget } from "./storage-prune-observe.ts";
-import { type PendingSkip, type RemovedContainer, releaseCandidate } from "./storage-prune-recheck.ts";
+import {
+  type PendingSkip,
+  type RemovedContainer,
+  releaseCandidate,
+  unprovenPruneEngine,
+} from "./storage-prune-recheck.ts";
 import {
   type Candidate,
   type ListedVolume,
@@ -189,13 +194,13 @@ const executePrune = Effect.fnUntraced(function* (input: {
   const skipped: PendingSkip[] = [];
   const candidates: Candidate[] = [];
   for (const { candidate, holders, listed } of rows) {
-    if (
-      candidate !== undefined &&
-      (unmatched === undefined || unmatched.delete(listed.approval)) &&
-      candidate.identity.engine === engine?.key
-    )
+    if (candidate === undefined || (unmatched !== undefined && !unmatched.delete(listed.approval))) {
+      skipped.push(keptRow(listed, holders));
+    } else if (candidate.identity.engine !== engine?.key) {
+      skipped.push(unprovenPruneEngine(candidate));
+    } else {
       candidates.push(candidate);
-    else skipped.push(keptRow(listed, holders));
+    }
   }
   const removed: Removed[] = [];
   const removedContainers = new Map<string, RemovedContainer>();
