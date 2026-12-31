@@ -3,10 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { ShellExecError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, ExecutionSessionClosedError, ShellExecError } from "@lando/sdk/errors";
 import { AbsolutePath, ContainerUser, ServiceName } from "@lando/sdk/schema";
 import { EventService, type LandoEvent, StreamFrameSink } from "@lando/sdk/services";
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Queue, Result, Stream } from "effect";
+import { ExecutionAdmission } from "../../../src/execution/admission.ts";
 import * as BunProcessRunner from "../../../src/services/process-runner.ts";
 import { captureHostProbeRunners } from "../../../src/subsystems/healthcheck/attempt.ts";
 import { makeHealthcheckRunner } from "../../../src/subsystems/healthcheck/runner-factory.ts";
@@ -26,6 +27,85 @@ test("service attempts forward the exact identity and bypass umask wrapping", as
   // Then
   expect(fake.calls[0]?.target).toEqual({ app: plan.id, service: web, plan, user: "1001:1002" });
   expect(fake.calls[0]?.command).toMatchObject({ command: ["id", "-u"], raw: true });
+});
+
+for (const denial of [
+  new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." }),
+  new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." }),
+]) {
+  test.each(["host-shell", "host-argv"] as const)(
+    `${denial._tag} stops %s readiness before dispatch or retry`,
+    async (kind) => {
+      const fake = execSequence([0]);
+      const calls: string[] = [];
+      const dispatch = () => {
+        calls.push("dispatch");
+        return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
+      };
+      const runner = makeHealthcheckRunner({
+        ...fake,
+        runners: { shell: { run: dispatch }, process: { run: dispatch } },
+      });
+      const probe = {
+        ...commandPlan(kind === "host-shell" ? "ready" : ["ready"], { retries: 4, intervalSeconds: 0 }),
+        executionTarget: "host" as const,
+      };
+      const result = await Effect.runPromise(
+        runner.run(probe, plan.id, web, plan).pipe(
+          Effect.provideService(ExecutionAdmission, {
+            authorizeSecret: () => Effect.die("Unexpected secret"),
+            authorizeHost: (operation, cwd) => {
+              calls.push(operation, cwd);
+              return Effect.fail(denial);
+            },
+          }),
+          Effect.result,
+        ),
+      );
+      expect(calls).toEqual([kind, plan.root]);
+      expect(fake.calls).toHaveLength(0);
+      if (Result.isSuccess(result)) throw new Error("Expected refusal");
+      expect(result.failure).toBe(denial);
+    },
+  );
+}
+
+test("host shell readiness rechecks admission and dispatches only in the authorized directory", async () => {
+  const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." });
+  const calls: string[] = [];
+  const canonical = join(plan.root, "canonical");
+  const runner = makeHealthcheckRunner({
+    ...execSequence([0]),
+    runners: {
+      shell: {
+        run: (_command, options) => {
+          calls.push(String(options?.cwd));
+          return Effect.succeed({ exitCode: 1, stdout: "", stderr: "" });
+        },
+      },
+    },
+  });
+  let checks = 0;
+  const result = await Effect.runPromise(
+    runner
+      .run(
+        { ...commandPlan("ready", { retries: 4, intervalSeconds: 0 }), executionTarget: "host" },
+        plan.id,
+        web,
+        plan,
+      )
+      .pipe(
+        Effect.provideService(ExecutionAdmission, {
+          authorizeSecret: () => Effect.void,
+          authorizeHost: () => (++checks === 1 ? Effect.succeed(canonical) : Effect.fail(closed)),
+        }),
+        Effect.result,
+      ),
+  );
+  expect(checks).toBe(2);
+  expect(calls).toEqual([canonical]);
+  if (Result.isSuccess(result)) throw new Error("Expected closure");
+  expect(result.failure).toBe(closed);
 });
 
 test("host argv preserves every argument and never invokes provider exec", async () => {

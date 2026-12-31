@@ -539,7 +539,7 @@
       "schemes?:ReadonlyArray<string>"
     ],
     "ServiceReadiness": [
-      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError|HostApprovalRequiredError>"
+      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError|HostApprovalRequiredError|ExecutionPolicyError|ExecutionSessionClosedError>"
     ],
     "ShellRunner": [
       "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",

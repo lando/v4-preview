@@ -15,6 +15,7 @@ import {
   ShellRunner,
 } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { type AdmissionError, authorizeHost } from "../../execution/admission.ts";
 import { scratchProjectRoot } from "../../scratch-app/identity.ts";
 import { bunShellDialectIssues, describeBunShellIssue } from "../../services/bun-shell-dialect.ts";
 
@@ -84,7 +85,7 @@ export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
 }): Effect.fn.Return<
   {
     readonly rendered: string;
-    readonly run: Effect.Effect<ProcessResult, ProviderError>;
+    readonly run: Effect.Effect<ProcessResult, ProviderError | AdmissionError>;
   },
   HealthcheckTargetUnsupportedError | HealthcheckError
 > {
@@ -121,7 +122,10 @@ export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
         );
       return {
         rendered: command,
-        run: Effect.suspend(() => shell.run(command, { cwd, capture: true, ...signalOption })).pipe(
+        run: authorizeHost("host-shell", cwd).pipe(
+          Effect.flatMap((directory) =>
+            shell.run(command, { cwd: directory, capture: true, ...signalOption }),
+          ),
           Effect.catchTag("ShellExecError", (error) =>
             error.exitCode === undefined
               ? Effect.fail(hostFailure())
@@ -136,8 +140,12 @@ export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
       return yield* Effect.fail(unsupportedHealthcheckTarget(service, probe));
     return {
       rendered: command.join(" "),
-      run: Effect.suspend(() => process.run({ cmd, args, cwd, capture: true, ...signalOption })).pipe(
-        mapFailures(hostFailure),
+      run: authorizeHost("host-argv", cwd).pipe(
+        Effect.flatMap((directory) =>
+          process
+            .run({ cmd, args, cwd: directory, capture: true, ...signalOption })
+            .pipe(mapFailures(hostFailure)),
+        ),
       ),
     };
   }
