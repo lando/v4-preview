@@ -241,7 +241,8 @@ const workspaceRemove = async (): Promise<Prepared> => {
   await runFixtureGit(root, ["init", "--quiet", "--initial-branch=main"]);
   await Bun.write(
     join(root, ".lando.yml"),
-    "name: shop\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n",
+    // The applied plan has to name the provider that reports the app, as it does for real.
+    "name: shop\nprovider: test\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n",
   );
   await runFixtureGit(root, ["add", ".lando.yml"]);
   await runFixtureGit(root, ["commit", "--quiet", "--no-gpg-sign", "-m", "Add app"]);
