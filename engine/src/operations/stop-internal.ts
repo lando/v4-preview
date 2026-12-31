@@ -102,6 +102,29 @@ export const resolveStopEvidence = Effect.fnUntraced(function* (
   return plan === undefined ? ({ kind: "absent" } as const) : ({ kind: "applied", plan } as const);
 });
 
+/** The applied mount state and saved bundle used by stop, including when the runtime is idle. */
+export const inspectStopFileSync = Effect.fnUntraced(function* (
+  target: ResolvedAppTarget,
+  provider: RuntimeProviderShape,
+  runtimeState: StopPlan["kind"],
+) {
+  const { app, plan } = target;
+  const bundle =
+    provider.inspectAppliedFileSync === undefined || runtimeState === "idle"
+      ? yield* fileSyncBundle(plan).pipe(mapFailureErrors((cause) => acceleratedStartStopError(app, cause)))
+      : undefined;
+  const appliedFileSync: AppliedFileSyncInspection =
+    provider.inspectAppliedFileSync === undefined
+      ? {
+          status:
+            bundle?.kind === "accelerated" && provider.prepareFileSyncTargets !== undefined
+              ? "unknown"
+              : "ordinary",
+        }
+      : yield* provider.inspectAppliedFileSync(plan);
+  return { bundle, appliedFileSync };
+});
+
 /** Verify the provider's saved mount state before any app hook or writer shutdown. */
 export const preflightStopApp = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,
@@ -177,21 +200,7 @@ export const preflightStopApp = Effect.fnUntraced(function* (
         };
   }
   const ref = target.app;
-  const bundle =
-    provider.inspectAppliedFileSync === undefined || runtimeState === "idle"
-      ? yield* fileSyncBundle(plan).pipe(
-          mapFailureErrors((cause) => acceleratedStartStopError(target.app, cause)),
-        )
-      : undefined;
-  const appliedFileSync =
-    provider.inspectAppliedFileSync === undefined
-      ? {
-          status:
-            bundle?.kind === "accelerated" && provider.prepareFileSyncTargets !== undefined
-              ? ("unknown" as const)
-              : ("ordinary" as const),
-        }
-      : yield* provider.inspectAppliedFileSync(plan);
+  const { bundle, appliedFileSync } = yield* inspectStopFileSync(target, provider, runtimeState);
   const engineId =
     appliedFileSync.status === "accelerated"
       ? appliedFileSync.engineId
@@ -381,6 +390,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
   target: ResolvedAppTarget,
   execution: {
     readonly runInitEvents: boolean;
+    readonly eventApproval?: "checked";
     readonly prepared: StopPlan;
     readonly beforeStop?: Effect.Effect<void, E, EventService>;
     /** The Landofile event plan, when the caller resolved it to lock its volumes first. */
@@ -409,7 +419,7 @@ export const stopAppWithPlanUnlocked = Effect.fnUntraced(function* <E>(
       : resolvedEvents.plan;
 
   if (runInitEvents) {
-    yield* askAboutEventSteps(eventPlan, STOP_EVENTS);
+    if (execution.eventApproval !== "checked") yield* askAboutEventSteps(eventPlan, STOP_EVENTS);
     yield* runAppInitEvents(eventPlan);
   }
 

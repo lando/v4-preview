@@ -1,3 +1,4 @@
+import { shellArg } from "@lando/paths/shell-quote";
 import type { WorkspaceReceipt } from "@lando/sdk/schema";
 import type { TargetFailure } from "./state.ts";
 
@@ -35,11 +36,11 @@ const bindingAction = "Check the machine binding and host offer.";
 const admissionGuidance = {
   "over-budget": [
     "The workspace claim exceeds the remaining budget.",
-    "Stop an idle workspace, choose a smaller claim, or use another machine.",
+    "Stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create this one with a smaller --cpus and --memory.",
   ],
   "host-pressure": [
     "The target does not have enough available memory for this claim.",
-    "Free memory, request a smaller claim, or choose another machine.",
+    "Free memory, stop a workspace you don't need with `lando workspace:stop <name>` (`lando workspace:list` shows them), or create a smaller one with --memory.",
   ],
   "budget-unknown": [
     "The target cannot determine its workspace budget.",
@@ -68,10 +69,6 @@ const admissionGuidance = {
 } as const;
 
 const startGuidance = {
-  "approval-required": [
-    "The workspace still needs host approval.",
-    "Run workspace:status on the hosting installation and review the requested access there.",
-  ],
   "start-failed": [
     "The workspace did not start.",
     "Check workspace status and the app's startup diagnostics before choosing the next action.",
@@ -147,6 +144,9 @@ const removalProof =
   "It continues an interrupted deletion step only if it proves that nothing of it still runs. " +
   "It does not repeat steps proven complete.";
 
+const statusCommand = (receipt: WorkspaceReceipt) =>
+  `lando workspace:status ${shellArg(receipt.workspace?.name ?? receipt.workspaceId)}`;
+
 export const remediationForReceipt = (
   receipt: WorkspaceReceipt | undefined,
   fallback: string,
@@ -157,8 +157,11 @@ export const remediationForReceipt = (
     receipt?.next.length === 1 &&
     receipt.next[0]?.kind === "inspect" &&
     (receipt.delivery === "unknown" || (receipt.delivery === "unfinished" && receipt.method !== "remove"))
-  )
+  ) {
+    if (receipt.machine?.alias === "local")
+      return `${prefix}Run \`${statusCommand(receipt)}\` and use only the actions it offers.`;
     return `${prefix}Run workspace:status on the same target and use only the actions it offers.`;
+  }
   if (receipt?.method !== "remove" || receipt.delivery !== "unfinished") return fallback;
   const recovery = receipt.next.some(({ kind }) => kind === "resume")
     ? "If status still offers resume, use it only for the original removal request."
@@ -167,10 +170,17 @@ export const remediationForReceipt = (
 };
 
 export const uncertainRemediation = (value: WorkspaceReceipt) => {
-  const warning = "Do not run this request on another machine.";
+  const local = value.machine?.alias === "local";
+  const subject = shellArg(value.workspace?.name ?? value.workspaceId);
+  if (local && value.method === "stop" && value.delivery === "unfinished")
+    return `Run \`lando workspace:stop ${subject}\` again to finish stopping it.`;
   const finish = value.next.some(({ kind, id }) => kind === "supersede" && id === "apps:workspace:start");
   if (finish && value.workspace !== undefined)
-    return `Run \`lando workspace:start ${value.workspace.name}\` to finish the partial workspace. ${warning}`;
+    return local
+      ? `Run \`lando workspace:start ${value.workspace.name}\` to finish it.`
+      : `Run \`lando workspace:start ${value.workspace.name}\` to finish the partial workspace. Do not run this request on another machine.`;
+  if (local) return `Run \`${statusCommand(value)}\`, then use only the commands it offers.`;
+  const warning = "Do not run this request on another machine.";
   return remediationForReceipt(
     value,
     `Run workspace:status and use only the actions it offers. ${warning}`,
@@ -185,9 +195,53 @@ export const unavailableRemediation = (value?: WorkspaceReceipt) =>
     "Restore the required workspace capability on the hosting installation.",
   );
 
+export const localApprovalMessage = "The workspace needs your approval before it can start.";
+
+const approvalGuidance = (receipt?: WorkspaceReceipt): readonly [string, string] => {
+  const subject = receipt?.workspace?.name ?? receipt?.workspaceId ?? "<name>";
+  if (receipt?.machine?.alias === "local")
+    return [localApprovalMessage, `Run \`lando workspace:start ${subject}\` in a terminal.`];
+  return [
+    "The workspace still needs host approval.",
+    `Run \`lando workspace:start ${subject}\` in a terminal on the hosting installation.`,
+  ];
+};
+
+const sourceGuidance = (
+  reason: Extract<TargetFailure, { tag: "source" }>["reason"],
+  receipt?: WorkspaceReceipt,
+): readonly [string, string] => {
+  const unverified = "The target could not verify the workspace source.";
+  switch (reason) {
+    case "commit-missing":
+      return [unverified, "Allow object transfer or choose a commit present on the target."];
+    case "incomplete-history":
+      return [
+        unverified,
+        "The project is a shallow or partial clone. On the target, run `git fetch --unshallow` if it is shallow, or `git fetch --refetch --no-filter` (Git 2.36 or later) if it is partial. Then create the workspace again.",
+      ];
+    case "app-plugins":
+      return [
+        "The commit or the workspace folder contains .lando/plugins, which a workspace does not allow.",
+        "Remove .lando/plugins from the commit or workspace folder, then run the command again.",
+      ];
+    case "not-an-app":
+      return [
+        unverified,
+        receipt?.delivery === "unfinished"
+          ? `Fix the reported problem, then run \`lando workspace:create --request ${receipt.requestId}\`.`
+          : "Fix the project's Landofile, then create the workspace again.",
+      ];
+    default:
+      return [unverified, "Check the pinned commit and repository on the target before trying again."];
+  }
+};
+
 const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): readonly [string, string] => {
   switch (failure.tag) {
     case "owner":
+      if (failure.owner === "HostApprovalRequiredError" && failure.reason === "approval-required")
+        return approvalGuidance(receipt);
       return [
         "The workspace owner reported a failure.",
         "Check workspace status and inspect the app on the hosting installation before trying again.",
@@ -201,20 +255,69 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
       ) {
         return [
           "This workspace has no checkout to start.",
-          "Remove the workspace with workspace:remove, then use workspace:create to make a new checkout.",
+          receipt.machine?.alias === "local"
+            ? "Create another workspace with a different name."
+            : "Remove the workspace with workspace:remove, then use workspace:create to make a new checkout.",
         ];
       }
       if (failure.reason === "name-in-use" && receipt?.delivery === "unfinished") {
         return [
           "Another folder is at the workspace's path.",
-          "Move that folder away on the host, then resume the create with its original request ID.",
+          `Move that folder away on the host, then run \`lando workspace:create --request ${receipt.requestId}\`.`,
+        ];
+      }
+      if (
+        receipt?.machine?.alias === "local" &&
+        (failure.reason === "stale" || failure.reason === "invalid-state")
+      ) {
+        return [
+          requestGuidance[failure.reason][0],
+          failure.reason === "stale"
+            ? `Run \`${statusCommand(receipt)}\`, then make a new request instead of retrying this one.`
+            : `Run \`${statusCommand(receipt)}\` and use only the commands it offers.`,
         ];
       }
       return requestGuidance[failure.reason];
     case "admission":
+      if (receipt?.machine?.alias === "local") {
+        if (failure.reason === "in-progress")
+          return [
+            "Lando is still working on this request.",
+            `${inProgressAction}, then run \`${statusCommand(receipt)}\` to check the workspace.`,
+          ];
+        if (failure.reason === "busy")
+          return [
+            admissionGuidance.busy[0],
+            `${busyAction}, then run \`${statusCommand(receipt)}\` to check the workspace.`,
+          ];
+      }
+      if (failure.reason === "budget-unknown" && receipt?.machine?.alias === "local")
+        return [
+          admissionGuidance["budget-unknown"][0],
+          "Check that the host reports its CPU count and has at least 512MiB of physical memory, then retry.",
+        ];
+      if (receipt?.machine?.alias === "local" && receipt.method === "start") {
+        if (failure.reason === "over-budget")
+          return [
+            admissionGuidance["over-budget"][0],
+            "Run `lando workspace:list` to find an idle workspace to stop, then try starting again.",
+          ];
+        if (failure.reason === "host-pressure")
+          return [
+            "This host does not have enough available memory for this workspace.",
+            "Free host memory, or run `lando workspace:list` to find an idle workspace to stop.",
+          ];
+      }
       return admissionGuidance[failure.reason];
     case "start":
-      return startGuidance[failure.reason];
+      if (receipt?.machine?.alias === "local" && failure.reason === "start-failed")
+        return [
+          startGuidance["start-failed"][0],
+          `Run \`${statusCommand(receipt)}\` and check the app's startup diagnostics.`,
+        ];
+      return failure.reason === "approval-required"
+        ? approvalGuidance(receipt)
+        : startGuidance[failure.reason];
     case "remove":
       if (receipt?.workspace?.state === "partial") {
         if (failure.reason === "unmerged")
@@ -235,14 +338,7 @@ const failureGuidance = (failure: TargetFailure, receipt?: WorkspaceReceipt): re
         `${bindingAction} For an existing workspace, run workspace:status to see which actions are available.`,
       ];
     case "source":
-      return [
-        "The target could not verify the workspace source.",
-        failure.reason === "commit-missing"
-          ? "Allow object transfer or choose a commit present on the target."
-          : failure.reason === "incomplete-history"
-            ? "The project is a shallow or partial clone. On the target, run `git fetch --unshallow` if it is shallow, or `git fetch --refetch --no-filter` (Git 2.36 or later) if it is partial. Then create the workspace again."
-            : "Check the pinned commit and repository on the target before trying again.",
-      ];
+      return sourceGuidance(failure.reason, receipt);
     case "not-found":
       return [
         "No workspace with this ID was found.",

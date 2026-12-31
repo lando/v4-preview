@@ -172,9 +172,12 @@ export const cleanupDestroyWorkers = Effect.fn("AppOperation.cleanupDestroyWorke
   return { changed, reportedRunDirectories };
 });
 
-/** Destroy withdraws routes for a target, or by canonical root for orphan or inventory evidence. */
+/** Destroy withdraws routes for a target, or by canonical root for orphan or inventory evidence or a recorded root. */
 const destroyWithdrawsRoutes = (teardown: TeardownPlan): boolean =>
-  teardown.target !== undefined || teardown.groups.length > 0 || teardown.inventory.length > 0;
+  teardown.byRoot === "recorded" ||
+  teardown.target !== undefined ||
+  teardown.groups.length > 0 ||
+  teardown.inventory.length > 0;
 
 /** Whether destroy runs the "routes" task; without a selectable router withdrawal only warns. */
 export const destroyRoutesTaskDeclared = (

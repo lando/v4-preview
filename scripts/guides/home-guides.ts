@@ -1612,4 +1612,17 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     guide: "docs/guides/recipes/wordpress-workflow.mdx",
     sources: ["core/src/recipes/builtin/source-wordpress.ts", "core/src/recipes/builtin/wordpress/source.ts"],
   },
+  {
+    feature: "workspaces",
+    guide: "docs/guides/tooling/git-worktrees.mdx",
+    sources: [
+      "core/src/cli/command-specs/apps-workspace.ts",
+      "core/src/cli/commands/apps-workspace-create.ts",
+      "core/src/cli/commands/apps-workspace.ts",
+      "engine/src/workspaces/folder.ts",
+      "engine/src/workspaces/local.ts",
+      "engine/src/workspaces/local/**",
+      "git/src/workspace-repository.ts",
+    ],
+  },
 ];

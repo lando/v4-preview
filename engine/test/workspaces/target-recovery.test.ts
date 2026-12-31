@@ -73,7 +73,7 @@ test("a crashed SSH create restages before reacquiring capacity and does not spe
         failure: { _tag: "StateStoreError" },
       });
       expect((yield* h.target.status(selection)).workspace).toMatchObject({
-        state: "creating",
+        state: "partial",
         generation: 1,
       });
       expect(completed).toEqual([]);

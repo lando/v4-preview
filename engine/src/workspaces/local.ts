@@ -1,0 +1,278 @@
+import { shellArg } from "@lando/paths/shell-quote";
+import { causeRemediation } from "@lando/sdk/command-result";
+import { type WorkspaceUnavailableError, causeMessage } from "@lando/sdk/errors";
+import type { LandoCommandWarning, WorkspaceInfo } from "@lando/sdk/schema";
+import { HostEnvironment, type LandoPaths, PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
+import { Effect, type Scope } from "effect";
+import { type HostInventory, observeHostInventory } from "../operations/host-inventory.ts";
+import { resolveProviderInventoryRegistry } from "../operations/provider-inventory-registry.ts";
+import { exactUserPlan } from "../operations/worktree-observation.ts";
+import { publishCommandWarnings } from "../services/command-warnings.ts";
+import { makeEngineGitHost } from "../services/git-host.ts";
+import { resolveScopedHostEnv } from "../services/host-execution-context.ts";
+import type { WorkspaceGitCapability, WorkspaceLifecycleCapability } from "./capabilities.ts";
+import { workspaceClient } from "./client.ts";
+import type { RecordedWorkspace } from "./client-list.ts";
+import type { WorkspaceScope } from "./intent.ts";
+import {
+  type CreateWorkspaceOptions,
+  type WorkspacePowerOptions,
+  changeWorkspacePower,
+  createWorkspace,
+} from "./local/lifecycle.ts";
+import { workspaceDetails, workspaceHead, workspaceObserver } from "./local/observe.ts";
+import type { ProjectLocation } from "./local/project.ts";
+import { unavailable } from "./receipts.ts";
+import { makeWorkspaceTarget } from "./target.ts";
+
+export { type WorkspaceListResult, WorkspaceListResultSchema } from "./client-list.ts";
+export type { CreateWorkspaceOptions, WorkspacePowerOptions } from "./local/lifecycle.ts";
+export type { WorkspaceDetails } from "./local/observe.ts";
+export { type ProjectLocation, whereAmI } from "./local/project.ts";
+
+type Inventory = Effect.Effect<HostInventory, never, Scope.Scope>;
+
+const failUnavailable = <A>(): Effect.Effect<A, WorkspaceUnavailableError, Scope.Scope> =>
+  Effect.fail(unavailable());
+
+const emptyInventory = (listError: unknown): HostInventory => ({
+  dataRoot: undefined,
+  providerIds: [],
+  snapshots: [],
+  appliedPlans: [],
+  confirmedProviderIds: [],
+  idleProviderIds: [],
+  newerVersionIssues: [],
+  appliedStateErrors: [],
+  ownershipErrors: new Map(),
+  unobservedHoldingsFailures: [],
+  recordedOwnershipFailures: [],
+  dataRootError: undefined,
+  listError,
+});
+
+const inventoryEffect = Effect.fnUntraced(function* (
+  commandId: string,
+  retryCommand: string,
+  env: Readonly<Record<string, string | undefined>>,
+  paths: LandoPaths,
+): Effect.fn.Return<HostInventory, never, Scope.Scope> {
+  const resolved = yield* Effect.result(
+    resolveProviderInventoryRegistry(
+      {
+        commandId,
+        retryCommand,
+        plugins: { policy: "discovery", discovery: { app: false } },
+      },
+      env,
+    ),
+  );
+  if (resolved._tag === "Failure") return emptyInventory(resolved.failure);
+  return yield* observeHostInventory({ retryCommand }).pipe(
+    Effect.provideService(RuntimeProviderRegistry, resolved.success),
+    Effect.provideService(PathsService, paths),
+    Effect.provideService(HostEnvironment, env),
+  );
+});
+
+const lifecycleCapability = (
+  observe: WorkspaceLifecycleCapability["observe"],
+): WorkspaceLifecycleCapability => ({
+  perform: () => failUnavailable(),
+  evidence: () => failUnavailable(),
+  resolveMaintenanceStop: () => failUnavailable(),
+  authorizeStart: () => failUnavailable(),
+  observe,
+  guardRemoval: () => failUnavailable(),
+  authorizeUse: () => failUnavailable(),
+});
+
+const gitCapability = (host: Parameters<typeof workspaceHead>[0]): WorkspaceGitCapability => ({
+  repository: () => failUnavailable(),
+  probeSource: () => failUnavailable(),
+  quarantine: () => failUnavailable(),
+  head: workspaceHead(host),
+});
+
+const warning = (providerId: string, cause: unknown, retryCommand: string): LandoCommandWarning => {
+  const remediation = causeRemediation(cause);
+  return {
+    code: "LANDO_PROVIDER_NOT_OBSERVED",
+    message: `Provider ${providerId}: ${causeMessage(cause)}`,
+    remediation:
+      remediation === undefined
+        ? `Run \`lando doctor\` to check the provider, then rerun \`${retryCommand}\`.`
+        : remediation.includes(retryCommand)
+          ? remediation
+          : `${remediation} Then rerun \`${retryCommand}\`.`,
+    context: { providerId },
+  };
+};
+
+const holderProviders = (inventory: HostInventory, root: string): readonly string[] => {
+  const providers = new Set<string>();
+  for (const plan of inventory.appliedPlans) {
+    if (exactUserPlan(plan, root)) providers.add(String(plan.provider));
+  }
+  for (const snapshot of inventory.snapshots) {
+    for (const service of snapshot.services) {
+      if (service.appRoot === root && service.app !== "global") providers.add(String(service.providerId));
+    }
+  }
+  return [...providers];
+};
+
+const unconfirmed = { message: "Lando could not confirm whether this workspace is running." } as const;
+
+const warnUnconfirmed = Effect.fnUntraced(function* (
+  rows: ReadonlyArray<Pick<WorkspaceInfo, "fresh" | "branch" | "directory">>,
+  inventory: Inventory,
+  retryCommand: string,
+) {
+  const pending = rows.filter(
+    (row) => row.fresh !== true && (row.branch !== undefined || row.directory !== undefined),
+  );
+  if (pending.length === 0) return;
+
+  const snapshot = yield* inventory;
+  const warnings = new Map<string, LandoCommandWarning>();
+  const add = (providerId: string, cause: unknown) => {
+    if (!warnings.has(providerId)) warnings.set(providerId, warning(providerId, cause, retryCommand));
+  };
+  for (const item of snapshot.unobservedHoldingsFailures) add(String(item.providerId), item.error);
+  for (const item of snapshot.appliedStateErrors) add(String(item.providerId), item.error);
+  for (const item of snapshot.newerVersionIssues) add(String(item.providerId), item.error);
+  for (const [providerId, error] of snapshot.ownershipErrors) add(String(providerId), error);
+  if (snapshot.listError !== undefined) add("all", snapshot.listError);
+  if (snapshot.dataRootError !== undefined) add("all", snapshot.dataRootError);
+
+  for (const row of pending) {
+    const holders = row.directory === undefined ? [] : holderProviders(snapshot, row.directory);
+    if (holders.length === 0) {
+      // Without a holder, a provider that failed above is already the reason.
+      if (warnings.size === 0) add("all", unconfirmed.message);
+      continue;
+    }
+    if (warnings.has("all") || holders.some((providerId) => warnings.has(providerId))) continue;
+    add(holders[0] ?? "all", unconfirmed.message);
+  }
+  yield* publishCommandWarnings([...warnings.values()]);
+});
+
+const scopeKey = (scope: WorkspaceScope) =>
+  JSON.stringify([scope.installationId, scope.projectId, scope.offer?.label, scope.offer?.generation]);
+
+const listRead = (project: string, env: Readonly<Record<string, string | undefined>>, paths: LandoPaths) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const client = yield* workspaceClient(project);
+      const recorded = yield* client.list;
+      if (recorded.length === 0) return { workspaces: [] };
+      const retryCommand = "lando workspace:list";
+
+      const scopes = new Map<string, { readonly scope: WorkspaceScope }>();
+      for (const row of recorded) {
+        const workspace = yield* client.lookup(row.workspaceId);
+        scopes.set(scopeKey(workspace.scope), { scope: workspace.scope });
+      }
+
+      const inventory = yield* Effect.cached(
+        inventoryEffect("apps:workspace:list", retryCommand, env, paths),
+      );
+      const host = yield* makeEngineGitHost();
+      const observer = workspaceObserver(host, inventory);
+      const target = yield* makeWorkspaceTarget({
+        git: gitCapability(host),
+        lifecycle: lifecycleCapability(observer),
+      });
+      const origin = { origin: "native", surface: "cli", repositoryRoot: project } as const;
+
+      const observed = new Map<string, WorkspaceInfo>();
+      for (const { scope } of scopes.values()) {
+        const answer = yield* Effect.result(target.list({ origin, scope }));
+        if (answer._tag === "Failure") {
+          if (answer.failure._tag === "StateStoreError") return yield* Effect.fail(answer.failure);
+          continue;
+        }
+        for (const row of answer.success) observed.set(row.workspaceId, row);
+      }
+
+      const workspaces: RecordedWorkspace[] = recorded.map((row) => {
+        const targetRow = observed.get(row.workspaceId);
+        if (targetRow === undefined) return row;
+        const { pending: _pending, ...info } = targetRow;
+        return {
+          ...info,
+          ...(row.headCommit === undefined ? {} : { headCommit: row.headCommit }),
+          pendingRequests: row.pendingRequests,
+        };
+      });
+      yield* warnUnconfirmed(workspaces, inventory, retryCommand);
+      return { workspaces };
+    }),
+  );
+
+const statusRead = (
+  project: string,
+  env: Readonly<Record<string, string | undefined>>,
+  paths: LandoPaths,
+  selector: string,
+  requestId?: string,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const client = yield* workspaceClient(project);
+      const retryCommand = `lando workspace:status ${shellArg(selector)}`;
+      const inventory = yield* Effect.cached(
+        inventoryEffect("apps:workspace:status", retryCommand, env, paths),
+      );
+      const host = yield* makeEngineGitHost();
+      const observer = workspaceObserver(host, inventory);
+      const target = yield* makeWorkspaceTarget({
+        git: gitCapability(host),
+        lifecycle: lifecycleCapability(observer),
+      });
+      const origin = { origin: "native", surface: "cli", repositoryRoot: project } as const;
+      const answer = yield* client.status(
+        selector,
+        (query) => target.status({ origin, ...query }),
+        requestId,
+      );
+      const root = answer.workspace?.directory;
+      const routes =
+        root === undefined ? undefined : (yield* workspaceDetails(yield* inventory, root)).routes;
+      const result =
+        routes === undefined || answer.workspace === undefined
+          ? answer
+          : { ...answer, workspace: { ...answer.workspace, routes } };
+      yield* warnUnconfirmed(
+        result.workspace === undefined ? [] : [result.workspace],
+        inventory,
+        retryCommand,
+      );
+      return result;
+    }),
+  );
+
+export const openLocalWorkspaceReads = Effect.fn("Workspaces.openLocalReads")(function* (project: string) {
+  const paths = yield* PathsService;
+  const env = (yield* resolveScopedHostEnv()) ?? {};
+  return {
+    list: listRead(project, env, paths),
+    status: (selector: string, requestId?: string) => statusRead(project, env, paths, selector, requestId),
+  };
+});
+
+export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
+  const paths = yield* PathsService;
+  const env = (yield* resolveScopedHostEnv()) ?? {};
+  const inventory = (method: "create" | "start" | "stop") =>
+    inventoryEffect(`apps:workspace:${method}`, "lando workspace:list", env, paths);
+  return {
+    create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory("create")),
+    start: (options: WorkspacePowerOptions) =>
+      changeWorkspacePower(location.projectRoot, { method: "start", ...options }, inventory("start")),
+    stop: (options: WorkspacePowerOptions) =>
+      changeWorkspacePower(location.projectRoot, { method: "stop", ...options }, inventory("stop")),
+  };
+});

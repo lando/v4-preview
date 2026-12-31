@@ -1,3 +1,5 @@
+import type { GitRepositoryError } from "@lando/git/repository-error";
+import { isProviderError } from "@lando/redaction/provider-error";
 import {
   WorkspaceAdmissionError,
   WorkspaceMachineError,
@@ -192,8 +194,43 @@ const presentFailure = (failure: TargetFailure, value?: WorkspaceReceipt, diagno
   }
 };
 
+const recordGitFailure = (reason: GitRepositoryError["reason"]): TargetFailure | undefined => {
+  switch (reason) {
+    case "not-a-repository":
+      return { tag: "source", reason: "not-a-repository" };
+    case "git-redirected":
+      return { tag: "source", reason: "git-redirected" };
+    case "commit-missing":
+      return { tag: "source", reason: "commit-missing" };
+    case "base-missing":
+      return { tag: "source", reason: "base-missing" };
+    case "incomplete-history":
+      return { tag: "source", reason: "incomplete-history" };
+    case "too-large":
+      return { tag: "source", reason: "too-large" };
+    case "invalid-bundle":
+      return { tag: "source", reason: "invalid-bundle" };
+    case "unstable":
+      return { tag: "source", reason: "unstable" };
+    case "unsupported-layout":
+      return { tag: "source", reason: "not-a-repository" };
+    case "path-conflict":
+    case "ref-conflict":
+      return recordRequestFailure("name-in-use");
+    case "git-unavailable":
+    case "git-failed":
+    case "disk-unsupported":
+    case "unrepresentable":
+      return undefined;
+    default:
+      return reason satisfies never;
+  }
+};
+
 export const recordable = (error: WorkspaceCapabilityError): TargetFailure | undefined => {
   switch (error._tag) {
+    case "GitRepositoryError":
+      return recordGitFailure(error.reason);
     case "WorkspaceAdmissionError":
       return { tag: "admission", reason: error.reason };
     case "WorkspaceRequestError":
@@ -212,14 +249,12 @@ export const recordable = (error: WorkspaceCapabilityError): TargetFailure | und
       return { tag: "remove", reason: error.reason };
     case "WorkspaceNotFoundError":
       return { tag: "not-found", reason: error.reason };
-    case "StateStoreError":
-    case "WorkspaceExportError":
-    case "WorkspaceUnavailableError":
-    case "WorkspaceUncertainError":
-    case "WorkspaceUseEndedError":
-      return undefined;
-    default:
+    case "HostApprovalRequiredError":
+    case "NoProviderInstalledError":
+    case "ServiceNotReadyError":
       return recordOwnerFailure(error);
+    default:
+      return isProviderError(error) ? recordOwnerFailure(error) : undefined;
   }
 };
 
@@ -249,7 +284,10 @@ export const uncertain = (value: WorkspaceReceipt) =>
   controllerObservation(
     new WorkspaceUncertainError({
       reason: "outcome-unknown",
-      message: "The target could not prove whether the interrupted step completed.",
+      message:
+        value.machine?.alias === "local"
+          ? "Lando can't tell whether the interrupted step finished."
+          : "The target could not prove whether the interrupted step completed.",
       remediation: uncertainRemediation(value),
       context: { receipt: value },
     }),

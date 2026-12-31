@@ -1,3 +1,4 @@
+import type { GitRepositoryError } from "@lando/git/repository-error";
 import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import type { StartAppError } from "@lando/sdk/app";
 import type {
@@ -16,6 +17,7 @@ import type {
 } from "@lando/sdk/errors";
 import type { WorkspaceClaim } from "@lando/sdk/schema";
 import type { Effect, Scope } from "effect";
+import type { StopAppError } from "../operations/stop.ts";
 import type { WorkspaceIntent, WorkspaceScope } from "./intent.ts";
 import type { ReplayedOwnerFailure, WorkspaceOwnerError } from "./owner-failure.ts";
 import type { Activation, JournalEntry, TargetJournal, TargetWorkspace, WorkspaceStep } from "./state.ts";
@@ -38,7 +40,7 @@ type WorkspaceControllerError =
   | WorkspaceUncertainError
   | WorkspaceUseEndedError;
 
-export type WorkspaceCapabilityError = WorkspaceControllerError | WorkspaceOwnerError;
+export type WorkspaceCapabilityError = WorkspaceControllerError | WorkspaceOwnerError | StopAppError;
 export type WorkspaceTargetError = WorkspaceCapabilityError | ReplayedOwnerFailure;
 export type WorkspaceActivationError = WorkspaceCapabilityError | StartAppError;
 export type WorkspaceMutationError = WorkspaceTargetError | WorkspaceActivationError;
@@ -88,12 +90,12 @@ export type StopEvidence =
   | { readonly outcome: "unknown" | "not-applied" }
   | { readonly outcome: "complete"; readonly completed: CompletedStep };
 /**
- * "not-applied": the step never began. "incomplete": the named destroy or prune began, nothing of it
- * still runs, and running it again finishes it.
+ * "not-applied": the step never began. "incomplete": no previous attempt still runs, and running
+ * the named step again can finish it.
  */
 export type StepEvidence =
   | StopEvidence
-  | { readonly outcome: "incomplete"; readonly step: "destroy" | "prune" };
+  | { readonly outcome: "incomplete"; readonly step: "stop" | "destroy" | "prune" };
 
 export type StepCommand<S extends WorkspaceStep> = {
   readonly entry: JournalEntry & { readonly step: S };
@@ -109,6 +111,8 @@ export type StepCommand<S extends WorkspaceStep> = {
 };
 
 type Result<A, E = WorkspaceCapabilityError> = Effect.Effect<A, E, Scope.Scope>;
+type ObserveWorkspace = (workspace: TargetWorkspace) => Result<WorkspaceObservation>;
+
 export type WorkspaceUseAuthorization = {
   /**
    * Re-read the exact direct or inherited approval record and digests that authorized this use.
@@ -133,7 +137,9 @@ export interface WorkspaceGitCapability {
     readonly manifest: BundleManifest;
   }) => Result<{ readonly path: string }>;
   /** Reads the workspace's own HEAD, verifying its recorded pin. Takes no lock, waits for none, writes nothing. */
-  readonly head: (workspace: TargetWorkspace) => Result<string>;
+  readonly head: (
+    workspace: TargetWorkspace,
+  ) => Result<string, WorkspaceCapabilityError | GitRepositoryError>;
 }
 
 export interface WorkspaceLifecycleCapability {
@@ -159,11 +165,13 @@ export interface WorkspaceLifecycleCapability {
    * Token-specific evidence.
    *
    * - A `checkout` is complete when the folder at its path records this workspace, "not-applied" when
-   *   nothing is there, and "unknown" when that can't be read. For any other folder, fail with
-   *   `name-in-use`.
+   *   nothing is there, and fails with its Git error when the folder cannot be verified. For any other
+   *   folder, fail with `name-in-use`.
    * - An interrupted `destroy` or `prune` with something left to delete is "incomplete", never "unknown",
    *   once the app root mutation lock proves that nothing of it still runs. A `prune` is complete when no
    *   folder at the path is this workspace and nothing hidden is left.
+   * - A `stop` may return "incomplete" once the app root mutation lock fences the previous attempt.
+   *   This permits repeating the stop, including its events, but does not prove the app stopped.
    */
   readonly evidence: (command: StepCommand<WorkspaceStep>) => Result<StepEvidence>;
   /**
@@ -173,7 +181,10 @@ export interface WorkspaceLifecycleCapability {
    * if the owner cannot safely fence or continue it. Record completion against this token.
    */
   readonly resolveMaintenanceStop: (command: StepCommand<"stop">) => Result<StopEvidence>;
-  /** Read-only approval/agent gate when reusing an existing activation instead of calling activate. */
+  /**
+   * Approval/agent gate when reusing an existing activation instead of calling activate. A running
+   * workspace may ask about its TypeScript layers as activate does; a resume only checks.
+   */
   readonly authorizeStart: (
     workspace: TargetWorkspace,
     policy: {
@@ -182,7 +193,9 @@ export interface WorkspaceLifecycleCapability {
     },
   ) => Result<void>;
   /** Prove runtime state for this exact workspace identity, or return "unknown". */
-  readonly observe: (workspace: TargetWorkspace) => Result<WorkspaceObservation>;
+  readonly observe: ObserveWorkspace;
+  /** Prepare one read-only snapshot for sibling hints. Never use it to authorize a state change. */
+  readonly prepareSiblingHints?: Result<ObserveWorkspace>;
   /**
    * Checks exact-root ownership, stopped/drained state and Git/preservation guards. No deletion.
    * On the machine that holds the project, first bring the workspace's commits home as a fetch does,

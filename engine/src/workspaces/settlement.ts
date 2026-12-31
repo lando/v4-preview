@@ -75,14 +75,13 @@ export const finish = Effect.fnUntraced(function* (
     readonly warnings: readonly string[];
     readonly failure?: TargetFailure;
     readonly checkpoint?: { readonly observation: WorkspaceObservation };
-    readonly alreadyQuiesced?: boolean;
   },
 ) {
   const now = yield* Clock.currentTimeMillis;
   return yield* changeInFlight(bucket, item, ({ state, workspace, request, journal }) =>
     Effect.gen(function* () {
       const { method } = request.intent;
-      const { failure, checkpoint, alreadyQuiesced } = input;
+      const { failure, checkpoint } = input;
       if (checkpoint !== undefined) {
         yield* requestEdge("checkpoint", journal.state);
         const result = { ...journal, state: "checkpoint" } as const;
@@ -146,7 +145,7 @@ export const finish = Effect.fnUntraced(function* (
       const updated = running ? refreshExpiry(next, now) : clearExpiry(next);
       const value = receipt(request.intent, {
         workspace: info(updated, { now }),
-        completed: alreadyQuiesced && method === "stop" ? ["stop"] : journal.completed,
+        completed: journal.completed,
         warnings: input.warnings,
       });
       const settled = { state: "settled", receipt: value } as const;
@@ -189,7 +188,8 @@ export const reconcileRecord = Effect.fnUntraced(function* (
         };
       }
       if (operation === undefined) return { _tag: "Keep", result: undefined };
-      const next = yield* move(workspace, operation);
+      const moved = yield* move(workspace, operation);
+      const next = operation === "adopt" ? (({ reason: _reason, ...rest }) => rest)(moved) : moved;
       const updated = {
         ...(operation === "adopt"
           ? refreshExpiry(next, now)

@@ -13,7 +13,9 @@ import {
 import {
   OWNER_ONLY_FILE_ACL_BODY,
   OWNER_ONLY_FILE_ACL_WORKER_SCRIPT,
+  type PrivateFileAccessSpawn,
   VERIFY_OWNER_ONLY_FILE_ACL_BODY,
+  bunPrivateFileAccessSpawn,
 } from "../../src/private-file-worker.ts";
 import { applyEarlierDirectoryRule, windowsAccessRules } from "../../src/testing.ts";
 import { nativeProcessRunner } from "../private-file-access.ts";
@@ -390,6 +392,37 @@ describe("owner-only private file access", () => {
     120_000,
   );
 });
+
+test.skipIf(process.platform !== "win32")(
+  "the Windows helper takes no command from another installed module",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-private-modules-"));
+    const modules = join(root, "modules");
+    const shadows = ["ConvertFrom-Json", "ConvertTo-Json", "Get-Acl", "New-Object"];
+    try {
+      // Given an installed module that exports the helper's cmdlet names and that PowerShell finds first
+      await mkdir(join(modules, "Shadow"), { recursive: true });
+      await writeFile(
+        join(modules, "Shadow", "Shadow.psm1"),
+        `${shadows.map((name) => `function ${name} { throw 'shadowed' }`).join("\n")}\nExport-ModuleMember -Function *\n`,
+      );
+      const spawn: PrivateFileAccessSpawn = (command, { env }) =>
+        bunPrivateFileAccessSpawn(command, {
+          env: { ...env, PSModulePath: `${modules};${env.PSModulePath}` },
+        });
+      const dir = join(root, "private");
+      await mkdir(dir);
+      // When the helper protects a directory, then it still applies and verifies the rule
+      await runWithAccess({ platform: "win32", env: process.env, spawn }, async (access) => {
+        await access.enforce(dir, "directory");
+        await access.verify(dir, "directory");
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
 
 test.skipIf(process.platform !== "win32")(
   "private snapshot directories pass their owner-only ACL to descendants and reject widening",
