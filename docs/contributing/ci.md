@@ -1074,7 +1074,7 @@ bun run scripts/test-reporters/run-guide-scenarios.ts \
 
 Expect two passing tests in the first run and one passing scenario in the second. The nightly guide sweep still includes this scenario on the managed provider; it does not rerun the separate activation selection.
 
-Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. `provider-integration-windows-x64` also [starts an app](#start-an-app-on-windows). Linux arm64, macOS, and Windows arm64 stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage across the required `suite` matrix cells described in [Provider integration](#provider-integration), each with a 50-minute timeout. Linux arm64 and Windows x64 have 25-minute caps; macOS and Windows arm64 have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
+Provider integration also runs as platform-specific jobs (`provider-integration-<platform>`). Every provider job runs the provider contract layer. `provider-integration-linux-x64-runner` also runs the live setup-driven Podman/Docker integration path above, including contract cases that need the managed socket. `provider-integration-windows-x64` also [starts an app](#start-an-app-on-windows). Linux arm64, macOS, and Windows arm64 stop after contract coverage. Each provider job emits a `::notice title=ci-timing::...` line. Linux x64 splits live coverage across the required `suite` matrix cells described in [Provider integration](#provider-integration), each with a 50-minute timeout. The `providers` cell stops its integration test step after 38 minutes so a hung test leaves time to collect diagnostics and upload the last 100 lines of each test log. Linux arm64 and Windows x64 have 25-minute caps; macOS and Windows arm64 have 20-minute caps. If a provider job fails, look for its `provider-integration-diagnostics-<platform>` artifact on the run page. Linux x64 artifacts include the runner and suite in the name: `provider-integration-diagnostics-linux-x64-<runner>-<suite>`.
 
 ## Lint guide YAML and negative fixtures
 
@@ -1141,9 +1141,9 @@ It compares the merge base of `HEAD` and `origin/main` with the files on disk. T
 
 The `guides`, `runtime`, and `providers` PR profiles run generated guide scenarios on Linux x64 and Windows x64. PRs changing architecture-sensitive planning paths and merge-queue runs of those profiles add Linux arm64 (see [the CI tier table](#choose-the-ci-tier)). Broad CI runs them on all six platforms through `guide-scenarios-<platform>` jobs.
 
-Each job uses `.github/actions/setup-ci` with `codegen: 'true'` to run `bun run codegen`, which includes guide scenarios. The job validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the guide scenario wrapper so failures annotate the MDX source. The Linux x64 job also runs `bun run test:selection guide-fixtures` (golden corpus, provenance invariant, Landofile schema parity, and fixture lint/plan parity), so guide fixture and digest changes are validated without widening the PR to full `runtime` unit shards. The macOS Intel job selects `--non-live`, which leaves out files whose scenarios are all e2e and would only be skipped.
+Each job uses `.github/actions/setup-ci` with `codegen: 'true'` to run `bun run codegen`, which includes guide scenarios. The job validates guide metadata and transcript artifacts, then runs `test/scenarios/generated/guides/**` through the guide scenario wrapper so failures annotate the MDX source. The Linux x64 job also runs `bun run test:selection guide-fixtures` (golden corpus, provenance invariant, Landofile schema parity, and fixture lint/plan parity), so guide fixture and digest changes are validated without widening the PR to full `runtime` unit shards. Both macOS jobs select `--non-live`, which leaves out files whose scenarios are all e2e and would only be skipped.
 
-Windows x64 and macOS Intel run two shards each. Windows arm64 runs three. Each shard passes `--shard=<i>/<n>` to the wrapper. Bun distributes the selected files round-robin in path order, so each file runs in exactly one shard. A failed shard fails the platform job and the `ci` check.
+Windows x64, macOS Intel, and macOS arm64 run two shards each. Windows arm64 runs three. Each shard passes `--shard=<i>/<n>` to the wrapper. Bun distributes the selected files round-robin in path order, so each file runs in exactly one shard. A failed shard fails the platform job and the `ci` check.
 
 When a platform's p90 exceeds 75% of its 30-minute cap, increase the shard count in `.github/workflows/ci.yml` rather than raising `timeout-minutes`. In that job, extend `strategy.matrix.shard` and set the denominator in `--shard=<i>/<n>` to the new number of entries. Each extra shard uses another runner.
 
@@ -1198,7 +1198,7 @@ LANDO_TEST_PODMAN_SOCKET=/tmp/podman.sock \
 bun run scripts/test-reporters/run-guide-scenarios.ts --smoke-e2e
 ```
 
-A failing shard uploads its guide internal transcripts and `guide-e2e-provider-diagnostics-<run-id>-<runner>-shard<n>` with the Podman service log and recent journal output.
+The smoke test step stops after 22 minutes so the 30-minute job has time for setup, cleanup, and failure uploads. A failing shard uploads its guide internal transcripts and `guide-e2e-provider-diagnostics-<run-id>-<runner>-shard<n>` with the Podman service log and recent journal output.
 
 ## Nightly provider-lando e2e
 
