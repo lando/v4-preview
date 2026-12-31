@@ -15,7 +15,7 @@ import { type AdmittedFile, type RemoteTemplate, policy } from "./files";
 import { checkDistinctOutputs } from "./plan";
 
 const label = Schema.NonEmptyString.check(Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u));
-const GitTemplateQuestion = Schema.Struct({
+const RemoteTemplateQuestion = Schema.Struct({
   name: Schema.String.check(
     Schema.isPattern(/^(?!__proto__$|prototype$|constructor$)[a-zA-Z][a-zA-Z0-9_]*$/u),
   ),
@@ -26,13 +26,13 @@ const GitTemplateQuestion = Schema.Struct({
 });
 const manifestError = (issue: string, issues: readonly ValidationIssue[] = [{ path: [], message: issue }]) =>
   new TemplateManifestError({
-    message: `Invalid Git template: ${issue}`,
+    message: `Invalid remote template: ${issue}`,
     issues,
     remediation:
       "Use template.yml, a nonempty files/ directory, and only text questions and a files: {} step.",
   });
 
-const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
+const compileRemoteManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
   const text = yield* Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
     catch: () => manifestError("template.yml is not UTF-8."),
@@ -52,9 +52,9 @@ const compileGitManifest = Effect.fnUntraced(function* (bytes: Uint8Array) {
   if (Object.keys(other).length !== 0 || !Schema.is(label)(title))
     return yield* manifestError("Expected identity fields and an optional target.");
   if (
-    !questions.every(Schema.is(GitTemplateQuestion)) ||
+    !questions.every(Schema.is(RemoteTemplateQuestion)) ||
     questions.some((question) =>
-      Object.keys(question).some((key) => !Object.hasOwn(GitTemplateQuestion.fields, key)),
+      Object.keys(question).some((key) => !Object.hasOwn(RemoteTemplateQuestion.fields, key)),
     )
   )
     return yield* manifestError(
@@ -149,15 +149,25 @@ export const inspectTemplate = Effect.fn("Template.inspect")(function* (root: st
       const source = [...segments, relative].join("/");
       if (relative === "template.yml") manifest = source;
       if (!relative.startsWith("files/")) continue;
-      const name = relative.slice("files/".length);
-      const rendered = name.endsWith(".tmpl");
-      const path = rendered ? name.slice(0, -".tmpl".length) : name;
-      if (!outputPath(path) || name.endsWith(".mustache")) return yield* policy("Git template output");
-      inventory.push({ path, rendered, read: readFile(root, source) });
+      inventory.push(yield* admitRemoteFile(relative.slice("files/".length), readFile(root, source)));
     }
   }
   if (manifest === undefined) return yield* manifestError("Missing template.yml.");
-  const { source, runnableDigest } = yield* compileGitManifest(yield* readFile(root, manifest));
+  return yield* inspectRemoteFiles(yield* readFile(root, manifest), inventory);
+});
+
+export const admitRemoteFile = Effect.fnUntraced(function* (name: string, read: AdmittedFile["read"]) {
+  const rendered = name.endsWith(".tmpl");
+  const path = rendered ? name.slice(0, -".tmpl".length) : name;
+  if (!outputPath(path) || name.endsWith(".mustache")) return yield* policy("Remote template output");
+  return { path, rendered, read };
+});
+
+export const inspectRemoteFiles = Effect.fnUntraced(function* (
+  manifest: Uint8Array,
+  inventory: AdmittedFile[],
+) {
+  const { source, runnableDigest } = yield* compileRemoteManifest(manifest);
   if (!inventory.length) return yield* manifestError("Expected at least one file in files/.");
   inventory.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   yield* checkDistinctOutputs(inventory.map(({ path }) => path));
