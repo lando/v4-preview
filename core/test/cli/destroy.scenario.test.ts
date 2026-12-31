@@ -29,7 +29,6 @@ import {
   RouterService,
   RuntimeProviderRegistry,
 } from "@lando/core/services";
-import { makeTestStateStore } from "@lando/core/testing";
 import * as BunDataMover from "@lando/data-mover/service";
 import { FileSyncResolver } from "@lando/engine/plugins/file-sync-resolver";
 import {
@@ -199,7 +198,15 @@ const makeDestroyLayer = (
 ) => {
   const plannedApp = options.plannedApp ?? plan;
   const appliedFileSync = options.appliedFileSync;
-  const stateStore = makeTestStateStore();
+  const sandbox = mkdtempSync(join(testAppRoot, "lando-state-"));
+  const paths = makeLandoPaths({
+    userDataRoot: options.userDataRoot ?? join(sandbox, "data"),
+    userCacheRoot: join(sandbox, "cache"),
+    userConfRoot: join(sandbox, "conf"),
+    systemPluginRoot: join(sandbox, "plugins"),
+    env: {},
+    platform: "linux",
+  });
   const snapshots = makeDestroySnapshots(options.removeSnapshotEffect);
 
   const events: string[] = [];
@@ -351,24 +358,15 @@ const makeDestroyLayer = (
   const baseCommandLayer = Layer.mergeAll(
     BunFileSystem.layer,
     PrivateFileAccessService.layer,
-    stateStore.layer,
+    // Preflight and removal must see the same sidecar and recording engine.
+    DiskStateStore.layerAt(paths.roots),
     Layer.succeed(
       LandofileService,
       LandofileService.of({
         discover: Effect.succeed(literalLandofile({ name: "test-destroy", services: {} }, testAppRoot)),
       }),
     ),
-    Layer.succeed(
-      PathsService,
-      makeLandoPaths({
-        userDataRoot: options.userDataRoot ?? join(testAppRoot, "lando-data"),
-        userCacheRoot: join(testAppRoot, "lando-cache"),
-        userConfRoot: join(testAppRoot, "lando-conf"),
-        systemPluginRoot: join(testAppRoot, "lando-plugins"),
-        env: {},
-        platform: "linux",
-      }),
-    ),
+    Layer.succeed(PathsService, paths),
     Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(currentTestPlan(plannedApp)) })),
     Layer.succeed(
       RuntimeProviderRegistry,
@@ -489,7 +487,6 @@ const makeDestroyLayer = (
         eventLayer,
         Layer.succeed(RedactionService, makeRedactionService()),
         Layer.succeed(RuntimeProvider, provider),
-        DiskStateStore.layer,
       ),
     ),
   );
@@ -506,7 +503,6 @@ const makeDestroyLayer = (
     routeRemovals,
     volumes,
     evidenceRoots,
-    stateStore: stateStore.service,
     removedSnapshots: snapshots.removedSnapshots,
     snapshotImages: snapshots.images,
     mutations,
@@ -583,7 +579,7 @@ const seedSnapshot = async (
         onCorrupt: "fail",
       });
       yield* bucket.set(info);
-    }).pipe(Effect.provide(DiskStateStore.layer)),
+    }).pipe(Effect.provide(harness.layer)),
   );
   if (info.native) harness.snapshotImages.set(info.id, info.native);
   return { info, sidecar };
@@ -684,9 +680,8 @@ describe("lando destroy", () => {
         const transcript = join(appDir, "app", "web", "install.log");
         await mkdir(join(appDir, "app", "web"), { recursive: true });
         await writeFile(transcript, "install output\n");
-        const bucket = await Effect.runPromise(
-          openAppBuildResults(harness.stateStore, BuildOwner.fromPlan(plan)),
-        );
+        const stateStore = await Effect.runPromise(StateStore.pipe(Effect.provide(harness.layer)));
+        const bucket = await Effect.runPromise(openAppBuildResults(stateStore, BuildOwner.fromPlan(plan)));
         const entry = {
           buildKey: "app-key",
           service: web.name,
@@ -698,7 +693,7 @@ describe("lando destroy", () => {
           transcriptPath: AbsolutePath.make(transcript),
         };
         await Effect.runPromise(recordBuildResult(bucket, entry));
-        const artifacts = await Effect.runPromise(openArtifactBuildResults(harness.stateStore));
+        const artifacts = await Effect.runPromise(openArtifactBuildResults(stateStore));
         for (const provider of ["lando", "docker"])
           await Effect.runPromise(
             recordArtifactBuildResult(artifacts, {
@@ -803,6 +798,13 @@ describe("lando destroy", () => {
         expect(harness.mutations).not.toContain("remove:orphan");
         expect(harness.mutations).not.toContain("inventory");
         expect(await Bun.file(owned.sidecar).exists()).toBe(true);
+        // The veto prevents removal, so only preflight could have persisted the binding.
+        const listed = await Effect.runPromise(
+          DataMover.use((mover) => mover.listSnapshots({ id: owned.info.id })).pipe(
+            Effect.provide(harness.layer),
+          ),
+        );
+        expect(listed[0]?.native?.engine?.fingerprint).toBe("destroy-engine");
       });
     },
   );
@@ -1213,6 +1215,7 @@ describe("lando destroy", () => {
         DataMover.use((mover) => mover.listSnapshots({ app: plan.id })).pipe(Effect.provide(harness.layer)),
       );
       expect(listed.map((info) => info.id)).toEqual([owned.info.id]);
+      expect(listed[0]?.native?.engine?.fingerprint).toBe("destroy-engine");
     });
   });
 
@@ -1361,6 +1364,7 @@ describe("lando destroy", () => {
           ),
         );
         expect(listed.map((info) => info.id)).toEqual([owned.info.id]);
+        expect(listed[0]?.native?.engine).toBeUndefined();
       });
     },
   );
