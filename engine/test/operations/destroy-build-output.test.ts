@@ -1,12 +1,17 @@
 import { expect, test } from "bun:test";
 import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { ExecutionSessionClosedError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { failureOutcomeFromCause, mergeFailure, orDieWithRole } from "@lando/sdk/command-result";
+import {
+  ExecutionSessionClosedError,
+  LandofileEventInvocationDepthError,
+  ProviderUnavailableError,
+  StateStoreError,
+} from "@lando/sdk/errors";
 import { AbsolutePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { destroyApp, destroyAppForTarget } from "../../src/operations/destroy.ts";
 import { artifactBuildStoreKey } from "../../src/services/build-artifact-name.ts";
 import {
@@ -328,36 +333,61 @@ test.each([false, true])(
   },
 );
 
-test("a closed session stops authored post-destroy work after a post-stop refusal", async () => {
-  const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a new session." });
-  const hooked = withAuthoredProjectEvents(appliedPlan, {
-    "post-stop": [{ lando: "app:info", ignoreError: true }],
-    "post-destroy": [{ lando: "app:logs" }],
-  });
-  const harness = makeAppliedHarness({ plannedApp: hooked, appliedPlans: [hooked] });
-  const commands: string[] = [];
-  const result = await Effect.runPromise(
-    destroyAppForTarget(
-      { volumes: true, yes: true },
-      {
-        plan: hooked,
-        root: hooked.root,
-        app: { kind: "user", id: hooked.id, root: hooked.root },
-        landofile: literalTestLandofile({ name: hooked.name, services: {} }, hooked.root),
-      },
-    ).pipe(
-      Effect.provideService(EventCommandExecutor, {
-        run: ({ command }) => {
-          commands.push(command);
-          return Effect.fail(closed);
+test.each(["none", "typed", "defect"] as const)(
+  "a closed session stops authored post-destroy work after a post-stop refusal (cleanup failure=%s)",
+  async (release) => {
+    const cleanup = new LandofileEventInvocationDepthError({
+      event: "post-stop",
+      chain: ["post-stop"],
+      depth: 2,
+      limit: 1,
+      message: "Too deep.",
+      remediation: "Remove recursive hook.",
+    });
+    const closed = new ExecutionSessionClosedError({
+      message: "Closed.",
+      remediation: "Open a new session.",
+    });
+    const hooked = withAuthoredProjectEvents(appliedPlan, {
+      "post-stop": [{ lando: "app:info", ignoreError: true }],
+      "post-destroy": [{ lando: "app:logs" }],
+    });
+    const harness = makeAppliedHarness({ plannedApp: hooked, appliedPlans: [hooked] });
+    const commands: string[] = [];
+    const result = await Effect.runPromiseExit(
+      destroyAppForTarget(
+        { volumes: true, yes: true },
+        {
+          plan: hooked,
+          root: hooked.root,
+          app: { kind: "user", id: hooked.id, root: hooked.root },
+          landofile: literalTestLandofile({ name: hooked.name, services: {} }, hooked.root),
         },
-      }),
-      Effect.provide(harness.layer),
-      Effect.provide(BunFileSystem.layer),
-      Effect.flip,
-    ),
-  );
-  expect(result).toBe(closed);
-  expect(commands).toEqual(["app:info"]);
-  expect(harness.events.some((event) => event._tag === "post-destroy")).toBe(true);
-});
+      ).pipe(
+        Effect.provideService(EventCommandExecutor, {
+          run: ({ command }) => {
+            commands.push(command);
+            if (release === "defect") {
+              return Effect.scoped(
+                Effect.acquireRelease(Effect.void, () =>
+                  Effect.fail(cleanup).pipe(orDieWithRole("cleanup")),
+                ).pipe(Effect.andThen(Effect.fail(closed))),
+              );
+            }
+            return release === "typed"
+              ? Effect.failCause(mergeFailure(Cause.fail(closed), Cause.fail(cleanup), "cleanup"))
+              : Effect.fail(closed);
+          },
+        }),
+        Effect.provide(harness.layer),
+        Effect.provide(BunFileSystem.layer),
+      ),
+    );
+    if (Exit.isSuccess(result)) throw new Error("Expected destroy to fail");
+    const outcome = failureOutcomeFromCause(result.cause);
+    expect(outcome.error).toBe(closed);
+    expect(outcome.additionalErrors).toEqual(release !== "none" ? [{ role: "cleanup", error: cleanup }] : []);
+    expect(commands).toEqual(["app:info"]);
+    expect(harness.events.some((event) => event._tag === "post-destroy")).toBe(true);
+  },
+);

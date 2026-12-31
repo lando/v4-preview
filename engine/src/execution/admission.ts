@@ -8,7 +8,13 @@ export const isAdmissionError = (error: unknown): error is AdmissionError =>
   error instanceof ExecutionPolicyError || error instanceof ExecutionSessionClosedError;
 
 export const hasAdmissionFailure = (cause: Cause.Cause<unknown>) =>
-  cause.reasons.some((reason) => Cause.isFailReason(reason) && isAdmissionError(reason.error));
+  // A release defect can turn the original typed refusal into a Die. Stop
+  // dispatch in either case without reclassifying the cause for reporting.
+  cause.reasons.some((reason) =>
+    Cause.isFailReason(reason)
+      ? isAdmissionError(reason.error)
+      : Cause.isDieReason(reason) && isAdmissionError(reason.defect),
+  );
 
 type HostKind = Extract<ExecutionPolicy["operations"][number], "host-argv" | "host-shell">;
 type HostDecision = (kind: HostKind, cwd: string) => Effect.Effect<string, AdmissionError>;
