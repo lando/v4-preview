@@ -44,11 +44,14 @@ const consequences = ({ target, providerId, actions }: DestroyPlan) => {
   return { lines, steps: removed.map((item) => `Delete ${item}.`) };
 };
 
-const subject = ({ target, providerId }: DestroyPlan, show: RedactComponent) => {
+type ConfirmationApp = { readonly root: string; readonly name?: string | undefined };
+
+const subject = ({ target, providerId }: DestroyPlan, show: RedactComponent, app?: ConfirmationApp) => {
   const provider = providerId === undefined ? "" : ` on provider ${show(providerId)}`;
   switch (target.kind) {
     case "app":
-      return `this app${provider}`;
+      if (app === undefined) return `this app${provider}`;
+      return `the app at ${show(app.root)}${app.name?.trim() ? ` (project name ${show(app.name)})` : ""}${provider}`;
     case "missing":
       return `the app left by ${show(target.path)}${provider}`;
     case "worktree":
@@ -58,9 +61,13 @@ const subject = ({ target, providerId }: DestroyPlan, show: RedactComponent) => 
   }
 };
 
-export const destroyQuestion = (plan: DestroyPlan) => {
+export const destroyQuestion = (plan: DestroyPlan, app?: ConfirmationApp) => {
   const { lines, steps } = consequences(plan);
-  return { message: [...lines, `Destroy ${subject(plan, escapeDiagnosticText)}?`].join("\n"), steps };
+  const action = `Destroy ${subject(plan, escapeDiagnosticText, app)}`;
+  return {
+    message: [...lines, `${action}?`].join("\n"),
+    steps: app === undefined ? steps : [`${action}.`, ...steps],
+  };
 };
 
 export const renderDestroyPreview = (preview: DestroyPreview): DiagnosticReport => ({
