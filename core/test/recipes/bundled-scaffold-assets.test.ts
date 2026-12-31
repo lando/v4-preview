@@ -46,6 +46,14 @@ test.each(["eleventy", "hugo", "mean", "node-postgres", "rails"])(
   },
 );
 
+test("the MEAN recipe renders the starter package with the app name", async () => {
+  const asset = new URL("../../../templates/mean/files/package.json.tmpl", import.meta.url);
+  const authored = await Bun.file(asset).text();
+  const rendered = await renderRecipeTemplate(MEAN_PACKAGE_JSON_TEMPLATE, APP_NAME);
+  expect(JSON.parse(rendered).name).toBe(APP_NAME);
+  expect(rendered).toBe(authored.replace("{{ json(destination.name) }}", JSON.stringify(APP_NAME)));
+});
+
 test("the Hugo template and recipe share the archetype and common layouts", async () => {
   for (const path of [
     "archetypes/default.md",
