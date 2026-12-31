@@ -5,12 +5,19 @@ import type {
   AppPlan,
   AppPlanBase,
   AppliedAppPlan,
+  FileSyncSessionInfo,
   LandoCommandWarning,
   PreparedFileSyncTarget,
   ServiceName,
 } from "@lando/sdk/schema";
-import { EventService, RouterService, RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
-import { DateTime, Effect } from "effect";
+import {
+  EventService,
+  type FileSyncError,
+  RouterService,
+  RuntimeProviderRegistry,
+  StateStore,
+} from "@lando/sdk/services";
+import { DateTime, Effect, Option } from "effect";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
@@ -55,7 +62,7 @@ import { renamedFolderWarnings } from "./renamed-folder-warning.ts";
 import { type SecretCheck, makeSecretCheck, usesSecrets } from "./secret-check.ts";
 import { preflightSelectedRelaunch } from "./selected-relaunch.ts";
 import { selectRebuildPlan, selectRestartPlan } from "./service-selection.ts";
-import type { StartManagedScope } from "./start-file-sync.ts";
+import { type StartManagedScope, fileSyncSessionFailure } from "./start-file-sync.ts";
 import { rotateChangedFileSync } from "./start-file-sync-rotation.ts";
 import {
   type StartAppError,
@@ -75,7 +82,11 @@ import {
 } from "./storage-reset-approval.ts";
 import { selectionRequired } from "./storage-reset-refusals.ts";
 import type { StorageResetSelection } from "./storage-reset-selection.ts";
-import { retireSupersededRealizations, validateSelectedRename } from "./superseded-realizations.ts";
+import {
+  refuseUnfinishedRename,
+  retireSupersededRealizations,
+  validateSelectedRename,
+} from "./superseded-realizations.ts";
 import {
   type JudgeAcquired,
   type JudgeBuilt,
@@ -104,6 +115,7 @@ interface AdmittedBase {
   readonly secrets: SecretCheck;
   /** What a restart or rebuild finishes while the app still runs, so its failure stops nothing. */
   readonly beforeStop: BeforeStop;
+  readonly recheckFileSync: Effect.Effect<void, FileSyncError>;
   /** Retries database images admission could not acquire and judges them, before anything stops. */
   readonly acquireImages: ReturnType<JudgeAcquired>;
   /** Judges the database images a build made, before anything stops. */
@@ -415,6 +427,25 @@ function activate<A, E, R, TE, TR>(
                   : undefined,
             }),
           );
+          const preflightRelaunch = Effect.gen(function* () {
+            const stop = yield* preflightStopApp(target, { evidence: "applied" });
+            const { appliedFileSync, maybeFileSync } = stop;
+            if (appliedFileSync.status !== "accelerated" || Option.isNone(maybeFileSync))
+              return { stop, recheck: Effect.void };
+            const check = Effect.fnUntraced(function* (sessions: readonly FileSyncSessionInfo[]) {
+              for (const session of sessions) {
+                if (scoped && !Object.hasOwn(selectedPlan.services, session.service)) continue;
+                const failure = fileSyncSessionFailure(appliedFileSync.engineId, session);
+                if (failure !== undefined) return yield* Effect.fail(failure);
+              }
+            });
+            yield* check(stop.sessions);
+            // Image acquisition and builds can outlast the session we just observed.
+            const recheck = Effect.suspend(() => maybeFileSync.value.listSessions({ app: target.app })).pipe(
+              Effect.flatMap(check),
+            );
+            return { stop, recheck };
+          });
           const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {
             if (!scoped && placement.superseded.length > 0) {
               yield* checkAllSecrets;
@@ -435,8 +466,19 @@ function activate<A, E, R, TE, TR>(
           // Rotation and retirement can replace the original too. Hold their volumes before capture.
           const { offlineChecks, dataUpgrades, unverified } = assessment;
           const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
-          // An offline check of a relaunch can stop the services that use the volume.
-          if (request.operation !== "start" && offlineChecks.length > 0) yield* beforeStop;
+          // Offline checks can stop volume users, and retirement can remove old containers.
+          // Both happen before the regular relaunch preflight sees the post-retirement state.
+          if (
+            request.operation !== "start" &&
+            (offlineChecks.length > 0 || placement.superseded.length > 0)
+          ) {
+            yield* refuseUnfinishedRename(target.app, placement.superseded);
+            const { recheck } = yield* preflightRelaunch;
+            if (offlineChecks.length > 0) {
+              yield* beforeStop;
+              yield* recheck;
+            }
+          }
           const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
           const capture =
             (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) ||
@@ -471,6 +513,7 @@ function activate<A, E, R, TE, TR>(
               yield* claimAppDataIdentity(target);
               // The claim makes the next start look like any other, so the warning cannot wait for this one.
               yield* publishCommandWarnings(folderWarnings);
+              let recheckFileSync: Effect.Effect<void, FileSyncError> = Effect.void;
               let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
               switch (request.operation) {
                 case "start":
@@ -482,8 +525,9 @@ function activate<A, E, R, TE, TR>(
                   break;
                 case "restart":
                 case "rebuild": {
-                  const stopPreflight = yield* preflightStopApp(target, { evidence: "applied" });
-                  yield* preflightStartAppDrain(target, stopPreflight);
+                  const { stop, recheck } = yield* preflightRelaunch;
+                  recheckFileSync = recheck;
+                  yield* preflightStartAppDrain(target, stop);
                   break;
                 }
                 default:
@@ -543,6 +587,7 @@ function activate<A, E, R, TE, TR>(
                 prepareUpgrade,
                 secrets,
                 beforeStop,
+                recheckFileSync,
                 acquireImages: retryDatabaseImages({
                   provider,
                   services: images.failed,
