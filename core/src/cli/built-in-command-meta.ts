@@ -492,6 +492,10 @@ const RAW_BUILT_IN_COMMAND_META = [
         description: "Translate an explicit source file (repeatable). Scopes translator input.",
         multiple: true,
       }),
+      "restore-php-extensions": Flags.boolean({
+        description: "Restore supported stock PHP extensions during Lando 3 to Lando 4 conversion.",
+        default: false,
+      }),
       write: Flags.boolean({
         description:
           "Write the declared v4 Landofile layers through the managed-file transaction; an immutable digest-named backup is kept beside each replaced file.",

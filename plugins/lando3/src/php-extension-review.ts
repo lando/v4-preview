@@ -66,7 +66,7 @@ const appendPath = (canonical: V4Wire | undefined, service: string): string | un
   return `services.${service}.extensions[+]`;
 };
 
-type ReviewInput = {
+export type PhpExtensionReviewInput = {
   readonly phpExtensions: Lando3ServiceFacts["phpExtensions"];
   readonly merged: MergedLegacyValue | undefined;
   readonly layers: readonly V4Wire[];
@@ -77,7 +77,7 @@ type ReviewInput = {
 };
 
 const sourceOfReview = (
-  { authored, legacyServices, merged, recipeCandidates }: ReviewInput,
+  { authored, legacyServices, merged, recipeCandidates }: PhpExtensionReviewInput,
   {
     name,
     type,
@@ -97,6 +97,28 @@ const sourceOfReview = (
   if (recipe?.type !== type) return;
   if (recipe.readsPhpOption && !recipeReads(effectiveType)?.members.has("php")) return;
   return recipe.occurrence;
+};
+
+/** Sources to point at even when an unsafe service cannot produce an extension review. */
+export const phpExtensionCandidates = ({
+  authored,
+  legacyServices,
+  merged,
+  recipeCandidates,
+}: PhpExtensionReviewInput): ReadonlyMap<string, LegacyOccurrence> => {
+  const result = new Map([...recipeCandidates].map(([name, candidate]) => [name, candidate.occurrence]));
+  for (const [name, { type }] of authored) {
+    if (typeof type !== "string" || !type.startsWith("php:")) continue;
+    const source = occurrencesAt(merged, ["services", name, "type"]).at(-1);
+    if (source !== undefined) result.set(name, source);
+  }
+  for (const [name, entry] of Object.entries(legacyServices)) {
+    const { type } = mapping(entry);
+    if (typeof type !== "string" || !/^php(?::|$)/u.test(type)) continue;
+    const source = occurrencesAt(merged, ["services", name, "type"]).at(-1);
+    if (source !== undefined) result.set(name, source);
+  }
+  return result;
 };
 
 type Compatibility = NonNullable<ConfigTranslateDiagnostic["compatibility"]>;
@@ -128,7 +150,7 @@ const remediationFor = ({
   return steps.join(" ");
 };
 
-export const phpExtensionReviews = (input: ReviewInput): readonly ConfigTranslateDiagnostic[] => {
+export const phpExtensionReviews = (input: PhpExtensionReviewInput): readonly ConfigTranslateDiagnostic[] => {
   const { phpExtensions, layers, authored, recipeCandidates } = input;
   if (phpExtensions === undefined) return [];
   const candidates = new Set(recipeCandidates.keys());
