@@ -16,7 +16,9 @@ import { archiveEvidence } from "./recovery-owner.ts";
 import {
   type SnapshotPersistence,
   SnapshotSidecar,
+  checkpointReceipt,
   findSnapshotInfo,
+  hasCheckpointReceipt,
   listSnapshotInfos,
   openSnapshot,
   removeEmptySnapshotDirectories,
@@ -153,7 +155,7 @@ export function removeCatalogSnapshot(
         );
       }
       const archive = yield* snapshotArchivePath(persistence.paths, info);
-      if (info.native !== undefined) {
+      if (info.native !== undefined && !hasCheckpointReceipt(info)) {
         let native = info.native;
         const recordingId = native.provider;
         const failure = (cause: unknown) =>
@@ -188,9 +190,26 @@ export function removeCatalogSnapshot(
             .set({ ...info, native })
             .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
         }
-        yield* Effect.scoped(
+        const remove = Effect.scoped(
           recording.removeVolumeSnapshot(native, runtimeReady ? { startRuntime: false } : undefined),
         ).pipe(mapFailures(failure));
+        if (native.engine === undefined && info.checkpointRefs?.length && !info.nativeRemovalProof) {
+          yield* Effect.uninterruptibleMask((restore) =>
+            restore(remove).pipe(
+              Effect.andThen(
+                bucket.mutate((current) => {
+                  if (current === null || !sameSidecar(current, info))
+                    return Effect.fail(stateFailure("verify-sidecar", info.id));
+                  return Effect.succeed({
+                    _tag: "Set",
+                    value: { ...info, nativeRemovalProof: checkpointReceipt(info) },
+                    result: undefined,
+                  } as const);
+                }).pipe(mapFailures((cause) => stateFailure("confirm-removal", cause))),
+              ),
+            ),
+          );
+        } else yield* remove;
       }
       yield* removeSnapshotArchive(archive);
       yield* bucket.remove.pipe(mapFailures((cause) => stateFailure("remove-sidecar", cause)));

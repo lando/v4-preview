@@ -1,6 +1,7 @@
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import type { LandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -43,6 +44,18 @@ export const SnapshotSidecar = Schema.Struct({
   nativeRemovalProof: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))),
 });
 export type SnapshotSidecar = typeof SnapshotSidecar.Type;
+
+// GC's engine-bound proof records intent. An unbound checkpoint receipt has a separate
+// domain and is written only after the provider confirms deletion of this exact member.
+export const checkpointReceipt = ({ nativeRemovalProof: _proof, ...info }: SnapshotSidecar) =>
+  sha256Hex(JSON.stringify(["checkpoint-deleted-v1", Schema.encodeSync(SnapshotInfo)(info)]));
+
+export const hasCheckpointReceipt = (info: SnapshotSidecar) =>
+  info.native !== undefined &&
+  info.native.engine === undefined &&
+  info.native.provider !== "lando" &&
+  info.nativeRemovalProof !== undefined &&
+  info.nativeRemovalProof === checkpointReceipt(info);
 
 export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
   persistence: SnapshotPersistence,

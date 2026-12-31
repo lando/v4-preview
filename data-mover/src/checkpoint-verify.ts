@@ -35,6 +35,7 @@ import { recoveryJournal } from "./recovery-journal.ts";
 import {
   type SnapshotPersistence,
   findSnapshotInfo,
+  hasCheckpointReceipt,
   openSnapshot,
   readSnapshot,
 } from "./snapshot-catalog.ts";
@@ -122,8 +123,24 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
             cause,
           });
         if (!stored && info.checkpointRefs?.length) return yield* fail("Missing pinned snapshot sidecar.");
+        if (stored && !native.engine && native.provider !== "lando" && stored.nativeRemovalProof) {
+          if (!hasCheckpointReceipt(stored) || purge || !removal.retired ||
+            !stored.checkpointRefs?.includes(removal.checkpoint.id) ||
+            (yield* liveCheckpointRefs(access, stored)).length > 0)
+            return yield* fail("Cannot match the deletion receipt to this retired checkpoint.");
+          return;
+        }
         const observed = yield* nativeEvidence(info, native, select).pipe(mapFailures(fail));
-        if (!observed) return yield* fail("No matching native snapshot evidence.");
+        if (!observed) {
+          if (!purge && removal.retired && !native.engine && native.provider !== "lando")
+            return yield* new DataTransferError({
+              operation: "inspectVolumeSnapshot",
+              message: `No confirmed deletion of snapshot ${info.id} on ${native.provider}.`,
+              remediation:
+                "Reconnect the original provider and retry with the original image listed. An empty listing cannot confirm an interrupted deletion.",
+            });
+          return yield* fail("No matching native snapshot evidence.");
+        }
         if (observed.status === "absent") {
           if (!native.engine || (!purge && !removal.retired))
             return yield* fail("The native snapshot is missing.");

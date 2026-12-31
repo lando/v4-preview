@@ -26,6 +26,7 @@ type Services = DataMover | PathsService | StateStore | RuntimeProviderRegistry;
 const fixture = async (
   f: Parameters<Parameters<typeof withCatalog>[0]>[0],
   scenario:
+    | "listing"
     | "bound"
     | "legacy"
     | "no-inspector"
@@ -36,11 +37,11 @@ const fixture = async (
   const snapshot = f.info("saved");
   const native: VolumeSnapshotRef = {
     id: "image",
-    provider: "lando",
+    provider: scenario === "listing" ? "A" : "lando",
     digest: snapshot.digest,
     sizeBytes: snapshot.sizeBytes,
     format: "native",
-    ...(scenario === "legacy" || scenario === "legacy-no-inspector" ? {} : { engine: recording }),
+    ...(scenario === "listing" || scenario === "legacy" || scenario === "legacy-no-inspector" ? {} : { engine: recording }),
   };
   const info = {
     ...snapshot,
@@ -51,6 +52,7 @@ const fixture = async (
   await f.put(info);
   f.artifacts.set(native.id, native);
   const runtime = { engine: recording, running: true, interrupt: false, preparations: 0, listed: true };
+  const faults = { before: false, unlink: false };
   const removed: VolumeSnapshotRef[] = [];
   const provider = f.provider({
     id: native.provider,
@@ -60,7 +62,7 @@ const fixture = async (
     }),
     listVolumeSnapshots: () =>
       Effect.succeed(runtime.listed ? [{ ref: native, createdAt: info.createdAt, labels: {} }] : []),
-    ...(scenario === "no-inspector" || scenario === "legacy-no-inspector"
+    ...(scenario === "listing" || scenario === "no-inspector" || scenario === "legacy-no-inspector"
       ? {}
       : {
           inspectVolumeSnapshot: (ref: VolumeSnapshotRef) =>
@@ -71,13 +73,28 @@ const fixture = async (
         }),
     removeVolumeSnapshot: (ref) =>
       Effect.gen(function* () {
+        if (faults.before) yield* Effect.interrupt;
         removed.push(ref);
         f.artifacts.delete(ref.id);
         if (runtime.interrupt) yield* Effect.interrupt;
       }),
   });
   const registry = makeTestRuntimeProviderRegistry({ select: () => Effect.succeed(provider) });
-  const mover = f.mover(f.recording, f.stateStore, registry);
+  const storage = StateStore.of({
+    ...f.stateStore,
+    open: (spec) =>
+      f.stateStore.open(spec).pipe(
+        Effect.map((bucket) => ({
+          ...bucket,
+          remove: Effect.suspend(() =>
+            faults.unlink && spec.key === `${info.id}.json`
+              ? Effect.fail(new StateStoreError({ reason: "io", operation: "remove", remediation: "Retry." }))
+              : bucket.remove,
+          ),
+        })),
+      ),
+  });
+  const mover = f.mover(f.recording, storage, registry);
   const run = <A, E>(body: Effect.Effect<A, E, Services>) =>
     Effect.runPromise(
       body.pipe(
@@ -91,7 +108,7 @@ const fixture = async (
   const handle = snapshotHandle(info);
   const checkpoint = await run(manifest(copy, [handle]));
   const journal = join(f.paths.checkpointsDir, f.owner.ownerKey, `${checkpoint.id}.removing.json`);
-  return { run, handle, copy, checkpoint, runtime, removed, journal };
+  return { run, handle, copy, checkpoint, runtime, removed, journal, faults };
 };
 
 test.each(["bound", "no-inspector", "legacy-no-inspector", "size-mismatch", "digest-mismatch"] as const)(
@@ -284,3 +301,42 @@ test("retirement binds a legacy member before deletion and settles absence only 
     expect(await Bun.file(journal).exists()).toBe(false);
     expect(await run(readSnapshot(f, handle))).toBeUndefined();
   }));
+
+test.each(["before", "after", "unlink"] as const)(
+  "listing-only retirement requires an acknowledged deletion after interruption at %s",
+  (point) =>
+    withCatalog(async (f) => {
+      const { run, handle, checkpoint, runtime, removed, journal, faults } = await fixture(f, "listing");
+      await run(publishCheckpoint(checkpoint));
+      faults.before = point === "before";
+      runtime.interrupt = point === "after";
+      faults.unlink = point === "unlink";
+      const result = await run(deleteCheckpoint(checkpoint).pipe(Effect.exit));
+      expect(Exit.isFailure(result)).toBe(true);
+      expect(await Bun.file(journal).exists()).toBe(true);
+      expect(removed).toHaveLength(point === "before" ? 0 : 1);
+
+      faults.before = false;
+      runtime.interrupt = false;
+      faults.unlink = false;
+      runtime.listed = false;
+      const retry = resolveCheckpointRemoval(f.owner, checkpoint.id).pipe(Effect.flatMap(deleteCheckpoint));
+      if (point !== "unlink") {
+        expect(await run(retry.pipe(Effect.flip))).toMatchObject({ operation: "inspectVolumeSnapshot" });
+        expect(await Bun.file(journal).exists()).toBe(true);
+        expect((await run(readSnapshot(f, handle)))?.checkpointRefs).toEqual([checkpoint.id]);
+        expect(removed).toHaveLength(point === "before" ? 0 : 1);
+        if (point === "after") return;
+        runtime.listed = true;
+      } else {
+        const original = removed[0];
+        if (!original) throw new Error("Expected one deleted image.");
+        f.artifacts.set(original.id, { ...original, digest: "replacement" });
+      }
+      await run(retry);
+      expect(removed).toHaveLength(1);
+      expect(await Bun.file(journal).exists()).toBe(false);
+      expect(await run(readSnapshot(f, handle))).toBeUndefined();
+      if (point === "unlink") expect(f.artifacts.get("image")?.digest).toBe("replacement");
+    }),
+);
