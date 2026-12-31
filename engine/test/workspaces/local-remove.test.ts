@@ -140,7 +140,7 @@ test.skipIf((process.getuid?.() ?? 0) === 0)(
       const own = process.getuid?.() ?? 0;
       // Lando's own private files have to stay ours, so only the check of the folder sees another user.
       const user = spyOn(process, "getuid").mockImplementation(() =>
-        /workspace-repository\.ts|removal-folder\.ts/u.test(new Error().stack ?? "") ? own + 1 : own,
+        /folder-deletion\.ts|removal-folder\.ts/u.test(new Error().stack ?? "") ? own + 1 : own,
       );
       const refusal = await refused({ confirm: () => Effect.die("asked") }).finally(() => user.mockRestore());
       expect(refusal).toMatchObject({ reason: "not-deletable", items: ["var/cache"] });

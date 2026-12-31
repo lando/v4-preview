@@ -14,15 +14,13 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import {
-  createWorkspaceRepository,
-  removeWorkspaceRepository,
-  undeletableFolders,
-} from "@lando/git/workspace-repository";
+import { undeletableFolders } from "@lando/git/folder-deletion";
+import { createWorkspaceRepository, removeWorkspaceRepository } from "@lando/git/workspace-repository";
 import { type GitWorktreePin, pinGitWorktree } from "@lando/git/worktree-pin";
 import { Effect, Exit, Fiber } from "effect";
 import { hiddenFolderPath } from "../src/placement.ts";
 import { withGitFixture } from "./inert-fixture.ts";
+import { withMounts } from "./mounts.ts";
 
 setDefaultTimeout(30_000);
 
@@ -616,6 +614,25 @@ describe.skipIf(git === null || process.platform === "win32" || process.getuid?.
         expect(await readdir(w.spaces)).toEqual([]);
       }),
     );
+
+    test("a mounted file system refuses the removal, also when it came while the folder was checked", () =>
+      withWorkspace(async (w) => {
+        await mkdir(join(w.root, "data"));
+        const before = await contents(w.spaces);
+        const refused = {
+          message: expect.stringContaining(JSON.stringify(join(w.root, "data"))),
+          remediation: `umount '${join(w.root, "data")}'`,
+          paths: [join(w.root, "data")],
+        };
+        await withMounts([join(w.root, "data")], async () => {
+          expect(failureOf(await w.remove(Effect.die("not checked yet")))).toMatchObject(refused);
+        });
+        // The mount moves along with the folder.
+        await withMounts([join(w.removal, "data")], async () => {
+          expect(failureOf(await w.remove())).toMatchObject(refused);
+        });
+        expect(await contents(w.spaces)).toEqual(before);
+      }));
 
     test("another user's folders refuse the removal before anything moves", () =>
       withWorkspace(async (w) => {

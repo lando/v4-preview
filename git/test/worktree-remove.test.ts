@@ -14,6 +14,7 @@ import {
   requireRemovableWorktree,
   worktreeIncarnation,
 } from "../src/worktrees.ts";
+import { withMounts } from "./mounts.ts";
 import { worktreeFixture as fixture, hiddenFoldersIn, onlyHiddenFolder } from "./worktree-fixture.ts";
 
 setDefaultTimeout(30_000);
@@ -61,6 +62,21 @@ fixture(
     await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject({ reason: "unmerged" });
   },
 );
+
+fixture("never deletes what is mounted in a checkout, forced or not", async ({ parent, root, host, run }) => {
+  const path = join(parent, "feature");
+  const target = await run(gitAddWorktree(host, { root, path, branch: "feature" }));
+  const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+  for (const force of [false, true]) {
+    const input = { root, target, reviewed, force };
+    const refused = { reason: "not-deletable", remediation: `umount '${join(path, "data")}'` };
+    await withMounts([join(path, "data")], async () => {
+      await expect(run(requireRemovableWorktree(host, input))).rejects.toMatchObject(refused);
+      await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject(refused);
+    });
+  }
+  expect(await exists(path)).toBe(true);
+});
 
 fixture(
   "reports the real pin refusal for an adopted worktree of a shared clone and still allows force removal",

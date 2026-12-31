@@ -1,4 +1,5 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
 import { exists, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -58,6 +59,51 @@ test("a refusal of the preview, and a no, stop nothing", () =>
     expect(await row()).toEqual(before);
     expect(before).toMatchObject({ state: "running", held: true });
   }));
+
+test.skipIf(process.platform !== "linux")(
+  "what is mounted in the folder is never deleted: nothing is stopped, and a late mount is a change",
+  () =>
+    withWorkspace({ running: true }, async ({ fixture, folder, commit, refused, removed, row }) => {
+      const read = fs.readFile;
+      let mounted: readonly string[] = ["data/remote", "data"];
+      const spy = spyOn(fs, "readFile").mockImplementation(((...args: Parameters<typeof fs.readFile>) =>
+        args[0] === "/proc/self/mountinfo"
+          ? Promise.resolve(
+              mounted
+                .map((path) => `600 543 0:52 / ${join(folder, path)} rw,relatime - fuse.sshfs me@host: rw\n`)
+                .join(""),
+            )
+          : read(...args)) as typeof fs.readFile);
+      try {
+        const refusal = await refused({ confirm: () => Effect.die("asked") });
+        expect(refusal).toMatchObject({
+          reason: "not-deletable",
+          message:
+            "Another file system is mounted in workspace fix-cart: data/remote, data. Deleting the folder would delete the files there. Nothing was removed.",
+          items: ["data/remote", "data"],
+          remediation: `umount ${folder}/data/remote\numount ${folder}/data\n${again}`,
+        });
+        expect((await row())?.state).toBe("running");
+
+        mounted = [];
+        await commit("one");
+        const late = await refused({
+          race: {
+            at: "update-ref",
+            run: async () => {
+              mounted = ["data"];
+            },
+          },
+        });
+        expect(late).toMatchObject({ reason: "changed", receipt: { delivery: "settled" } });
+        expect(fixture.volumes.size).toBe(1);
+        mounted = [];
+        await removed();
+      } finally {
+        spy.mockRestore();
+      }
+    }),
+);
 
 test("files that keep changing are read once more, and then the person is told to stop the app", () =>
   withWorkspace({ running: true }, async ({ fixture, folder, refused, removed, row }) => {

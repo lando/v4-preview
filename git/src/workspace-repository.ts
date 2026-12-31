@@ -1,9 +1,9 @@
-import { type BigIntStats, constants } from "node:fs";
-import { access, chmod, mkdir, readFile, readdir, readlink, realpath, writeFile } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
+import { chmod, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { isErrnoCode } from "@lando/sdk/errno";
 import { Effect, Exit } from "effect";
+import { mountedFolders, undeletableFolders, unmount } from "./folder-deletion.ts";
 import { copyRegular, personalSettings } from "./git-view.ts";
 import { incompleteSource } from "./incomplete-history.ts";
 import {
@@ -30,7 +30,6 @@ import {
 import { isLiteralGitRef } from "./ref.ts";
 import { worktreeSelectors } from "./repository-config.ts";
 import { GitRepositoryError, repositoryError } from "./repository-error.ts";
-import { childPath } from "./staging.ts";
 import { readRemotes, seedRefs, workspaceConfig } from "./workspace-seed.ts";
 import {
   type GitWorktreePin,
@@ -396,62 +395,6 @@ export const discardUnfinishedWorkspace = (location: WorkspaceLocation) =>
     }),
   );
 
-const unlessRefused = <A>(work: Promise<A>) =>
-  work.catch((cause: unknown) => {
-    if (isErrnoCode(cause, "EACCES")) return undefined;
-    throw cause;
-  });
-
-/** Everything in a folder that can be a folder, without looking at each file. */
-const possibleFolders = async (folder: string | Buffer) => {
-  const entries = await readdir(folder, { withFileTypes: true });
-  // A name that is not valid UTF-8 is lost in its text, so it has to be read again as bytes.
-  if (entries.some(({ name }) => name.includes("\uFFFD")))
-    return (await readdir(folder, { encoding: "buffer" })).map((name) => childPath(folder, name));
-  return entries.flatMap((entry) =>
-    entry.isDirectory() ? [childPath(folder, Buffer.from(entry.name))] : [],
-  );
-};
-
-/**
- * The folders in a workspace that this user can never empty: a container can create folders that belong to
- * another user. Folders below a listed one are left out. It reads folders, not files, so a preview can run it.
- */
-export const undeletableFolders = (root: string) =>
-  gitFs(
-    async (signal) => {
-      const uid = process.getuid?.();
-      if (uid === undefined || uid === 0) return [];
-      const isOwn = (info: BigIntStats) => info.uid === BigInt(uid);
-      const found: string[] = [];
-      const canEmpty = async (folder: string | Buffer, info: BigIntStats) => {
-        const names = await unlessRefused(readdir(folder, { encoding: "buffer" }));
-        if (names === undefined) return false;
-        if (names.length === 0) return true;
-        const writable = access(folder, constants.W_OK | constants.X_OK).then(() => true);
-        if ((await unlessRefused(writable)) !== true) return false;
-        // In a sticky folder, only the owner of an entry can delete it.
-        if ((info.mode & 0o1000n) === 0n) return true;
-        const entries = await Promise.all(names.map((name) => optionalStat(childPath(folder, name))));
-        return entries.every((entry) => entry === undefined || isOwn(entry));
-      };
-      const walk = async (folder: string | Buffer): Promise<void> => {
-        signal.throwIfAborted();
-        // Only a folder of this user's own refuses here, and its mode can be changed.
-        const info = await unlessRefused(optionalStat(folder));
-        if (info?.isDirectory() !== true) return;
-        if (!isOwn(info) && !(await canEmpty(folder, info))) {
-          found.push(folder.toString());
-          return;
-        }
-        for (const child of (await unlessRefused(possibleFolders(folder))) ?? []) await walk(child);
-      };
-      await walk(root);
-      return found.sort();
-    },
-    `Could not check who owns the folders in ${JSON.stringify(root)}.`,
-  );
-
 const undeletableWorkspace = (path: string, folders: readonly string[]) => {
   const named = folders.slice(0, 3).map((folder) => JSON.stringify(folder));
   const more = folders.length > 3 ? ` and ${folders.length - 3} more` : "";
@@ -462,6 +405,14 @@ const undeletableWorkspace = (path: string, folders: readonly string[]) => {
     paths: [...folders],
   });
 };
+
+const mountedWorkspace = (folders: readonly string[]) =>
+  new GitRepositoryError({
+    reason: "git-failed",
+    message: `Another file system is mounted in the workspace: ${folders.map((folder) => JSON.stringify(folder)).join(", ")}. Deleting the folder would delete the files there.`,
+    remediation: unmount(folders),
+    paths: [...folders],
+  });
 
 const keptWorkspace = (folder: string, why: string) =>
   new GitRepositoryError({
@@ -596,6 +547,8 @@ export const removeWorkspaceRepository = Effect.fnUntraced(function* <E, R>({
           paths: [path],
         });
       yield* recheckGitWorktreePin(pin);
+      const mounted = yield* mountedFolders(path);
+      if (mounted.length > 0) return yield* mountedWorkspace(mounted);
       const undeletable = yield* undeletableFolders(path);
       if (undeletable.length > 0) return yield* undeletableWorkspace(path, undeletable);
       const before = yield* snapshotTree(path);
@@ -607,6 +560,12 @@ export const removeWorkspaceRepository = Effect.fnUntraced(function* <E, R>({
             Effect.filterOrFail(
               (after) => after === before,
               () => repositoryError("unstable", "The workspace changed while it was being removed.", [path]),
+            ),
+            // The move takes a mount along. An empty one does not show in the snapshot.
+            Effect.andThen(mountedFolders(removal)),
+            Effect.filterOrFail(
+              (mounted) => mounted.length === 0,
+              (mounted) => mountedWorkspace(mounted.map((folder) => join(path, relative(removal, folder)))),
             ),
             Effect.andThen(move(removalName, disposableName)),
             Effect.exit,

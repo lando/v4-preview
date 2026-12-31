@@ -117,8 +117,8 @@ const removalGuidance = {
     "Commit their work to a branch, then remove them with `git worktree remove` on the host.",
   ],
   "not-deletable": [
-    "Another user owns folders in the workspace, so they cannot be deleted.",
-    "Change their owner on the host before trying to remove the workspace.",
+    "The workspace has folders of another user, or another file system mounted in it.",
+    "Change their owner, or unmount them, on the host before trying to remove the workspace.",
   ],
   changed: [
     "The workspace changed after inspection.",

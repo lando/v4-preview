@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { unpreservedCommits } from "@lando/git/commits";
+import { mountedFolders, undeletableFolders } from "@lando/git/folder-deletion";
 import type { InertGitHost } from "@lando/git/inert-git";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import { fetchWorkspaceCommits, workspaceHistoryProblem } from "@lando/git/workspace-fetch";
@@ -9,7 +10,6 @@ import {
   hiddenWorkspaceFolders,
   locateWorkspaceRepository,
   restoreWorkspaceRepository,
-  undeletableFolders,
 } from "@lando/git/workspace-repository";
 import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import { shellArg } from "@lando/paths/shell-quote";
@@ -176,12 +176,31 @@ export const locateRemoval = Effect.fnUntraced(function* (removal: Removal, work
   return { root, folder } satisfies WorkspacePlace;
 });
 
-/** Folders that a container left to another user, which would stop the deletion halfway. */
-export const refuseUndeletable = Effect.fnUntraced(function* (
+/** File systems that someone mounted in the folder, whose files the deletion would reach. */
+const refuseMounted = Effect.fnUntraced(function* (
   removal: Removal,
   { name }: TargetWorkspace,
   root: string,
 ) {
+  const folders = yield* mountedFolders(root);
+  if (folders.length === 0) return;
+  const items = folders.map((folder) => relative(root, folder) || ".");
+  return yield* refuse(removal, {
+    reason: "not-deletable",
+    message: `Another file system is mounted in workspace ${name}: ${listed(items)}. Deleting the folder would delete the files there.`,
+    items,
+    commands: folders.slice(0, 20).map((folder) => `umount ${shellArg(folder)}`),
+  });
+});
+
+/** Folders that a container left to another user, which would stop the deletion halfway, and mounts. */
+export const refuseUndeletable = Effect.fnUntraced(function* (
+  removal: Removal,
+  workspace: TargetWorkspace,
+  root: string,
+) {
+  yield* refuseMounted(removal, workspace, root);
+  const { name } = workspace;
   const folders = yield* undeletableFolders(root);
   if (folders.length === 0) return;
   const paths = folders
@@ -263,6 +282,7 @@ export const inspectRemoval = Effect.fnUntraced(function* (
   confirmed?: readonly string[],
 ) {
   const { root } = pin;
+  yield* refuseMounted(removal, workspace, root);
   const { inspection, linked } = yield* Effect.all({
     linked: linkedWorktrees(pin),
     inspection: inspectWorkspace(removal.host, pin),
