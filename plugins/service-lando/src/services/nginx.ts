@@ -4,6 +4,7 @@ import {
   LogSourceId,
   type ServiceConfig,
   ServiceName,
+  mountTargetCovers,
 } from "@lando/sdk/schema";
 import type {
   AppFeatureContext,
@@ -55,6 +56,16 @@ const usesGeneratedLauncher = (service: ServiceConfig): boolean =>
   service.command === undefined && service.entrypoint === undefined;
 
 const hasServerConfig = (service: ServiceConfig): boolean => service.configFiles?.server !== undefined;
+
+const hasServerConfigMountCollision = (ctx: ServiceFeatureContext): boolean => {
+  const target = NGINX_SERVER_CONFIG_TARGET;
+  const { appMount } = ctx.normalizedConfig;
+  return (
+    authorMountsOver(ctx, target) ||
+    ctx.authoredMounts.some((mount) => mountTargetCovers(target, mount.target)) ||
+    (typeof appMount === "object" && mountTargetCovers(target, appMount.target))
+  );
+};
 
 const NGINX_CONSOLE_SOURCES: ReadonlyArray<LogSource> = [
   { id: LogSourceId.make("access"), label: "nginx access log", stream: "stdout", strategy: "console" },
@@ -191,10 +202,10 @@ const applyNginxFeature = (ctx: ServiceFeatureContext): void => {
     });
   }
   if (usesGeneratedLauncher(service)) {
-    if (hasServerConfig(service) && authorMountsOver(ctx, NGINX_SERVER_CONFIG_TARGET)) {
+    if (hasServerConfig(service) && hasServerConfigMountCollision(ctx)) {
       throw new ServiceConfigIssue(
         ["configFiles", "server"],
-        `An authored mount covers ${NGINX_SERVER_CONFIG_TARGET}, where nginx loads configFiles.server.`,
+        `An authored mount overlaps ${NGINX_SERVER_CONFIG_TARGET}, where nginx loads configFiles.server.`,
         {
           reason: "settings.reserved-mount",
           suggestion: "Remove the overlapping mount or remove configFiles.server.",

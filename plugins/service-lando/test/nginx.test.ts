@@ -215,6 +215,7 @@ describe("nginx ServiceType", () => {
     { mounts: [{ source: "./override.conf", target: NGINX_SERVER_CONFIG_TARGET }] },
     { mounts: [{ source: "./nginx", target: "/etc/nginx" }] },
     { appMount: { target: "/etc/nginx" } },
+    { mounts: [{ source: "./nginx", target: `${NGINX_SERVER_CONFIG_TARGET}/nested` }] },
   ])("rejects configFiles.server with overlapping mount %j", async (overlap) => {
     await expect(
       composeNginxPlan({
@@ -223,7 +224,7 @@ describe("nginx ServiceType", () => {
         ...overlap,
       }),
     ).rejects.toMatchObject({
-      message: `An authored mount covers ${NGINX_SERVER_CONFIG_TARGET}, where nginx loads configFiles.server.`,
+      message: `An authored mount overlaps ${NGINX_SERVER_CONFIG_TARGET}, where nginx loads configFiles.server.`,
       issues: [expect.objectContaining({ path: ["configFiles", "server"] })],
     });
   });
