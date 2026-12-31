@@ -1,7 +1,6 @@
 // `@lando/sdk/landofile` — canonical pure Landofile emit/parse (no Effect layers,
 // filesystem, or CLI). `@lando/core/landofile` re-exports for in-tree writers.
 
-export { isAssignmentMapName } from "../schema/assignment-map-names.ts";
 export { EnvironmentAssignment } from "../schema/environment-input.ts";
 export {
   LANDOFILE_MERGE_DIRECTIVE,

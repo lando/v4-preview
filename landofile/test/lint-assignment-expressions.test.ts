@@ -189,3 +189,17 @@ test("lint reports a refused assignment map value only in its fragment", async (
     { path, rule: "landofile.load", reason: "unsupported-expression", scopes: ["fragment"] },
   ]);
 });
+
+test("lint evaluates label map values when the key contains an equals sign", async () => {
+  await write(
+    ".lando.yml",
+    'name: lint-assignments\nservices:\n  web:\n    labels: {"A=B": "{{ env.MISSING }}"}\n',
+  );
+  expect((await lint()).violations).toMatchObject([
+    {
+      path: ["services", "web", "labels", "A=B"],
+      reason: "ConfigExpressionError",
+      suggestion: expect.stringContaining("Set MISSING"),
+    },
+  ]);
+});

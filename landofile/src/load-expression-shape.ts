@@ -1,10 +1,5 @@
 import type { ExpressionNode, ExpressionTemplate } from "@lando/sdk/expressions";
-import {
-  classifyAssignmentEntry,
-  isAssignmentMapName,
-  landofilePolicyPath,
-  resolveLayerMergeRule,
-} from "@lando/sdk/landofile";
+import { classifyAssignmentEntry, landofilePolicyPath, resolveLayerMergeRule } from "@lando/sdk/landofile";
 import { LandofileShape, type ParsedPendingSite } from "@lando/sdk/schema";
 import { Predicate } from "effect";
 import type { EnvironmentRecorder } from "./environment-dependencies.ts";
@@ -44,7 +39,7 @@ export const invalidAssignmentMapNameAt = (authored: readonly (string | number)[
   const name = authored.at(-1);
   if (typeof name !== "string" || (name !== "" && name !== "__proto__" && !name.includes("="))) return false;
   const rule = assignmentRuleAt(authored);
-  return rule !== undefined && !isAssignmentMapName(rule.syntax, name);
+  return rule !== undefined && classifyAssignmentEntry(name, rule.syntax, "map-key").kind === "invalid";
 };
 
 export const acceptsImport = (path: readonly (string | number)[]): boolean => {
