@@ -462,15 +462,17 @@ test.each([
     );
 
     expect(legs.flat().sort()).toEqual(inventory);
-    expect(Math.max(...minutes)).toBeLessThanOrEqual(Math.min(...minutes) * 1.05);
+    const slowest = Math.max(...minutes);
+    expect(slowest).toBeLessThanOrEqual(Math.min(...minutes) * 1.05);
     // Keep a tenth of the cap free for runner variance.
-    expect(Math.max(...minutes)).toBeLessThanOrEqual(cap * 0.9 - setupMinutes);
+    expect(slowest).toBeLessThanOrEqual(cap * 0.9 - setupMinutes);
     if (workflow === "ci.yml") {
       // A stuck smoke test must still leave time to collect and upload evidence.
       const { stepCap } = command;
       if (typeof stepCap !== "number") throw new Error(`${jobId} needs a test step timeout`);
-      expect(Math.max(...minutes)).toBeLessThanOrEqual(stepCap * 0.9);
-      expect(stepCap + setupMinutes + 3).toBeLessThanOrEqual(cap);
+      expect(slowest).toBeLessThanOrEqual(stepCap * 0.9);
+      const diagnosticMinutes = 3;
+      expect(stepCap + setupMinutes + diagnosticMinutes).toBeLessThanOrEqual(cap);
     }
   },
 );
