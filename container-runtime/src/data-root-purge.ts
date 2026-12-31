@@ -1,4 +1,5 @@
 import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
+import type { EngineIdentity } from "@lando/sdk/schema";
 import { Cause, Effect, Result } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import { makePurgeCandidates, purgeKinds } from "./data-root-purge-candidates.ts";
@@ -37,10 +38,15 @@ export const preflightDataRootPurgeRecords = Effect.fn("DataRootPurge.preflightR
 export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(function* (
   api: EngineHttpApi,
   ctx: ProviderErrorContext,
-  options: DataRootPurgeOptions,
+  options: DataRootPurgeOptions & {
+    readonly storage?: { readonly identity: EngineIdentity | undefined };
+  },
 ) {
   const endpoint = redactString(engineEndpointDisplay(options.endpoint), redactorFor(ctx));
-  const ownership = yield* readDataRootAdoptionReceipts(ctx.providerId, options);
+  const ownership = yield* readDataRootAdoptionReceipts(ctx.providerId, {
+    ...options,
+    identity: options.storage?.identity,
+  });
   const send = api.request;
   if (!send) return yield* missingApi(ctx, operation);
   const probe = yield* send({ method: "GET", path: "/_ping" }).pipe(
@@ -48,7 +54,6 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
     Effect.result,
   );
   if (Result.isFailure(probe) || !isSuccessStatus(probe.success.status)) {
-    const reason = Result.isFailure(probe) ? probe.failure.message : `HTTP ${probe.success.status}`;
     const pingFailure = Result.isSuccess(probe)
       ? ("http-error" as const)
       : Cause.isTimeoutError(probe.failure)
@@ -57,7 +62,11 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
     return {
       kind: "skipped",
       endpoint,
-      reason,
+      reason: Result.isSuccess(probe)
+        ? `HTTP ${probe.success.status}`
+        : pingFailure === "timeout"
+          ? "Engine ping timed out."
+          : "Engine ping request failed.",
       proofFailure: { provider: ctx.providerId, probe: "/_ping", reason: pingFailure },
     } as const;
   }
@@ -102,7 +111,29 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
   }
   counts.image = (yield* imagePurge.images).length;
 
+  const scopeIsEmpty = Effect.gen(function* () {
+    for (const kind of purgeKinds) {
+      if ((yield* listCandidates(kind)).size > 0) return false;
+    }
+    return !(yield* imagePurge.hasCandidates);
+  }).pipe(Effect.catch(() => Effect.succeed(false)));
+
   const sweep = Effect.fn("DataRootPurge.sweep")(function* () {
+    if (options.storage !== undefined && options.storage.identity === undefined) {
+      // A setup-only root can retire after read-only discovery confirms there is nothing to sweep.
+      const empty = yield* scopeIsEmpty;
+      return {
+        endpoint,
+        removed: [],
+        retained: empty
+          ? []
+          : [
+              "Engine storage identity could not be verified; no resources were removed. Check that the connection reaches the intended store and rerun `lando uninstall --purge --dry-run`. If the store has no identity marker, back up the data and manually review its resources, or use `lando uninstall --keep-data` to leave them in place.",
+            ],
+        failed: [],
+        outsideScope: 0,
+      };
+    }
     const removed: string[] = [];
     const retained: string[] = [];
     const failed: string[] = [];

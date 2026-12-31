@@ -1,9 +1,19 @@
-import { SCRATCH_ID_LABEL, SCRATCH_LABEL, VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import {
+  APP_LABEL,
+  PROVIDER_LABEL,
+  SCRATCH_ID_LABEL,
+  SCRATCH_LABEL,
+  VOLUME_INSTANCE_LABEL,
+  VOLUME_OWNER_LABEL,
+} from "@lando/container-runtime/labels";
 import {
   adoptionReceiptsFromSummary,
   decideDataRootOwnership,
 } from "@lando/container-runtime/native-ownership";
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
+import { VOLUME_SELECTOR_LABEL, coherentVolumeOwnership } from "@lando/container-runtime/volume-ownership";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import { ScratchAppError } from "@lando/sdk/errors";
 import {
   type AbsolutePath,
@@ -17,6 +27,7 @@ import { PathsService, RuntimeProviderRegistry, type RuntimeProviderShape } from
 import { Context, Effect, Layer, Option } from "effect";
 import { removeExactVolumes, volumeInUseFailure } from "../lifecycle/volume-removal.ts";
 import { currentDataRoot } from "../operations/data-root-scope.ts";
+import { unknownStorageRetirement } from "../operations/ownership-retirement.ts";
 import { runtimeOnline } from "../providers/runtime-observation.ts";
 
 const scratchIdFromLabels = (
@@ -41,10 +52,18 @@ const scannerError = (operation: string, message: string, cause: unknown): Scrat
   });
 
 export type SkippedScratchResource = NonNullable<OwnedResourcesCleanupResult["skipped"]>[number];
+export const scratchProviderUnverified = "owning provider could not be verified";
 
 export interface ScratchVolumeDestroyOutcome {
   readonly removed: boolean;
   readonly skipped: ReadonlyArray<SkippedScratchResource>;
+}
+
+interface ScratchOrphanScope {
+  readonly recordOnlyProviders?: ReadonlySet<ProviderId>;
+  readonly storageFor?: (providerId: ProviderId) => Parameters<typeof withTeardownStorage>[0];
+  readonly root?: AbsolutePath;
+  readonly reportUnowned?: boolean;
 }
 
 export interface ScratchResourceScannerService {
@@ -53,10 +72,12 @@ export interface ScratchResourceScannerService {
   readonly prepareScratch: (
     id: string,
     keepVolumes: boolean,
+    scope?: ScratchOrphanScope,
   ) => Effect.Effect<
     {
       readonly stop: Effect.Effect<boolean, ScratchAppError>;
       readonly destroy: Effect.Effect<ScratchVolumeDestroyOutcome, ScratchAppError>;
+      readonly hasServices: boolean;
     },
     ScratchAppError
   >;
@@ -79,6 +100,7 @@ export class ScratchResourceScanner extends Context.Service<
             Effect.succeed({
               stop: Effect.succeed(false),
               destroy: Effect.succeed({ removed: false, skipped: [] }),
+              hasServices: false,
             }),
         });
       }
@@ -146,10 +168,10 @@ export class ScratchResourceScanner extends Context.Service<
         );
 
       const loadResources = Effect.fn("ScratchResourceScanner.loadResources")(
-        function* () {
+        function* (scope: ScratchOrphanScope | undefined) {
           const ids = yield* registry.list;
           return yield* Effect.forEach(
-            [...new Set(ids)],
+            [...new Set(ids)].filter((id) => !scope?.recordOnlyProviders?.has(id)),
             (id) =>
               Effect.gen(function* () {
                 const provider = yield* registry.select(id).pipe(
@@ -158,7 +180,16 @@ export class ScratchResourceScanner extends Context.Service<
                   ),
                   Effect.catchTag("ProviderUnavailableError", () => Effect.succeed(undefined)),
                 );
-                if (provider === undefined) return [];
+                if (provider === undefined || scope?.recordOnlyProviders?.has(ProviderId.make(provider.id)))
+                  return [];
+                const proof = scope?.storageFor?.(id);
+                if (
+                  proof !== undefined &&
+                  (provider.id !== proof.providerId ||
+                    provider.readEngineIdentity === undefined ||
+                    (yield* readCurrentEngine(provider))?.fingerprint !== proof.identity.fingerprint)
+                )
+                  return yield* unknownStorageRetirement(id);
                 const resources = yield* Effect.all(
                   {
                     services: listServices(provider),
@@ -166,7 +197,7 @@ export class ScratchResourceScanner extends Context.Service<
                   },
                   { concurrency: "unbounded" },
                 );
-                return [{ provider, ...resources }];
+                return [{ provider, proof, ...resources }];
               }),
             { concurrency: "unbounded" },
           ).pipe(Effect.map((observations) => observations.flat()));
@@ -179,16 +210,55 @@ export class ScratchResourceScanner extends Context.Service<
       const prepareScratch = Effect.fn("ScratchResourceScanner.prepareScratch")(function* (
         id: string,
         keepVolumes: boolean,
+        scope?: ScratchOrphanScope,
       ) {
         if (!isLandoScratchSlug(id))
           return {
             stop: Effect.succeed(false),
             destroy: Effect.succeed({ removed: false, skipped: [] }),
+            hasServices: false,
           };
-        const observations = yield* loadResources();
-        const matches = yield* Effect.forEach(observations, ({ provider, services, volumes }) =>
+        const observations = yield* loadResources(scope);
+        const matchesRoot = (root: string | undefined) => scope?.root === undefined || root === scope.root;
+        const hasExclusions = (scope?.recordOnlyProviders?.size ?? 0) > 0;
+        // A compatibility adapter may see the same store. An unlabeled resource cannot rule out an excluded owner.
+        const matchesProvider = (label: string | undefined, providerId: string) =>
+          label === undefined ? !hasExclusions : label === providerId;
+        const serviceInScope = (service: (typeof observations)[number]["services"][number]) =>
+          matchesRoot(service.appRoot) && scratchIdFromLabels(service.labels, service.app) === id;
+        const matchesService = (
+          service: (typeof observations)[number]["services"][number],
+          providerId: string,
+        ) =>
+          // Legacy creates forwarded authored provider labels; the observer ID only names the adapter.
+          !hasExclusions &&
+          serviceInScope(service) &&
+          service.providerId === providerId &&
+          matchesProvider(service.labels?.[PROVIDER_LABEL], providerId);
+        const volumeInScope = (volume: (typeof observations)[number]["volumes"][number]) => {
+          const root = volume.identity?.ownerRoot ?? volume.labels?.[VOLUME_OWNER_LABEL];
+          return (
+            !keepVolumes &&
+            (root === undefined || matchesRoot(root)) &&
+            scratchIdFromLabels(volume.labels, volume.ref.app) === id
+          );
+        };
+        const matchesVolume = (
+          volume: (typeof observations)[number]["volumes"][number],
+          providerId: string,
+        ) => {
+          const { labels, identity } = volume;
+          const providerLabel = labels?.[PROVIDER_LABEL];
+          return labels?.[VOLUME_SELECTOR_LABEL] === undefined
+            ? matchesProvider(providerLabel, providerId)
+            : (providerLabel === undefined || providerLabel === providerId) &&
+                labels[APP_LABEL] === volume.ref.app &&
+                (identity === undefined || labels[VOLUME_OWNER_LABEL] === identity.ownerRoot) &&
+                coherentVolumeOwnership(labels, providerId);
+        };
+        const matches = yield* Effect.forEach(observations, ({ provider, proof, services, volumes }) =>
           Effect.forEach(
-            volumes.filter((volume) => !keepVolumes && scratchIdFromLabels(volume.labels) === id),
+            volumes.filter((volume) => volumeInScope(volume) && matchesVolume(volume, provider.id)),
             (volume) => {
               const identity = volume.identity;
               return identity === undefined
@@ -204,25 +274,24 @@ export class ScratchResourceScanner extends Context.Service<
           ).pipe(
             Effect.map((validatedVolumes) => ({
               provider,
-              services: services.filter(
-                (service) => scratchIdFromLabels(service.labels, String(service.app)) === id,
-              ),
+              proof,
+              services: services.filter((service) => matchesService(service, provider.id)),
               volumes: validatedVolumes,
             })),
           ),
         );
         const seenVolumes = new Set<string>();
-        const uniqueVolumes = matches.flatMap(({ provider, volumes }) =>
-          volumes.flatMap((volume) => {
+        const uniqueVolumes = matches.flatMap((match) =>
+          match.volumes.flatMap((volume) => {
             const key = JSON.stringify([volume.identity.coordinationKey, volume.identity.generation]);
             if (seenVolumes.has(key)) return [];
             seenVolumes.add(key);
-            return [{ provider, ...volume }];
+            return [{ match, ...volume }];
           }),
         );
         const stop = Effect.forEach(
           matches,
-          ({ provider, services }) =>
+          ({ provider, proof, services }) =>
             services.length === 0
               ? Effect.succeed([])
               : listServices(provider).pipe(
@@ -231,10 +300,10 @@ export class ScratchResourceScanner extends Context.Service<
                       fresh.filter(
                         (service) =>
                           service.containerId !== undefined &&
-                          service.app === id &&
+                          matchesService(service, provider.id) &&
                           services.some((candidate) => candidate.containerId === service.containerId),
                       ),
-                      (service) => provider.bringDownObserved(service, "remove"),
+                      (service) => withTeardownStorage(proof, provider.bringDownObserved(service, "remove")),
                       { concurrency: "unbounded" },
                     ),
                   ),
@@ -249,7 +318,7 @@ export class ScratchResourceScanner extends Context.Service<
         const destroy = Effect.gen(function* () {
           let removed = false;
           const skipped: SkippedScratchResource[] = [];
-          for (const [provider, volumes] of Map.groupBy(uniqueVolumes, (volume) => volume.provider)) {
+          for (const [{ provider, proof }, volumes] of Map.groupBy(uniqueVolumes, (volume) => volume.match)) {
             yield* removeExactVolumes(provider, "scratch:gc", volumes, (volume, outcome) => {
               switch (outcome.outcome) {
                 case "removed":
@@ -272,13 +341,47 @@ export class ScratchResourceScanner extends Context.Service<
                 default:
                   return outcome satisfies never;
               }
-            });
+            }).pipe((body) => withTeardownStorage(proof, body));
+          }
+          if (scope?.reportUnowned || hasExclusions) {
+            const unowned = new Map<string, SkippedScratchResource>();
+            const retain = (kind: "container" | "volume", resource: string) =>
+              unowned.set(JSON.stringify([kind, resource]), {
+                appId: AppId.make(id),
+                kind,
+                resource,
+                reason: scratchProviderUnverified,
+              });
+            // Check aliases after the owning adapter has acted: duplicate observations of
+            // a deleted resource are gone, including across different socket spellings.
+            for (const { provider, services, volumes } of observations) {
+              if (services.some(serviceInScope)) {
+                for (const service of yield* listServices(provider)) {
+                  if (
+                    service.containerId !== undefined &&
+                    serviceInScope(service) &&
+                    !matchesService(service, provider.id)
+                  )
+                    retain("container", service.nativeName ?? service.containerId);
+                }
+              }
+              if (
+                scope?.reportUnowned &&
+                volumes.some((volume) => volumeInScope(volume) && !matchesVolume(volume, provider.id))
+              ) {
+                for (const volume of yield* listVolumes(provider)) {
+                  if (volumeInScope(volume) && !matchesVolume(volume, provider.id))
+                    retain("volume", volume.identity?.nativeName ?? volume.ref.store);
+                }
+              }
+            }
+            skipped.push(...unowned.values());
           }
           return { removed, skipped };
         }).pipe(
-          mapFailures((cause) => scannerError("gc", `Unable to prune volumes for scratch app ${id}.`, cause)),
+          mapFailures((cause) => scannerError("gc", `Unable to finish pruning scratch app ${id}.`, cause)),
         );
-        return { stop, destroy };
+        return { stop, destroy, hasServices: matches.some(({ services }) => services.length > 0) };
       });
       return ScratchResourceScanner.of({
         prepareScratch,
@@ -287,7 +390,7 @@ export class ScratchResourceScanner extends Context.Service<
           yield* prepared.stop;
           yield* prepared.destroy;
         }),
-        listScratchIds: loadResources().pipe(
+        listScratchIds: loadResources(undefined).pipe(
           Effect.map((observations) => {
             const ids = new Set<string>();
             for (const { services, volumes } of observations) {

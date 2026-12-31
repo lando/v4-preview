@@ -51,9 +51,10 @@ export const resolveStorageOwner = Effect.fn("AppStorage.resolveOwner")(function
   const registry = yield* RuntimeProviderRegistry;
   yield* registry.readAppliedPlanStrict({ id: plan.id, provider: providerId });
   const provider = yield* registry.select(providerId);
-  yield* requireOwningEngine(provider, app.kind, records);
+  yield* requireOwningEngine(provider, app.kind, records, "before-preparation");
   return {
     provider,
+    records,
     superseded: placement.superseded,
     applied: owner !== undefined,
     plan: { ...plan, provider: providerId },
@@ -62,6 +63,7 @@ export const resolveStorageOwner = Effect.fn("AppStorage.resolveOwner")(function
 
 export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* (owner: StorageOwner) {
   const { plan, provider } = owner;
+  const engine = yield* owningEngine(provider);
   const volumes = yield* provider.listVolumes({ app: planDataId(plan) }, { requireComplete: true });
   const registry = yield* RuntimeProviderRegistry;
   const readOwnership = registry.resourceOwnership;
@@ -104,7 +106,7 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
         const holders = yield* provider.volumeHolders(ref);
         const { usage } = yield* classifyStorageHolders(owner, holders);
         const entry = { ...listed, usage };
-        const candidate = candidateOf(entry, binding.identity, owningEngine(provider));
+        const candidate = engine === undefined ? undefined : candidateOf(entry, binding.identity, engine);
         return candidate === undefined
           ? { candidate, holders, listed: entry }
           : { candidate, holders, listed: { ...entry, approval: approvalToken(candidate.identity) } };

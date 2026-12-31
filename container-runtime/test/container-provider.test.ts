@@ -17,6 +17,7 @@ import {
 import { makeServicePlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
+import { makeTestStateStore } from "@lando/state-store/testing";
 import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
 import { buildProviderCapabilities } from "../src/capabilities.ts";
 import {
@@ -28,7 +29,8 @@ import { libpodLifecycleDialect, libpodPullDialect, libpodWaitDialect } from "..
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
-import { noPlanErrorFactory } from "../src/provider-assembly.ts";
+import { makePodmanStorageIdentity } from "../src/podman/storage-identity.ts";
+import { noPlanErrorFactory, withAppStorageActivation } from "../src/provider-assembly.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
 
@@ -108,15 +110,20 @@ const assemble = (
   overrides: Partial<Pick<ContainerProviderAssemblyOptions, "lifecycle" | "serviceOverrides">> & {
     readonly events?: unknown[];
     readonly containerHelper?: true;
+    readonly virginPodman?: true;
   } = {},
 ) => {
   const events = overrides.events ?? [];
+  const memory = overrides.virginPodman === true ? makeTestStateStore().service : undefined;
   return assembleContainerRuntimeProvider({
     providerId,
     providerName: "test-provider",
     platform: "linux",
     ctx,
     ...(api === undefined ? {} : { api }),
+    ...(api === undefined || overrides.virginPodman !== true
+      ? {}
+      : { podmanStorage: makePodmanStorageIdentity(api, "unix:///test.sock", ctx) }),
     ...(overrides.containerHelper === undefined
       ? { capabilities: baseCapabilities }
       : {
@@ -132,6 +139,17 @@ const assemble = (
       volumeCreationLabels: podmanVolumeCreationLabels,
     },
     appliedState: {
+      ...(memory === undefined
+        ? {}
+        : {
+            store: {
+              ...makePluginStateStore(memory, AbsolutePath.make("/fixture-state"), {
+                enforce: async () => undefined,
+                verify: async () => undefined,
+              }),
+              withLock: memory.withLock,
+            },
+          }),
       load: () => Effect.succeed(undefined),
       persist: () => Effect.void,
       remove: () => Effect.void,
@@ -695,7 +713,7 @@ describe("assembleContainerRuntimeProvider", () => {
     expect([...chunks]).toHaveLength(1);
   });
 
-  test("runs a service step in a removed one-off copy of the service, without its process, ports, or network", async () => {
+  test("#4139 runs an admitted service step before first apply in a removed one-off copy, without its process, ports, or network", async () => {
     // Given: a stopped service with storage, a project bind, a published port, and a healthcheck.
     const base = makePlan("one-off", "web");
     const web = base.services[ServiceName.make("web")];
@@ -735,6 +753,7 @@ describe("assembleContainerRuntimeProvider", () => {
       services: { [web.name]: service },
     };
     const engine = new FakeEngine({ exitCode: 3, stdout: new TextEncoder().encode("installed") });
+    engine.assets.storageIdentity = undefined;
     // The fake engine speaks the Docker image API; answer the libpod presence check here.
     const assembled = assemble(
       {
@@ -744,26 +763,30 @@ describe("assembleContainerRuntimeProvider", () => {
             ? Effect.succeed({ status: 200, body: JSON.stringify({ Id: "sha256:image" }) })
             : engine.request(request).pipe(Effect.orDie),
       },
-      { containerHelper: true },
+      { containerHelper: true, virginPodman: true },
     );
     const run = assembled.operations.runEphemeralService;
     const facts: VolumeCreationFact[] = [];
 
     // When
     const chunks = await Effect.runPromise(
-      Effect.scoped(
-        Stream.runCollect(
-          run(
-            {
-              app: plan.id,
-              service: web.name,
-              plan,
-              onVolumeCreated: (fact) =>
-                Effect.sync(() => {
-                  facts.push(fact);
-                }),
-            },
-            { command: ["sh", "-c", "composer install"], cwd: "/app", env: { STEP: "1" } },
+      withAppStorageActivation(
+        { ...assembled.operations },
+        plan,
+        Effect.scoped(
+          Stream.runCollect(
+            run(
+              {
+                app: plan.id,
+                service: web.name,
+                plan,
+                onVolumeCreated: (fact) =>
+                  Effect.sync(() => {
+                    facts.push(fact);
+                  }),
+              },
+              { command: ["sh", "-c", "composer install"], cwd: "/app", env: { STEP: "1" } },
+            ),
           ),
         ),
       ),
@@ -776,6 +799,11 @@ describe("assembleContainerRuntimeProvider", () => {
     ]);
     expect(engine.containers.list({}).body).toBe("[]");
     expect(engine.assets.volumes.has("one-off_data")).toBe(true);
+    expect(engine.assets.storageIdentity).toBeDefined();
+    expect(engine.httpRequests.find((request) => request.method !== "GET")?.body).toHaveProperty(
+      "Name",
+      "lando-storage-identity-v1",
+    );
     expect(facts).toMatchObject([{ nativeName: "one-off_data", ownerRoot: "/tmp/one-off" }]);
     const created = engine.httpRequests.find((request) => request.path.startsWith("/containers/create"));
     const body = Schema.decodeUnknownSync(

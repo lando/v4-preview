@@ -11,6 +11,7 @@ import {
 } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
+import { podmanMarkerResponse } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("podman-build-app");
@@ -46,6 +47,8 @@ test("provider-podman buildArtifact uses the Podman build API seam", async () =>
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync(() => {
+        if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1")
+          return podmanMarkerResponse();
         requests.push(`${request.method} ${request.path}`);
         return { status: 200, body: "" };
       }),
@@ -59,6 +62,7 @@ test("provider-podman buildArtifact uses the Podman build API seam", async () =>
     }),
   );
 
+  requests.length = 0;
   const artifact = await Effect.runPromise(
     Effect.scoped(
       provider.buildArtifact({
@@ -73,11 +77,13 @@ test("provider-podman buildArtifact uses the Podman build API seam", async () =>
   );
 
   expect(artifact).toEqual({ providerId, ref: "lando-build-podman-web-podman-key" });
-  expect(requests[0]).toStartWith("POST ");
-  expect(requests[0]).toContain("/build?t=lando-build-podman-web-podman-key");
+  expect(requests[0]).toStartWith("POST /build?t=lando-build-podman-web-podman-key&");
+  expect(requests[1]).toBe("GET /images/lando-build-podman-web-podman-key/json");
   expect(await Effect.runPromise(provider.removeArtifact(artifact))).toEqual({ kind: "removed" });
-  expect(requests.at(-1)).toStartWith("DELETE ");
-  expect(requests).toHaveLength(3);
+  expect(requests.slice(2)).toEqual([
+    "GET /images/lando-build-podman-web-podman-key/json",
+    "DELETE /images/lando-build-podman-web-podman-key?noprune=true",
+  ]);
 });
 
 test("provider-podman pullArtifact uses the Podman pull stream seam", async () => {
@@ -107,6 +113,7 @@ test("provider-podman pullArtifact uses the Podman pull stream seam", async () =
     }),
   );
 
+  paths.length = 0;
   const artifact = await Effect.runPromise(provider.pullArtifact({ ref: "docker.io/library/alpine:3.20.3" }));
 
   expect(artifact).toEqual({ providerId, ref: "docker.io/library/alpine:3.20.3", digest: "sha256:test" });

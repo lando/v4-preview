@@ -66,6 +66,7 @@ import {
 import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
+import { observeStopRuntime } from "./stop-idle.ts";
 import {
   type StoppedRuntime,
   preflightStopApp,
@@ -197,14 +198,17 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
         : prepareWorkspaceStopEvents(eventTarget, workspace.workspaceName);
   yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
-  yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
+  const runtimeState = yield* observeStopRuntime(owningProvider, target.app.kind, [
+    placement.plan,
+    ...placement.superseded,
+  ]);
   const selected = requestedStopServices(options);
   if (selected !== undefined) {
-    // Recorded names are checked without contacting the runtime; only another name may be a leftover.
+    // Only a name outside the applied plan may need a live leftover lookup.
     const leftovers =
       placement.plan === undefined ||
       selected.every((name) => Object.hasOwn(validatedTarget.plan.services, name)) ||
-      (yield* owningProvider.getStatus).state === "idle"
+      runtimeState === "idle"
         ? []
         : yield* listLeftovers(validatedTarget.plan, owningProvider);
     const services = yield* validateRequested(
@@ -219,11 +223,14 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     });
     if (refusal !== undefined) return yield* Effect.fail(refusal);
     return {
-      result: yield* stopSelectedAppServices(services, validatedTarget, placement.plan !== undefined),
+      result: yield* stopSelectedAppServices(services, validatedTarget, {
+        applied: placement.plan !== undefined,
+        provider: owningProvider,
+        runtimeState,
+      }),
       plan: validatedTarget.plan,
     };
   }
-  const runtimeState = (yield* owningProvider.getStatus).state;
   if (runtimeState === "running" && placement.superseded.length > 0) {
     // Preserve cross-provider ambiguity and validate inventories before stopping earlier names.
     yield* registry.resolveTeardownEvidence(validatedTarget.root, {
@@ -367,11 +374,11 @@ const stopAppWithResolvedPlan = (
   withAppMutationLock(
     appLockTarget(target.plan),
     stopResolvedRuntime(options, target, execution).pipe(
-      Effect.tap(({ plan, completion = Exit.void }) =>
+      Effect.tap(({ plan, completion = Exit.void, checkStorage = Effect.void }) =>
         requestedStopServices(options) === undefined
           ? runAllAndMergeFailures<SdkStopAppError, StopAppServices>([
               completion,
-              withdrawOwnerRoutes(routeOwnerFromPlan(plan)),
+              checkStorage.pipe(Effect.andThen(withdrawOwnerRoutes(routeOwnerFromPlan(plan)))),
             ])
           : completion,
       ),

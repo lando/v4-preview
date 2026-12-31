@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   AbsolutePath,
   type AppliedAppPlan,
+  ServiceName,
   appIdentityKey,
   appliedPlanRecord,
   landoCacheStoreName,
@@ -12,7 +13,7 @@ import {
 import { makeAppliedAppPlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
 import { destroyAppForTarget } from "../../src/operations/destroy.ts";
-import { haltAppRuntime } from "../../src/operations/stop.ts";
+import { haltAppRuntime, stopAppForTarget } from "../../src/operations/stop.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
@@ -83,6 +84,65 @@ test("idle stop uses the same status observation for coordination and provider a
   expect(mutations).toEqual([]);
   expect(reads).toBe(1);
 });
+
+test.each([
+  { scope: "whole app", state: "idle" },
+  { scope: "selected service", state: "idle" },
+  { scope: "whole app", state: "running" },
+  { scope: "selected service", state: "running" },
+] as const)(
+  "stop without a fresh Podman storage marker on a $state owning runtime ($scope)",
+  async ({ scope, state }) => {
+    const engineIdentity = {
+      endpoint: "/run/podman.sock",
+      fingerprint: `podman-storage-v1:${"a".repeat(64)}`,
+    };
+    const applied = appliedPlanRecord({ ...plan, engineIdentity });
+    let reads = 0;
+    let markerReads = 0;
+    let routesWithdrawn = 0;
+    const harness = makeHarness({
+      appliedPlans: [applied],
+      providerOverrides: {
+        engineIdentity,
+        readEngineIdentity: Effect.sync(() => {
+          markerReads += 1;
+          return undefined;
+        }),
+        getStatus: Effect.sync(() => ({ state: ++reads === 1 ? state : ("running" as const) })),
+        ensureReady: Effect.die("stop must not launch the runtime"),
+        list: () => Effect.die("idle stop must not list containers"),
+        inspectAppliedFileSync: () => Effect.die("idle stop must not inspect native file-sync volumes"),
+        bringDown: () => Effect.die("idle stop must not bring down containers"),
+        bringDownObserved: () => Effect.die("idle stop must not stop observed containers"),
+      },
+      locateVolume: () => Effect.die("idle stop must not look up native volumes"),
+      onRemoveRoutes: () => {
+        routesWithdrawn += 1;
+      },
+    });
+    const target = {
+      phase: "applied" as const,
+      plan: applied,
+      root: applied.root,
+      app: { kind: "user" as const, id: applied.id, root: applied.root },
+    };
+    const options = scope === "selected service" ? { services: [ServiceName.make("web")] } : {};
+
+    const result = await Effect.runPromise(
+      stopAppForTarget(options, target).pipe(Effect.provide(harness.layer), Effect.result),
+    );
+
+    expect(result).toMatchObject(
+      state === "idle"
+        ? { _tag: "Success", success: { outcome: "unchanged", servicesStopped: [], runtimeState: "idle" } }
+        : { _tag: "Failure", failure: { _tag: "AppPlacementError" } },
+    );
+    expect(routesWithdrawn).toBe(state === "idle" && scope === "whole app" ? 1 : 0);
+    expect(reads).toBe(1);
+    expect(markerReads).toBe(state === "idle" ? 0 : 1);
+  },
+);
 
 test("halt does not look up a retained global cache", async () => {
   const cache = landoCacheStoreName("composer");

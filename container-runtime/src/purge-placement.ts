@@ -14,17 +14,16 @@ import type {
   EngineIdentity,
   PurgeProofFailure,
 } from "@lando/sdk/schema";
-import { Cause, Effect } from "effect";
+import { Effect } from "effect";
 import type { AppliedPlanStoreError } from "./applied-state.ts";
-import { type DataRootPurgeOptions, preflightDataRootPurge } from "./data-root-purge.ts";
-import type { EngineApiClient, ProviderErrorContext } from "./engine-api.ts";
+import type { DataRootPurgeOptions } from "./data-root-purge.ts";
+import type { ProviderErrorContext } from "./engine-api.ts";
+import { type RecordedClaim, forgetPurgeClaims, publicClaim, readPurgeRecords } from "./purge-records.ts";
 import {
-  type RecordedClaim,
-  forgetPurgeClaims,
-  publicClaim,
-  readPurgeClaims,
-  readUnattributablePurgeRecords,
-} from "./purge-records.ts";
+  type PurgeStorageConnection,
+  type PurgeStorageProof,
+  preflightPurgeStorage,
+} from "./purge-storage-proof.ts";
 import { openPurgeStates } from "./resource-ownership-records.ts";
 
 /** The provider's own applied-state record operations, injected so purge never guesses their layout. */
@@ -97,41 +96,33 @@ export const forgetCommand = (ids: ReadonlyArray<string>): string =>
   `lando uninstall --purge --yes ${[...new Set(ids)].map((id) => `--forget-engine ${id}`).join(" ")}`;
 
 /**
- * A claim is verified only by the same engine fingerprint. Endpoint equality lets a per-app
- * operation reconcile, but it never proves a replacement engine inherited the old engine's data,
- * so an applied plan and an inventory group at one address share one verdict.
+ * Only a matching fingerprint verifies a claim. For Podman that fingerprint comes from the
+ * storage marker; the same endpoint can reach a replacement store and is not proof of continuity.
  */
-const verifiedAgainst = (claim: RecordedClaim, current: EngineIdentity | undefined): boolean =>
-  current !== undefined && claim.identity.fingerprint === current.fingerprint;
+const sameEngine = (expected: EngineIdentity | undefined, current: EngineIdentity | undefined): boolean =>
+  expected !== undefined && expected.fingerprint === current?.fingerprint;
 
 const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* (
   providerId: string,
   input: Omit<DataRootPurgeOptions, "endpoint"> & { readonly forgetEngines?: readonly string[] },
   inventory: AppliedPlanRecords,
   found: ProviderPurgePreflight,
-  current?: Effect.Effect<
-    | { readonly identity: EngineIdentity; readonly failure?: never }
-    | { readonly failure: PurgeProofFailure; readonly identity?: never }
-  >,
+  connection?: PurgeStorageProof,
 ) {
   const states = yield* openPurgeStates(providerId, input);
   const failure = (message: string, remediation: string) =>
     new ProviderUnavailableError({ providerId, operation: "uninstall.purge", message, remediation });
-  const sources = yield* Effect.forEach(states, ({ state, pluginRoot }) =>
+  const readSources = Effect.forEach(states, ({ state, pluginRoot }) =>
     inventory.list(state, pluginRoot).pipe(
       mapFailures((cause) => failure(cause.message, cause.remediation)),
       Effect.map(({ plans, unreadable }) => ({ providerId, pluginRoot, state, plans, unreadable })),
     ),
   );
+  const sources = yield* readSources;
   const unreadable = sources.flatMap((source) => source.unreadable);
-  const observed = current === undefined ? undefined : yield* current;
+  const observed = connection?.observed;
   const skipped = found.kind === "skipped";
   const probed = skipped && observed?.identity !== undefined ? { probeAnswered: true as const } : {};
-  const observation = {
-    ...found,
-    ...(unreadable.length === 0 ? {} : { unreadableAppliedState: unreadable.map(({ path }) => path) }),
-    ...probed,
-  };
   // A run that could not list the engine's resources can never verify a claim: a slow daemon may
   // answer `/info` after `/_ping` timed out, and an unlisted engine may still hold every resource.
   const selected = skipped ? undefined : observed?.identity;
@@ -139,14 +130,19 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
     found.kind === "skipped"
       ? (found.proofFailure ?? { provider: providerId, probe: "connection", reason: "unavailable" })
       : (failure ?? { provider: providerId, probe: "identity", reason: "mismatch" });
+  const observation = {
+    ...(skipped ? { ...found, proofFailure: diagnosis(), ...probed } : found),
+    ...(unreadable.length === 0 ? {} : { unreadableAppliedState: unreadable.map(({ path }) => path) }),
+  };
   const waived = new Set(input.forgetEngines ?? []);
 
-  const recorded = readPurgeClaims(sources);
-  const claims = yield* recorded;
+  const { claims, unattributable: unattributableRecords } = yield* readPurgeRecords(sources);
   const unverified = claims
-    .filter((claim) => !verifiedAgainst(claim, selected))
+    .filter((claim) => !sameEngine(claim.identity, selected))
     .map((claim) => ({ ...publicClaim(claim), proofFailure: diagnosis(observed?.failure) }));
-  const unattributableRecords = yield* readUnattributablePurgeRecords(sources);
+  const waivedEngines = new Set(
+    unverified.filter((claim) => waived.has(claim.id)).map((claim) => claim.engine),
+  );
 
   const unattributableReason = (records: ReadonlyArray<ProviderPurgeUnattributableRecord>) =>
     `Purge cannot verify ${plural(records.length, "record")} that names no engine: ${records
@@ -164,11 +160,13 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
     const groups = groupClaimsByEngine(targets.map(publicClaim));
     const summary = groups.map(describeEngineClaim).join("; ");
     // Blame the right side: an unreadable identity is not the recorded engine's failure.
-    if (skipped)
-      return `Purge skipped ${found.endpoint} without listing its resources, so no recorded ${providerId} engine can be verified: ${summary}.`;
-    if (now === undefined)
-      return `Purge reached ${found.endpoint} but could not read its engine identity, so no recorded ${providerId} engine can be verified: ${summary}.`;
-    return `Purge cannot verify ${plural(groups.length, `recorded ${providerId} engine`)}: ${summary}.`;
+    const reason = skipped
+      ? `Purge skipped ${found.endpoint} without listing its resources, so no recorded ${providerId} engine can be verified`
+      : now === undefined
+        ? `Purge reached ${found.endpoint} but could not read its engine identity, so no recorded ${providerId} engine can be verified`
+        : `Purge cannot verify ${plural(groups.length, `recorded ${providerId} engine`)}`;
+    const endpoints = [...new Set(groups.map((group) => group.endpoint))].join(", ");
+    return `${reason}: ${summary}. Reconnect to ${endpoints} and retry, or run \`${forgetCommand(groups.map((group) => group.id))}\` to forget those records; Lando then removes nothing from that engine.`;
   };
   const staleWaiverReason = (
     stale: ReadonlyArray<RecordedClaim>,
@@ -183,51 +181,55 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
         : `If another engine still needs one, rerun with \`${forgetCommand(valid)}\`.`;
     return `\`--forget-engine ${ids}\` no longer applies: ${endpoints} answers as the connected engine now, so its records are live and nothing was forgotten or removed for it. ${next}`;
   };
-  const blockedRemediation = (targets: ReadonlyArray<RecordedClaim>) => {
-    const groups = groupClaimsByEngine(targets.map(publicClaim));
-    const endpoints = [...new Set(groups.map((group) => group.endpoint))].join(", ");
-    return `Reconnect to ${endpoints} and retry, or run \`${forgetCommand(groups.map((group) => group.id))}\` to forget those records; Lando then removes nothing from that engine.`;
-  };
 
   /**
    * Prove again at execution: the connection may have moved since the plan was built, and an id the
    * preflight accepted must still name an engine this run cannot verify.
    */
-  const recordSweep = Effect.fn("DataRootPurge.sweepRecorded")(function* (
-    sweep: () => Effect.Effect<ProviderPurgeResult, ProviderUnavailableError>,
-  ) {
-    const proven = yield* recorded;
-    const checked = skipped || current === undefined ? undefined : yield* current;
+  const emptyResult = (
+    retained: readonly string[] = [],
+    proofFailure?: PurgeProofFailure,
+  ): ProviderPurgeResult => ({
+    endpoint: found.endpoint,
+    removed: [],
+    retained,
+    failed: [],
+    outsideScope: 0,
+    ...(proofFailure === undefined ? {} : { proofFailure }),
+  });
+  const recordSweep = Effect.fn("DataRootPurge.sweepRecorded")(function* () {
+    const fresh = yield* readSources;
+    const newlyUnreadable = fresh
+      .flatMap((source) => source.unreadable)
+      .filter(({ path }) => !unreadable.some((entry) => entry.path === path));
+    if (newlyUnreadable.length > 0)
+      return emptyResult(newlyUnreadable.map(({ path }) => `Unreadable applied state: ${path}`));
+    const { claims: proven, unattributable } = yield* readPurgeRecords(fresh);
+    const checked = skipped || connection === undefined ? undefined : yield* connection.read;
     const now = checked?.identity;
+    // Claim ids may lengthen if new records collide; the approved fingerprint must not change.
+    const isWaived = (claim: RecordedClaim) => waivedEngines.has(claim.identity.fingerprint);
     // A waiver only drops records. If the engine it named answers now, sweeping it would delete
     // resources whose records the user asked Lando to forget, so refuse before any request.
-    const stale = proven.filter((claim) => waived.has(claim.id) && verifiedAgainst(claim, now));
-    const still = proven.filter((claim) => !verifiedAgainst(claim, now));
-    if (stale.length > 0)
-      return {
-        endpoint: found.endpoint,
-        removed: [],
-        retained: [staleWaiverReason(stale, still)],
-        failed: [],
-        outsideScope: 0,
-      } satisfies ProviderPurgeResult;
-    const blocked = still.filter((claim) => !waived.has(claim.id));
-    if (blocked.length > 0 || unattributableRecords.length > 0)
-      return {
-        endpoint: found.endpoint,
-        removed: [],
-        ...(blocked.length > 0 && { proofFailure: diagnosis(checked?.failure) }),
-        retained: [
-          [
-            blocked.length === 0 ? "" : `${blockedReason(blocked, now)} ${blockedRemediation(blocked)}`,
-            unattributableRecords.length === 0 ? "" : unattributableReason(unattributableRecords),
-          ]
-            .filter((part) => part.length > 0)
-            .join(" "),
+    const stale = proven.filter((claim) => isWaived(claim) && sameEngine(claim.identity, now));
+    const still = proven.filter((claim) => !sameEngine(claim.identity, now));
+    if (stale.length > 0) return emptyResult([staleWaiverReason(stale, still)]);
+    const blocked = still.filter((claim) => !isWaived(claim));
+    if (blocked.length > 0 || unattributable.length > 0)
+      return emptyResult(
+        [
+          ...(blocked.length === 0 ? [] : [blockedReason(blocked, now)]),
+          ...(unattributable.length === 0 ? [] : [unattributableReason(unattributable)]),
         ],
-        failed: [],
-        outsideScope: 0,
-      } satisfies ProviderPurgeResult;
+        blocked.length === 0 ? undefined : diagnosis(checked?.failure),
+      );
+    if (selected?.fingerprint !== now?.fingerprint)
+      return emptyResult(
+        [
+          `Engine storage at ${found.endpoint} changed or could not be verified against preflight. Confirm the intended connection and rerun \`lando uninstall --purge --dry-run\`.`,
+        ],
+        diagnosis(checked?.failure),
+      );
     const forgotten = yield* forgetPurgeClaims({
       providerId,
       claims: still,
@@ -236,24 +238,26 @@ const guardPurgePlacement = Effect.fn("DataRootPurge.guardPlacement")(function* 
           .remove(claimState, id)
           .pipe(mapFailures((cause) => failure(cause.message, cause.remediation))),
     });
-    const result = yield* sweep();
+    const result =
+      found.kind === "reachable" && (selected !== undefined || proven.length === 0)
+        ? yield* found.sweep()
+        : emptyResult();
+    const proofFailure =
+      result.proofFailure ??
+      (selected === undefined && result.retained.length > 0 ? diagnosis(checked?.failure) : undefined);
     return {
       ...result,
+      ...(proofFailure === undefined ? {} : { proofFailure }),
       ...(forgotten.length === 0 ? {} : { forgotten }),
     } satisfies ProviderPurgeResult;
   });
   if (observation.kind === "skipped" && claims.length === 0 && unattributableRecords.length === 0)
     return observation;
-  const sweep =
-    observation.kind === "skipped"
-      ? () =>
-          Effect.succeed({ endpoint: found.endpoint, removed: [], retained: [], failed: [], outsideScope: 0 })
-      : observation.sweep;
   return {
     ...observation,
     ...(unverified.length === 0 ? {} : { unverifiedClaims: unverified }),
     ...(unattributableRecords.length === 0 ? {} : { unattributableRecords }),
-    sweep: () => recordSweep(sweep),
+    sweep: recordSweep,
   };
 });
 
@@ -261,28 +265,9 @@ export const preflightRecordedPurge = Effect.fn("DataRootPurge.preflightRecorded
   ctx: ProviderErrorContext,
   input: Omit<DataRootPurgeOptions, "endpoint">,
   inventory: AppliedPlanRecords,
-  connection:
-    | Extract<ProviderPurgePreflight, { kind: "skipped" }>
-    | {
-        readonly api: EngineApiClient;
-        readonly endpoint: string;
-        readonly identify: (info: unknown, endpoint: string) => EngineIdentity | undefined;
-      },
+  connection: Extract<ProviderPurgePreflight, { kind: "skipped" }> | PurgeStorageConnection,
 ) {
   if ("kind" in connection) return yield* guardPurgePlacement(ctx.providerId, input, inventory, connection);
-  const { api, endpoint, identify } = connection;
-  const found = yield* preflightDataRootPurge(api, ctx, { ...input, endpoint });
-  const provider = ctx.providerId;
-  const identity = Effect.gen(function* () {
-    const response = yield* api.info.pipe(Effect.timeout("2 seconds"), Effect.result);
-    if (response._tag === "Failure") {
-      const reason = Cause.isTimeoutError(response.failure) ? "timeout" : "request-failed";
-      return { failure: { provider, probe: "identity", reason } } as const;
-    }
-    const value = identify(response.success, endpoint);
-    return value
-      ? { identity: value }
-      : ({ failure: { provider, probe: "identity", reason: "unreadable" } } as const);
-  });
-  return yield* guardPurgePlacement(provider, input, inventory, found, identity);
+  const proof = yield* preflightPurgeStorage(ctx, input, connection);
+  return yield* guardPurgePlacement(ctx.providerId, input, inventory, proof.preflight, proof);
 });

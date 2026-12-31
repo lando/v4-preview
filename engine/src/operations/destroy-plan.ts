@@ -5,6 +5,7 @@ import type { PreDestroyEvent } from "@lando/sdk/events";
 import { type AbsolutePath, AppId, type AppRef, type ResourceOwnership } from "@lando/sdk/schema";
 import { type AppliedOrphanGroup, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import type { AppLifecycle } from "../app/lifecycle.ts";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
 import {
@@ -38,6 +39,7 @@ export type TeardownPlan = SnapshotPurge & {
   readonly recordRoots: ReadonlyArray<AbsolutePath>;
   readonly name: string;
   readonly refs: ReadonlyArray<AppRef>;
+  readonly managedOwner?: AppLifecycle["destroyScope"] & { readonly app: AppRef };
   readonly applied: ResolvedAppTarget | undefined;
   /**
    * The Landofile hooks for an applied teardown, resolved from the Landofile at the applied root.
@@ -47,6 +49,8 @@ export type TeardownPlan = SnapshotPurge & {
   readonly authored: LandofileEventPlan | undefined;
   readonly retained: ResolvedAppTarget | undefined;
   readonly target: ResolvedAppTarget | undefined;
+  /** Only its file-sync journal holds this attempt. It does not authorize planful bring-down. */
+  readonly skipPlannedRemoval?: true;
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly inventory: ReadonlyArray<ResourceOwnership>;
   readonly workers: ReadonlyArray<WorkerRootRecord>;
@@ -108,7 +112,6 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
       return unreachable;
     }
   }
-  // Native purge preflight can persist the recording engine on a legacy snapshot.
   const resolveSteps = yield* prepareDestroySteps(
     root,
     request.byRoot === "recorded" ? undefined : applied,
@@ -132,7 +135,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     (applied === undefined && groups.length === 0 && inventory.length === 0);
   const recordedWorkers = findWorkers ? yield* workerRecordsForRoot(root) : [];
   const workers = recordedWorkers.filter(
-    (worker) => scopedProvider === undefined || worker.providerId === scopedProvider,
+    (worker) => !worker.retained && (scopedProvider === undefined || worker.providerId === scopedProvider),
   );
   const workerRefs = workers.map((worker): AppRef => ({ kind: "user", id: worker.appId, root }));
   const engineRefs: ReadonlyArray<AppRef> = [
@@ -163,6 +166,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   const unfinished = pending.filter(({ pending }) => pending !== null && pending.phase !== "completed");
   const registry = yield* RuntimeProviderRegistry;
   let retained: ResolvedAppTarget | undefined;
+  let skipPlannedRemoval = false;
   const first = unfinished[0];
   // Only an app whose folder is gone has nothing left to sync back to.
   if (request.byRoot === "recorded" && first?.pending != null && (yield* appRootExists(root)))
@@ -205,7 +209,14 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
         }),
       );
     }
-    yield* pendingStartDisposal(retained.app, retained.plan);
+    const provider = yield* registry.select(retained.plan);
+    const disposal = yield* pendingStartDisposal(retained.app, retained.plan, provider);
+    const { id, provider: providerId } = retained.plan;
+    skipPlannedRemoval =
+      disposal?.storage !== undefined &&
+      (yield* registry.readAppliedPlanStrict(retained.plan)) === undefined &&
+      !inventory.some((holding) => holding.providerId === providerId && holding.appIds.includes(id));
+    if (skipPlannedRemoval) applied = undefined;
   }
   if (
     desiredResult !== undefined &&
@@ -261,6 +272,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
     authored,
     retained,
     target,
+    ...(skipPlannedRemoval ? { skipPlannedRemoval: true as const } : {}),
     groups,
     inventory,
     workers,

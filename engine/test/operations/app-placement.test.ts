@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { dockerEngineIdentity, podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { AppPlacementError, AppResolveError, FileSyncSelectionError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -11,7 +11,7 @@ import {
   appIdentityKey,
   appliedPlanRecord,
 } from "@lando/sdk/schema";
-import { AppPlanner, GlobalAppService } from "@lando/sdk/services";
+import { AppPlanner, GlobalAppService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp } from "../../src/operations/destroy.ts";
@@ -27,7 +27,10 @@ import {
   observedAppPlan,
   resolveAppPlacement,
 } from "../../src/providers/app-placement.ts";
+import { EngineRecords } from "../../src/providers/engine-records.ts";
 import { HostProviderOverride } from "../../src/providers/host-provider.ts";
+import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { makeHarness, plan } from "./start-progress-topology-support.ts";
 
 const desired = { ...plan, provider: ProviderId.make("docker") };
@@ -270,15 +273,9 @@ const dockerIdentity = (ID: string, endpoint = socket) => {
   if (!identity) throw new Error("Expected a Docker engine identity");
   return identity;
 };
-const podmanIdentity = (hostname: string) => {
-  const identity = podmanEngineIdentity({ host: { hostname }, store: { graphRoot: "/store" } }, socket);
-  if (!identity) throw new Error("Expected a Podman engine identity");
-  return identity;
-};
 for (const [name, recorded, current] of [
   ["same daemon via alias", dockerIdentity("a"), dockerIdentity("a", "tcp://dev:2375")],
   ["Docker reset at the same socket", dockerIdentity("a"), dockerIdentity("b", "/a.sock")],
-  ["Podman host rename at the same socket", podmanIdentity("old"), podmanIdentity("new")],
   ["old record without identity", undefined, dockerIdentity("b")],
   ["unidentified engine", dockerIdentity("a"), undefined],
 ] as const) {
@@ -296,6 +293,183 @@ for (const [name, recorded, current] of [
     }
   });
 }
+
+test.each(["replaced", "unknown", "no reader", "idle-original", "idle-replaced"] as const)(
+  "start checks the current Podman storage marker when selection is %s",
+  async (scenario) => {
+    const { identity: recorded } = podmanStorage(socket);
+    let idle = scenario.startsWith("idle-");
+    const current =
+      scenario === "unknown" ? undefined : podmanStorage(socket, scenario.endsWith("replaced")).identity;
+    const harness = makeHarness({
+      plannedApp: applied,
+      appliedPlans: [{ ...applied, engineIdentity: recorded }],
+      providerOverrides: {
+        engineIdentity: recorded,
+        ...(scenario === "no reader"
+          ? {}
+          : { readEngineIdentity: Effect.sync(() => (idle ? undefined : current)) }),
+        getStatus: Effect.sync(() => ({ state: idle ? "idle" : "running" })),
+        ensureReady: Effect.sync(() => {
+          idle = false;
+        }),
+      },
+    });
+    try {
+      const result = await Effect.runPromise(
+        startApp({}, daemonTarget).pipe(Effect.provide(harness.layer), Effect.result),
+      );
+      if (scenario === "idle-original") {
+        expect(result).toMatchObject({ _tag: "Success", success: { servicesStarted: [{ name: "web" }] } });
+      } else {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure:
+            scenario === "no reader"
+              ? { _tag: "ProviderUnavailableError", operation: "storage-identity" }
+              : { _tag: "AppPlacementError" },
+        });
+        expect(harness.events.filter(({ _tag }) => _tag === "pre-init" || _tag === "pre-start")).toEqual([]);
+      }
+    } finally {
+      rmSync(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);
+
+test("ordinary destroy does not offer an explicit waiver for a bound record with no readable marker", async () => {
+  const marker = podmanStorage(socket).identity;
+  const harness = makeHarness({
+    plannedApp: applied,
+    appliedPlans: [{ ...applied, engineIdentity: marker }],
+    providerOverrides: {
+      readEngineIdentity: Effect.succeed(undefined),
+      bringDown: () => Effect.die("called native bring-down without a verified marker"),
+    },
+  });
+  try {
+    const error = await Effect.runPromise(
+      destroyApp({ volumes: true, yes: true }, daemonTarget).pipe(Effect.provide(harness.layer), Effect.flip),
+    );
+    expect(error).toBeInstanceOf(AppPlacementError);
+    if (!(error instanceof AppPlacementError)) throw error;
+    expect(error.remediation).not.toContain("--provider=");
+  } finally {
+    rmSync(harness.userDataRoot, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  ["unbound", true],
+  ["legacy", true],
+  ["legacy with bound adoption", true],
+  ["bound with unreadable marker", true],
+  ["bound with unreadable marker", false],
+  ["bound with replacement marker", true],
+] as const)(
+  "explicit destroy scopes record-only retirement when the applied record is %s (volumes=%s)",
+  async (scenario, volumes) => {
+    const marker = podmanStorage(socket).identity;
+    const legacy = scenario === "legacy" || scenario === "legacy with bound adoption";
+    const current =
+      scenario === "bound with replacement marker" ? podmanStorage(socket, true).identity : undefined;
+    const recorded = appliedPlanRecord(
+      scenario === "unbound"
+        ? applied
+        : { ...applied, engineIdentity: legacy ? dockerIdentity("old") : marker },
+    );
+    const appliedRecords = new Set([String(recorded.provider), "docker"]);
+    const inventories = new Set(appliedRecords);
+    const warnings = makeCommandWarnings();
+    const harness = makeHarness({
+      plannedApp: applied,
+      appliedPlans: [recorded],
+      providerOverrides: {
+        readEngineIdentity: Effect.succeed(current),
+        getStatus: Effect.succeed({
+          state: scenario === "unbound" || legacy ? "idle" : "running",
+        }),
+        ensureReady: Effect.die("record-only destroy started the runtime"),
+        bringDown: () => Effect.die("record-only destroy called native bring-down"),
+      },
+    });
+    try {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const registry = yield* RuntimeProviderRegistry;
+          return yield* destroyApp({ providerId: recorded.provider, volumes, yes: true }, daemonTarget).pipe(
+            Effect.provideService(RuntimeProviderRegistry, {
+              ...registry,
+              pruneAppliedPlan: (provider, { appId, appRoot }) =>
+                Effect.sync(() => ({
+                  status:
+                    appId === recorded.id && appRoot === recorded.root && appliedRecords.delete(provider)
+                      ? "removed"
+                      : "kept",
+                })),
+            }),
+            Effect.provideService(CommandWarnings, warnings),
+            Effect.provideService(
+              EngineRecords,
+              EngineRecords.of({
+                groups: () =>
+                  Effect.succeed(
+                    scenario === "legacy with bound adoption"
+                      ? [
+                          {
+                            engine: marker,
+                            resources: [],
+                            adoptions: [
+                              { previousAppId: recorded.id, dataRoot: recorded.root, receipts: [] },
+                            ],
+                          },
+                        ]
+                      : undefined,
+                  ),
+                observe: Effect.die("not an inventory scan"),
+                forget: ({ providerId, root, appIds, binding }) =>
+                  Effect.sync(() =>
+                    binding === "exact" &&
+                    root === recorded.root &&
+                    appIds.includes(recorded.id) &&
+                    inventories.delete(providerId)
+                      ? [{ engine: undefined, resources: ["web"] }]
+                      : [],
+                  ),
+              }),
+            ),
+            Effect.result,
+          );
+        }).pipe(Effect.provide(harness.layer)),
+      );
+
+      if (scenario === "bound with unreadable marker" || scenario === "legacy with bound adoption") {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ProviderUnavailableError", operation: "storage-identity" },
+        });
+        expect([...appliedRecords]).toEqual([recorded.provider, "docker"]);
+        expect([...inventories]).toEqual([recorded.provider, "docker"]);
+        expect(await Effect.runPromise(warnings.list)).toEqual([]);
+        return;
+      }
+      expect(result).toMatchObject({
+        _tag: "Success",
+        success: { outcome: "destroyed", servicesDestroyed: [], dataVolumesRemoved: false },
+      });
+      expect([...appliedRecords]).toEqual(["docker"]);
+      expect([...inventories]).toEqual(["docker"]);
+      expect(await Effect.runPromise(warnings.list)).toMatchObject([
+        {
+          code: "LANDO_ENGINE_RECORDS_FORGOTTEN",
+          context: { providerId: recorded.provider, resources: "web" },
+        },
+      ]);
+    } finally {
+      rmSync(harness.userDataRoot, { recursive: true, force: true });
+    }
+  },
+);
 
 test("ambiguous placement names provider-scoped confirmed destroy commands", async () => {
   const harness = makeHarness({ appliedPlans: [applied, { ...applied, provider: desired.provider }] });

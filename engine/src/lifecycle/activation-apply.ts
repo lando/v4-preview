@@ -1,5 +1,6 @@
 import { mergeAppliedPlan } from "@lando/container-runtime/plan";
 import { mapFailures } from "@lando/sdk/command-result";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import {
   type AppPlan,
   type AppPlanBase,
@@ -221,7 +222,7 @@ export const applyActivation = Effect.fn("Activation.apply")(
             ),
           ];
           yield* publishCommandWarnings(
-            recreatedVolumeWarnings({ facts, baseline, engine: request.provider.engineIdentity }),
+            recreatedVolumeWarnings({ facts, baseline, engine: yield* readCurrentEngine(request.provider) }),
           );
         }
         const proof = yield* credentials?.finish(result, plan) ?? Effect.succeed(undefined);

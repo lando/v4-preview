@@ -21,6 +21,7 @@ import {
   ownsSharedCrossAppNetwork,
 } from "./native-ownership.ts";
 import { stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
+import { PODMAN_STORAGE_IDENTITY_VOLUME } from "./podman/storage-identity.ts";
 import { VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL, coherentVolumeOwnership } from "./volume-ownership.ts";
 import { isWindowsMachineNetworkName } from "./windows-machine-network-name.ts";
 
@@ -81,7 +82,9 @@ export const makePurgeCandidates = (
       const body = yield* Schema.decodeUnknownEffect(Volumes)(response.body).pipe(
         mapFailures(() => invalid("Invalid volume list.")),
       );
-      return [...new Set((body.Volumes ?? []).map(({ Name }) => Name))];
+      return [...new Set((body.Volumes ?? []).map(({ Name }) => Name))].filter(
+        (name) => name !== PODMAN_STORAGE_IDENTITY_VOLUME,
+      );
     }
     const body = yield* Schema.decodeUnknownEffect(Ids)(response.body).pipe(
       mapFailures(() => invalid(`Invalid ${kind} list.`)),
@@ -90,7 +93,14 @@ export const makePurgeCandidates = (
   });
   const listCandidates = (kind: Kind) =>
     list(kind, { label: [`${LANDO_DATA_ROOT_LABEL}=${dataRoot}`] }).pipe(
-      Effect.map((selected) => new Set([...selected, ...receiptRefs[kind]])),
+      Effect.map(
+        (selected) =>
+          new Set(
+            [...selected, ...receiptRefs[kind]].filter(
+              (ref) => kind !== "volume" || ref !== PODMAN_STORAGE_IDENTITY_VOLUME,
+            ),
+          ),
+      ),
     );
   const countOutsideScope = Effect.fnUntraced(function* (kind: Kind, candidates: ReadonlySet<string>) {
     const others = new Set<string>();

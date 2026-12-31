@@ -33,6 +33,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const reported = { store: candidate.store.name, scope: candidate.store.scope };
   const keep = (skip: PendingSkip) => ({ kind: "skipped", skip }) as const;
   const changed = keep({ ...reported, reason: "not-approved" });
+  if ((yield* owningEngine(provider)) !== candidate.identity.engine) return changed;
   const engine = yield* volumeRemovalEngine(provider.id, candidate.identity);
   const proof = yield* proveOwnedVolume({ plan, store: candidate.store, provider }).pipe(engine.observe);
   switch (proof.kind) {
@@ -55,7 +56,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
     default:
       return proof satisfies never;
   }
-  const frozen = frozenIdentity(owningEngine(provider), proof.identity, candidate.identity.containers);
+  const frozen = frozenIdentity(candidate.identity.engine, proof.identity, candidate.identity.containers);
   if (
     approvalToken(frozen) !== approvalToken(candidate.identity) ||
     Object.hasOwn(proof.labels, AGENT_SESSION_LABEL)
@@ -92,6 +93,7 @@ export const releaseCandidate = Effect.fnUntraced(function* (
   const events = yield* EventService;
   const holderNames = new Map(holders.map(({ id, name }) => [id, name]));
   for (const [container, observation] of leftovers) {
+    if ((yield* owningEngine(provider)) !== candidate.identity.engine) return changed;
     const result = yield* removeObservedService(provider, observation, {
       app,
       events,

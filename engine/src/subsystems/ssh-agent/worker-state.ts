@@ -10,6 +10,7 @@ import type { PrivateFileAccess } from "@lando/state-store/private-file-access";
 import { Duration, Effect, Option } from "effect";
 import { type WorkerClaim, changeWorkerClaim, withDetachedWorkerLock } from "../detached-worker/claim.ts";
 import { terminateWorker } from "../detached-worker/lifecycle.ts";
+import { clearWorkerRetention, isWorkerSessionRetained } from "../detached-worker/retention.ts";
 import {
   isOwnerOnlyRecordFile,
   readDetachedWorkerRecord,
@@ -35,6 +36,7 @@ export interface AgentRelayWorkerStateOptions {
   readonly privateFileAccess: PrivateFileAccess;
 }
 export interface TerminateAgentRelayWorkerOptions extends AgentRelayWorkerStateOptions {
+  readonly preserveRetained?: boolean;
   readonly removeDir?: (path: string) => Promise<void>;
   readonly identify?: (
     record: TerminableAgentRelayWorkerRecord,
@@ -127,6 +129,7 @@ export const replaceAgentRelayWorkerClaim = Effect.fnUntraced(function* (
     try: async () => {
       if (record !== undefined) await rm(join(paths.socketDir, record.socketName), { force: true });
       await rm(paths.recordPath, { force: true });
+      await clearWorkerRetention(paths.recordPath);
     },
     catch: stateError,
   });
@@ -219,6 +222,12 @@ export const disposeAgentRelayWorker = Effect.fnUntraced(function* (
   options: TerminateAgentRelayWorkerOptions,
   intent: AgentRelayCleanupIntent,
 ) {
+  if (options.preserveRetained) {
+    const record = yield* readDetachedWorkerRecord(claim.path, TerminableAgentRelayWorkerRecord).pipe(
+      mapFailures(stateError),
+    );
+    if (record !== undefined && (yield* isWorkerSessionRetained(claim.path, record))) return false;
+  }
   const retired = yield* replaceAgentRelayWorkerClaim(claim, app, options);
   const dir = dirname(claim.path);
   yield* changeWorkerClaim(

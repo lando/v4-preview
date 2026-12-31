@@ -10,7 +10,7 @@ import type { TaskTreeController } from "@lando/sdk/task-progress";
 import { Effect, Option, Result } from "effect";
 
 import { publishCommandWarnings } from "../services/command-warnings.ts";
-import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
+import { removeRouterRouteFiles, unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import { reconcileRouterAppNetworks } from "./router-networks.ts";
 
 export interface PartitionedRetainedRoutes {
@@ -61,10 +61,19 @@ export const omittedRetainedRoutesWarning = (input: {
   };
 };
 
-/** Whether teardown actually withdrew an owner's routes; only `withdrawn` proves cleanup. */
+/** Only `withdrawn` proves persisted route cleanup; neither outcome proves live absence. */
 export type RouteWithdrawal =
   | { readonly kind: "withdrawn" }
   | { readonly kind: "skipped"; readonly reason: string };
+
+/** `defer-networks` removes routes normally; the caller reconciles after removing applied state. */
+export type RouteWithdrawalMode = "routes-only" | "reconcile-networks" | "defer-networks";
+
+/** Reconcile after a teardown that withdrew normally before removing applied state. */
+export const reconcileDestroyedOwnerNetworks = Effect.fnUntraced(function* (owner: AppRouteOwner) {
+  const router = yield* Effect.serviceOption(RouterService);
+  if (Option.isSome(router)) yield* reconcileRouterAppNetworks(router.value, { owner: String(owner.id) });
+});
 
 /**
  * Teardown withdraws routes through the selected router, and a failure there is fatal. With no
@@ -74,19 +83,23 @@ export type RouteWithdrawal =
  */
 export const withdrawOwnerRoutes = Effect.fn("Lifecycle.withdrawOwnerRoutes")(function* (
   owner: AppRouteOwner,
+  mode: RouteWithdrawalMode = "reconcile-networks",
 ): Effect.fn.Return<RouteWithdrawal, ProxyError, EventService> {
   const router = yield* Effect.serviceOption(RouterService);
   const unavailable = Option.isSome(router) ? unavailableRouterReason(router.value) : undefined;
   let failure: ProxyError | undefined;
   if (Option.isSome(router)) {
+    const remove =
+      mode === "routes-only" ? removeRouterRouteFiles(router.value, owner) : router.value.removeRoutes(owner);
     if (unavailable === undefined) {
-      yield* router.value.removeRoutes(owner);
+      yield* remove;
       // A destroyed app's applied plan is gone by now, so the router leaves its network and drops its
       // names; a stopped app keeps both, and this changes nothing.
-      yield* reconcileRouterAppNetworks(router.value, { owner: String(owner.id) });
+      if (mode === "reconcile-networks")
+        yield* reconcileRouterAppNetworks(router.value, { owner: String(owner.id) });
       return { kind: "withdrawn" };
     }
-    const delegated = yield* Effect.result(router.value.removeRoutes(owner));
+    const delegated = yield* Effect.result(remove);
     if (Result.isSuccess(delegated)) return { kind: "withdrawn" };
     failure = delegated.failure;
   }

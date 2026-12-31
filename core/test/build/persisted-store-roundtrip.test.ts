@@ -127,6 +127,10 @@ const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
     appRoot: "/tmp/app",
     providerId: "lando",
     engineId: "mutagen",
+    engineIdentity: {
+      fingerprint: `podman-storage-v1:${SHA256_HEX}`,
+      endpoint: "unix:///run/podman.sock",
+    },
     mountPlanDigest: SHA256_HEX,
     phase: "preparing",
     targets: [],
@@ -268,9 +272,12 @@ describe("persisted StateStore contracts", () => {
       const encoded = Schema.encodeResult(codec)(decoded.success);
       expect(Result.isSuccess(encoded), id).toBe(true);
       if (Result.isFailure(encoded)) return;
+      expect(encoded.success, id).toEqual(fixture);
 
       const redecoded = Schema.decodeUnknownResult(codec)(encoded.success, { onExcessProperty: "ignore" });
       expect(Result.isSuccess(redecoded), id).toBe(true);
+      if (Result.isFailure(redecoded)) return;
+      expect(redecoded.success, id).toEqual(decoded.success);
     },
   );
 });

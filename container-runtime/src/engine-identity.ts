@@ -1,17 +1,9 @@
-import { engineIdentityFor } from "@lando/sdk/engine-placement";
+import { engineIdentityFor, isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import type { EngineIdentity } from "@lando/sdk/schema";
 import { Option, Schema } from "effect";
 
-const Libpod = Schema.Struct({
-  host: Schema.Struct({ hostname: Schema.NonEmptyString }),
-  store: Schema.Struct({ graphRoot: Schema.NonEmptyString }),
-});
-const CompatiblePodman = Schema.Struct({ BuildahVersion: Schema.Unknown });
-const CompatibleStorage = Schema.Struct({
-  Name: Schema.NonEmptyString,
-  DockerRootDir: Schema.NonEmptyString,
-});
-const Docker = Schema.Struct({ ID: Schema.NonEmptyString });
+const CompatiblePodman = Schema.Struct({ BuildahVersion: Schema.String });
+const Docker = Schema.Struct({ ID: Schema.NonEmptyString.check(Schema.isPattern(/\S/u)) });
 
 /** A short, stable id for an engine, so a message can name both sides of a mismatch. */
 export const engineIdentityId = (identity: EngineIdentity): string =>
@@ -29,12 +21,26 @@ export const foreignEngineDiagnosis = (input: {
   /** A complete instruction that forgets the records, such as the explicit destroy command. */
   readonly forget: string;
 }): { readonly message: string; readonly remediation: string } => {
-  const recorded = `${input.providerId} engine ${engineIdentityId(input.recorded)} at ${input.recorded.endpoint}`;
+  const endpoint = input.recorded.endpoint;
+  const recorded = `${input.providerId} engine ${engineIdentityId(input.recorded)} at ${endpoint}`;
+  if (isPodmanStorageIdentity(input.recorded) && !isPodmanStorageIdentity(input.current)) {
+    return {
+      message: `These resources are recorded for ${recorded}, but no current Podman storage marker could be verified.`,
+      remediation: `Restore the connection to the original store at ${input.recorded.endpoint} and retry. Keep Lando's records until the store can be verified.`,
+    };
+  }
+  if (isPodmanStorageIdentity(input.current) && !isPodmanStorageIdentity(input.recorded)) {
+    return {
+      message: `These resources have a legacy claim for ${recorded}, but the connected Podman store at ${input.current.endpoint} uses a storage marker. The legacy claim does not prove which store holds them.`,
+      remediation: `${input.forget} Check the original store connection at ${endpoint}. Reconnecting alone cannot verify a legacy claim.`,
+    };
+  }
+  const reconnect = `To remove these resources instead, reconnect to the engine with the recorded identity at ${input.recorded.endpoint} and retry.`;
   const sameAddress = input.current !== undefined && input.current.endpoint === input.recorded.endpoint;
   if (sameAddress && input.current !== undefined) {
     return {
       message: `These resources are recorded for ${recorded}, and ${engineIdentityId(input.current)} answers at that address now: the engine at ${input.recorded.endpoint} is not the one that created them. If that engine was reset or reinstalled, the data it held is gone and only Lando's records remain.`,
-      remediation: `${input.forget} To use the original engine instead, restore the connection that reaches it and retry.`,
+      remediation: `${input.forget} ${reconnect}`,
     };
   }
   const current =
@@ -43,26 +49,15 @@ export const foreignEngineDiagnosis = (input: {
       : `this command is connected to ${input.providerId} engine ${engineIdentityId(input.current)} at ${input.current.endpoint}`;
   return {
     message: `These resources are recorded for ${recorded}, but ${current}.`,
-    remediation: `${input.forget} To remove them on the engine that holds them, restore the connection to ${input.recorded.endpoint} and retry.`,
+    remediation: `${input.forget} ${reconnect}`,
   };
 };
 
-// Podman's compatibility ID is random per request. Both API dialects describe
-// the same backing store by the host's name and graph root, not its run dir.
-export const podmanEngineIdentity = (info: unknown, endpoint: string) => {
-  const result = Schema.decodeUnknownOption(Libpod)(info);
-  return Option.isNone(result)
-    ? undefined
-    : engineIdentityFor(["podman", result.value.host.hostname, result.value.store.graphRoot], endpoint);
-};
+export const isPodmanCompat = (info: unknown): boolean => Schema.is(CompatiblePodman)(info);
 
 export const dockerEngineIdentity = (info: unknown, endpoint: string) => {
-  if (Schema.is(CompatiblePodman)(info)) {
-    const result = Schema.decodeUnknownOption(CompatibleStorage)(info);
-    return Option.isNone(result)
-      ? undefined
-      : engineIdentityFor(["podman", result.value.Name, result.value.DockerRootDir], endpoint);
-  }
+  // Podman's compatibility ID is random per request; its identity comes from the store marker.
+  if (isPodmanCompat(info)) return undefined;
   const result = Schema.decodeUnknownOption(Docker)(info);
   return Option.isNone(result) ? undefined : engineIdentityFor(["docker", result.value.ID], endpoint);
 };

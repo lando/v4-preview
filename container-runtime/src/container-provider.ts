@@ -5,6 +5,7 @@ import type {
   AppId,
   AppPlanBase,
   AppliedAppPlan,
+  BringDownOptions,
   DataRootResource,
   EngineIdentity,
   HostPlatform,
@@ -65,11 +66,13 @@ import { exec, execStream } from "./podman/exec.ts";
 import { inspect } from "./podman/inspect.ts";
 import { containerConsoleLogs, logs } from "./podman/logs.ts";
 import {
+  appStorageActivationMember,
   bindResolvedProviderOps,
   makeProviderPlanState,
   notImplementedError,
   rememberAppliedPlan,
 } from "./provider-assembly.ts";
+import { type PodmanStorageIdentity, makeProviderStoragePlacement } from "./provider-storage-placement.ts";
 import { redactorFor } from "./redact.ts";
 import { inspectEngineResourceNames } from "./resource-names.ts";
 import { type ResolvedProviderOpsInput, readContainerSecrets } from "./runtime-provider.ts";
@@ -93,7 +96,6 @@ export interface ContainerProviderDialectConfig {
   readonly pull: PullDialect;
   readonly wait: WaitDialect;
   readonly volumeCreationLabels: NonNullable<ProviderDataPlaneOptions["volumeCreationLabels"]>;
-  readonly ensureImage?: BringUpOptions["ensureImage"];
   readonly retryCreateOnMissingImage?: boolean;
   readonly startFailureRemediation?: BringUpOptions["startFailureRemediation"];
 }
@@ -178,6 +180,7 @@ export interface ContainerProviderAssemblyOptions {
   readonly endpointNamespace?: string;
   readonly daemonUrl?: string;
   readonly engineIdentity?: EngineIdentity;
+  readonly podmanStorage?: PodmanStorageIdentity;
   readonly userDataRoot?: string | undefined;
   readonly fileModeStagingRoot?: string | undefined;
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -197,7 +200,11 @@ export interface ContainerProviderAssemblyOptions {
 }
 
 export const assembleContainerRuntimeProvider = (options: ContainerProviderAssemblyOptions) => {
-  const { api, appliedState, ctx, dialect, lifecycle, platform, providerId } = options;
+  const { appliedState, ctx, dialect, lifecycle, platform, providerId } = options;
+  const storage = makeProviderStoragePlacement(options);
+  const api = options.api === undefined ? undefined : (storage?.guardApi(options.api) ?? options.api);
+  const onStorage = <A, E, R>(engine: EngineIdentity | undefined, effect: Effect.Effect<A, E, R>) =>
+    engine === undefined || storage === undefined ? effect : storage.bind(engine, effect);
   const apiOptions = api === undefined ? {} : { api };
   const logSourceBinding = makeProviderLogSourceBinding({
     ...(ctx.redactor === undefined ? {} : { redactor: ctx.redactor }),
@@ -235,6 +242,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     volumeCreationLabels: dialect.volumeCreationLabels,
     ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
     ...(options.engineIdentity === undefined ? {} : { engineIdentity: options.engineIdentity }),
+    storage,
     ...(api === undefined
       ? {}
       : {
@@ -254,14 +262,62 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     remove: appliedState.remove,
   });
 
+  const transformPlan = lifecycle?.transformPlan ?? ((plan: AppPlanBase) => Effect.succeed(plan));
   const providerBringDown = planState.bringDownWith({
     ...apiOptions,
     ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
   });
+  // Quiescence resolves its required durable receipt under the same lifecycle lock as teardown.
+  const bringDownResolved = Effect.fnUntraced(function* (request: {
+    readonly app: AppId;
+    readonly plan: AppPlanBase;
+    readonly selectedPlan?: AppPlanBase | undefined;
+    readonly recordedPlan?: AppPlanBase | undefined;
+    readonly options: BringDownOptions;
+  }) {
+    const { app, plan, recordedPlan, selectedPlan } = request;
+    const physicalPlan = yield* transformPlan(plan);
+    const physicalRecorded =
+      recordedPlan === undefined
+        ? undefined
+        : recordedPlan === plan
+          ? physicalPlan
+          : yield* transformPlan(recordedPlan);
+    const engine = yield* planState.verifyStorage({
+      app,
+      plan: selectedPlan ?? plan,
+      previous: recordedPlan,
+      requireHolding: true,
+      connectedInventoryOnly:
+        request.options.containers === "remove" && request.options.removeState !== false,
+    });
+    return yield* onStorage(
+      engine,
+      providerBringDown.app(
+        {
+          app,
+          plan: physicalPlan,
+          options: request.options,
+          ...(engine === undefined ? {} : { engine }),
+          ...(physicalRecorded === undefined ? {} : { recordedPlan: physicalRecorded }),
+        },
+        lifecycle?.afterBringDown === undefined ? Effect.void : lifecycle.afterBringDown(physicalPlan),
+      ),
+    );
+  });
   const { appliedPlans } = planState;
   const planHelpers = { resolvePlan: appliedPlans.resolvePlan };
-
-  const transformPlan = lifecycle?.transformPlan ?? ((plan: AppPlanBase) => Effect.succeed(plan));
+  const verifyAppMutation = Effect.fnUntraced(function* (target: {
+    readonly app: AppId;
+    readonly plan?: AppPlanBase | undefined;
+  }) {
+    const previous = yield* appliedPlans.resolveMutationPlan(target.app);
+    return yield* planState.verifyStorage({ ...target, previous });
+  });
+  const onSelectedStorage = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    storage === undefined
+      ? effect
+      : storage.read().pipe(Effect.flatMap((engine) => storage.bind(engine, effect)));
   const wrapLifecycle =
     lifecycle?.wrap ?? (<A, E>(_appId: string, _operation: string, body: Effect.Effect<A, E>) => body);
   const beforeArtifactWrite =
@@ -307,6 +363,18 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     ctx,
     noPlanError: appliedState.noPlanError,
     ...(lifecycle?.beforeOperation === undefined ? {} : { before: lifecycle.beforeOperation }),
+    ...(storage === undefined
+      ? {}
+      : {
+          onAppMutation: (target, effect) =>
+            verifyAppMutation(target).pipe(Effect.flatMap((engine) => onStorage(engine, effect))),
+          onAppMutationStream: (target, stream) =>
+            Stream.unwrap(
+              verifyAppMutation(target).pipe(
+                Effect.map((engine) => (engine === undefined ? stream : storage.bindStream(engine, stream))),
+              ),
+            ),
+        }),
     service: {
       restart: (plan, target) =>
         wrapLifecycle(
@@ -317,6 +385,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               lifecycle?.beforeRestart === undefined
                 ? plan
                 : yield* lifecycle.beforeRestart(plan, target, planHelpers);
+            if (storage !== undefined && activePlan !== plan)
+              yield* verifyAppMutation({ ...target, plan: activePlan });
             yield* baseRestart(activePlan, target);
             if (lifecycle?.afterRestart !== undefined) {
               yield* lifecycle.afterRestart(activePlan, target);
@@ -376,14 +446,19 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   };
   const fallbackLogs = options.fallbackLogs ?? defaultFallbackLogs;
 
-  const ensureImage =
-    dialect.ensureImage ??
-    (api === undefined ? undefined : makeEnsureImage(api, { ctx, dialect: dialect.pull }));
+  const ensureImage = api === undefined ? undefined : makeEnsureImage(api, { ctx, dialect: dialect.pull });
   const effectiveUserDataRoot =
     options.userDataRoot ?? options.fileModeStagingRoot ?? options.env?.LANDO_USER_DATA_ROOT;
 
   const operations = {
     ...resolvedOps,
+    ...(storage === undefined
+      ? {}
+      : appStorageActivationMember((plan, body) =>
+          planState
+            .verifyActivationStorage(plan)
+            .pipe(Effect.flatMap((identity) => onStorage(identity, body))),
+        )),
     ...(api === undefined
       ? {}
       : {
@@ -438,7 +513,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     removeArtifact: (request: Parameters<RuntimeProviderShape["removeArtifact"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("removeArtifact"))
-        : removeContainerArtifact(api, request, ctx),
+        : removeContainerArtifact(api, request, ctx, storage === undefined ? undefined : onSelectedStorage),
     listArtifacts: (selector: Parameters<RuntimeProviderShape["listArtifacts"]>[0]) =>
       api === undefined
         ? Effect.fail(unavailable("listArtifacts"))
@@ -452,7 +527,16 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       if (plan.identity?.dataRoot === undefined) return;
       const previous = yield* appliedPlans.resolveMutationPlan(plan.id);
       if (previous === undefined || previous.identity?.dataRoot !== undefined) return;
-      yield* planState.ownership.adopt(yield* transformPlan(plan), yield* transformPlan(previous), witness);
+      const engine = yield* planState.verifyStorage({ app: plan.id, plan, previous });
+      yield* onStorage(
+        engine,
+        planState.ownership.adopt(
+          yield* transformPlan(plan),
+          yield* transformPlan(previous),
+          witness,
+          engine,
+        ),
+      );
     }),
     ...(capabilities.appNetworkAttach !== true || api === undefined
       ? {}
@@ -462,16 +546,24 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             apps: ReadonlyArray<AppPlanBase>,
             aliases: ReadonlyArray<string>,
           ): Effect.fn.Return<AppNetworkReconcile, ProviderError> {
-            const plan = target.plan ?? (yield* appliedPlans.resolvePlan(target.app));
+            const previous =
+              storage === undefined && target.plan !== undefined
+                ? undefined
+                : yield* appliedPlans.resolvePlan(target.app);
+            const plan = target.plan ?? previous;
             if (plan === undefined)
               return yield* Effect.fail(appliedState.noPlanError(target.app, "reconcileAppNetworks"));
             const physicalApps = yield* Effect.forEach(apps, transformPlan);
-            return yield* reconcileAppNetworks(
-              { api, ctx },
-              yield* transformPlan(plan),
-              target.service,
-              physicalApps,
-              aliases,
+            const engine = yield* planState.verifyStorage({ app: target.app, plan, previous });
+            return yield* onStorage(
+              engine,
+              reconcileAppNetworks(
+                { api, ctx },
+                yield* transformPlan(plan),
+                target.service,
+                physicalApps,
+                aliases,
+              ),
             );
           }),
         }),
@@ -493,7 +585,11 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       return yield* previewBringUp(
         physicalPlan,
         {
-          adoptionReceipts: yield* planState.ownership.previewReceipts(physicalPlan, applied),
+          adoptionReceipts: yield* planState.ownership.previewReceipts(
+            physicalPlan,
+            applied,
+            planState.verifyStorage({ app: plan.id, plan, previous: recorded }),
+          ),
           ...apiOptions,
           ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
           ctx,
@@ -529,10 +625,21 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             return yield* seedPreparationRefused(ctx.providerId, "This app already has an applied plan.");
           const physicalPlan = yield* transformPlan(plan);
           const previousPhysicalPlan = previous === undefined ? undefined : yield* transformPlan(previous);
-          const adoptionReceipts = yield* planState.ownership.prepare(physicalPlan, previousPhysicalPlan);
           const completion = applyOptions.completionPlan ?? applyOptions.recordedPlan;
           const completionPlan = completion === undefined ? physicalPlan : yield* transformPlan(completion);
-          const result = yield* bringUp(physicalPlan, {
+          const supplied = [
+            plan,
+            ...[applyOptions.completionPlan, applyOptions.recordedPlan].flatMap((candidate) =>
+              candidate === undefined ? [] : [candidate],
+            ),
+          ];
+          const { engine, adoptionReceipts } = yield* planState.ownership.prepare({
+            plan: physicalPlan,
+            previous: previousPhysicalPlan,
+            previousRecord: previous,
+            supplied,
+          });
+          const bringUpPlan = bringUp(physicalPlan, {
             adoptionReceipts,
             ...(applyOptions.executeReadinessAttempt === undefined
               ? {}
@@ -569,12 +676,19 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             activationServices: applyOptions.activationServices,
             completionPlan,
           });
-          if (seed === undefined) {
-            yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan);
-            if (afterApply !== undefined) yield* afterApply(physicalPlan);
-          }
-          yield* rememberAppliedPlan(appliedPlans, plan, applyOptions);
-          return result;
+          return yield* onStorage(
+            engine,
+            Effect.gen(function* () {
+              const result = yield* bringUpPlan;
+              if (seed === undefined) {
+                yield* planState.removeOrphanedNetworks(physicalPlan, previousPhysicalPlan, engine);
+                if (afterApply !== undefined) yield* afterApply(physicalPlan);
+              }
+              if (storage !== undefined && engine !== undefined) yield* storage.read([engine]);
+              yield* rememberAppliedPlan(appliedPlans, plan, applyOptions, engine);
+              return result;
+            }),
+          );
         }),
       );
     }),
@@ -584,42 +698,48 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           const dataPlane = planState.dataPlane;
           if (dataPlane === undefined) return yield* Effect.fail(unavailable("runEphemeralService"));
           if (lifecycle?.prepareApplyPlan !== undefined) yield* lifecycle.prepareApplyPlan(target.plan);
-          const { spec, create } = yield* prepareEphemeralServiceRun(
-            yield* transformPlan(target.plan),
-            { service: target.service, ...(target.user === undefined ? {} : { user: target.user }) },
-            command,
-            {
-              ...apiOptions,
-              ...(ensureImage === undefined ? {} : { ensureImage }),
-              ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
-              ...(dialect.startFailureRemediation === undefined
-                ? {}
-                : { startFailureRemediation: dialect.startFailureRemediation }),
-              ctx,
-              ...execHelper,
-              platform,
-              userDataRoot: effectiveUserDataRoot,
-              ...(target.resolveServiceEnvironment === undefined
-                ? {}
-                : { resolveServiceEnvironment: target.resolveServiceEnvironment }),
-              ...(target.resolveSecretFiles === undefined
-                ? {}
-                : { resolveSecretFiles: target.resolveSecretFiles }),
-              ...(target.onVolumeCreated === undefined ? {} : { onVolumeCreated: target.onVolumeCreated }),
-              ...(options.endpointNamespace === undefined
-                ? {}
-                : { endpointNamespace: options.endpointNamespace }),
-              locateVolume: dataPlane.locateVolume,
-            },
+          const engine = storage === undefined ? undefined : yield* verifyAppMutation(target);
+          const { spec, create } = yield* onStorage(
+            engine,
+            prepareEphemeralServiceRun(
+              yield* transformPlan(target.plan),
+              { service: target.service, ...(target.user === undefined ? {} : { user: target.user }) },
+              command,
+              {
+                ...apiOptions,
+                ...(ensureImage === undefined ? {} : { ensureImage }),
+                ...(dialect.lifecycle === undefined ? {} : { dialect: dialect.lifecycle }),
+                ...(dialect.startFailureRemediation === undefined
+                  ? {}
+                  : { startFailureRemediation: dialect.startFailureRemediation }),
+                ctx,
+                ...execHelper,
+                platform,
+                userDataRoot: effectiveUserDataRoot,
+                ...(target.resolveServiceEnvironment === undefined
+                  ? {}
+                  : { resolveServiceEnvironment: target.resolveServiceEnvironment }),
+                ...(target.resolveSecretFiles === undefined
+                  ? {}
+                  : { resolveSecretFiles: target.resolveSecretFiles }),
+                ...(target.onVolumeCreated === undefined ? {} : { onVolumeCreated: target.onVolumeCreated }),
+                ...(options.endpointNamespace === undefined
+                  ? {}
+                  : { endpointNamespace: options.endpointNamespace }),
+                locateVolume: dataPlane.locateVolume,
+              },
+            ),
           );
-          return dataPlane.runServiceStream(spec, create);
+          const stream = dataPlane.runServiceStream(spec, create);
+          return storage === undefined || engine === undefined ? stream : storage.bindStream(engine, stream);
         }),
       ),
     cleanupOwnedResources: planState.cleanupOwnedResources,
     listDataRootResources: dataRootResources
       .list(["container", "network"])
       .pipe(Effect.map(narrowDataRootResources)),
-    removeDataRootResource: (resource, stillOrphaned) => dataRootResources.remove(resource, stillOrphaned),
+    removeDataRootResource: (resource, stillOrphaned) =>
+      onSelectedStorage(dataRootResources.remove(resource, stillOrphaned)),
     bringDown: Effect.fn("RuntimeProvider.bringDown")(function* (
       target: Parameters<RuntimeProviderShape["bringDown"]>[0],
       bringDownOptions: Parameters<RuntimeProviderShape["bringDown"]>[1],
@@ -643,18 +763,13 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             recordedPlan = previous;
           }
           if (plan === undefined) return BRING_DOWN_NO_OP;
-          const physicalPlan = yield* transformPlan(plan);
-          const physicalRecorded =
-            recordedPlan === undefined ? undefined : yield* transformPlan(recordedPlan);
-          return yield* providerBringDown.app(
-            {
-              app: target.app,
-              plan: physicalPlan,
-              options: bringDownOptions,
-              ...(physicalRecorded === undefined ? {} : { recordedPlan: physicalRecorded }),
-            },
-            lifecycle?.afterBringDown === undefined ? Effect.void : lifecycle.afterBringDown(physicalPlan),
-          );
+          return yield* bringDownResolved({
+            app: target.app,
+            plan,
+            selectedPlan: target.plan,
+            recordedPlan,
+            options: bringDownOptions,
+          });
         }),
       );
     }),
@@ -666,11 +781,20 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       return wrapLifecycle(
         String(observed.app),
         "bringDownObserved",
-        afterBringDownObserved === undefined
-          ? providerBringDown.observed(observed, containers)
-          : providerBringDown
-              .observed(observed, containers)
-              .pipe(Effect.tap(() => afterBringDownObserved(observed))),
+        Effect.gen(function* () {
+          const plan = yield* appliedPlans.resolveMutationPlan(observed.app);
+          const engine = yield* planState.verifyStorage({
+            app: observed.app,
+            previous: plan,
+            root: observed.appRoot,
+          });
+          const outcome = yield* onStorage(
+            engine,
+            providerBringDown.observed({ observed, containers, plan, engine }),
+          );
+          if (afterBringDownObserved !== undefined) yield* afterBringDownObserved(observed);
+          return outcome;
+        }),
       );
     },
     logs: (
@@ -728,6 +852,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   markSeedVolumePreparation(operations);
   return {
     capabilities,
+    bringDownResolved,
     planState,
     operations,
   };

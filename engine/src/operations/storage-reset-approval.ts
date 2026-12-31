@@ -12,6 +12,7 @@ import { prepareProvider } from "../providers/prepared.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
 import { validateRequested } from "./service-selection.ts";
+import { owningEngine } from "./storage-prune-target.ts";
 import type { StorageResetProof } from "./storage-reset.ts";
 import { invalidRequest, selectionChanged } from "./storage-reset-refusals.ts";
 import {
@@ -31,6 +32,20 @@ const select = <P extends AppPlanBase>(
       Effect.fromResult(selectStorageReset(plan, { services: requested, scope })),
     ),
   );
+
+export const requireResetEngine = Effect.fnUntraced(function* (
+  provider: Parameters<typeof owningEngine>[0],
+  expected?: string,
+) {
+  const engine = yield* owningEngine(provider);
+  if (engine !== undefined && (expected === undefined || expected === engine)) return engine;
+  return yield* new ProviderUnavailableError({
+    providerId: provider.id,
+    operation: "storage-reset",
+    message: "The connected storage engine could not be verified for this reset.",
+    remediation: "Restore the original engine and review the reset again.",
+  });
+});
 
 /** What the preview saw of one reset volume; a legacy volume without a generation never matches the proof. */
 interface VolumeReceipt {
@@ -87,32 +102,45 @@ export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(fun
   );
   const plan = reconciled.plan;
   const { relaunchPlan: _, ...selection } = yield* select(plan, request.services, request.scope);
-  const volumes = yield* withAppMutationLock(
+  const receipt = yield* withAppMutationLock(
     appLockTarget(plan),
     Effect.gen(function* () {
       const provider = yield* prepareProvider(yield* (yield* RuntimeProviderRegistry).select(plan));
-      return yield* Effect.forEach(selection.reset, ({ store }) => volumeReceipt(plan, provider, store));
+      const engine = yield* requireResetEngine(provider);
+      const volumes = yield* Effect.forEach(selection.reset, ({ store }) =>
+        volumeReceipt(plan, provider, store),
+      );
+      yield* requireResetEngine(provider, engine);
+      return { engine, volumes };
     }),
   );
-  return { app: plan.name, target: reconciled, ...selection, volumes };
+  return { app: plan.name, target: reconciled, ...selection, ...receipt };
 });
 
 export type ReviewedStorageReset = Pick<
   Effect.Success<ReturnType<typeof previewSelectedStorageReset>>,
-  "target" | "reset" | "holders" | "startScope" | "volumes"
+  "target" | "reset" | "holders" | "startScope" | "volumes" | "engine"
 >;
 
 /**
  * Refuses when a volume the reviewer confirmed was replaced, created, or removed while the prompt
  * was open. Runs on the locked proof, before any holder stops.
  */
-export const requireReviewedVolumes = (
+export const requireReviewedVolumes = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   selection: StorageResetSelection,
-  reviewed: ReviewedStorageReset,
-  proven: StorageResetProof,
-) => {
+  {
+    reviewed,
+    proven,
+    provider,
+  }: {
+    readonly reviewed: ReviewedStorageReset;
+    readonly proven: StorageResetProof;
+    readonly provider: RuntimeProviderShape;
+  },
+) {
   const unchanged =
+    (yield* owningEngine(provider)) === reviewed.engine &&
     proven.length === reviewed.volumes.length &&
     proven.every(({ store, previous }) => {
       const seen = reviewed.volumes.find((volume) => volume.store === store)?.previous;
@@ -125,15 +153,12 @@ export const requireReviewedVolumes = (
           return previous satisfies never;
       }
     });
-  return unchanged
-    ? Effect.void
-    : Effect.fail(
-        selectionChanged(plan, {
-          stores: selection.reset.map(({ store }) => store.name).sort(),
-          holders: selection.holders,
-        }),
-      );
-};
+  if (!unchanged)
+    return yield* selectionChanged(plan, {
+      stores: selection.reset.map(({ store }) => store.name).sort(),
+      holders: selection.holders,
+    });
+});
 
 const disclosedMounts = (entries: StorageResetSelection["reset"]): ReadonlyArray<string> =>
   entries

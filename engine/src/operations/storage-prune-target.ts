@@ -1,7 +1,9 @@
 import type { StorageListResult, StoragePruneResult } from "@lando/sdk/app";
 import { sha256Hex } from "@lando/sdk/digest";
+import { readCurrentEngine } from "@lando/sdk/engine-placement";
 import type { DataStorePlan, VolumeIdentity } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect } from "effect";
 
 export type ListedVolume = Extract<StorageListResult["unused"], { observed: true }>["volumes"][number];
 type Identity = Omit<VolumeIdentity, "origin"> & {
@@ -10,10 +12,18 @@ type Identity = Omit<VolumeIdentity, "origin"> & {
 };
 export type Candidate = { readonly store: DataStorePlan; readonly identity: Identity };
 
-export const owningEngine = (provider: RuntimeProviderShape): string => {
-  const fingerprint = provider.engineIdentity?.fingerprint;
-  return fingerprint === undefined ? provider.id : `${provider.id}@${fingerprint}`;
-};
+export const owningEngine = (
+  provider: Pick<RuntimeProviderShape, "id" | "engineIdentity" | "readEngineIdentity">,
+) =>
+  readCurrentEngine(provider).pipe(
+    Effect.map((identity) =>
+      identity !== undefined
+        ? `${provider.id}@${identity.fingerprint}`
+        : provider.readEngineIdentity === undefined
+          ? provider.id
+          : undefined,
+    ),
+  );
 
 export const frozenIdentity = (
   engine: string,

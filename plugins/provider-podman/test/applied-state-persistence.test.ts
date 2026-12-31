@@ -25,6 +25,7 @@ import {
 } from "../src/applied-state.ts";
 import { makeRuntimeProvider } from "../src/index.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { podmanMarkerResponseFor, seededPodmanEngine } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const serviceName = ServiceName.make("web");
@@ -148,7 +149,10 @@ describe("provider-podman applied state", () => {
       test(`${operation} refuses ${damage} state after a successful cached read`, async () => {
         await withStateRoot(async (root) => {
           const state = stateFor(root);
-          const plan = planFor("guarded-app");
+          const plan = {
+            ...planFor("guarded-app"),
+            engineIdentity: await Effect.runPromise(seededPodmanEngine()),
+          };
           const path = await Effect.runPromise(persistAppliedPlan(state, plan));
           const requests: string[] = [];
           const provider = await Effect.runPromise(
@@ -162,6 +166,8 @@ describe("provider-podman applied state", () => {
                 info: Effect.succeed({ version: { Version: "6.0.0" } }),
                 request: (input) =>
                   Effect.sync(() => {
+                    const marker = podmanMarkerResponseFor(input);
+                    if (marker !== undefined) return marker;
                     requests.push(input.path);
                     return { status: 204, body: "" };
                   }),

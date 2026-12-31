@@ -37,6 +37,7 @@ import {
   ServiceName,
   type ServicePlan,
   appIdentityKey,
+  appliedPlanRecord,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import { RuntimeProvider } from "@lando/sdk/services";
@@ -51,9 +52,10 @@ import {
   runProviderVolumeCreationContract,
 } from "@lando/sdk/test";
 import { makeStateStore } from "@lando/state-store/service";
-import { Cause, Effect, Exit, Option, Schema, Stream } from "effect";
+import { Cause, Effect, Exit, Option, Result, Schema, Stream } from "effect";
+import { persistAppliedPlan } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
-
+import { podmanMarkerResponseFor } from "./provider-fixture.ts";
 import { makeProviderLayer } from "./support/contract-provider-layer.ts";
 
 const providerId = ProviderId.make("podman");
@@ -207,6 +209,8 @@ const makeFakeApi = () => {
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
+        const marker = podmanMarkerResponseFor(request);
+        if (marker !== undefined) return marker;
         calls.push(request);
 
         if (request.path === "/volumes")
@@ -444,6 +448,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
       readonly body: unknown;
       stdout: Uint8Array;
       exitCode: number;
+      readonly started: Pick<PromiseWithResolvers<void>, "promise" | "resolve">;
       readonly stdinDone?: { readonly promise: Promise<void>; readonly resolve: () => void };
     }
   >();
@@ -460,6 +465,8 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.promise(async (): Promise<EngineHttpResponse> => {
+        const marker = podmanMarkerResponseFor(request);
+        if (marker !== undefined) return marker;
         calls.push(request);
         if (
           request.method === "GET" &&
@@ -494,6 +501,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             body: request.body,
             stdout: new Uint8Array(),
             exitCode: 0,
+            started: Promise.withResolvers<void>(),
             ...(stdinDone === undefined ? {} : { stdinDone }),
           });
           return { status: 201, body: JSON.stringify({ Id: `${name}-id` }) };
@@ -558,6 +566,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
             if (snapshot === undefined) container.exitCode = 1;
             else volumes.set(volume, snapshot);
           }
+          container?.started.resolve();
           return { status: 204, body: "" };
         }
         if (request.path.startsWith("/containers/") && request.path.endsWith("/wait")) {
@@ -705,6 +714,7 @@ const makeDataPlaneFakeApi = (options: { readonly failCopyTo?: boolean } = {}) =
               });
             }
             container?.stdinDone?.resolve();
+            await container?.started.promise;
             return Stream.make(attachBytesFrame(1, container?.stdout ?? new Uint8Array()));
           }),
         );
@@ -791,6 +801,8 @@ const makeFakeApiWithHooks = (hooks: FakePodmanApiHooks = {}) => {
     ping: Effect.succeed(undefined),
     request: (request) =>
       Effect.sync((): EngineHttpResponse => {
+        const marker = podmanMarkerResponseFor(request);
+        if (marker !== undefined) return marker;
         calls.push(request);
         if (request.path === "/volumes")
           return {
@@ -1200,7 +1212,7 @@ describe("provider-podman RuntimeProvider contract", () => {
     }
   }, 30_000);
 
-  test("destroy and logs honor a caller-supplied plan when no plan is persisted", async () => {
+  test("logs can use a caller-supplied plan, but deletion requires recorded ownership", async () => {
     const fake = makeFakeApi();
     if (fake.api.request === undefined) throw new TypeError("Fake request is missing");
     await Effect.runPromise(
@@ -1216,28 +1228,46 @@ describe("provider-podman RuntimeProvider contract", () => {
         },
       }),
     );
-    const provider = await Effect.runPromise(
-      RuntimeProvider.pipe(
-        Effect.provide(makeProviderLayer({ podmanApi: fake.api, platform: "linux", env: {} })),
-      ),
-    );
-    const containerName = landoServiceContainerName(plan.slug, serviceName);
+    const stateDir = await mkdtemp(join(tmpdir(), "lando-provider-podman-teardown-"));
+    try {
+      const state = makePluginStateStore(
+        makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+        AbsolutePath.make(stateDir),
+        ownerOnlyFileAccess,
+      );
+      const provider = await Effect.runPromise(
+        RuntimeProvider.pipe(
+          Effect.provide(
+            makeProviderLayer({ podmanApi: fake.api, platform: "linux", env: {}, appliedPlanState: state }),
+          ),
+        ),
+      );
+      const containerName = landoServiceContainerName(plan.slug, serviceName);
 
-    const chunks = await Effect.runPromise(
-      Stream.runCollect(provider.logs({ app: appId, service: serviceName, plan }, { follow: false })),
-    );
-    expect(chunks.length).toBeGreaterThan(0);
-    expect(fake.calls.some((call) => call.path.includes(`/containers/${containerName}/logs?`))).toBe(true);
+      const chunks = await Effect.runPromise(
+        Stream.runCollect(provider.logs({ app: appId, service: serviceName, plan }, { follow: false })),
+      );
+      expect(chunks.length).toBeGreaterThan(0);
+      expect(fake.calls.some((call) => call.path.includes(`/containers/${containerName}/logs?`))).toBe(true);
 
-    await Effect.runPromise(
-      provider.bringDown({ app: appId, plan }, { containers: "remove", volumes: false }),
-    );
-    expect(
-      fake.calls.some(
-        (call) =>
-          call.method === "DELETE" && call.path === `/containers/${containerName}-id?force=true&v=true`,
-      ),
-    ).toBe(true);
+      const teardown = provider.bringDown({ app: appId, plan }, { containers: "remove", volumes: false });
+      const refused = await Effect.runPromise(Effect.result(teardown));
+      expect(Result.isFailure(refused) && refused.failure).toMatchObject({
+        _tag: "ProviderUnavailableError",
+        operation: "storage-identity",
+      });
+      expect(fake.calls.some((call) => call.method === "DELETE")).toBe(false);
+
+      const engineIdentity = provider.engineIdentity;
+      if (engineIdentity === undefined) throw new Error("Expected marker-backed placement");
+      await Effect.runPromise(persistAppliedPlan(state, appliedPlanRecord({ ...plan, engineIdentity })));
+      await Effect.runPromise(teardown);
+      expect(fake.calls.filter((call) => call.method === "DELETE").map((call) => call.path)).toContain(
+        `/containers/${containerName}-id?force=true&v=true`,
+      );
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
+    }
   });
 
   test("matrix: covers every host identity via fake Podman API", async () => {

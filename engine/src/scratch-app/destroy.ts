@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import {
   causeRemediation,
   mapDefectCause,
@@ -7,6 +8,7 @@ import {
   mergeFailure,
   withDeadline,
 } from "@lando/sdk/command-result";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { AppPlacementError, ScratchAppError } from "@lando/sdk/errors";
 import {
   PostDestroyEvent,
@@ -20,7 +22,13 @@ import {
   PreScratchStopEvent,
   PreStopEvent,
 } from "@lando/sdk/events";
-import { AbsolutePath, AppId, type AppPlan, type DestroyAppOutcome } from "@lando/sdk/schema";
+import {
+  AbsolutePath,
+  AppId,
+  type AppPlan,
+  type DestroyAppOutcome,
+  type EngineIdentity,
+} from "@lando/sdk/schema";
 import {
   DataMover,
   EventService,
@@ -33,13 +41,23 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Cause, DateTime, Effect, Option, Result } from "effect";
 import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
-import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
+import {
+  type RouteWithdrawalMode,
+  reconcileDestroyedOwnerNetworks,
+  withdrawOwnerRoutes,
+} from "../lifecycle/route-withdrawal.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { withDestroyProgress } from "../operations/destroy-progress.ts";
 import { removeSnapshots, scratchOwnedSnapshots } from "../operations/destroy-snapshots.ts";
 import { hasActiveStep } from "../operations/event-step-availability.ts";
 import { runAppEvent, skipEphemeralSteps, warnAppEventFailure } from "../operations/events.ts";
+import {
+  forgetUnverifiedAppliedRecord,
+  requireRetirableStorage,
+} from "../operations/forget-applied-record.ts";
+import { unknownStorageRetirement } from "../operations/ownership-retirement.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
+import { prepareTeardownOwners } from "../providers/runtime-observation.ts";
 import { warnBuildOutputCleanupFailure } from "../services/build-output-cleanup-warning.ts";
 import { BuildOwner } from "../services/build-owner.ts";
 import { clearAppBuildResults } from "../services/build-results.ts";
@@ -47,9 +65,13 @@ import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";
 import { decodeScratchExtension } from "./identity.ts";
-import { cleanupScratchInventory, cleanupScratchOwnedState } from "./owned-cleanup.ts";
+import {
+  cleanupScratchOwnedState,
+  prepareExplicitAppliedScratchInventory,
+  prepareScratchInventory,
+} from "./owned-cleanup.ts";
 import { ScratchRegistry } from "./registry.ts";
-import { ScratchResourceScanner, type SkippedScratchResource } from "./scanner.ts";
+import { ScratchResourceScanner, type SkippedScratchResource, scratchProviderUnverified } from "./scanner.ts";
 import { resolveScratchTeardown } from "./teardown-evidence.ts";
 
 export interface ScratchReapInput {
@@ -69,7 +91,10 @@ export interface ScratchReapResult {
 /** What a provider left in place that keeps the scratch app, so a retry still finds its records. */
 const blockingSkips = (skipped: ReadonlyArray<SkippedScratchResource> | undefined) =>
   (skipped ?? []).filter(
-    (entry) => leavesContainers([entry]) || entry.reason === "volume changed after enumeration",
+    (entry) =>
+      leavesContainers([entry]) ||
+      entry.reason === "volume changed after enumeration" ||
+      entry.reason === scratchProviderUnverified,
   );
 
 type ScratchTeardownEvent = PreDestroyEvent | PreStopEvent | PostStopEvent | PostDestroyEvent;
@@ -109,7 +134,20 @@ export const makeScratchReaper = Effect.gen(function* () {
       );
       // The desired cache may miss after a frame bump; recover the matching applied plan
       // before planless orphan cleanup so snapshots and provider teardown still own the app.
-      const lookupRoot = entry?.layout === "legacy" ? AbsolutePath.make(entry.rootPath) : managedRoot;
+      // Before mark-running, a cwd fork's registry still names its managed instance, not the
+      // source root where apply would leave its receipt and inventory.
+      const cachedCwdPlan =
+        entry?.isolate === "cwd" &&
+        input.plan !== undefined &&
+        decodeScratchExtension(input.plan)?.id === input.id
+          ? input.plan
+          : undefined;
+      const lookupRoot =
+        cachedCwdPlan === undefined
+          ? entry?.layout === "legacy" || entry?.isolate === "cwd"
+            ? AbsolutePath.make(entry.rootPath)
+            : managedRoot
+          : (cachedCwdPlan.identity?.appRoot ?? cachedCwdPlan.root);
       const { plan, recorded, ownership, inventoryOnly } = input.materializationOnly
         ? { plan: undefined, recorded: undefined, ownership: [], inventoryOnly: false }
         : yield* resolveScratchTeardown({
@@ -137,24 +175,36 @@ export const makeScratchReaper = Effect.gen(function* () {
           volumes: keepVolumes,
           snapshots: keepVolumes
             ? ("kept" as const)
-            : plan === undefined
+            : recorded === undefined
               ? ("unknown-owner" as const)
               : ("none" as const),
         },
       };
-      const provider = plan === undefined ? undefined : yield* providers.select(plan);
-      const desired = input.plan;
-      let eventPlan =
-        desired?.root === managedRoot &&
-        decodeScratchExtension(desired)?.id === input.id &&
-        (reason !== "acquire-failure" || recorded !== undefined)
-          ? desired
-          : undefined;
+      const provider = recorded === undefined ? undefined : yield* providers.select(recorded);
+      if (reason === "explicit" && provider !== undefined && provider.id !== recorded?.provider)
+        return yield* unknownStorageRetirement(scratchProviderId);
+      let eventPlan: AppPlan | undefined;
+      let recordOnly = false;
+      let retirementCurrent: EngineIdentity | undefined;
       if (provider !== undefined) {
-        const placement = yield* Effect.result(requireOwningEngine(provider, "scratch", [recorded]));
+        let placement = yield* Effect.result(
+          requireOwningEngine(provider, "scratch", [recorded], "before-preparation"),
+        );
+        if (
+          Result.isSuccess(placement) &&
+          recorded?.provider === provider.id &&
+          provider.readEngineIdentity !== undefined &&
+          isPodmanStorageIdentity(recorded.engineIdentity)
+        ) {
+          yield* prepareTeardownOwners([provider]);
+          placement = yield* Effect.result(requireOwningEngine(provider, "scratch", [recorded]));
+        }
         if (Result.isFailure(placement)) {
           if (reason !== "explicit") return yield* placement.failure;
-          eventPlan = undefined;
+          recordOnly =
+            provider.readEngineIdentity !== undefined || isPodmanStorageIdentity(recorded?.engineIdentity);
+          if (recordOnly && recorded !== undefined)
+            retirementCurrent = yield* requireRetirableStorage(recorded, provider);
           yield* publishCommandWarnings(
             [
               {
@@ -166,14 +216,20 @@ export const makeScratchReaper = Effect.gen(function* () {
             ],
             { events },
           );
+        } else {
+          // Only the managed desired plan carries executable hooks; only the receipt proves placement.
+          const desired = input.plan;
+          if (
+            desired?.root === managedRoot &&
+            desired.root === recorded?.root &&
+            desired.provider === recorded?.provider &&
+            decodeScratchExtension(desired)?.id === input.id
+          )
+            eventPlan = desired;
         }
       }
-      const orphan =
-        plan === undefined && !input.materializationOnly
-          ? yield* scanner.prepareScratch(input.id, keepVolumes)
-          : undefined;
       const evidence =
-        plan !== undefined && entry?.status !== "acquiring"
+        recorded !== undefined && entry?.status !== "acquiring"
           ? ("applied" as const)
           : inventoryOnly
             ? ("inventory" as const)
@@ -221,24 +277,91 @@ export const makeScratchReaper = Effect.gen(function* () {
         );
       };
       const reap = yield* Effect.gen(function* () {
+        const cleanup = { keepVolumes, explicit: reason === "explicit" };
+        const appliedInventory =
+          cleanup.explicit && recorded !== undefined && provider !== undefined
+            ? yield* prepareExplicitAppliedScratchInventory({
+                plan: recorded,
+                provider,
+                keepVolumes,
+                placement: recordOnly
+                  ? { kind: "retiring", current: retirementCurrent }
+                  : { kind: "connected" },
+              }).pipe(Effect.provideService(RuntimeProviderRegistry, providers))
+            : undefined;
+        const inventory =
+          recorded === undefined && !input.materializationOnly
+            ? yield* prepareScratchInventory({ ...cleanup, id: input.id, ownership }).pipe(
+                Effect.provideService(RuntimeProviderRegistry, providers),
+              )
+            : undefined;
+        const orphan =
+          recorded === undefined && !input.materializationOnly
+            ? yield* scanner.prepareScratch(input.id, keepVolumes, {
+                ...(inventory === undefined
+                  ? {}
+                  : { recordOnlyProviders: inventory.recordOnlyProviders, storageFor: inventory.storageFor }),
+                ...(plan === undefined ? {} : { root: lookupRoot }),
+                reportUnowned: reason === "gc",
+              })
+            : undefined;
+        // Without a plan, the registry layout says which owner published; with neither, try both.
+        const managedOwner = routeOwnerFromRoot(input.id, managedRoot);
+        const routePlan = appliedInventory === undefined ? plan : recorded;
+        const routeOwners =
+          routePlan !== undefined
+            ? [routeOwnerFromPlan(routePlan)]
+            : entry?.layout === "legacy"
+              ? [routeOwnerFromScratch(input.id)]
+              : entry?.layout === "managed"
+                ? [managedOwner]
+                : [routeOwnerFromScratch(input.id), managedOwner];
+        const withdraw = (mode: RouteWithdrawalMode) =>
+          withTeardownStorage(
+            appliedInventory?.storage,
+            Effect.forEach(routeOwners, (owner) =>
+              withdrawOwnerRoutes(owner, mode).pipe(
+                Effect.provideService(EventService, events),
+                Effect.provideService(RouterService, router),
+              ),
+            ),
+          );
+        const bringDown = (volumes: boolean, removeState: boolean) =>
+          !recordOnly && provider !== undefined && recorded !== undefined
+            ? withTeardownStorage(
+                appliedInventory?.storage,
+                provider.bringDown(
+                  { app: recorded.id, plan: recorded },
+                  { containers: "remove", volumes, removeState },
+                ),
+              )
+            : Effect.succeed(undefined);
         const preDestroy = PreDestroyEvent.make({ app, evidence, timestamp: DateTime.nowUnsafe() });
         // Authored destroy hooks run while containers are still available. Scratch subscribers
         // receive the usual stop bracket before the destroy notification.
         yield* runHook(preDestroy);
         // Materialization-only rollback has no provider or orphan stop operation.
-        const stopsScratch = provider !== undefined || orphan !== undefined;
+        const stopsScratch =
+          !recordOnly &&
+          (provider !== undefined ||
+            (plan === undefined ? orphan !== undefined : orphan?.hasServices === true));
         if (stopsScratch)
           yield* events.publish(PreScratchStopEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
         const preStop = PreStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
         yield* events.publish(preStop);
         yield* runHook(preStop);
+        // A mixed inventory would make the provider refuse the first bring-down while its
+        // receipt is kept. Withdraw before dropping the foreign groups, with no duplicate pass.
+        const earlyWithdrawal =
+          !recordOnly && appliedInventory?.hasForeignRetirement === true
+            ? yield* appliedInventory.checkForget.pipe(Effect.andThen(withdraw("defer-networks")))
+            : undefined;
+        if (earlyWithdrawal !== undefined) yield* appliedInventory?.forget ?? Effect.void;
+        const stopOutcome = yield* bringDown(false, false);
         const stopped =
-          provider !== undefined && plan !== undefined
-            ? (yield* provider.bringDown(
-                { app: plan.id, plan },
-                { containers: "remove", volumes: false, removeState: false },
-              )).kind === "removed"
-            : yield* orphan?.stop ?? Effect.succeed(false);
+          stopOutcome === undefined
+            ? yield* orphan?.stop ?? Effect.succeed(false)
+            : stopOutcome.kind === "removed";
         const postStop = PostStopEvent.make({ scope: "app", app, timestamp: DateTime.nowUnsafe() });
         yield* events.publish(postStop);
         yield* runHook(postStop);
@@ -249,17 +372,11 @@ export const makeScratchReaper = Effect.gen(function* () {
           if (input.materializationOnly)
             return { outcome: "unchanged" as const, skipped: [] as ReadonlyArray<SkippedScratchResource> };
           const snapshots =
-            keepVolumes || plan === undefined
+            recordOnly || keepVolumes || recorded === undefined
               ? []
-              : yield* scratchOwnedSnapshots(plan).pipe(Effect.provideService(DataMover, mover));
+              : yield* scratchOwnedSnapshots(recorded).pipe(Effect.provideService(DataMover, mover));
           const removed = yield* removeSnapshots(snapshots).pipe(Effect.provideService(DataMover, mover));
-          const bringDownOutcome =
-            provider !== undefined && plan !== undefined
-              ? yield* provider.bringDown(
-                  { app: plan.id, plan },
-                  { containers: "remove", volumes: !keepVolumes, removeState: false },
-                )
-              : undefined;
+          const bringDownOutcome = yield* bringDown(!keepVolumes, false);
           const orphanOutcome =
             bringDownOutcome === undefined
               ? yield* orphan?.destroy ?? Effect.succeed({ removed: false, skipped: [] })
@@ -272,29 +389,42 @@ export const makeScratchReaper = Effect.gen(function* () {
             bringDownOutcome?.kind === "removed" ? bringDownOutcome.skipped : orphanOutcome?.skipped,
           );
           if (skipped.length > 0) return { outcome: "unchanged" as const, skipped };
-          // Without a plan, the registry layout says which owner published; with neither, try both.
-          const managedOwner = routeOwnerFromRoot(input.id, managedRoot);
-          const routeOwners =
-            plan !== undefined
-              ? [routeOwnerFromPlan(plan)]
-              : entry?.layout === "legacy"
-                ? [routeOwnerFromScratch(input.id)]
-                : entry?.layout === "managed"
-                  ? [managedOwner]
-                  : [routeOwnerFromScratch(input.id), managedOwner];
           // Before owned cleanup, which drops the ownership record: after a failed withdrawal, that can
           // be all a retry finds this scratch by.
-          for (const routeOwner of routeOwners)
-            yield* withdrawOwnerRoutes(routeOwner).pipe(
-              Effect.provideService(EventService, events),
-              Effect.provideService(RouterService, router),
+          const connectedInventory = recordOnly && appliedInventory !== undefined;
+          const withdrawal =
+            earlyWithdrawal ??
+            (yield* withdraw(
+              connectedInventory
+                ? "defer-networks"
+                : recordOnly || (inventory?.recordOnly && !stopped && !destroyed)
+                  ? "routes-only"
+                  : "reconcile-networks",
+            ));
+          const forget = Effect.gen(function* () {
+            if (!recordOnly || recorded === undefined || provider === undefined) return false;
+            return yield* forgetUnverifiedAppliedRecord(recorded, provider, retirementCurrent).pipe(
+              Effect.provideService(RuntimeProviderRegistry, providers),
             );
-          const cleanup = { keepVolumes, explicit: reason === "explicit" };
+          });
+          // Inventory cleanup cannot use a foreign receipt. Its connected group, the registry,
+          // and the workspace still anchor a retry after route withdrawal and receipt retirement.
+          const forgottenBeforeCleanup = connectedInventory ? yield* forget : false;
           const left = blockingSkips(
             yield* (
-              plan !== undefined && provider !== undefined
-                ? cleanupScratchOwnedState({ ...cleanup, plan, provider })
-                : cleanupScratchInventory({ ...cleanup, id: input.id, ownership })
+              recordOnly
+                ? (appliedInventory?.finish ?? Effect.succeed([]))
+                : recorded !== undefined && provider !== undefined
+                  ? withTeardownStorage(
+                      appliedInventory?.storage,
+                      cleanupScratchOwnedState({
+                        ...cleanup,
+                        plan: recorded,
+                        provider,
+                        ...(appliedInventory === undefined ? {} : { prepared: appliedInventory }),
+                      }),
+                    )
+                  : (inventory?.finish ?? Effect.succeed([]))
             ).pipe(
               Effect.provideService(RuntimeProviderRegistry, providers),
               Effect.provideService(StateStore, stateStore),
@@ -308,14 +438,23 @@ export const makeScratchReaper = Effect.gen(function* () {
               Effect.provideService(PrivateFileAccessService, privateFileAccess),
               Option.isSome(paths) ? Effect.provideService(PathsService, paths.value) : (effect) => effect,
             );
-          // Last: a retry after any failure above recovers the plan from this receipt.
-          if (plan !== undefined && provider !== undefined)
-            yield* provider.bringDown(
-              { app: plan.id, plan },
-              { containers: "remove", volumes: false, removeState: true },
+          // Keep a connected receipt until its cleanup settles so a retry can still use the plan.
+          const forgotten = connectedInventory ? forgottenBeforeCleanup : yield* forget;
+          yield* bringDown(false, true);
+          if (connectedInventory || earlyWithdrawal !== undefined)
+            yield* withTeardownStorage(
+              appliedInventory?.storage,
+              Effect.forEach(routeOwners, (owner, index) =>
+                withdrawal[index]?.kind === "withdrawn"
+                  ? reconcileDestroyedOwnerNetworks(owner).pipe(Effect.provideService(RouterService, router))
+                  : Effect.void,
+              ),
             );
           return {
-            outcome: stopped || destroyed || removed > 0 ? ("destroyed" as const) : ("unchanged" as const),
+            outcome:
+              stopped || destroyed || forgotten || removed > 0
+                ? ("destroyed" as const)
+                : ("unchanged" as const),
             skipped: [] as ReadonlyArray<SkippedScratchResource>,
           };
         });
@@ -339,19 +478,21 @@ export const makeScratchReaper = Effect.gen(function* () {
         const outcome = destroyResult.outcome;
         const finalized = destroyResult.skipped.length === 0;
         if (finalized && !input.materializationOnly) {
-          // teardown succeeded: the destroyed container's build output is stale.
+          // Releasing image claims can sweep the provider's build store, so record-only retirement
+          // clears only local app build results.
           const buildOwner = BuildOwner.scratch(AppId.make(input.id));
-          yield* (
-            Option.isSome(paths)
-              ? removeAppBuildOutput(buildOwner, scratchProviderId, undefined, {
-                  images: "release",
-                }).pipe(
-                  Effect.provideService(PathsService, paths.value),
-                  Effect.provideService(StateStore, stateStore),
-                  Effect.provideService(RuntimeProviderRegistry, providers),
-                )
-              : clearAppBuildResults(stateStore, buildOwner)
-          ).pipe(
+          yield* Effect.gen(function* () {
+            if (Option.isSome(paths) && !recordOnly && (inventory?.recordOnlyProviders.size ?? 0) === 0)
+              yield* withTeardownStorage(
+                appliedInventory?.storage,
+                removeAppBuildOutput(buildOwner, scratchProviderId, undefined, { images: "release" }),
+              ).pipe(
+                Effect.provideService(PathsService, paths.value),
+                Effect.provideService(StateStore, stateStore),
+                Effect.provideService(RuntimeProviderRegistry, providers),
+              );
+            else yield* clearAppBuildResults(stateStore, buildOwner);
+          }).pipe(
             Effect.catch((failure) =>
               // The composite cleanup fails before it names a directory, so identify the scratch
               // owner and give recovery guidance that does not prescribe deleting a path.

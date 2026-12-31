@@ -23,6 +23,7 @@ export interface GlobalDestroyOptions {
 }
 
 export const GlobalDestroyResultSchema = Schema.Struct({
+  skipped: DestroyAppResult.fields.skipped,
   app: DestroyAppResult.fields.app,
   outcome: DestroyAppOutcome,
   materialized: Schema.Boolean.annotate({
@@ -101,11 +102,17 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
         removeState: true,
         purge: options.purge === true,
       });
-      const builtImages = yield* removeBuildOutput;
+      const recordOnly = "recordOnly" in receipt && receipt.recordOnly;
+      // Releasing build claims may sweep unrelated images on the connected store.
+      const builtImages = recordOnly ? { removed: 0, released: 0, inUse: [] } : yield* removeBuildOutput;
+      const skipped = "skipped" in receipt ? receipt.skipped : [];
+      const containersRemain = leavesContainers(skipped);
       // Cleanup proof covers routes, so a skipped withdrawal leaves every obligation pending.
-      if (options.providerId === undefined && receipt.routes === "withdrawn")
-        yield* recordGlobalResourceCleanup();
-      if (!("skipped" in receipt && leavesContainers(receipt.skipped))) yield* retireRecords;
+      if (options.providerId === undefined && receipt.routes === "withdrawn") {
+        if (containersRemain) yield* recordGlobalRouteCleanup();
+        else yield* recordGlobalResourceCleanup();
+      }
+      if (!recordOnly && !containersRemain) yield* retireRecords;
 
       return withShutdownObservations(
         {
@@ -116,6 +123,7 @@ export const globalDestroy = Effect.fn("GlobalDestroy.destroy")(function* (
           dataVolumesRemoved: receipt.volumesRemoved.data > 0,
           cacheVolumesRemoved: receipt.volumesRemoved.cache > 0,
           builtImages,
+          ...(skipped.length === 0 ? {} : { skipped }),
         },
         receipt.shutdownObservations,
       );

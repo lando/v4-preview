@@ -1,10 +1,11 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RedactionService } from "@lando/redaction/service";
 import { EventError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
-import { type RuntimeProviderShape, ScratchAppService } from "@lando/sdk/services";
+import { BuildOrchestrator, type RuntimeProviderShape, ScratchAppService } from "@lando/sdk/services";
 import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -83,8 +84,9 @@ test("scratch fork and cwd mount resolve against captured defaults without a Run
   );
 });
 
-test("scratch runs the post-start container step with the scratch identity", async () => {
+test("scratch runs pre-start on verified storage before apply and post-start with the scratch identity", async () => {
   const calls: string[] = [];
+  let storageVerified: Effect.Effect<boolean> = Effect.succeed(false);
   await withStartupFixture(
     {
       apply: (plan, options) =>
@@ -92,41 +94,78 @@ test("scratch runs the post-start container step with the scratch identity", asy
           Effect.andThen(TestRuntimeProvider.apply(plan, options)),
         ),
       inspect,
+      runEphemeralService: ({ app, plan }, spec) =>
+        Stream.fromEffect(
+          storageVerified.pipe(
+            Effect.map((verified) => {
+              expect(verified).toBe(true);
+              expect(existsSync(join(plan.root, "..", "plan.bin"))).toBe(true);
+              expect(spec.command.join(" ")).toContain("echo from-pre-start");
+              calls.push(`one-off:${app}`);
+              return { exitCode: 0 };
+            }),
+          ),
+        ),
       execStream: ({ app, service }, spec) =>
         Stream.suspend(() => {
           calls.push(`exec:${app}:${service}:${spec.command.join(" ")}`);
           return Stream.make({ exitCode: 0 });
         }),
     },
-    async ({ sourceRoot, layer }) => {
+    async ({ sourceRoot, layer, readMarker }) => {
+      storageVerified = readMarker.pipe(Effect.map((marker) => marker !== undefined));
+      const builder = Layer.succeed(BuildOrchestrator, {
+        build: (plan) => Effect.succeed({ plan, artifacts: new Map() }),
+        buildApp: () => Effect.void,
+      });
       await writeFile(
         join(sourceRoot, ".lando.yml"),
         `${landofile}events:
+  pre-start: [{ cmd: echo from-pre-start, service: web, ephemeral: true }]
   post-start:
     - cmd: echo from-post-start
       service: web
 `,
       );
       const handle = await Effect.runPromise(
-        acquire().pipe(Effect.scoped, Effect.provide(layer), Effect.provide(eventRuntime)),
+        acquire().pipe(
+          Effect.scoped,
+          Effect.provide(layer.pipe(Layer.provideMerge(builder))),
+          Effect.provide(eventRuntime),
+        ),
       );
-      expect(calls).toEqual([`apply:${handle.id}`, expect.stringContaining(`exec:${handle.id}:web:`)]);
-      expect(calls[1]).toContain("echo from-post-start");
+      expect(calls).toEqual([
+        `one-off:${handle.id}`,
+        `apply:${handle.id}`,
+        expect.stringContaining(`exec:${handle.id}:web:`),
+      ]);
+      expect(calls[2]).toContain("echo from-post-start");
     },
-    { planner },
+    { planner, strictStorage: true },
   );
 });
 
 test.each([false, true])(
   "post-start failure retains the event error and honors keep-on-failure=%s",
   async (keep) => {
+    const rollbackCommands: string[] = [];
     await withStartupFixture(
-      { inspect, execStream: () => Stream.make({ exitCode: 23 }) },
+      {
+        inspect,
+        execStream: (_target, spec) =>
+          Stream.suspend(() => {
+            const command = spec.command.join(" ");
+            const fails = command.includes("exit 23");
+            if (!fails) rollbackCommands.push(command);
+            return Stream.make({ exitCode: fails ? 23 : 0 });
+          }),
+      },
       async (f) => {
         await writeFile(
           join(f.sourceRoot, ".lando.yml"),
           `${landofile}events:
   post-start: [{ cmd: exit 23, service: web }]
+  pre-stop: [{ cmd: echo rollback, service: web }]
 `,
         );
         const result = await Effect.runPromise(
@@ -147,57 +186,81 @@ test.each([false, true])(
         });
         expect(f.entries.size).toBe(keep ? 1 : 0);
         expect(f.destroyed).toHaveLength(keep ? 0 : 1);
+        expect(rollbackCommands).toEqual(keep ? [] : [expect.stringContaining("echo rollback")]);
         expect(f.events.some(({ _tag }) => _tag === "post-scratch-start")).toBe(false);
         if (keep && result._tag === "Failure") expect(result.failure).toHaveProperty("scratchId");
       },
-      { planner },
+      { planner, strictStorage: true },
     );
   },
 );
 
-test("detached destroy runs container hooks before removal and reports a failed step", async () => {
-  const timeline: string[] = [];
-  await withStartupFixture(
-    {
-      inspect,
-      execStream: (_target, spec) =>
-        Stream.suspend(() => {
-          const command = spec.command.join(" ");
-          timeline.push(command.includes("backup") ? "backup" : "stop-hook");
-          return Stream.make({ exitCode: command.includes("backup") ? 17 : 0 });
-        }),
-    },
-    async (f) => {
-      await writeFile(
-        join(f.sourceRoot, ".lando.yml"),
-        `${landofile}events:
+test.each(["explicit", "gc", "foreign", "pre-marker"] as const)(
+  "scratch teardown runs container hooks only on verified storage (%s)",
+  async (reason) => {
+    const timeline: string[] = [];
+    await withStartupFixture(
+      {
+        inspect,
+        execStream: (_target, spec) =>
+          Stream.suspend(() => {
+            const command = spec.command.join(" ");
+            timeline.push(command.includes("backup") ? "backup" : "stop-hook");
+            return Stream.make({ exitCode: command.includes("backup") ? 17 : 0 });
+          }),
+      },
+      async (f) => {
+        await writeFile(
+          join(f.sourceRoot, ".lando.yml"),
+          `${landofile}events:
   pre-destroy: [{ cmd: echo backup, service: web }]
   pre-stop: [{ cmd: echo stop-hook, service: web }]
 `,
-      );
-      const run = <A, E>(effect: Effect.Effect<A, E, ScratchAppService>) =>
-        Effect.runPromise(effect.pipe(Effect.provide(f.layer), Effect.provide(eventRuntime)));
-      const handle = await run(Effect.scoped(acquire()));
-      await run(Effect.flatMap(ScratchAppService, (scratch) => scratch.destroy(handle.id)));
-      expect(timeline).toEqual(["backup", "stop-hook", "post-stop"]);
-      expect(f.destroyed).toEqual([handle.id]);
-      expect(f.entries.size).toBe(0);
-      expect(f.events).toContainEqual(
-        expect.objectContaining({
-          _tag: "message.warn",
-          code: "LANDO_EVENT_STEP_FAILED",
-          context: expect.objectContaining({ event: "pre-destroy", app: handle.id }),
-        }),
-      );
-    },
-    {
-      planner,
-      onEvent: ({ _tag }) => {
-        if (_tag === "post-stop") timeline.push("post-stop");
+        );
+        const run = <A, E>(effect: Effect.Effect<A, E, ScratchAppService>) =>
+          Effect.runPromise(effect.pipe(Effect.provide(f.layer), Effect.provide(eventRuntime)));
+        const handle = await run(Effect.scoped(acquire()));
+        if (reason === "gc") {
+          f.entries.delete(handle.id);
+          const report = await run(
+            Effect.flatMap(ScratchAppService, (scratch) => scratch.gc({ prune: true })),
+          );
+          expect(report.reaped).toEqual([handle.id]);
+        } else {
+          if (reason === "foreign") f.replaceStorage();
+          if (reason === "pre-marker") f.makeReceiptPreMarker(handle.id);
+          await run(Effect.flatMap(ScratchAppService, (scratch) => scratch.destroy(handle.id)));
+        }
+        if (reason === "foreign" || reason === "pre-marker") {
+          expect(timeline).toEqual(["post-stop"]);
+          expect(f.nativeCalls).toEqual([]);
+          expect(f.events).toContainEqual(
+            expect.objectContaining({ _tag: "message.warn", code: "LANDO_ENGINE_RECORDS_FORGOTTEN" }),
+          );
+          expect(f.entries.size).toBe(0);
+          return;
+        }
+        expect(timeline).toEqual(["backup", "stop-hook", "post-stop"]);
+        expect(f.destroyed).toEqual([handle.id]);
+        expect(f.entries.size).toBe(0);
+        expect(f.events).toContainEqual(
+          expect.objectContaining({
+            _tag: "message.warn",
+            code: "LANDO_EVENT_STEP_FAILED",
+            context: expect.objectContaining({ event: "pre-destroy", app: handle.id }),
+          }),
+        );
       },
-    },
-  );
-});
+      {
+        planner,
+        strictStorage: true,
+        onEvent: ({ _tag }) => {
+          if (_tag === "post-stop") timeline.push("post-stop");
+        },
+      },
+    );
+  },
+);
 
 test.each([false, true])(
   "a hook defect is reported after cleanup with a final notification failure=%s",

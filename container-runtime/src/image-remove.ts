@@ -2,7 +2,12 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import type { ArtifactRemoval, ArtifactRemovalRequest } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
-import { type EngineHttpApi, type ProviderErrorContext, isSuccessStatus } from "./engine-api.ts";
+import {
+  type EngineHttpApi,
+  type EngineHttpResponse,
+  type ProviderErrorContext,
+  isSuccessStatus,
+} from "./engine-api.ts";
 import { missingApi, parseEngineJson } from "./engine-errors.ts";
 import {
   BUILT_ARTIFACT_PREFIX,
@@ -22,16 +27,19 @@ const LabeledImage = Schema.Struct({
     ),
   ),
 });
+type RemovalMutation = Effect.Effect<EngineHttpResponse, ProviderUnavailableError | ProviderInternalError>;
 
 export const removeContainerArtifact = Effect.fn("RuntimeProvider.removeArtifact")(function* (
   api: EngineHttpApi,
   input: ArtifactRemovalRequest,
   ctx: ProviderErrorContext,
+  authorize?: (effect: RemovalMutation) => RemovalMutation,
 ): Effect.fn.Return<ArtifactRemoval, ProviderUnavailableError | ProviderInternalError> {
   const request = api.request;
   if (request === undefined) return yield* Effect.fail(missingApi(ctx, "removeArtifact"));
   const redactor = redactorFor(ctx);
   const mapRemovalError = (cause: ProviderUnavailableError | ProviderInternalError) => {
+    if (cause.operation === "storage-identity") return cause;
     const fields = {
       providerId: ctx.providerId,
       operation: "removeArtifact",
@@ -45,39 +53,36 @@ export const removeContainerArtifact = Effect.fn("RuntimeProvider.removeArtifact
   };
   const reference = input.ref;
   const imagePath = `/images/${encodeURIComponent(reference)}` as const;
-  const remove = request({
-    method: "DELETE",
-    path: `${imagePath}${input.pruneParents ? "" : "?noprune=true"}`,
-  });
-  const response = yield* (
-    isBuildBaseRef(reference)
-      ? Effect.gen(function* () {
-          const image = yield* request({ method: "GET", path: `${imagePath}/json` });
-          if (!isSuccessStatus(image.status)) return image;
-          const { Config } = yield* parseEngineJson(image, ctx, "removeArtifact").pipe(
-            Effect.flatMap(Schema.decodeUnknownEffect(LabeledImage)),
-            mapFailures(
-              () =>
-                new ProviderInternalError({
-                  providerId: ctx.providerId,
-                  operation: "removeArtifact",
-                  message: `Image ${reference} returned an invalid inspection.`,
-                  remediation: ctx.remediation,
-                }),
-            ),
-          );
-          const store = Config?.Labels?.[BUILT_ARTIFACT_STORE_LABEL];
-          // The name says which store's build gave it. An image that store did not build must outlive it.
-          if (
-            store !== undefined &&
-            normalizeImageRef(reference).startsWith(`${BUILT_ARTIFACT_PREFIX}${store}-`)
-          )
-            return yield* remove;
-          const detached = yield* detachBuildBaseName(request, reference);
-          return isSuccessStatus(detached.status) ? yield* remove : detached;
-        })
-      : remove
-  ).pipe(mapFailures(mapRemovalError));
+  const remove = () =>
+    request({ method: "DELETE", path: `${imagePath}${input.pruneParents ? "" : "?noprune=true"}` });
+  const buildBase = isBuildBaseRef(reference);
+  const response = yield* Effect.gen(function* () {
+    if (!buildBase && authorize === undefined) return yield* remove();
+    const image = yield* request({ method: "GET", path: `${imagePath}/json` });
+    if (!isSuccessStatus(image.status)) return image;
+    const mutation = Effect.gen(function* () {
+      if (!buildBase) return yield* remove();
+      const { Config } = yield* parseEngineJson(image, ctx, "removeArtifact").pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(LabeledImage)),
+        mapFailures(
+          () =>
+            new ProviderInternalError({
+              providerId: ctx.providerId,
+              operation: "removeArtifact",
+              message: `Image ${reference} returned an invalid inspection.`,
+              remediation: ctx.remediation,
+            }),
+        ),
+      );
+      const store = Config?.Labels?.[BUILT_ARTIFACT_STORE_LABEL];
+      // The name says which store's build gave it. An image that store did not build must outlive it.
+      if (store !== undefined && normalizeImageRef(reference).startsWith(`${BUILT_ARTIFACT_PREFIX}${store}-`))
+        return yield* remove();
+      const detached = yield* detachBuildBaseName(request, reference);
+      return isSuccessStatus(detached.status) ? yield* remove() : detached;
+    });
+    return yield* authorize === undefined ? mutation : authorize(mutation);
+  }).pipe(mapFailures(mapRemovalError));
   if (response.status === 409) {
     const filters = JSON.stringify({ ancestor: [reference.replace(/^sha256:/u, "")] });
     const users = yield* request({

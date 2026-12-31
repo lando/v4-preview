@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
 import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
-import type { ForeignRecordRelease, InventoryGroup } from "@lando/container-runtime/provider-assembly";
+import type { InventoryGroup } from "@lando/container-runtime/provider-assembly";
 import { isPathWithin } from "@lando/paths";
 import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
@@ -28,7 +28,11 @@ import type {
 import { Effect, Result } from "effect";
 import { localAppliedRecord, scopeRuntimeSnapshot } from "../operations/data-root-scope.ts";
 import { appResourceMatcher, matchesAppPlanIdentity, ownershipMismatch } from "./app-plan-identity.ts";
-import { rootRecordEvidence, unclassifiedRecordEvidence } from "./engine-records.ts";
+import {
+  type ForgottenEngineRecords,
+  rootRecordEvidence,
+  unclassifiedRecordEvidence,
+} from "./engine-records.ts";
 import { refuseContradictoryOrphans } from "./orphan-ownership-refusal.ts";
 import { unrecordedWorkloadRefusal } from "./unrecorded-workloads.ts";
 
@@ -53,9 +57,12 @@ export type AppliedStateProvider = Pick<
   readonly forgetForeignRecords?: (
     root: AbsolutePath,
     appIds: ReadonlyArray<AppId>,
-  ) => Effect.Effect<ReadonlyArray<ForeignRecordRelease>, ProviderUnavailableError>;
+    current: EngineIdentity | undefined,
+    binding: "legacy" | "exact",
+  ) => Effect.Effect<ReadonlyArray<ForgottenEngineRecords>, ProviderUnavailableError>;
   /** The engine this provider is connected to, when it can prove one. */
   readonly readEngineIdentity?: Effect.Effect<EngineIdentity | undefined, ProviderError>;
+  readonly requiresStorageMarker?: Effect.Effect<boolean, ProviderError>;
   readonly canCleanupOwnedResources?: Effect.Effect<boolean, ProviderError>;
   readonly runtimeOnline?: Effect.Effect<boolean, ProviderError>;
   readonly runtimeStatus?: Effect.Effect<ProviderStatus, ProviderError>;
@@ -251,12 +258,16 @@ const providerRecordEvidence = (
   plans: ReadonlyArray<AppliedAppPlan>,
 ) =>
   Effect.gen(function* () {
-    const current = yield* provider.readEngineIdentity ?? Effect.succeed(undefined);
+    const current = runtimeObserved
+      ? yield* provider.readEngineIdentity ?? Effect.succeed(undefined)
+      : undefined;
     const groups = yield* provider.ownershipGroups?.(root) ?? Effect.succeed(undefined);
     return rootRecordEvidence({
       root,
       runtimeObserved,
       current,
+      requiresStorageMarker:
+        runtimeObserved && (yield* provider.requiresStorageMarker ?? Effect.succeed(false)),
       plans: plans.filter((plan) => plan.provider === provider.id && plan.identity?.appRoot === root),
       groups: groups ?? [],
     });

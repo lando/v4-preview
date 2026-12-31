@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
 import { NoProviderInstalledError } from "@lando/sdk/errors";
-import { AbsolutePath, type VolumeInfo } from "@lando/sdk/schema";
+import { AbsolutePath, type SnapshotInfo, type VolumeInfo } from "@lando/sdk/schema";
 import {
   DataMover,
   FileSystem,
@@ -30,7 +30,7 @@ import { scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
 import { acceleratedPlan, app, recoveryHarness } from "./accelerated-start-recovery-support.ts";
 import { emptySnapshots, ownedNativeSnapshot } from "./data-mover-support.ts";
-import { makeHarness } from "./start-progress-topology-support.ts";
+import { byTag, makeHarness } from "./start-progress-topology-support.ts";
 
 test.each([
   false,
@@ -156,11 +156,59 @@ test.each([
   }
 });
 
+test("snapshot-only destroy refuses an unbound legacy snapshot without removing it", async () => {
+  const verified = ownedNativeSnapshot(app).snapshot;
+  const snapshot: SnapshotInfo = {
+    ...verified,
+    id: "legacy",
+    native: {
+      provider: "lando",
+      id: "legacy",
+      digest: verified.digest,
+      sizeBytes: verified.sizeBytes,
+      format: "native",
+    },
+  };
+  let removed = false;
+  const harness = makeHarness({
+    resolveAppliedPlan: () => Effect.succeed(undefined),
+    providerOverrides: {
+      inspectVolumeSnapshot: () => Effect.die("An unbound legacy snapshot must not be inspected."),
+    },
+  });
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem;
+      return yield* destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
+        Effect.result,
+        Effect.provideService(FileSystem, {
+          ...fs,
+          exists: (path) => (path === app.root ? Effect.succeed(false) : fs.exists(path)),
+        }),
+        Effect.provideService(DataMover, {
+          ...emptySnapshots,
+          listSnapshots: () => Effect.succeed([snapshot]),
+          removeSnapshot: () =>
+            Effect.sync(() => {
+              removed = true;
+            }),
+        }),
+      );
+    }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "DataTransferError" },
+  });
+  expect(removed).toBe(false);
+  expect(byTag(harness.events, "pre-destroy")).toEqual([]);
+  expect(byTag(harness.events, "post-destroy")).toEqual([]);
+});
+
 test("snapshot-only destroy prepares its idle owner before removing native snapshots", async () => {
   let preparations = 0;
   let removed = false;
-  let present = false;
-  const { snapshot, inspectVolumeSnapshot } = ownedNativeSnapshot(app, () => present && preparations === 1);
+  const { snapshot, inspectVolumeSnapshot } = ownedNativeSnapshot(app, () => preparations === 1);
   const harness = makeHarness({
     resolveAppliedPlan: () => Effect.succeed(undefined),
     providerOverrides: {
@@ -176,7 +224,7 @@ test("snapshot-only destroy prepares its idle owner before removing native snaps
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem;
-      const purge = destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
+      return yield* destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
         Effect.provideService(FileSystem, {
           ...fs,
           exists: (path) => (path === app.root ? Effect.succeed(false) : fs.exists(path)),
@@ -191,13 +239,6 @@ test("snapshot-only destroy prepares its idle owner before removing native snaps
             }),
         }),
       );
-      expect(yield* purge.pipe(Effect.result)).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "DataTransferError" },
-      });
-      expect(removed).toBe(false);
-      present = true;
-      return yield* purge;
     }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
   );
   expect(result.snapshotsRemoved).toBe(1);

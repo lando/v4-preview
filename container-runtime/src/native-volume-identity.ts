@@ -4,8 +4,9 @@ import { AbsolutePath, type AppId, type PortablePath, VolumeIdentity } from "@la
 import type { ExecResult, ProviderError } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import type { DataPlaneApiClient } from "./data-plane.ts";
-import { dockerEngineIdentity } from "./engine-identity.ts";
+import { dockerEngineIdentity, isPodmanCompat } from "./engine-identity.ts";
 import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
+import { makePodmanStorageIdentity } from "./podman/storage-identity.ts";
 import { VOLUME_WITNESS_MOUNT, volumeWitnessCommand } from "./volume-witness-helper.ts";
 
 export const NativeVolumeSchema = Schema.Struct({
@@ -78,8 +79,11 @@ export const volumeCoordinationKey = Effect.fnUntraced(
           volumeObservationFailure(provider.providerId, "observeVolume", { status: info.status }),
         );
       const daemon = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(info.body);
-      // Podman's compatibility ID changes on every request; the engine fingerprint does not.
-      const engine = dockerEngineIdentity(daemon, "");
+      // Preserve endpoint-based locks and receipts above. Without an endpoint, Podman's
+      // random compatibility ID is not a safe coordination key.
+      const engine = isPodmanCompat(daemon)
+        ? yield* makePodmanStorageIdentity(provider.api, "", { providerId: provider.providerId }).read()
+        : dockerEngineIdentity(daemon, "");
       if (engine !== undefined) return JSON.stringify([engine.fingerprint, name]);
     }
     return undefined;

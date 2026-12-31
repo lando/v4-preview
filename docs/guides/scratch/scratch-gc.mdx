@@ -25,7 +25,7 @@ lando scratch:gc
 lando scratch:list
 ```
 
-`lando scratch:gc` is the alias of `apps:scratch:gc`. The report prints how many scratch ids it inspected, then lists the candidate ids `--prune` would remove, then the `reaped` and `errors` counts. With `--format=json` the same report is the `inspected`, `candidates`, `reaped`, and `errors` fields. When Lando leaves a replaced volume or a container in place, `skipped` lists it with the reason, and its scratch stays a candidate.
+`lando scratch:gc` is the alias of `apps:scratch:gc`. The report prints how many scratch ids it inspected, then lists the candidate ids `--prune` would remove, then the `reaped` and `errors` counts. With `--format=json` the same report is the `inspected`, `candidates`, `reaped`, and `errors` fields. `reaped` lists only the ids Lando finished cleaning up. When Lando leaves a container or volume in place, `skipped` lists it with the reason, and its scratch stays a candidate.
 
 Without `--prune`, Lando only inspects and reports scratch state. Provider resources, scratch directories, and registry entries stay unchanged.
 
@@ -43,13 +43,17 @@ Warning: `--prune` deletes. Run the dry run above first and read the candidate l
 lando scratch:gc --prune
 ```
 
-`--prune` removes orphaned scratch ids: provider resources, the scratch directory, saved build output, and the registry entry. Each provider resource is deleted through the provider that owns it, matched by scratch identity; a volume goes only if the generation Lando observed still matches at delete time. Anything that doesn't match stays put.
+`--prune` removes orphaned scratch ids: provider resources, the scratch directory, saved build output, and the registry entry. Each provider resource is deleted through the provider that owns it, matched by scratch identity; a volume goes only if the generation Lando observed still matches at delete time. Anything that doesn't match stays put. For example, when `docker` and `podman` connect to the same Podman socket, neither removes an orphan labeled for the other.
 
-When a saved scratch plan is available, pruning can run its teardown steps. If Lando cannot verify approval for a host step, it warns and stops running steps for that event. Cleanup continues even when a step fails.
+Pruning runs a scratch's teardown steps only when its saved plan matches Lando's record that the scratch was applied on the connected engine. A saved plan without that record runs no steps and doesn't make a provider the owner. If Lando cannot verify approval for a host step, it warns and stops running steps for that event. Cleanup continues even when a step fails.
 
-Prune is safe to repeat. A second `--prune` should report no remaining work. A scratch app that is still starting holds its own lock, so GC waits for that start to finish, checks the id again, and leaves it alone once it is running.
+Prune is safe to repeat. After a run that reaped every candidate, a second `--prune` finds nothing left to do. An id with `skipped` entries stays a candidate, and repeating the prune leaves it in place until you fix the reason. A scratch app that is still starting holds its own lock, so GC waits for that start to finish, checks the id again, and leaves it alone once it is running.
 
 If a provider scan or removal fails, GC reports the failure instead of treating the scan as empty. Fix the cause, then run it again.
+
+Lando also leaves a container or volume when it can't confirm which provider created it. This can happen when two providers connect to the same store and the one that created the resource isn't available or is connected somewhere else. `skipped` lists the resource with the reason `owning provider could not be verified`. The id isn't in `reaped`, and its scratch directory and records stay so a later run can finish the job. Start or reconnect the provider that started the scratch, then run `lando scratch:gc --prune` again. That gives Lando a chance to confirm the resource, but it isn't a guarantee. A resource Lando still can't tie to a provider stays in `skipped`, because Lando doesn't guess an owner.
+
+A provider label on a container doesn't settle ownership when the scratch also has records from an engine Lando can't verify, because older scratch containers could carry a label set in the Landofile. A volume's full set of ownership labels does identify its provider.
 
 Orphans include:
 
@@ -69,9 +73,19 @@ lando scratch:destroy <id>
 
 If Lando has to leave one of its containers in place, the command fails and keeps the scratch app. The error names the container and why it stayed. Fix that, then run the command again.
 
-If `lando scratch:gc --prune` or `lando poweroff` skips a scratch because it belongs to a different engine, reconnect to the recorded engine to destroy it there.
+If `lando scratch:gc --prune` or `lando poweroff` skips a scratch because it belongs to a different engine, reconnect to the recorded engine to destroy it there. Neither command drops another engine's records. Only `lando scratch:destroy <id>` can.
 
-If that engine is gone, `lando scratch:destroy <id>` cleans up on the current engine and removes the local record. `LANDO_SCRATCH_RESOURCES_MAY_REMAIN` warns that the scratch named in `context.scratch` may still have resources on the old engine. If you reconnect later, run `lando scratch:gc` to list orphans, then `lando scratch:gc --prune` to remove verified scratch containers and volumes.
+If that engine is gone, what `lando scratch:destroy <id>` does depends on the provider.
+
+On a Docker engine, it cleans up on the current engine and removes the local record.
+
+On Podman (the `lando` and `podman` providers, and `docker` when it connects to Podman), Lando identifies the store by its [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker). If the scratch's record carries a marker and Lando can't read one from the connected store, the command refuses and keeps the scratch. A missing marker doesn't prove a different store. If Lando is connected to the wrong store, reconnect to the original one. If the original store lost its marker, reconnecting doesn't bring it back and the scratch stays.
+
+Otherwise, when the connected store has a different marker, or the record predates the marker, the command drops that record without stopping or removing what it named. Being connected doesn't make a store the scratch's owner. Lando then removes its own state for the scratch: its saved route definition, then the managed instance directory and the entry in `lando scratch:list`. The directory and the entry go last. If an earlier step fails, the scratch stays listed and you can run the command again. A router that is still running [may serve those routes until it reloads](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider). The folder you forked or mounted stays as it is. A forgotten plan can't prove ownership, so it can't authorize the Landofile's [teardown steps](./fork-existing-app.mdx#run-landofile-events-in-a-fork) and they don't run for it.
+
+That record is all the command forgets. If the connected store's own records verify containers or volumes as this scratch's, the same command can still remove them. Pass `--keep-volumes` to keep the volumes.
+
+`LANDO_SCRATCH_RESOURCES_MAY_REMAIN` warns that the scratch named in `context.scratch` may still have resources on the old engine. If you reconnect later, run `lando scratch:gc` to list orphans, then `lando scratch:gc --prune` to remove verified scratch containers and volumes.
 
 Destroying a scratch app keeps the newest image Lando built for each of its services for up to seven days, the same way `lando destroy` does. The next scratch app of the same stack reuses those images instead of building them again.
 

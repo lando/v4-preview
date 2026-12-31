@@ -1,13 +1,14 @@
 import { expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { appliedPlanPath, makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { preflightDataRootPurge } from "@lando/container-runtime/data-root-purge";
 import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
-import { dockerEngineIdentity } from "@lando/container-runtime/engine-identity";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
+import { makeResourceOwnershipStore } from "@lando/container-runtime/provider-assembly";
 import { preflightRecordedPurge } from "@lando/container-runtime/purge-placement";
-import { makeLandoPaths } from "@lando/paths";
+import { makeLandoPaths, runtimeLayoutPaths } from "@lando/paths";
 import { plugin as providerLando } from "@lando/provider-lando";
 import {
   ProviderUnavailableError,
@@ -15,8 +16,10 @@ import {
   UninstallResourceCleanupError,
 } from "@lando/sdk/errors";
 import type { LandoPluginModule, ProviderPurgeHook } from "@lando/sdk/plugins";
-import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { AbsolutePath, AppId, type AppliedAppPlan, ProviderId, appIdentityKey } from "@lando/sdk/schema";
+import { makePluginStateStore } from "@lando/state-store/plugin";
+import { makeStateStore } from "@lando/state-store/service";
+import { DateTime, Effect } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import type { PurgeEngineReport } from "../../src/install/purge-engine-report.ts";
 import { makePrepareUninstallCleanup, providerPurgeHooks } from "../../src/install/uninstall-discovery.ts";
@@ -42,7 +45,7 @@ test.each([200, 503])(
           { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
           {
             endpoint: "/fixture.sock",
-            identify: dockerEngineIdentity,
+            dialect: "docker",
             api: {
               info: Effect.succeed({ ID: "current" }),
               request: ({ method, path }) =>
@@ -364,6 +367,151 @@ test("a verified created machine with readable records proceeds when in-VM listi
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.skipIf(process.platform === "win32")(
+  "forgetting a reused machine's old storage sweeps only independently owned resources on the connected store",
+  async () => {
+    const root = makeProcessTestDir("lando-reused-");
+    const dataRoot = AbsolutePath.make(await mkdtemp(join(root, "data-")));
+    const endpoint = runtimeLayoutPaths(dataRoot, "darwin").providerSocketPath;
+    await mkdir(dirname(endpoint), { recursive: true });
+    await writeOwnedMachine(dataRoot, false);
+    const ctx = { providerId: "lando", env: {}, remediation: "Retry" };
+    const volume = (uuid: string) => ({
+      Name: "lando-storage-identity-v1",
+      Driver: "local",
+      Options: null,
+      Labels: {
+        "dev.lando.storage-identity-version": "1",
+        "dev.lando.storage-identity": uuid,
+      },
+    });
+    const engineIdentity = await Effect.runPromise(
+      makePodmanStorageIdentity(
+        {
+          request: () =>
+            Effect.succeed({
+              status: 200,
+              body: JSON.stringify(volume("11111111-1111-4111-8111-111111111111")),
+            }),
+        },
+        endpoint,
+        ctx,
+      ).read(),
+    );
+    if (engineIdentity === undefined) throw new Error("Expected a recorded engine identity");
+    const plans = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
+    const paths = makeLandoPaths({ userDataRoot: dataRoot });
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(paths.pluginStateDir("@lando/provider-lando")),
+      access,
+    );
+    const appRoot = AbsolutePath.make(join(root, "app"));
+    const ownerKey = appIdentityKey("owner", appRoot);
+    const appId = AppId.make("app");
+    const providerId = ProviderId.make("lando");
+    const plan: AppliedAppPlan = {
+      id: appId,
+      name: "app",
+      slug: "app",
+      root: appRoot,
+      identity: { appRoot, ownerKey },
+      provider: providerId,
+      services: {},
+      stores: [],
+      routes: [],
+      fileSync: [],
+      metadata: { resolvedAt: DateTime.makeUnsafe(0), source: "test", runtime: 4 },
+      extensions: {},
+      engineIdentity,
+    };
+    await Effect.runPromise(plans.persistAppliedPlan(state, plan));
+    const inventory = makeResourceOwnershipStore("lando", state, engineIdentity);
+    await Effect.runPromise(
+      inventory.recordAdoption(
+        appRoot,
+        {
+          previousAppId: appId,
+          dataRoot,
+          receipts: [
+            {
+              kind: "network",
+              nativeName: "legacy",
+              nativeId: "legacy",
+              providerId,
+              appId,
+              appRoot,
+              dataRoot,
+            },
+          ],
+        },
+        [],
+      ),
+    );
+    const owners = {
+      "dev.lando.app": appId,
+      "dev.lando.app-root": appRoot,
+      "dev.lando.owner": ownerKey,
+      "dev.lando.provider": providerId,
+    };
+    const networks = new Map<string, Readonly<Record<string, string>>>([
+      ["legacy", owners],
+      ["owned", { ...owners, "dev.lando.data-root": dataRoot }],
+    ]);
+    const server = Bun.serve({
+      unix: endpoint,
+      fetch(request) {
+        const url = new URL(request.url);
+        const path = url.pathname;
+        if (path.endsWith("/volumes/lando-storage-identity-v1"))
+          return Response.json(volume("22222222-2222-4222-8222-222222222222"));
+        if (path.endsWith("/volumes")) return Response.json({ Volumes: null });
+        if (path.endsWith("/networks")) {
+          const scoped = url.searchParams.get("filters")?.includes("dev.lando.data-root=") ?? false;
+          return Response.json(
+            [...networks.keys()].filter((id) => !scoped || id === "owned").map((Id) => ({ Id })),
+          );
+        }
+        if (path.includes("/networks/")) {
+          const id = path.split("/").at(-1) ?? "";
+          const Labels = networks.get(id);
+          if (Labels === undefined) return new Response(null, { status: 404 });
+          if (request.method === "DELETE") {
+            networks.delete(id);
+            return new Response(null, { status: 204 });
+          }
+          return Response.json({ Id: id, Name: id, Labels });
+        }
+        return Response.json([]);
+      },
+    });
+    try {
+      const prepare = makePrepareUninstallCleanup(
+        providerPurgeHooks([providerLando]),
+        missingRuntime,
+        "darwin",
+        {
+          hostEnv: {},
+        },
+      );
+      const built = await prepare(dataRoot, join(root, "cache"));
+      expect(built.claims?.map(({ kind }) => kind).sort()).toEqual(["applied-plan", "inventory"]);
+      const id = built.claims?.[0]?.id ?? "";
+      const waived = await prepare(dataRoot, join(root, "cache"), [id]);
+      const detail = await waived.cleanup();
+      expect(waived.forgotten?.().map(({ engine }) => engine)).toEqual([engineIdentity.fingerprint]);
+      expect(detail).toContain(`${engineIdentity.endpoint} (${id})`);
+      expect(await Effect.runPromise(plans.loadAppliedPlanStrict(state, appId))).toBeUndefined();
+      expect(await Effect.runPromise(inventory.load(appRoot))).toBeUndefined();
+      expect([...networks.keys()]).toEqual(["legacy"]);
+    } finally {
+      server.stop(true);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test("another provider hook still reports unverifiedClaims and forgotten engines on a created VM", async () => {
   const root = makeProcessTestDir("lando-uninstall-credited-vm-");

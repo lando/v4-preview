@@ -80,7 +80,8 @@ export const AdoptionBatch = Schema.Struct({
 export type AdoptionBatch = typeof AdoptionBatch.Type;
 
 export const RESOURCE_OWNERSHIP_NAMESPACE = "resource-ownership";
-export const RESOURCE_OWNERSHIP_VERSION = 4;
+/** v5 fences storage-backed Podman claims from older readers that could fall back to the endpoint. */
+export const RESOURCE_OWNERSHIP_VERSION = 5;
 
 /**
  * Records written against one engine. `engine` is absent on the single group a provider with no

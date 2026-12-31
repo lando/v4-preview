@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dataHelperImage } from "@lando/container-runtime/data-plane";
+import { APP_LABEL } from "@lando/container-runtime/labels";
 import * as BunDataMover from "@lando/data-mover/service";
 import { makePluginStateStore } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
@@ -21,7 +22,11 @@ import {
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
-import { makeAppPlanFixture, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
+import {
+  makeAppPlanFixture,
+  makeExecutableAppPlanFixture,
+  makeTestRuntimeProviderRegistry,
+} from "@lando/sdk/test";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { withPhysicalVolumeLock } from "@lando/state-store/volume-lock";
 import { Effect, Layer, Queue, Stream } from "effect";
@@ -51,6 +56,8 @@ export const snapshotFixture = Effect.fnUntraced(function* (live: LiveProviderSo
   if (live === undefined)
     throw new TypeError("Native snapshots require an answering LANDO_TEST_PODMAN_SOCKET");
   const { socketPath } = live;
+  const suffix = crypto.randomUUID();
+  const preparationApp = AppId.make(`snaprt-prep-${suffix}`);
   const root = yield* Effect.acquireRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "lando-vol-snapshot-roundtrip-"))),
     (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
@@ -79,10 +86,13 @@ export const snapshotFixture = Effect.fnUntraced(function* (live: LiveProviderSo
         podmanApi: {
           ...api,
           // A first helper normally sweeps stale helpers across the shared engine.
-          request: (input) =>
-            input.path.startsWith("/containers/json") && !decodeURIComponent(input.path).includes('"volume":')
-              ? Effect.die(new RangeError("Only volume-scoped helper discovery is permitted"))
-              : send(input),
+          request: (input) => {
+            if (!input.path.startsWith("/containers/json")) return send(input);
+            const filter = decodeURIComponent(input.path);
+            return filter.includes('"volume":') || filter.includes(`"${APP_LABEL}=${preparationApp}"`)
+              ? send(input)
+              : Effect.die(new RangeError("Only fixture-scoped container discovery is permitted"));
+          },
         },
         appliedPlanState: makePluginStateStore(
           makeTestStateStore().service,
@@ -92,7 +102,19 @@ export const snapshotFixture = Effect.fnUntraced(function* (live: LiveProviderSo
       }),
     ),
   );
-  const suffix = crypto.randomUUID();
+  // Fresh apply may initialize the storage marker. Use an empty plan so this never starts
+  // a service or creates an app volume, even when CI provides a brand-new Podman store.
+  yield* base.apply(
+    makeExecutableAppPlanFixture({
+      id: preparationApp,
+      root: AbsolutePath.make(root),
+      provider: ProviderId.make(base.id),
+      services: {},
+      stores: [],
+      networking: { perAppBridge: null },
+    }),
+    { reconcile: false },
+  );
   const app = AppId.make(`snaprt-${suffix}`);
   const store = `snaprt-data-${suffix}`;
   const volume = { app, store };

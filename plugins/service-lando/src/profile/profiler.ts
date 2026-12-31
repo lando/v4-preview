@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
+import { observeEnginePlacement } from "@lando/sdk/engine-placement";
 import { AppNotRunningError } from "@lando/sdk/errors";
 import { RuntimeProviderRegistry, UserAppResolver } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
@@ -71,7 +71,7 @@ const findProfiler = Effect.fn("Profile.findProfiler")(function* () {
     });
   }
   const provider = yield* registry.select(plan);
-  const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [plan] });
+  const mismatch = yield* observeEnginePlacement({ provider, kind: "user", records: [plan] });
   if (mismatch !== undefined) return yield* mismatch;
   const service = profiler.name;
   const target = { app: plan.id, service, plan };

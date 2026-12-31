@@ -152,7 +152,7 @@ const makeFakeApi = (options: FakeApiOptions = {}) => {
     return { status: 500, body: '{"message":"unexpected request"}' };
   };
   const api = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: ({ method, path }: DockerHttpRequest) => {
       requests.push(`${method} ${path}`);
       return Effect.succeed(responseFor(method, path));

@@ -1,5 +1,5 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { type ProviderInternalError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
   type AbsolutePath,
@@ -58,7 +58,11 @@ export const makeResourceOwnershipStore = (
   providerId: string,
   state?: PluginStateStore,
   engine?: EngineIdentity,
+  exact?: {
+    readonly confirm?: Effect.Effect<void, ProviderUnavailableError | ProviderInternalError>;
+  },
 ) => {
+  const binding = exact === undefined ? "legacy" : "exact";
   const writes = makeUnchangedWriteCheck(Inventory);
   const open = (key: string) =>
     state === undefined
@@ -74,6 +78,7 @@ export const makeResourceOwnershipStore = (
             lock: "advisory",
             onCorrupt: "fail",
             onVersionMismatch: (raw, version): ResourceInventory => {
+              if (version === 4) return writes.migrated(Schema.decodeUnknownSync(Inventory)(raw));
               if (version === 1 || version === 2 || version === 3)
                 return writes.migrated(migrateLegacyInventory(raw));
               throw new StateStoreError({
@@ -105,7 +110,7 @@ export const makeResourceOwnershipStore = (
       : load(root).pipe(
           Effect.map((inventory) => {
             if (inventory === undefined) return undefined;
-            const owned = ownedGroups(inventory, engine);
+            const owned = ownedGroups(inventory, engine, binding);
             return {
               resources: owned.flatMap((group) => group.resources),
               adoptions: owned.flatMap((group) => group.adoptions ?? []),
@@ -116,11 +121,16 @@ export const makeResourceOwnershipStore = (
     state === undefined
       ? Effect.succeed<readonly InventoryGroup[]>([])
       : load(root).pipe(
-          Effect.map((inventory) => (inventory === undefined ? [] : foreignGroups(inventory, engine))),
+          Effect.map((inventory) =>
+            inventory === undefined ? [] : foreignGroups(inventory, engine, binding),
+          ),
         );
   const prepare = Effect.fn("ResourceOwnership.prepare")(function* (
     plan: AppPlanBase,
     previous?: AppPlanBase,
+    authorize?: (
+      inventory: ResourceInventory | undefined,
+    ) => Effect.Effect<EngineIdentity, ProviderUnavailableError | ProviderInternalError>,
   ) {
     const owner = planAppIdentity(plan);
     const root = owner.appRoot;
@@ -163,11 +173,18 @@ export const makeResourceOwnershipStore = (
       resources.push(...resourcesForPlan(attempt));
     }
     const bucket = yield* open(inventoryKey(root));
-    yield* bucket
+    return yield* bucket
       .mutate((current) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           if (current !== null) validate(current, root, providerId);
-          const groups = mergePlanGroups({ groups: current?.groups ?? [], engine, resources, plan });
+          const identity = authorize === undefined ? engine : yield* authorize(current ?? undefined);
+          const groups = mergePlanGroups({
+            groups: current?.groups ?? [],
+            engine: identity,
+            binding: authorize === undefined ? binding : "exact",
+            resources,
+            plan,
+          });
           const next = {
             appRoot: root,
             ownerKey: owner.ownerKey,
@@ -176,12 +193,14 @@ export const makeResourceOwnershipStore = (
             groups,
           } satisfies ResourceInventory;
           return writes.unchanged(current, next)
-            ? { _tag: "Keep" as const, result: undefined }
-            : { _tag: "Set" as const, value: next, result: undefined };
+            ? { _tag: "Keep" as const, result: identity }
+            : { _tag: "Set" as const, value: next, result: identity };
         }),
       )
       .pipe(
-        mapFailures((cause) => ownershipFailure(providerId, cause)),
+        mapFailures((cause) =>
+          cause instanceof StateStoreError ? ownershipFailure(providerId, cause) : cause,
+        ),
         Effect.catchDefect((defect) =>
           Schema.is(ProviderUnavailableError)(defect) ? Effect.fail(defect) : Effect.die(defect),
         ),
@@ -223,8 +242,9 @@ export const makeResourceOwnershipStore = (
     root: AbsolutePath,
     resource: OwnedResource,
   ) {
+    if (exact?.confirm !== undefined) yield* exact.confirm;
     yield* mutateGroups(root, undefined, (groups) => ({
-      groups: retireGroupResource(groups, resource, engine),
+      groups: retireGroupResource(groups, resource, engine, binding),
       result: undefined,
     }));
   });
@@ -234,10 +254,26 @@ export const makeResourceOwnershipStore = (
     appIds: ReadonlyArray<AppId>,
   ) {
     if (engine === undefined) return [];
-    return yield* mutateGroups<ForeignRecordRelease[]>(root, [], (groups) =>
-      forgetForeignGroups(groups, engine, appIds),
-    );
+    return yield* mutateGroups<ForeignRecordRelease[]>(root, [], (groups) => {
+      const { groups: remaining, result } = forgetForeignGroups(groups, {
+        engine,
+        appIds,
+        binding: "legacy",
+      });
+      return {
+        groups: remaining,
+        result: result.flatMap((entry) =>
+          entry.engine === undefined ? [] : [{ engine: entry.engine, resources: entry.resources }],
+        ),
+      };
+    });
   });
+  /**
+   * Explicit Podman record retirement. `engine` is the freshly read fingerprint to keep, if any.
+   * With no verified marker there is no connected group to keep. This reads only local records.
+   */
+  const forgetUnverifiedStorageRecords = (root: AbsolutePath, appIds: ReadonlyArray<AppId>) =>
+    mutateGroups(root, [], (groups) => forgetForeignGroups(groups, { engine, appIds, binding: "exact" }));
   /**
    * Drops every record the store's own engine holds. Used only by an explicit decision to forget an
    * engine, never by cleanup: no resource is inspected, deleted, or claimed removed.
@@ -257,7 +293,7 @@ export const makeResourceOwnershipStore = (
         const existing = current === null ? undefined : validate(current, root, providerId);
         if (
           existing !== undefined &&
-          ownedGroups(existing, engine).some((group) =>
+          ownedGroups(existing, engine, binding).some((group) =>
             group.adoptions?.some(
               (entry) => entry.dataRoot === batch.dataRoot && entry.previousAppId === batch.previousAppId,
             ),
@@ -294,6 +330,7 @@ export const makeResourceOwnershipStore = (
     loadOwned,
     loadForeign,
     forgetForeign,
+    forgetUnverifiedStorageRecords,
     forgetEngine,
     prepare,
     retire,

@@ -354,12 +354,15 @@ describe("provider assembly", () => {
     );
 
     // Then: the hook is asked for the digest ref, and its unverified answer blocks the helper.
+    // The snapshot may read its placement marker, but it must not inspect or mutate any other resource.
     expect(pulled).toEqual([dataHelperImage.ref]);
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "ProviderInternalError", operation: "snapshotVolume" },
     });
-    expect(engine.requests).toEqual([]);
+    expect(engine.requests).toEqual([
+      { method: "GET", operation: "storage.identity", path: "/volumes/lando-storage-identity-v1" },
+    ]);
   });
 
   test("a partial bring-down never runs afterContainers and keeps applied state for both dispositions", async () => {

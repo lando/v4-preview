@@ -29,7 +29,7 @@ const providerFor = (
   paths?: string[],
 ) => {
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (input) =>
       Effect.sync(() => paths?.push(input.path)).pipe(
         Effect.andThen(
@@ -184,7 +184,7 @@ test.each([
 ] as const)("Docker reports a %s container created parked as parked: %p", async (listState, parked) => {
   const labels = { "dev.lando.app": plan.id, "dev.lando.service": name, "dev.lando.parked": "true" };
   const api: DockerApiClient = {
-    info: Effect.succeed({}),
+    info: Effect.succeed({ ID: "fixture-docker" }),
     request: (input) =>
       Effect.succeed({
         status: 200,

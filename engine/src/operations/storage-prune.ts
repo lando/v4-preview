@@ -1,5 +1,6 @@
 import type { PruneStorageOptions, StoragePruneResult } from "@lando/sdk/app";
 import { annotateFailureContext } from "@lando/sdk/command-result";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import { planDataId } from "@lando/sdk/schema";
 import { EventService, StateStore } from "@lando/sdk/services";
@@ -17,7 +18,7 @@ import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";
 import { observePruneTarget } from "./storage-prune-observe.ts";
 import { type PendingSkip, type RemovedContainer, releaseCandidate } from "./storage-prune-recheck.ts";
-import type { Candidate, ListedVolume } from "./storage-prune-target.ts";
+import { type Candidate, type ListedVolume, owningEngine } from "./storage-prune-target.ts";
 
 type Removed = StoragePruneResult["removed"][number];
 type Outcome =
@@ -77,7 +78,24 @@ const removeCandidate = Effect.fnUntraced(function* (input: {
   // engine offers a generation-conditional delete, so a native Docker or Podman client that
   // replaces the volume between the last check and the engine's delete can still lose it.
   return yield* withHeldVolumesRemoved({
-    provider,
+    provider: {
+      ...provider,
+      removeVolume: (ref, generation) =>
+        owningEngine(provider).pipe(
+          Effect.flatMap((engine) =>
+            engine === candidate.identity.engine
+              ? provider.removeVolume(ref, generation)
+              : Effect.fail(
+                  new ProviderUnavailableError({
+                    providerId: provider.id,
+                    operation: "removeVolume",
+                    message: "The connected engine no longer matches the storage prune approval.",
+                    remediation: "Reconnect to the original engine and review the prune again.",
+                  }),
+                ),
+          ),
+        ),
+    },
     volumes: [
       { ref: { app: planDataId(plan), store: name, scope }, generation: candidate.identity.generation },
     ],
@@ -137,7 +155,11 @@ const keptRow = (
     case "removed-service":
     case "unheld":
       return approval === undefined
-        ? { ...reported, reason: "unproven", detail: "it is not a volume this Lando created" }
+        ? {
+            ...reported,
+            reason: "unproven",
+            detail: "its creation or storage engine identity was not proven",
+          }
         : { ...reported, reason: "not-approved" };
     default:
       return usage satisfies never;

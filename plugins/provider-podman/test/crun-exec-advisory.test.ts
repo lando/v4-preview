@@ -6,6 +6,7 @@ import { RuntimeProvider } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Stream } from "effect";
 import { withPing } from "./podman-api-fixtures.ts";
+import { podmanMarkerResponseFor } from "./provider-fixture.ts";
 
 const libpodInfo = (podman: string) => ({
   version: { Version: podman },
@@ -59,9 +60,10 @@ const providerFor = (info: unknown) =>
           info: Effect.succeed(info),
           request: (request) =>
             Effect.succeed(
-              request.method === "POST" && request.path.endsWith("/exec")
-                ? { status: 201, body: JSON.stringify({ Id: "exec-1" }) }
-                : { status: 200, body: JSON.stringify({ Running: false, ExitCode: 126 }) },
+              podmanMarkerResponseFor(request) ??
+                (request.method === "POST" && request.path.endsWith("/exec")
+                  ? { status: 201, body: JSON.stringify({ Id: "exec-1" }) }
+                  : { status: 200, body: JSON.stringify({ Running: false, ExitCode: 126 }) }),
             ),
           stream: (request) =>
             Stream.suspend(() => {

@@ -810,6 +810,7 @@ export function makeTestRuntime(options: TestRuntimeOptions = {}): TestRuntime {
     pruneScratch: () => Effect.void,
     prepareScratch: () =>
       Effect.succeed({
+        hasServices: false,
         stop: Effect.succeed(false),
         destroy: Effect.succeed({ removed: false, skipped: [] }),
       }),

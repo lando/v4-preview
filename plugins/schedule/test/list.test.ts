@@ -24,7 +24,12 @@ import { TestClock } from "effect/testing";
 import { buildScheduleListDocument, spec } from "../src/commands/list.ts";
 import { scheduleStatePath } from "../src/scheduler-argv.ts";
 import type { ScheduleListResult } from "../src/schemas.ts";
-import { APPLIED_APP_ROOT, type AppliedJob, scheduleAppPlan } from "./applied-plan-fixture.ts";
+import {
+  APPLIED_APP_ROOT,
+  type AppliedJob,
+  scheduleAppPlan,
+  storageIdentity,
+} from "./applied-plan-fixture.ts";
 
 const appRoot = AbsolutePath.make("/tmp/schedule-list");
 const appliedJobs: ReadonlyArray<AppliedJob> = [
@@ -80,6 +85,8 @@ interface Fixture {
   readonly run?: "running" | "exited" | "created";
   readonly inspectFails?: boolean;
   readonly selectFails?: boolean;
+  readonly replacedEngine?: boolean;
+  readonly idleEngine?: boolean;
   /** The record the sidecar holds; absent as in a sidecar whose scheduler never started. */
   readonly record?: string;
   readonly copy?: "missing" | "stalls" | "replaced" | "removed";
@@ -103,6 +110,9 @@ const list = async (fixture: Fixture = {}) => {
   const copies: Array<{ readonly target: ExecTarget; readonly path: string }> = [];
   const plan = scheduleAppPlan({
     root: appRoot,
+    ...(fixture.replacedEngine === true || fixture.idleEngine === true
+      ? { recordedEngine: storageIdentity("a") }
+      : {}),
     services: [
       { name: "web", environment: { DB_PASSWORD: PLAN_SECRET } },
       {
@@ -116,6 +126,19 @@ const list = async (fixture: Fixture = {}) => {
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
     id: "lando",
+    ...(fixture.replacedEngine === true
+      ? {
+          engineIdentity: storageIdentity("a"),
+          readEngineIdentity: Effect.succeed(storageIdentity("b")),
+        }
+      : {}),
+    ...(fixture.idleEngine === true
+      ? {
+          getStatus: Effect.succeed({ state: "idle" as const }),
+          ensureReady: Effect.die("schedule:list must never start the runtime"),
+          readEngineIdentity: Effect.succeed(undefined),
+        }
+      : {}),
     inspect: (target) => {
       calls.push(`inspect:${target.service}`);
       if (fixture.inspectStalls === true) return stall;
@@ -340,6 +363,22 @@ describe("schedule:list", () => {
       scheduler: { state: "unavailable", detail: "The runtime is not running." },
     });
     expect(calls).toEqual(["appliedPlansFor", "select"]);
+  });
+
+  test("a replaced engine leaves applied schedule state visible without reading foreign history", async () => {
+    const { job, copies } = await list({ replacedEngine: true });
+
+    expect(job("sync")).toMatchObject({ applied: "current", scheduler: { state: "unavailable" } });
+    expect(job("sync")).not.toHaveProperty("lastRun");
+    expect(copies).toEqual([]);
+  });
+
+  test("an idle engine leaves applied schedule state visible without suggesting retirement", async () => {
+    const { job, copies } = await list({ idleEngine: true });
+
+    expect(job("sync")).toMatchObject({ applied: "current", scheduler: { state: "unavailable" } });
+    expect(job("sync")?.scheduler?.remediation).not.toContain("lando destroy");
+    expect(copies).toEqual([]);
   });
 
   test("a sidecar created but never started has no history and no read error", async () => {

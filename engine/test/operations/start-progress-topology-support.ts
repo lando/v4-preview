@@ -12,6 +12,7 @@ import {
   AppId,
   type AppPlan,
   type AppPlanBase,
+  type AppRouteOwner,
   LoadScopedLandofile,
   type ProviderCapabilities,
   ProviderId,
@@ -180,6 +181,8 @@ export const makeHarness = (
     readonly disposeFileSyncTargets?: RuntimeProviderShape["disposeFileSyncTargets"];
   } = {},
 ) => {
+  const removeRoutes = (owner: AppRouteOwner) =>
+    Effect.sync(() => options.onRemoveRoutes?.()).pipe(Effect.andThen(TestRouterService.removeRoutes(owner)));
   const redaction = makeRedactionService();
   const plannedApp = options.plannedApp ?? plan;
   const stateStore = options.stateStore ?? makeTestStateStore();
@@ -508,10 +511,8 @@ export const makeHarness = (
           TestRouterService.applyRoutes(routes, owner).pipe(
             Effect.tap(() => options.afterApplyRoutes ?? Effect.void),
           ),
-        removeRoutes: (owner) =>
-          Effect.sync(() => options.onRemoveRoutes?.()).pipe(
-            Effect.andThen(TestRouterService.removeRoutes(owner)),
-          ),
+        removeRoutes,
+        removeRouteFiles: removeRoutes,
       }),
     ),
     BunShellRunner.layer(() => {

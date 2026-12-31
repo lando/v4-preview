@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
 import type { EngineHttpRequest } from "@lando/container-runtime/engine-api";
-import { AbsolutePath, AppId, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { makePluginStateStore } from "@lando/engine/plugins/context-state";
+import { AbsolutePath, AppId, ProviderId, ServiceName, appliedPlanRecord } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
-import { makeRuntimeProvider } from "./provider-fixture.ts";
+import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
+import { persistAppliedPlan } from "../src/applied-state.ts";
+import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { makeRuntimeProvider, podmanMarkerResponseFor, seededPodmanEngine } from "./provider-fixture.ts";
 
 const plan = makeAppPlanFixture({
   id: AppId.make("shutdown-app"),
@@ -25,15 +30,29 @@ test.each(["destroy", "observed"] as const)(
   async (operation) => {
     // Given
     const calls: EngineHttpRequest[] = [];
+    const appliedPlanState = makePluginStateStore(
+      makeStateStore({ privateFileAccess: ownerOnlyFileAccess }),
+      AbsolutePath.make(makeProcessTestDir("podman-shutdown-")),
+      ownerOnlyFileAccess,
+    );
+    if (operation === "destroy") {
+      const engineIdentity = await Effect.runPromise(seededPodmanEngine());
+      await Effect.runPromise(
+        persistAppliedPlan(appliedPlanState, appliedPlanRecord({ ...plan, engineIdentity })),
+      );
+    }
     const provider = await Effect.runPromise(
       makeRuntimeProvider({
         platform: "linux",
         env: {},
         conflictDetector: () => Effect.void,
+        appliedPlanState,
         podmanApi: {
           info: Effect.succeed({ host: { arch: "x64" }, version: { Version: "6.0.0" } }),
           ping: Effect.void,
           request: (input) => {
+            const marker = podmanMarkerResponseFor(input);
+            if (marker !== undefined) return Effect.succeed(marker);
             calls.push(input);
             if (input.path.startsWith("/containers/json?"))
               return Effect.succeed({ status: 200, body: "[]" });
@@ -61,7 +80,7 @@ test.each(["destroy", "observed"] as const)(
     const receipt =
       operation === "destroy"
         ? await Effect.runPromise(
-            provider.bringDown({ app: plan.id, plan }, { containers: "remove", volumes: false }),
+            provider.bringDown({ app: plan.id }, { containers: "remove", volumes: false }),
           )
         : await Effect.runPromise(
             provider.bringDownObserved(

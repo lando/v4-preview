@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { migrateAppliedPlan } from "@lando/container-runtime/applied-state";
+import { withAppStorageActivation } from "@lando/container-runtime/provider-assembly";
 import { folderAppName, landofileNameSource } from "@lando/landofile/app-name";
 import type { DesiredAppTarget, UserAppResolution } from "@lando/landofile/app-resolution";
 import { OperationDiscovery, discoveryCwd, withDiscoveryCwd } from "@lando/landofile/operation-discovery";
@@ -790,31 +791,34 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     )
       yield* preflightGlobalPlacement;
     const provider = yield* providerRegistry.select(markedPlan).pipe(
-      Effect.tap((selected) => requireOwningEngine(selected, "scratch", [placement.plan])),
+      Effect.tap((selected) =>
+        requireOwningEngine(selected, "scratch", [placement.plan], "before-preparation"),
+      ),
       Effect.flatMap(prepareProvider),
+      Effect.tap((prepared) => requireOwningEngine(prepared, "scratch", [placement.plan])),
       mapFailures((cause) =>
         cause instanceof AppPlacementError
           ? cause
           : scratchAppError("start", `Unable to select a provider for scratch app ${scratchId}.`, cause),
       ),
     );
-    yield* writeCachedPlan(planCache, markedPlan);
-    // The pre-start event can build and run one-off containers, so compensation must know the plan.
-    recordPlan(markedPlan);
-    if (request.admitWorkspacePlan !== undefined) yield* request.admitWorkspacePlan(markedPlan);
-    yield* runScratchStartStep(markedPlan, hooks.preStart, hooks.inline);
-    const { plan: certifiedPlan, certificates } = yield* prepareServiceCertificates(markedPlan).pipe(
-      Effect.provide(context),
-      mapFailures((cause) =>
-        scratchAppError(
-          "start",
-          `Unable to prepare certificates for scratch app ${scratchId}: ${cause.message}`,
-          cause,
-        ),
-      ),
-    );
-    const credentialChanges = yield* Effect.scopedWith(
+    const start = Effect.scopedWith(
       Effect.fnUntraced(function* (scope) {
+        yield* writeCachedPlan(planCache, markedPlan);
+        // A pre-start step can build or run a one-off. The plan locates durable ownership for compensation.
+        recordPlan(markedPlan);
+        if (request.admitWorkspacePlan !== undefined) yield* request.admitWorkspacePlan(markedPlan);
+        yield* runScratchStartStep(markedPlan, hooks.preStart, hooks.inline);
+        const { plan: certifiedPlan, certificates } = yield* prepareServiceCertificates(markedPlan).pipe(
+          Effect.provide(context),
+          mapFailures((cause) =>
+            scratchAppError(
+              "start",
+              `Unable to prepare certificates for scratch app ${scratchId}: ${cause.message}`,
+              cause,
+            ),
+          ),
+        );
         const secrets = makeSecretCheck({ provider, app: certifiedPlan, scope });
         yield* secrets
           .changed({ plan: projectDebuggerOverlay(certifiedPlan, preparedOverlays), afterStop: false })
@@ -861,6 +865,15 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         ).pipe(Effect.provide(admissionContext), Effect.provideService(RouterService, router));
       }),
     );
+    const credentialChanges =
+      placement.plan !== undefined
+        ? yield* start
+        : yield* withAppStorageActivation(provider, markedPlan, Effect.result(start)).pipe(
+            mapFailures((cause) =>
+              scratchAppError("start", `Unable to verify storage for scratch app ${scratchId}.`, cause),
+            ),
+            Effect.flatMap(Effect.fromResult),
+          );
     return {
       id: scratchId,
       app: { kind: "scratch", id: scratchId, root: markedPlan.root },

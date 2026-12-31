@@ -405,7 +405,8 @@ test.each([
       else expect(failureOf(exit)).toBe(refusal);
       expect(ready).toBe(at === "built plan" || at === "runtime plan" || at === "registration");
       expect(f.applied).toHaveLength(at === "registration" ? 1 : 0);
-      expect(f.destroyed).toHaveLength(ready ? 1 : 0);
+      expect(f.destroyed).toHaveLength(at === "registration" ? 1 : 0);
+      if (at !== "registration") expect(f.nativeCalls).toEqual([]);
       expect(f.entries.size).toBe(0);
       expect(managed).not.toBe("");
       expect(existsSync(dirname(managed))).toBe(false);
@@ -831,7 +832,7 @@ test.each([
           message: expect.stringContaining("mount"),
         });
         expect(f.applied).toHaveLength(0);
-        expect(f.destroyed).toHaveLength(at === "built plan swap" ? 1 : 0);
+        expect(f.nativeCalls).toEqual([]);
       }
       expect(f.entries.size).toBe(0);
       const scratchDir = join(f.root, "scratch");

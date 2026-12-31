@@ -132,7 +132,7 @@ const withGpgHomeSeed = (invocation: ToolingInvocation): ToolingInvocation => ({
 /**
  * Runs the one-off with the start overlays a started service gets (GPG agent, SSH agent,
  * host-proxy, debugger), validated as start validates them, from the app's own relay workers.
- * Relays the step started for a stopped app are stopped again afterwards, except after a
+ * Unretained relays for a stopped app are stopped again afterwards, except after a
  * successful `pre-start`, whose launch adopts them (and stops them if it fails before that). A
  * host without the app runtime services (an embedding host or a test) runs it without overlays.
  */
@@ -169,7 +169,7 @@ const withStepOverlays = Effect.fnUntraced(function* <E, R>(
       },
     });
   });
-  const stop = cleanupAppWorkers(app, "stop");
+  const stop = cleanupAppWorkers(app, "stop-unretained");
   const handedOff = (result: ToolingEngineResult) =>
     input.event === "pre-start" && result.exitCode === 0 && handoff !== undefined;
   // A failed step keeps its own failure; a cleanup failure after the step is the step's.

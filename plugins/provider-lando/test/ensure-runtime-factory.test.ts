@@ -30,7 +30,7 @@ import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk
 import { Duration, Effect, Stream } from "effect";
 import { catatonitFixture, installCatatonitFixture } from "./fixtures/catatonit.ts";
 import { decodeNetworkCreate } from "./network-fixture.ts";
-import { makeRuntimeProvider } from "./provider-fixture.ts";
+import { makeRuntimeProvider, podmanMarkerResponse } from "./provider-fixture.ts";
 import { runScoped, runScopedExit } from "./scope-helpers.ts";
 import { installLinuxRuntimeFixture } from "./support/installed-runtime-fixture.ts";
 
@@ -128,6 +128,9 @@ const makeFakePodmanApi = (
     request: (request: PodmanHttpRequest) =>
       Effect.sync((): PodmanHttpResponse => {
         events.push(`api.request ${request.method} ${request.path}`);
+        if (request.method === "GET" && request.path === "/volumes/lando-storage-identity-v1") {
+          return podmanMarkerResponse();
+        }
         const containerMatch = request.path.match(/^\/containers\/([^/?]+)(?:\/([^?]+))?/u);
         const name = containerMatch === null ? "" : decodeURIComponent(containerMatch[1] ?? "");
         const action = containerMatch?.[2];
@@ -298,6 +301,7 @@ describe("provider-lando ensureRuntime factory wiring", () => {
   test("apply triggers ensureRuntime launch before bringUp", async () => {
     const events: string[] = [];
     await withRuntimeProvider(events, async (provider, tempDir) => {
+      events.length = 0;
       await runScoped(provider.apply(plan, { reconcile: true }));
       expect(new Uint8Array(await readFile(join(tempDir, "bin", "catatonit")))).toEqual(
         new Uint8Array(catatonitFixture().elf),

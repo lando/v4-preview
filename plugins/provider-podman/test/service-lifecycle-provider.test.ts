@@ -13,6 +13,7 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
 } from "@lando/sdk/schema";
 import type { ListFilter } from "@lando/sdk/services";
 import { makeAppliedAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
@@ -20,6 +21,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Cause, Effect, Exit } from "effect";
 import { persistAppliedPlan } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { podmanMarkerResponseFor, seededPodmanEngine } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("lifecycle-app");
@@ -54,6 +56,8 @@ const makeFakeApi = (response: EngineHttpResponse) => {
     info: Effect.succeed({ host: { arch: "x64" }, version: { Version: "6.0.0" } }),
     ping: Effect.void,
     request: (input) => {
+      const marker = podmanMarkerResponseFor(input);
+      if (marker !== undefined) return Effect.succeed(marker);
       calls.push(input);
       return Effect.succeed(response);
     },
@@ -69,7 +73,8 @@ const makeProvider = async (api: PodmanApiClient) => {
     AbsolutePath.make(stateDir),
     ownerOnlyFileAccess,
   );
-  await Effect.runPromise(persistAppliedPlan(state, plan));
+  const engineIdentity = await Effect.runPromise(seededPodmanEngine());
+  await Effect.runPromise(persistAppliedPlan(state, appliedPlanRecord({ ...plan, engineIdentity })));
   return Effect.runPromise(
     makeRuntimeProvider({
       podmanApi: api,

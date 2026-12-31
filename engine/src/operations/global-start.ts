@@ -42,6 +42,7 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
 import type { setupRouter } from "../lifecycle/routes.ts";
+import type { PreparedDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { type AdmittedGlobalStart, admitGlobalStart } from "./global-activation.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
 
@@ -63,7 +64,7 @@ export type GlobalStartError =
   | import("@lando/sdk/errors").RouteUrlBindingError
   | import("@lando/sdk/errors").CaError
   | import("@lando/sdk/services").FileSystemError
-  | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan>>
+  | Effect.Error<ReturnType<typeof installAndLoadGlobalPlan<never, never>>>
   | Effect.Error<ReturnType<typeof reconcileGlobalSiblings>>
   | Effect.Error<ReturnType<typeof setupRouter>>
   | ServiceNotReadyError
@@ -102,7 +103,7 @@ export const globalStart = Effect.fn("GlobalStart.start")(
     options: GlobalStartOptions = {},
   ): Effect.fn.Return<GlobalStartResult, GlobalStartError, GlobalStartServices> {
     const admission = yield* admitGlobalStart({ ...options, operation: "start" });
-    return yield* launchGlobalStart(admission, options.signal);
+    return yield* admission.activate(() => launchGlobalStart(admission, options.signal));
   },
   (effect, _options: GlobalStartOptions = {}) => withGlobalMutation(effect),
 );
@@ -110,11 +111,16 @@ export const globalStart = Effect.fn("GlobalStart.start")(
 export const launchGlobalStart: (
   admission: AdmittedGlobalStart,
   signal?: AbortSignal,
+  preparedOverlays?: PreparedDebuggerOverlay,
 ) => Effect.Effect<GlobalStartResult, GlobalStartError, GlobalStartServices> = Effect.fn(
   "GlobalStart.launch",
 )(
-  function* (admission: AdmittedGlobalStart, signal?: AbortSignal) {
-    const { loaded, router, preparedOverlays, verifyAdmission } = admission;
+  function* (
+    admission: AdmittedGlobalStart,
+    signal?: AbortSignal,
+    preparedOverlays?: PreparedDebuggerOverlay,
+  ) {
+    const { loaded, router, verifyAdmission } = admission;
     const events = yield* EventService;
 
     return yield* withGlobalLifecycleEvents(

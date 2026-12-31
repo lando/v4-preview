@@ -17,6 +17,8 @@ import { type GlobalResolution, readGlobalResolution } from "../global-app/resol
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { routeOwnerFromGlobalTeardown, routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
 import {
+  type RouteWithdrawalMode,
+  reconcileDestroyedOwnerNetworks,
   republishRetainedRoutes,
   settleRoutesTask,
   withdrawOwnerRoutes,
@@ -30,6 +32,7 @@ import { currentDataRoot, serviceInDataRoot } from "./data-root-scope.ts";
 import { withDestroyProgress } from "./destroy-progress.ts";
 import { removeGlobalResources, stopGlobalResources } from "./global-teardown-resources.ts";
 import { listLeftovers } from "./owned-containers.ts";
+import { isRecordOnlyInventory } from "./ownership-retirement.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { preflightStopApp, runStopPlan } from "./stop-internal.ts";
 import { unknownPlanServiceError } from "./unknown-service.ts";
@@ -46,12 +49,30 @@ export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(func
   const recorded = yield* registry.readAppliedPlanStrict({ id: AppId.make("global"), provider: providerId });
   const plans =
     recorded !== undefined && (recorded.identity?.appRoot ?? recorded.root) === root ? [recorded] : [];
-  const provider = yield* registry.select(providerId);
-  if (intent !== "destroy" || explicit === undefined) yield* requireOwningEngine(provider, "global", plans);
+  const selected = yield* registry.select(providerId);
+  // Stop must act on the same status that let its placement check defer an idle marker read.
+  const provider =
+    intent === "stop" ? { ...selected, getStatus: yield* Effect.cached(selected.getStatus) } : selected;
+  const explicitMismatch =
+    intent === "destroy" && explicit !== undefined && provider.readEngineIdentity !== undefined
+      ? yield* requireOwningEngine(provider, "global", plans, "before-preparation").pipe(Effect.result)
+      : undefined;
+  if (intent !== "destroy" || explicit === undefined)
+    yield* requireOwningEngine(provider, "global", plans, "before-preparation");
   const resourceOwnership = registry.resourceOwnership;
   const ownership = yield* resourceOwnership?.(providerId, root) ?? Effect.succeed(undefined);
-  if (intent === "destroy" && (ownership !== undefined || plans.length > 0))
+  if (
+    intent === "destroy" &&
+    explicitMismatch?._tag !== "Failure" &&
+    (plans.length > 0 ||
+      (ownership !== undefined &&
+        (explicit === undefined ||
+          provider.readEngineIdentity === undefined ||
+          !(yield* isRecordOnlyInventory(ownership)))))
+  ) {
     yield* prepareTeardownOwners([provider]);
+    if (explicit === undefined) yield* requireOwningEngine(provider, "global", plans);
+  }
   const observedProvider = {
     ...provider,
     appliedStateInventory: Effect.succeed({ plans, unreadable: [] }),
@@ -77,7 +98,13 @@ export const resolveGlobalTeardown = Effect.fn("GlobalApp.resolveTeardown")(func
   if (evidence.kind === "applied") yield* missingRootAppliedTarget(evidence.plan, root);
   const fileSystem = yield* FileSystem;
   const materialized = yield* fileSystem.exists(paths.distLandofile);
-  return { paths: { ...paths, root }, provider, evidence, materialized, explicit: explicit !== undefined };
+  return {
+    paths: { ...paths, root },
+    provider,
+    evidence,
+    materialized,
+    explicit: explicit !== undefined,
+  };
 });
 
 export type GlobalTeardown = Effect.Success<ReturnType<typeof resolveGlobalTeardown>>;
@@ -322,10 +349,6 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
     default:
       return options satisfies never;
   }
-  const work = removeGlobalResources(resolved, {
-    volumes: options.volumes,
-    removeState: options.removeState,
-  });
   const events = yield* EventService;
   const app = globalTeardownAppRef(resolved);
   const payload = {
@@ -342,15 +365,25 @@ export const executeGlobalTeardown = Effect.fn("GlobalApp.teardown")(function* (
     children: { fileSync: false, snapshots: false, provider: true, hostProxy: false, proxy: true },
     outcome: (mapped: { readonly outcome: DestroyAppOutcome }) => mapped.outcome,
     work: Effect.fnUntraced(function* (tree) {
+      const owner = routeOwnerFromGlobalTeardown(resolved);
+      const withdraw = Effect.fnUntraced(function* (mode: RouteWithdrawalMode) {
+        yield* tree.startTask("routes");
+        const withdrawal = yield* withdrawOwnerRoutes(owner, mode).pipe(
+          Effect.tapError(() => tree.failTask("routes")),
+        );
+        yield* settleRoutesTask(tree, withdrawal);
+        return withdrawal;
+      });
       yield* tree.startTask("provider");
-      const result = yield* work.pipe(Effect.tapError(() => tree.failTask("provider")));
+      const result = yield* removeGlobalResources(
+        resolved,
+        { volumes: options.volumes, removeState: options.removeState, purge: options.purge === true },
+        withdraw,
+      ).pipe(Effect.tapError(() => tree.failTask("provider")));
       yield* tree.completeTask("provider");
-      yield* tree.startTask("routes");
-      const withdrawal = yield* withdrawOwnerRoutes(routeOwnerFromGlobalTeardown(resolved)).pipe(
-        Effect.tapError(() => tree.failTask("routes")),
-      );
-      yield* settleRoutesTask(tree, withdrawal);
-      const receipt = { ...result, routes: withdrawal.kind };
+      if (result.routes === "withdrawn" && !result.recordOnly) yield* reconcileDestroyedOwnerNetworks(owner);
+      const routes = result.routes ?? (yield* withdraw("reconcile-networks")).kind;
+      const receipt = { ...result, routes };
       return {
         receipt,
         outcome: receipt.changed ? ("destroyed" as const) : ("unchanged" as const),

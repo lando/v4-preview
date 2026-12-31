@@ -76,7 +76,7 @@ The `docker-endpoint` check reports the endpoint in `context.endpoint` and what 
 
 Anyone who can reach an unencrypted TCP endpoint controls the engine and the machine it runs on. When a `plain` endpoint names a host other than `localhost` or a loopback IP address, `lando setup`, `lando start`, `lando restart`, and `lando rebuild` warn once and keep going, as the Docker CLI does, and `lando doctor` reports a `provider-advisory` warning. Each carries code `LANDO_DOCKER_PLAINTEXT_ENDPOINT` and a fix for whatever chose the endpoint: `DOCKER_HOST` or a Docker context. Lando never looks a name up to decide, so a name your hosts file points at `127.0.0.1` still warns. Use `localhost` or the address itself, a local socket, or [connect with TLS](#connect-to-a-docker-engine-that-requires-tls).
 
-If the engine behind that socket stops, Lando's error names the command that starts it again, such as `colima start` or `orb start`. If the engine is running but your user can't open its socket, the error says how to get access instead.
+If the engine behind that socket stops, Lando's error names the command that starts it again, such as `colima start` or `orb start`. If the engine is running but your user can't open its socket, the error says how to get access instead. Either way, once Docker or Podman answers on that socket again, run the same command again. There's nothing to repair first.
 
 Lando cannot connect through an `ssh://` context. Doctor and `lando start` fail with the context name before sending anything. Select a context whose endpoint is a local socket, or set `DOCKER_HOST` to the engine's socket, then retry.
 
@@ -264,7 +264,9 @@ lando setup --provider=lando
 
 ## Recover an app left on another provider
 
-Changing the default never moves an applied app or copies its data. Export any data you need before retiring the old copy. When `lando start` fails with `AppPlacementError`, run the following from the app directory, replacing `lando` in `--provider=lando` with the old provider named by the error:
+Check what changed before running `destroy`. If `AppPlacementError` reports a different engine on the same provider, check the connection first. On Podman, [check the storage marker](#act-on-what-the-marker-check-found). Reconnecting to the original store can be enough.
+
+If you switched providers, changing the default didn't move the app or copy its data. Export any data you need before retiring the old copy. From the app directory, replace `lando` in `--provider=lando` with the old provider named by the error:
 
 ```sh
 lando destroy --provider=lando --keep-data
@@ -275,21 +277,79 @@ lando start
 
 If older starts left copies on two providers, retire the unwanted copy with `lando destroy --provider=<id> --keep-data`. Without that explicit selection, ambiguous cleanup fails closed. The global app has the same escape hatch: `lando global:destroy --provider=<id> --yes`.
 
-Two Docker contexts can also point to different engines. If Lando reports different engines, restore the original connection with `docker context use <name>` or `DOCKER_HOST` to keep using that copy. If the original engine is gone, run `lando destroy --provider=docker --keep-data` from the app directory, or `lando global:destroy --provider=docker --yes` for the global app. Explicit destroy cleans up the app on the **currently connected** engine and forgets every other engine's records for it, with a warning that names what may remain there. It does not connect to the old engine or remove anything left there. A plain `lando destroy` never forgets: it refuses while only another engine holds the app, and on a root both engines recorded it cleans the connected engine's leftovers and reports the rest as kept. Records an earlier engine holds stay attributed to it, so a sweep never reports them absent. `lando uninstall --purge` lists them and refuses until you reconnect or waive them; see [Uninstall and purge](./uninstall-and-purge.mdx#forget-an-engine-you-no-longer-have).
+Two Docker contexts can also point to different engines. Restore the original connection with `docker context use <name>` or `DOCKER_HOST` to keep using that copy. If the original engine is gone, run `lando destroy --provider=docker --keep-data` from the app directory, or `lando global:destroy --provider=docker --yes` for the global app.
+
+Explicit destroy can forget another engine's records for the app. It warns about what may remain there. It doesn't connect to that engine or remove anything there. On the connected engine, the same command still removes resources it can verify as this app's without those records. The volume defaults differ. `lando destroy` deletes the verified data volumes unless you pass `--keep-data`. `lando global:destroy` keeps named volumes unless you pass `--volumes` or `--purge`.
+
+If the app last ran on another Podman store, leave off `--purge` and `--purge-caches`. Both require Lando to verify the store where the app ran. For the global app, see [when you can use `--volumes` or `--purge`](../global/uninstall-and-purge.mdx#destroy-provider-resources).
+
+A forgotten record can't authorize Landofile steps, so its plan's destroy and stop events don't run. A plan Lando verifies on the connected engine still runs its events, even when the same command forgets unrelated records from another engine.
+
+Forgetting where an app ran doesn't prove it stopped, even if Lando removed other resources on the connected store. Its host workers, such as the host proxy, can keep running. Lando keeps its private copies of the files the app mounts. Running the command again doesn't stop those workers or delete those copies.
+
+You can't use `--provider` to forget an app whose accelerated file sync Lando still protects, and `--keep-data` doesn't change that. This covers an interrupted start and a plan that started successfully: either one records the storage its sync sessions and their history belong to. Lando refuses and leaves the app as it was.
+
+Reconnect to the original store and let Lando verify it, then finish the start or destroy the app there. [Finish an interrupted start](./file-sync-mutagen.mdx#finish-an-interrupted-start) covers the interrupted case. Reconnecting can't verify a [pre-marker record](#retire-a-podman-record-made-before-the-marker).
+
+When `destroy` or `global:destroy` only drops records, Lando first withdraws the app's saved route definition on the host. It doesn't touch the running router or its networks, and on Windows it can't restart the router on storage it can't verify, so a router that is still running may serve the old routes until it reloads. If the selected router fails to withdraw the definition, Lando keeps the records. Fix the router error and run the same command again.
+
+Plain `lando destroy` and plain `lando global:destroy` never forget. `lando destroy` refuses if only another engine holds the app, and `lando global:destroy` refuses whenever the global app's applied plan belongs to another engine. When both engines have records, each cleans up only what it can verify on the connected engine and reports what it kept. For the global app, `--format=json` lists what it left in place under [`result.skipped`](../global/uninstall-and-purge.mdx#destroy-provider-resources). `lando uninstall --purge` lists the other engine's records and refuses until you reconnect or waive them. See [Uninstall and purge](./uninstall-and-purge.mdx#forget-an-engine-you-no-longer-have).
 
 ## Know which commands refuse a different engine
 
-Lando records the engine that holds an app's containers, so replacing the connection does not change which engine the records name. When the connection points somewhere else, these commands refuse before they touch the engine, and the failure names both connections:
+Lando records the engine that holds an app's containers, so replacing the connection does not change which engine the records name. When the connection points somewhere else, these commands refuse before they change anything, and the failure names both connections:
 
 - `lando start`, `stop`, `restart`, `rebuild`, `destroy`, `info`, `logs`, and `exec`.
 - App tooling tasks and their `pre-*` and `post-*` events.
 - URL scanning and the SSH agent sidecar, which report the refusal rather than reading another engine's silence as a stopped or missing service.
-- `lando shell <service>`, `lando db:*` (including credential repair), `lando schedule:run`, `lando open`, and the data transfer commands that move a recorded app's volumes.
+- `lando shell <service>`, the `lando db:*` commands that reach the database or the engine (including credential repair), `lando schedule:run`, `lando open`, and the data transfer commands that move a recorded app's volumes.
 - `lando global:enable`, `disable`, and `reconcile`, `lando global:rebuild`, and the other global policy commands.
 
 `lando poweroff` does not fail on that app. It skips it, reports why, and powers off the rest.
 
-Restore the original connection to keep using that copy. If the old engine is gone, run the explicit destroy the error names, such as `lando destroy --provider=docker --keep-data`, to drop Lando's record. Anything left on the old engine stays there.
+`lando db:snapshots` and `lando db:snapshots:prune --preview` read Lando's local catalog, so they don't need a running engine and never start one. Applying a prune deletes archive snapshots the same way. A snapshot stored as an image is removed only through the provider that recorded it, after the engine check.
+
+Restore the original connection to keep using that copy. If the old engine is gone, [check whether you can retire its records](#recover-an-app-left-on-another-provider).
+
+## Keep the Podman storage marker
+
+Lando recognizes a Podman engine by its storage, not its address. This covers the managed `lando` runtime, the `podman` provider, and the `docker` provider when it connects to Podman. The marker is an empty volume named `lando-storage-identity-v1` whose labels carry a random id, shared by every Lando installation that uses the store.
+
+During a fresh start, Lando creates the marker if the store has none. A fresh start is the first authorized activation of something Lando has no earlier record of on that provider, such as the first `lando start` of an app, a `lando restart` or `lando rebuild` that launches it for the first time, a new scratch app, or the first start of the global app. For a user app this happens before `pre-start` hooks and builds run, so the marker can exist even if that start then fails. Inspection and cleanup commands never create it.
+
+You can rename the host or the Podman machine, or reach the same store through another socket path, `DOCKER_HOST` value, or Docker context, and Lando still recognizes your apps. A reset or reinstalled store is a different engine, even at the same socket with the same host name, storage path, and images. Stopping the managed runtime doesn't change its identity. Lando reads the marker once the runtime is up, and `lando stop` on an idle runtime finishes without starting it.
+
+Don't delete, recreate, or copy the marker to clear a refusal. Lando never overwrites a marker it can't read, and it doesn't rebind records to a new one.
+
+No container mounts the marker, so Podman counts it as unused. `podman volume prune --all` and an unfiltered `podman system prune --volumes` can remove it. Plain `podman volume prune` only takes anonymous volumes and leaves it.
+
+### Act on what the marker check found
+
+What you can do with an app's record depends on the store you're connected to:
+
+| Connected store | What works |
+| --- | --- |
+| Its marker equals the one in the record | The marker check passes. Commands go on to their ordinary ownership checks, including the ones `destroy` runs before cleanup. |
+| It has a valid marker that differs from the record | Reconnect to the original store. Unless [file sync needs the record](#recover-an-app-left-on-another-provider), you can instead run `lando destroy --provider=podman --keep-data --yes` to forget it. Nothing on the other store is removed. |
+| Its marker is missing, invalid, or unreadable | Commands refuse, and so does explicit destroy, with or without `--keep-data`. The records stay. |
+
+No per-app command overrides the last case. If Lando is connected to the wrong store, reconnect to the original one. If the original store lost its marker, reconnecting doesn't bring it back and the records stay. Recreating the marker or uninstalling Lando doesn't recover them either.
+
+### Retire a Podman record made before the marker
+
+An app you applied on Podman before Lando used the marker has a record that names the engine by host name and storage path, or names no engine. That record never passes, even though the engine never moved. Every command in [the list above](#know-which-commands-refuse-a-different-engine) refuses the app with `AppPlacementError`, including `stop`, `info`, and plain `destroy`. Lando won't create a marker to make the old record pass.
+
+Lando keeps records that [file sync still needs](#recover-an-app-left-on-another-provider). Otherwise, use the provider the error names to drop the record. For example:
+
+```sh
+lando destroy --provider=podman --keep-data --yes
+```
+
+For the global app the command is `lando global:destroy --provider=<id> --yes`, and for a scratch app `lando scratch:destroy <id>`.
+
+A record like this can't authorize Lando to stop or remove containers, networks, or volumes, so the command drops the record and leaves whatever it named on the engine. Host workers and private copies of mounted files stay too, as [explicit destroy](#recover-an-app-left-on-another-provider) describes. A scratch app differs: Lando also removes its own directory for that scratch, as described in [Reap orphaned scratch apps](../scratch/scratch-gc.mdx).
+
+A `LANDO_ENGINE_RECORDS_FORGOTTEN` warning reports the dropped record, and for a scratch app `LANDO_SCRATCH_RESOURCES_MAY_REMAIN` names the scratch. Resources the connected store's own records verify as this app's are still removed, as [explicit destroy](#recover-an-app-left-on-another-provider) describes.
 
 ## Recover a recreated data volume
 

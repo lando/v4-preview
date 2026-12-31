@@ -44,24 +44,30 @@ Purge can only clean an engine it is connected to. Lando records the engine that
 
 ## Forget an engine you no longer have
 
-A Docker Desktop reset, a reinstalled runtime, or a deleted machine can leave records whose engine no longer exists. Reconnect to that engine if you still have it: purge then cleans it as usual.
+A Docker Desktop reset, a reinstalled runtime, or a deleted machine can leave records whose engine no longer exists. Reconnect to that engine if you still have it: purge then cleans it as usual. A managed runtime that is only stopped isn't gone. Start it and run the dry run again. A renamed host or a new socket path for the same Podman store is still the same engine. See [Keep the Podman storage marker](./provider-selection.mdx#keep-the-podman-storage-marker).
 
-If the engine is gone for good, forget its records with the id the dry run printed:
+A Podman record that names its engine by host name and storage path, from before Lando used the marker, always appears in this list with an id, even when you're connected to the store that holds its resources. Reconnecting can't verify it.
+
+If the engine is gone for good, or the record is one of those, forget its records with the id the dry run printed:
 
 ```sh
 lando uninstall --purge --dry-run
 lando uninstall --purge --yes --forget-engine 9f1c0b7e2a41
 ```
 
-Lando then drops its own records for that engine and removes nothing from it. The result reports the engine under `forgottenEngines`, with the app roots and the resource names that may remain there. Treat a forgotten engine as unverified: its resources are no longer Lando's to find or delete.
+Lando then drops its own records for that engine. The waiver itself removes nothing. The result reports the engine under `forgottenEngines`, with the app roots and the resource names that may remain there. Treat a forgotten engine as unverified: those records no longer let Lando find or delete anything.
 
-`--forget-engine` needs `--purge`, and each id is checked again when the purge runs. An id that matches no unverifiable claim, or one that verifies now because you reconnected, fails before anything changes. An unreadable record still fails purge, with or without a waiver. A record that names no engine, such as an app plan saved before Lando could identify the engine, cannot be waived either: the dry run lists it separately and the purge stays refused until you destroy that app.
+The waiver doesn't shield the store you're connected to. Purge still sweeps what it verifies there on its own evidence, as described in [What purge treats as Lando's](#what-purge-treats-as-landos). When a forgotten pre-marker record pointed at that same store, the sweep can remove resources the record named.
+
+`--forget-engine` needs `--purge`, and each id is checked again when the purge runs. An id that matches no unverifiable claim, or one that verifies now because you reconnected, fails before anything changes. An unreadable record still fails purge, with or without a waiver. A record that names no engine, such as an app plan saved before Lando could identify the engine, cannot be waived either: the dry run lists it separately and the purge stays refused until you drop that record. The refusal names the command for each app folder, such as `lando destroy --provider=podman --keep-data --yes`. On Podman that command drops the record only: the app's containers and volumes stay on the engine.
 
 ## What purge treats as Lando's
 
 Purge treats storage Lando created as Lando's by placement. That means the Linux managed runtime storage under `<userDataRoot>/runtime/` when both `runtime` and `runtime/storage` are real directories, and on macOS and Windows a VM that this installation created and proved against the current VM. Shared Docker and Podman engines and a VM Lando reused stay scoped by this data root's labels and ownership checks. Back up any application data you need before you run a purge.
 
 On shared Docker and Podman engines, and in a VM Lando reused, Lando inspects each container, network, or named volume labeled for this data root before removing it. It stops and removes owned containers first, including their unused anonymous volumes. It then removes private networks, this root's shared bridge if nothing remains attached, and named volumes whose identity still matches. Named volumes and images are never force-deleted. Lando leaves other installations' resources and older resources without a data-root label alone.
+
+A Podman store with no [storage marker](./provider-selection.mdx#keep-the-podman-storage-marker) can still hold resources that carry this data root's labels while Lando has no record naming an engine for them. Labels alone don't prove the store, so purge refuses instead of removing them, and there's no id for `--forget-engine` to waive. Uninstall with `--keep-data`, or review those resources and back up what you need before you remove them yourself.
 
 Lando also removes images built for this cache root. It removes owned tags by name and keeps images with foreign tags or containers still using them. If in-scope cleanup is incomplete, Lando reports what it removed, kept, or could not delete and stops before removing the installation's files. `--keep-data` leaves images alone.
 

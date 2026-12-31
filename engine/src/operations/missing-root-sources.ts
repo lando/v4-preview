@@ -299,6 +299,7 @@ export const missingRootSources = {
   workerState: ({ rootRecords, selected, groupFor }: RootInventories) =>
     Effect.sync(() => {
       for (const worker of rootRecords.workers) {
+        if (worker.retained === "held") continue;
         if (selected !== undefined && worker.providerId !== selected) continue;
         const group = groupFor(worker.root, worker.appId, worker.providerId, true, false);
         group.workerState = true;

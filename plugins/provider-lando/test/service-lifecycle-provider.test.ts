@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makePluginStateStore as makePluginStateStoreWithAccess } from "@lando/engine/plugins/context-state";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport-feature";
-import { makeRuntimeProvider, persistAppliedPlan } from "@lando/provider-lando";
+import { loadAppliedPlanStrict, makeRuntimeProvider, persistAppliedPlan } from "@lando/provider-lando";
 import { ProviderUnavailableError, ServiceNotFoundError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -13,12 +13,14 @@ import {
   ProviderId,
   ServiceName,
   type ServicePlan,
+  appliedPlanRecord,
   landoServiceContainerName,
 } from "@lando/sdk/schema";
 import type { ListFilter } from "@lando/sdk/services";
 import { makeStateStore as makeStateStoreUsing } from "@lando/state-store/service";
 import { Cause, Effect, Exit } from "effect";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { podmanMarkerResponse } from "./provider-fixture.ts";
 
 const makeStateStore = () => makeStateStoreUsing({ privateFileAccess: ownerOnlyFileAccess });
 const makePluginStateStore = (
@@ -58,13 +60,19 @@ const plan: AppPlan = makeAppPlanFixture({
 const target = { app: appId, service: serviceName, plan };
 const missingPlanTarget = { app: appId, service: serviceName };
 
-const makeFakeApi = (response: EngineHttpResponse, inspectedPlan: AppPlan = plan) => {
+const markerPath = "/volumes/lando-storage-identity-v1";
+const makeFakeApi = (
+  response: EngineHttpResponse,
+  inspectedPlan: AppPlan = plan,
+  readMarker: () => EngineHttpResponse = podmanMarkerResponse,
+) => {
   const calls: EngineHttpRequest[] = [];
   const api: PodmanApiClient = {
     info: Effect.succeed({}),
     ping: Effect.void,
     request: (input) => {
       calls.push(input);
+      if (input.method === "GET" && input.path === markerPath) return Effect.succeed(readMarker());
       if (input.method === "GET" && input.path.startsWith("/containers/json?")) {
         return Effect.succeed({
           status: 200,
@@ -260,7 +268,6 @@ describe("provider-lando service lifecycle", () => {
         services: { ...plan.services, [oldServiceName]: oldService },
         primaryService: plan.primaryService,
       });
-      await Effect.runPromise(persistAppliedPlan(store, plan));
       const fake = makeFakeApi({ status: 204, body: "" }, appliedPlan);
       const provider = await Effect.runPromise(
         makeRuntimeProvider({
@@ -272,9 +279,16 @@ describe("provider-lando service lifecycle", () => {
       );
       const quiesce = provider.quiesceForFileSync;
       if (quiesce === undefined) throw new Error("managed provider must support file sync quiescence");
+      const engineIdentity = await Effect.runPromise(
+        provider.readEngineIdentity ?? Effect.succeed(undefined),
+      );
+      if (engineIdentity === undefined) throw new Error("fixture storage marker is missing");
+      const persistPlaced = (candidate: AppPlan) =>
+        Effect.runPromise(persistAppliedPlan(store, appliedPlanRecord({ ...candidate, engineIdentity })));
+      await persistPlaced(plan);
       await Effect.runPromise(quiesce({ app: plan.id, plan }));
       fake.calls.length = 0;
-      await Effect.runPromise(persistAppliedPlan(store, appliedPlan));
+      await persistPlaced(appliedPlan);
       const receipt = await Effect.runPromise(quiesce({ app: plan.id, plan }));
       expect(receipt.shutdownObservations).toEqual(
         expect.arrayContaining([
@@ -293,11 +307,58 @@ describe("provider-lando service lifecycle", () => {
         "/containers/lando-lifecycle-app--old-worker-id/stop",
       );
       expect(stopped.map((call) => call.path)).toContain("/containers/lando-lifecycle-app--web-id/stop");
-      expect(fake.calls.some((call) => call.path.startsWith("/volumes/"))).toBe(false);
+      expect(
+        fake.calls.filter((call) => call.path.startsWith("/volumes/") && call.path !== markerPath),
+      ).toEqual([]);
+      expect((await Effect.runPromise(loadAppliedPlanStrict(store, plan.id)))?.engineIdentity).toEqual(
+        engineIdentity,
+      );
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  test.each(["missing", "replacement"] as const)(
+    "#4426 quiesce never stops or deletes saved containers when the marker is %s",
+    async (condition) => {
+      const directory = await mkdtemp(join(tmpdir(), "lando-quiesce-storage-"));
+      try {
+        const store = makePluginStateStore(makeStateStore(), AbsolutePath.make(directory));
+        let marker: EngineHttpResponse = podmanMarkerResponse();
+        const fake = makeFakeApi({ status: 204, body: "" }, plan, () => marker);
+        const provider = await Effect.runPromise(
+          makeRuntimeProvider({
+            podmanApi: fake.api,
+            appliedPlanState: store,
+            sanitizeAppliedPlan: stripHostProxyRunLando,
+            platform: "linux",
+          }),
+        );
+        const quiesce = provider.quiesceForFileSync;
+        if (quiesce === undefined) throw new Error("managed provider must support file sync quiescence");
+        const engineIdentity = await Effect.runPromise(
+          provider.readEngineIdentity ?? Effect.succeed(undefined),
+        );
+        if (engineIdentity === undefined) throw new Error("fixture storage marker is missing");
+        await Effect.runPromise(persistAppliedPlan(store, appliedPlanRecord({ ...plan, engineIdentity })));
+        marker =
+          condition === "missing"
+            ? { status: 404, body: "" }
+            : podmanMarkerResponse("2d80609e-9ae7-4860-98db-b1b54f2336ed");
+        fake.calls.length = 0;
+
+        const failure = typedFailure(await Effect.runPromiseExit(quiesce({ app: plan.id, plan })));
+
+        expect(failure).toMatchObject({ _tag: "ProviderUnavailableError", operation: "storage-identity" });
+        expect(fake.calls.map(({ method, path }) => `${method} ${path}`)).toEqual([`GET ${markerPath}`]);
+        expect((await Effect.runPromise(loadAppliedPlanStrict(store, plan.id)))?.engineIdentity).toEqual(
+          engineIdentity,
+        );
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   for (const action of lifecycleActions) {
     test(`issues POST /${action} for the planned container and does not DELETE`, async () => {

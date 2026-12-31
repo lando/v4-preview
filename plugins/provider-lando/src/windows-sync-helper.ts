@@ -644,7 +644,7 @@ export const inspectWindowsSyncHelper = (
 
 /** Remove only the recorded helper container ID. Named-volume deletion is unsafe through Podman's name-only API. */
 export const removeWindowsSyncHelper = (
-  api: Api,
+  api: Api & { readonly verifyStorage: Effect.Effect<void, ProviderUnavailableError> },
   stateStore: PluginStateStore,
   spec: WindowsSyncHelperSpec,
   options: { readonly removeVolume?: boolean } = {},
@@ -673,6 +673,7 @@ export const removeWindowsSyncHelper = (
       if (receipt.volumeCreatedAt === null) {
         if (options.removeVolume !== true || volume !== undefined || container !== undefined)
           return yield* Effect.fail(collision("sync preparation"));
+        yield* api.verifyStorage;
         yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
         return true;
       }
@@ -716,29 +717,31 @@ export const removeWindowsSyncHelper = (
           return yield* Effect.fail(collision("sync helper"));
         }
       }
-      if (options.removeVolume === true) {
-        if (volume !== undefined) {
-          const pruned = yield* request(
-            api,
-            buildVolumePruneRequest({
-              ctx: { providerId: "lando", remediation: REMEDIATION, env: { ...process.env } },
-              filters: { label: [`dev.lando.sync.nonce=${receipt.volumeNonce}`] },
-              all: true,
-            }),
+      if (options.removeVolume === true && volume !== undefined) {
+        const pruned = yield* request(
+          api,
+          buildVolumePruneRequest({
+            ctx: { providerId: "lando", remediation: REMEDIATION, env: { ...process.env } },
+            filters: { label: [`dev.lando.sync.nonce=${receipt.volumeNonce}`] },
+            all: true,
+          }),
+        );
+        if (pruned.status !== 200) {
+          return yield* Effect.fail(
+            failure("syncHelper.volume.remove", "Podman could not prune the owned sync volume."),
           );
-          if (pruned.status !== 200) {
-            return yield* Effect.fail(
-              failure("syncHelper.volume.remove", "Podman could not prune the owned sync volume."),
-            );
-          }
-          if (parseVolumePruneResult(pruned.body).errors.length > 0) {
-            return yield* Effect.fail(
-              failure("syncHelper.volume.remove", "Podman reported an owned sync volume prune error."),
-            );
-          }
-          if ((yield* inspectVolume(api, volumeName)) !== undefined)
-            return yield* Effect.fail(collision("sync volume"));
         }
+        if (parseVolumePruneResult(pruned.body).errors.length > 0) {
+          return yield* Effect.fail(
+            failure("syncHelper.volume.remove", "Podman reported an owned sync volume prune error."),
+          );
+        }
+        if ((yield* inspectVolume(api, volumeName)) !== undefined)
+          return yield* Effect.fail(collision("sync volume"));
+      }
+      // Absence can settle a retry without a guarded native write.
+      yield* api.verifyStorage;
+      if (options.removeVolume === true) {
         yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
         return true;
       }

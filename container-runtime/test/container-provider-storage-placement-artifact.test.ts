@@ -1,0 +1,149 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AbsolutePath, ServiceName, appliedPlanRecord } from "@lando/sdk/schema";
+import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
+import { Effect } from "effect";
+import { withAppStorageActivation } from "../src/provider-assembly.ts";
+import {
+  endpoint,
+  firstUuid,
+  fixture,
+  markerName,
+  plan,
+  providerId,
+} from "./support/container-provider-storage-placement-fixture.ts";
+
+test("artifact removal reports absence twice without creating or requiring a storage marker", async () => {
+  const native = fixture(undefined);
+  const { operations } = native.assemble();
+  const target = { providerId, ref: "missing-image" };
+
+  const first = await Effect.runPromise(operations.removeArtifact(target));
+  const second = await Effect.runPromise(operations.removeArtifact(target));
+
+  expect([first, second]).toEqual([{ kind: "absent" }, { kind: "absent" }]);
+  expect(native.requests).toEqual(["GET /images/missing-image/json", "GET /images/missing-image/json"]);
+});
+
+test("artifact removal never sends a delete for a present image on an unverified store", async () => {
+  const native = fixture(undefined, true);
+  const { operations } = native.assemble();
+
+  const result = await Effect.runPromise(
+    Effect.result(operations.removeArtifact({ providerId, ref: "existing-image" })),
+  );
+
+  expect(result).toMatchObject({ _tag: "Failure" });
+  expect(native.requests).toEqual(["GET /images/existing-image/json", `GET /volumes/${markerName}`]);
+});
+
+test.each(["activation", "standalone"] as const)(
+  "#4139 first %s build protects cleanup after a failed build leaves a tagged image",
+  async (mode) => {
+    const directory = await mkdtemp(join(tmpdir(), "lando-first-build-"));
+    try {
+      const native = fixture(undefined);
+      const { operations } = native.assemble();
+      const service = ServiceName.make("web");
+      const buildPlan = makeAppPlanFixture({
+        ...plan,
+        services: {
+          [service]: makeServicePlanFixture({
+            name: service,
+            provider: providerId,
+            artifact: {
+              kind: "build",
+              context: AbsolutePath.make(directory),
+              specInline: "FROM scratch\n",
+            },
+          }),
+        },
+      });
+      const ref = "fixture-first-build";
+      const attempt = Effect.gen(function* () {
+        const build = yield* Effect.result(
+          operations.buildArtifact({
+            app: buildPlan.id,
+            service,
+            plan: buildPlan,
+            buildKey: "fixture",
+            ref,
+            labels: {},
+          }),
+        );
+        const removal = yield* Effect.result(operations.removeArtifact({ providerId, ref }));
+        return { build, removal };
+      });
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          mode === "activation" ? withAppStorageActivation(operations, buildPlan, attempt) : attempt,
+        ),
+      );
+
+      expect(result.build).toMatchObject({ _tag: "Failure", failure: { operation: "buildArtifact" } });
+      expect(await Effect.runPromise(native.inventoryFor().load(buildPlan.root))).toBeUndefined();
+      const markerCreate = native.writes.indexOf("/volumes/create");
+      const build = native.writes.findIndex((path) => path.startsWith("/build?"));
+      expect(build).not.toBe(-1);
+      if (mode === "activation") {
+        expect(markerCreate).toBe(0);
+        expect(build).toBe(1);
+        expect(result.removal).toMatchObject({ _tag: "Success", success: { kind: "removed" } });
+      } else {
+        expect(markerCreate).toBe(-1);
+        expect(result.removal).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
+        expect(native.writes.every((path) => !path.startsWith("/images/"))).toBe(true);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["unbound inventory", "legacy plan"] as const)(
+  "#4139 activation refuses a %s before the first build or hook",
+  async (holding) => {
+    const native = fixture(holding === "legacy plan" ? firstUuid : undefined);
+    const { operations } = native.assemble();
+    if (holding === "unbound inventory") {
+      await Effect.runPromise(native.inventoryFor().prepare(plan));
+    } else {
+      native.seedPlan({
+        ...appliedPlanRecord(plan),
+        engineIdentity: { fingerprint: "a".repeat(64), endpoint },
+      });
+    }
+
+    const result = await Effect.runPromise(
+      Effect.result(withAppStorageActivation(operations, plan, Effect.die("unverified activation ran"))),
+    );
+
+    expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
+    expect(native.requests).toEqual([`GET /volumes/${markerName}`]);
+  },
+);
+
+test("#4139 a provider reselected during activation cannot delete at a replacement store", async () => {
+  const native = fixture(firstUuid, true);
+  const initial = native.assemble().operations;
+
+  const result = await Effect.runPromise(
+    Effect.result(
+      withAppStorageActivation(
+        initial,
+        plan,
+        Effect.gen(function* () {
+          native.switchStore();
+          const reselected = native.assemble().operations;
+          return yield* reselected.removeArtifact({ providerId, ref: "existing-image" });
+        }),
+      ),
+    ),
+  );
+
+  expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
+  expect(native.writes).toEqual([]);
+});

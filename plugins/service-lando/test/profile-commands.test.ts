@@ -3,6 +3,7 @@ import {
   AbsolutePath,
   AppId,
   AppliedAppPlan,
+  type EngineIdentity,
   LoadScopedLandofile,
   ProviderId,
   ServiceName,
@@ -36,6 +37,10 @@ type Services = Readonly<Record<string, "php" | "xhgui">>;
 const demo: Services = { app: "php", profiler: "xhgui" };
 
 const noArgv = { argv: [], parsedArgv: [] };
+const managedEngine: EngineIdentity = {
+  endpoint: "unix:///managed/podman.sock",
+  fingerprint: `podman-storage-v1:${"a".repeat(64)}`,
+};
 
 const storedRun = {
   id: "6b2d63c344092f1f7433b45c",
@@ -63,6 +68,7 @@ interface Situation {
   /** The services of the applied plan; `null` when the app never started. */
   readonly applied?: Services | null;
   readonly state?: "running" | "exited";
+  readonly managed?: boolean;
   readonly answer?: unknown;
   readonly output?: { readonly exitCode: number; readonly stdout: string; readonly stderr: string };
 }
@@ -71,6 +77,7 @@ const makeApp = ({
   declared = demo,
   applied = declared,
   state = "running",
+  managed = false,
   answer = { status: "read", total: 1, runs: [storedRun] },
   output = { exitCode: 0, stdout: JSON.stringify(answer), stderr: "" },
 }: Situation = {}) => {
@@ -91,7 +98,8 @@ const makeApp = ({
     name: "shop",
     slug: "shop",
     root: appRoot,
-    provider: ProviderId.make("test"),
+    provider: ProviderId.make(managed ? "lando" : "test"),
+    ...(managed ? { engineIdentity: managedEngine } : {}),
     services: Object.fromEntries(
       Object.entries(applied ?? {}).map(([name, type]) => [
         ServiceName.make(name),
@@ -107,13 +115,15 @@ const makeApp = ({
   // Anything else a command did to the app, such as starting it, would fail the test.
   const provider: RuntimeProviderShape = {
     ...TestRuntimeProvider,
+    id: plan.provider,
+    ...(managed ? { readEngineIdentity: Effect.succeed(managedEngine) } : {}),
     restart: () => Effect.die("a read-only command must not restart a service"),
     apply: () => Effect.die("a read-only command must not apply a plan"),
     inspect: ({ app, service }) =>
       Effect.succeed({
         app,
         service,
-        providerId: ProviderId.make("test"),
+        providerId: plan.provider,
         status: state,
         publications: { status: "unknown" },
       }),
@@ -196,6 +206,12 @@ describe("finding the profiler", () => {
 
     expect(await Effect.runPromise(app.list())).toMatchObject({ service: "slow-pages" });
     expect(app.execs.map(({ target }) => String(target.service))).toEqual(["slow-pages"]);
+  });
+
+  test("reads profiles when the managed engine proves ownership on demand", async () => {
+    const app = makeApp({ managed: true });
+
+    expect(await Effect.runPromise(app.list())).toMatchObject({ service: "profiler", total: 1 });
   });
 });
 

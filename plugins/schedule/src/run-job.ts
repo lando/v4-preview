@@ -1,4 +1,4 @@
-import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
+import { observeEnginePlacement } from "@lando/sdk/engine-placement";
 import { PlanReplanRequiredError, ServiceExecError } from "@lando/sdk/errors";
 import { commandWarningEvent } from "@lando/sdk/events";
 import { ServiceName } from "@lando/sdk/schema";
@@ -117,7 +117,7 @@ export const runScheduleJob = Effect.fn("Schedule.runJob")(function* (input: {
     );
   }
   const provider = yield* registry.select(planned);
-  const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [planned] });
+  const mismatch = yield* observeEnginePlacement({ provider, kind: "user", records: [planned] });
   if (mismatch !== undefined) return yield* Effect.fail(mismatch);
   // The timer runs this job inside the sidecar for its user group, so run there
   // too: the sidecar already carries the job's user, home, cwd, and environment.

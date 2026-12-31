@@ -3,6 +3,15 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
+import { assembleContainerRuntimeProvider } from "@lando/container-runtime/container-provider";
+import { volumeCreationLabels } from "@lando/container-runtime/data-plane";
+import { libpodPullDialect, libpodWaitDialect } from "@lando/container-runtime/dialect";
+import type { EngineHttpApi } from "@lando/container-runtime/engine-api";
+import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import { podmanVolumeCreationLabels } from "@lando/container-runtime/podman/bring-up";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
+import { noPlanErrorFactory } from "@lando/container-runtime/provider-assembly";
+import { VOLUME_SELECTOR_LABEL } from "@lando/container-runtime/volume-ownership";
 import { makeLandoPaths } from "@lando/paths";
 import {
   DataTransferError,
@@ -37,8 +46,10 @@ import {
   type OwnedResourcesCleanupOptions,
   PathsService,
   RouterService,
+  type RouterServiceShape,
   RuntimeCwd,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   ScratchAppService,
   StateStore,
   type StateStoreShape,
@@ -71,6 +82,8 @@ import { ScratchResourceScanner } from "../../src/scratch-app/scanner.ts";
 import * as Scratch from "../../src/scratch-app/service.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
+import { seedMixedDestroyInventory } from "./mixed-destroy-inventory.ts";
 
 export const seedScratchPlan = (
   instanceRoot: string,
@@ -105,12 +118,22 @@ interface DestroyFixtureOptions {
   readonly postScratchDestroyFail?: boolean;
   /** The app build-result index cannot be opened or locked, so its cleanup fails. */
   readonly buildResultIndexFail?: boolean;
+  readonly images?: Pick<RuntimeProviderShape, "listArtifacts" | "removeArtifact">;
   /** When set, desired plan.bin is not seeded (cache miss). */
   readonly skipDesiredPlan?: boolean;
   /** Old desired-plan frame written instead of the current version. */
   readonly desiredPlanVersion?: number;
-  /** Return the scratch app's applied plan from resolveAppliedPlan; defaults to none. */
-  readonly appliedPlan?: true | "other-engine";
+  /** Overrides the receipt of a seeded, running scratch. Planless fixtures default to no receipt. */
+  readonly appliedPlan?:
+    | true
+    | "other-engine"
+    | "replaced-marker"
+    | "unbound-with-inventory"
+    | "unreadable-marker"
+    | "idle-unbound"
+    | "idle-marker"
+    | "idle-unreadable-marker";
+  readonly recordedScratchId?: string;
   readonly appliedRoute?: RoutePlan;
   /** A newer receipt protects this scratch app, by name or as the provider's shared record. */
   readonly offlineNewerReceipt?: "app" | "provider";
@@ -124,6 +147,16 @@ interface DestroyFixtureOptions {
    * engine therefore holds part of a mixed root, which only an explicit destroy may decide.
    */
   readonly foreignInventory?: boolean;
+  readonly mixedAppliedInventory?: "connected" | "foreign" | "unbound";
+  readonly replaceMixedStorageOnWithdrawal?: true;
+  /** A scratch with no applied receipt and a native data volume visible on the connected store. */
+  readonly lookalikeInventory?: "orphan" | "foreign" | "mixed" | "unreadable";
+  readonly compatibilityAlias?: {
+    readonly volumeProvider?: "docker" | "podman";
+    readonly volumeSelector?: "docker" | "podman" | "malformed";
+    readonly ownerUnavailable?: true;
+  };
+  readonly switchStorage?: "reselection" | "no-marker-reader" | "volume-list" | "volume-inspect";
   /** Model a scratch volume whose generation changed before removal; the provider retains it. */
   readonly changedVolume?: boolean;
   /** The provider leaves a container it cannot prove is this scratch app's in place. */
@@ -164,7 +197,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     id,
     name: id,
     slug: id,
-    provider: ProviderId.make("lando"),
+    provider: ProviderId.make(options.compatibilityAlias === undefined ? "lando" : "podman"),
     services: {},
     root: planRoot,
     identity: planAppIdentity({ root: planRoot }),
@@ -184,6 +217,25 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
   }));
   const removed: string[] = [];
   const withdrawnOwnerKeys: string[] = [];
+  const withdrawRoutes: RouterServiceShape["removeRoutes"] = (owner) =>
+    Effect.sync(() => {
+      calls.push("routes");
+      withdrawnOwnerKeys.push(owner.ownerKey);
+      if (options.replaceMixedStorageOnWithdrawal) mixed?.replaceStorage();
+    }).pipe(
+      Effect.andThen(
+        routeFailures-- > 0
+          ? Effect.fail(
+              new ProxyError({
+                proxyId: "test",
+                message: "route failure",
+                remediation:
+                  "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
+              }),
+            )
+          : Effect.void,
+      ),
+    );
   const entries = new Map<string, ScratchRegistryEntry>();
   const entry: ScratchRegistryEntry = {
     id,
@@ -197,16 +249,37 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
   };
-  if (!options.orphan && !options.ownershipOnly) entries.set(id, entry);
+  if (!options.orphan && (!options.ownershipOnly || options.lookalikeInventory !== undefined))
+    entries.set(id, entry);
   if (!options.ownershipOnly) await mkdir(join(instanceRoot, "root"), { recursive: true });
   const canonicalRoot = await realpath(root);
   const managedRoot = AbsolutePath.make(join(canonicalRoot, "scratch", id, "root"));
+  const volumeProvider = options.compatibilityAlias?.volumeProvider;
+  const volumeSelector = options.compatibilityAlias?.volumeSelector;
+  const creationLabels =
+    volumeSelector === undefined
+      ? {}
+      : (volumeSelector === "podman" && volumeProvider === "podman"
+          ? podmanVolumeCreationLabels
+          : volumeCreationLabels)(
+          {
+            ...plan,
+            provider: ProviderId.make(volumeSelector === "malformed" ? "docker" : volumeSelector),
+            identity: { ...planAppIdentity(plan), dataRoot: AbsolutePath.make(canonicalRoot) },
+            extensions: { [SCRATCH_EXTENSION_KEY]: { id } },
+          },
+          { name: "data", scope: "app", kind: "data" },
+        );
+  const generation = creationLabels[VOLUME_INSTANCE_LABEL] ?? "generation-1";
   const replacedVolume = {
     ref: { app: id, store: "data", scope: "app" as const },
     identity: {
-      coordinationKey: JSON.stringify(["endpoint:lando", "data"]),
+      coordinationKey: JSON.stringify([
+        `endpoint:${options.compatibilityAlias ? "unix:///current.sock" : "lando"}`,
+        "data",
+      ]),
       nativeName: "data",
-      generation: "generation-1",
+      generation,
       ownerRoot: managedRoot,
       origin: "created" as const,
     },
@@ -214,7 +287,10 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       "dev.lando.scratch": "TRUE",
       "dev.lando.scratch-id": id,
       "dev.lando.data-root": canonicalRoot,
-      "dev.lando.volume-instance": "generation-1",
+      ...creationLabels,
+      ...(volumeSelector === "malformed" ? { [VOLUME_SELECTOR_LABEL]: "malformed" } : {}),
+      [VOLUME_INSTANCE_LABEL]: generation,
+      ...(volumeProvider === undefined ? {} : { "dev.lando.provider": volumeProvider }),
     },
   };
   const keptContainer = { appId: id, kind: "container" as const, resource: "web", reason: "not owned" };
@@ -228,7 +304,7 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
         {
           appRoot: managedRoot,
           ownerKey: appIdentityKey("owner", managedRoot),
-          providerId: ProviderId.make("lando"),
+          providerId: plan.provider,
           appIds: [id],
         },
         {
@@ -259,17 +335,40 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
               : store.open(spec),
         }
       : store;
-  const currentEngine: EngineIdentity = { fingerprint: "current", endpoint: "unix:///current.sock" };
-  const recordedEngine: EngineIdentity = { fingerprint: "recorded", endpoint: "unix:///recorded.sock" };
+  const marker = podmanStorage("unix:///current.sock").identity;
+  const replacedMarker = options.appliedPlan === "replaced-marker";
+  const lookalike = options.lookalikeInventory;
+  const holdsInventory = options.appliedPlan === "unbound-with-inventory";
+  const currentEngine: EngineIdentity = replacedMarker
+    ? podmanStorage(marker.endpoint, true).identity
+    : holdsInventory || lookalike !== undefined
+      ? marker
+      : { fingerprint: "current", endpoint: "unix:///current.sock" };
+  const recordedEngine: EngineIdentity =
+    lookalike === undefined
+      ? { fingerprint: "recorded", endpoint: "unix:///recorded.sock" }
+      : podmanStorage(marker.endpoint, true).identity;
+  const idleBound = options.appliedPlan === "idle-marker" || options.appliedPlan === "idle-unreadable-marker";
+  const idleUnbound = options.appliedPlan === "idle-unbound";
+  let ready = false;
   // The inventory is the record an explicit destroy may forget and a plain reap may not.
-  const inventoryGroup = (engine: EngineIdentity) => ({
+  const inventoryGroup = (engine: EngineIdentity, appId = id) => ({
     engine,
     resources: [
       {
-        kind: "container" as const,
-        nativeName: `lando-${id}--web`,
-        service: ServiceName.make("web"),
-        appId: id,
+        ...(lookalike === undefined
+          ? {
+              kind: "container" as const,
+              nativeName: `lando-${appId}--web`,
+              service: ServiceName.make("web"),
+            }
+          : {
+              kind: "volume" as const,
+              nativeName: replacedVolume.identity.nativeName,
+              volumeClass: "data" as const,
+              volumeScope: "app" as const,
+            }),
+        appId,
         appRoot: plan.identity?.appRoot ?? plan.root,
         ownerKey: planAppIdentity(plan).ownerKey,
         providerId: plan.provider,
@@ -279,14 +378,61 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
   });
   let inventoryGroups: ReturnType<typeof inventoryGroup>[] =
     options.foreignInventory === true ? [inventoryGroup(currentEngine), inventoryGroup(recordedEngine)] : [];
+  if (holdsInventory) {
+    // A same-root group for a sibling does not corroborate the target's coarse summary hint.
+    inventoryGroups = [inventoryGroup(currentEngine, AppId.make("scratch-other-654321"))];
+    ownership = [{ ...planAppIdentity(plan), providerId: plan.provider, appIds: [id] }];
+  }
+  if (lookalike === "orphan") {
+    ownership = ownership.filter((hints) => !hints.appIds.includes(id));
+  } else if (lookalike !== undefined) {
+    inventoryGroups = [
+      inventoryGroup(recordedEngine),
+      ...(lookalike === "mixed" ? [inventoryGroup(currentEngine)] : []),
+    ];
+  }
   // A reap brings the scratch down three times: stop, destroy, then forget its applied receipt.
   let stopped = false;
   const provider = {
     ...TestRuntimeProvider,
+    ...options.images,
     id: plan.provider,
     ...(options.foreignInventory === true ? { engineIdentity: currentEngine } : {}),
     ...(options.appliedPlan === "other-engine"
       ? { engineIdentity: { fingerprint: "current", endpoint: "unix:///current.sock" } }
+      : {}),
+    ...(options.appliedPlan === "unreadable-marker" ? { readEngineIdentity: Effect.succeed(undefined) } : {}),
+    ...(holdsInventory ? { readEngineIdentity: Effect.succeed(marker) } : {}),
+    ...(replacedMarker
+      ? { engineIdentity: currentEngine, readEngineIdentity: Effect.succeed(currentEngine) }
+      : {}),
+    ...(lookalike === undefined
+      ? {}
+      : {
+          engineIdentity: currentEngine,
+          readEngineIdentity: Effect.succeed(lookalike === "unreadable" ? undefined : currentEngine),
+          listVolumes: () =>
+            Effect.sync(() => {
+              calls.push("orphan-volume:list");
+              return calls.includes("orphan-volume:remove") ? [] : [replacedVolume];
+            }),
+          removeVolume: () =>
+            Effect.sync(() => {
+              calls.push("orphan-volume:remove");
+              return { outcome: "removed" as const };
+            }),
+        }),
+    ...(idleBound || idleUnbound
+      ? {
+          getStatus: Effect.sync(() => ({ state: ready ? ("running" as const) : ("idle" as const) })),
+          ensureReady: Effect.sync(() => {
+            ready = true;
+            calls.push("ensureReady");
+          }),
+          readEngineIdentity: Effect.sync(() =>
+            ready && options.appliedPlan === "idle-marker" ? marker : undefined,
+          ),
+        }
       : {}),
     ...(options.offlineNewerReceipt
       ? { isAvailable: Effect.succeed(false), getStatus: Effect.succeed({ state: "idle" as const }) }
@@ -357,14 +503,29 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       ),
   };
   // The applied receipt a forgetting bring-down removes.
-  let applied: AppliedAppPlan | undefined = options.appliedPlan
+  const hasReceipt =
+    options.appliedPlan ??
+    (options.mixedAppliedInventory !== undefined ||
+      (!options.orphan && !options.ownershipOnly && !options.skipDesiredPlan));
+  let applied: AppliedAppPlan | undefined = hasReceipt
     ? appliedPlanRecord({
         ...plan,
         ...(options.appliedPlan === "other-engine"
           ? { engineIdentity: { fingerprint: "old", endpoint: "tcp://secret@old.example:2375" } }
           : {}),
+        ...(options.appliedPlan === "unreadable-marker" || idleBound || replacedMarker
+          ? { engineIdentity: marker }
+          : {}),
+        ...(options.mixedAppliedInventory === "connected"
+          ? { engineIdentity: marker }
+          : options.mixedAppliedInventory === "foreign"
+            ? { engineIdentity: podmanStorage(marker.endpoint, true).identity }
+            : {}),
         extensions: {
-          [SCRATCH_EXTENSION_KEY]: options.cwd ? { id } : { id, projectRoot: planRoot },
+          [SCRATCH_EXTENSION_KEY]: {
+            id: options.recordedScratchId ?? id,
+            ...(options.cwd ? {} : { projectRoot: planRoot }),
+          },
         },
       })
     : undefined;
@@ -382,6 +543,44 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
         ];
   const planStore = makeAppliedPlanStore({ providerId: "lando", layout: "per-app" });
   const planState = makePluginStateStore(stateStore, AbsolutePath.make(root), ownerOnlyFileAccess);
+  const mixed =
+    options.mixedAppliedInventory === undefined || applied === undefined
+      ? undefined
+      : await seedMixedDestroyInventory({
+          plan: applied,
+          state: planState,
+          dataRoot: AbsolutePath.make(canonicalRoot),
+          provider,
+          readPlan: () => applied,
+          removePlan: () => {
+            applied = undefined;
+          },
+        });
+  const original = podmanStorage(marker.endpoint);
+  const replacement = podmanStorage(marker.endpoint, true);
+  const survivingVolumes = new Set([original.identity.fingerprint, replacement.identity.fingerprint]);
+  let live = original;
+  let classified = false;
+  const api: EngineHttpApi = {
+    request: ({ method, path }) =>
+      Effect.sync(() => {
+        if (method === "GET" && path === live.path) return live.response;
+        if (path !== `/volumes/${replacedVolume.ref.store}`) return { status: 404, body: "" };
+        if (method === "GET" && survivingVolumes.has(live.identity.fingerprint)) {
+          const response = {
+            status: 200,
+            body: JSON.stringify({ Name: replacedVolume.ref.store, Labels: replacedVolume.labels }),
+          };
+          if (options.switchStorage === "volume-inspect") live = replacement;
+          return response;
+        }
+        if (method === "DELETE" && survivingVolumes.delete(live.identity.fingerprint))
+          return { status: 204, body: "" };
+        return { status: 404, body: "" };
+      }),
+  };
+  const ctx = { providerId: plan.provider, env: {}, remediation: "Reconnect the original scratch store." };
+  const storage = makePodmanStorageIdentity(api, marker.endpoint, ctx);
   if (options.appliedRoute !== undefined && applied !== undefined) {
     await Effect.runPromise(
       planStore.persistAppliedPlan(planState, { ...applied, routes: [options.appliedRoute] }),
@@ -405,6 +604,13 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
               }),
             );
       },
+      pruneAppliedPlan: (provider, { appId, appRoot }) =>
+        Effect.sync(() => {
+          if (applied?.id !== appId || applied.provider !== provider || applied.root !== appRoot)
+            return { status: "kept" as const };
+          applied = undefined;
+          return { status: "removed" as const };
+        }),
       appliedStateInventory: (provider) =>
         Effect.succeed({ plans: [], unreadable: provider === plan.provider ? unreadable : [] }),
       appliedPlansFor: () => Effect.sync(() => (applied === undefined ? [] : [applied])),
@@ -421,9 +627,20 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
             ],
             app,
           );
-        return Effect.sync(() => {
-          if (applied !== undefined) return { kind: "applied" as const, plan: applied };
-          const owned = ownership.filter((hints) => hints.appRoot === lookupRoot);
+        return Effect.gen(function* () {
+          if (applied !== undefined)
+            return {
+              kind: "applied" as const,
+              plan: applied,
+              ...(holdsInventory ? { ownership } : {}),
+              ...(mixed === undefined
+                ? {}
+                : { ownership: [yield* mixed.store.summary(lookupRoot)].filter(Predicate.isNotUndefined) }),
+            };
+          const owned =
+            mixed === undefined
+              ? ownership.filter((hints) => hints.appRoot === lookupRoot)
+              : [yield* mixed.store.summary(lookupRoot)].filter(Predicate.isNotUndefined);
           return owned.length === 0
             ? { kind: "absent" as const }
             : { kind: "owned" as const, ownership: owned };
@@ -431,8 +648,106 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
       },
       listResourceOwnership: (provider) =>
         Effect.sync(() => ownership.filter((hints) => hints.providerId === provider)),
-      list: Effect.succeed([ProviderId.make("docker"), ProviderId.make("lando"), ProviderId.make("podman")]),
-      select: () => Effect.succeed(provider),
+      resourceOwnership: (provider, root) => {
+        if (mixed === undefined || provider !== plan.provider)
+          return Effect.sync(() =>
+            ownership.find((hints) => hints.providerId === provider && hints.appRoot === root),
+          );
+        return mixed.store.summary(root).pipe(
+          Effect.map((summary) => {
+            if (options.mixedAppliedInventory !== "unbound" || summary === undefined) return summary;
+            const { members: _members, ...hint } = summary;
+            return hint;
+          }),
+        );
+      },
+      list: Effect.succeed(
+        lookalike === undefined
+          ? [ProviderId.make("docker"), ProviderId.make("lando"), ProviderId.make("podman")]
+          : options.compatibilityAlias === undefined
+            ? [plan.provider]
+            : [plan.provider, ProviderId.make("docker")],
+      ),
+      select: (target) =>
+        Effect.sync(() => {
+          if (mixed !== undefined)
+            return {
+              ...provider,
+              readEngineIdentity: mixed.marker.read().pipe(Effect.orElseSucceed(() => undefined)),
+              cleanupOwnedResources: mixed.operations.cleanupOwnedResources,
+              bringDown: (target, request) =>
+                Effect.sync(() => {
+                  calls.push(`bring-down:${request.removeState}`);
+                }).pipe(Effect.andThen(mixed.operations.bringDown(target, request))),
+            } satisfies RuntimeProviderShape;
+          if (options.switchStorage === undefined && options.compatibilityAlias === undefined)
+            return provider;
+          const selectedId = typeof target === "string" ? target : (target?.provider ?? plan.provider);
+          const selectedContext = { ...ctx, providerId: selectedId };
+          if (
+            classified &&
+            (options.switchStorage === "reselection" || options.switchStorage === "no-marker-reader")
+          )
+            live = replacement;
+          if (classified && options.switchStorage === "no-marker-reader") {
+            const { readEngineIdentity: _readEngineIdentity, ...withoutMarker } = provider;
+            return {
+              ...withoutMarker,
+              removeVolume: () =>
+                Effect.sync(() => {
+                  survivingVolumes.delete(live.identity.fingerprint);
+                  return { outcome: "removed" as const };
+                }),
+            };
+          }
+          return {
+            ...provider,
+            id: selectedId,
+            engineIdentity: live.identity,
+            readEngineIdentity: storage.read().pipe(Effect.orElseSucceed(() => undefined)),
+            ...(options.compatibilityAlias === undefined
+              ? {}
+              : {
+                  listVolumes: () =>
+                    Effect.sync(() =>
+                      (!options.compatibilityAlias?.ownerUnavailable || selectedId !== plan.provider) &&
+                      survivingVolumes.has(live.identity.fingerprint)
+                        ? [replacedVolume]
+                        : [],
+                    ),
+                }),
+            ...(classified && options.switchStorage === "volume-list"
+              ? {
+                  listVolumes: () =>
+                    Effect.sync(() => {
+                      live = replacement;
+                      return [replacedVolume];
+                    }),
+                }
+              : {}),
+            removeVolume: assembleContainerRuntimeProvider({
+              providerId: selectedId,
+              providerName: "scratch fixture",
+              platform: "linux",
+              ctx: selectedContext,
+              api,
+              endpointNamespace: marker.endpoint,
+              podmanStorage: storage,
+              ...(options.switchStorage === "volume-list" || options.switchStorage === "volume-inspect"
+                ? {}
+                : { engineIdentity: live.identity }),
+              capabilities: provider.capabilities,
+              dialect: { pull: libpodPullDialect, wait: libpodWaitDialect, volumeCreationLabels: () => ({}) },
+              appliedState: {
+                store: planState,
+                load: () => Effect.succeed(undefined),
+                persist: () => Effect.die("Unexpected apply"),
+                remove: () => Effect.die("Unexpected plan removal"),
+                noPlanError: noPlanErrorFactory({ ...selectedContext, implementer: "scratch fixture" }),
+              },
+            }).operations.removeVolume,
+          };
+        }),
     }),
   );
   const dependencies = Layer.mergeAll(
@@ -444,21 +759,31 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     Layer.succeed(
       EngineRecords,
       EngineRecords.of({
-        groups: () => Effect.sync(() => inventoryGroups),
+        groups: (provider, root) =>
+          mixed !== undefined
+            ? provider === plan.provider
+              ? mixed.store.load(root).pipe(Effect.map((record) => record?.groups))
+              : Effect.succeed(undefined)
+            : Effect.sync(() => {
+                classified = true;
+                return inventoryGroups;
+              }),
         forget: (input: ForgetEngineRecordsInput) =>
-          Effect.sync((): ReadonlyArray<ForgottenEngineRecords> => {
-            const selected = new Set(input.appIds);
-            const forgotten = inventoryGroups.filter(
-              (group) =>
-                group.engine.fingerprint !== currentEngine.fingerprint &&
-                group.resources.some((resource) => selected.has(resource.appId)),
-            );
-            inventoryGroups = inventoryGroups.filter((group) => !forgotten.includes(group));
-            return forgotten.map((group) => ({
-              engine: group.engine,
-              resources: group.resources.map((resource) => resource.nativeName),
-            }));
-          }),
+          mixed !== undefined
+            ? mixed.forget(input.root, input.appIds, input.current)
+            : Effect.sync((): ReadonlyArray<ForgottenEngineRecords> => {
+                const selected = new Set(input.appIds);
+                const forgotten = inventoryGroups.filter(
+                  (group) =>
+                    group.engine.fingerprint !== currentEngine.fingerprint &&
+                    group.resources.some((resource) => selected.has(resource.appId)),
+                );
+                inventoryGroups = inventoryGroups.filter((group) => !forgotten.includes(group));
+                return forgotten.map((group) => ({
+                  engine: group.engine,
+                  resources: group.resources.map((resource) => resource.nativeName),
+                }));
+              }),
         observe: Effect.die("observe is not used by the destroy fixture"),
       }),
     ),
@@ -525,24 +850,16 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
               })),
             },
           }),
-        removeRoutes: (owner) =>
-          Effect.sync(() => {
-            calls.push("routes");
-            withdrawnOwnerKeys.push(owner.ownerKey);
-          }).pipe(
-            Effect.andThen(
-              routeFailures-- > 0
-                ? Effect.fail(
-                    new ProxyError({
-                      proxyId: "test",
-                      message: "route failure",
-                      remediation:
-                        "Install or repair the `test` router plugin and ensure `defaultRouter` points at an installed id.",
-                    }),
-                  )
-                : Effect.void,
-            ),
-          ),
+        removeRoutes: withdrawRoutes,
+        removeRouteFiles: withdrawRoutes,
+        ...(lookalike === undefined
+          ? {}
+          : {
+              reconcileAppNetworks: Effect.sync(() => {
+                calls.push("router:reconcile-networks");
+                return { failed: [] };
+              }),
+            }),
       }),
     ),
     Layer.succeed(
@@ -627,8 +944,10 @@ const makeFixture = async (root: string, options: DestroyFixtureOptions) => {
     entries,
     stateStore,
     inventoryGroups: () => inventoryGroups,
+    mixed,
     ownership: () => ownership,
     currentEngine,
+    survivingVolumes,
     receipt: () => applied,
     layer: Scratch.layer.pipe(Layer.provideMerge(dependencies)),
   };
