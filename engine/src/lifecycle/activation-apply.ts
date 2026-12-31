@@ -63,7 +63,7 @@ export interface ActivationApply<E, R, JournalE = never, MountE = never, DataE =
   readonly beforeApply?: Effect.Effect<void, E, R>;
   /** Judges and moves database data, as the last step before the provider opens it. */
   readonly openData?: OpenData<DataE> | undefined;
-  /** Recheck workspace identity around host preparation; provider binding itself is not atomic. */
+  /** Recheck mount custody around host preparation and at dispatch. Provider binding itself is not atomic. */
   readonly verifyWorkspaceMounts?: (plan: AppPlan) => Effect.Effect<void, MountE>;
   /** Journal only the provider apply, not its surrounding preparation or completion effects. */
   readonly applyJournal?: {
@@ -165,8 +165,10 @@ export const applyActivation = Effect.fn("Activation.apply")(
               data === undefined ? target : withContracts(target, data.contracts);
             const redactor = yield* redactorForReadiness;
             const failedPlan = request.completionPlan ?? plan;
+            const applyPlan = stamp(seeded.plan);
+            if (request.verifyWorkspaceMounts !== undefined) yield* request.verifyWorkspaceMounts(applyPlan);
             const apply = request.provider
-              .apply(stamp(seeded.plan), {
+              .apply(applyPlan, {
                 reconcile: request.reconcile,
                 ...(complete === undefined ? {} : { complete }),
                 ...(recordForApply === undefined ? {} : { recordedPlan: stamp(recordForApply) }),
