@@ -216,9 +216,9 @@ export const phpExtensionsBuildStep = (
           `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${packages.join(" ")}`,
           "rm -rf /var/lib/apt/lists/*",
         ]),
+    `doing='build the PHP extensions for PHP ${version}'`,
     // Unpacked once here; docker-php-ext-install would unpack and delete it for every extension.
     ...(core.length === 0 ? [] : ["docker-php-source extract"]),
-    `doing='build the PHP extensions for PHP ${version}'`,
     ...[...Map.groupBy(extensions, ({ round }) => round)]
       .sort(([left], [right]) => left - right)
       .map(([, round]) =>
