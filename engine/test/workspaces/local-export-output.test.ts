@@ -1,5 +1,16 @@
 import { expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WorkspaceExportError } from "@lando/sdk/errors";
@@ -46,6 +57,21 @@ test.skipIf(process.platform !== "linux")("publishes exact private bytes after r
     expect(await readFile(input.output)).toEqual(await readFile(input.source));
   });
 });
+
+test.skipIf(process.platform !== "linux")(
+  "refuses group or world writes granted during recheck",
+  async () => {
+    for (const mode of [0o770, 0o702]) {
+      await fixture(async (input, parent) => {
+        const failure = await Effect.runPromise(
+          publishPatch({ ...input, recheck: Effect.promise(() => chmod(parent, mode)) }).pipe(Effect.flip),
+        );
+        expect(failure).toMatchObject({ reason: "output-unsafe" });
+        expect(await readdir(parent)).toEqual([]);
+      });
+    }
+  },
+);
 
 test.skipIf(process.platform !== "linux")("refuses a symlink inserted near publication", async () => {
   await fixture(async (input, parent) => {

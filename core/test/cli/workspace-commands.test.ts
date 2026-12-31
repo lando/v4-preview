@@ -86,12 +86,12 @@ const status = (
 describe("workspace command surface", () => {
   test("event steps refuse every workspace command id", () => {
     const refused = eventCommandsOf(BUILT_IN_COMMAND_META).refused;
-    for (const id of [
-      "apps:workspace:export",
-      "apps:workspace:fetch",
-      "apps:workspace:list",
-      "apps:workspace:status",
-    ])
+    expect(refused.get("apps:workspace:export")).toMatchObject({
+      commandId: "apps:workspace:export",
+      message: expect.stringContaining("cannot run through an embedded command event"),
+      remediation: expect.stringContaining("native CLI"),
+    });
+    for (const id of ["apps:workspace:fetch", "apps:workspace:list", "apps:workspace:status"])
       expect(refused.get(id), id).toMatchObject({
         message: "A Landofile event step cannot run a workspace command.",
         // Some of these commands need a name, so a bare command line here would fail when pasted.

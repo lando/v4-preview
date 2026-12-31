@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { type FileHandle, lstat, open, realpath } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import type { GitRepositoryError } from "@lando/git/repository-error";
+import { writeAccessVerdict } from "@lando/paths/private-write";
 import { WorkspaceExportError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 
@@ -51,7 +52,8 @@ const assertParent = async (path: string, directory: FileHandle) => {
     before.dev !== current.dev ||
     before.ino !== current.ino ||
     current.uid !== BigInt(process.getuid?.() ?? -1) ||
-    (current.mode & 0o022n) !== 0n ||
+    // No owner candidates for a private-group exception: patch directories must exclude all group writes.
+    !writeAccessVerdict(current.mode, [], current.gid).private ||
     (await realpath(path)) !== path
   )
     throw unsafe();

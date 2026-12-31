@@ -18,6 +18,7 @@ import {
   WorkspaceStatus,
 } from "@lando/sdk/schema";
 import { RuntimeCwd } from "@lando/sdk/services";
+import { uiDocument, uiText } from "@lando/sdk/ui";
 import { Effect, Result } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import {
@@ -213,11 +214,17 @@ export const workspaceExportSpec: LandoCommandSpec<WorkspaceExport> = {
       maxBytes,
     });
   }),
-  render: ({ path, bytes, omitted }) =>
-    [
-      `Saved workspace patch to ${JSON.stringify(path)} (${bytes} bytes).`,
-      ...omitted.map(({ path, reason }) => `Omitted ${JSON.stringify(path)} (${reason}).`),
-    ].join("\n"),
+  render: ({ path, bytes, omitted }) => {
+    const saved = `Saved workspace patch to ${JSON.stringify(path)} (${bytes} bytes).`;
+    const skipped = omitted.map(({ path, reason }) => `Omitted ${JSON.stringify(path)} (${reason}).`);
+    return uiDocumentResult(
+      uiDocument({
+        title: "Workspace export",
+        blocks: [uiText(saved), ...skipped.map((line) => uiText(line))],
+      }),
+      () => [saved, ...skipped].join("\n"),
+    );
+  },
 };
 
 const parseWorkspaceCpus = (raw: string): number | undefined => {

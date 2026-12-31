@@ -1262,6 +1262,10 @@ const RAW_BUILT_IN_COMMAND_META = [
   },
   {
     id: "apps:workspace:export",
+    embeddingExempt: {
+      reason: "Workspace export publishes a patch to a local file chosen by the caller.",
+      remediation: "Run workspace export directly from the project folder using the native CLI.",
+    },
     namespace: "apps",
     summary: "Export tracked changes from a stopped local workspace on Linux.",
     bootstrap: "minimal",
