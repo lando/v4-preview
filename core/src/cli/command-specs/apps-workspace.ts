@@ -9,7 +9,7 @@ import {
   whereAmI,
 } from "@lando/engine/workspaces/local";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
+import { WorkspaceFetch, WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
 import { RuntimeCwd } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
@@ -25,6 +25,11 @@ import {
   formatWorkspaceMutationError,
   renderPlainWorkspaceMutationResult,
 } from "../commands/apps-workspace-create";
+import {
+  type WorkspaceFetchView,
+  buildWorkspaceFetchDocument,
+  renderPlainWorkspaceFetchResult,
+} from "../commands/apps-workspace-fetch";
 import { uiDocumentResult } from "../renderer-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
@@ -67,29 +72,28 @@ export const workspaceListSpec: LandoCommandSpec<WorkspaceListResult> = {
     uiDocumentResult(buildWorkspaceListDocument(result), () => renderPlainWorkspaceListResult(result)),
 };
 
-const statusOptionsFromInput = Effect.fnUntraced(function* (input: unknown) {
+const workspaceFromInput = Effect.fnUntraced(function* (method: "fetch" | "status", input: unknown) {
   const workspace = stringFlag(specArgsOf(input), "workspace");
   if (workspace === undefined || workspace.trim().length === 0) {
     return yield* new CommandInputValidationError({
-      target: "apps:workspace:status",
+      target: `apps:workspace:${method}`,
       kind: "arg",
       field: "workspace",
       reason: "required",
       message: "A nonempty workspace argument is required.",
-      remediation: "Run `lando workspace:status <workspace>` with a workspace name or workspace ID.",
+      remediation: `Run \`lando workspace:${method} <workspace>\` with a workspace name or workspace ID.`,
     });
   }
-  const requestId = stringFlag(specFlagsOf(input), "request");
-  return { workspace, ...(requestId === undefined ? {} : { requestId }) };
+  return workspace;
 });
 
 const statusFromHere = Effect.fnUntraced(function* (
   input: unknown,
   onLocation?: (location: ProjectLocation) => void,
 ) {
-  const options = yield* statusOptionsFromInput(input);
+  const workspace = yield* workspaceFromInput("status", input);
   const reads = yield* localReadsFromHere(onLocation);
-  return yield* reads.status(options.workspace, options.requestId);
+  return yield* reads.status(workspace, stringFlag(specFlagsOf(input), "request"));
 });
 
 export const workspaceStatusSpec: LandoCommandSpec<WorkspaceStatus> = {
@@ -110,6 +114,38 @@ export const workspaceStatusSpec: LandoCommandSpec<WorkspaceStatus> = {
   },
   render: (result) =>
     uiDocumentResult(buildWorkspaceStatusDocument(result), () => renderPlainWorkspaceStatusResult(result)),
+};
+
+const fetchFromHere = Effect.fnUntraced(function* (
+  input: unknown,
+  onView?: (view: WorkspaceFetchView, note: string | undefined) => void,
+) {
+  const workspace = yield* workspaceFromInput("fetch", input);
+  const location = yield* whereAmI(yield* RuntimeCwd);
+  const view = yield* (yield* openLocalWorkspaces(location)).fetch(workspace);
+  onView?.({ ...view, inProject: location.kind === "project" }, noteFor(location, "Using the project at"));
+  return view.result;
+});
+
+const renderFetch = (view: WorkspaceFetchView, note?: string) =>
+  uiDocumentResult(buildWorkspaceFetchDocument(view, note), () =>
+    renderPlainWorkspaceFetchResult(view, note),
+  );
+
+export const workspaceFetchSpec: LandoCommandSpec<WorkspaceFetch> = {
+  ...builtInMeta("apps:workspace:fetch"),
+  resultSchema: WorkspaceFetch,
+  run: (input) => fetchFromHere(input),
+  prepareExecution: ({ input }) => {
+    let render = (result: WorkspaceFetch) => renderFetch({ result });
+    return Result.succeed({
+      operation: fetchFromHere(input, (view, note) => {
+        render = () => renderFetch(view, note);
+      }),
+      render: (result) => render(result),
+    });
+  },
+  render: (result) => renderFetch({ result }),
 };
 
 const createId = "apps:workspace:create";

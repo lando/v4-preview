@@ -147,6 +147,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "apps:scratch:start": () => loadAppsScratch().then((m) => m.appsScratchStartSpec),
   "apps:scratch:stop": () => loadAppsScratch().then((m) => m.appsScratchStopSpec),
   "apps:workspace:create": () => loadAppsWorkspace().then((m) => m.workspaceCreateSpec),
+  "apps:workspace:fetch": () => loadAppsWorkspace().then((m) => m.workspaceFetchSpec),
   "apps:workspace:list": () => loadAppsWorkspace().then((m) => m.workspaceListSpec),
   "apps:workspace:start": () => loadAppsWorkspace().then((m) => m.workspaceStartSpec),
   "apps:workspace:status": () => loadAppsWorkspace().then((m) => m.workspaceStatusSpec),

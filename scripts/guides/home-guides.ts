@@ -1617,10 +1617,12 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: [
       "core/src/cli/command-specs/apps-workspace.ts",
       "core/src/cli/commands/apps-workspace-create.ts",
+      "core/src/cli/commands/apps-workspace-fetch.ts",
       "core/src/cli/commands/apps-workspace.ts",
       "engine/src/workspaces/folder.ts",
       "engine/src/workspaces/local.ts",
       "engine/src/workspaces/local/**",
+      "git/src/workspace-fetch.ts",
       "git/src/workspace-repository.ts",
     ],
   },

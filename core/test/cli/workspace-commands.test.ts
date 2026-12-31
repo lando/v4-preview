@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { WorkspaceDetails } from "@lando/engine/workspaces/local";
+import type { WorkspaceDetails, WorkspaceFetchDetails } from "@lando/engine/workspaces/local";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { formatRailDocument } from "@lando/renderer/ui";
 import { CommandInputValidationError, ProxyError } from "@lando/sdk/errors";
-import type { WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
+import type { WorkspaceFetch, WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Context, Effect, Layer, Option } from "effect";
@@ -31,6 +31,10 @@ import {
   formatWorkspaceMutationError,
   renderPlainWorkspaceMutationResult,
 } from "../../src/cli/commands/apps-workspace-create.ts";
+import {
+  buildWorkspaceFetchDocument,
+  renderPlainWorkspaceFetchResult,
+} from "../../src/cli/commands/apps-workspace-fetch.ts";
 import { commandNameCandidates } from "../../src/cli/completion/names.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
@@ -71,7 +75,7 @@ const status = (
 describe("workspace command surface", () => {
   test("event steps refuse every workspace command id", () => {
     const refused = eventCommandsOf(BUILT_IN_COMMAND_META).refused;
-    for (const id of ["apps:workspace:list", "apps:workspace:status"])
+    for (const id of ["apps:workspace:fetch", "apps:workspace:list", "apps:workspace:status"])
       expect(refused.get(id), id).toMatchObject({
         message: "A Landofile event step cannot run a workspace command.",
         // Some of these commands need a name, so a bare command line here would fail when pasted.
@@ -609,4 +613,162 @@ describe("workspace:create input and rendering", () => {
       await rm(root, { recursive: true, force: true });
     }
   }, 30_000);
+});
+
+describe("workspace:fetch rendering", () => {
+  const ref = "refs/lando/workspaces/fix-cart-3f2a9c1e";
+  const directory = "/home/me/code/shop.workspaces/fix-cart-3f2a9c1e";
+  const tip = (name: string, digit: string) => {
+    const commit = digit.repeat(40);
+    return { name, commit, ref: `${ref}.${commit}` };
+  };
+  const view = (result: Partial<WorkspaceFetch> = {}, details: Partial<WorkspaceFetchDetails> = {}) => ({
+    result: {
+      workspaceId: "ws_1",
+      projectRoot: "/home/me/code/shop",
+      baseCommit: "9b1c0f2".padEnd(40, "0"),
+      headCommit: "a41c9d2".padEnd(40, "0"),
+      commits: 3,
+      ref,
+      kept: [],
+      failed: [],
+      left: 0,
+      ...result,
+    },
+    details: { name: "fix-cart", directory, takenNames: ["main"], branch: "absent" as const, ...details },
+    inProject: true,
+  });
+  const previousCommit = "a41c9d2".padEnd(40, "0");
+  const plain = (...args: Parameters<typeof view>) =>
+    renderPlainWorkspaceFetchResult(view(...args)).split("\n");
+
+  test("names the ref, how to continue, and a command for each other branch, tag and stash", () => {
+    const kept = [
+      tip("refs/heads/spike-b", "1"),
+      tip("refs/tags/v2", "2"),
+      tip("stash@{0}", "3"),
+      tip("refs/notes/commits", "4"),
+    ] as const;
+    expect(plain({ kept, left: 136 })).toEqual([
+      "Fetched workspace fix-cart: 3 new commits.",
+      `  Ref   ${ref}  (a41c9d2)`,
+      "  From  9b1c0f2",
+      "Continue here:",
+      `  git switch -c fix-cart ${ref}`,
+      "Also kept, because no branch or tag of this project has them:",
+      `  branch spike-b  git switch -c spike-b ${kept[0].ref}`,
+      `  tag v2          git tag v2 ${kept[1].ref}`,
+      `  stash@{0}       git stash apply ${kept[2].ref}`,
+      `  refs/notes/commits  ${kept[3].ref}`,
+      "Not yet fetched: 136 more branches, tags or stashes. Run lando workspace:fetch fix-cart again.",
+    ]);
+    const boxed = stripAnsi(formatRailDocument(buildWorkspaceFetchDocument(view({ kept })), { columns: 60 }));
+    expect(boxed.split("\n")).toContain(`│ stash@{0}       git stash apply ${kept[2].ref}`);
+  });
+
+  test.each([
+    ["shell syntax", "refs/heads/a;$(touch${IFS}x)", []],
+    ["an option", "refs/heads/-f", []],
+    ["a name the project has", "refs/heads/spike", ["spike"]],
+    ["a name that differs only in case", "refs/heads/spike", ["Spike"]],
+    ["a folder of an existing branch", "refs/tags/spike", ["spike/one"]],
+    ["a name below an existing branch", "refs/heads/spike/two", ["spike"]],
+    ["the name of the branch to continue on", "refs/heads/fix-cart", []],
+  ])("prints no command for %s", (_, name, takenNames) => {
+    const kept = tip(name, "1");
+    const line = plain({ kept: [kept] }, { takenNames }).at(-1);
+    expect(line).toEndWith(`  ${kept.ref}`);
+    expect(line).not.toContain("git ");
+  });
+
+  test("names each commit that did not come and says why, after the ones that did", () => {
+    const failed = [
+      { name: "refs/heads/old", commit: "5".repeat(40), reason: "Git rejected it." },
+      { name: "stash@{1}", commit: "6".repeat(40), reason: "Not\u001b[2J present." },
+    ];
+    const lines = plain({ commits: 0, kept: [tip("refs/notes/commits", "4")], failed, left: 2 });
+    expect(lines[0]).toBe("Fetched workspace fix-cart: no new commits on its current branch.");
+    expect(lines.slice(-4)).toEqual([
+      "Not fetched:",
+      "  branch old  Git rejected it.",
+      expect.stringMatching(/^ {2}stash@\{1\} {3}Not.+ present\.$/u),
+      "Not yet fetched: 2 more branches, tags or stashes. Run lando workspace:fetch fix-cart again.",
+    ]);
+    expect(lines.join("\n")).not.toContain("\u001b");
+    expect(plain({ commits: 0, previousCommit, failed })).toEqual([
+      `Fetched workspace fix-cart: nothing new. ${ref} is at a41c9d2.`,
+      ...lines.slice(-4, -1),
+    ]);
+    const boxed = stripAnsi(
+      formatRailDocument(buildWorkspaceFetchDocument(view({ failed })), { columns: 60 }),
+    );
+    expect(boxed.split("\n")).toContain("│ branch old : Git rejected it.");
+  });
+
+  test("escapes control characters in a name", () => {
+    expect(plain({ kept: [tip("refs/heads/a\u001b[2Jb", "1")] }).join("\n")).not.toContain("\u001b");
+  });
+
+  test("offers no branch to continue on when the project's branch has the commit", () => {
+    expect(plain({}, { takenNames: ["fix-cart"], branch: "current" })).toEqual([
+      "Fetched workspace fix-cart: 3 new commits.",
+      `  Ref   ${ref}  (a41c9d2)`,
+      "  From  9b1c0f2",
+    ]);
+  });
+
+  test("offers a merge when the project's branch lacks the commit, and shows where the ref was", () => {
+    expect(
+      plain({ previousCommit: "edec846".padEnd(40, "0") }, { takenNames: ["fix-cart"], branch: "behind" }),
+    ).toEqual([
+      "Fetched workspace fix-cart: 3 new commits.",
+      `  Ref   ${ref}  (a41c9d2, was edec846)`,
+      "  From  9b1c0f2",
+      "Continue on your branch fix-cart:",
+      "  git switch fix-cart",
+      `  git merge ${ref}`,
+    ]);
+  });
+
+  test("shows a ref that moved back", () => {
+    expect(plain({ commits: 0, previousCommit: "edec846".padEnd(40, "0") }).slice(0, 2)).toEqual([
+      "Fetched workspace fix-cart: no new commits.",
+      `  Ref   ${ref}  (a41c9d2, was edec846)`,
+    ]);
+  });
+
+  test("names the project's folder in every command when run somewhere else", () => {
+    const kept = [
+      tip("refs/heads/b", "1"),
+      tip("refs/tags/v2", "2"),
+      tip("refs/stash", "3"),
+      ...Array.from({ length: 9 }, () => tip("refs/notes/commits", "4")),
+    ];
+    const commands = (branch: "absent" | "behind") =>
+      renderPlainWorkspaceFetchResult({ ...view({ kept }, { branch }), inProject: false }).match(
+        /\bgit (?:-C \S+ )?\S+/gu,
+      );
+    const git = "git -C /home/me/code/shop";
+    const others = ["switch", "tag", "stash", "for-each-ref"].map((command) => `${git} ${command}`);
+    expect(commands("absent")).toEqual([`${git} switch`, ...others]);
+    expect(commands("behind")).toEqual([`${git} switch`, `${git} merge`, ...others]);
+  });
+
+  test("says in one line that nothing is new, and what a stopped workspace still holds", () => {
+    expect(plain({ commits: 0, previousCommit }, { uncommitted: { changed: 2, untracked: 1 } })).toEqual([
+      `Fetched workspace fix-cart: nothing new. ${ref} is at a41c9d2.`,
+      `Not fetched, because they are not commits: 2 changed files, 1 untracked file. They stay in ${directory}.`,
+    ]);
+    expect(plain({ commits: 0, previousCommit }, { uncommitted: { changed: 0, untracked: 0 } })).toHaveLength(
+      1,
+    );
+  });
+
+  test("prints ten other commits and one command that lists them all", () => {
+    const kept = Array.from({ length: 64 }, (_, at) => tip(`refs/heads/b${at}`, "1"));
+    const lines = plain({ kept });
+    expect(lines.filter((line) => line.startsWith("  branch"))).toHaveLength(10);
+    const quote = process.platform === "win32" ? '"' : "'";
+    expect(lines.at(-1)).toBe(`  and 54 more: git for-each-ref ${quote}${ref}*${quote}`);
+  });
 });

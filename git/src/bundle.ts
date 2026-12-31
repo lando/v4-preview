@@ -2,8 +2,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { byteLimit, completePack, discardPayload, stageBundle, transferRef } from "./bundle-pack.ts";
-import { treeContainsPath } from "./commits.ts";
+import { presentCommits, revisions, treeContainsPath } from "./commits.ts";
 import { openWorktreeView } from "./git-view.ts";
+import { isShallowRepository } from "./incomplete-history.ts";
 import {
   type InertGitHost,
   gitExitError,
@@ -14,56 +15,65 @@ import {
   stagePath,
   writeGitPayload,
 } from "./inert-git.ts";
-import { publishWorkspaceRef, requireWorkspaceRef } from "./ref-mutation.ts";
+import { type WorkspaceRefMove, publishWorkspaceRefs } from "./ref-mutation.ts";
 import { repositoryError } from "./repository-error.ts";
-import { type GitWorktreePin, pinnedGit, recheckGitWorktreePin, resolveCommit } from "./worktree-pin.ts";
+import { type GitWorktreePin, pinnedGit, recheckGitWorktreePin } from "./worktree-pin.ts";
 
 export const createGitBundle = Effect.fnUntraced(function* (
   host: InertGitHost,
   pin: GitWorktreePin,
-  options: { readonly commit: string; readonly have: readonly string[]; readonly maxBytes: number },
+  options: {
+    readonly commits: readonly [string, ...string[]];
+    readonly have: readonly string[];
+    readonly maxBytes: number;
+  },
 ) {
   if (options.have.length > 64 || !byteLimit(options.maxBytes))
     return yield* repositoryError("too-large", "The Git transfer byte or prerequisite limit is invalid.");
-  if (!oid(options.commit))
+  if (!options.commits.every(oid))
     return yield* repositoryError("commit-missing", "A full Git commit ID is required.");
   const repo = yield* pinnedGit(host, pin);
-  if ((yield* resolveCommit(repo.refs, options.commit)) !== options.commit)
+  const { commits } = options;
+  if ((yield* presentCommits(repo.refs, commits)).size !== commits.length)
     return yield* repositoryError("commit-missing", "The transfer commit is not present.");
-  const have: string[] = [];
-  for (const id of new Set(options.have)) {
-    if (!oid(id) || (yield* resolveCommit(repo.refs, id)) !== id) continue;
-    const ancestor = yield* repo.refs.run(["merge-base", "--is-ancestor", options.commit, id]);
-    if (ancestor.exitCode === 0) {
+  const have = yield* presentCommits(repo.refs, options.have.filter(oid));
+  if (have.size > 0) {
+    const missing = yield* gitOutput(
+      repo.refs,
+      ["rev-list", "--max-count=1", "--stdin"],
+      revisions(commits, have),
+      "incomplete-history",
+    );
+    if (missing === "") {
       yield* recheckGitWorktreePin(pin);
       return { transfer: "none" } as const;
     }
-    if (ancestor.exitCode !== 1)
-      return yield* gitExitError(
-        ancestor,
-        "Could not check the receiver's Git history.",
-        "incomplete-history",
-      );
-    have.push(id);
   }
-  const shallow = yield* gitOutput(repo.refs, ["rev-parse", "--is-shallow-repository"]);
-  if (shallow.trim() !== "false")
+  if (yield* isShallowRepository(repo.refs))
     return yield* repositoryError(
       "incomplete-history",
       "A shallow checkout cannot provide complete Git history.",
     );
-  const view = yield* openWorktreeView(host, repo, { head: options.commit });
+  const view = yield* openWorktreeView(host, repo, { head: commits[0] });
   yield* Effect.uninterruptible(
     gitFs(async () => {
-      await mkdir(join(view.dir, "refs", "lando"), { mode: 0o700 });
-      await writeFile(join(view.dir, transferRef), `${options.commit}\n`, { mode: 0o600 });
-    }, "Could not prepare the private Git transfer ref."),
+      await mkdir(join(view.dir, "refs", "lando", "transfer"), { recursive: true, mode: 0o700 });
+      for (const [at, commit] of commits.entries())
+        await writeFile(join(view.dir, transferRef(at)), `${commit}\n`, { mode: 0o600 });
+    }, "Could not prepare the private Git transfer refs."),
   );
   const path = yield* stagePath(host, "bundle");
   return yield* Effect.gen(function* () {
     const bundle = yield* Effect.scoped(
       writeGitPayload(
-        view.git.stream(["bundle", "create", "-", transferRef, "--not", ...have]),
+        view.git.stream([
+          "bundle",
+          "create",
+          "-",
+          ...commits.map((_, at) => transferRef(at)),
+          "--not",
+          ...have,
+        ]),
         { path, maxBytes: options.maxBytes },
         "incomplete-history",
       ),
@@ -77,27 +87,26 @@ export const quarantineGitBundle = Effect.fnUntraced(function* (options: {
   readonly host: InertGitHost;
   readonly pin: GitWorktreePin;
   readonly bundle: AsyncIterable<Uint8Array>;
-  readonly commit: string;
+  readonly commits: readonly [string, ...string[]];
   readonly sha256: string;
   readonly maxBytes: number;
   readonly maxExpandedBytes: number;
 }) {
-  const { host, pin, commit, sha256, maxBytes, maxExpandedBytes } = options;
+  const { host, pin, commits, sha256, maxBytes, maxExpandedBytes } = options;
   if (!byteLimit(maxBytes) || !byteLimit(maxExpandedBytes))
     return yield* repositoryError("too-large", "The Git bundle byte limit is invalid.");
-  if (!oid(commit) || !/^[a-f0-9]{64}$/u.test(sha256))
+  if (!commits.every(oid) || !/^[a-f0-9]{64}$/u.test(sha256))
     return yield* repositoryError("invalid-bundle", "The advertised bundle digest or commit is invalid.");
   const repo = yield* pinnedGit(host, pin);
   const payload = yield* stageBundle(host, options.bundle, maxBytes);
   return yield* Effect.gen(function* () {
     if (payload.sha256 !== sha256)
       return yield* repositoryError("invalid-bundle", "The Git bundle digest does not match.");
-    const input = { ...payload, commit, maxExpandedBytes };
+    const input = { ...payload, commits, maxExpandedBytes };
     const verified = yield* completePack(host, repo, input);
-    const importRef = (ref: string) =>
+    const importRefs = (moves: readonly WorkspaceRefMove[]) =>
       Effect.scoped(
         Effect.gen(function* () {
-          yield* requireWorkspaceRef(ref);
           const current = yield* pinnedGit(host, pin);
           const pack = yield* completePack(host, current, input);
           const objectDir = join(pin.commonDir, "objects");
@@ -120,15 +129,15 @@ export const quarantineGitBundle = Effect.fnUntraced(function* (options: {
           );
           if (copied.exitCode !== 0)
             return yield* gitExitError(copied, "Git could not import the verified pack.", "invalid-bundle");
-          yield* publishWorkspaceRef(current, { ref, commit });
+          yield* publishWorkspaceRefs(current, moves);
         }),
       );
     return {
       /** Received objects that no repository holds yet. */
       objects: join(verified.dir, "objects"),
-      containsPath: (path: string) => treeContainsPath(verified.git, commit, path),
-      /** Keep the commit in the repository under a workspace ref. */
-      import: importRef,
+      containsPath: (commit: string, path: string) => treeContainsPath(verified.git, commit, path),
+      /** Keep the commits in the repository under workspace refs. */
+      import: importRefs,
     };
   }).pipe(Effect.onExit((exit) => (exit._tag === "Failure" ? discardPayload(payload.path) : Effect.void)));
 });

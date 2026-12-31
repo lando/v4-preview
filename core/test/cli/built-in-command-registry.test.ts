@@ -80,12 +80,14 @@ describe("built-in command registry contract", () => {
     const registry = await import("../../src/cli/built-in-command-registry.ts");
 
     expect(registry.resolveBuiltInCommand("workspace:create")?.id).toBe("apps:workspace:create");
+    expect(registry.resolveBuiltInCommand("workspace:fetch")?.id).toBe("apps:workspace:fetch");
     expect(registry.resolveBuiltInCommand("workspace:list")?.id).toBe("apps:workspace:list");
     expect(registry.resolveBuiltInCommand("workspace:start")?.id).toBe("apps:workspace:start");
     expect(registry.resolveBuiltInCommand("workspace:status")?.id).toBe("apps:workspace:status");
     expect(registry.resolveBuiltInCommand("workspace:stop")?.id).toBe("apps:workspace:stop");
     for (const [id, bootstrap] of [
       ["apps:workspace:create", "app"],
+      ["apps:workspace:fetch", "minimal"],
       ["apps:workspace:list", "minimal"],
       ["apps:workspace:start", "app"],
       ["apps:workspace:status", "provider"],
