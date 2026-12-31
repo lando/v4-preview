@@ -19,17 +19,30 @@ test("reads a fresh Bun unit report without returning names or suite metadata", 
       join(cwd, "sample.test.ts"),
       `import {describe, test} from "bun:test";
 describe("sentinel", () => { test("first & second", () => {}); test.skip("later", () => {}); });
+describe("short", () => test("nested", () => {}));
 describe.skip("windows", () => test("windows only", () => {})); test.todo("pending");`,
     );
     const status = await runUnitTestFiles(files, {
       cwd,
-      env: { ...process.env, LANDO_TEST_RESULTS_DIR: cwd },
+      env: {
+        ...process.env,
+        LANDO_TEST_RESULTS_DIR: cwd,
+        GITHUB_ACTIONS: "true",
+        GITHUB_SHA: "a".repeat(40),
+        GITHUB_REPOSITORY: "lando/v4-preview",
+        GITHUB_RUN_ID: "123",
+        GITHUB_SERVER_URL: "https://github.com",
+      },
       resultsOwner: "unit",
     });
     expect(status).toBe(0);
     const xml = await Bun.file(join(cwd, "unit.xml")).text();
-    const result = summarizeUnitReport(xml, files);
-    expect(result).toEqual({ cases: 4, skipped: 3, caseDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+    const hosted = { runId: "123", commit: "a".repeat(40) };
+    const result = summarizeUnitReport(xml, files, hosted);
+    expect(() => summarizeUnitReport(xml, files, { ...hosted, commit: "b".repeat(40) })).toThrow();
+    expect(() => summarizeUnitReport(report(entry), files, hosted)).toThrow();
+    expect(() => summarizeUnitReport(xml.replace("commit", "unexpected"), files, hosted)).toThrow();
+    expect(result).toEqual({ cases: 5, skipped: 3, caseDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
     expect(summarizeUnitReport(xml.replaceAll("sentinel", "other"), files)).not.toEqual(result);
     expect(() =>
       summarizeUnitReport(xml.replace("<skipped", '<skipped message="unexpected"'), files),

@@ -7,7 +7,11 @@ const reject = (): never => {
 
 /** Only Bun's successful JUnit dialect. Validate the document and its totals
  * before using identities as evidence. Never return raw test names or XML. */
-export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
+export const summarizeUnitReport = (
+  xml: string,
+  files: readonly string[],
+  hosted?: { runId: string; commit: string },
+) => {
   const remaining = new Set(files);
   if (!remaining.size || remaining.size !== files.length) reject();
   const identities: string[] = [];
@@ -15,6 +19,10 @@ export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
   const suites: { name: string; file: string; end: number; skips: number }[] = [];
   let current: { name: string; line: string; skip: boolean } | undefined;
 
+  // Bun adds these properties once per file under Actions, outside case identity.
+  let properties: Map<string, string> | undefined;
+  let inProperty = false;
+  let hasMetadata = false;
   const parser = new SaxesParser({ xmlns: false });
   parser.on("doctype", reject);
   parser.on("cdata", reject);
@@ -29,6 +37,24 @@ export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
       (a.failures ?? "0") !== "0"
     )
       return reject();
+    if (properties) {
+      if (name !== "property" || inProperty || !a.name || properties.has(a.name) || !a.value) return reject();
+      if (a.name === "commit") {
+        if (!/^[a-f0-9]{40}$/u.test(a.value)) return reject();
+      } else if (
+        a.name !== "ci" ||
+        !/^https:\/\/github\.com\/lando\/v4-preview\/actions\/runs\/[1-9]\d*$/u.test(a.value)
+      )
+        return reject();
+      properties.set(a.name, a.value);
+      inProperty = true;
+      return;
+    }
+    if (name === "properties") {
+      if (current || suites.length !== 2 || hasMetadata) return reject();
+      properties = new Map();
+      return;
+    }
     if (name === "skipped") {
       if (!current || current.skip || (a.message !== undefined && a.message !== "TODO")) return reject();
       current.skip = true;
@@ -61,10 +87,26 @@ export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
     });
   });
   parser.on("closetag", ({ name }) => {
+    if (name === "property") {
+      inProperty = false;
+      return;
+    }
+    if (name === "properties") {
+      if (!properties?.size) return reject();
+      if (
+        hosted &&
+        (properties.get("commit") !== hosted.commit ||
+          properties.get("ci") !== `https://github.com/lando/v4-preview/actions/runs/${hosted.runId}`)
+      )
+        return reject();
+      properties = undefined;
+      hasMetadata = true;
+      return;
+    }
     if (name === "skipped") return;
     if (name === "testcase") {
-      // Bun omits the line on some tests inside a skipped describe block.
-      if (!current || (!current.line && !current.skip)) return reject();
+      // Bun omits lines for some nested cases, including expression-bodied describe callbacks.
+      if (!current || (!current.line && !current.skip && suites.length === 2)) return reject();
       identities.push(
         digest([
           suites[1]?.file,
@@ -76,6 +118,10 @@ export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
       );
       current = undefined;
       return;
+    }
+    if (suites.length === 2) {
+      if (hosted && !hasMetadata) return reject();
+      hasMetadata = false;
     }
     const suite = suites.pop();
     if (suite?.end !== identities.length || suite.skips !== skipped) reject();

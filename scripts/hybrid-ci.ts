@@ -111,10 +111,18 @@ const readArtifact = async (file: string, max: number) => {
   return readFile(file);
 };
 
-const report = async (directory: string, files: readonly string[]) => {
+const report = async (
+  directory: string,
+  files: readonly string[],
+  hosted?: Parameters<typeof summarizeUnitReport>[2],
+) => {
   const bytes = await readArtifact(join(directory, "unit.xml"), 64 * 1024 * 1024);
   try {
-    const summary = summarizeUnitReport(new TextDecoder("utf-8", { fatal: true }).decode(bytes), files);
+    const summary = summarizeUnitReport(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      files,
+      hosted,
+    );
     return { ...summary, xmlDigest: digest(bytes) };
   } catch {
     throw new Refusal("invalid or unsuccessful unit report");
@@ -258,6 +266,7 @@ export const hostedObservation = async (target: Plan, directory: string, env: No
     env.GITHUB_REPOSITORY !== "lando/v4-preview" ||
     env.GITHUB_WORKFLOW !== "ci" ||
     env.GITHUB_JOB !== target.inputs.job ||
+    !runNumber(env.GITHUB_RUN_ID) ||
     env.GITHUB_SHA !== target.inputs.source.commit
   )
     throw new Refusal("invalid hosted context");
@@ -266,7 +275,7 @@ export const hostedObservation = async (target: Plan, directory: string, env: No
     env.GITHUB_RUN_ID,
     env.GITHUB_RUN_ATTEMPT,
     fingerprint(target),
-    await report(directory, target.files),
+    await report(directory, target.files, { commit: target.inputs.source.commit, runId: env.GITHUB_RUN_ID }),
   );
 };
 

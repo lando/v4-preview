@@ -30,7 +30,8 @@ const target = {
 
 const save = async (dir: string, start: number, override: object = {}, name = "one", skip = false) => {
   const counts = `tests="1" failures="0" skipped="${skip ? 1 : 0}"`;
-  const xml = `<testsuites name="bun test" ${counts}><testsuite name="sample.test.ts" file="sample.test.ts" ${counts}><testcase name="${name}" file="sample.test.ts" line="1">${skip ? "<skipped/>" : ""}</testcase></testsuite></testsuites>`;
+  const properties = `<properties><property name="ci" value="https://github.com/lando/v4-preview/actions/runs/123"/><property name="commit" value="${target.inputs.source.commit}"/></properties>`;
+  const xml = `<testsuites name="bun test" ${counts}><testsuite name="sample.test.ts" file="sample.test.ts" ${counts}>${properties}<testcase name="${name}" file="sample.test.ts" line="1">${skip ? "<skipped/>" : ""}</testcase></testsuite></testsuites>`;
   const result = {
     ...summarizeUnitReport(xml, target.files),
     xmlDigest: new Bun.CryptoHasher("sha256").update(xml).digest("hex"),
@@ -157,6 +158,7 @@ test("hosted summaries expose only shard evidence and never establish hosted suc
       { GITHUB_JOB: "build" },
       { GITHUB_SHA: source.parents[1] },
       { GITHUB_RUN_ID: "0" },
+      { GITHUB_RUN_ID: "124" },
       { GITHUB_RUN_ATTEMPT: "1.5" },
       { GITHUB_RUN_ID: "123\n::warning::private" },
     ])
