@@ -346,7 +346,7 @@ They document everyday CLI, config, service, tooling, install, and Landofile cap
 | L3-PARITY-06 | US-579 | database import, export, snapshot, restore, and reset | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | Keep database credentials in sync | `docs/guides/tooling/db-creds-apply.mdx` | Shipped |
 | - | - | SQLite file target for db import, export, snapshot, restore, and reset | `docs/guides/tooling/sqlite-database.mdx` | Shipped |
-| - | - | orphaned native snapshot inspection (`meta:snapshots:gc`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
+| - | - | orphaned native snapshot inspection and standalone record removal (`meta:snapshots:gc`, `meta:snapshots:forget`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | streaming dumps through stdout and stdin (`db:export -`, `db:import -`, `db:seed -`) | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | resolve relative dump and snapshot source paths from the invocation directory | `docs/guides/tooling/db-import-export.mdx` | Shipped |
 | - | - | git worktree apps (`app:worktree:*`, `runtime.worktrees`): create, adopt, list, seed, and guarded removal | `docs/guides/tooling/git-worktrees.mdx` | Shipped |

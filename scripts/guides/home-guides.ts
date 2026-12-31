@@ -372,6 +372,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "data-mover/src/forget-snapshot.ts",
+      "engine/src/operations/snapshot-forget.ts",
       "data-mover/src/snapshot-retention.ts",
       "plugins/sql/src/actions.ts",
       "plugins/sql/src/checked-execution.ts",

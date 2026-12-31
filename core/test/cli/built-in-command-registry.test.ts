@@ -67,6 +67,7 @@ describe("built-in command registry contract", () => {
       "meta:install",
       "meta:setup",
       "meta:shellenv",
+      "meta:snapshots:forget",
       "meta:templates:trust",
       "meta:uninstall",
     ]);

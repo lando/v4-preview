@@ -77,8 +77,8 @@ describe("MCP allowlist forbidden-id guard", () => {
     }
   });
 
-  test("db:creds:apply and meta:templates:trust are never-allowed and stay out of defaults even if self-allowed", () => {
-    for (const id of ["db:creds:apply", "meta:templates:trust"]) {
+  test("CLI-only commands stay out of MCP even if self-allowed", () => {
+    for (const id of ["db:creds:apply", "meta:templates:trust", "meta:snapshots:forget"]) {
       expect(isMcpAllowlistForbidden(id)).toBe(true);
       expect(isMcpNeverAllowed(id)).toBe(true);
       expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
