@@ -12,6 +12,7 @@ import {
   type GraphCommandCandidate,
   PluginContributionGraph,
 } from "@lando/engine/plugins/contribution-graph";
+import { planAppKind } from "@lando/engine/providers/app-placement";
 import { inlineScratchInvocation } from "@lando/engine/services/event-command-executor";
 import { takeNamedConsent } from "@lando/landofile/tooling-input";
 import { type NormalizedToolingTask, normalizeToolingTask } from "@lando/landofile/tooling-normalize";
@@ -420,5 +421,18 @@ export const resolveEventCommandTarget = (
   plan === undefined
     ? lookupEventCommandTarget(command, runtimeContext, builtIns, plan, false)
     : Effect.flatMap(inlineScratchInvocation(plan), (scratch) =>
-        lookupEventCommandTarget(command, runtimeContext, builtIns, plan, scratch !== undefined),
+        lookupEventCommandTarget(command, runtimeContext, builtIns, plan, scratch !== undefined).pipe(
+          Effect.tap((target) => {
+            // Built-ins and plugins can discover the source app even outside the app namespace.
+            // Only a tooling target receives the scratch plan itself.
+            if (planAppKind(plan) !== "scratch" || target.kind === "tooling") return Effect.void;
+            return Effect.fail(
+              new ToolingCompileError({
+                tool: command,
+                message: `A scratch event cannot target its containers through ${command}.`,
+                remediation: "Use a cmd step with a service or a task declared in this Landofile.",
+              }),
+            );
+          }),
+        ),
       );

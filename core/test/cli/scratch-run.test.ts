@@ -1104,8 +1104,24 @@ describe("scratch run rendering", () => {
     await withTempProject(async () => {
       const recorded: Recorded = { appliedPlans: [], destroyCalls: [], execCalls: [] };
       const chunks: string[] = [];
+      const lifecycleOutput = Effect.gen(function* () {
+        const sink = yield* Effect.serviceOption(StreamFrameSink);
+        if (sink._tag === "Some")
+          yield* sink.value.emit({ _tag: "stdout", kind: "bytes", chunk: "hook output\n" });
+      });
       await Effect.runPromise(
-        scratchRun({ command: ["echo", "ok"], mount: false, keep: false, answers: {} }).pipe(
+        scratchRun(
+          { command: ["echo", "ok"], mount: false, keep: false, answers: {} },
+          {
+            ...defaultScratchRunDeps,
+            acquireWithPlan: (input) =>
+              Effect.gen(function* () {
+                yield* lifecycleOutput;
+                yield* Effect.addFinalizer(() => lifecycleOutput);
+                return yield* defaultScratchRunDeps.acquireWithPlan(input);
+              }),
+          },
+        ).pipe(
           Effect.provide(makeHarnessLayer(recorded, { execStdout: "ok\n" })),
           Effect.provide(testSupportLayer()),
           Effect.provideService(StreamFrameSink, {

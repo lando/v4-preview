@@ -1,4 +1,4 @@
-import { type LoadGlobalPlanError, installAndLoadGlobalPlan } from "@lando/engine/global-app/catalog";
+import type { LoadGlobalPlanError, installAndLoadGlobalPlan } from "@lando/engine/global-app/catalog";
 import {
   type GlobalMutationServices,
   resolveGlobalPlacement,
@@ -9,10 +9,8 @@ import {
   revalidateAppliedGlobalRouterStartup,
   withdrawGlobalRoutes,
 } from "@lando/engine/global-app/routing";
-import { captureGlobalStartupAdmission } from "@lando/engine/global-app/startup-admission";
 import { completeStartup } from "@lando/engine/lifecycle/startup-completion";
 import { collectObservedConnections, startedServices } from "@lando/engine/operations/connection-collector";
-import { requireSelectableGlobalRouter } from "@lando/engine/operations/global-consumer-admission";
 import { applyGlobalServiceGroups } from "@lando/engine/operations/global-service-groups";
 import type {
   DebuggerHostUnavailableError,
@@ -40,7 +38,7 @@ import {
   GlobalAppService,
   type PluginRegistry,
   type ProviderError,
-  RouterService,
+  type RouterService,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Schema } from "effect";
@@ -50,12 +48,12 @@ import type { setupRouter } from "../lifecycle/routes.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { liveInventoryObservable, observeRuntime } from "../providers/runtime-observation.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
-import { prepareDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
 import { currentDataRoot } from "./data-root-scope.ts";
+import { admitGlobalRebuild } from "./global-activation.ts";
 import { globalAppRef, withGlobalLifecycleEvents } from "./global-common";
 import { prepareGlobalRebuildRecord, tearDownGlobalRealization } from "./global-rebuild-record.ts";
-import { prepareGlobalReplacement, retireGlobalReplacement } from "./global-retained-plan.ts";
+import { type prepareGlobalReplacement, retireGlobalReplacement } from "./global-retained-plan.ts";
 import { actionableContainers } from "./owned-containers.ts";
 
 const now = () => DateTime.nowUnsafe();
@@ -143,36 +141,21 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
   function* (
     options: GlobalRebuildOptions = {},
   ): Effect.fn.Return<GlobalRebuildResult, GlobalRebuildError, GlobalRebuildServices> {
-    const loaded = yield* installAndLoadGlobalPlan();
-
-    const services = Object.values(loaded.plan.services);
+    const { loaded, router, services, verifyAdmission, prepare } = yield* admitGlobalRebuild();
     if (services.length === 0 && (yield* resolveGlobalPlacement()).plan === undefined) {
       // No global app is recorded and no service is planned, so only withdraw the route definition,
       // without router setup. Unrecorded leftover containers are not looked for here.
-      const verifyAdmission = yield* captureGlobalStartupAdmission();
       const revalidateRouter = revalidateAppliedGlobalRouterStartup(loaded.plan);
       yield* withGlobalRoutePublication(
-        Effect.andThen(verifyAdmission, withdrawGlobalRoutes(yield* RouterService, loaded.plan)),
+        Effect.andThen(verifyAdmission, withdrawGlobalRoutes(router, loaded.plan)),
       ).pipe(Effect.tapError(() => Effect.asVoid(Effect.result(revalidateRouter))));
       yield* revalidateRouter;
       return { app: loaded.plan.name, materialized: true, servicesRebuilt: [] };
     }
-    yield* requireSelectableGlobalRouter(
-      loaded.plan,
-      new Set(services.map((service) => String(service.name))),
-    );
-    const preparedOverlays = yield* prepareDebuggerOverlay(loaded.plan);
-
-    const registry = yield* RuntimeProviderRegistry;
-    const { provider, prior, replacement, strictPlan } = yield* prepareGlobalReplacement(
-      loaded.plan,
-      yield* registry.select(loaded.plan),
-      "rebuild",
-    );
+    const { provider, prior, replacement, strictPlan, preparedOverlays } = yield* prepare;
     const { recordedPlan, bindings } = yield* prepareGlobalRebuildRecord(loaded.plan, prior);
     const events = yield* EventService;
     const builder = yield* BuildOrchestrator;
-    const verifyAdmission = yield* captureGlobalStartupAdmission();
 
     const { builtPlan, servicesRebuilt, credentialChanges } = yield* withGlobalLifecycleEvents(
       {
@@ -229,7 +212,6 @@ export const globalRebuild = Effect.fn("GlobalRebuild.rebuild")(
           },
           (plan) => builder.build(plan, { refresh: true }),
         ).pipe(Effect.provideService(StartAfterStop, stoppedServices ? "lando global:start" : undefined));
-        const router = yield* RouterService;
         const revalidateRouter = revalidateAppliedGlobalRouterStartup(
           appliedGlobalRouterStartupPlan(loaded.plan, applied.services),
         );

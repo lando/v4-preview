@@ -42,6 +42,7 @@ import { plan, web } from "../operations/start-progress-topology-support.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 interface StartupFixtureOptions {
+  readonly runtimeCwd?: false;
   readonly onEvent?: (event: LandoEvent) => void;
   readonly eventFailure?: EventError;
   readonly planner?: Layer.Layer<AppPlanner>;
@@ -103,6 +104,7 @@ const makeFixture = async (
     planScratch,
     web: webOverrides,
     changedVolume,
+    runtimeCwd,
   }: StartupFixtureOptions,
 ) => {
   const sourceRoot = AbsolutePath.make(join(root, "source"));
@@ -237,7 +239,7 @@ const makeFixture = async (
             ),
         }),
       ),
-    Layer.succeed(RuntimeCwd, sourceRoot),
+    runtimeCwd === false ? Layer.empty : Layer.succeed(RuntimeCwd, sourceRoot),
     Layer.succeed(
       Scratch.ScratchInitAppPort,
       Scratch.ScratchInitAppPort.of({

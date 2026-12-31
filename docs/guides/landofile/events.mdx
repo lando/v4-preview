@@ -498,6 +498,10 @@ Cleaning up leftovers, such as orphaned containers, ownership records, or snapsh
 
 If you embed Lando, an `App` handle resolved from a Landofile keeps that snapshot, so an edit to `events:` takes effect through a new handle. A handle whose plan came from applied state has no hooks of its own: `start`, `restart`, and `rebuild` plan the Landofile at the recorded root before touching the app, and `stop` and `destroy` read it for hooks, so an edited hook applies without re-resolving that handle. A `task:` step uses the tooling that same Landofile declares, so editing a task changes what the next stop runs. If the Landofile is gone or unusable, stop and destroy report the skip and still tear down, while `start`, `restart`, and `rebuild` fail before anything changes; a file that now names another app fails those starts with `AppResolveError`, and one that only selects another provider fails them with `AppPlacementError`. Host-wide hooks use the host-configuration snapshot held by the runtime.
 
+## Run steps in a scratch app
+
+A scratch app runs its own start, stop and destroy steps. Use a service command or a tooling task to target the scratch containers. Scratch steps cannot invoke built-in or plugin commands because those commands could run against the source app instead. A failed start step fails the scratch start. A failed teardown step produces a warning and cleanup continues.
+
 ## Run the same steps on every app
 
 Edit `<userConfRoot>/config.yml` to run steps for every user app. The shared global app and scratch apps are excluded.

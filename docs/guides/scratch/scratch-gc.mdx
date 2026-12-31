@@ -45,6 +45,8 @@ lando scratch:gc --prune
 
 `--prune` removes orphaned scratch ids: provider resources, the scratch directory, saved build output, and the registry entry. Each provider resource is deleted through the provider that owns it, matched by scratch identity; a volume goes only if the generation Lando observed still matches at delete time. Anything that doesn't match stays put.
 
+When a saved scratch plan is available, pruning can run its teardown steps. If Lando cannot verify approval for a host step, it warns and stops running steps for that event. Cleanup continues even when a step fails.
+
 Prune is safe to repeat. A second `--prune` should report no remaining work. A scratch app that is still starting holds its own lock, so GC waits for that start to finish, checks the id again, and leaves it alone once it is running.
 
 If a provider scan or removal fails, GC reports the failure instead of treating the scan as empty. Fix the cause, then run it again.

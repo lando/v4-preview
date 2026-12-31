@@ -35,7 +35,7 @@ import { managedGlobalRootPin } from "./global-defaults.ts";
 import { collectInputExposures, inputExposures } from "./input-exposure.ts";
 import { lintApproval, reportApprovals } from "./masking.ts";
 import { rememberReviewedSecretFiles } from "./reviewed-secret-files.ts";
-import { CurrentScratchApproval, reportAtSource } from "./scratch-approval.ts";
+import { CurrentScratchApproval, type ScratchApproval, reportAtSource } from "./scratch-approval.ts";
 
 export { rememberScratchInfrastructureMounts } from "./scratch-infrastructure.ts";
 export { enrollTemplateProjectExposures, prepareTemplateProjectExposures } from "./template-exposure.ts";
@@ -73,6 +73,37 @@ const exposureGrants = Effect.fnUntraced(function* (
   return yield* Effect.forEach(items, exposureGrant);
 });
 
+const verifyScratchManaged = (
+  root: string,
+  items: HostApprovalRequiredError["items"],
+  scratch: ScratchApproval | undefined,
+) => {
+  const managed = scratch?.managed;
+  return managed === undefined
+    ? Effect.void
+    : Effect.tryPromise({
+        try: async () => void (await verifyNativeProjectRootPin(managed.pin, managed.root)),
+        catch: () => projectRootChanged(root, items, "scratch app's directory"),
+      });
+};
+
+/** The grant of a scratch step is checked against the original pinned review, including its copy. */
+export const requireScratchGrants = (
+  scratch: ScratchApproval,
+  root: NonNullable<ScratchApproval["managed"]>,
+  grants: readonly ApprovalGrant[],
+  mode: "ask" | "check",
+) =>
+  requireApprovals(
+    {
+      canonicalRoot: root.root,
+      rootPin: root.pin,
+      grants,
+      verify: verifyScratchManaged(root.root, [{ kind: "project-root", file: root.root, path: [] }], scratch),
+    },
+    mode,
+  ).pipe(Effect.provideService(CurrentScratchApproval, scratch), reportAtSource(scratch));
+
 /** What the project exposes, as one request to approve it. */
 const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
   const appRoot = input.landofile.context.appRoot;
@@ -99,13 +130,16 @@ const exposureRequest = Effect.fnUntraced(function* (input: ExposureInput) {
     else if (planRoot !== undefined && (await realpath(planRoot)) !== root)
       throw new Error("Plan root does not match the project");
   });
-  const verifyManaged = verifyDirectory(async () => {
-    if (scratch?.managed !== undefined)
-      await verifyNativeProjectRootPin(scratch.managed.pin, scratch.managed.root);
-    if (scratchOwner !== undefined && planRoot !== undefined)
-      return (await verifyNativeProjectRootPin(scratchOwner.owner, planRoot)).root;
-    return root;
-  }, "scratch app's directory");
+  const verifyManaged = verifyScratchManaged(root, rootItem, scratch).pipe(
+    Effect.andThen(
+      scratchOwner !== undefined && planRoot !== undefined
+        ? verifyDirectory(
+            async () => (await verifyNativeProjectRootPin(scratchOwner.owner, planRoot)).root,
+            "scratch app's directory",
+          )
+        : Effect.succeed(root),
+    ),
+  );
   // The copy of a full fork is its project directory too, so check the managed directory first.
   const verifyRoot = Effect.tap(verifyManaged, () => verifyProject);
   const bindRoot = yield* planRoot === undefined
@@ -201,11 +235,12 @@ export const planEnvironmentGrants = Effect.fnUntraced(function* (plan: AppPlanB
 export const recheckProjectExposure = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   mode: "ask" | "check" = "check",
+  additionalGrants: readonly ApprovalGrant[] = [],
 ) {
   const input = reviewedInput(plan);
   const file = plan.metadata.source;
   if (input !== undefined) {
-    yield* requireProjectExposures({ ...input, plan }, mode).pipe(
+    yield* requireProjectExposures({ ...input, plan }, mode, additionalGrants).pipe(
       Effect.catchTag("LandofileValidationError", (error) =>
         Effect.fail(landofileInvalid(plan.root, file, error)),
       ),

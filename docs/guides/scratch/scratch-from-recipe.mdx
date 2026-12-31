@@ -71,6 +71,8 @@ The flag approves this one scratch app and nothing in your current directory. La
 
 `--trust` is separate: it only lets a local `recipe.ts` run. A `recipe.ts` that also uses your computer in one of these ways needs both flags. Forks can use the approval of their app instead; see [Fork an app that uses files outside its folder](./fork-existing-app.mdx#fork-an-app-that-uses-files-outside-its-folder).
 
+Check the recipe's event steps when reviewing the request. Lando asks about steps that run on your computer together with the recipe's other requests. If a start step fails, Lando cleans up the scratch app unless you passed `--keep-on-failure`.
+
 ## Inspect and destroy
 
 Replace `<id>` with the scratch id from the list. The final command destroys that

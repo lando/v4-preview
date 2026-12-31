@@ -14,7 +14,7 @@ import type {
 } from "@lando/sdk/errors";
 import { GlobalAppError, GlobalServiceMissingError } from "@lando/sdk/errors";
 import { PostGlobalStartEvent, PreGlobalStartEvent } from "@lando/sdk/events";
-import type { AppPlanBase, AppRef, StartedService } from "@lando/sdk/schema";
+import type { AppPlanBase, StartedService } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver } from "@lando/sdk/services";
 import {
   type AppPlanner,
@@ -29,11 +29,7 @@ import {
 } from "@lando/sdk/services";
 import { DateTime, Effect, Exit, Option } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
-import {
-  type LoadGlobalPlanError,
-  type globalInstall,
-  installAndLoadGlobalPlan,
-} from "../global-app/catalog.ts";
+import type { LoadGlobalPlanError, globalInstall } from "../global-app/catalog.ts";
 import {
   captureGlobalEnsureInputs,
   forgetGlobalEnsure,
@@ -48,7 +44,7 @@ import {
   withGlobalMutation,
 } from "../global-app/placement.ts";
 import { type GlobalResolution, readGlobalResolution } from "../global-app/resolution.ts";
-import { captureGlobalStartupAdmission } from "../global-app/startup-admission.ts";
+import { loadGlobalActivation } from "../global-app/startup-admission.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { rejoinAppliedRouterAppNetworks } from "../lifecycle/router-networks.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
@@ -62,6 +58,7 @@ import { canonicalAppRoot } from "./app-mutation-lock.ts";
 import { collectPlanConnections, startedServices } from "./connection-collector.ts";
 
 import { withOrdinaryMounts } from "./file-sync-plan.ts";
+import { globalAppRef, includeAvailableDependencies } from "./global-common.ts";
 import { withGlobalConsumerReservation } from "./global-consumer-lease.ts";
 import {
   advanceGlobalRecordedPlan,
@@ -72,8 +69,6 @@ import { selectGlobalGroupPlan } from "./global-selected-plan.ts";
 import { publishStartWarnings } from "./start-warnings.ts";
 
 const now = () => DateTime.nowUnsafe();
-
-const globalAppRef = (plan: AppPlanBase): AppRef => ({ kind: "global", id: plan.id, root: plan.root });
 
 export interface EnsureGlobalServicesOptions {
   readonly services: ReadonlyArray<string>;
@@ -127,24 +122,6 @@ export type EnsureGlobalServicesServices =
 
 export const requiredGlobalServicesForPlan = (plan: Pick<AppPlanBase, "requires">): ReadonlyArray<string> =>
   plan.requires?.globalServices ?? [];
-
-export const includeAvailableDependencies = (
-  requested: Iterable<string>,
-  services: ReadonlyArray<{
-    readonly name: unknown;
-    readonly dependsOn: ReadonlyArray<{ readonly service: unknown }>;
-  }>,
-): Set<string> => {
-  const byName = new Map(services.map((service) => [String(service.name), service]));
-  const selected = new Set(requested);
-  for (const name of selected) {
-    for (const dependency of byName.get(name)?.dependsOn ?? []) {
-      const dependencyName = String(dependency.service);
-      if (byName.has(dependencyName)) selected.add(dependencyName);
-    }
-  }
-  return selected;
-};
 
 const missingServiceError = (
   requested: ReadonlyArray<string>,
@@ -243,7 +220,8 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
       }
       forgetGlobalEnsure(registry, root);
     }
-    const loaded = yield* installAndLoadGlobalPlan({ services: requested });
+    const { loaded, verifyAdmission, selectProvider } = yield* loadGlobalActivation(requested);
+    const selectedProvider = yield* selectProvider;
     const events = yield* EventService;
 
     const plan = loaded.plan;
@@ -251,7 +229,6 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
     const available = planServices.map((service) => String(service.name));
     const availableSet = new Set(available);
     const missing = requested.filter((id) => !availableSet.has(id));
-    const verifyAdmission = yield* captureGlobalStartupAdmission();
 
     yield* events.publish(
       PreGlobalStartEvent.make({
@@ -269,12 +246,12 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
     if (missing.length > 0) {
       const resolution = yield* readGlobalResolution({
         providerId: plan.provider,
-        providerCapabilities: (yield* registry.select(plan.provider)).capabilities,
+        providerCapabilities: selectedProvider.capabilities,
       });
       return yield* Effect.fail(missingServiceError(requested, missing, available, resolution));
     }
 
-    const retained = yield* reconcileGlobalSiblings(plan, yield* registry.select(plan.provider), {
+    const retained = yield* reconcileGlobalSiblings(plan, selectedProvider, {
       selectedIds: requested,
       close: (ids) => includeAvailableDependencies(ids, planServices),
     });
