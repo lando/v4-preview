@@ -54,7 +54,7 @@ const fixture = async (
   await f.put(info);
   f.artifacts.set(native.id, native);
   const runtime = { engine: recording, running: true, interrupt: false, preparations: 0, listed: true };
-  const faults = { before: false, unlink: false };
+  const faults = { before: false, write: "" };
   const removed: VolumeSnapshotRef[] = [];
   const provider = f.provider({
     id: native.provider,
@@ -92,9 +92,13 @@ const fixture = async (
             bucket.mutate((current) =>
               update(current).pipe(
                 Effect.flatMap((write) =>
-                  faults.unlink && spec.key === `${info.id}.json` && write._tag === "Remove"
+                  spec.key === `${info.id}.json` && write._tag === faults.write
                     ? Effect.fail(
-                        new StateStoreError({ reason: "io", operation: "remove", remediation: "Retry." }),
+                        new StateStoreError({
+                          reason: "io",
+                          operation: write._tag,
+                          remediation: "Retry.",
+                        }),
                       )
                     : Effect.succeed(write),
                 ),
@@ -311,7 +315,7 @@ test("retirement binds a legacy member before deletion and settles absence only 
     expect(await run(readSnapshot(f, handle))).toBeUndefined();
   }));
 
-test.each(["before", "after", "unlink"] as const)(
+test.each(["before", "after", "receipt", "unlink"] as const)(
   "listing-only retirement requires an acknowledged deletion after interruption at %s",
   (point) =>
     withCatalog(async (f) => {
@@ -319,7 +323,8 @@ test.each(["before", "after", "unlink"] as const)(
       await run(publishCheckpoint(checkpoint));
       faults.before = point === "before";
       runtime.interrupt = point === "after";
-      faults.unlink = point === "unlink";
+      if (point === "unlink") faults.write = "Remove";
+      if (point === "receipt") faults.write = "Set";
       const result = await run(deleteCheckpoint(checkpoint).pipe(Effect.exit));
       expect(Exit.isFailure(result)).toBe(true);
       expect(await Bun.file(journal).exists()).toBe(true);
@@ -327,7 +332,7 @@ test.each(["before", "after", "unlink"] as const)(
 
       faults.before = false;
       runtime.interrupt = false;
-      faults.unlink = false;
+      faults.write = "";
       runtime.listed = false;
       const retry = resolveCheckpointRemoval(f.owner, checkpoint.id).pipe(Effect.flatMap(deleteCheckpoint));
       if (point !== "unlink") {
@@ -335,7 +340,10 @@ test.each(["before", "after", "unlink"] as const)(
         expect(await Bun.file(journal).exists()).toBe(true);
         expect((await run(readSnapshot(f, handle)))?.checkpointRefs).toEqual([checkpoint.id]);
         expect(removed).toHaveLength(point === "before" ? 0 : 1);
-        if (point === "after") return;
+        if (point !== "before") {
+          expect((await run(readSnapshot(f, handle)))?.nativeRemovalProof).toBeUndefined();
+          return;
+        }
         runtime.listed = true;
       } else {
         const original = removed[0];
@@ -354,11 +362,11 @@ test("a changed receipt cannot authorize another delete or a new checkpoint pin"
   withCatalog(async (f) => {
     const { run, handle, checkpoint, removed, faults, journal } = await fixture(f, "listing");
     await run(publishCheckpoint(checkpoint));
-    faults.unlink = true;
+    faults.write = "Remove";
     expect(await run(deleteCheckpoint(checkpoint).pipe(Effect.flip))).toMatchObject({
       operation: "remove-sidecar",
     });
-    faults.unlink = false;
+    faults.write = "";
     const saved = await run(readSnapshot(f, handle));
     if (!saved?.nativeRemovalProof || !saved.native) throw new Error("Expected a durable receipt.");
     const other = await run(manifest(handle));
