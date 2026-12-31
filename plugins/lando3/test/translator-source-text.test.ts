@@ -82,7 +82,7 @@ test("every setting Compose never read keeps its shell and template text", async
   const { web, of } = await convert({ build_as_root: [text], build: [text], run: text, healthcheck: text });
   expect(web).toMatchObject({
     build: { artifact: [{ run: escaped }], prepare: [{ run: escaped }], app: [{ run: escaped }] },
-    readiness: escaped,
+    readiness: { command: escaped, user: "root" },
   });
   expect(of("rewritten")).toEqual([]);
 });
