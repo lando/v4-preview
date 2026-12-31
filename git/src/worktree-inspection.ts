@@ -23,7 +23,7 @@ import {
 } from "./worktree-pin.ts";
 import { type BlockedFilter, readFilteredChanges, readStatus } from "./worktree-status.ts";
 
-type Submodule = { readonly path: string; readonly state: "unpopulated" | "clean" | "changed" };
+type Submodule = { readonly path: string; readonly state: "missing" | "unpopulated" | "clean" | "changed" };
 type WorktreeState = {
   readonly headCommit: string;
   readonly changed: readonly string[];
@@ -116,7 +116,7 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
         if (sparseOmissions.has(entry.path)) submodules.push({ path, state: "unpopulated" });
         else {
           changed.add(entry.path);
-          submodules.push({ path, state: "changed" });
+          submodules.push({ path, state: "missing" });
           links.push({ kind: "remove", path: entry.path });
         }
         break;

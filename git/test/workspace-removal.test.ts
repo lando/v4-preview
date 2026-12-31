@@ -105,9 +105,9 @@ describe.skipIf(Bun.which("git") === null)("what a workspace removal looks at", 
       const linked = join(f.root, "linked");
       f.git(root, "worktree", "add", "-q", "--detach", linked);
       f.git(root, "worktree", "lock", linked);
-      expect(await list()).toEqual([{ name: "linked", locked: true, path: linked }]);
+      expect(await list()).toEqual([{ name: "linked", locked: true, path: linked, present: true }]);
       await rm(linked, { recursive: true });
-      expect(await list()).toEqual([{ name: "linked", locked: true }]);
+      expect(await list()).toEqual([{ name: "linked", locked: true, path: linked, present: false }]);
     }));
 
   test("counts commits that only the reflog names, and notices Git LFS content", () =>

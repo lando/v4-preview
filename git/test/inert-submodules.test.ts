@@ -46,7 +46,7 @@ describe.skipIf(Bun.which("git") === null)("inert submodules", () => {
       );
       expect(f.git(target, "write-tree")).toBe(expectedTree);
       expect(inspected.changed).toEqual(skip ? [] : ["sub"]);
-      expect(inspected.submodules).toEqual([{ path: "sub", state: skip ? "unpopulated" : "changed" }]);
+      expect(inspected.submodules).toEqual([{ path: "sub", state: skip ? "unpopulated" : "missing" }]);
     }),
   );
 

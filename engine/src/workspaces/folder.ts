@@ -6,6 +6,10 @@ export const id8 = (workspaceId: string) => workspaceId.replace(/^ws_/u, "").sli
 /** The isolation slug a workspace owns: `<name>-<id8>`. */
 export const isolationSlug = (name: string, workspaceId: string) => `${name}-${id8(workspaceId)}`;
 
+/** The project's ref for a workspace's `HEAD`. Its other commits go to `<ref>.<commit>`. */
+export const workspaceRef = (name: string, workspaceId: string) =>
+  `refs/lando/workspaces/${isolationSlug(name, workspaceId)}`;
+
 /** The folder beside a project that holds all of its workspaces. */
 export const workspacesFolder = (repositoryRoot: string) => `${repositoryRoot}.workspaces`;
 

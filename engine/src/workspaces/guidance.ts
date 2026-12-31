@@ -112,6 +112,14 @@ const removalGuidance = {
     "Submodule content or metadata cannot be safely removed.",
     "Inspect and preserve the submodule work on the host before trying again.",
   ],
+  "linked-worktree": [
+    "Other Git worktrees use the workspace's repository.",
+    "Commit their work to a branch, then remove them with `git worktree remove` on the host.",
+  ],
+  "not-deletable": [
+    "Another user owns folders in the workspace, so they cannot be deleted.",
+    "Change their owner on the host before trying to remove the workspace.",
+  ],
   changed: [
     "The workspace changed after inspection.",
     "Stop concurrent writers, run workspace:status, and start a fresh guarded removal.",

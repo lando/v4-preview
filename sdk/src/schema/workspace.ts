@@ -82,6 +82,14 @@ export type WorkspaceInfo = typeof WorkspaceInfo.Type;
 
 // ==== Fetched commits
 
+const keptCommits = Schema.Array(
+  Schema.Struct({
+    name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),
+    commit: commitOid.annotate({ description: "Commit the name had when it was read." }),
+    ref: Schema.String.annotate({ description: "Project ref that now names the commit." }),
+  }),
+);
+
 export const WorkspaceFetch = Schema.Struct({
   workspaceId,
   projectRoot: Schema.optionalKey(Schema.String).annotate({
@@ -103,13 +111,7 @@ export const WorkspaceFetch = Schema.Struct({
   sha256: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))).annotate({
     description: "SHA-256 digest of the transfer for HEAD.",
   }),
-  kept: Schema.Array(
-    Schema.Struct({
-      name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),
-      commit: commitOid.annotate({ description: "Commit the name had when it was read." }),
-      ref: Schema.String.annotate({ description: "Project ref that now names the commit." }),
-    }),
-  ).annotate({ description: "Other named commits this fetch put under a ref of their own." }),
+  kept: keptCommits.annotate({ description: "Other named commits this fetch put under a ref of their own." }),
   failed: Schema.Array(
     Schema.Struct({
       name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),

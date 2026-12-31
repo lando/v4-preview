@@ -1,5 +1,5 @@
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { Effect } from "effect";
 import { type InertGitHost, gitFs, gitOutput, optionalStat } from "./inert-git.ts";
@@ -25,10 +25,13 @@ export const linkedWorktrees = ({ commonDir }: GitWorktreePin) =>
         return {
           name,
           locked: (await optionalStat(join(records, name, "locked"))) !== undefined,
-          // A container records its own path for a worktree it made, and nothing is there on this host.
-          ...(recorded !== undefined && (await optionalStat(recorded)) !== undefined
-            ? { path: dirname(recorded) }
-            : {}),
+          ...(recorded === undefined
+            ? {}
+            : {
+                path: dirname(recorded),
+                // A container records its own path for a worktree it made, and nothing is there on this host.
+                present: (await optionalStat(resolve(records, name, recorded))) !== undefined,
+              }),
         };
       }),
     );

@@ -13,7 +13,7 @@ import { proveWorktreeLocal } from "../../operations/worktree-local.ts";
 import { publishCommandWarnings } from "../../services/command-warnings.ts";
 import { invalidState } from "../admission.ts";
 import { workspaceClient } from "../client.ts";
-import { isolationSlug } from "../folder.ts";
+import { workspaceRef } from "../folder.ts";
 import { failureError } from "../receipts.ts";
 import type { TargetWorkspace } from "../state.ts";
 import type { makeWorkspaceTarget } from "../target.ts";
@@ -34,12 +34,15 @@ export type WorkspaceFetchDetails = {
   };
 };
 
-const inspectStopped = Effect.fnUntraced(function* (host: InertGitHost, checkout: GitWorktreePin) {
+/** Everything in a workspace that is not a commit, except the file Lando wrote there. */
+export const inspectWorkspace = Effect.fnUntraced(function* (host: InertGitHost, checkout: GitWorktreePin) {
   const managed = yield* proveWorktreeLocal(checkout.root);
   const unchanged = managed === undefined ? [] : [{ path: ".lando.local.yml", sha256: managed.digest }];
-  const { changed, untracked, ignored, operation } = yield* inspectGitWorktree(host, checkout, {
-    unchanged,
-  });
+  return yield* inspectGitWorktree(host, checkout, { unchanged });
+});
+
+const inspectStopped = Effect.fnUntraced(function* (host: InertGitHost, checkout: GitWorktreePin) {
+  const { changed, untracked, ignored, operation } = yield* inspectWorkspace(host, checkout);
   return {
     result: {
       dirty: changed.length > 0 || operation !== undefined,
@@ -105,7 +108,7 @@ const explainHead = Effect.fnUntraced(function* (
   }
 });
 
-const busy = (name: string, { message, uses }: Pick<WorkspaceAdmissionError, "message" | "uses">) =>
+export const busy = (name: string, { message, uses }: Pick<WorkspaceAdmissionError, "message" | "uses">) =>
   new WorkspaceAdmissionError({
     reason: "busy",
     message,
@@ -134,7 +137,7 @@ export const fetchWorkspace = Effect.fnUntraced(function* (input: {
     const { checkout, repository: project, commit: base } = workspace;
     if (checkout === undefined || !(yield* fs.exists(checkout.root)))
       return yield* failureError(invalidState);
-    const ref = `refs/lando/workspaces/${isolationSlug(name, workspaceId)}`;
+    const ref = workspaceRef(name, workspaceId);
     const fetched = yield* fetchWorkspaceCommits({ host, workspace: checkout, project, ref, base }).pipe(
       Effect.catchTag("GitRepositoryError", (error) => explainHead(host, { ...workspace, checkout }, error)),
     );
