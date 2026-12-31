@@ -79,7 +79,7 @@ export const webServerFile = (key: WebServerKey, source: string, server: WebServ
           kind: "needs-review",
           message:
             "Lando 4's own nginx server block answers the app's URLs, so this file isn't mounted and none of it applies.",
-          remediation: `${snippet} For a complete site, mount it on ${service} at /etc/nginx/conf.d/default.conf once it says: listen 80 default_server; your web root, such as /app/web, for {{LANDO_WEBROOT}}; ${php === undefined ? "" : `${php}:9000 for fpm:9000; /etc/nginx/fastcgi_params for fastcgi_params; `}and, with tls.cert: true on ${service}, ${certPath} and ${keyPath} for the files in /certs.`,
+          remediation: `${snippet} For a complete site, edit a copy of the original file. Mount it on ${service} at /etc/nginx/conf.d/default.conf once it says: listen 80 default_server; your web root, such as /app/web, for {{LANDO_WEBROOT}}; ${php === undefined ? "" : `${php}:9000 for fpm:9000; /etc/nginx/fastcgi_params for fastcgi_params; `}and, with tls.cert: true on ${service}, ${certPath} and ${keyPath} for the files in /certs.`,
         };
   }
   if (server.id === "php")
