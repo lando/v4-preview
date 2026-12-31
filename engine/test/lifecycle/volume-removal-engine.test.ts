@@ -191,7 +191,7 @@ test("prune settles a candidate that disappeared before its locked recheck", asy
   const provider = {
     ...TestRuntimeProvider,
     id: "lando",
-    engineIdentity: engine,
+    readEngineIdentity: Effect.succeed(engine),
     locateVolume: app.provider.locateVolume,
   };
   const result = await Effect.runPromise(
