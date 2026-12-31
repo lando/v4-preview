@@ -378,7 +378,15 @@ Even with `--file`, selection walks imports from every shard-eligible test. Its 
 
 Whenever the changed set touches `sdk/src/schema/` or `scripts/persisted-stores/`, the listing prints a hint naming the `schema-contracts` preset; see [generated schema and bundled-codegen gates](#generated-schema-and-bundled-codegen-gates).
 
-A changed `package.json`, `tsconfig*.json`, `bunfig.toml`, `bun.lock`, or `.bun-version` selects every test, with one exception. When a workspace package's `package.json` differs from the merge base only in `exports` entries and metadata fields (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`), the selector picks the tests that import a changed, added, or removed subpath, tests that import the manifest and read a changed field, tests that name its repository path in a string, and tests or scripts that scan every workspace manifest. A module that imports the manifest but reads only unchanged fields, such as `version`, does not count. A changed subpath pattern (`./*`) or a change to any other field, including `scripts`, `version`, `landoPlugin`, and dependencies, still selects every test.
+A tool configuration file inside a guide fixture, recipe fixture, or recipe scaffold counts as project data. For example, changing `docs/guides/node/fixtures/node-vite/package.json` selects the Node guide and tests that read the fixture. An actual workspace manifest still follows the workspace rules.
+
+For workspace changes, the selector compares the current files with the merge base.
+
+- A change confined to `dependencies` and `devDependencies` selects the workspace's tests. Runtime dependency changes also select tests in dependent workspaces. A workspace's development dependencies apply only to that workspace.
+- For `bun.lock`, the selector follows the old and new dependency trees. A changed package resolution selects every workspace that uses that copy, including through transitive dependencies. Changes to the lockfile format, overrides, root dependencies, or entries the selector can't attribute select every test.
+- A workspace `package.json` change confined to `exports` and metadata (`author`, `bugs`, `contributors`, `description`, `funding`, `homepage`, `keywords`, `license`, `repository`) selects importers of changed, added, or removed subpaths. Changes to wildcard exports or other fields such as `scripts`, `version`, and `landoPlugin` select every test.
+
+The selector also follows readers of changed files, including tests or scripts that scan workspace manifests. A module that imports a manifest and reads only unchanged fields, such as `version`, doesn't count as a reader of a changed field. Changes to the root `package.json`, `bunfig.toml`, or `.bun-version` select every test. Typecheck-only changes to `tsconfig*.json` select configuration readers. Run `bun run typecheck` to check the types.
 
 Guide selection is separate from unit selection and has its own count line:
 

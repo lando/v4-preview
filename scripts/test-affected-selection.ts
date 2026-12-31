@@ -100,7 +100,6 @@ export const selectAffectedTests = async (options: {
   // child process (`bun core/bin/lando.ts`, `bun -e`) or read it, which no
   // import shows. Production code reaches its spawned entries through imports.
   const entryReference = (file: string, value: string): string | undefined => {
-    if (!/(?:^|\/)test\//u.test(norm(relative(root, file)))) return undefined;
     if (!SOURCE.test(value) || value.includes("://")) return undefined;
     // A template part such as `${repo}/core/bin/lando.ts` starts with a slash.
     const path = isAbsolute(value) ? value.replace(/^\/+/u, "") : value;
@@ -116,26 +115,35 @@ export const selectAffectedTests = async (options: {
     const blindImports = blindManifestImports(source, (specifier) =>
       config.changedFields.get(importBase(file, specifier) ?? ""),
     );
-    const literals = prior ? [] : scanLiterals(source).filter((literal) => !blindImports.has(literal.value));
     const repoPath = norm(relative(root, file));
+    const testSource = /(?:^|\/)test\//u.test(repoPath);
+    // Only test-side entry references and data files need literal scans.
+    const scanReferences = !prior && (testSource || resourcePaths.length > 0);
+    const literals = scanReferences
+      ? scanLiterals(source).filter((literal) => !blindImports.has(literal.value))
+      : [];
+    const joined = scanReferences ? joinedLiterals(source) : [];
     for (const path of resourcePaths) {
       const manifest = config.manifestFields.has(path);
-      const reads = ({ value }: { value: string }): boolean =>
+      const reads = (value: string): boolean =>
         referenceMatches(value, path, file, root) || (manifest && namesAnyManifest(repoPath, norm(value)));
-      if (literals.some(reads)) fixtureSources.set(path, [...(fixtureSources.get(path) ?? []), file]);
+      if (literals.some(({ value }) => reads(value)) || joined.some(reads))
+        fixtureSources.set(path, [...(fixtureSources.get(path) ?? []), file]);
     }
     const targets: string[] = [];
     if (!prior) sources.set(file, source);
     // Counting a specifier as a literal entry reference would erase name precision.
-    const specifiers = staticSpecifierStarts(source);
-    for (const value of [
-      ...literals.filter((literal) => !specifiers.has(literal.start)).map((literal) => literal.value),
-      ...(prior ? [] : joinedLiterals(source)),
-    ]) {
-      const target = entryReference(file, norm(value));
-      if (!target) continue;
-      addEdge(file, target);
-      targets.push(target);
+    if (testSource && !prior) {
+      const specifiers = staticSpecifierStarts(source);
+      for (const value of [
+        ...literals.filter((literal) => !specifiers.has(literal.start)).map((literal) => literal.value),
+        ...joined,
+      ]) {
+        const target = entryReference(file, norm(value));
+        if (!target) continue;
+        addEdge(file, target);
+        targets.push(target);
+      }
     }
     for (const line of literalDynamic(source))
       uncertain.add(`${norm(relative(root, file))}:${line}: computed import/require`);
@@ -182,6 +190,22 @@ export const selectAffectedTests = async (options: {
     scanned.add(file);
     const blob = Bun.file(file);
     if (await blob.exists()) pending.push(...scan(file, await blob.text()));
+  }
+  // Actual imports can cross undeclared workspace boundaries (e.g. a
+  // top-level scripts test or a lazy preload). Only runtime changes flow
+  // through production modules to tests outside the package.
+  for (const [path, owners] of config.dependencyOwners) {
+    const runtimes = [...owners.runtime].map((owner) => `${owner}/`);
+    const prefixes = [...owners.tests].map((owner) => `${owner}/`);
+    for (const test of eligible) {
+      if (prefixes.some((prefix) => test.startsWith(prefix)))
+        addEdge(resolve(root, test), resolve(root, path));
+    }
+    if (!runtimes.length) continue;
+    for (const file of scanned) {
+      const repoPath = norm(relative(root, file));
+      if (runtimes.some((prefix) => repoPath.startsWith(prefix))) addEdge(file, resolve(root, path));
+    }
   }
   const priorSources = new Map<string, ts.SourceFile>();
   if (options.baseRef) {
