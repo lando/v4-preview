@@ -296,7 +296,7 @@ describe("PHP database clients on Debian trixie", () => {
   });
 });
 
-describe("PHP PECL pins that GCC 14 rejects on PHP 8.6", () => {
+describe("PHP PECL pins on PHP 8.6 Debian suites", () => {
   const stock = (family: "debian-bookworm" | "debian-trixie"): PhpRuntimePolicy => ({
     artifactSource: "stock",
     processAuthority: "lando",
@@ -331,18 +331,15 @@ describe("PHP PECL pins that GCC 14 rejects on PHP 8.6", () => {
     );
   });
 
-  test.each(["uploadprogress", "yaml"] as const)(
-    "keeps %s on PHP 8.6 bookworm and trixie",
-    (name) => {
-      expect(installablePhpExtensions("8.6")).toContain(name);
-      expect(installablePhpExtensions("8.6", "bookworm")).toContain(name);
-      expect(installablePhpExtensions("8.6", "trixie")).toContain(name);
-      expect(
-        resolvePhpExtensions({ extensions: [name], version: "8.6", policy: stock("debian-bookworm") }),
-      ).toEqual([name]);
-      expect(
-        resolvePhpExtensions({ extensions: [name], version: "8.6", policy: stock("debian-trixie") }),
-      ).toEqual([name]);
-    },
-  );
+  test.each(["uploadprogress", "yaml"] as const)("keeps %s on PHP 8.6 bookworm and trixie", (name) => {
+    expect(installablePhpExtensions("8.6")).toContain(name);
+    expect(installablePhpExtensions("8.6", "bookworm")).toContain(name);
+    expect(installablePhpExtensions("8.6", "trixie")).toContain(name);
+    expect(
+      resolvePhpExtensions({ extensions: [name], version: "8.6", policy: stock("debian-bookworm") }),
+    ).toEqual([name]);
+    expect(
+      resolvePhpExtensions({ extensions: [name], version: "8.6", policy: stock("debian-trixie") }),
+    ).toEqual([name]);
+  });
 });
