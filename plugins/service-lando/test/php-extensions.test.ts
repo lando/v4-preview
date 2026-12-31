@@ -150,7 +150,7 @@ describe("PHP extensions", () => {
     const both = await extensionsCommand({ extensions: ["memcached", "redis", "igbinary", "msgpack"] });
     const alone = await extensionsCommand({ extensions: ["memcached", "redis"] });
     // Then
-    const built = positions(both, "/tmp/igbinary-", "/tmp/msgpack-", "--enable-memcached-igbinary");
+    const built = positions(both, "/tmp/igbinary-", "/tmp/msgpack-", "wait ", "--enable-memcached-igbinary");
     expect(built).toEqual(ascending(built));
     expect(both).toContain("--enable-memcached-msgpack");
     expect(both).toContain("--enable-redis-igbinary --enable-redis-msgpack");
@@ -205,34 +205,57 @@ describe("PHP extensions", () => {
     expect(old).not.toContain("ZSTR_VAL");
   });
 
-  test.skipIf(process.platform === "win32")(
-    "name the extension in the last line of a failed build",
-    async () => {
-      // Given: the planned command, with the image's build tools replaced and one extension failing.
-      const command = await extensionsCommand({ extensions: ["soap", "sockets"] });
+  describe.skipIf(process.platform === "win32")("in one build", () => {
+    /** Runs the planned command with the image's build tools replaced. */
+    const build = async (extensions: ReadonlyArray<string>, installer: string) => {
+      const command = await extensionsCommand({ extensions });
       const bin = await mkdtemp(join(tmpdir(), "lando-php-extensions-"));
       const tools = {
         "apt-get": "exit 0",
         rm: "exit 0",
         "docker-php-source": "exit 0",
-        "docker-php-ext-install": 'case "$*" in *sockets*) exit 3 ;; esac',
+        "docker-php-ext-install": installer,
       };
       for (const [name, script] of Object.entries(tools)) {
         await writeFile(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
       }
-      // When
       const result = Bun.spawnSync(["sh", "-c", command], {
-        env: { PATH: `${bin}:${process.env.PATH}` },
+        env: { PATH: `${bin}:${process.env.PATH}`, TMPDIR: bin },
         stderr: "pipe",
       });
       await rm(bin, { recursive: true });
-      // Then
-      expect(result.exitCode).toBe(3);
-      expect(result.stderr.toString().trimEnd().split("\n").at(-1)).toBe(
-        "Lando could not build the PHP extension sockets for PHP 8.3. The output above shows why.",
+      return { exitCode: result.exitCode, lines: result.stderr.toString().trimEnd().split("\n") };
+    };
+
+    test("name the one that failed in the last line", async () => {
+      // When
+      const { exitCode, lines } = await build(
+        ["soap", "sockets"],
+        'case "$*" in *sockets*) echo "no compiler" >&2; exit 3 ;; esac',
       );
-    },
-  );
+      // Then
+      expect(exitCode).not.toBe(0);
+      expect(lines.slice(-2)).toEqual([
+        "no compiler",
+        "Lando could not build the PHP extension sockets for PHP 8.3. The output above shows why.",
+      ]);
+    });
+
+    test("compile at the same time", async () => {
+      // When: each build waits, for up to ten seconds, until the other has started.
+      const { exitCode, lines } = await build(
+        ["soap", "sockets"],
+        `for last; do :; done
+touch "$TMPDIR/started-$last"
+tries=0
+until [ -e "$TMPDIR/started-soap" ] && [ -e "$TMPDIR/started-sockets" ]; do
+  tries=$((tries + 1)); [ "$tries" -lt 100 ] || exit 1; sleep 0.1
+done`,
+      );
+      // Then
+      expect(exitCode, lines.join("\n")).toBe(0);
+    });
+  });
 
   test("give a service that copies the PHP service the same extensions", async () => {
     // Given / When
