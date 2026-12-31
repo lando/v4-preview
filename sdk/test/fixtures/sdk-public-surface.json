@@ -2118,6 +2118,7 @@
       "PublishedGlobalConfigKey",
       "PurgeEngineClaim",
       "PurgeForgottenEngine",
+      "PurgeProofFailure",
       "RENDERER_ACTION_SURFACE",
       "RENDERER_CAPABILITIES_COLOR",
       "RENDERER_CAPABILITIES_NONE",

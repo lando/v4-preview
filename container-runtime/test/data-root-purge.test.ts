@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -16,11 +17,11 @@ import {
 import { assertDestroyCommandsPairProviders } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
 import { makeStateStore } from "@lando/state-store/service";
-import { Effect, Fiber } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { makeAppliedPlanStore } from "../src/applied-state.ts";
 import { type DataRootPurgeOptions, preflightDataRootPurge } from "../src/data-root-purge.ts";
-import type { EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
+import type { EngineApiClient, EngineHttpApi, EngineHttpResponse } from "../src/engine-api.ts";
 import { dockerEngineIdentity } from "../src/engine-identity.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
 import { preflightRecordedPurge } from "../src/purge-placement.ts";
@@ -457,6 +458,171 @@ test("purge needs the recorded daemon, including when a different socket aliases
     );
   }));
 
+const withRecordedDockerClaim = (
+  run: (fixture: {
+    prepare: (api: EngineApiClient) => ReturnType<typeof preflightRecordedPurge>;
+    expectPlanRetained: () => Promise<void>;
+    endpoint: string;
+  }) => Promise<void>,
+) =>
+  withInventory(async (opts, pluginRoot) => {
+    const access = { enforce: async () => undefined, verify: async () => undefined };
+    const state = makePluginStateStore(
+      makeStateStore({ privateFileAccess: access }),
+      AbsolutePath.make(pluginRoot),
+      access,
+    );
+    const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+    const endpoint = "unix:///recorded.sock";
+    const recorded = dockerEngineIdentity({ ID: "recorded" }, endpoint);
+    if (!recorded) throw new Error("Expected a Docker identity");
+    const applied = { ...plan, engineIdentity: recorded };
+    await Effect.runPromise(store.persistAppliedPlan(state, applied));
+    await run({
+      endpoint,
+      prepare: (api) =>
+        preflightRecordedPurge(
+          ctx,
+          opts,
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          { api, endpoint, identify: dockerEngineIdentity },
+        ),
+      expectPlanRetained: async () => {
+        expect(
+          (await Effect.runPromise(store.loadAppliedPlanStrict(state, plan.id)))?.engineIdentity,
+        ).toEqual(recorded);
+      },
+    });
+  });
+
+const secretInfoError = "synthetic-private-auth-token";
+const unavailableInfo = Effect.fail(
+  new ProviderUnavailableError({
+    providerId: "docker",
+    operation: "info",
+    message: secretInfoError,
+    remediation: secretInfoError,
+  }),
+);
+
+test.each([
+  [
+    "ping HTTP failure despite a matching identity",
+    false,
+    Effect.succeed({ ID: "recorded" }),
+    "/_ping",
+    "http-error",
+  ],
+  ["info request failure", true, unavailableInfo, "identity", "request-failed"],
+  ["info without an identity", true, Effect.succeed({}), "identity", "unreadable"],
+  [
+    "different engine at the same endpoint",
+    true,
+    Effect.succeed({ ID: "replacement" }),
+    "identity",
+    "mismatch",
+  ],
+] as const)("purge refuses %s and reports the proof failure", (_name, reachable, info, probe, reason) =>
+  withRecordedDockerClaim(async ({ prepare, expectPlanRetained, endpoint }) => {
+    const { api, actions } = fixture({ reachable });
+    const prepared = await Effect.runPromise(prepare({ ...api, info }));
+    if (prepared?.sweep === undefined) throw new Error("Expected a guarded purge sweep");
+    const proofFailure = { provider: "docker", probe, reason };
+    expect(prepared.kind).toBe(reachable ? "reachable" : "skipped");
+    expect(prepared.unverifiedClaims).toHaveLength(1);
+    expect(prepared.unverifiedClaims?.[0]).toMatchObject({ endpoint, proofFailure });
+    const result = await Effect.runPromise(prepared.sweep());
+    expect(result).toMatchObject({ removed: [], failed: [], proofFailure });
+    expect(result.retained).toHaveLength(1);
+    expect(JSON.stringify({ claims: prepared.unverifiedClaims, result })).not.toContain(secretInfoError);
+    expect(actions).toEqual([]);
+    await expectPlanRetained();
+  }),
+);
+
+test.each(["/_ping", "identity"] as const)(
+  "reports the actual timed out %s probe without retrying",
+  (probe) =>
+    withRecordedDockerClaim(async ({ prepare, expectPlanRetained }) => {
+      const { api, actions } = fixture();
+      let attempts = 0;
+      const prepared = await Effect.runPromise(
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const wait = Effect.gen(function* () {
+            attempts++;
+            yield* Deferred.succeed(started, undefined);
+            return yield* Effect.never;
+          });
+          const worker = yield* Effect.forkChild(
+            prepare({
+              ...api,
+              ...(probe === "/_ping" && { request: () => wait }),
+              info: probe === "identity" ? wait : Effect.succeed({ ID: "recorded" }),
+            }),
+          );
+          yield* Deferred.await(started);
+          yield* TestClock.adjust("2 seconds");
+          return yield* Fiber.join(worker);
+        }).pipe(Effect.provide(TestClock.layer())),
+      );
+      expect(attempts).toBe(1);
+      expect(prepared.unverifiedClaims?.[0]?.proofFailure).toEqual({
+        provider: "docker",
+        probe,
+        reason: "timeout",
+      });
+      expect(actions).toEqual([]);
+      await expectPlanRetained();
+    }),
+);
+
+test("purge requires fresh proof at sweep and can proceed in a fresh run after the proof is restored", () =>
+  withRecordedDockerClaim(async ({ prepare, expectPlanRetained }) => {
+    const { api, actions } = fixture();
+    const requests: string[] = [];
+    let infoReads = 0;
+    let info: EngineApiClient["info"] = Effect.succeed({ ID: "recorded" });
+    const client: EngineApiClient = {
+      request: (request) => {
+        requests.push(`${request.method} ${request.path}`);
+        const send = api.request;
+        if (send === undefined) return Effect.die("Fixture has no request handler");
+        return send(request);
+      },
+      info: Effect.suspend(() => {
+        infoReads++;
+        return info;
+      }),
+    };
+
+    const prepared = await Effect.runPromise(prepare(client));
+    if (prepared?.kind !== "reachable") throw new Error("Expected successful purge preflight");
+    expect(prepared.unverifiedClaims).toBeUndefined();
+    const preflightInfoReads = infoReads;
+    requests.length = 0;
+    info = unavailableInfo;
+    const blocked = await Effect.runPromise(prepared.sweep());
+    expect(blocked).toMatchObject({
+      removed: [],
+      proofFailure: { provider: "docker", probe: "identity", reason: "request-failed" },
+    });
+    expect(blocked.retained).toHaveLength(1);
+    expect(blocked.retained[0]).toContain("could not read its engine identity");
+    expect(infoReads).toBe(preflightInfoReads + 1);
+    expect(requests.every((request) => request === "GET /_ping")).toBe(true);
+    expect(actions).toEqual([]);
+    await expectPlanRetained();
+
+    info = Effect.succeed({ ID: "recorded" });
+    const fresh = await Effect.runPromise(prepare(client));
+    if (fresh?.kind !== "reachable") throw new Error("Expected a fresh successful preflight");
+    expect(fresh.unverifiedClaims).toBeUndefined();
+    const result = await Effect.runPromise(fresh.sweep());
+    expect(result).toMatchObject({ retained: [], failed: [] });
+    expect(result.removed).toEqual(tags.map((tag) => `image ${tag}`));
+  }));
+
 test("purges exactly receipted legacy objects and leaves replacements and peer-labeled objects alone", () =>
   withInventory(async (opts, pluginRoot) => {
     const access = { enforce: async () => undefined, verify: async () => undefined };
@@ -543,7 +709,12 @@ test.each([
 test("reports an unreachable endpoint without listing or removing anything", async () => {
   const { api, actions } = fixture({ reachable: false });
   const result = await Effect.runPromise(preflightDataRootPurge(api, ctx, options));
-  expect(result).toEqual({ kind: "skipped", endpoint: options.endpoint, reason: "HTTP 503" });
+  expect(result).toEqual({
+    kind: "skipped",
+    endpoint: options.endpoint,
+    reason: "HTTP 503",
+    proofFailure: { provider: ctx.providerId, probe: "/_ping", reason: "http-error" },
+  });
   expect(actions).toEqual([]);
 });
 

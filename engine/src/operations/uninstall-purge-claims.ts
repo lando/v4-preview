@@ -105,6 +105,7 @@ export const validateForgetEngines = (
       message: `Purge cannot verify ${groups.length} recorded engine${groups.length === 1 ? "" : "s"} for this data root: ${groups.map(describeEngineClaim).join("; ")}.${partial} Lando leaves those records untouched.`,
       remediation: `Reconnect to ${[...new Set(remaining.map((claim) => claim.endpoint))].join(", ")} and retry \`lando uninstall --purge --yes\`, or run \`${forgetCommand(known)}\` to forget every recorded engine; Lando then removes nothing from that engine.`,
       claims: remaining.map((claim) => ({
+        ...(claim.proofFailure && { proofFailure: claim.proofFailure }),
         id: claim.id,
         engine: claim.engine,
         endpoint: claim.endpoint,
