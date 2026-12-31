@@ -25,6 +25,7 @@ import { workspaceRuntime } from "./observe.ts";
 import {
   type Removal,
   bringHome,
+  changed,
   inspectRemoval,
   locateRemoval,
   readUnnamedWork,
@@ -99,14 +100,6 @@ const isChange = (error: { readonly _tag: string; readonly reason?: unknown }) =
   error._tag === "WorkspaceRemoveRefusedError" ||
   (error._tag === "GitRepositoryError" && error.reason === "unstable");
 
-const changed = (removal: Removal, { name }: TargetWorkspace) =>
-  refuse(removal, {
-    reason: "changed",
-    message: `Workspace ${name} changed while it was being removed.`,
-    items: [],
-    commands: [],
-  });
-
 export const guardRemoval = Effect.fnUntraced(function* (
   removal: Removal,
   { workspace, confirmedIgnored, checkpoint }: Parameters<WorkspaceLifecycleCapability["guardRemoval"]>[0],
@@ -116,8 +109,14 @@ export const guardRemoval = Effect.fnUntraced(function* (
   if (checkpoint?.completed.includes("destroy")) yield* refuseResources(removal, workspace, place);
   if (place.folder.state !== "created") return { _tag: "Absent" } satisfies RemovalGuard;
   const { pin } = place.folder;
-  const inspection = yield* inspectRemoval(removal, workspace, pin, confirmedIgnored ?? []);
-  yield* bringHome(removal, workspace, pin, inspection);
+  const confirmed = confirmedIgnored ?? [];
+  const inspection = yield* bringHome(
+    removal,
+    workspace,
+    pin,
+    yield* inspectRemoval(removal, workspace, pin, confirmed),
+    confirmed,
+  );
   yield* requireCountedCommits(removal, workspace, pin);
   return { _tag: "Inspected", inspectionDigest: inspection.identity } satisfies RemovalGuard;
 });

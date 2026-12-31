@@ -107,6 +107,14 @@ export const refuse = (removal: Removal, { commands, ...refusal }: RemovalRefusa
     commands,
   );
 
+export const changed = (removal: Removal, { name }: TargetWorkspace) =>
+  refuse(removal, {
+    reason: "changed",
+    message: `Workspace ${name} changed while it was being removed.`,
+    items: [],
+    commands: [],
+  });
+
 const exists = (path: string) =>
   lstat(path).then(
     () => true,
@@ -328,15 +336,17 @@ export const unkeptCommits = (
     ref: workspaceRef(name, id),
   });
 
+/** Answers with what the workspace names once all of it is home. */
 export const bringHome = Effect.fnUntraced(function* (
   removal: Removal,
   workspace: TargetWorkspace,
   pin: GitWorktreePin,
   inspection: Inspection,
+  confirmed: readonly string[],
 ) {
   const { host, kept } = removal;
   const { name, id, repository, commit: base } = workspace;
-  if ((yield* unkeptCommits(removal, workspace, inspection)).size === 0) return;
+  if ((yield* unkeptCommits(removal, workspace, inspection)).size === 0) return inspection;
   const ref = workspaceRef(name, id);
   const failed = new Map<string, string>();
   const fetchAll = Effect.gen(function* () {
@@ -364,16 +374,15 @@ export const bringHome = Effect.fnUntraced(function* (
     { id: "fetch", tree: "Save the commits of", label: "Bring commits home" },
     fetchAll,
   );
-  // The names were read again for the fetch. What only the inspection saw is a change that `destroy` notices.
-  const unkept = yield* unkeptCommits(removal, workspace, inspection);
-  if (unkept.size > 0)
-    return yield* refuse(
-      removal,
-      unmergedRefusal(
-        { name, root: pin.root },
-        { root: repository.root, ref },
-        inspection.commits,
-        new Map([...unkept].map((commit) => [commit, failed.get(commit) ?? "It changed meanwhile."])),
-      ),
-    );
+  if ((yield* unkeptCommits(removal, workspace, inspection)).size === 0) return inspection;
+  // The fetch read the names itself, so one that moved since the inspection shows only now.
+  const now = yield* inspectRemoval(removal, workspace, pin, confirmed);
+  const unkept = yield* unkeptCommits(removal, workspace, now);
+  if (unkept.size === 0) return now;
+  const refused = new Map([...failed].filter(([commit]) => unkept.has(commit)));
+  if (refused.size === 0) return yield* changed(removal, workspace);
+  return yield* refuse(
+    removal,
+    unmergedRefusal({ name, root: pin.root }, { root: repository.root, ref }, now.commits, refused),
+  );
 });

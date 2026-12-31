@@ -373,6 +373,28 @@ test("a stash made while the commits come home stops the removal before anything
     expect(git(projectRoot, "show", `${stash?.ref}:work`)).toBe("stashed");
   }));
 
+test("a name that moves while the commits come home is a change, and never deleted for it", () =>
+  withWorkspace({}, async ({ fixture, folder, ref, commit, refused, removed }) => {
+    const { git, projectRoot } = fixture;
+    await commit("one");
+    const make = (message: string) =>
+      git(folder, "commit-tree", "-p", "HEAD~1", "-m", message, "HEAD^{tree}");
+    git(folder, "branch", "side", make("first"));
+    const good = make("good");
+    // Right before the fetch reads the names.
+    const refusal = await refused({
+      race: { at: ref, run: async () => git(folder, "branch", "-f", "side", good) },
+    });
+    expect(refusal).toMatchObject({ reason: "changed", items: [], remediation: again });
+
+    const lost = make("a tag that goes");
+    git(folder, "tag", "gone", lost);
+    await removed({
+      race: { at: ref, run: async () => git(folder, "tag", "-d", "gone") },
+    });
+    git(projectRoot, "cat-file", "-e", `${good}^{commit}`);
+  }));
+
 test("a commit made after the app is gone stops the removal before the folder goes", () => {
   let whileDestroying = async () => {};
   return withWorkspace(
