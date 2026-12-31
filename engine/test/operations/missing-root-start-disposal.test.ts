@@ -28,8 +28,9 @@ import {
 import { pendingStartBucketSpec } from "../../src/operations/accelerated-start-record.ts";
 import { destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
+import { stopApp } from "../../src/operations/stop.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
-import { acceleratedPlan, app, recoveryHarness } from "./accelerated-start-recovery-support.ts";
+import { acceleratedPlan, app, recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
 import { emptySnapshots, ownedNativeSnapshot } from "./data-mover-support.ts";
 import { makeHarness } from "./start-progress-topology-support.ts";
 
@@ -42,6 +43,9 @@ test.each([
   "session-mismatch",
   "prepared-volume",
   "prepared-remove",
+  "prepared-drained",
+  "prepared-drained-keep",
+  "prepared-drained-failure",
   "prepared-duplicate",
   "prepared-keep",
   "prepared-preflight-fails",
@@ -55,8 +59,10 @@ test.each([
     }),
   );
   const calls: string[] = [];
+  let retry = false;
   const prepared = typeof volumes === "string" && volumes.startsWith("prepared-");
-  const keepData = volumes === false || volumes === "prepared-keep";
+  const drained = typeof volumes === "string" && volumes.startsWith("prepared-drained");
+  const keepData = volumes === false || volumes === "prepared-keep" || volumes === "prepared-drained-keep";
   const providerFailure = new ProviderUnavailableError({
     providerId: "lando",
     operation: "dispose-file-sync",
@@ -91,9 +97,11 @@ test.each([
       calls.push("prepare-target");
       if (volumes === "prepared-preflight-fails") return yield* Effect.fail(providerFailure);
       return Effect.gen(function* () {
-        expect(harness.calls).toContain("terminate:old");
+        expect(harness.calls).toContain(drained ? "dispose" : "terminate:old");
+        expect(harness.calls).not.toContain("complete");
         calls.push("dispose-prepared");
-        if (volumes === "prepared-removal-fails") return yield* Effect.fail(providerFailure);
+        if (volumes === "prepared-removal-fails" || (volumes === "prepared-drained-failure" && !retry))
+          return yield* Effect.fail(providerFailure);
         return 1;
       });
     });
@@ -102,6 +110,12 @@ test.each([
       const bucket = yield* openJournal(app);
       const record = yield* bucket.get;
       if (record === null) return yield* Effect.die("Missing journal fixture");
+      if (drained) {
+        yield* stopApp({}, target);
+        expect(harness.calls).toContain("drain");
+        expect(yield* bucket.get).toEqual(record);
+        harness.calls.length = 0;
+      }
       if (volumes === "prepared-duplicate")
         yield* bucket.set({
           ...record,
@@ -168,6 +182,18 @@ test.each([
           }),
         ),
       );
+      if (volumes === "prepared-drained-failure") {
+        expect(yield* destroy.pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: providerFailure,
+        });
+        expect(yield* bucket.get).toEqual(record);
+        expect(harness.calls).toEqual(["dispose", "destroy:true"]);
+        expect(harness.sessions).toEqual([]);
+        retry = true;
+        harness.calls.length = 0;
+        calls.length = 0;
+      }
       const receipt = yield* destroy.pipe(Effect.result);
       return { journal: yield* bucket.get, receipt };
     }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
@@ -207,6 +233,7 @@ test.each([
       });
   } else {
     expect(journal === null).toBe(!keepData);
+    if (drained && keepData) expect(harness.sessions).toHaveLength(1);
     expect(receipt).toMatchObject({
       _tag: "Success",
       success: {
@@ -215,7 +242,13 @@ test.each([
       },
     });
     expect(harness.calls).toEqual(
-      volumes === "journal-only" ? ["terminate:old"] : ["terminate:old", `destroy:${!keepData}`],
+      drained
+        ? keepData
+          ? ["destroy:false"]
+          : ["dispose", "destroy:true", "complete"]
+        : volumes === "journal-only"
+          ? ["terminate:old"]
+          : ["terminate:old", `destroy:${!keepData}`],
     );
     expect(calls).toEqual(
       keepData

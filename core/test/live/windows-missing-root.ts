@@ -5,7 +5,7 @@ import { ScenarioContextFactory } from "@lando/core/testing";
 import { classifyManagedProviderMachine } from "@lando/engine/runtime/managed-provider-machine";
 import { makeLandoPaths } from "@lando/paths";
 import { sha256Hex } from "@lando/sdk/digest";
-import { fileSyncVolumeName } from "@lando/sdk/schema";
+import { AppRef, FileSyncSessionSpec, fileSyncVolumeName } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import { decodeResultFrameEnvelope } from "./convergence-cli.ts";
 import { binary, spawnRouteCommand, succeeded } from "./route-cli-live-support.ts";
@@ -106,6 +106,41 @@ const receiptIdentity = Schema.fromJsonString(
   }),
 );
 
+const ledger = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    data: Schema.Struct({
+      sessions: Schema.Array(
+        Schema.Struct({
+          identifier: Schema.NonEmptyString,
+          phase: Schema.String,
+          spec: FileSyncSessionSpec,
+          target: Schema.Struct({ containerId: Schema.NonEmptyString }),
+        }),
+      ),
+      appDrains: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            app: AppRef,
+            phase: Schema.String,
+            identifiers: Schema.Array(Schema.String),
+          }),
+        ),
+      ),
+    }),
+  }),
+);
+
+const fixtureSessions = async (name: string, root: string) => {
+  const path = join(makeLandoPaths().pluginStateDir("@lando/file-sync-mutagen"), "sessions", "mutagen.json");
+  const { data } = Schema.decodeUnknownSync(ledger)(await readFile(path, "utf8"));
+  const matches = (app: AppRef) => app.id === name || app.root === root;
+  return {
+    sessions: data.sessions.filter(({ spec }) => matches(spec.app)),
+    drains: (data.appDrains ?? []).filter(({ app }) => matches(app)),
+  };
+};
+
 const inspectCopy = async (name: string, root: string) => {
   const raw = await readFile(receiptPath(name), "utf8");
   const { data } = Schema.decodeUnknownSync(receiptIdentity)(raw);
@@ -181,6 +216,33 @@ services:
             dir: await lstat(root, { bigint: true }),
           };
         });
+        const verifySource = async () => {
+          const current = await lstat(root, { bigint: true });
+          expect(current.isDirectory()).toBe(true);
+          expect(current.ino).toBeGreaterThan(0n);
+          expect([current.dev, current.ino]).toEqual([before.dir.dev, before.dir.ino]);
+          expect(await realpath(root)).toBe(root);
+          expect((await lstat(manifest)).isFile()).toBe(true);
+          expect(await readFile(manifest, "utf8")).toBe(content);
+        };
+        let moved = false;
+        // Keep the original failure visible. If the fixture still exists, let
+        // normal destroy drain it before the scenario removes its temporary tree.
+        yield* Effect.addFinalizer(() =>
+          moved
+            ? Effect.void
+            : Effect.gen(function* () {
+                yield* Effect.promise(async () => {
+                  expect(await requireWindowsMachine()).toBe(machine);
+                  await verifySource();
+                });
+                const cleanup = yield* scenario.runCli(["destroy", "--yes", "--volumes"], {
+                  cwd: root,
+                  timeoutMs: 90_000,
+                });
+                expect(cleanup.exitCode, JSON.stringify(cleanup)).toBe(0);
+              }).pipe(Effect.orDie),
+        );
         const start = yield* scenario.runCli(["start", "--trust-project", "--format=json"], {
           cwd: root,
           timeoutMs: 300_000,
@@ -190,9 +252,10 @@ services:
           ok: false,
           error: { _tag: "ServiceStartError", details: { dependencyExit: { service: "job", exitCode: 7 } } },
         });
-        const copy = yield* Effect.promise(async () => {
+        const pending = yield* Effect.promise(async () => {
           const target = await inspectCopy(name, root);
-          expect(JSON.parse(await readFile(journal, "utf8"))).toMatchObject({
+          const raw = await readFile(journal, "utf8");
+          expect(JSON.parse(raw)).toMatchObject({
             version: 3,
             data: {
               appId: name,
@@ -205,19 +268,50 @@ services:
             },
           });
           expect(await requireWindowsMachine()).toBe(machine);
+          await verifySource();
+          const { sessions } = await fixtureSessions(name, root);
+          expect(sessions).toMatchObject([
+            {
+              phase: "committed",
+              spec: {
+                app: { kind: "user", id: name, root },
+                service: "web",
+                mountKey: "app-mount",
+                source: root,
+              },
+              target: { containerId: target.id },
+            },
+          ]);
+          return { target, raw, sessions };
+        });
+        // Windows holds the watched directory open. Stop flushes and pauses
+        // this exact app while the source still exists and keeps the attempt.
+        const stopped = yield* scenario.runCli(["stop"], { cwd: root, timeoutMs: 120_000 });
+        expect(stopped.exitCode, JSON.stringify(stopped)).toBe(0);
+        const copy = yield* Effect.promise(async () => {
+          expect(await requireWindowsMachine()).toBe(machine);
+          expect(await readFile(journal, "utf8")).toBe(pending.raw);
+          const target = await inspectCopy(name, root);
+          expect(target).toEqual(pending.target);
+          const { sessions, drains } = await fixtureSessions(name, root);
+          expect(sessions).toEqual(pending.sessions);
+          expect(drains).toMatchObject([
+            {
+              app: { kind: "user", id: name, root },
+              phase: "drained",
+              identifiers: sessions.map(({ identifier }) => identifier),
+            },
+          ]);
+          return target;
+        });
+        yield* Effect.promise(async () => {
           // Detach only our newly created directory. Keep the bytes for verification
           // until the scenario scope reclaims its own temporary workspace.
           await absent(saved);
-          const current = await lstat(root, { bigint: true });
-          expect(current.isDirectory()).toBe(true);
-          expect(current.ino).toBeGreaterThan(0n);
-          expect([current.dev, current.ino]).toEqual([before.dir.dev, before.dir.ino]);
-          expect(await realpath(root)).toBe(root);
-          expect((await lstat(manifest)).isFile()).toBe(true);
-          expect(await readFile(manifest, "utf8")).toBe(content);
+          await verifySource();
           await rename(root, saved);
+          moved = true;
           await absent(root);
-          return target;
         }).pipe(Effect.uninterruptible);
         const destroy = yield* scenario.runCli(["destroy", "--root", root, "--volumes", "--yes"], {
           timeoutMs: 120_000,
@@ -228,6 +322,7 @@ services:
           await absent(root);
           await absent(journal);
           await absent(receiptPath(name));
+          expect(await fixtureSessions(name, root)).toEqual({ sessions: [], drains: [] });
           const ids = (await engine("ps", "--all", "--no-trunc", "--format", "{{.ID}}")).split(/\r?\n/u);
           expect(ids).toContain(before.sentinel.id);
           expect(ids).not.toContain(copy.id);

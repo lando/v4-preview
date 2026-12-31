@@ -107,6 +107,19 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
             })),
           })
         : undefined;
+    // A stop while the folder existed may already have flushed and paused this
+    // app. Direct session termination is then forbidden. Resume its app disposal
+    // without ever trying to flush into the missing folder.
+    const lifecycle = prepared ? engine.appLifecycle : undefined;
+    const phase = yield* lifecycle?.disposalPhase(recordedApp) ?? Effect.succeed(undefined);
+    const disposing = phase === "drained" || phase === "disposing";
+    // Keep paused sessions restartable with the retained copies and journal.
+    const terminate =
+      disposing && lifecycle !== undefined
+        ? removesTargets
+          ? lifecycle.dispose(recordedApp)
+          : Effect.void
+        : Effect.forEach(sessions, (session) => engine.terminateSession(session.ref), { discard: true });
     const genericTargets = removesTargets && !prepared ? record.targets : [];
     const volumes =
       genericTargets.length > 0 ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
@@ -142,9 +155,7 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     return {
       app: recordedApp,
       kept: options.volumes === "removable" && undeletable ? record : undefined,
-      terminate: Effect.forEach(sessions, (session) => engine.terminateSession(session.ref), {
-        discard: true,
-      }),
+      terminate,
       // Owned and orphan cleanup run first and may already have deleted a listed target, so
       // re-observe every target and skip only explicit absence; removeVolume still pins the
       // generation, and a target that reappeared after preflight keeps the journal.
@@ -152,6 +163,10 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
         ? Effect.gen(function* () {
             if (disposePrepared !== undefined) {
               const data = yield* disposePrepared;
+              if (disposing && lifecycle !== undefined) yield* lifecycle.completeDisposal(recordedApp);
+              // Keep the journal available for retry until the engine settles.
+              if (disposing || phase === "completed")
+                yield* lifecycle?.forgetDisposal?.(recordedApp) ?? Effect.void;
               return { volumesRemoved: { data, cache: 0 }, skipped: [] };
             }
             let data = 0;
