@@ -357,6 +357,8 @@ Tooling fast path emits `cli-<canonical-id>-init`, `pre-<tool>`, optional `tooli
 
 ### 11.6 Subscriber failure handling
 
+If a plugin's state directory cannot be prepared at subscriber registration, the runtime MUST report `LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE` once per affected plugin in that registration, with the path and remediation. Other plugins still register. An unavailable subscriber MUST fail a matching `pre-*` event or a matching `post-*` event with `abortOnError: true` and skip all other deliveries. Commands and providers that require the state still fail when they acquire it.
+
 - Subscriber errors at `pre-*` abort the lifecycle step with the tagged error.
 - Subscriber errors at `post-*` log at warn and do not abort unless the manifest sets `abortOnError: true`.
 - A dry run of `app:start`, `app:restart`, `app:rebuild` (§6.15), `app:destroy` (§8.2), or `app:worktree:destroy` (§24.8) MUST NOT publish `cli-*` events: a subscriber would take them for the real command.

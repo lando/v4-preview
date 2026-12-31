@@ -654,6 +654,15 @@ export const COMMAND_WARNING_CODES = {
     context: { commandId: "Canonical id of the command with no declared policy." },
     owner: "@lando/core",
   },
+  LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE: {
+    summary: "Lando could not load a plugin's event subscribers because its state directory was unusable.",
+    remediation: "Check that the plugin state path is a real directory and that you can read and write it.",
+    context: {
+      plugin: "Name of the plugin whose subscribers are unavailable.",
+      path: "Affected state path.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_PROCESS_USER_CHANGED: {
     summary:
       "An applied service starts its main process as the realized project user instead of the image's default user.",
