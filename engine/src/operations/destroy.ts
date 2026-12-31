@@ -15,7 +15,7 @@ import {
   type FilePermissionError,
   type LandofileLoadExpressionError,
 } from "@lando/sdk/errors";
-import { appIdentityKey } from "@lando/sdk/schema";
+import { type AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
 import {
   type AppPlanner,
   type DataMover,
@@ -40,7 +40,7 @@ import {
   teardownResolutionAt,
   validateResolvedAppTarget,
 } from "./applied-state-target.ts";
-import { runMissingTeardown, runTeardown } from "./destroy-execute.ts";
+import { runMissingTeardown, runRecordedTeardown, runTeardown } from "./destroy-execute.ts";
 import { prepareDestroyOwners } from "./destroy-owners.ts";
 import { ownedSnapshots, snapshotLeftoverRoots } from "./destroy-snapshots.ts";
 import { workerRecordsForRoot } from "./missing-root-records.ts";
@@ -183,3 +183,14 @@ export const destroyAppAtRoot = Effect.fn("AppOperation.destroyAtRoot")(
       ? effect
       : Effect.provideService(effect, TeardownProvider, options.providerId),
 );
+
+/**
+ * Deletes everything a workspace's app owns except its snapshots. It goes by the recorded root, so a deleted
+ * folder or a broken Landofile does not stop it, and it runs no Landofile events. The caller runs it once the
+ * app is stopped and its file sync has drained.
+ */
+export const destroyWorkspaceAppAtRoot = Effect.fn("AppOperation.destroyWorkspaceAtRoot")(function* (
+  root: AbsolutePath,
+): Effect.fn.Return<DestroyAppResult, DestroyAppError, DestroyAppServices> {
+  return yield* runRecordedTeardown(root, { volumes: true, yes: true });
+});

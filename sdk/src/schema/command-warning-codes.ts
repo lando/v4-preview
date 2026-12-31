@@ -439,6 +439,17 @@ export const COMMAND_WARNING_CODES = {
     },
     owner: "@lando/engine",
   },
+  LANDO_FILE_SYNC_COPIES_KEPT: {
+    summary:
+      "Lando removed an app whose folder is gone but kept its file sync copies, because it cannot delete them on this provider yet.",
+    remediation: "Nothing to do. `lando apps:gc` keeps listing the app folder.",
+    context: {
+      path: "App folder the copies belong to.",
+      provider: "Provider holding the copies.",
+      volumes: "Comma-separated names of the volumes that hold the copies.",
+    },
+    owner: "@lando/engine",
+  },
   LANDO_FRAMEWORK_ENV_SHADOWED: {
     summary:
       "A service sets a framework or test-selector variable in its container environment that overrides project or test-runner defaults.",

@@ -1,5 +1,6 @@
 import { hasExactVolumeTeardown } from "@lando/container-runtime/provider-assembly";
 import type { DestroyAppError, DestroyAppOptions } from "@lando/sdk/app";
+import type { AbsolutePath } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
@@ -11,7 +12,7 @@ import { type TeardownResolution, validateResolvedAppTarget } from "./applied-st
 import { executeLockedTeardown } from "./destroy-execute-locked.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import { type TeardownPlan, planUserTeardown, uniqueDestroyRefs } from "./destroy-plan.ts";
-import { withMissingDestroyRoot } from "./destroy-resolution.ts";
+import { missingDestroyRoots, recordedDestroyRoots, withDestroyRoots } from "./destroy-resolution.ts";
 import type { RootRecovery } from "./missing-root-recovery.ts";
 import { type RetirementReceipt, prepareSupersededRealizations } from "./superseded-realizations.ts";
 
@@ -63,7 +64,7 @@ export const runTeardown = Effect.fnUntraced(function* <E, R>(
     { id: id ?? root, root, kind: resolution.kind === "applied" ? resolution.target.app.kind : "user" },
     Effect.gen(function* () {
       let retire: Effect.Effect<RetirementReceipt | undefined, DestroyAppError> | undefined;
-      if (resolution.kind === "applied" && request.missingRoot !== true)
+      if (resolution.kind === "applied" && request.byRoot === undefined)
         yield* validateResolvedAppTarget(resolution.target);
       if (resolution.kind === "applied" && resolution.target.app.kind === "user") {
         const desired = resolution.target;
@@ -108,13 +109,37 @@ export const runTeardown = Effect.fnUntraced(function* <E, R>(
   );
 });
 
-export const runMissingTeardown = (root: string, options: DestroyAppOptions, recovery?: RootRecovery) =>
-  withMissingDestroyRoot(root, options, ({ resolution, candidates, preparedOwners }) =>
-    runTeardown(resolution, options, {
-      desired: Effect.succeed(undefined),
-      preparedOwners,
-      snapshotRoots: candidates,
-      missingRoot: true,
-      ...(recovery === undefined ? {} : { recovery }),
-    }),
+export const runMissingTeardown = Effect.fnUntraced(function* (
+  root: string,
+  options: DestroyAppOptions,
+  recovery?: RootRecovery,
+) {
+  return yield* withDestroyRoots(
+    yield* missingDestroyRoots(root),
+    options,
+    ({ resolution, candidates, preparedOwners }) =>
+      runTeardown(resolution, options, {
+        desired: Effect.succeed(undefined),
+        preparedOwners,
+        snapshotRoots: candidates,
+        byRoot: "missing",
+        ...(recovery === undefined ? {} : { recovery }),
+      }),
   );
+});
+
+export const runRecordedTeardown = Effect.fnUntraced(function* (
+  root: AbsolutePath,
+  options: DestroyAppOptions,
+) {
+  return yield* withDestroyRoots(
+    yield* recordedDestroyRoots(root),
+    options,
+    ({ resolution, preparedOwners }) =>
+      runTeardown(resolution, options, {
+        desired: Effect.succeed(undefined),
+        preparedOwners,
+        byRoot: "recorded",
+      }),
+  );
+});
