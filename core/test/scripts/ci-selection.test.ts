@@ -780,6 +780,7 @@ describe("platform build path selection", () => {
   });
 
   test.each([
+    "engine/src/execution/admission.ts",
     "engine/src/install/swap-file.ts",
     "engine/src/install/windows-file.ts",
     "engine/src/runtime/libc.ts",
