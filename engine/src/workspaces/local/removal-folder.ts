@@ -30,6 +30,7 @@ import {
   gitIn,
   ignoredEntries,
   judgeRemoval,
+  keepFolder,
   listed,
   unbornRefusal,
   unmergedRefusal,
@@ -130,7 +131,7 @@ const unusedPath = (path: string) =>
   });
 
 const moveAway = Effect.fnUntraced(function* (path: string) {
-  return `mv ${shellArg(path)} ${shellArg(yield* unusedPath(`${path}.kept`))}`;
+  return keepFolder(path, yield* unusedPath(`${path}.kept`)).commands;
 });
 
 /** The first link on the way to a recorded folder, which had none when Lando recorded it. */
@@ -162,8 +163,8 @@ export const locateRemoval = Effect.fnUntraced(function* (removal: Removal, work
   const { host } = removal;
   const { name, checkout } = workspace;
   const root = yield* removalRoot(workspace);
-  const replaced = (message: string, command: string) =>
-    refuse(removal, { reason: "replaced", message, items: [], commands: [command] });
+  const replaced = (message: string, commands: readonly string[]) =>
+    refuse(removal, { reason: "replaced", message, items: [], commands });
   if (checkout !== undefined) {
     const canonical = yield* canonicalStopRoot(root).pipe(Effect.orElseSucceed(() => undefined));
     const link = canonical === root ? undefined : yield* Effect.promise(() => firstLink(root));
@@ -255,13 +256,12 @@ const explainGitFailure = Effect.fnUntraced(function* (
   const { root } = pin;
   yield* refuseUndeletable(removal, workspace, root);
   if (!lasting.has(error.reason)) return yield* error;
-  const explained = (message: string, command: string) =>
-    hold(removal, new GitRepositoryError({ ...error, message, remediation: command }), [command]);
+  const explained = (message: string, commands: readonly string[]) =>
+    hold(removal, new GitRepositoryError({ ...error, message, remediation: commands.join("\n") }), commands);
   if (error.side === "project")
-    return yield* explained(
-      `Git could not read all the history of the project. ${error.message}`,
+    return yield* explained(`Git could not read all the history of the project. ${error.message}`, [
       `${gitIn(repository.root)} fsck`,
-    );
+    ]);
   if (lostHistory.has(error.reason)) {
     const problem = yield* workspaceHistoryProblem(host, pin, name).pipe(
       Effect.orElseSucceed(() => ({ kind: "unreadable" }) as const),
@@ -271,12 +271,13 @@ const explainGitFailure = Effect.fnUntraced(function* (
     if (problem.kind === "shallow" && problem.remote !== undefined)
       return yield* explained(
         `Workspace ${name} is a shallow Git repository, so its commits cannot be brought home without the older history.`,
-        `${gitIn(root)} fetch --unshallow ${problem.remote}`,
+        [`${gitIn(root)} fetch --unshallow ${problem.remote}`],
       );
   }
+  const { advice, commands } = keepFolder(root, yield* unusedPath(`${root}.kept`));
   return yield* explained(
-    `Lando could not save the commits and files of workspace ${name}. ${error.message} Repair that repository if you still need them. The command below moves its folder away, so that you keep it and only the rest is removed.`,
-    yield* moveAway(root),
+    `Lando could not save the commits and files of workspace ${name}. ${error.message} Repair that repository if you still need them. ${advice}`,
+    commands,
   );
 });
 
@@ -305,7 +306,12 @@ export const inspectRemoval = Effect.fnUntraced(function* (
       linked,
       sparse: yield* Effect.promise(() => exists(join(pin.gitDir, "info", "sparse-checkout"))),
     },
-    { name: workspace.name, root, saved: yield* unusedPath(`${root}.saved`) },
+    {
+      name: workspace.name,
+      root,
+      saved: yield* unusedPath(`${root}.saved`),
+      kept: yield* unusedPath(`${root}.kept`),
+    },
     confirmed ?? [...entries, ...repositories],
   );
   if (refusal !== undefined) return yield* refuse(removal, refusal);

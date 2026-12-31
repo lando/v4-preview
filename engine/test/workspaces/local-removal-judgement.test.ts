@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { exists, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { linkedWorktrees } from "@lando/git/workspace-removal";
@@ -11,7 +11,11 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Effect } from "effect";
 import { makeEngineGitHost } from "../../src/services/git-host.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
-import { ignoredEntries, judgeRemoval } from "../../src/workspaces/local/removal-judgement.ts";
+import {
+  ignoredEntries,
+  judgeRemoval,
+  unmergedRefusal,
+} from "../../src/workspaces/local/removal-judgement.ts";
 
 setDefaultTimeout(60_000);
 
@@ -99,7 +103,12 @@ const judging = ({ parent, root }: Repo, env: Record<string, string>) => {
       ...facts,
       refusal: judgeRemoval(
         { ...facts, sparse },
-        { name: "fix-cart", root, saved: join(parent, used === 1 ? "saved" : `saved-${used}`) },
+        {
+          name: "fix-cart",
+          root,
+          saved: join(parent, used === 1 ? "saved" : `saved-${used}`),
+          kept: join(parent, "kept"),
+        },
         confirmed,
       ),
     };
@@ -357,6 +366,88 @@ test.each(refusals)("what is printed gets the person past $label", ({ arrange, r
     await after?.(repo);
   }),
 );
+
+const odd = '"a" b';
+const quoted = String.raw`"\"a\" b"`;
+const oddNames: readonly {
+  readonly label: string;
+  readonly path: string;
+  readonly arrange: (repo: Repo) => Promise<void> | void;
+}[] = [
+  { label: "a nested repository", path: odd, arrange: (repo) => nested(repo, odd) },
+  {
+    label: "a file that an index flag hides",
+    path: odd,
+    arrange: async (repo) => {
+      await repo.file(odd);
+      repo.commit();
+      repo.git("update-index", "--skip-worktree", odd);
+      await repo.file(odd, "two\n");
+    },
+  },
+  {
+    label: "a file of another filter",
+    path: odd,
+    arrange: async (repo) => {
+      await repo.file(".gitattributes", "*b filter=vault\n");
+      repo.git("config", "filter.vault.clean", "tr a-z A-Z");
+      repo.git("config", "filter.vault.smudge", "tr A-Z a-z");
+      repo.git("config", "filter.vault.required", "true");
+      await repo.file(odd);
+      repo.commit();
+    },
+  },
+  {
+    label: "a submodule",
+    path: odd,
+    arrange: (repo) => {
+      nested(repo, odd);
+      repo.commit();
+    },
+  },
+];
+
+test.skipIf(process.platform === "win32").each(oddNames)(
+  "$label whose name Git has to quote is kept by moving the whole folder",
+  ({ arrange, path }) =>
+    withRepo(async (repo) => {
+      await arrange(repo);
+      const { refusal } = await repo.judge();
+      expect(refusal?.items).toEqual([quoted]);
+      expect(refusal?.message).toEndWith(
+        "Git has to quote a name there, so no command can be printed for it. The command below moves the workspace's folder away, so that you keep it and only the rest is removed.",
+      );
+      expect(refusal?.message.match(/commands? below/gu)).toHaveLength(1);
+      expect(refusal?.commands).toHaveLength(1);
+      repo.run(refusal?.commands[0] ?? "");
+      expect(await exists(join(repo.parent, "kept", path))).toBe(true);
+      expect(await exists(repo.root)).toBe(false);
+    }),
+);
+
+test("a changed file whose name Git has to quote needs no name in the commands", () =>
+  withRepo(async (repo) => {
+    await repo.file('"quoted" name');
+    const { refusal } = await repo.judge();
+    for (const line of refusal?.commands ?? []) repo.run(line);
+    expect((await repo.judge()).refusal).toBeUndefined();
+  }));
+
+test("each reason why a commit cannot come home is a sentence of its own", () => {
+  const { message } = unmergedRefusal(
+    { name: "fix-cart", root: "/w" },
+    { root: "/p", ref: "refs/lando/workspaces/fix-cart" },
+    [
+      { name: "refs/heads/a", commit: "1" },
+      { name: "refs/heads/b", commit: "2" },
+    ],
+    new Map([
+      ["1", "Git rejects it: missing space"],
+      ["2", "It is empty."],
+    ]),
+  );
+  expect(message).toContain("refs/heads/a: Git rejects it: missing space. refs/heads/b: It is empty. The");
+});
 
 test("only the ignored entries that were agreed to may go, a repository among them by its own name", () =>
   withRepo(async (repo) => {

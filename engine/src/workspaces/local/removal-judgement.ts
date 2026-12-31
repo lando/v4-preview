@@ -17,7 +17,11 @@ export type RemovalPlace = {
   readonly root: string;
   /** A folder that does not exist yet, for what Git cannot commit. */
   readonly saved: string;
+  /** A folder that does not exist yet, for the whole workspace. */
+  readonly kept: string;
 };
+
+type WorkspaceFolder = Pick<RemovalPlace, "name" | "root">;
 
 export type RemovalRefusal = {
   readonly reason: WorkspaceRemoveRefusedError["reason"];
@@ -54,6 +58,22 @@ export const ignoredEntries = (inspection: RemovalFacts["inspection"]) => ({
   repositories: ignoredRepositories(inspection),
 });
 
+/** What a refusal says about its commands, and the Git paths that they name. */
+type Repair = {
+  readonly advice?: string;
+  readonly paths?: readonly string[];
+};
+
+/** Moves the folder away for good: the person keeps it, and the removal goes on without it. */
+export const keepFolder = (root: string, kept: string) => ({
+  advice:
+    "The command below moves the workspace's folder away, so that you keep it and only the rest is removed.",
+  commands: [`mv ${shellArg(root)} ${shellArg(kept)}`],
+});
+
+/** `displayGitPath` puts a name that is not plain text in quotes, which is not the name of the file any more. */
+const isQuoted = (path: string) => path.startsWith('"');
+
 export const listed = (names: readonly string[], shown = 3) =>
   names.length <= shown
     ? names.join(", ")
@@ -74,26 +94,25 @@ const abortOperation = (git: string, operation: string, uncommitted: boolean) =>
 };
 
 /** `HEAD` names a branch without a commit, so there is nothing to compare the files with yet. */
-export const unbornRefusal = (
-  { name, root }: Omit<RemovalPlace, "saved">,
-  branch: string,
-): RemovalRefusal => ({
+export const unbornRefusal = ({ name, root }: WorkspaceFolder, branch: string): RemovalRefusal => ({
   reason: "dirty",
   message: `Workspace ${name} is on a branch that has no commit yet (${branch}).`,
   items: [],
   commands: [`${gitIn(root)} add -A`, `${gitIn(root)} commit --allow-empty -m 'work in progress'`],
 });
 
+const sentence = (text: string) => (/[.!?]$/u.test(text) ? text : `${text}.`);
+
 /** Says how to let go of commits that no fetch can bring, one name at a time. */
 export const unmergedRefusal = (
-  { name, root }: Omit<RemovalPlace, "saved">,
+  { name, root }: WorkspaceFolder,
   project: { readonly root: string; readonly ref: string },
   commits: readonly NamedCommit[],
   /** Why each of the commits that stay behind could not come. */
   failed: ReadonlyMap<string, string>,
 ): RemovalRefusal => {
   const left = commits.filter(({ commit }) => failed.has(commit));
-  const reasons = left.slice(0, 3).map((item) => `${item.name}: ${failed.get(item.commit)}`);
+  const reasons = left.slice(0, 3).map((item) => `${item.name}: ${sentence(failed.get(item.commit) ?? "")}`);
   const text = `Some commits of workspace ${name} cannot be brought into the project. ${reasons.join(" ")}`;
   const items = left.map((item) => item.name);
   const inProject = `${gitIn(project.root)}`;
@@ -149,10 +168,28 @@ export const judgeIgnored = (
 
 /** Says why deleting this workspace would lose work, or undefined when a "yes" to `confirmed` covers it all. */
 export const judgeRemoval = (
+  facts: RemovalFacts,
+  place: RemovalPlace,
+  confirmed: readonly string[],
+): RemovalRefusal | undefined => {
+  const judged = findLoss(facts, place, confirmed);
+  if (judged === undefined) return undefined;
+  const { paths = [], advice, ...refusal } = judged;
+  if (!paths.some(isQuoted))
+    return { ...refusal, message: [refusal.message, ...(advice === undefined ? [] : [advice])].join(" ") };
+  const keep = keepFolder(place.root, place.kept);
+  return {
+    ...refusal,
+    message: `${refusal.message} Git has to quote a name there, so no command can be printed for it. ${keep.advice}`,
+    commands: keep.commands,
+  };
+};
+
+const findLoss = (
   { inspection, linked, sparse }: RemovalFacts,
   { name, root, saved }: RemovalPlace,
   confirmed: readonly string[],
-): RemovalRefusal | undefined => {
+): (RemovalRefusal & Repair) | undefined => {
   const git = gitIn(root);
   const { changed, untracked, operation, submodules, submoduleMetadata } = inspection;
   const paths = (items: readonly string[]) =>
@@ -213,7 +250,9 @@ export const judgeRemoval = (
     const items = populated.length > 0 ? populated : submoduleMetadata.map((path) => `.git/modules/${path}`);
     return {
       reason: "submodule",
-      message: `Workspace ${name} has submodules with their own Git data: ${listed(items)}. Push the commits you made there first. The commands below move that data out of the workspace.`,
+      message: `Workspace ${name} has submodules with their own Git data: ${listed(items)}. Push the commits you made there first.`,
+      advice: "The commands below move that data out of the workspace.",
+      paths: populated,
       items,
       commands: [
         ...emptySubmodules(populated),
@@ -245,7 +284,9 @@ export const judgeRemoval = (
       .join(" ");
     return {
       reason: "dirty",
-      message: `Workspace ${name} has files stored through the Git filter ${filter}, which Lando never runs, so it cannot tell whether they hold changes: ${listed(items)}. If you edited them, commit them first. The commands below discard edits that are not committed.`,
+      message: `Workspace ${name} has files stored through the Git filter ${filter}, which Lando never runs, so it cannot tell whether they hold changes: ${listed(items)}. If you edited them, commit them first.`,
+      advice: "The commands below discard edits that are not committed.",
+      paths: items,
       items,
       commands: [
         `${git} rm --quiet --cached -f -- ${paths(items)}`,
@@ -259,6 +300,7 @@ export const judgeRemoval = (
     return {
       reason: "dirty",
       message: `Workspace ${name} has changed files that an index flag hides from Git: ${listed(flagged)}.`,
+      paths: flagged,
       items: flagged,
       commands: [
         `${git} update-index --no-assume-unchanged -- ${paths(flagged)}`,
@@ -278,7 +320,9 @@ export const judgeRemoval = (
   if (repositories.length > 0)
     return {
       reason: "untracked",
-      message: `Workspace ${name} has Git repositories of their own inside it: ${listed(repositories)}. The commands below move them out of the workspace.`,
+      message: `Workspace ${name} has Git repositories of their own inside it: ${listed(repositories)}.`,
+      advice: "The commands below move them out of the workspace.",
+      paths: repositories,
       items: repositories,
       commands: moveAway(repositories),
     };
@@ -289,7 +333,9 @@ export const judgeRemoval = (
   if (filled.length > 0)
     return {
       reason: "untracked",
-      message: `Workspace ${name} has files in the folder of a submodule that was never checked out: ${listed(filled.map(({ path }) => path))}. The commands below move them out of the workspace.`,
+      message: `Workspace ${name} has files in the folder of a submodule that was never checked out: ${listed(filled.map(({ path }) => path))}.`,
+      advice: "The commands below move them out of the workspace.",
+      paths: filled.map(({ path }) => path),
       items: untracked.filter((file) => filled.some(({ path }) => within(file, path))),
       commands: emptySubmodules(filled.map(({ path }) => path)),
     };
