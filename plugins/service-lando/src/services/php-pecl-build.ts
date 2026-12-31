@@ -50,7 +50,8 @@ const STRICT_CFLAGS = [
  * no space and would break any later step that compiles an extension.
  */
 export const peclBuildCommands = (build: PeclBuild): ReadonlyArray<string> => {
-  const source = `/tmp/${build.name}-${build.version}`;
+  const release = `${build.name}-${build.version}`;
+  const source = `/tmp/${release}`;
   const macros = Object.entries(RENAMED_MACROS[build.php] ?? {})
     .map(([name, replacement]) => `-D${name}=${replacement}`)
     .join(" ");
@@ -61,7 +62,8 @@ export const peclBuildCommands = (build: PeclBuild): ReadonlyArray<string> => {
     ...(build.configure ?? []),
   ].join(" ");
   return [
-    `tar -xzf ${peclTarballPath(build)} -C /tmp`,
+    // Every release also has a package.xml beside its directory, which builds running together would fight over.
+    `tar -xzf ${peclTarballPath(build)} -C /tmp ${release}`,
     `( cd ${build.sourceDir === undefined ? source : `${source}/${build.sourceDir}`} && ${build.patch === undefined ? "" : `${build.patch} && `}phpize && ${configure} && make -j"$(nproc)" && strip --strip-unneeded modules/*.so && make install )`,
     `docker-php-ext-enable ${build.iniName === undefined ? "" : `--ini-name ${build.iniName} `}${build.name}`,
     `rm -rf ${peclTarballPath(build)} ${source}`,

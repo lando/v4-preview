@@ -9,6 +9,7 @@ import {
   phpComposerLauncherSource,
 } from "./php-composer-cache.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
+import { parallelBuildsCommand } from "./php-parallel-builds.ts";
 
 export const PHP_COMPOSER_RELEASES = {
   "2.7.7": {
@@ -82,22 +83,17 @@ const prerequisitesFor = (version: SupportedPhpVersion) =>
     : { aptPackages: PHP_APT_PACKAGES, build: PHP_EXTENSIONS_TO_BUILD };
 
 /**
- * Builds every extension at once from one shared source tree. `docker-php-ext-install` deletes that
- * tree when its marker file is present, so the marker goes first and the tree goes last. A failure
- * waits for every build, then ends the output with what failed, because Lando shows the last lines.
+ * Builds every extension from one shared source tree. It is unpacked first, because
+ * `docker-php-ext-install` deletes a tree it had to unpack itself.
  */
-const buildExtensionsCommand = (extensions: ReadonlyArray<string>): string =>
+const buildExtensionsCommand = (version: SupportedPhpVersion, extensions: ReadonlyArray<string>): string =>
   [
     "docker-php-source extract",
     "docker-php-ext-configure gd --with-freetype --with-jpeg",
-    "rm -f /usr/src/php/.docker-delete-me",
-    'logs="$(mktemp -d)"',
-    "builds=",
-    `for ext in ${extensions.join(" ")}; do docker-php-ext-install -j"$(nproc)" "$ext" > "$logs/$ext" 2>&1 & builds="$builds $ext:$!"; done`,
-    "failed=",
-    'for build in $builds; do wait "${build#*:}" || failed="$failed ${build%%:*}"; done',
-    'if [ -n "$failed" ]; then set +x; for ext in $failed; do cat "$logs/$ext" >&2; echo "Lando could not build the PHP extension $ext. The output above shows why." >&2; done; exit 1; fi',
-    'rm -rf "$logs"',
+    parallelBuildsCommand(
+      version,
+      extensions.map((name) => ({ name, command: `docker-php-ext-install -j"$(nproc)" ${name}` })),
+    ),
     "docker-php-source delete",
   ].join(" && ");
 
@@ -107,7 +103,7 @@ export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string =>
     "set -eux",
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${aptPackages.join(" ")}`,
-    buildExtensionsCommand(build),
+    buildExtensionsCommand(version, build),
     `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
     `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
     "rm -rf /var/lib/apt/lists/*",

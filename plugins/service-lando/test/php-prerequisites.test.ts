@@ -101,7 +101,7 @@ describe("stock PHP prerequisite plan", () => {
     const prerequisites = buildStepsFor(plan).find((step) => step.id === PHP_PREREQUISITES_STEP_ID);
 
     // Then: the extension is installed and participates in the build cache key.
-    expect(prerequisites?.command).toMatch(new RegExp(`for ext in [^;]*\\b${extension}\\b`));
+    expect(prerequisites?.command).toContain(`docker-php-ext-install -j"$(nproc)" ${extension} `);
     expect(prerequisites?.buildKeyInputs?.extensions).toContain(extension);
   });
 
@@ -112,7 +112,7 @@ describe("stock PHP prerequisite plan", () => {
     const php85 = await prerequisites(php85ServiceType);
     const php86 = await prerequisites(php86ServiceType);
     // Then
-    expect(php86?.command).toMatch(/for ext in [^;]*\bmbstring\b/);
+    expect(php86?.command).toContain('docker-php-ext-install -j"$(nproc)" mbstring ');
     expect(php86?.command).toMatch(/apt-get [^&]*install [^&]*\blibonig-dev\b/);
     expect(php86?.buildKeyInputs?.aptPackages).toContain("libonig-dev");
     expect(php85?.command).not.toMatch(/mbstring|libonig/);
@@ -475,7 +475,7 @@ describe("PHP extension builds", () => {
     expect(exit).toBe(1);
     expect(output.trimEnd().split("\n").slice(-2)).toEqual([
       "intl: compiler error",
-      "Lando could not build the PHP extension intl. The output above shows why.",
+      "Lando could not build the PHP extension intl for PHP 8.6. The output above shows why.",
     ]);
     expect(output).not.toContain("noise from");
     expect(trace.filter((line) => line.startsWith("end "))).toHaveLength(8);

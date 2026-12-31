@@ -159,7 +159,7 @@ describe("xhprof:", () => {
     expect(steps.at(-1)).not.toStartWith("service-lando.php:");
 
     const enabled = [...command.matchAll(/docker-php-ext-enable (\S+)/gu)].map(([, name]) => name);
-    expect(enabled).toEqual(["igbinary", "redis", "xhprof"]);
+    expect(enabled.toSorted()).toEqual(["igbinary", "redis", "xhprof"]);
     // The XHProf release keeps its source one directory down.
     expect(command).toMatch(/cd \/tmp\/xhprof-[\d.]+\/extension && phpize/u);
     expect(extensionsCommand(service(services, "worker"))).toBe(command);

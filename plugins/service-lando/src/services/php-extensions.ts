@@ -13,6 +13,7 @@ import {
   phpVersionsWithExtension,
 } from "./php-extension-catalog.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
+import { parallelBuildsCommand } from "./php-parallel-builds.ts";
 import { peclBuildCommands, peclTarballPath } from "./php-pecl-build.ts";
 import { PHP_PREREQUISITES_STEP_ID } from "./php-prerequisites.ts";
 import type { PhpRuntimePolicy } from "./php-runtime-policy.ts";
@@ -117,11 +118,13 @@ interface PlannedExtension {
   readonly name: PhpExtensionName;
   readonly source: PhpExtensionSource;
   readonly configure: ReadonlyArray<string>;
+  /** How many rounds of builds have to finish before this one can start. */
+  readonly round: number;
   /** Set when PHP must read this extension's ini file after another one that sorts later. */
   readonly iniName?: string;
 }
 
-/** The chosen extensions and what they require, each after the ones it is compiled against. */
+/** The chosen extensions and what they require, each in a later round than the ones it is compiled against. */
 const buildOrder = (
   version: SupportedPhpVersion,
   names: ReadonlyArray<PhpExtensionName>,
@@ -151,6 +154,7 @@ const buildOrder = (
         ...(configure?.(version) ?? []),
         ...integrations.flatMap((other) => integrates[other] ?? []),
       ],
+      round: Math.max(0, ...earlier.map((other) => (planned.get(other)?.round ?? -1) + 1)),
       // PHP loads extensions in ini file name order.
       ...(earlier.some((other) => other > name) ? { iniName: `docker-php-ext-zz-${name}.ini` } : {}),
     });
@@ -182,8 +186,6 @@ export const phpExtensionsBuildStep = (
     ...new Set(extensions.flatMap(({ name }) => PHP_EXTENSION_RECIPES[name].apt ?? [])),
   ].sort();
   const core = extensions.filter(({ source }) => source.kind === "core");
-  const label = ({ name, source }: PlannedExtension) =>
-    source.kind === "core" ? name : `${name} ${source.release.version}`;
   const buildCommands = (extension: PlannedExtension): ReadonlyArray<string> => {
     const { name, source, configure, iniName } = extension;
     if (source.kind === "core") return coreBuildCommands(extension);
@@ -214,12 +216,23 @@ export const phpExtensionsBuildStep = (
           `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${packages.join(" ")}`,
           "rm -rf /var/lib/apt/lists/*",
         ]),
+    `doing='build the PHP extensions for PHP ${version}'`,
     // Unpacked once here; docker-php-ext-install would unpack and delete it for every extension.
     ...(core.length === 0 ? [] : ["docker-php-source extract"]),
-    ...extensions.flatMap((extension) => [
-      `doing='build the PHP extension ${label(extension)} for PHP ${version}'`,
-      ...buildCommands(extension),
-    ]),
+    ...[...Map.groupBy(extensions, ({ round }) => round)]
+      .sort(([left], [right]) => left - right)
+      .map(([, round]) =>
+        parallelBuildsCommand(
+          version,
+          round.map((extension) => ({
+            name:
+              extension.source.kind === "core"
+                ? extension.name
+                : `${extension.name}-${extension.source.release.version}`,
+            command: buildCommands(extension).join(" && "),
+          })),
+        ),
+      ),
     ...(core.length === 0 ? [] : ["docker-php-source delete"]),
   ].join(" && ");
   return {

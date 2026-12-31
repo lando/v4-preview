@@ -37,6 +37,7 @@ const BUILD_SOURCES: ReadonlySet<string> = new Set([
   "plugins/service-lando/src/services/default-images.ts",
   "plugins/service-lando/src/services/php-extension-catalog.ts",
   "plugins/service-lando/src/services/php-extensions.ts",
+  "plugins/service-lando/src/services/php-parallel-builds.ts",
   "plugins/service-lando/src/services/php-pecl-build.ts",
   "plugins/service-lando/src/services/php-prerequisites.ts",
   "scripts/check-php-extensions-build.ts",
