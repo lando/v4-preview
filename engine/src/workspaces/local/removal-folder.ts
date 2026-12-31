@@ -99,11 +99,12 @@ export const withRemovalTask = Effect.fnUntraced(function* <A, E, R>(
   });
 });
 
-export const refuse = (removal: Removal, { commands, ...refusal }: RemovalRefusal) =>
+export const refuse = (removal: Removal, { commands, items, ...refusal }: RemovalRefusal) =>
   hold(
     removal,
     new WorkspaceRemoveRefusedError({
       ...refusal,
+      ...(items.length === 0 ? {} : { items }),
       remediation: commands.join("\n") || "Run the same command again.",
     }),
     commands,

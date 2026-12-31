@@ -314,7 +314,8 @@ test("a copy at the path is refused until it is moved away", () =>
     const copied = Bun.spawnSync(["cp", "-r", `${folder}.moved`, folder]);
     expect(copied.success).toBe(true);
     const refusal = await refused();
-    expect(refusal).toMatchObject({ reason: "replaced", items: [] });
+    expect(refusal).toMatchObject({ reason: "replaced" });
+    expect(refusal).not.toHaveProperty("items");
     paste(refusal.remediation);
     expect(await exists(`${folder}.kept`)).toBe(true);
     await removed();
@@ -405,7 +406,7 @@ test("a name that moves while the commits come home is a change, and never delet
     const refusal = await refused({
       race: { at: ref, run: async () => git(folder, "branch", "-f", "side", good) },
     });
-    expect(refusal).toMatchObject({ reason: "changed", items: [], remediation: again });
+    expect(refusal).toMatchObject({ reason: "changed", remediation: again });
 
     const lost = make("a tag that goes");
     git(folder, "tag", "gone", lost);
