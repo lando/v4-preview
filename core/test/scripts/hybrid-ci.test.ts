@@ -75,7 +75,10 @@ test("shadow comparisons bind the current plan, actual reports and distinct atte
     await save(second, 2, {}, "different");
     await expect(compare()).rejects.toThrow("case mismatch");
     await save(second, 2, {}, "one", true);
+    await expect(compare()).rejects.toThrow("case mismatch");
+    await save(first, 1, {}, "one", true);
     await expect(compare()).rejects.toThrow("skipped");
+    await save(first, 1);
     await save(second, 2);
     await rm(join(second, "receipt.json"));
     await expect(compare()).rejects.toThrow("missing reference provenance");

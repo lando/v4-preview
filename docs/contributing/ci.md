@@ -73,9 +73,11 @@ bun scripts/hybrid-ci.ts capture 1/4 "$evidence/local"
 bun scripts/hybrid-ci.ts compare 1/4 "$evidence/local" "$evidence/reference"
 ```
 
-Supply a second capture from the same checkout as `reference` when you already have one. Each capture needs a fresh directory outside the checkout. Keep the directory private. The raw `unit.xml` may contain sensitive output. Do not upload it or commit it.
+For the last command, put an existing second capture of the same revision in `$evidence/reference`. Each capture needs a fresh directory outside the checkout. Keep the directory private. The raw `unit.xml` may contain sensitive output. Do not upload it or commit it.
 
 Capture runs `bun run test:unit:shard 1/4` with `LANDO_TEST_RESULTS_DIR`. It measures elapsed time locally and omits the hosted timing collector's `--timings` and `--update-timings` flags. The receipt records the ordered selection, report and case digests, counts, commit, tree, original parents and setup fingerprints. For a GitHub pull request merge ref, compare the synthetic merge commit with its base and head parents in that order. Testing the branch tip alone does not cover that merge. A new merge commit needs fresh evidence.
+
+Linux shards normally include platform-specific skips. Capture keeps a receipt for a successful command with skips and exits nonzero with `captured-with-skips`. This tool cannot distinguish optional skips from required ones.
 
 Comparison recomputes the plan and reads both reports. Missing files, failed or cancelled captures, empty suites, any skips, mismatched cases and changed inputs cannot establish a match. An extracted CI shard's `unit.xml` alone can show matching cases but lacks receipt provenance, so comparison exits nonzero.
 

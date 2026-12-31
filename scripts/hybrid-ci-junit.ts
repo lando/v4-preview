@@ -30,7 +30,7 @@ export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
     )
       return reject();
     if (name === "skipped") {
-      if (!current || current.skip || a.message !== undefined) return reject();
+      if (!current || current.skip || (a.message !== undefined && a.message !== "TODO")) return reject();
       current.skip = true;
       skipped++;
       return;
@@ -39,8 +39,9 @@ export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
     const file = (a.file ?? "").replaceAll("\\", "/").replace(/^\.\//u, "");
     if (suites.length >= 2 && file !== suites[1]?.file) return reject();
     if (name === "testcase") {
-      if (suites.length < 2 || !a.name || !a.line || !/^[1-9]\d*$/u.test(a.line)) return reject();
-      current = { name: a.name, line: a.line, skip: false };
+      if (suites.length < 2 || !a.name || (a.line !== undefined && !/^[1-9]\d*$/u.test(a.line)))
+        return reject();
+      current = { name: a.name, line: a.line ?? "", skip: false };
       return;
     }
     if (name !== (suites.length ? "testsuite" : "testsuites")) return reject();
@@ -62,7 +63,8 @@ export const summarizeUnitReport = (xml: string, files: readonly string[]) => {
   parser.on("closetag", ({ name }) => {
     if (name === "skipped") return;
     if (name === "testcase") {
-      if (!current) return reject();
+      // Bun omits the line on some tests inside a skipped describe block.
+      if (!current || (!current.line && !current.skip)) return reject();
       identities.push(
         digest([
           suites[1]?.file,

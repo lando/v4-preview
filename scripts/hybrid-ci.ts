@@ -148,13 +148,13 @@ const capture = async (target: Plan, output: string) => {
     if (cancelled || child.signalCode || status !== 0 || elapsedMs <= 0)
       throw new Refusal("shard failed or cancelled");
     const result = await report(directory, target.files);
-    if (result.skipped) throw new Refusal("skipped cases");
     if (!isDeepStrictEqual(target, await plan(target.inputs.shard)))
       throw new Refusal("shard inputs changed");
     if (cancelled) throw new Refusal("cancelled");
     const receipt = { ...target, result, started, elapsedMs, exitCode: 0 };
     await writeFile(join(directory, "receipt.json"), JSON.stringify(receipt), { flag: "wx", mode: 0o600 });
-    return { state: "captured", ...result, elapsedMs };
+    if (result.skipped) process.exitCode = 1;
+    return { state: result.skipped ? "captured-with-skips" : "captured", ...result, elapsedMs };
   } finally {
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
@@ -177,7 +177,6 @@ const checkEvidence = async (target: Plan, directory: string) => {
   const result = await report(directory, target.files);
   if (!isDeepStrictEqual(receipt, { ...target, result, started, elapsedMs, exitCode: 0 }))
     throw new Refusal("invalid receipt or report digest");
-  if (result.skipped) throw new Refusal("skipped cases");
   return { result, started, elapsedMs };
 };
 
@@ -203,13 +202,13 @@ export const compareEvidence = async (target: Plan, first: string, second: strin
   const local = await checkEvidence(target, first);
   if (!(await Bun.file(join(second, "receipt.json")).exists())) {
     const hosted = await report(second, target.files);
-    if (hosted.skipped) throw new Refusal("skipped cases");
     if (hosted.caseDigest !== local.result.caseDigest) throw new Refusal("case mismatch");
     throw new Refusal("matching cases only: missing reference provenance");
   }
   const reference = await checkEvidence(target, second);
   if (local.started === reference.started) throw new Refusal("duplicate capture");
   if (local.result.caseDigest !== reference.result.caseDigest) throw new Refusal("case mismatch");
+  if (local.result.skipped || reference.result.skipped) throw new Refusal("skipped cases");
   return {
     state: "matching-observations",
     cases: local.result.cases,

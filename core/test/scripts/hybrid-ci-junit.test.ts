@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summarizeUnitReport } from "../../../scripts/hybrid-ci-junit.ts";
-import { testResultsFlags } from "../../../scripts/test-results.ts";
+import { runUnitTestFiles } from "../../../scripts/test-shards.ts";
 
 const files = ["sample.test.ts"];
 const entry = '<testcase name="sentinel" file="sample.test.ts" line="2"/>';
@@ -18,20 +18,22 @@ test("reads a fresh Bun unit report without returning names or suite metadata", 
     await Bun.write(
       join(cwd, "sample.test.ts"),
       `import {describe, test} from "bun:test";
-describe("sentinel", () => { test("first & second", () => {}); test.skip("later", () => {}); });`,
+describe("sentinel", () => { test("first & second", () => {}); test.skip("later", () => {}); });
+describe.skip("windows", () => test("windows only", () => {})); test.todo("pending");`,
     );
-    const flags = testResultsFlags("unit", { LANDO_TEST_RESULTS_DIR: cwd });
-    const child = Bun.spawn([process.execPath, "test", ...flags], {
+    const status = await runUnitTestFiles(files, {
       cwd,
-      stdout: "ignore",
-      stderr: "ignore",
+      env: { ...process.env, LANDO_TEST_RESULTS_DIR: cwd },
+      resultsOwner: "unit",
     });
-    expect(await child.exited).toBe(0);
+    expect(status).toBe(0);
     const xml = await Bun.file(join(cwd, "unit.xml")).text();
     const result = summarizeUnitReport(xml, files);
-    expect(result).toEqual({ cases: 2, skipped: 1, caseDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+    expect(result).toEqual({ cases: 4, skipped: 3, caseDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
     expect(summarizeUnitReport(xml.replaceAll("sentinel", "other"), files)).not.toEqual(result);
-    expect(() => summarizeUnitReport(xml.replace("<skipped", '<skipped message="TODO"'), files)).toThrow();
+    expect(() =>
+      summarizeUnitReport(xml.replace("<skipped", '<skipped message="unexpected"'), files),
+    ).toThrow();
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -59,6 +61,7 @@ test("rejects incomplete or failed evidence with a fixed diagnostic", () => {
     report(entry.replace("/>", ' status="cancelled"/>')),
     report(entry.replace("sample", "extra")),
     report(entry.replace("sentinel", "")),
+    report(entry.replace('line="2"', "")),
     `<!DOCTYPE testsuites>${good}`,
   ])
     expect(() => summarizeUnitReport(xml, files)).toThrow("Incomplete or unsuccessful Bun unit report");
