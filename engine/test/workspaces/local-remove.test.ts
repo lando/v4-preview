@@ -476,7 +476,7 @@ test("a runtime that stops answering before the app goes is not called a change,
       expect(await refused({ requestId })).toMatchObject({ remediation: `lando doctor\n${again}` });
 
       answering = true;
-      expect((await removed()).result.receipt.requestId).toBe(requestId);
+      expect((await removed()).result.receipt?.requestId).toBe(requestId);
       expect(await row()).toBeUndefined();
       expect(await exists(folder)).toBe(false);
     },

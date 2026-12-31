@@ -24,6 +24,7 @@ import type { ClientWorkspace } from "../client-state.ts";
 import { workspaceRef } from "../folder.ts";
 import { intentDigest } from "../intent.ts";
 import { primaryWorkspaceFailure } from "../owner-failure.ts";
+import { currentRequestIn } from "../selectors.ts";
 import { type TargetWorkspace, openWorkspaceTarget } from "../state.ts";
 import { makeWorkspaceTarget } from "../target.ts";
 import type { WorkspaceFetchDetails } from "./fetch.ts";
@@ -298,11 +299,22 @@ export const removeWorkspace = <E, R>(
       const { workspaceId, name } = (yield* client.lookup(selector)).info;
       if (location.kind === "workspace" && location.row.id === workspaceId)
         return yield* insideFolder(location, name, flags);
+      const targetState = yield* openWorkspaceTarget;
+      // The client asks about its newest request. That can be one that had to wait for the removal, so ask
+      // about the removal that the target itself names, unfinished or complete.
+      const before = yield* targetState.get;
+      const hosted = before?.workspaces.find(({ id }) => id === workspaceId);
+      const current = before && hosted && currentRequestIn(before, hosted)?.intent;
+      const removalId =
+        current?.method === "remove"
+          ? current.requestId
+          : before?.tombstones.find(({ id }) => id === workspaceId)?.completingRequest;
+      const known = removalId === undefined ? undefined : yield* client.request(removalId);
       // The target can know more than the client: a generation, or how an interrupted request ended.
       const { pending, workspace: observed } = yield* client.status(
         workspaceId,
         (query) => target.status({ origin, ...query }),
-        options.requestId,
+        options.requestId ?? known?.intent.requestId,
       );
       if (pending?.method === "remove" && pending.outcome === "success")
         return yield* replay(pending.requestId);
@@ -318,7 +330,7 @@ export const removeWorkspace = <E, R>(
       // Only the request that began a removal can finish it.
       const requestId = options.requestId ?? unfinished;
       const recorded = yield* client.lookup(workspaceId);
-      const state = yield* (yield* openWorkspaceTarget).get;
+      const state = yield* targetState.get;
       const workspace = state?.workspaces.find(({ id }) => id === workspaceId);
       if (recorded.info.generation === undefined || workspace === undefined)
         return yield* invalidState(

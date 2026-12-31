@@ -1,8 +1,9 @@
-import { expect, setDefaultTimeout, test } from "bun:test";
-import { exists, rename, rm } from "node:fs/promises";
+import { expect, onTestFinished, setDefaultTimeout, test } from "bun:test";
+import { exists, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Effect } from "effect";
-import { withLocalFixture } from "./local-adapters-fixture.ts";
+import { openLocalWorkspaces, whereAmI } from "../../src/workspaces/local.ts";
+import { type LocalFixture, withLocalFixture } from "./local-adapters-fixture.ts";
 import type { CrashPoint } from "./removal-crash-child.ts";
 import { claim, removalContext, withWorkspace, workspace } from "./removal-fixture.ts";
 
@@ -58,7 +59,17 @@ const crashes: Readonly<Record<string, Crash>> = {
   },
 };
 
-const removeUntil = async (parent: string, folder: string, point: CrashPoint) => {
+/** Nothing that is left of the old workspace may be in the way of a new one with its name. */
+const createAgain = (fixture: LocalFixture) =>
+  Effect.runPromise(
+    fixture.provide(
+      Effect.flatMap(Effect.flatMap(whereAmI(fixture.projectRoot), openLocalWorkspaces), (local) =>
+        local.create({ name: workspace, ...claim }),
+      ),
+    ),
+  );
+
+const startRemoval = (parent: string, folder: string, point: CrashPoint) => {
   const child = Bun.spawn(
     [
       process.execPath,
@@ -71,9 +82,76 @@ const removeUntil = async (parent: string, folder: string, point: CrashPoint) =>
     ],
     { stdout: "ignore", stderr: "pipe" },
   );
-  const [stderr] = await Promise.all([new Response(child.stderr).text(), child.exited]);
-  if (child.signalCode !== "SIGKILL") throw new Error(`The removal did not reach its end: ${stderr}`);
+  onTestFinished(() => child.kill("SIGKILL"));
+  const ended = Promise.all([new Response(child.stderr).text(), child.exited]).then(([stderr]) => ({
+    stderr,
+    killed: child.signalCode === "SIGKILL",
+  }));
+  return { child, ended };
 };
+
+const removeUntil = async (parent: string, folder: string, point: CrashPoint) => {
+  const { stderr, killed } = await startRemoval(parent, folder, point).ended;
+  if (!killed) throw new Error(`The removal did not reach its end: ${stderr}`);
+};
+
+/** A removal in another process that holds the workspace until it is told how to end. */
+const holdRemoval = async (parent: string, folder: string) => {
+  const { child, ended } = startRemoval(parent, folder, { runtime: "held" });
+  while (!(await exists(join(parent, "reached")))) {
+    if (child.exitCode !== null) throw new Error(`The removal ended early: ${(await ended).stderr}`);
+    await Bun.sleep(20);
+  }
+  return async (end: "die" | "finish") => {
+    // In one step, so that the other process never reads half of it.
+    await writeFile(join(parent, "going"), end);
+    await rename(join(parent, "going"), join(parent, "go"));
+    expect(await ended).toMatchObject({ killed: true });
+  };
+};
+
+const busy = {
+  _tag: "WorkspaceAdmissionError",
+  reason: "busy",
+  context: { receipt: { delivery: "unknown" } },
+};
+
+for (const end of ["die", "finish"] as const)
+  test(`the same command finds the removal behind requests that were told to wait, when it had to ${end}`, () =>
+    withWorkspace({}, async ({ fixture, folder, commit, refused, local, ref }) => {
+      const { parent, clientPath, git, projectRoot } = fixture;
+      const head = await commit("one");
+      let release: Awaited<ReturnType<typeof holdRemoval>> | undefined;
+      // The other removal starts while this one waits for its answer.
+      const second = await refused({
+        confirm: () =>
+          Effect.promise(async () => {
+            release = await holdRemoval(parent, folder);
+            return [];
+          }),
+      });
+      expect(second).toMatchObject(busy);
+      const stop = await Effect.runPromise(Effect.flip(fixture.provide(local.stop({ workspace }))));
+      expect(stop).toMatchObject(busy);
+      const client = await Bun.file(clientPath).text();
+      await release?.(end);
+      // The other command died after it had removed everything, before it wrote down the answer.
+      if (end === "finish") await writeFile(clientPath, client);
+
+      await withLocalFixture(
+        { parent, services: "  web:\n    type: nginx\n", routes: false, database: true },
+        async (next) => {
+          const { removed, row } = removalContext(next, folder);
+          const { result } = await removed();
+          expect(result.receipt).toMatchObject({ method: "remove", delivery: "settled" });
+          expect(result.receipt?.requestId).not.toBe(Object(second).context.receipt.requestId);
+          expect(await row()).toBeUndefined();
+          expect(await exists(dirname(folder))).toBe(false);
+          expect(git(projectRoot, "rev-parse", ref)).toBe(head);
+          await createAgain(next);
+        },
+      );
+    }));
 
 for (const [name, { point, leaves }] of Object.entries(crashes))
   test(`the same command finishes a removal killed ${name}`, () =>
@@ -107,14 +185,7 @@ for (const [name, { point, leaves }] of Object.entries(crashes))
           expect(git(projectRoot, "for-each-ref", "--contains", side, "--format=%(refname)")).toBe(
             `${ref}.${side}`,
           );
-          const { openLocalWorkspaces, whereAmI } = await import("../../src/workspaces/local.ts");
-          await Effect.runPromise(
-            next.provide(
-              Effect.flatMap(Effect.flatMap(whereAmI(projectRoot), openLocalWorkspaces), (local) =>
-                local.create({ name: workspace, ...claim }),
-              ),
-            ),
-          );
+          await createAgain(next);
         },
       );
     }));

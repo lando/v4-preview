@@ -1,3 +1,5 @@
+import { exists, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Effect } from "effect";
 import { withLocalFixture } from "./local-adapters-fixture.ts";
 import { removalContext } from "./removal-fixture.ts";
@@ -6,7 +8,9 @@ import { removalContext } from "./removal-fixture.ts";
 export type CrashPoint =
   | { readonly git: string; readonly after?: true; readonly times?: number }
   | { readonly tree: string; readonly event: "task.tree.start" | "task.tree.complete" }
-  | { readonly runtime: "whole" | "half" };
+  | { readonly runtime: "whole" | "half" }
+  /** Writes `reached` when the app is about to go, and dies there or after the removal, as `go` says. */
+  | { readonly runtime: "held" };
 
 /** Removes a workspace, until its process kills itself at the crash point. */
 if (import.meta.main) {
@@ -39,6 +43,11 @@ if (import.meta.main) {
           fixture.appliedPlans.length = 0;
           await Effect.runPromise(fixture.saveRuntime);
         }
+        if ("runtime" in point && point.runtime === "held") {
+          await writeFile(join(parent, "reached"), "");
+          while (!(await exists(join(parent, "go")))) await Bun.sleep(20);
+          if ((await Bun.file(join(parent, "go")).text()) === "finish") return;
+        }
         die();
       };
       await Effect.runPromise(
@@ -58,6 +67,8 @@ if (import.meta.main) {
             : {}),
         }),
       );
+      // What it removed for the other process has to stay as it is.
+      if ("runtime" in point) die();
     },
   );
 }

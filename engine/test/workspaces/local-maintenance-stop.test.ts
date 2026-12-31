@@ -19,7 +19,6 @@ test("an app started again after its teardown is stopped first, and then named u
       whileBringingDown = Effect.promise(() => commit("late")).pipe(Effect.asVoid);
       const interrupted = await refused();
       expect(interrupted).toMatchObject({ reason: "changed", receipt: { completed: ["destroy"] } });
-      const requestId = interrupted.receipt?.requestId ?? "";
       const target = { plan, root: plan.root, app: userAppRef(plan) };
       await Effect.runPromise(fixture.provide(startApp({}, target)));
 
@@ -31,19 +30,19 @@ test("an app started again after its teardown is stopped first, and then named u
           remediation: "Turn it on.",
         }),
       );
-      expect((await refused({ requestId })).receipt).toMatchObject({ delivery: "unfinished" });
+      expect((await refused()).receipt).toMatchObject({ delivery: "unfinished" });
       expect(await exists(folder)).toBe(true);
 
       whileBringingDown = Effect.void;
-      const recreated = await refused({ requestId });
+      const recreated = await refused();
       expect(recreated).toMatchObject({
         reason: "recreated",
-        remediation: `cd ${folder}\nlando destroy\ncd ${fixture.projectRoot}\nlando workspace:remove --request ${requestId}`,
+        remediation: `cd ${folder}\nlando destroy\ncd ${fixture.projectRoot}\nlando workspace:remove fix-cart`,
       });
       expect(recreated.message).toContain("destroys the app of the folder you are in");
       expect((await row())?.state).toBe("partial");
       await Effect.runPromise(fixture.provide(destroyApp({ volumes: true, yes: true }, target)));
-      await removed({ requestId });
+      await removed();
       expect(await exists(folder)).toBe(false);
       expect(await row()).toBeUndefined();
     },
