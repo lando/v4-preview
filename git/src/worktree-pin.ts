@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { type BigIntStats, realpathSync } from "node:fs";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errno";
@@ -85,6 +85,11 @@ const requireOwnObjects = (commonDir: string) =>
       });
   }, "Could not verify the repository's Git objects.");
 
+export const pinIdentity = (info: BigIntStats): typeof directoryIdentity.Type => ({
+  inode: String(info.ino),
+  birthtime: String(info.birthtimeNs > 0n ? info.birthtimeNs : 0n),
+});
+
 const pinLocation = Effect.fnUntraced(function* (
   location: Location,
 ): Effect.fn.Return<GitWorktreePin, ReturnType<typeof repositoryError>> {
@@ -93,10 +98,7 @@ const pinLocation = Effect.fnUntraced(function* (
       async () => {
         const info = await lstat(path, { bigint: true });
         if (!info.isDirectory()) throw repositoryError("git-redirected", "A Git directory was replaced.");
-        return {
-          inode: String(info.ino),
-          birthtime: String(info.birthtimeNs > 0n ? info.birthtimeNs : 0n),
-        };
+        return pinIdentity(info);
       },
       "A Git directory could not be verified.",
       "git-redirected",

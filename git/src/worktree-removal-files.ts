@@ -1,8 +1,10 @@
 import { type BigIntStats, constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat, open, readdir, readlink } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { sha256Hex } from "@lando/sdk/digest";
 import { Effect } from "effect";
+import { gitFileError, gitFs } from "./inert-git.ts";
+import { childPath } from "./staging.ts";
 import type { IgnoreReceipt } from "./worktree-paths.ts";
 import { worktreeProblem } from "./worktree-repository.ts";
 
@@ -37,6 +39,61 @@ export const worktreeFilteredFiles = (path: string) =>
     message: "The worktree has files that use a checkout filter Lando does not run.",
     remediation: "Check the files with `git status`, then pass `--force` to remove the checkout.",
   });
+
+export const snapshotEntry = async (path: string | Buffer, label: string, ctime: boolean) => {
+  const info = await lstat(path, { bigint: true });
+  const kind = info.isSymbolicLink()
+    ? "symlink"
+    : info.isDirectory()
+      ? "directory"
+      : info.isFile()
+        ? "file"
+        : "other";
+  const link = info.isSymbolicLink() ? (await readlink(path, { encoding: "buffer" })).toString("base64") : "";
+  return {
+    text: JSON.stringify([
+      label,
+      kind,
+      String(info.mode),
+      String(info.size),
+      String(info.mtimeNs),
+      ctime ? String(info.ctimeNs) : "",
+      String(info.ino),
+      link,
+    ]),
+    directory: info.isDirectory(),
+  };
+};
+
+/**
+ * Changes when anything below the folder does, but not when the folder itself is moved. An error names the
+ * path below `home`, the folder's own place.
+ */
+export const snapshotTree = (root: string, home = root) =>
+  gitFs(async (signal) => {
+    let at: string | Buffer = root;
+    const tree = new Bun.CryptoHasher("sha256");
+    const walk = async (path: string | Buffer, label: string, top: boolean): Promise<void> => {
+      signal.throwIfAborted();
+      at = path;
+      const entry = await snapshotEntry(path, label, !top);
+      tree.update(entry.text);
+      if (!entry.directory) return;
+      const names = await readdir(path, { encoding: "buffer" });
+      names.sort(Buffer.compare);
+      for (const name of names) {
+        signal.throwIfAborted();
+        await walk(childPath(path, name), `${label}/${name.toString("latin1")}`, false);
+      }
+    };
+    try {
+      await walk(root, "", true);
+    } catch (cause) {
+      const path = `${home}${at.toString().slice(root.length)}`;
+      throw gitFileError(cause, `Could not inspect ${JSON.stringify(path)}.`);
+    }
+    return tree.digest("hex");
+  }, "Could not inspect the checkout's files.");
 
 const readLocalSnapshot = (path: string) =>
   Effect.tryPromise(async () => {

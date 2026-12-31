@@ -42,7 +42,7 @@ export const requireDestroyLeftovers = Effect.fnUntraced(function* (
   yield* findDiscoveredLandofilePath();
 });
 
-export const missingDestroyRoots = Effect.fnUntraced(function* (root: string) {
+const resolveDestroyRoots = Effect.fnUntraced(function* (root: string) {
   const requested = AbsolutePath.make(resolvePath(root));
   const canonical = AbsolutePath.make(
     yield* canonicalMissingAppRoot(root).pipe(
@@ -64,9 +64,15 @@ export const missingDestroyRoots = Effect.fnUntraced(function* (root: string) {
       ),
     ),
   );
-  const candidates = requested === canonical ? [requested] : [requested, canonical];
+  return { requested, canonical, candidates: requested === canonical ? [requested] : [requested, canonical] };
+});
+
+type DestroyRoots = Effect.Success<ReturnType<typeof resolveDestroyRoots>>;
+
+export const missingDestroyRoots = Effect.fnUntraced(function* (root: string) {
+  const roots = yield* resolveDestroyRoots(root);
   const fs = yield* FileSystem;
-  for (const candidate of candidates) {
+  for (const candidate of roots.candidates) {
     if (yield* fs.exists(candidate))
       return yield* Effect.fail(
         new AppResolveError({
@@ -77,11 +83,27 @@ export const missingDestroyRoots = Effect.fnUntraced(function* (root: string) {
         }),
       );
   }
-  return { requested, canonical, candidates };
+  return roots;
 });
 
-export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroyRoot")(function* <A, E, R>(
-  root: string,
+/** A link on the way to a recorded root leads to a folder this app was never started in. */
+export const recordedDestroyRoots = Effect.fnUntraced(function* (root: AbsolutePath) {
+  const roots = yield* resolveDestroyRoots(root);
+  if (roots.canonical !== root)
+    return yield* Effect.fail(
+      new AppResolveError({
+        reason: "mismatch",
+        detail: "canonical-root",
+        message: `The app folder ${root} now leads to ${roots.canonical}.`,
+        remediation: `Remove the symlink on the way to ${root}, then run the same command again.`,
+      }),
+    );
+  return roots;
+});
+
+/** Finds what the records say an app folder owns. Whether the folder exists does not matter here. */
+export const withDestroyRoots = Effect.fn("AppOperation.withDestroyRoots")(function* <A, E, R>(
+  { requested, canonical, candidates }: DestroyRoots,
   options: { readonly purgeSnapshots?: boolean; readonly providerId?: ProviderId },
   body: (resolved: {
     readonly resolution: TeardownResolution;
@@ -89,11 +111,10 @@ export const withMissingDestroyRoot = Effect.fn("AppOperation.withMissingDestroy
     readonly preparedOwners: ReadonlySet<string>;
   }) => Effect.Effect<A, E, R>,
 ) {
-  const { requested, canonical, candidates } = yield* missingDestroyRoots(root);
   return yield* withAppMutationLock(
     { kind: "user", id: canonical, root: canonical },
     Effect.gen(function* () {
-      const preparedOwners = yield* prepareDestroyOwners(root, { ...options, roots: candidates });
+      const preparedOwners = yield* prepareDestroyOwners(requested, { ...options, roots: candidates });
       const registry = yield* RuntimeProviderRegistry;
       const providerId = yield* TeardownProvider;
       const resolveAt = Effect.fnUntraced(function* (recorded: AbsolutePath) {
