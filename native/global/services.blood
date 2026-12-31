@@ -54,38 +54,52 @@ pub fn policy_error(file: str, message: str) -> GlobalError {
     }
 }
 
+/// A policy file whose content cannot be used.
+fn corrupt_policy(file: str) -> GlobalError {
+    let error = policy_error(file, "Unable to read or update global service policy.")
+    let cause = std.json.object()
+    cause.push("operation", .Str("get"))
+    cause.push("path", .Str(file.clone()))
+    cause.push("reason", .Str("decode"))
+    cause.push("_tag", .Str("StateStoreError"))
+    cause.push("message", .Str("State store get failed (decode)."))
+    cause.push("remediation", .Str("The durable state file is corrupt; remove it or restore a backup."))
+    error.cause_json = cause.finish().encode()
+    error
+}
+
 pub fn parse_policy(file: str, content: str) -> std.Result<GlobalPolicy, GlobalError> {
     let trimmed = content.trim()
-    if trimmed.is_empty() { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+    if trimmed.is_empty() { return .Err(corrupt_policy(file)) }
     let wrapped = if trimmed.starts_with("{") { "policy: ${trimmed}\n" } else { content.clone() }
     let doc = config.marked_document()
     let root = config.parse(mut doc, file, "canonical", wrapped) catch {
-        config.Diagnostic { .. } => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+        config.Diagnostic { .. } => return .Err(corrupt_policy(file)),
     }
     let policy_root = if trimmed.starts_with("{") {
-        match doc.get(root, "policy") { .Some(id) => id, .None => return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+        match doc.get(root, "policy") { .Some(id) => id, .None => return .Err(corrupt_policy(file)) }
     } else { root }
-    if doc.nodes[policy_root].kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+    if doc.nodes[policy_root].kind != .Object { return .Err(corrupt_policy(file)) }
     let policy = GlobalPolicy {}
     match doc.get(policy_root, "revision") {
         .Some(id) => {
-            if doc.nodes[id].kind != .Number { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+            if doc.nodes[id].kind != .Number { return .Err(corrupt_policy(file)) }
             let value = std.num.parse_i64(doc.nodes[id].text.clone()) ?? -1i64
-            if value < 0 { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+            if value < 0 { return .Err(corrupt_policy(file)) }
             policy.revision = value
         },
-        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+        .None => return .Err(corrupt_policy(file)),
     }
     match doc.get(policy_root, "plugins") {
         .Some(plugins_id) => {
             let plugins = doc.nodes[plugins_id]
-            if plugins.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+            if plugins.kind != .Object { return .Err(corrupt_policy(file)) }
             for i in 0..plugins.keys.len() {
                 let plugin_name = plugins.keys[i].clone()
                 let plugin_id = plugins.children[i]
                 let plugin = PluginPolicy {}
                 let pnode = doc.nodes[plugin_id]
-                if pnode.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                if pnode.kind != .Object { return .Err(corrupt_policy(file)) }
                 for j in 0..pnode.keys.len() {
                     let key = pnode.keys[j]
                     let child = pnode.children[j]
@@ -93,11 +107,11 @@ pub fn parse_policy(file: str, content: str) -> std.Result<GlobalPolicy, GlobalE
                         plugin.enabled = config_bool(doc, child)
                     } else if key == "contributions" {
                         let cnode = doc.nodes[child]
-                        if cnode.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                        if cnode.kind != .Object { return .Err(corrupt_policy(file)) }
                         for k in 0..cnode.keys.len() {
                             let entry = ContributionPolicy {}
                             let enode = doc.nodes[cnode.children[k]]
-                            if enode.kind != .Object { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                            if enode.kind != .Object { return .Err(corrupt_policy(file)) }
                             let has_default = false
                             for m in 0..enode.keys.len() {
                                 let field = enode.keys[m]
@@ -108,28 +122,28 @@ pub fn parse_policy(file: str, content: str) -> std.Result<GlobalPolicy, GlobalE
                                             entry.default_enabled = value
                                             has_default = true
                                         },
-                                        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+                                        .None => return .Err(corrupt_policy(file)),
                                     }
                                 } else if field == "enabled" {
                                     match config_bool(doc, node_id) {
                                         .Some(value) => entry.enabled = .Some(value),
-                                        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+                                        .None => return .Err(corrupt_policy(file)),
                                     }
                                 } else {
-                                    return .Err(policy_error(file, "Unable to read or update global service policy."))
+                                    return .Err(corrupt_policy(file))
                                 }
                             }
-                            if !has_default { return .Err(policy_error(file, "Unable to read or update global service policy.")) }
+                            if !has_default { return .Err(corrupt_policy(file)) }
                             plugin.contributions.insert(cnode.keys[k].clone(), entry)
                         }
                     } else {
-                        return .Err(policy_error(file, "Unable to read or update global service policy."))
+                        return .Err(corrupt_policy(file))
                     }
                 }
                 policy.plugins.insert(plugin_name, plugin)
             }
         },
-        .None => return .Err(policy_error(file, "Unable to read or update global service policy.")),
+        .None => return .Err(corrupt_policy(file)),
     }
     .Ok(policy)
 }

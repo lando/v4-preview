@@ -1,7 +1,5 @@
 apps:create
 meta:bun
-meta:global:config:set
-meta:global:config:unset
 meta:plugin:test
 meta:templates:validate
 meta:x

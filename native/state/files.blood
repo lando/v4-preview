@@ -137,6 +137,31 @@ pub fn publish_file(dir: OwnedDir, name: str, bytes: Vec<u8>, mode: Option<u32>)
     write_atomic_bytes(path, bytes, mode)
 }
 
+/// What a guarded write did.
+@derive(Copy, Eq, Show)
+pub enum Replaced {
+    Done,
+    /// The file no longer holds what the caller read, so nothing was written.
+    Stale,
+    /// It was written, but not proven to be there.
+    Unverified,
+    Failed,
+}
+
+/// Write `name` only while it still holds `expected`, or is still missing when there is nothing to expect.
+pub fn replace_file(dir: OwnedDir, name: str, expected: Option<Vec<u8>>, bytes: Vec<u8>) -> Replaced
+    needs { std.sys.Fs, StateHost } {
+    if !safe_name(name) { return .Failed }
+    let .Ok(base) = verify_dir(dir.clone()) else { return .Failed }
+    let .Ok(fd) = try std.sys.Fs.open(base, .ReadNonBlockNoFollow) else { return .Failed }
+    defer std.sys.Fs.close_quiet(move fd)
+    let exists = if expected.is_some() { 1u32 } else { 0u32 }
+    match StateHost.replace_owned(std.os.Fd.borrow(fd).raw_fd(), dir.stamp, std.bytes.of_str(name), bytes,
+        expected ?? [], exists) {
+        1 => .Done, 2 => .Unverified, 3 => .Stale, _ => .Failed,
+    }
+}
+
 pub fn remove_file(dir: OwnedDir, name: str) -> Result<bool, StoreError> needs { std.sys.Fs, StateHost } {
     if !safe_name(name) {
         return .Err(io_error("path", dir.path.clone(), "File name is not a single safe path segment.", "Use a plain file name inside the owned directory."))
@@ -216,5 +241,30 @@ test "owned file mutations refuse a changed directory group" {
         assert publish_file(stale, "config.yml", std.bytes.of_str("replacement"), .None).is_err()
         assert remove_file(stale, "config.yml").is_err()
         assert std.sys.Fs.read_text(std.path.join(root, "config.yml"))? == "original"
+    }
+}
+
+test "a guarded write needs the bytes that were read" {
+    if !std.os.linux() { return }
+    provide { std.sys.SystemFs, std.sys.SystemEnv, StateHost } {
+        let tmp = std.test.TempDir.with_prefix("state-replace")?
+        defer { tmp.close_quiet() }
+        let dir = own_dir(tmp.path())?
+        let file = std.path.join(tmp.path(), "a.yml")
+        let one = std.bytes.of_str("one")
+        let two = std.bytes.of_str("two")
+        assert replace_file(dir, "a.yml", .Some(one.clone()), two.clone()) == .Stale
+        assert !std.sys.Fs.exists(file)?
+        assert replace_file(dir, "a.yml", .None, one.clone()) == .Done
+        assert std.sys.Fs.lstat(file)?.mode & 511u16 & 18u16 == 0
+        assert replace_file(dir, "a.yml", .None, two.clone()) == .Stale
+        assert replace_file(dir, "a.yml", .Some(two.clone()), two.clone()) == .Stale
+        assert replace_file(dir, "a.yml", .Some(std.bytes.of_str("on")), two.clone()) == .Stale
+        assert std.sys.Fs.read_text(file)? == "one"
+        assert replace_file(dir, "a.yml", .Some(one), two) == .Done
+        assert std.sys.Fs.read_text(file)? == "two"
+        std.sys.Fs.symlink("a.yml", std.path.join(tmp.path(), "link"))?
+        assert replace_file(dir, "link", .Some(std.bytes.of_str("two")), std.bytes.of_str("x")) == .Stale
+        assert std.sys.Fs.read_text(file)? == "two"
     }
 }

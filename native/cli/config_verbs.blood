@@ -1,0 +1,320 @@
+namespace lando
+
+/// A write that changes nothing because what it asks for is wrong.
+struct WriteRefusal {
+    message: str,
+    remediation: str,
+    issues: Vec<std.json.Value> = [],
+    path: str = "",
+}
+
+enum VerbStop {
+    Refused(WriteRefusal),
+    /// The file, or another one the check reads, stops the command itself.
+    Reported(support.Response),
+    /// An edit this build cannot write in the file's own style.
+    Unwritable,
+}
+
+struct KeyRequest {
+    file: str,
+    text: str,
+    verb: str,
+    key: str,
+    raw: str = "",
+    kind: str = "",
+}
+
+struct KeyResult { candidate: Candidate, remaining: Vec<landofile.Issue> }
+
+priv struct WriteAttempt { label: str, issues: Vec<landofile.Issue> }
+
+fn plain_issue(path: Vec<landofile.PathPart>, message: str) -> std.json.Value {
+    landofile.Issue { path: path.clone(), message: message.clone() }.validation_json()
+}
+
+fn invalid_write(file: str, issues: Vec<std.json.Value>, path: str) -> WriteRefusal {
+    WriteRefusal { message: "The resulting config failed validation for $file.", issues: issues.clone(), path: path.clone(),
+        remediation: "Fix the reported issue(s), then retry the write. The file was left unchanged." }
+}
+
+fn write_refused(id: str, inv: Invocation, file: str, refusal: WriteRefusal) -> support.Response needs { std.sys.Fs, std.sys.Env } {
+    let extra: Vec<ui.Detail> = [ui.Detail { key: "file", value: file.clone() }]
+    if !refusal.path.is_empty() { extra.push(ui.Detail { key: "path", value: refusal.path.clone() }) }
+    cli_failure(id, inv, cli_report(id, ui.Failure {
+        code: "LandofileWriteValidationError", body: refusal.message.clone(), remediation: refusal.remediation.clone(),
+        structured: ui.StructuredDetails { issues: .Some(refusal.issues.clone()) }, extra,
+    }), 1)
+}
+
+// --- Selectors --------------------------------------------------------------------
+
+priv fn malformed_path(key: str, issue: str) -> VerbStop {
+    .Refused(WriteRefusal {
+        message: "`$key` is not a valid config path.", issues: [plain_issue([], issue)], path: key.clone(),
+        remediation: "Use dots for bare keys, `[n]` for array indices, `[field=value]` for the list entry whose `field` is `value`, `[\"key.with.dots\"]` for literal keys, and a final `[+]` in `set` to append a list entry.",
+    })
+}
+
+priv struct KeyTarget {
+    selector: str,
+    /// A list that is not there yet, which the value starts.
+    starts: Option<str> = .None,
+}
+
+priv fn selected_target(request: KeyRequest, tree: std.json.Value) -> KeyTarget fails { VerbStop } {
+    let key = request.key
+    let append = key.ends_with("[+]")
+    let base = if append { key[..key.len() - 3].clone() } else { key.clone() }
+    if append && request.verb != "set" || base.contains("[+]") {
+        fail malformed_path(key, "`[+]` appends a list entry and is valid only as the last segment of a `set` selector.")
+    }
+    if config.segments(base) is .None {
+        // `[field=value]` is valid, but this build cannot select by it.
+        if key.contains("=") { fail .Unwritable }
+        fail malformed_path(key, "Malformed path: `$key`")
+    }
+    let parts = landofile.parse_path(base)
+    for i in 0..parts.len() {
+        if parts[i] is .Key(name) && name == "<<" {
+            let message = "`<<` is a YAML merge key; to change a merged value, set the key on the mapping that merges it or edit the anchor definition."
+            let issue = landofile.Issue { reason: "tag-or-merge-key", path: parts[..i + 1].to_vec(), message: message.clone() }
+            fail .Refused(WriteRefusal { message: "The resulting config failed validation for ${request.file}.", remediation: message,
+                issues: [issue.validation_json()], path: key.clone() })
+        }
+    }
+    let selector = base.clone()
+    let starts: Option<str> = .None
+    if append {
+        let count = match config.select_json(tree, base) {
+            .Ok(.Some(.List(items))) => items.len(),
+            .Ok(.None) | .Ok(.Some(.Null)) => { starts = .Some(base.clone()); 0u64 },
+            _ => 0,
+        }
+        selector = "$base[$count]"
+        parts.push(.Index(count))
+    }
+    if misplaced_segment(key, tree, parts, request.verb == "set") is .Some(refusal) { fail .Refused(refusal) }
+    KeyTarget { selector, starts }
+}
+
+/// A key on a list, an index on a map, either one on a plain value, or an index that would leave a gap.
+priv fn misplaced_segment(key: str, tree: std.json.Value, parts: Vec<landofile.PathPart>, set: bool) -> Option<WriteRefusal> {
+    let at = tree.clone()
+    for i in 0..parts.len() {
+        let part = parts[i]
+        let parent = parts[..i].to_vec()
+        let here = landofile.format_path(parent)
+        let named = if i == 0 { "The config root" } else { "`$here`" }
+        let index: Option<u64> = match part { .Index(n) => .Some(n), .Key(name) => if at.is_array() { (try std.num.parse_u64(name)).ok() } else { .None } }
+        let by = if part is .Key(_) { "key" } else { "index" }
+        let found: Option<(str, str, str)> = match at {
+            .List(_) => if index.is_none() { .Some(("a list", "Expected a list index.",
+                "Address list items by index, for example `${landofile.format_path(with_part(parent, .Index(0)))}`.")) } else { .None },
+            .Object { .. } => if part is .Index(_) { .Some(("a map", "Expected a map key.",
+                "Address map entries by key, for example `${landofile.format_path(with_part(parent, .Key("NAME")))}`.")) } else { .None },
+            .Null => .None,
+            _ => {
+                let kind = match at { .Str(_) => "string", .Bool(_) => "boolean", _ => "number" }
+                let container = if by == "key" { "map" } else { "list" }
+                .Some(("a $kind", "Expected a $container.", "Set `$here` itself to replace the $kind with a $container."))
+            },
+        }
+        if found is .Some((met, expected, remedy)) {
+            return .Some(WriteRefusal { message: "$named is $met, so `$key` cannot address it by $by.",
+                issues: [plain_issue(parts[..i + 1].to_vec(), expected)], path: key.clone(), remediation: remedy.clone() })
+        }
+        if index is .Some(n) {
+            let count = if at is .List(items) { items.len() } else { 0 }
+            if set && n > count {
+                let entries = if count == 1 { "1 entry" } else { "$count entries" }
+                let issue = landofile.Issue { reason: "index-past-end", path: parts[..i + 1].to_vec(),
+                    message: "Index $n is past the end of the list ($entries).", suggestion: "Append with `$here[+]`." }
+                let lead = if count == 0 { "Append" } else { "Address an existing entry (`[0]` to `[${count - 1}]`), or append" }
+                return .Some(WriteRefusal { message: "`$here` has $entries, so `$key` would leave a gap in the list.",
+                    issues: [issue.validation_json()], path: key.clone(),
+                    remediation: "$lead one entry with `$here[+]` or `$here[$count]`. The file was left unchanged." })
+            }
+            at = if at.is_array() { at.at(n) ?? .Null } else { .Null }
+        } else if part is .Key(name) { at = at.get(name) ?? .Null }
+    }
+    .None
+}
+
+priv fn with_part(path: Vec<landofile.PathPart>, move part: landofile.PathPart) -> Vec<landofile.PathPart> {
+    let out = path.clone()
+    out.push(part)
+    out
+}
+
+// --- Values -----------------------------------------------------------------------
+
+/// Every reading of the value, the preferred one first.
+priv fn requested_values(raw: str, kind: str) -> Vec<std.json.Value> fails { VerbStop } {
+    match written_values(raw, kind) {
+        .Ok(values) => values.clone(),
+        .Err(message) => fail .Refused(WriteRefusal { message: message.clone(), issues: [plain_issue([], message)],
+            remediation: "Provide a valid `$kind` value, or choose a different `--type`." }),
+    }
+}
+
+// --- Issues -----------------------------------------------------------------------
+
+priv fn issue_identity(issue: landofile.Issue) -> str {
+    "${landofile.path_json(issue.path).encode()}\n${issue.message}\n${landofile.layer_name(issue.layer)}\n${landofile.path_json(issue.authored_path).encode()}\n${issue.file}"
+}
+
+/// New mistakes, and old ones at what the edit changes.
+priv fn blocking_issues(found: Vec<landofile.Issue>, before: Vec<landofile.Issue>, paths: Vec<str>) -> Vec<landofile.Issue> {
+    let known = before.map { issue => issue_identity(issue) }
+    let edited = paths.map { path => landofile.parse_path(path) }
+    found.filter { issue => !known.contains(issue_identity(issue)) || edited.any { path => landofile.path_starts_with(issue.path, path) } }
+}
+
+priv fn value_label(value: std.json.Value) -> str {
+    match value { .Str(_) => "text", .Null => "null", .Bool(_) => "boolean", .Number(_) => "number", _ => "yaml" }
+}
+
+/// What the Landofile schema says a key takes, such as "a mapping of names to mappings".
+priv fn key_summary(path: Vec<landofile.PathPart>) -> Option<str> {
+    let rows = Map.new<str, str>()
+    for row in landofile_key_rows().lines() {
+        let cells = row.split("\t")
+        if cells.len() == 2 { rows.insert(cells[0].clone(), cells[1].clone()) }
+    }
+    let at = ""
+    for part in path {
+        let lead = if at.is_empty() { "" } else { "$at/" }
+        at = match part {
+            .Index(_) => "$lead#",
+            .Key(key) => if rows.contains("$lead$key") && key != "*" && key != "#" { "$lead$key" } else { "$lead*" },
+        }
+        if !rows.contains(at) { return .None }
+    }
+    let index = std.num.parse_u64(rows.lookup(at) ?? return .None) ?? return .None
+    landofile_key_texts().lines().get_cloned(index)
+}
+
+priv fn failed_attempts(request: KeyRequest, selector: str, all: Vec<WriteAttempt>) -> WriteRefusal {
+    let path = landofile.parse_path(selector)
+    let accepted = all.filter { attempt => !attempt.issues.any({ issue =>
+        issue.kind is .Some(.Type) && issue.path.len() == path.len() && landofile.path_starts_with(issue.path, path) }) }
+    let attempts = if accepted.is_empty() { all.clone() } else { accepted }
+    let seen = Set.new<str>()
+    let merged: Vec<std.json.Value> = []
+    let differ = false
+    let typed = false
+    let hint = ""
+    for attempt in attempts {
+        for issue in attempt.issues {
+            let identity = issue_identity(issue)
+            let shared = attempts.all { other => other.issues.any { item => issue_identity(item) == identity } }
+            if !shared { differ = true }
+            if issue.kind.is_some() { typed = true }
+            if hint.is_empty() { hint = issue.suggestion.clone() }
+            if seen.contains(identity) { continue }
+            seen.insert(identity)
+            let shown = issue.clone()
+            if !shared { shown.message = "as ${attempt.label}: ${issue.message}" }
+            merged.push(shown.validation_json())
+        }
+    }
+    let lead = if typed {
+        if key_summary(path) is .Some(summary) { "`${request.key}` takes $summary. " } else { "" }
+    } else if hint.is_empty() { "" } else { "$hint " }
+    let kinds = if differ { ", or pass `--type` to force how the value is parsed" } else { "" }
+    let refusal = invalid_write(request.file, merged, request.key)
+    refusal.remediation = "${lead}Fix the reported issue(s)$kinds, then retry the write. The file was left unchanged."
+    refusal
+}
+
+// --- Verbs ------------------------------------------------------------------------
+
+/// Work out the text a `set` or `unset` would save. `check` names what is wrong with a text in place of the file's.
+fn prepare_key_write(request: KeyRequest, tree: std.json.Value, check: (str) -> Result<Vec<landofile.Issue>, VerbStop>) -> KeyResult
+    fails { VerbStop } {
+    let set = request.verb == "set"
+    let target = selected_target(request, tree)?
+    let selector = target.selector
+    let values: Vec<std.json.Value> = if set { requested_values(request.raw, request.kind)? } else { [.Null] }
+    let before: Option<Vec<landofile.Issue>> = .None
+    let attempts: Vec<WriteAttempt> = []
+    for value in values {
+        let change: config.ConfigChange = if set { .Set(value.clone()) } else { .Unset }
+        let .Some(candidate) = edited_candidate(request, target, change) else { continue }
+        let found = check(candidate.body)?
+        if !found.is_empty() && before.is_none() { before = .Some(check(request.text)?) }
+        let paths = candidate.paths.clone()
+        paths.push(selector.clone())
+        let blocking = blocking_issues(found, before ?? [], paths)
+        if blocking.is_empty() { return KeyResult { candidate, remaining: found } }
+        attempts.push(WriteAttempt { label: value_label(value), issues: blocking })
+    }
+    if attempts.is_empty() { fail .Unwritable }
+    if !set { fail .Refused(invalid_write(request.file, attempts[0].issues.map { issue => issue.validation_json() }, request.key)) }
+    fail .Refused(failed_attempts(request, selector, attempts))
+}
+
+priv fn edited_candidate(request: KeyRequest, target: KeyTarget, asked: config.ConfigChange) -> Option<Candidate> {
+    let selector = target.starts ?? target.selector
+    let change = asked.clone()
+    if target.starts.is_some() && asked is .Set(value) { change = .Set(landofile.list_push(landofile.json_list(), value.clone())) }
+    let text = request.text
+    let plan = config.plan_config_edit(text, selector, change) ?? return .None
+    let expected = plan.expected.clone()
+    let paths = plan.affected_paths.clone()
+    let body = splice_config(text, plan.site, change) ?? return .None
+    for depth in 0..64 {
+        if !(plan.site is .Expand { .. }) { break }
+        plan = config.plan_config_edit(body, selector, change) ?? return .None
+        body = splice_config(body, plan.site, change) ?? return .None
+    }
+    let authored = edit_authored(body) ?? return .None
+    if authored.encode() != expected.encode() { return .None }
+    let selected: Option<std.json.Value> = .None
+    if change is .Set(_) {
+        let safe = ui.redactor([]).value(authored) ?? return .None
+        let .Ok(.Some(value)) = config.select_json(safe, target.selector) else { return .None }
+        selected = .Some(value)
+    }
+    .Some(Candidate { verb: request.verb.clone(), body, key: request.key.clone(), paths, value: selected })
+}
+
+/// Issues an edit left where they were.
+fn preexisting_issues_warning(file: str, issues: Vec<landofile.Issue>) -> ui.CommandWarning {
+    let elsewhere = issues.any { issue => !issue.file.is_empty() && issue.file != file }
+    let rows: Vec<std.json.Value> = []
+    for issue in issues {
+        let row = issue.clone()
+        if row.suggestion.is_empty() {
+            let path = landofile.format_path(if row.authored_path.is_empty() { row.path } else { row.authored_path })
+            row.suggestion = if row.file.is_empty() || row.file == file { "Fix or unset ${landofile.format_path(row.path)} in $file." }
+                else if path.is_empty() { "Edit ${row.file}." } else { "Edit ${row.file} to fix $path." }
+        }
+        rows.push(row.validation_json())
+    }
+    ui.CommandWarning {
+        code: "LANDO_CONFIG_PREEXISTING_ISSUES",
+        message: if elsewhere { "Pre-existing issues remain in the configuration." } else { "Pre-existing issues remain in $file." },
+        remediation: .Some(if elsewhere { "Fix the remaining issues in the files shown above." }
+            else { "Fix the remaining issues in $file with set/unset, or edit the file." }),
+        issues: .Some(rows),
+    }
+}
+
+fn warned_config_result(id: str, inv: Invocation, value: std.json.Value, summary: str, warnings: Vec<ui.CommandWarning>) -> support.Response {
+    let redactor = ui.redactor([])
+    if warnings.is_empty() { return safe_config_result(id, inv, value.clone(), redactor.text(summary)) }
+    if is_machine(inv) {
+        let shown = if inv.fields.is_empty() { value.clone() } else { select_object(value, inv.fields, schema_keys(id)) ?? value.clone() }
+        let safe = [ui.CommandWarning { issues: .Some([redactor.value(row) ?? .Null for row in warning.issues ?? []]), ..warning.clone() }
+            for warning in warnings]
+        return machine_output(ui.Envelope { command: id.clone(), outcome: .Success(shown), warnings: safe }, 0, inv)
+    }
+    let notices: Vec<str> = []
+    for warning in warnings {
+        let rows = (warning.issues ?? []).map { row => ui.WarningIssue { line: redactor.text(ui.issue_line(row) ?? ""), value: row.clone() } }
+        notices.push(ui.plain_message(.Warn(ui.Warning { body: warning.message.clone(), remediation: warning.remediation.clone(), issues: .Some(rows) })))
+    }
+    support.Response { text: redactor.text(summary), notice: std.text.join(notices, "\n") }
+}

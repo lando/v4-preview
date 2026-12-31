@@ -5,6 +5,7 @@ pub extern service StateHost {
     fn posix_dir_access(fd: i32, mode: u32, mut gid: u32) -> i64 = "lando_state_fd_dir_access_v1"
     fn path_access(path: std.ffi.CStr, volume: u64, low: u64, high: u64) -> i64 = "lando_state_path_access_v1"
     fn publish_owned(fd: i32, stamp: DirectoryStamp, name: [u8], bytes: [u8], mode: u32) -> i32 = "lando_state_publish_owned_v1"
+    fn replace_owned(fd: i32, stamp: DirectoryStamp, name: [u8], bytes: [u8], expected: [u8], exists: u32) -> i32 = "lando_state_replace_owned_v1"
     fn remove_owned(fd: i32, stamp: DirectoryStamp, name: [u8]) -> i32 = "lando_state_remove_owned_v1"
     fn write_access(mode: u32, gid: u32, owner: u32, caller: u32) -> u32 = "lando_state_write_access_v1"
     fn app_lock_enter(key: [u8]) -> i32 = "lando_state_app_lock_enter_v1"

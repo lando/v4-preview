@@ -1,0 +1,90 @@
+namespace lando
+
+/// The editor a command was given, else the user's own.
+fn editor_command(input: CommandInput) -> str needs { std.sys.Env } {
+    if input.values("editor").get_cloned(0) is .Some(given) { return given }
+    let visual = (std.sys.Env.var("VISUAL") ?? "").trim()
+    if visual.is_empty() { (std.sys.Env.var("EDITOR") ?? "").trim().clone() } else { visual.clone() }
+}
+
+/// The program and its arguments. They can be quoted, as in a shell.
+fn editor_words(command: str) -> Option<Vec<str>> {
+    let words: Vec<str> = []
+    let word = ""
+    let started = false
+    let single = false
+    let double = false
+    let escaped = false
+    for c in command.chars() {
+        if escaped {
+            word.push_scalar(c)
+            escaped = false
+        } else if c == '\\' && !single {
+            escaped = true
+            started = true
+        } else if single || double {
+            if single && c == '\'' { single = false } else if double && c == '"' { double = false } else { word.push_scalar(c) }
+        } else if c == '\'' || c == '"' {
+            single = c == '\''
+            double = !single
+            started = true
+        } else if std.text.is_whitespace(c) {
+            if started { words.push(word.clone()) }
+            word = ""
+            started = false
+        } else {
+            word.push_scalar(c)
+            started = true
+        }
+    }
+    if escaped || single || double { return .None }
+    if started { words.push(word) }
+    if words.is_empty() { .None } else { .Some(words) }
+}
+
+/// Let the user edit `text` in a private file. An error says why there is no edited text.
+fn run_editor(name: str, text: str, folder: str, command: str) -> Result<str, str>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.os.Libc } {
+    let words = editor_words(command) ?? return .Err("no editor is configured")
+    let .Ok(temp) = router.create_temp_dir("lando-editor-") else { return .Err("editor buffer could not be written") }
+    defer router.remove_temp_dir(temp)
+    let path = std.path.join(temp.path, "$name.txt")
+    if router.write_secret_file(path, text, 0o600) is .Err(_) { return .Err("editor buffer could not be written") }
+    let program = words[0].clone()
+    words.push(path.clone())
+    let argv: Vec<std.bytes.Bytes> = []
+    for word in words {
+        let bytes = std.bytes.Bytes.new()
+        bytes.push_str(word)
+        argv.push(move bytes)
+    }
+    let run = std.sys.RawCommand.new(move argv)
+    run.in_dir(folder)
+    let exit = match try std.sys.run_raw_inherit(run, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    }) {
+        .Ok(exit) => exit,
+        .Err(error) => return .Err(match error.kind {
+            .NotFound => if program.contains("/") { "editor failed to run: ENOENT: no such file or directory, posix_spawn '$program'" }
+                else { "editor failed to run: Executable not found in $$PATH: \"$program\"" },
+            .Denied => "editor failed to run: EACCES: permission denied, posix_spawn '$program'",
+            kind => "editor failed to run: ${kind.message()}",
+        }),
+    }
+    match exit {
+        .Code { code: 0 } => {},
+        .Code { code } => return .Err("editor exited with code $code"),
+        .Signal { number } => return .Err("editor exited with code ${number.to_u64() + 128}"),
+        .Unknown => return .Err("editor exited for an unknown reason"),
+    }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded_nofollow(path, CONFIG_LIMIT) else { return .Err("editor output could not be read") }
+    match try std.bytes.to_str(bytes.view_of()) { .Ok(edited) => .Ok(edited), .Err(_) => .Err("editor output is not UTF-8 text") }
+}
+
+const CONFIG_LIMIT: u64 = 1048576
+
+test "an editor command keeps quoted arguments together" {
+    assert editor_words("code --wait") == .Some(["code", "--wait"])
+    assert editor_words(r#""/my editor/run" -a 'b c' d\ e """#) == .Some(["/my editor/run", "-a", "b c", "d e", ""])
+    assert editor_words("'open").is_none() && editor_words("a\\").is_none() && editor_words("  ").is_none()
+}
