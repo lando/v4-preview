@@ -259,6 +259,7 @@ If you are looking for a public surface or policy:
 | Generated Landofiles, candidate validation, immutable review, and unattended init | 08 | §8.8.7 + §8.8.9 |
 | Init sources, source auth, and hoster init | 08 | §8.8.13 |
 | Nested-mount extension recipes and site sync (`drupal-contrib`, `wordpress-plugin`) | 08 | §8.8.10 + §8.8.17 + §8.8.18 |
+| Ghost theme development, app-local sign-in mail, and the bundled `ghost-theme` starter | 08 + 21 | §8.8.10 + §23.9 |
 | Drupal version table, per-major Drush and PHP policy, and recipe option parity | 08 | §8.8.16 |
 | Renderer events, capability snapshots, first paint, task trees, keymaps, and query-free notifications | 08 | §8.9 |
 | Color mode (`--color`, `LANDO_COLOR`, `color:`), host color opt-out (`NO_COLOR`, `TERM=dumb`) and force (`FORCE_COLOR`, `CLICOLOR_FORCE`) for narration, result decoration, help, hyperlinks, and container forwarding | 08 | §8.3 + §8.4.2 + §8.9 |

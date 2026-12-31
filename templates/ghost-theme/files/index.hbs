@@ -1,0 +1,14 @@
+{{!< default}}
+<main class="post-feed">
+  <h1>Latest posts</h1>
+  {{#foreach posts}}
+    <article class="{{post_class}}">
+      <h2><a href="{{url}}">{{title}}</a></h2>
+    </article>
+  {{else}}
+    <p>No posts yet.</p>
+  {{/foreach}}
+  {{#match pagination.pages ">" 1}}
+    {{pagination}}
+  {{/match}}
+</main>

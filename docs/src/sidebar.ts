@@ -199,6 +199,7 @@ export const sidebar = [
       { label: "Drupal contrib", slug: "recipes/drupal-contrib" },
       { label: "Eleventy", slug: "recipes/eleventy" },
       { label: "FastAPI", slug: "recipes/fastapi" },
+      { label: "Ghost theme", slug: "recipes/ghost-theme" },
       { label: "Hugo", slug: "recipes/hugo" },
       { label: "Jekyll", slug: "recipes/jekyll" },
       { label: "Joomla", slug: "recipes/joomla" },

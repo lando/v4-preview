@@ -19,6 +19,7 @@ const RECIPE_IDS = [
   "drupal-contrib",
   "eleventy",
   "fastapi",
+  "ghost-theme",
   "hugo",
   "jekyll",
   "joomla",
