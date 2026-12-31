@@ -144,7 +144,11 @@ test("skips an unreachable endpoint and still completes cleanup", async () => {
       provider: "docker",
       endpoint: "/test/unreachable.sock",
       scope: "data-root",
-      inspection: { status: "skipped", reason: "HTTP 503" },
+      inspection: {
+        status: "skipped",
+        reason: "HTTP 503",
+        proofFailure: { provider: "docker", probe: "/_ping", reason: "http-error" },
+      },
     },
   ]);
   expect(prepared.detail).not.toContain("no engine answered at /test/unreachable.sock");
