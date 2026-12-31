@@ -34,8 +34,8 @@ import {
   failureRemediation,
   interpretationLabel,
   mergeAttemptIssues,
-  redactCandidateFailure,
   redactDecodeAttempts,
+  redactSerializationFailure,
   redactWriteRefusal,
 } from "./write-issues.ts";
 import { locateYamlEdit, readEditDocument } from "./yaml-locate";
@@ -135,6 +135,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           original: { text: source, tree },
           candidate: { text, tree: candidate.next },
           paths: [path, ...paths],
+          ...(input.redactValue && { redactDiagnosticsAt: issueTarget }),
         },
         baseline,
       );
@@ -184,7 +185,9 @@ export const runSetVerb = Effect.fnUntraced(function* <
     const attempt = attemptSet(path, preview);
     return input.redactValue
       ? attempt.pipe(
-          mapFailures((error) => redactCandidateFailure(error, { file: input.file, key: input.key, path })),
+          mapFailures((error) =>
+            redactSerializationFailure(error, { file: input.file, key: input.key, path }),
+          ),
         )
       : attempt;
   };

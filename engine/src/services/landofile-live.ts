@@ -27,12 +27,17 @@ import {
   renderLandofileTemplate as renderLandofileTemplatePackage,
 } from "@lando/landofile/template-render";
 import { RedactionService } from "@lando/redaction/service";
+import { mapFailures } from "@lando/sdk/command-result";
 import { Downloader, LandofileService, PathsService, ProcessRunner, StateStore } from "@lando/sdk/services";
 import { Context, Effect, Layer, Option, type Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { landofileRuntimeInputs, landofileSourcePorts } from "../composition.ts";
 import { hostConfigReadPolicy } from "./config.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
+import {
+  ReplacementPolicyDiagnostics,
+  redactReplacementPolicyFailure,
+} from "./landofile-replacement-diagnostics.ts";
 
 const ReadOnlyLandofile = Context.Reference<boolean>("@lando/engine/ReadOnlyLandofile", {
   defaultValue: () => false,
@@ -153,13 +158,17 @@ export const verifyLandofileIncludes = (options: VerifyLandofileIncludesOptions)
 
 export { findDiscoveredLandofilePath };
 
-export const validateLandofileReplacement = (
+export const validateLandofileReplacement = Effect.fnUntraced(function* (
   replacement: Parameters<typeof validateLandofileReplacementPackage>[0],
   overrides?: LandofileFinalizeOverrides,
-) =>
-  Effect.flatMap(scopedLandofileRuntimeInputs, (inputs) =>
-    validateLandofileReplacementPackage(replacement, { ...inputs, overrides }),
-  );
+) {
+  const inputs = yield* scopedLandofileRuntimeInputs;
+  const diagnostics = yield* ReplacementPolicyDiagnostics;
+  const validate = validateLandofileReplacementPackage(replacement, { ...inputs, overrides });
+  return yield* diagnostics === "redacted"
+    ? validate.pipe(mapFailures(redactReplacementPolicyFailure))
+    : validate;
+});
 
 export const acquireLandofileReplacement = (
   replacement: Parameters<typeof acquireLandofileReplacementPackage>[0],

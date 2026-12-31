@@ -976,12 +976,31 @@ variants:
         }
         expect(yield* get(note)).toBe("ship on friday\n");
 
+        // Loading can put authored names in a diagnostic path, not just in its message.
+        const before = yield* read(".lando.yml");
+        for (const [key, type, content, tag] of [
+          ["tooling", "yaml", 'canarytask: {cmd: "make {{ sources.main }}"}', "NotImplementedError"],
+          [
+            "services",
+            "string",
+            "{{ { canaryweb: { container_name: 'blocked' } } }}",
+            "ComposeKeyRejectedError",
+          ],
+        ] as const) {
+          yield* write("rejected.txt", content);
+          const failed = yield* context.runCli(
+            `lando app:config:set ${key} --type ${type} --value-file rejected.txt --format=json`,
+          );
+          expect(failed.exitCode, failed.stdout + failed.stderr).toBe(1);
+          expect(JSON.parse(failed.stdout).error._tag).toBe(tag);
+          expect(failed.stdout + failed.stderr).not.toContain("canary");
+        }
+
         yield* write("local.txt", "this checkout\n");
         const local = yield* json(context, 0, `app:config set ${note} --local --value-file local.txt`);
         expect(local.result).toMatchObject({ changed: true, value: "[redacted]" });
         expect(Bun.YAML.parse(yield* read(".lando.local.yml"))).toHaveProperty(note, "this checkout");
 
-        const before = yield* read(".lando.yml");
         // The file's content is refused by the same rules as an argument, without being repeated.
         for (const content of ["name: [canary-unclosed\n", "name: canary-tagged\nrun: !reset now\n"]) {
           yield* write("refused.yml", content);

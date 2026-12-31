@@ -68,6 +68,49 @@ test("a missing include from a file-sourced value does not disclose its path", a
   expect(await Bun.file(localFile()).exists()).toBe(false);
 });
 
+test.each([
+  {
+    key: "tooling",
+    value: "{{ { quietTask: { cmd: 'echo ok', vars: { QUIET_VAR: { prompt: 'private prompt' } } } } }}",
+    type: "string",
+    tag: "NotImplementedError",
+    hidden: ["quietTask", "QUIET_VAR", "private prompt"],
+  },
+  {
+    key: "tooling",
+    value: 'canarytask: {cmd: "make {{ sources.main }}"}',
+    type: "yaml",
+    tag: "NotImplementedError",
+    hidden: ["canarytask", "sources.main"],
+  },
+  {
+    key: "services",
+    value: "{{ { quietservice: { container_name: 'private-container' } } }}",
+    type: "string",
+    tag: "ComposeKeyRejectedError",
+    hidden: ["quietservice", "container_name", "private-container"],
+  },
+] as const)(
+  "file-sourced $key policy failures do not disclose the candidate",
+  async ({ key, value, type, tag, hidden }) => {
+    const result = await run(
+      Effect.result(
+        appConfigSet({
+          cwd: root,
+          local: true,
+          key,
+          value,
+          type,
+          redactValue: true,
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
+    for (const text of hidden) expect(JSON.stringify(result)).not.toContain(text);
+    expect(await Bun.file(localFile()).exists()).toBe(false);
+  },
+);
+
 test("a bundled recipe-options mapping refusal does not disclose an input key", async () => {
   await Bun.write(
     join(root, ".lando.yml"),

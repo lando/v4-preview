@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
+import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { parseLandofile } from "@lando/sdk/landofile";
 import {
@@ -12,10 +13,16 @@ import { LANDOFILE_YAML_POLICY, PLAIN_YAML_POLICY, type YamlReadPolicy } from "@
 import { Effect, Result } from "effect";
 import { preexistingConfigIssuesWarning } from "../config/config-warnings.ts";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
+import { ReplacementPolicyDiagnostics } from "../services/landofile-replacement-diagnostics.ts";
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import type { ConfigWriteAdvice } from "./write-advice.ts";
-import { blockingIssues, originalIssueSelector } from "./write-issues";
+import {
+  type WriteIssueTarget,
+  blockingIssues,
+  originalIssueSelector,
+  redactCandidateFailure,
+} from "./write-issues";
 
 export interface DocumentSyntax<E, R> {
   readonly policy: YamlReadPolicy;
@@ -81,10 +88,20 @@ export const validateWrite = Effect.fnUntraced(function* <
     readonly original: Revision;
     readonly candidate: Revision;
     readonly paths: readonly ValidationIssuePath[];
+    readonly redactDiagnosticsAt?: WriteIssueTarget;
   },
   baseline?: readonly ValidationIssue[],
 ) {
-  const evaluated = yield* captureCommandWarnings(validateRevision(document, change.candidate, "candidate"));
+  const candidate = validateRevision(document, change.candidate, "candidate");
+  const { redactDiagnosticsAt } = change;
+  const evaluated = yield* captureCommandWarnings<D, E | LandofileWriteValidationError, R>(
+    redactDiagnosticsAt === undefined
+      ? candidate
+      : candidate.pipe(
+          Effect.provideService(ReplacementPolicyDiagnostics, "redacted"),
+          mapFailures((error) => redactCandidateFailure(error, redactDiagnosticsAt)),
+        ),
+  );
   const decoded = evaluated.value;
   const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
   let existing = baseline;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ConfigError } from "@lando/sdk/errors";
+import { ConfigError, NotImplementedError } from "@lando/sdk/errors";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { type ValidationIssue, validationIssue, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
@@ -565,6 +565,29 @@ describe("config write verbs", () => {
     expect(Result.isFailure(result)).toBe(true);
     if (Result.isFailure(result)) expect(result.failure).toEqual(expected);
     expect(writes).toEqual([]);
+  });
+
+  test("a file-sourced set preserves an unrelated publication failure", async () => {
+    const { io } = fixture();
+    const publicationFailure = new NotImplementedError({
+      message: "This config file cannot be replaced.",
+      commandId: "config",
+      remediation: "Point the command at a regular file.",
+    });
+    const outcome = await Effect.runPromise(
+      Effect.result(
+        runSetVerb({
+          ...io,
+          key: "port",
+          raw: "90",
+          type: "number",
+          redactValue: true,
+          dryRun: false,
+          writeText: () => Effect.fail(publicationFailure),
+        }),
+      ),
+    );
+    expect(outcome).toEqual(Result.fail(publicationFailure));
   });
 
   test("set propagates afterDecode failures before writing", async () => {
