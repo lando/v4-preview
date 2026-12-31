@@ -181,3 +181,53 @@ export const referenceMatches = (literal: string, changed: string, source: strin
     return candidate.includes("*") && new Bun.Glob(candidate).match(changed);
   });
 };
+
+/** The state store rejects plugin IDs that look like package files.
+ * Count every other mention, including any future iteration of the denylist. */
+export const reservedPluginName = (path: string, source: ts.SourceFile, start: number): boolean => {
+  if (path !== "state-store/src/plugin.ts") return false;
+  for (const statement of source.statements) {
+    if (
+      !ts.isVariableStatement(statement) ||
+      statement.modifiers?.length ||
+      !(statement.declarationList.flags & ts.NodeFlags.Const)
+    )
+      continue;
+    for (const declaration of statement.declarationList.declarations) {
+      const { name, initializer } = declaration;
+      if (
+        !ts.isIdentifier(name) ||
+        name.text !== "RESERVED_PLUGIN_STATE_NAMES" ||
+        !initializer ||
+        !ts.isNewExpression(initializer) ||
+        !ts.isIdentifier(initializer.expression) ||
+        initializer.expression.text !== "Set"
+      )
+        continue;
+      const items = initializer.arguments?.[0];
+      if (
+        !items ||
+        !ts.isArrayLiteralExpression(items) ||
+        !items.elements.some((item) => ts.isStringLiteral(item) && item.getStart(source) === start)
+      )
+        continue;
+      const escapes = (node: ts.Node): boolean => {
+        if (node !== name && ts.isIdentifier(node) && node.text === name.text) {
+          const access = node.parent;
+          return (
+            !ts.isPropertyAccessExpression(access) ||
+            access.expression !== node ||
+            access.name.text !== "has" ||
+            !ts.isCallExpression(access.parent) ||
+            access.parent.expression !== access ||
+            !ts.isPrefixUnaryExpression(access.parent.parent) ||
+            access.parent.parent.operator !== ts.SyntaxKind.ExclamationToken
+          );
+        }
+        return ts.forEachChild(node, escapes) === true;
+      };
+      return !escapes(source);
+    }
+  }
+  return false;
+};

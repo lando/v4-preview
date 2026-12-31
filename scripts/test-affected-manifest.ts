@@ -1,15 +1,22 @@
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import ts from "@typescript/typescript6";
-
 import type { WorkspacePackage } from "./boundary/graph.ts";
 import { readFileAtCommit, resolveMergeBase } from "./git-changes.ts";
+import {
+  type DependencyOwners,
+  changedFields,
+  dependencyChange,
+  lockConsumers,
+  manifestConsumers,
+} from "./test-affected-dependencies.ts";
+import { norm } from "./test-affected-sources.ts";
 
 /**
  * Top-level manifest fields nothing reads except as package metadata: not Bun's
  * module resolution, `bun install`, builds, packaging, plugin discovery, or the
  * codegen that runs bundled plugins to derive gitignored command surfaces.
  * A change confined to these (and `exports`) reaches only modules that read the
- * manifest as data. Anything else, including unknown fields, selects every test.
+ * manifest as data. Dependency-only changes use the workspace graph separately.
  */
 const METADATA_FIELDS: ReadonlySet<string> = new Set([
   "author",
@@ -26,6 +33,12 @@ const METADATA_FIELDS: ReadonlySet<string> = new Set([
 /** How one changed configuration file reaches tests. */
 type ConfigChange =
   | { readonly kind: "broad"; readonly path: string }
+  | {
+      readonly kind: "dependencies";
+      readonly path: string;
+      readonly owners: DependencyOwners;
+      readonly fields?: ReadonlySet<string>;
+    }
   | { readonly kind: "tsconfig"; readonly path: string }
   | {
       readonly kind: "fields";
@@ -35,6 +48,7 @@ type ConfigChange =
     };
 
 export interface ConfigImpact {
+  readonly dependencyOwners: ReadonlyMap<string, DependencyOwners>;
   /** The first changed configuration file that selects every test. */
   readonly broadPath?: string;
   /** Workspace export specifier -> absolute path of the manifest whose change re-targets it. */
@@ -114,13 +128,6 @@ const exportEntries = (value: unknown): ReadonlyMap<string, string> | undefined 
   if (subpaths.length !== keys.length) return undefined;
   return new Map(Object.entries(value).map(([key, target]) => [key, JSON.stringify(target)]));
 };
-
-const changedFields = (before: Manifest, after: Manifest): ReadonlySet<string> =>
-  new Set(
-    [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
-      (field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]),
-    ),
-  );
 
 /**
  * Compiler options Bun's transpiler and resolver never read: a change confined
@@ -214,8 +221,8 @@ const attributeChange = (
   path: string,
   before: Manifest,
   after: Manifest,
+  fields: ReadonlySet<string>,
 ): Extract<ConfigChange, { kind: "fields" }> | undefined => {
-  const fields = changedFields(before, after);
   if ([...fields].some((field) => field !== "exports" && !METADATA_FIELDS.has(field))) return undefined;
   const specifiers = fields.has("exports") ? changedSpecifiers(before, after) : [];
   return specifiers && { kind: "fields", path, fields, specifiers };
@@ -270,16 +277,35 @@ export const classifyConfigChanges = async (input: {
   const manifests = new Set(
     [...input.packages.values()].map((entry) => resolve(entry.directory, "package.json")),
   );
+  // Guide and recipe inputs are data files. Keep them in the fixture reader
+  // graph, even if their basename matches one of the repository's tools.
+  const paths = input.paths.filter(
+    (path) =>
+      !/^(?:docs\/guides\/[^/]+\/fixtures|recipes\/[^/]+\/(?:fixtures|\.scaffold))\//u.test(path) ||
+      manifests.has(resolve(input.root, path)),
+  );
   const { baseRef } = input;
   const mergeBase =
     baseRef !== undefined &&
-    input.paths.some((path) => manifests.has(resolve(input.root, path)) || TSCONFIG_PATH.test(path))
+    paths.some(
+      (path) => path === "bun.lock" || manifests.has(resolve(input.root, path)) || TSCONFIG_PATH.test(path),
+    )
       ? await resolveMergeBase(input.root, baseRef, "HEAD")
       : undefined;
   const changes = await Promise.all(
-    input.paths.map(async (path): Promise<ConfigChange> => {
+    paths.map(async (path): Promise<ConfigChange> => {
       const absolute = resolve(input.root, path);
       if (mergeBase === undefined) return { kind: "broad", path };
+      if (path === "bun.lock") {
+        const owners = lockConsumers(
+          await readFileAtCommit(input.root, mergeBase, path),
+          await readAfter(absolute),
+          new Map(
+            [...input.packages].map(([name, entry]) => [norm(relative(input.root, entry.directory)), name]),
+          ),
+        );
+        return owners ? { kind: "dependencies", path, owners } : { kind: "broad", path };
+      }
       if (TSCONFIG_PATH.test(path)) {
         const before = parseTsconfig(await readFileAtCommit(input.root, mergeBase, path));
         const after = parseTsconfig(await readAfter(absolute));
@@ -290,24 +316,34 @@ export const classifyConfigChanges = async (input: {
       if (!manifests.has(absolute)) return { kind: "broad", path };
       const before = parseManifest(await readFileAtCommit(input.root, mergeBase, path));
       const after = parseManifest(await readAfter(absolute));
-      return (before && after && attributeChange(path, before, after)) ?? { kind: "broad", path };
+      if (!before || !after) return { kind: "broad", path };
+      const fields = changedFields(before, after);
+      if (dependencyChange(fields)) {
+        const owners = await manifestConsumers(input.root, input.packages, path, fields);
+        return owners ? { kind: "dependencies", path, fields, owners } : { kind: "broad", path };
+      }
+      return attributeChange(path, before, after, fields) ?? { kind: "broad", path };
     }),
   );
   const broadPath = changes.find((change) => change.kind === "broad")?.path;
+  const dependencyOwners = new Map<string, DependencyOwners>();
   const exportManifests = new Map<string, string>();
   const fields = new Map<string, ReadonlySet<string>>();
   const manifestFields = new Map<string, readonly string[]>();
   const tsconfigPaths: string[] = [];
   for (const change of changes) {
     if (change.kind === "tsconfig") tsconfigPaths.push(change.path);
-    if (change.kind !== "fields") continue;
+    if (change.kind === "dependencies") dependencyOwners.set(change.path, change.owners);
+    if (!("fields" in change) || !change.fields) continue;
     const manifest = resolve(input.root, change.path);
     fields.set(manifest, change.fields);
     manifestFields.set(change.path, [...change.fields].sort());
-    for (const specifier of change.specifiers) exportManifests.set(specifier, manifest);
+    if (change.kind === "fields")
+      for (const specifier of change.specifiers) exportManifests.set(specifier, manifest);
   }
   return {
     ...(broadPath === undefined ? {} : { broadPath }),
+    dependencyOwners,
     exportManifests,
     changedFields: fields,
     manifestFields,
