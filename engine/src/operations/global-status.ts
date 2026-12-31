@@ -128,13 +128,14 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
   const online = availability?._tag === "Success" && availability.success === "running";
   const idle = availability?._tag === "Success" && availability.success === "idle";
   const records = yield* Effect.serviceOption(EngineRecords);
-  const recorded =
+  const recordRead =
     provider === undefined || Option.isNone(records)
       ? undefined
       : yield* records.value.observe.pipe(
           Effect.flatMap((observed) => observed.placement(providerId, AbsolutePath.make(root))),
-          Effect.catch(() => Effect.succeed(unclassifiedRecordEvidence)),
+          Effect.result,
         );
+  const recorded = recordRead?._tag === "Failure" ? unclassifiedRecordEvidence : recordRead?.success;
   const elsewhere = recorded !== undefined && recorded.kind !== "observed" ? recorded : undefined;
   if (elsewhere?.kind === "foreign")
     diagnostics.push(
@@ -142,7 +143,10 @@ export const globalStatus = Effect.fn("GlobalApp.status")(function* (options: Gl
     );
   if (elsewhere?.kind === "unavailable")
     diagnostics.push(
-      "The global app's recorded engine could not be verified, so its resource state is unknown.",
+      diagnostic(
+        "The global app's recorded engine could not be verified, so its resource state is unknown.",
+        recordRead?._tag === "Failure" ? recordRead.failure : undefined,
+      ),
     );
   const observed =
     provider === undefined || !online || elsewhere !== undefined
