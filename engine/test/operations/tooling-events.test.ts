@@ -991,13 +991,16 @@ test.each([
   const deep = hook === "pre-grand";
   const prompts: string[] = [];
   const decisions: string[] = [];
+  const root = fixtureRoot();
+  const dir = PortablePath.make(root);
   const h = harness({
+    root,
     inertProcess: true,
     tooling: {
       build: { service: "web", cmd: "fixture-body" },
       child: { service: "web", cmd: "fixture-child" },
       grand: { service: "web", cmd: "fixture-grand" },
-      leaf: { service: ":host", cmd: ["fixture-argv"] },
+      leaf: { service: ":host", cmd: ["fixture-argv"], dir },
     },
     events: {
       ...(deep ? { "pre-child": [{ lando: "app:grand" }] } : {}),
@@ -1007,7 +1010,7 @@ test.each([
           ? { task: "leaf" }
           : mode === "unknown"
             ? { task: "unknown-script" }
-            : { service: ":host", cmd: "fixture-hook", if: mode !== "inactive" },
+            : { service: ":host", cmd: "fixture-hook", dir, if: mode !== "inactive" },
       ],
     },
     approval: promptedApproval(prompts),
@@ -1016,6 +1019,12 @@ test.each([
     message: "Fixture denied.",
     remediation: "Use a permitted fixture.",
   });
+  const host =
+    mode === "argv" || mode === "allow" || mode === "deep-allow"
+      ? makeHostDecision([mode === "argv" ? "host-argv" : "host-shell"], Effect.void, (cwd) =>
+          cwd === root ? Effect.succeed(cwd) : Effect.fail(denied),
+        )
+      : undefined;
   const exit = await Effect.runPromiseExit(
     Effect.scoped(
       Effect.gen(function* () {
@@ -1031,13 +1040,12 @@ test.each([
         return yield* run.pipe(
           Effect.provideService(ExecutionAdmission, {
             authorizeSecret: () => Effect.die("unexpected secret"),
+            ...host,
             preflightHost: (kind) => {
               if (decisions.length === 0)
                 expect([prompts.length, h.selections.length, h.executed.length]).toEqual([0, 0, 0]);
               decisions.push(kind);
-              return mode === "allow" || mode === "deep-allow" || mode === "argv"
-                ? Effect.void
-                : Effect.fail(denied);
+              return host?.preflightHost(kind) ?? Effect.fail(denied);
             },
           }),
         );
