@@ -27,6 +27,7 @@ import { DateTime, Effect, Schema } from "effect";
 import { withResolvedCwd } from "../../src/landofile/app-resolution.ts";
 import { destroyApp, destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { planDestroy, previewDestroy } from "../../src/operations/destroy-preview.ts";
+import { makeSnapshotPurgeSelection, removeSnapshots } from "../../src/operations/destroy-snapshots.ts";
 import { provisionBucketSpecForKey } from "../../src/operations/worktree-provision.ts";
 import { byTag, makeHarness, plan } from "./destroy-progress-topology-support.ts";
 
@@ -417,3 +418,63 @@ test("preview finds retained volumes without a plan and excludes other owners an
     await rm(harness.userDataRoot, { recursive: true, force: true });
   }
 });
+
+test.each([true, false])(
+  "owner purge refuses a replaced native sidecar after preflight (missing at verification %s)",
+  async (missing) => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), "lando-destroy-replaced-")));
+    try {
+      const root = AbsolutePath.make(join(base, "shop"));
+      const owner = planAppIdentity({ root });
+      const snapshot = { id: "database", digest: "sha256:db", sizeBytes: 7 };
+      const native = { ...snapshot, provider: "third", format: "native" } as const;
+      const store = { app: AppId.make("shop"), store: "database" };
+      const info = { owner, store, ...snapshot, native, createdAt: DateTime.makeUnsafe(0) };
+      const removed: string[] = [];
+      const registry = makeTestRuntimeProviderRegistry({
+        select: () =>
+          Effect.succeed({
+            ...TestRuntimeProvider,
+            id: native.provider,
+            listVolumeSnapshots: () =>
+              Effect.succeed([{ ref: native, createdAt: info.createdAt, labels: {} }]),
+            removeVolumeSnapshot: (ref) => Effect.sync(() => void removed.push(ref.id)),
+          }),
+      });
+      const { paths, stateStore, mover, put } = await catalog(base, registry);
+      const { sidecar } = await put(info);
+      let listed = false;
+      const disappearing = {
+        ...mover,
+        listSnapshots: (filter: Parameters<typeof mover.listSnapshots>[0]) =>
+          mover.listSnapshots(filter).pipe(
+            Effect.tap(() => {
+              if (!missing || listed) return Effect.void;
+              listed = true;
+              return Effect.promise(() => unlink(sidecar));
+            }),
+          ),
+      };
+      const refused = await Effect.runPromise(
+        Effect.gen(function* () {
+          const selection = yield* makeSnapshotPurgeSelection({
+            roots: [root],
+            preparedOwners: new Set([native.provider]),
+          });
+          yield* Effect.promise(() => put({ ...info, createdAt: DateTime.makeUnsafe(1) }));
+          return yield* removeSnapshots(selection.snapshots).pipe(Effect.flip);
+        }).pipe(
+          Effect.provideService(DataMover, disappearing),
+          Effect.provideService(PathsService, paths),
+          Effect.provideService(StateStore, stateStore),
+          Effect.provideService(RuntimeProviderRegistry, registry),
+        ),
+      );
+      expect(refused).toMatchObject({ operation: "verify-sidecar" });
+      expect(removed).toEqual([]);
+      expect(await Bun.file(sidecar).exists()).toBe(true);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  },
+);

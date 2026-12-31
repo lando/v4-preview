@@ -1,7 +1,7 @@
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import type { LandoPaths } from "@lando/paths";
 import { mapFailures } from "@lando/sdk/command-result";
-import { sha256Hex } from "@lando/sdk/digest";
+import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { SnapshotNotFoundError, StateStoreError, errnoCode } from "@lando/sdk/errors";
 import {
   AbsolutePath,
@@ -19,8 +19,8 @@ import {
   StateStore,
   type StateStoreShape,
 } from "@lando/sdk/services";
-import { type Context, DateTime, Effect, Schema } from "effect";
-import { liveCheckpointRefs } from "./checkpoint-store.ts";
+import { Context, DateTime, Effect, Schema } from "effect";
+import { checkpointEntry, liveCheckpointRefs } from "./checkpoint-store.ts";
 import { recoveryJournal } from "./recovery-journal.ts";
 import { withRetentionRead } from "./snapshot-lock.ts";
 import {
@@ -29,6 +29,7 @@ import {
   ownerDirectoryPattern,
   requireOwnerKey,
   snapshotPaths,
+  snapshotStoreIdentity,
   stateFailure,
 } from "./snapshot-paths.ts";
 import { SnapshotRetention } from "./snapshot-retention.ts";
@@ -45,17 +46,53 @@ export const SnapshotSidecar = Schema.Struct({
 });
 export type SnapshotSidecar = typeof SnapshotSidecar.Type;
 
+// The SDK removal API accepts only a handle. Carry the verified sidecar through
+// retirement so that a replacement at the same address cannot inherit approval.
+export const ExpectedSnapshotSidecar = Context.Reference<SnapshotSidecar | null | undefined>(
+  "@lando/data-mover/ExpectedSnapshotSidecar",
+  { defaultValue: () => undefined },
+);
+
 // GC's engine-bound proof records intent. An unbound checkpoint receipt has a separate
 // domain and is written only after the provider confirms deletion of this exact member.
-export const checkpointReceipt = ({ nativeRemovalProof: _proof, ...info }: SnapshotSidecar) =>
-  sha256Hex(JSON.stringify(["checkpoint-deleted-v1", Schema.encodeSync(SnapshotInfo)(info)]));
+export const checkpointReceipt = Effect.fnUntraced(function* (
+  persistence: SnapshotPersistence,
+  { nativeRemovalProof: _proof, ...info }: SnapshotSidecar,
+) {
+  const store = yield* snapshotStoreIdentity(persistence);
+  return sha256Hex(canonicalJson(["checkpoint-deleted-v1", store, Schema.encodeSync(SnapshotInfo)(info)]));
+});
 
-export const hasCheckpointReceipt = (info: SnapshotSidecar) =>
+export const unboundCheckpointMember = (info: SnapshotSidecar) =>
   info.native !== undefined &&
   info.native.engine === undefined &&
   info.native.provider !== "lando" &&
-  info.nativeRemovalProof !== undefined &&
-  info.nativeRemovalProof === checkpointReceipt(info);
+  (info.checkpointRefs?.length ?? 0) > 0;
+
+// A stale pin alone is not a retirement. Abandoned captures remain eligible for pruning.
+export const pendingNativeRemoval = Effect.fnUntraced(function* (
+  persistence: SnapshotPersistence,
+  info: SnapshotSidecar,
+) {
+  if (info.nativeRemovalProof !== undefined) return true;
+  if (!unboundCheckpointMember(info)) return false;
+  for (const id of info.checkpointRefs ?? []) {
+    const entry = yield* checkpointEntry(persistence, { owner: info.owner, id }, "retirement");
+    if ((yield* entry.read) !== null) return true;
+  }
+  return false;
+});
+
+export const hasCheckpointReceipt = Effect.fnUntraced(function* (
+  persistence: SnapshotPersistence,
+  info: SnapshotSidecar,
+) {
+  return (
+    unboundCheckpointMember(info) &&
+    info.nativeRemovalProof !== undefined &&
+    info.nativeRemovalProof === (yield* checkpointReceipt(persistence, info))
+  );
+});
 
 export const openSnapshot = Effect.fn("DataMover.openSnapshot")(function* (
   persistence: SnapshotPersistence,
@@ -220,7 +257,10 @@ export const listSnapshotInfos = Effect.fn("DataMover.listSnapshotInfos")(functi
     const sidecars = yield* scanSnapshotSidecars(persistence, ownerKey, filter);
     const { pins, holds } = yield* recoveryJournal(persistence, ownerKey);
     for (const info of sidecars) {
-      if (pruning && holds(snapshotHandle(info))) continue;
+      // An interrupted listing-only deletion may already have removed the payload.
+      // Do not count it against retention or let pruning resume it from a stale listing.
+      if (pruning && (holds(snapshotHandle(info)) || (yield* pendingNativeRemoval(persistence, info))))
+        continue;
       infos.push(yield* committedSnapshotInfo(persistence, info, pins));
     }
   });

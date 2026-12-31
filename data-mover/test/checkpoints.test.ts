@@ -124,19 +124,24 @@ test.each(["complete", "native sidecar stranded", "archive sidecar stranded"] as
                 return { id: info.id, ownerKey: f.owner.ownerKey, store: otherStore };
               });
         const checkpoint = yield* manifest(first, [second]);
+        const failedUnlink = Effect.fail(
+          new StateStoreError({ reason: "io", operation: "remove", remediation: "Injected failure." }),
+        );
         const failedRemoval: StateStoreShape = {
           ...f.stateStore,
           open: (spec) =>
             f.stateStore.open(spec).pipe(
               Effect.map((bucket) => ({
                 ...bucket,
-                remove: Effect.fail(
-                  new StateStoreError({
-                    reason: "io",
-                    operation: "remove",
-                    remediation: "Injected failure.",
-                  }),
-                ),
+                remove: failedUnlink,
+                mutate: (update) =>
+                  bucket.mutate((current) =>
+                    update(current).pipe(
+                      Effect.flatMap((write) =>
+                        write._tag === "Remove" ? failedUnlink : Effect.succeed(write),
+                      ),
+                    ),
+                  ),
               })),
             ),
         };
