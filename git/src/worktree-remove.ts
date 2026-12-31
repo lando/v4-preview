@@ -1,4 +1,3 @@
-import { lstat, readdir, readlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errno";
@@ -20,6 +19,8 @@ import { openGitWorktree } from "./worktree-pin.ts";
 import {
   type ManagedWorktreeLocalProof,
   managedLocalReceipt,
+  snapshotEntry,
+  snapshotTree,
   worktreeFilesDirty,
   worktreeFilteredFiles,
 } from "./worktree-removal-files.ts";
@@ -74,55 +75,14 @@ const changedWorktree = (path: string) =>
     remediation: "List worktrees again and inspect the selected checkout before retrying.",
   });
 
-const snapshotEntry = async (path: string | Buffer, label: string, ctime: boolean) => {
-  const info = await lstat(path, { bigint: true });
-  const kind = info.isSymbolicLink()
-    ? "symlink"
-    : info.isDirectory()
-      ? "directory"
-      : info.isFile()
-        ? "file"
-        : "other";
-  const link = info.isSymbolicLink() ? (await readlink(path, { encoding: "buffer" })).toString("base64") : "";
-  return {
-    text: JSON.stringify([
-      label,
-      kind,
-      String(info.mode),
-      String(info.size),
-      String(info.mtimeNs),
-      ctime ? String(info.ctimeNs) : "",
-      String(info.ino),
-      link,
-    ]),
-    directory: info.isDirectory(),
-  };
-};
-
 const snapshotRemoval = Effect.fnUntraced(function* (
   root: string,
   gitDir: string,
+  home: string,
 ): Effect.fn.Return<{ readonly tree: string; readonly meta: string }, GitRepositoryError> {
-  const tree = new Bun.CryptoHasher("sha256");
+  const tree = yield* snapshotTree(root, home);
   const meta = new Bun.CryptoHasher("sha256");
-  yield* gitFs(async (signal) => {
-    const slash = Buffer.from("/");
-    const isWindows = process.platform === "win32";
-    const walk = async (path: string | Buffer, label: string, top: boolean): Promise<void> => {
-      signal.throwIfAborted();
-      const entry = await snapshotEntry(path, label, !top);
-      tree.update(entry.text);
-      if (!entry.directory) return;
-      const names = await readdir(path, { encoding: "buffer" });
-      names.sort(Buffer.compare);
-      for (const name of names) {
-        signal.throwIfAborted();
-        const text = name.toString(isWindows ? "utf8" : "latin1");
-        const child = typeof path === "string" ? join(path, text) : Buffer.concat([path, slash, name]);
-        await walk(child, `${label}/${text}`, false);
-      }
-    };
-    await walk(isWindows ? root : Buffer.from(root), "", true);
+  yield* gitFs(async () => {
     for (const name of ["HEAD", "index", "logs/HEAD", "locked", "gitdir"]) {
       try {
         meta.update((await snapshotEntry(join(gitDir, ...name.split("/")), name, true)).text);
@@ -133,7 +93,7 @@ const snapshotRemoval = Effect.fnUntraced(function* (
       }
     }
   }, "Could not inspect the checkout's files.");
-  return { tree: tree.digest("hex"), meta: meta.digest("hex") };
+  return { tree, meta: meta.digest("hex") };
 });
 
 const keptFiles = (path: string, folder: string) =>
@@ -389,7 +349,7 @@ const runRemove = Effect.fnUntraced(function* (
     return;
   }
   yield* verifyWorktreeIncarnationAt(input.target, input.reviewed, record.gitDir);
-  const before = yield* snapshotRemoval(record.path, record.gitDir);
+  const before = yield* snapshotRemoval(record.path, record.gitDir, record.path);
   yield* withRemovalFailures(input.target.path, inspectRemovable(host, input, record));
   const hidden = removalFolderFor(record.path, record.records, record.commonDir);
   const build = hiddenFolderFor(record.path, record.records, record.commonDir);
@@ -436,7 +396,7 @@ const runRemove = Effect.fnUntraced(function* (
           Effect.gen(function* () {
             yield* restore(
               Effect.gen(function* () {
-                const snapshot = yield* snapshotRemoval(hidden, record.gitDir);
+                const snapshot = yield* snapshotRemoval(hidden, record.gitDir, record.path);
                 if (snapshot.tree !== before.tree || snapshot.meta !== before.meta)
                   return yield* worktreeFilesDirty(record.path);
               }),

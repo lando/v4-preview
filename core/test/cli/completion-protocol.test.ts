@@ -49,6 +49,12 @@ describe("lando __internal:complete", () => {
     expect(await complete("star")).toEqual({ code: 0, stdout: START, stderr: "" });
   });
 
+  test("does not suggest hidden workspace commands", async () => {
+    const reply = await complete("workspace:");
+    expect(reply).toMatchObject({ code: 0, stderr: "" });
+    expect(reply.stdout.trimEnd().split("\n")).toHaveLength(1);
+  });
+
   test("treats every completed word as data, even Lando's own flags and commands", async () => {
     for (const words of [
       ["--version", ""],

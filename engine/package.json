@@ -267,6 +267,7 @@
     "./runtime/runtime-layer-factory": "./src/runtime/runtime-layer-factory.ts",
     "./runtime/runtime-options": "./src/runtime/runtime-options.ts",
     "./runtime/source-git-http": "./src/runtime/source-git-http.ts",
+    "./runtime/windows-program-lookup": "./src/runtime/windows-program-lookup.ts",
     "./scratch-app/fork-source": "./src/scratch-app/fork-source.ts",
     "./scratch-app/identity": "./src/scratch-app/identity.ts",
     "./scratch-app/isolation-options": "./src/scratch-app/isolation-options.ts",
@@ -378,6 +379,7 @@
     "./workspaces/capabilities": "./src/workspaces/capabilities.ts",
     "./workspaces/client": "./src/workspaces/client.ts",
     "./workspaces/intent": "./src/workspaces/intent.ts",
+    "./workspaces/local": "./src/workspaces/local.ts",
     "./workspaces/target": "./src/workspaces/target.ts"
   },
   "files": ["./src", "./dist", "!./dist/**/*.tsbuildinfo"],

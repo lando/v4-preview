@@ -18,6 +18,7 @@ import {
   php86ServiceType,
 } from "../src/services/php.ts";
 import { PHP_COMPOSER_PHAR } from "../src/services/php-composer-cache.ts";
+import { phpExtensionListFile } from "../src/services/php-composer-extension-hint.ts";
 import { PHP_COMPOSER, PHP_COMPOSER_RELEASES } from "../src/services/php-prerequisites.ts";
 import { PHP_WP_CLI } from "../src/services/php-wp-cli.ts";
 import { type BuiltServiceImage, buildServiceImage } from "./support/built-service-image.ts";
@@ -99,7 +100,10 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
       ];
       const project = (fields: Record<string, unknown>) => JSON.stringify({ repositories, ...fields });
       const kit = { "web/kit": "1.0.0" };
-      const buildStep = "env -u LANDO_SERVICE_NAME -u LANDO_SERVICE_FROM ";
+      // Lando mounts this file into the running container; an image build has neither it nor a service name.
+      const list = phpExtensionListFile("8.2");
+      const buildStep = `rm ${list.target}; env -u LANDO_SERVICE_NAME -u LANDO_SERVICE_FROM `;
+      const mountedOver = `rm ${list.target}; `;
       const futurePhp = {
         type: "package",
         package: { name: "web/future", version: "1.0.0", type: "metapackage", require: { php: ">=99" } },
@@ -128,6 +132,7 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
           "install",
           buildStep,
         ],
+        listMountedOver: [project({ require: { "ext-soap": "*" } }), "install", mountedOver],
         succeeds: [project({ require: { "web/plain": "*" } }), "update"],
         polyfilled: [project({ require: kit, provide: { "ext-mongodb": "*" } }), "update"],
         platformConfig: [
@@ -148,6 +153,7 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
           [
             `for composer in ${PHP_COMPOSER_PHAR} /usr/local/bin/composer; do rm -rf ./*`,
             `echo '${json}' > composer.json`,
+            `echo '${list.content}' > ${list.target}`,
             `code=0; ${prefix}$composer ${args} >/tmp/out 2>/tmp/err || code=$?`,
             `php -r 'echo json_encode(["code" => (int) $argv[1], "stdout" => file_get_contents("/tmp/out"), "stderr" => file_get_contents("/tmp/err")]), PHP_EOL;' $code`,
             "done",
@@ -185,7 +191,9 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
             [
               ...(launched.stderr
                 .slice(bare.stderr.length)
-                .match(/^Lando: if Composer says|^ {2}lando .+$|^Add .+$|https:\S+/gmu) ?? []),
+                .match(
+                  /^Lando: if Composer says|^ {2}lando .+$|^Add .+$|^If Lando does not know a name|https:\S+/gmu,
+                ) ?? []),
             ],
           ];
         }),
@@ -212,10 +220,12 @@ describe.skipIf(socket === undefined)("stock PHP prerequisites — live provider
         createProject: unnamed,
         createProjectOtherPhp: unnamed,
         imageBuild: [
-          buildStepGuide,
           xhprofGuide,
-          "Add redis, soap to this service's extensions: and set xhprof: true on this service in your Landofile, then run lando start.",
+          "Add ast, redis, soap to this service's extensions: and set xhprof: true on this service in your Landofile, then run lando start.",
+          "If Lando does not know a name",
+          buildStepGuide,
         ],
+        listMountedOver: [add("soap"), "  lando start", "If Lando does not know a name", buildStepGuide],
         succeeds: [],
         polyfilled: [],
         platformConfig: [],

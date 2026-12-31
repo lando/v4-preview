@@ -128,12 +128,12 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-export const phpComposerCommand = (version: SupportedPhpVersion): ReadonlyArray<string> => [
+export const PHP_COMPOSER_COMMAND: ReadonlyArray<string> = [
   "sh",
   "-ec",
   `printf "%s" "$1" > "$2"; chmod 0755 "$2"; COMPOSER_ALLOW_SUPERUSER=1 "$2" --version`,
   "install-composer",
-  phpComposerLauncherSource(version, PHP_COMPOSER_CACHE_TARGET, PHP_COMPOSER_PHAR),
+  phpComposerLauncherSource(PHP_COMPOSER_CACHE_TARGET, PHP_COMPOSER_PHAR),
   PHP_COMPOSER_LAUNCHER,
 ];
 
@@ -227,7 +227,7 @@ export const phpPrerequisiteBuildSteps = (
     {
       id: PHP_COMPOSER_STEP_ID,
       phase: "build",
-      command: phpComposerCommand(version),
+      command: PHP_COMPOSER_COMMAND,
       user: "root",
       buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
       acquisitions: [

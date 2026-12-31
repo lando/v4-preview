@@ -111,6 +111,8 @@ test.each([
     const oid = "b".repeat(40);
     const cleanup = new Error("Quarantine cleanup failed after interruption.");
     let resumeCleanup: Effect.Effect<void, never, Scope.Scope> | undefined;
+    let activateVisits = 0;
+    let visitsBeforeResume = 0;
     const cleanupFor = (intent: Parameters<typeof receipt>[0]) =>
       Effect.addFinalizer(() =>
         closing === "successful"
@@ -119,7 +121,11 @@ test.each([
       );
     const host = yield* fixture({
       missingCommit: oid,
-      before: ({ entry }) => (entry.step === "activate" ? Effect.interrupt : Effect.void),
+      before: ({ entry }) => {
+        if (entry.step !== "activate") return Effect.void;
+        activateVisits += 1;
+        return Effect.interrupt;
+      },
       quarantine: ({ intent, transfer }) =>
         (resuming ? Effect.void : cleanupFor(intent)).pipe(Effect.as({ path: transfer.stage })),
       resolveAgent: () => resumeCleanup?.pipe(Effect.andThen(Effect.interrupt)) ?? Effect.void,
@@ -133,9 +139,12 @@ test.each([
     };
     if (resuming) {
       yield* Effect.exit(host.target.mutate(dispatch));
+      visitsBeforeResume = activateVisits;
       resumeCleanup = cleanupFor(intent);
     }
     const result = yield* Effect.exit(host.target.mutate({ ...dispatch, resume: resuming }));
+    if (resuming) expect(visitsBeforeResume).toBe(1);
+    expect(activateVisits - visitsBeforeResume).toBe(resuming ? 0 : 1);
     if (Exit.isSuccess(result)) throw new Error("Expected the create attempt to be interrupted.");
     const progress = { delivery: "unfinished", completed: ["checkout"] };
     const status = yield* host.target.status({ ...intent, origin: host.origin });

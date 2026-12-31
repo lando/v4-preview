@@ -154,7 +154,7 @@ test("resuming the same SSH remove after destroy loses its acknowledgment prunes
         requestId: remove.requestId,
       });
       expect(interrupted).toMatchObject({
-        workspace: { generation: 3, state: "removing" },
+        workspace: { generation: 3, state: "partial" },
         pending: { delivery: "unfinished", completed: [] },
       });
 

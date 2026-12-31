@@ -16,6 +16,7 @@ import { workflowSteps } from "./target-workflow.ts";
 import {
   commitWorkReceipt,
   failWorkCause,
+  finalObservationDeadline,
   finishFailedStep,
   hasStateStoreFailure,
   primaryStepFailure,
@@ -150,7 +151,9 @@ export const perform = (context: WorkContext, initial: Cursor) =>
           ? Exit.succeed(Option.none<WorkspaceObservation>())
           : yield* Effect.exit(
               restore(
-                Effect.scoped(context.lifecycle.observe(workspace)).pipe(Effect.timeoutOption("5 seconds")),
+                Effect.scoped(context.lifecycle.observe(workspace)).pipe(
+                  Effect.timeoutOption(finalObservationDeadline),
+                ),
               ),
             );
       const observation: WorkspaceObservation =

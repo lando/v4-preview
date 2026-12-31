@@ -1,4 +1,5 @@
-import { chmod, readdir, rm } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, lstat, open, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { safeFileIoError } from "@lando/sdk/errors";
@@ -7,24 +8,46 @@ import { makeStageClaims, prepareStageDirectory } from "@lando/state-store/stage
 import { Effect } from "effect";
 import { GitRepositoryError } from "./repository-error.ts";
 
-// Git writes objects read-only, and Windows refuses to delete a read-only file.
-const makeWritable = async (directory: string): Promise<void> => {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) await makeWritable(path);
-    else if (entry.isFile()) await chmod(path, 0o600);
-  }
+const folderFlags = constants.O_RDONLY | (constants.O_DIRECTORY ?? 0) | (constants.O_NOFOLLOW ?? 0);
+
+/** Read `name` as a buffer: outside Windows it need not be valid UTF-8, so the path stays bytes. */
+export const childPath = (folder: string | Buffer, name: Buffer): string | Buffer =>
+  process.platform === "win32"
+    ? join(folder.toString(), name.toString())
+    : Buffer.concat([Buffer.from(folder), Buffer.from("/"), name]);
+
+const makeFolderWritable = async (folder: string | Buffer): Promise<void> => {
+  const handle =
+    process.platform === "win32"
+      ? undefined
+      : await open(folder, folderFlags).catch((cause: unknown) => {
+          // A folder without read permission does not open, so only its path can change it.
+          if (isErrnoCode(cause, "EACCES")) return undefined;
+          throw cause;
+        });
+  await (handle === undefined ? chmod(folder, 0o700) : handle.chmod(0o700))
+    .catch(() => {})
+    .finally(() => handle?.close());
 };
 
-/** Delete a folder that can hold a Git repository. Links are removed, not followed. */
+// Git writes objects read-only, and Windows refuses to delete a read-only file. Elsewhere only the folder counts.
+// What this cannot change stays as it is, and the next delete reports it.
+const makeDeletable = async (path: string | Buffer): Promise<void> => {
+  const info = await lstat(path);
+  if (info.isDirectory()) {
+    await makeFolderWritable(path);
+    for (const name of await readdir(path, { encoding: "buffer" }))
+      await makeDeletable(childPath(path, name)).catch(() => {});
+  } else if (process.platform === "win32" && info.isFile()) await chmod(path, 0o600);
+};
+
+/** Delete a folder, read-only parts included. Links are removed, not followed. */
 export const removeGitFolder = async (path: string): Promise<void> => {
-  try {
-    if (process.platform === "win32") await makeWritable(path);
-  } catch (cause) {
-    // Another process can finish the same cleanup first.
-    if (!isErrnoCode(cause, "ENOENT")) throw cause;
-  }
-  await rm(path, { recursive: true, force: true });
+  const remove = () => rm(path, { recursive: true, force: true });
+  await remove().catch(async () => {
+    await makeDeletable(path).catch(() => {});
+    await remove();
+  });
 };
 
 export const gitStages = makeStageClaims(

@@ -18,7 +18,12 @@ import { type PendingStart, digest, pendingStartTransitions } from "./accelerate
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 
 export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMissingRootStartDisposal")(
-  function* (app: AppRef, record: PendingStart, options: { readonly volumes: boolean }) {
+  function* (
+    app: AppRef,
+    record: PendingStart,
+    /** `removable` deletes the targets where Lando can, and otherwise keeps them and returns their journal as `kept`. */
+    options: { readonly volumes: boolean | "removable" },
+  ) {
     const failure = (message: string) =>
       new FileSyncStopError({
         engineId: record.engineId,
@@ -41,11 +46,9 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     const provider = yield* registry.select(ProviderId.make(record.providerId));
     if (provider.id !== record.providerId)
       return yield* Effect.fail(failure("The recorded provider does not match."));
-    if (
-      options.volumes &&
-      record.targets.length > 0 &&
-      provider.capabilities.fileSyncTargets === "prepared-volume"
-    )
+    const undeletable =
+      record.targets.length > 0 && provider.capabilities.fileSyncTargets === "prepared-volume";
+    if (options.volumes === true && undeletable)
       return yield* Effect.fail(
         new FileSyncStopError({
           engineId: record.engineId,
@@ -76,8 +79,9 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
           failure("An engine-listed session does not match the recorded app and session identity."),
         );
     }
-    const volumes = options.volumes ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
-    const targets = (options.volumes ? record.targets : []).map((target) => ({
+    const removesTargets = options.volumes !== false && !undeletable;
+    const volumes = removesTargets ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
+    const targets = (removesTargets ? record.targets : []).map((target) => ({
       target,
       volume: volumes.find((volume) => volume.identity?.nativeName === target.volumeName),
     }));
@@ -108,13 +112,14 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     );
     return {
       app: recordedApp,
+      kept: options.volumes === "removable" && undeletable ? record : undefined,
       terminate: Effect.forEach(sessions, (session) => engine.terminateSession(session.ref), {
         discard: true,
       }),
       // Owned and orphan cleanup run first and may already have deleted a listed target, so
       // re-observe every target and skip only explicit absence; removeVolume still pins the
       // generation, and a target that reappeared after preflight keeps the journal.
-      removeTargets: options.volumes
+      removeTargets: removesTargets
         ? Effect.gen(function* () {
             let data = 0;
             const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
@@ -162,7 +167,7 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
           })
         : Effect.succeed({ volumesRemoved: noVolumesRemoved, skipped: [] }),
       complete:
-        !options.volumes && record.targets.length > 0
+        !removesTargets && record.targets.length > 0
           ? Effect.void
           : bucket
               .transition({

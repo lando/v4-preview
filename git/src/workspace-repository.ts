@@ -1,7 +1,9 @@
-import { chmod, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
+import { type BigIntStats, constants } from "node:fs";
+import { access, chmod, mkdir, readFile, readdir, readlink, realpath, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
-import { Effect } from "effect";
+import { isErrnoCode } from "@lando/sdk/errno";
+import { Effect, Exit } from "effect";
 import { copyRegular, personalSettings } from "./git-view.ts";
 import { incompleteSource } from "./incomplete-history.ts";
 import {
@@ -18,7 +20,7 @@ import {
   pathBytes,
 } from "./inert-git.ts";
 import { type OwnedDirectory, openOwnedDirectory } from "./owned-directory.ts";
-import { hiddenFolderPath } from "./placement.ts";
+import { type FolderMove, hiddenFolderPath } from "./placement.ts";
 import {
   type PrivateBuild,
   discardPrivateBuild,
@@ -28,15 +30,18 @@ import {
 import { isLiteralGitRef } from "./ref.ts";
 import { worktreeSelectors } from "./repository-config.ts";
 import { GitRepositoryError, repositoryError } from "./repository-error.ts";
+import { childPath } from "./staging.ts";
 import { readRemotes, seedRefs, workspaceConfig } from "./workspace-seed.ts";
 import {
   type GitWorktreePin,
   type PinnedGit,
   openGitWorktree,
+  pinIdentity,
   pinnedGit,
   recheckGitWorktreePin,
   resolveCommit,
 } from "./worktree-pin.ts";
+import { snapshotTree } from "./worktree-removal-files.ts";
 
 type WorkspaceLocation = {
   readonly path: string;
@@ -45,6 +50,9 @@ type WorkspaceLocation = {
 };
 
 const tokenFile = "lando-workspace";
+/** May hold work, so it is only put back or named in an error. The unfinished folder may be deleted unseen. */
+const removalFolder = ({ path, token }: WorkspaceLocation) =>
+  hiddenFolderPath(path, JSON.stringify(["removal", token]));
 const unfinishedFolder = ({ path, token }: WorkspaceLocation) => hiddenFolderPath(path, token);
 
 /** Cancelling stops the wait, not the write, so a cleanup would race an interrupted one. */
@@ -324,18 +332,20 @@ export const createWorkspaceRepository = Effect.fnUntraced(function* <E = never,
   );
 });
 
+const recordsToken = (path: string, token: string) =>
+  gitFs(async () => {
+    const proof = join(path, ".git", tokenFile);
+    const info = await optionalStat(proof);
+    return info?.isFile() === true && info.size <= 1024n && (await readFile(proof, "utf8")) === `${token}\n`;
+  }, "Could not check who created the workspace folder.");
+
 /** What is at a workspace's path: the workspace this token created, nothing, or something else. */
 export const findWorkspaceRepository = (host: InertGitHost, { path, token }: WorkspaceLocation) =>
   Effect.scoped(
     Effect.gen(function* () {
       if ((yield* gitFs(() => optionalStat(path), "Could not check the workspace folder.")) === undefined)
         return { state: "absent" } as const;
-      const proof = join(path, ".git", tokenFile);
-      const recorded = yield* gitFs(async () => {
-        const info = await optionalStat(proof);
-        return info?.isFile() === true && info.size <= 1024n ? await readFile(proof, "utf8") : undefined;
-      }, "Could not check who created the workspace folder.");
-      if (recorded !== `${token}\n`) return { state: "foreign" } as const;
+      if (!(yield* recordsToken(path, token))) return { state: "foreign" } as const;
       return { state: "created", pin: (yield* openGitWorktree(host, path)).pin } as const;
     }),
   );
@@ -358,3 +368,188 @@ export const discardUnfinishedWorkspace = (location: WorkspaceLocation) =>
       yield* parent.remove(basename(hidden));
     }),
   );
+
+const unlessRefused = <A>(work: Promise<A>) =>
+  work.catch((cause: unknown) => {
+    if (isErrnoCode(cause, "EACCES")) return undefined;
+    throw cause;
+  });
+
+/** Everything in a folder that can be a folder, without looking at each file. */
+const possibleFolders = async (folder: string | Buffer) => {
+  const entries = await readdir(folder, { withFileTypes: true });
+  // A name that is not valid UTF-8 is lost in its text, so it has to be read again as bytes.
+  if (entries.some(({ name }) => name.includes("\uFFFD")))
+    return (await readdir(folder, { encoding: "buffer" })).map((name) => childPath(folder, name));
+  return entries.flatMap((entry) =>
+    entry.isDirectory() ? [childPath(folder, Buffer.from(entry.name))] : [],
+  );
+};
+
+/**
+ * The folders in a workspace that this user can never empty: a container can create folders that belong to
+ * another user. Folders below a listed one are left out. It reads folders, not files, so a preview can run it.
+ */
+export const undeletableFolders = (root: string) =>
+  gitFs(
+    async (signal) => {
+      const uid = process.getuid?.();
+      if (uid === undefined || uid === 0) return [];
+      const isOwn = (info: BigIntStats) => info.uid === BigInt(uid);
+      const found: string[] = [];
+      const canEmpty = async (folder: string | Buffer, info: BigIntStats) => {
+        const names = await unlessRefused(readdir(folder, { encoding: "buffer" }));
+        if (names === undefined) return false;
+        if (names.length === 0) return true;
+        const writable = access(folder, constants.W_OK | constants.X_OK).then(() => true);
+        if ((await unlessRefused(writable)) !== true) return false;
+        // In a sticky folder, only the owner of an entry can delete it.
+        if ((info.mode & 0o1000n) === 0n) return true;
+        const entries = await Promise.all(names.map((name) => optionalStat(childPath(folder, name))));
+        return entries.every((entry) => entry === undefined || isOwn(entry));
+      };
+      const walk = async (folder: string | Buffer): Promise<void> => {
+        signal.throwIfAborted();
+        // Only a folder of this user's own refuses here, and its mode can be changed.
+        const info = await unlessRefused(optionalStat(folder));
+        if (info?.isDirectory() !== true) return;
+        if (!isOwn(info) && !(await canEmpty(folder, info))) {
+          found.push(folder.toString());
+          return;
+        }
+        for (const child of (await unlessRefused(possibleFolders(folder))) ?? []) await walk(child);
+      };
+      await walk(root);
+      return found.sort();
+    },
+    `Could not check who owns the folders in ${JSON.stringify(root)}.`,
+  );
+
+const undeletableWorkspace = (path: string, folders: readonly string[]) => {
+  const named = folders.slice(0, 3).map((folder) => JSON.stringify(folder));
+  const more = folders.length > 3 ? ` and ${folders.length - 3} more` : "";
+  return new GitRepositoryError({
+    reason: "git-failed",
+    message: `Another user owns folders in the workspace, so Lando cannot delete them: ${named.join(", ")}${more}.`,
+    remediation: `Run \`sudo chown -R ${process.getuid?.()}:${process.getgid?.()} '${path.replaceAll("'", `'\\''`)}'\`, then retry.`,
+    paths: [...folders],
+  });
+};
+
+const keptWorkspace = (folder: string, why: string) =>
+  new GitRepositoryError({
+    reason: "path-conflict",
+    message: `The folder ${JSON.stringify(folder)} may hold files of a workspace that was being removed. ${why}`,
+    remediation: `Save what you need from ${JSON.stringify(folder)}, delete that folder, then retry.`,
+    paths: [folder],
+  });
+
+const requireMoved = Effect.fnUntraced(function* (moved: FolderMove) {
+  if (moved === "moved") return;
+  return yield* repositoryError(
+    "git-failed",
+    moved === "files-open"
+      ? "Another program has its files open."
+      : "Its hidden folder is on another file system.",
+  );
+});
+
+/**
+ * Delete the workspace that `pin` and `token` name. `check` decides whether it may go. It runs while the
+ * folder is in its place, and any change after it started keeps the workspace.
+ *
+ * Run it again after a kill: it puts back what was moved but not verified, and checks that again. A folder
+ * that is not this workspace is left alone.
+ */
+export const removeWorkspaceRepository = Effect.fnUntraced(function* <E, R>({
+  pin,
+  token,
+  check,
+}: {
+  readonly pin: GitWorktreePin;
+  readonly token: string;
+  readonly check: Effect.Effect<unknown, E, R>;
+}) {
+  const path = pin.root;
+  const name = basename(path);
+  const removal = removalFolder({ path, token });
+  const removalName = basename(removal);
+  const disposable = unfinishedFolder({ path, token });
+  const disposableName = basename(disposable);
+  const isPinned = (info: BigIntStats | undefined) => {
+    if (info?.isDirectory() !== true) return false;
+    const { inode, birthtime } = pinIdentity(info);
+    return inode === pin.rootIdentity.inode && birthtime === pin.rootIdentity.birthtime;
+  };
+  const named = (folder: string, action: string) =>
+    mapFailures(
+      (error: GitRepositoryError) =>
+        new GitRepositoryError({
+          reason: error.reason,
+          message: `Lando could not ${action} ${JSON.stringify(folder)}. ${error.message}`,
+          remediation: error.remediation,
+          paths: [folder],
+        }),
+    );
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const parentPath = dirname(path);
+      if (
+        (yield* gitFs(() => optionalStat(parentPath), "Could not inspect the workspace's parent folder.")) ===
+        undefined
+      )
+        return;
+      const parent = yield* Effect.acquireRelease(openOwnedDirectory(parentPath), ({ close }) => close);
+      const move = (from: string, to: string) =>
+        Effect.flatMap(parent.move(from, parent, to), requireMoved).pipe(named(path, "move"));
+      const dispose = parent.remove(disposableName).pipe(named(disposable, "delete"));
+      const putBack = Effect.gen(function* () {
+        if ((yield* parent.stat(name)) !== undefined)
+          return yield* repositoryError("path-conflict", `Something else is at ${JSON.stringify(path)}.`);
+        yield* requireMoved(yield* parent.move(removalName, parent, name));
+      }).pipe(
+        mapFailures((error) => keptWorkspace(removal, error.message)),
+        Effect.uninterruptible,
+      );
+      const left = yield* parent.stat(removalName);
+      if (left !== undefined) {
+        if (!isPinned(left)) return yield* keptWorkspace(removal, "It is not the folder Lando moved there.");
+        yield* putBack;
+      }
+      yield* dispose;
+      const pinned = isPinned(yield* parent.stat(name));
+      const recorded = yield* recordsToken(yield* parent.childPath(name), token);
+      if (!pinned && !recorded) return;
+      if (!pinned || !recorded)
+        return yield* new GitRepositoryError({
+          reason: "git-redirected",
+          message: `The folder ${JSON.stringify(path)} is not the workspace that was created there.`,
+          remediation: `Move ${JSON.stringify(path)} away, then retry.`,
+          paths: [path],
+        });
+      yield* recheckGitWorktreePin(pin);
+      const undeletable = yield* undeletableFolders(path);
+      if (undeletable.length > 0) return yield* undeletableWorkspace(path, undeletable);
+      const before = yield* snapshotTree(path);
+      yield* check;
+      yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          yield* move(name, removalName);
+          const verified = yield* restore(snapshotTree(removal, path)).pipe(
+            Effect.filterOrFail(
+              (after) => after === before,
+              () => repositoryError("unstable", "The workspace changed while it was being removed.", [path]),
+            ),
+            Effect.andThen(move(removalName, disposableName)),
+            Effect.exit,
+          );
+          if (Exit.isFailure(verified)) {
+            yield* putBack;
+            return yield* verified;
+          }
+          yield* dispose;
+        }),
+      );
+    }),
+  );
+});

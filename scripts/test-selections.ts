@@ -114,6 +114,11 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "windows-program-lookup",
+    paths: ["core/test/bin/program-lookup.test.ts"],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "shell-dialect",
     paths: [
       "engine/test/services/bun-shell-dialect.test.ts",
@@ -163,6 +168,7 @@ export const TEST_SELECTIONS = [
       "git/test/ref-identity.test.ts",
       "git/test/repository.test.ts",
       "git/test/staging.test.ts",
+      "git/test/workspace-remove.test.ts",
       "git/test/workspace-repository.test.ts",
       "git/test/workspace-transfer.test.ts",
       "git/test/worktree-create.test.ts",

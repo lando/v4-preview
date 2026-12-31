@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type StageDirectory, prepareStageDirectory } from "@lando/state-store/stage-claims";
 import { Effect } from "effect";
-import { gitStages } from "../src/staging.ts";
+import { gitStages, removeGitFolder } from "../src/staging.ts";
 
 setDefaultTimeout(30_000);
 
@@ -50,6 +50,95 @@ test("a finished operation removes its Git directory without following links out
     expect(await fs.readdir(staging.path)).toEqual([]);
     expect(await fs.readFile(join(outside, "keep"), "utf8")).toBe("keep");
   }));
+
+test.skipIf(process.platform === "win32")(
+  "a finished operation removes folders without write or read permission, and changes none outside",
+  () =>
+    withStaging(async (staging, root) => {
+      const outside = join(root, "outside");
+      await fs.mkdir(outside);
+      await fs.writeFile(join(outside, "keep"), "keep");
+      await fs.chmod(outside, 0o555);
+
+      await session(staging, async (path) => {
+        for (const mode of [0o555, 0o400, 0]) {
+          const folder = join(path, `mode-${mode}`);
+          await fs.mkdir(join(folder, "nested"), { recursive: true });
+          await fs.writeFile(join(folder, "nested", "file"), "file");
+          await fs.symlink(outside, join(folder, "link"));
+          await fs.chmod(join(folder, "nested"), mode);
+          await fs.chmod(folder, mode);
+        }
+        await fs.chmod(path, 0o555);
+      });
+
+      expect(await fs.readdir(staging.path)).toEqual([]);
+      expect((await fs.stat(outside)).mode & 0o777).toBe(0o555);
+      await fs.chmod(outside, 0o755);
+    }),
+);
+
+test.skipIf(process.platform === "win32")(
+  "a link that cannot be removed leaves the folder it leads to unchanged",
+  () =>
+    withStaging(async (staging, root) => {
+      const outside = join(root, "outside");
+      await fs.mkdir(outside, { mode: 0o755 });
+      const link = join(staging.path, "link");
+      await fs.symlink(outside, link);
+      const refused = spyOn(fs, "rm").mockRejectedValue(
+        Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }),
+      );
+      try {
+        await expect(removeGitFolder(link)).rejects.toMatchObject({ code: "EACCES" });
+      } finally {
+        refused.mockRestore();
+      }
+      expect((await fs.stat(outside)).mode & 0o777).toBe(0o755);
+    }),
+);
+
+test.skipIf(process.platform === "win32")(
+  "a link that replaces a folder while it is cleaned leaves what it leads to unchanged",
+  () =>
+    withStaging(async (staging, root) => {
+      const outside = join(root, "outside");
+      await fs.mkdir(join(outside, "nested"), { recursive: true, mode: 0o755 });
+      const stage = join(staging.path, "stage");
+      const swapped = join(stage, "swapped");
+      await fs.mkdir(swapped, { recursive: true });
+      await fs.writeFile(join(swapped, "file"), "file");
+      await fs.chmod(swapped, 0o555);
+      const { chmod, open } = fs;
+      let done = false;
+      const swap = async (path: unknown) => {
+        if (done || String(path) !== swapped) return;
+        done = true;
+        await chmod(swapped, 0o755);
+        await fs.rename(swapped, join(root, "moved"));
+        await fs.symlink(outside, swapped);
+      };
+      const spies = [
+        spyOn(fs, "chmod").mockImplementation(async (path, mode) => {
+          await swap(path);
+          return chmod(path, mode);
+        }),
+        spyOn(fs, "open").mockImplementation(async (path, flags, mode) => {
+          await swap(path);
+          return open(path, flags, mode);
+        }),
+      ];
+      try {
+        await removeGitFolder(stage);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+      expect(done).toBe(true);
+      expect(await fs.readdir(staging.path)).toEqual([]);
+      for (const folder of [outside, join(outside, "nested")])
+        expect((await fs.stat(folder)).mode & 0o777).toBe(0o755);
+    }),
+);
 
 test("a sweep removes a dead process's Git directory and keeps live and foreign stages", () =>
   withStaging(async (staging) => {

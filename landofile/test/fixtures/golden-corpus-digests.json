@@ -1765,6 +1765,10 @@
       "digest": "4c956cda4cb9060976cdb4a6d3ac5eb31bcd1ae9c0bb31bfed58c8e3a3a6e8a3"
     },
     {
+      "fixture": "docs/guides/php-customization/fixtures/composer-package-extension",
+      "digest": "d0afe3eb3b75d4970ff2b76a14d42487a54ba5f16530abbe94f34088f205da78"
+    },
+    {
       "fixture": "docs/guides/php-customization/fixtures/db-client-auto",
       "digest": "ebc6a27c2cf464446d9c46d896320acfad996335f3b49cd971c3b8b3e2e51d1f"
     },

@@ -85,6 +85,10 @@ jobs:
         if: startsWith(matrix.platform, 'windows-')
         run: bun run test:selection windows-private-file-access
 
+      - name: Native Windows program lookup tests
+        if: startsWith(matrix.platform, 'windows-')
+        run: bun run test:selection windows-program-lookup
+
       - name: Install BusyBox for shell dialect conformance
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends busybox

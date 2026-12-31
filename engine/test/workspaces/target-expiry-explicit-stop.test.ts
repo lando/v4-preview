@@ -127,7 +127,7 @@ test.each(["pending", "confirmed"] as const)(
     ),
 );
 
-test("an explicit stop settles without dispatching an owner stop after reconciling an out-of-band stop", () =>
+test("the first explicit stop runs the owner stop after reconciling an out-of-band stop", () =>
   Effect.runPromise(
     Effect.gen(function* () {
       let stopCalls = 0;
@@ -158,6 +158,6 @@ test("an explicit stop settles without dispatching an owner stop after reconcili
         workspace: { state: "stopped", generation: 2 },
       });
       expect(stopped.workspace?.claim).toBeUndefined();
-      expect(stopCalls).toBe(0);
+      expect(stopCalls).toBe(1);
     }).pipe(Effect.scoped),
   ));
