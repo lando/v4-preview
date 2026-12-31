@@ -5,6 +5,7 @@ import { defineTransitions } from "../transitions/index.ts";
 import { FileSyncMode as FileSyncModeSchema } from "./file-sync.ts";
 import { AppRef } from "./networking.ts";
 import { AbsoluteContainerPath, AbsolutePath, PortablePath, ServiceName } from "./primitives.ts";
+import { FileSyncQuiesceResult } from "./service-shutdown.ts";
 
 // FileSyncEngine - pluggable file-sync engine contract.
 
@@ -89,8 +90,9 @@ export const FileSyncSessionSpec = Schema.Struct({
 });
 export type FileSyncSessionSpec = Schema.Schema.Type<typeof FileSyncSessionSpec>;
 
-/** Existing owned sync volumes proved by retained-target writer quiescence. */
+/** Verified sync volumes and the actions taken on their writers. */
 export const RetainedFileSyncQuiescence = Schema.Struct({
+  ...FileSyncQuiesceResult.fields,
   preparedVolumeNames: Schema.Array(Schema.String),
 });
 export type RetainedFileSyncQuiescence = Schema.Schema.Type<typeof RetainedFileSyncQuiescence>;

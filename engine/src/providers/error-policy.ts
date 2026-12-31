@@ -106,7 +106,7 @@ export const withProviderErrorRedaction = (
       : { prepareFileSyncTargets: (plan) => effect(prepareFileSyncTargets.call(runtime, plan)) }),
     ...(quiesceRetainedFileSync === undefined
       ? {}
-      : { quiesceRetainedFileSync: (plan) => effect(quiesceRetainedFileSync.call(runtime, plan)) }),
+      : { quiesceRetainedFileSync: (input) => effect(quiesceRetainedFileSync.call(runtime, input)) }),
     ...(disposeFileSyncTargets === undefined
       ? {}
       : { disposeFileSyncTargets: (plan) => effect(disposeFileSyncTargets.call(runtime, plan)) }),

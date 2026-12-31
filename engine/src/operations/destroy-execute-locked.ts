@@ -219,9 +219,10 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
       const retired = yield* plan.retire ?? Effect.succeed(undefined);
       const targetRetired = target !== undefined && retired?.appIds.includes(target.app.id) === true;
       if (fileSync?.applicable === true) yield* tree.startTask("file-sync");
-      if (fileSync !== undefined && !targetRetired) {
-        yield* fileSync.quiesceRetained.pipe(Effect.tapError(() => tree.failTask("file-sync")));
-      }
+      const retained =
+        fileSync === undefined || targetRetired
+          ? undefined
+          : yield* fileSync.quiesceRetained.pipe(Effect.tapError(() => tree.failTask("file-sync")));
       const { snapshotsRemoved, leftoversRemoved } = purgesSnapshots
         ? yield* removeTeardownSnapshots(purge, tree)
         : { snapshotsRemoved: 0, leftoversRemoved: false };
@@ -231,16 +232,19 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
           : yield* fileSync.dispose.pipe(Effect.tapError(() => tree.failTask("file-sync")));
       if (fileSync?.applicable === true) yield* tree.completeTask("file-sync");
       const services = new Set<string>(retired?.servicesRemoved);
+      for (const service of servicesTakenDown(retained?.containers)) services.add(service);
       const receiptSources: Array<readonly ContainerBringDownReceipt[] | undefined> = [
         retired?.containers,
+        retained?.containers,
         quiesced?.containers,
       ];
       const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [
         retired?.shutdownObservations,
+        retained?.shutdownObservations,
         quiesced?.shutdownObservations,
       ];
       let volumesRemoved: VolumeRemovalCounts = retired?.volumesRemoved ?? noVolumesRemoved;
-      let changed = retired !== undefined || snapshotsRemoved > 0 || leftoversRemoved;
+      let changed = retired !== undefined || services.size > 0 || snapshotsRemoved > 0 || leftoversRemoved;
       // The orphan sweep and the owned-resource cleanup can both leave the same resource in place.
       const skippedByResource = new Map<
         string,
