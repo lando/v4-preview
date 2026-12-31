@@ -1,4 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
+import { parseConfigPath } from "@lando/engine/config-write/selector";
 import type { RendererIO } from "@lando/renderer/io";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import { Effect } from "effect";
@@ -126,6 +127,7 @@ export const resolveConfigSetValue = Effect.fnUntraced(function* <
         "Pass a file containing the value, or - to read stdin.",
       ),
     );
+  yield* Effect.fromResult(parseConfigPath(key, "", "set"));
   const { cwd, io } = yield* CliInvocation;
   if (valueFile === "-") {
     const value = yield* readStdinValue(input, io);

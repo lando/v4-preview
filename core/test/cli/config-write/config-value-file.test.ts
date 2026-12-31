@@ -153,10 +153,35 @@ describe("resolveConfigSetValue", () => {
     expectInputError(result, "required", "key");
   });
 
-  test("the --path selector also names the key", async () => {
+  test.each(["a..b", "services.web.schedule[+].name"])(
+    "refuses malformed selector %s without consuming stdin",
+    async (key) => {
+      const io = createBufferedRendererIO({ stdin: "kept\n" });
+      const result = await resolveValue({ valueFile: "-" }, io, { subcommand: "set", key });
+      expect(await new Response(io.stdin).text()).toBe("kept\n");
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "LandofileWriteValidationError", path: key },
+      });
+      if (Result.isFailure(result)) expect(result.failure.remediation?.trim()).toBeTruthy();
+    },
+  );
+
+  test("refuses a malformed --path before checking the value file", async () => {
+    const result = await resolveValue({ valueFile: "missing.yml" }, undefined, {
+      subcommand: "set",
+      path: "a..b",
+    });
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "LandofileWriteValidationError", path: "a..b" },
+    });
+  });
+
+  test.each(["name", "services.web.schedule[+]"])("the --path selector accepts %s", async (path) => {
     const result = await resolveValue({ valueFile: "-" }, createBufferedRendererIO({ stdin: "x\n" }), {
       subcommand: "set",
-      path: "name",
+      path,
     });
     expect(Result.isSuccess(result) && result.success.value).toBe("x");
   });
