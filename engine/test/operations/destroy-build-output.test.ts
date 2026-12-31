@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { failureOutcomeFromCause, mergeFailure } from "@lando/sdk/command-result";
+import { failureOutcomeFromCause, mergeFailure, orDieWithRole } from "@lando/sdk/command-result";
 import {
   ExecutionSessionClosedError,
   LandofileEventInvocationDepthError,
@@ -333,9 +333,9 @@ test.each([false, true])(
   },
 );
 
-test.each([false, true])(
+test.each(["none", "typed", "defect"] as const)(
   "a closed session stops authored post-destroy work after a post-stop refusal (cleanup failure=%s)",
-  async (withCleanup) => {
+  async (release) => {
     const cleanup = new LandofileEventInvocationDepthError({
       event: "post-stop",
       chain: ["post-stop"],
@@ -367,7 +367,14 @@ test.each([false, true])(
         Effect.provideService(EventCommandExecutor, {
           run: ({ command }) => {
             commands.push(command);
-            return withCleanup
+            if (release === "defect") {
+              return Effect.scoped(
+                Effect.acquireRelease(Effect.void, () =>
+                  Effect.fail(cleanup).pipe(orDieWithRole("cleanup")),
+                ).pipe(Effect.andThen(Effect.fail(closed))),
+              );
+            }
+            return release === "typed"
               ? Effect.failCause(mergeFailure(Cause.fail(closed), Cause.fail(cleanup), "cleanup"))
               : Effect.fail(closed);
           },
@@ -379,7 +386,7 @@ test.each([false, true])(
     if (Exit.isSuccess(result)) throw new Error("Expected destroy to fail");
     const outcome = failureOutcomeFromCause(result.cause);
     expect(outcome.error).toBe(closed);
-    expect(outcome.additionalErrors).toEqual(withCleanup ? [{ role: "cleanup", error: cleanup }] : []);
+    expect(outcome.additionalErrors).toEqual(release !== "none" ? [{ role: "cleanup", error: cleanup }] : []);
     expect(commands).toEqual(["app:info"]);
     expect(harness.events.some((event) => event._tag === "post-destroy")).toBe(true);
   },

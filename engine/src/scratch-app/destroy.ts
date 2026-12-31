@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   causeRemediation,
+  failureOutcomeFromCause,
   mapDefectCause,
   mapFailures,
   mergeFailure,
@@ -188,10 +189,11 @@ export const makeScratchReaper = Effect.gen(function* () {
       if (reason === "gc")
         yield* events.publish(PreScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
       yield* events.publish(PreScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
+      let skipHooks = input.skipHooks;
       let hookFailures: Cause.Cause<EventRuntimeError> = Cause.empty;
       const inline = entry?.source.kind === "config";
       const runHook = (event: ScratchTeardownEvent) => {
-        if (input.skipHooks || hasAdmissionFailure(hookFailures)) return Effect.void;
+        if (skipHooks) return Effect.void;
         if (eventPlan === undefined || !hasActiveStep(eventPlan, event._tag)) return Effect.void;
         const run = runScratchTeardownEvent(eventPlan, event, inline);
         const bounded =
@@ -221,7 +223,17 @@ export const makeScratchReaper = Effect.gen(function* () {
         return bounded.pipe(
           Effect.catchCause((cause) =>
             Effect.sync(() => {
-              const failure = mapDefectCause(cause, () => `Scratch app ${input.id}: ${event._tag} crashed.`);
+              skipHooks = hasAdmissionFailure(cause);
+              const primary = failureOutcomeFromCause(cause);
+              const failure = mapDefectCause(cause, (defect, role) =>
+                role === undefined &&
+                primary.kind === "typed" &&
+                primary.source === "elected" &&
+                primary.error === defect &&
+                isAdmissionError(defect)
+                  ? defect
+                  : `Scratch app ${input.id}: ${event._tag} crashed.`,
+              );
               hookFailures =
                 hookFailures.reasons.length === 0 ? failure : mergeFailure(hookFailures, failure, "cleanup");
             }),

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RedactionService } from "@lando/redaction/service";
+import { failureOutcomeFromCause, orDieWithRole } from "@lando/sdk/command-result";
 import { EventError, ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import { ProviderId } from "@lando/sdk/schema";
 import { type RuntimeProviderShape, ScratchAppService } from "@lando/sdk/services";
@@ -10,6 +11,7 @@ import { TestRuntimeProvider } from "@lando/sdk/test";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import * as Plugins from "../../src/plugins/registry.ts";
+import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as FileSystem from "../../src/services/file-system.ts";
 import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import * as Planner from "../../src/services/planner.ts";
@@ -305,6 +307,54 @@ test.each([false, true])(
     );
   },
 );
+
+test("scratch teardown preserves the elected denial and masks a crashing release", async () => {
+  const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
+  const commands: string[] = [];
+  await withStartupFixture(
+    { inspect },
+    async (f) => {
+      await writeFile(
+        join(f.sourceRoot, ".lando.yml"),
+        `${landofile}events:
+  pre-destroy: [{ lando: "app:info" }]
+  pre-stop: [{ lando: "app:logs" }]
+`,
+      );
+      const exit = await Effect.runPromiseExit(
+        Effect.gen(function* () {
+          const handle = yield* Effect.scoped(acquire());
+          const scratch = yield* ScratchAppService;
+          yield* scratch.destroy(handle.id);
+        }).pipe(
+          Effect.provideService(EventCommandExecutor, {
+            run: ({ command }) => {
+              commands.push(command);
+              return Effect.scoped(
+                Effect.acquireRelease(Effect.void, () =>
+                  Effect.fail(new Error("private release detail")).pipe(orDieWithRole("cleanup")),
+                ).pipe(Effect.andThen(Effect.fail(denied))),
+              );
+            },
+          }),
+          Effect.provide(f.layer),
+          Effect.provide(eventRuntime),
+        ),
+      );
+      expect(commands).toEqual(["app:info"]);
+      if (Exit.isSuccess(exit)) throw new Error("Expected refusal");
+      const outcome = failureOutcomeFromCause(exit.cause);
+      expect(outcome.error).toBe(denied);
+      expect(outcome.additionalErrors).toMatchObject([{ role: "cleanup" }]);
+      expect(Cause.pretty(exit.cause)).toContain("pre-destroy crashed");
+      expect(Cause.pretty(exit.cause)).not.toContain("private release detail");
+      expect(f.destroyed).toHaveLength(1);
+      expect(f.entries.size).toBe(0);
+      expect(f.events.at(-1)).toMatchObject({ _tag: "post-scratch-destroy" });
+    },
+    { planner },
+  );
+});
 
 test("implicit cleanup interrupts a hung hook even inside an uninterruptible finalizer", async () => {
   const entered = Deferred.makeUnsafe<void>();
