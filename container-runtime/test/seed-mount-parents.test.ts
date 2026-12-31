@@ -23,6 +23,7 @@ import { dockerLifecycleDialect } from "../src/dialect.ts";
 import { withSeedVolumePreparation } from "../src/seed-volume-preparation.ts";
 import { VOLUME_ARCHIVE_MOUNT } from "../src/volume-archive.ts";
 import { echoHelperPull } from "./helper-pull-support.ts";
+import { replacementStorageUuid, storageMarker } from "./support/fake-engine-assets.ts";
 import { seedFixture, seedReceipt, seedSnapshot } from "./support/seed-volume-preparation.ts";
 import { bringUp } from "./support/service-creation.ts";
 
@@ -134,18 +135,22 @@ const exercise = async (dir: string, transport: "archive" | "native", scenario: 
     if (exitCode === null) throw new Error("Seed helper terminated");
     fake.containers.behavior = { exitCode, stderr };
   });
-  const pulls: string[] = [];
-  const switched = () => scenario === engineSwitch && pulls.includes(volumeWitnessImage.ref);
-  const { info = Effect.void, ...api } = fake.api;
-  const currentEngine = Effect.map(info, (initial) =>
-    switched() ? { host: { hostname: "other" }, store: { graphRoot: "/storage" } } : initial,
-  );
+  const replacement = storageMarker(replacementStorageUuid);
+  const pullHelperImage = echoHelperPull();
   const plane = makeProviderDataPlane({
     providerId: provider,
-    api: transport === "native" ? { ...api, info: currentEngine } : api,
+    api: fake.api,
     capabilities: { volumeSnapshot: "native", volumeArchive: true },
     redactor: identityRedactor,
-    pullHelperImage: echoHelperPull(pulls),
+    pullHelperImage: (ref) =>
+      pullHelperImage(ref).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (scenario === engineSwitch && ref === volumeWitnessImage.ref)
+              fake.assets.storageIdentity = replacement;
+          }),
+        ),
+      ),
   });
   const target = { app: plan.id, store: "selected" };
   const occupy = () => mkdirSync(join(cwd, "cache/pkg"), { recursive: true });
@@ -190,7 +195,7 @@ const exercise = async (dir: string, transport: "archive" | "native", scenario: 
   );
   expect(readdirSync(join(dir, "unselected/cache/pkg"))).toEqual([]);
   if (scenario === engineSwitch) {
-    expect(switched()).toBe(true);
+    expect(fake.assets.storageIdentity).toBe(replacement);
     expect(result).toMatchObject({
       _tag: "Failure",
       failure: { _tag: "VolumeOperationError", operation: "restoreVolume" },
