@@ -589,6 +589,7 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     git,
     projectFile,
     planCalls,
+    appliedPlans,
     startCalls,
     interaction,
     prompt,
