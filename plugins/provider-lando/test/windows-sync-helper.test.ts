@@ -10,6 +10,9 @@ import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   type WindowsSyncHelperSpec,
   ensureWindowsSyncHelper,
+  hasRecordedWindowsSyncBinding,
+  inspectWindowsSyncHelper,
+  prepareRecordedWindowsSyncDisposal,
   removeWindowsSyncHelper,
 } from "../src/windows-sync-helper.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
@@ -55,6 +58,14 @@ const makeFakeApi = () => {
       Effect.sync(() => {
         calls.push(request);
         const { method, path } = request;
+        if (method === "GET" && path.startsWith("/containers/json?")) {
+          return response(
+            200,
+            container === undefined
+              ? []
+              : [{ Id: container.Id, Labels: (container.Config as JsonRecord).Labels }],
+          );
+        }
         if (method === "GET" && path.startsWith("/volumes/")) {
           if (volume !== undefined && controls.failVolumeInspectAfterCreate) return response(500);
           return volume === undefined ? response(404) : response(200, volume);
@@ -169,6 +180,175 @@ const failureOf = async (effect: ReturnType<typeof ensureWindowsSyncHelper>) => 
   if (result._tag !== "Failure") throw new Error("Expected owned sync helper operation to fail");
   return result.failure;
 };
+
+const recordedApp = {
+  kind: "user",
+  id: spec.appId,
+  root: AbsolutePath.make("C:\\lando-test\\demo"),
+} as const;
+const boundSpec = { ...spec, root: recordedApp.root };
+const recordedTarget = { service: spec.service, mountKey: spec.mountKey, volumeName: "demo-web-app-mount" };
+
+const prepareRecorded = (
+  fake: ReturnType<typeof makeFakeApi>,
+  app = recordedApp,
+  targets = [recordedTarget],
+) =>
+  prepareRecordedWindowsSyncDisposal(
+    fake.api,
+    fake.stateStore,
+    { providerId: "lando", remediation: "Retry the test.", env: {} },
+    app,
+    targets,
+  );
+
+describe("Recorded Windows sync target disposal", () => {
+  test("proves the complete set without writing and counts volumes actually pruned", async () => {
+    const fake = makeFakeApi();
+    await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, boundSpec));
+    const before = fake.calls.length;
+    const failure = await Effect.runPromise(
+      Effect.result(
+        prepareRecorded(fake, recordedApp, [
+          recordedTarget,
+          { ...recordedTarget, volumeName: "foreign-volume" },
+        ]),
+      ),
+    );
+    expect(failure._tag).toBe("Failure");
+    expect(fake.calls.slice(before).every(({ method }) => method === "GET")).toBe(true);
+    const dispose = await Effect.runPromise(prepareRecorded(fake));
+    expect(fake.calls.slice(before).every(({ method }) => method === "GET")).toBe(true);
+    expect(await Effect.runPromise(dispose)).toBe(1);
+    expect(fake.volume).toBeUndefined();
+    expect(fake.container).toBeUndefined();
+    expect(await Effect.runPromise(await Effect.runPromise(prepareRecorded(fake)))).toBe(0);
+  });
+
+  test("a version 2 receipt cannot prove the original root even if it contains extra fields", async () => {
+    const fake = makeFakeApi();
+    const key = `${createHash("sha256")
+      .update(JSON.stringify([spec.appId, spec.service, spec.mountKey]))
+      .digest("hex")}.json`;
+    const bucket = await Effect.runPromise(
+      fake.stateStore.open({
+        namespace: "windows-sync-helpers",
+        key,
+        schema: Schema.Unknown,
+        version: 2,
+        codec: "json",
+        mode: 0o600,
+        lock: "advisory",
+      }),
+    );
+    await Effect.runPromise(
+      bucket.set({
+        phase: "claimed",
+        specDigest: "a".repeat(64),
+        volumeNonce: "b".repeat(64),
+        helperNonce: "c".repeat(64),
+        containerId: null,
+        volumeCreatedAt: null,
+        binding: { root: recordedApp.root, appName: spec.appName, image: spec.image },
+      }),
+    );
+    expect(
+      await Effect.runPromise(hasRecordedWindowsSyncBinding(fake.stateStore, recordedApp, recordedTarget)),
+    ).toBe(false);
+    const result = await Effect.runPromise(Effect.result(prepareRecorded(fake)));
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: {
+        message: expect.stringContaining("original project folder"),
+        remediation: expect.stringContaining("--keep-data"),
+      },
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  test("rejects a different root or unbound receipt before native mutation", async () => {
+    for (const candidate of [boundSpec, spec]) {
+      const fake = makeFakeApi();
+      await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, candidate));
+      const before = fake.calls.length;
+      const app =
+        candidate === boundSpec
+          ? { ...recordedApp, root: AbsolutePath.make("C:\\lando-test\\other") }
+          : recordedApp;
+      expect((await Effect.runPromise(Effect.result(prepareRecorded(fake, app))))._tag).toBe("Failure");
+      expect(fake.calls.slice(before)).toEqual([]);
+      expect(fake.volume).toBeDefined();
+    }
+  });
+
+  test("rejects bound receipts through ordinary helper operations at a different app root", async () => {
+    const fake = makeFakeApi();
+    await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, boundSpec));
+    const other = { ...boundSpec, root: "C:\\lando-test\\other" };
+    const offline = hasRecordedWindowsSyncBinding(
+      fake.stateStore,
+      { ...recordedApp, root: AbsolutePath.make(other.root) },
+      recordedTarget,
+    );
+    expect((await Effect.runPromise(Effect.result(offline)))._tag).toBe("Failure");
+    const before = fake.calls.length;
+    expect(
+      (await Effect.runPromise(Effect.result(ensureWindowsSyncHelper(fake.api, fake.stateStore, other))))
+        ._tag,
+    ).toBe("Failure");
+    expect(
+      (await Effect.runPromise(Effect.result(inspectWindowsSyncHelper(fake.api, fake.stateStore, other))))
+        ._tag,
+    ).toBe("Failure");
+    expect(
+      (
+        await Effect.runPromise(
+          Effect.result(removeWindowsSyncHelper(fake.api, fake.stateStore, other, { removeVolume: true })),
+        )
+      )._tag,
+    ).toBe("Failure");
+    expect(fake.calls.slice(before)).toEqual([]);
+  });
+
+  test("refuses an altered receipt generation, a foreign volume label, or new resources after absence", async () => {
+    const fake = makeFakeApi();
+    const absentDisposal = await Effect.runPromise(prepareRecorded(fake));
+    await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, boundSpec));
+    const ownedDisposal = await Effect.runPromise(prepareRecorded(fake));
+    expect((await Effect.runPromise(Effect.result(absentDisposal)))._tag).toBe("Failure");
+    const volume = fake.volume;
+    if (volume === undefined) throw new Error("Expected the prepared volume");
+    const labels = volume.Labels as JsonRecord;
+    const originalNonce = labels["dev.lando.sync.nonce"];
+    labels["dev.lando.sync.nonce"] = "other-nonce";
+    const before = fake.calls.length;
+    expect((await Effect.runPromise(Effect.result(ownedDisposal)))._tag).toBe("Failure");
+    expect(fake.calls.slice(before).every(({ method }) => method === "GET")).toBe(true);
+
+    labels["dev.lando.sync.nonce"] = originalNonce;
+    expect(await Effect.runPromise(ownedDisposal)).toBe(1);
+    await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, boundSpec));
+    const replacement = fake.calls.length;
+    expect((await Effect.runPromise(Effect.result(ownedDisposal)))._tag).toBe("Failure");
+    expect(fake.calls.slice(replacement)).toEqual([]);
+    expect(fake.volume).toBeDefined();
+  });
+
+  test("retries a recorded removal after the helper vanished and refuses a stranded helper without a receipt", async () => {
+    const fake = makeFakeApi();
+    await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, boundSpec));
+    const orphan = clone(fake.container);
+    const disposal = await Effect.runPromise(prepareRecorded(fake));
+    fake.controls.failContainerInspectAfterDelete = true;
+    expect((await Effect.runPromise(Effect.result(disposal)))._tag).toBe("Failure");
+    expect(fake.container).toBeUndefined();
+    expect(fake.volume).toBeDefined();
+    fake.controls.failContainerInspectAfterDelete = false;
+    expect(await Effect.runPromise(await Effect.runPromise(prepareRecorded(fake)))).toBe(1);
+    fake.container = orphan;
+    expect((await Effect.runPromise(Effect.result(prepareRecorded(fake))))._tag).toBe("Failure");
+  });
+});
 
 describe("Windows named-volume sync helper", () => {
   test("creates an owned volume before a persistent isolated helper and reuses both", async () => {
@@ -596,7 +776,7 @@ describe("Windows named-volume sync helper", () => {
         namespace: "windows-sync-helpers",
         key,
         schema: Schema.Struct({ old: Schema.String }),
-        version: 3,
+        version: 4,
         codec: "json",
         mode: 0o600,
         lock: "advisory",
@@ -607,7 +787,7 @@ describe("Windows named-volume sync helper", () => {
     expect(error).toBeInstanceOf(ProviderUnavailableError);
     expect(error.remediation).toMatch(/newer Lando|upgrade/i);
     expect(error.remediation).not.toMatch(/corrupt|remove the|move it aside/i);
-    expect(error.cause).toMatchObject({ reason: "newer-version", storedVersion: 3, supportedVersion: 2 });
+    expect(error.cause).toMatchObject({ reason: "newer-version", storedVersion: 4, supportedVersion: 3 });
     expect(fake.calls).toEqual([]);
   });
 

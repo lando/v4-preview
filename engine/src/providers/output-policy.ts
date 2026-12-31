@@ -58,6 +58,8 @@ export const providerMemberPolicy = {
   removeArtifact: ["lifecycle", "effect"],
   listArtifacts: ["metadata", "effect"],
   inspectAppliedFileSync: ["metadata", "effect"],
+  supportsRecordedFileSyncDisposal: ["lifecycle", "effect"],
+  prepareRecordedFileSyncDisposal: ["lifecycle", "effect"],
   prepareFileSyncTargets: ["lifecycle", "effect"],
   quiesceRetainedFileSync: ["lifecycle", "effect"],
   disposeFileSyncTargets: ["lifecycle", "effect"],

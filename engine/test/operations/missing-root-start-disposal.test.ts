@@ -3,13 +3,14 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { makeLandoPaths } from "@lando/paths";
-import { NoProviderInstalledError } from "@lando/sdk/errors";
+import { NoProviderInstalledError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, type VolumeInfo } from "@lando/sdk/schema";
 import {
   DataMover,
   FileSystem,
   PathsService,
   RuntimeProviderRegistry,
+  type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
@@ -40,6 +41,12 @@ test.each([
   "unavailable",
   "session-mismatch",
   "prepared-volume",
+  "prepared-remove",
+  "prepared-duplicate",
+  "prepared-keep",
+  "prepared-preflight-fails",
+  "prepared-removal-fails",
+  "changed",
 ] as const)("missing-root journal preserves or removes verified targets: volumes=%s", async (volumes) => {
   const harness = await Effect.runPromise(
     recoveryHarness({
@@ -48,6 +55,14 @@ test.each([
     }),
   );
   const calls: string[] = [];
+  const prepared = typeof volumes === "string" && volumes.startsWith("prepared-");
+  const keepData = volumes === false || volumes === "prepared-keep";
+  const providerFailure = new ProviderUnavailableError({
+    providerId: "lando",
+    operation: "dispose-file-sync",
+    message: "Unable to verify the recorded volume.",
+    remediation: "Restore provider access.",
+  });
   const volume = {
     ref: { app: acceleratedPlan.id, store: "test-start-web-app-mount" },
     identity: {
@@ -63,17 +78,42 @@ test.each([
       "dev.lando.sync.mount-key": "app-mount",
     },
   } satisfies VolumeInfo;
+  const prepareRecordedFileSyncDisposal: NonNullable<
+    RuntimeProviderShape["prepareRecordedFileSyncDisposal"]
+  > = (input) =>
+    Effect.gen(function* () {
+      expect(calls).toEqual(["ready"]);
+      expect(harness.calls).toEqual([]);
+      expect(input).toEqual({
+        app,
+        targets: [{ service: "web", mountKey: "app-mount", volumeName: volume.ref.store }],
+      });
+      calls.push("prepare-target");
+      if (volumes === "prepared-preflight-fails") return yield* Effect.fail(providerFailure);
+      return Effect.gen(function* () {
+        expect(harness.calls).toContain("terminate:old");
+        calls.push("dispose-prepared");
+        if (volumes === "prepared-removal-fails") return yield* Effect.fail(providerFailure);
+        return 1;
+      });
+    });
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const bucket = yield* openJournal(app);
       const record = yield* bucket.get;
       if (record === null) return yield* Effect.die("Missing journal fixture");
+      if (volumes === "prepared-duplicate")
+        yield* bucket.set({
+          ...record,
+          targets: [...record.targets, ...record.targets],
+          sessions: [...record.sessions, ...record.sessions],
+        });
       const registry = yield* RuntimeProviderRegistry;
       const provider = yield* registry.select(acceleratedPlan);
       const { fileSyncTargets: _targets, ...genericCapabilities } = provider.capabilities;
       const fs = yield* FileSystem;
-      const receipt = yield* destroyAppAtRoot(app.root, {
-        volumes: volumes !== false,
+      const destroy = destroyAppAtRoot(app.root, {
+        volumes: !keepData,
         yes: true,
       }).pipe(
         Effect.provideService(FileSystem, {
@@ -96,7 +136,7 @@ test.each([
                 id: "lando",
                 capabilities: {
                   ...genericCapabilities,
-                  ...(volumes === "prepared-volume" ? { fileSyncTargets: "prepared-volume" as const } : {}),
+                  ...(prepared ? { fileSyncTargets: "prepared-volume" as const } : {}),
                 },
                 getStatus: Effect.sync(() => ({
                   state: calls.includes("ready") ? ("running" as const) : ("idle" as const),
@@ -104,6 +144,7 @@ test.each([
                 ensureReady: Effect.sync(() => {
                   calls.push("ready");
                 }),
+                ...(prepared && volumes !== "prepared-volume" ? { prepareRecordedFileSyncDisposal } : {}),
                 listVolumes: () =>
                   Effect.sync(() => {
                     if (!calls.includes("ready")) throw new Error("Volume preflight reached idle runtime");
@@ -119,21 +160,45 @@ test.each([
                 removeVolume: () =>
                   Effect.sync(() => {
                     calls.push("remove-target");
-                    return { outcome: "removed" as const };
+                    return volumes === "changed"
+                      ? { outcome: "changed" as const }
+                      : { outcome: "removed" as const };
                   }),
               }),
           }),
         ),
       );
+      const receipt = yield* destroy.pipe(Effect.result);
       return { journal: yield* bucket.get, receipt };
-    }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer)), Effect.result),
+    }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
   );
-  if (typeof volumes === "string" && volumes !== "journal-only") {
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "FileSyncStopError" } });
+  const { journal, receipt } = result;
+  if (volumes === "prepared-preflight-fails" || volumes === "prepared-removal-fails") {
+    expect(receipt).toMatchObject({ _tag: "Failure", failure: providerFailure });
+    expect(journal).not.toBeNull();
+    if (volumes === "prepared-preflight-fails") {
+      expect(harness.calls).toEqual([]);
+      expect(calls).toEqual(["ready", "prepare-target"]);
+    } else {
+      expect(calls).toEqual(["ready", "prepare-target", "dispose-prepared"]);
+    }
+  } else if (volumes === "changed") {
+    expect(receipt).toMatchObject({ _tag: "Success" });
+    expect(calls).toEqual(["ready", "remove-target"]);
+    expect(journal).not.toBeNull();
+  } else if (
+    volumes === "prepared-duplicate" ||
+    volumes === "foreign" ||
+    volumes === "unavailable" ||
+    volumes === "session-mismatch" ||
+    volumes === "prepared-volume"
+  ) {
+    expect(journal).not.toBeNull();
+    expect(receipt).toMatchObject({ _tag: "Failure", failure: { _tag: "FileSyncStopError" } });
     expect(harness.calls).toEqual([]);
     expect(calls).toEqual(["ready"]);
     if (volumes === "prepared-volume")
-      expect(result).toMatchObject({
+      expect(receipt).toMatchObject({
         failure: {
           message:
             "Lando cannot remove this provider's file-sync copies of a deleted app yet (lando). The copies are kept.",
@@ -141,18 +206,24 @@ test.each([
         },
       });
   } else {
-    expect(result._tag).toBe("Success");
-    if (result._tag === "Success") {
-      expect(result.success.journal === null).toBe(volumes !== false);
-      expect(result.success.receipt).toMatchObject({
-        dataVolumesRemoved: volumes !== false,
+    expect(journal === null).toBe(!keepData);
+    expect(receipt).toMatchObject({
+      _tag: "Success",
+      success: {
+        dataVolumesRemoved: !keepData,
         cacheVolumesRemoved: false,
-      });
-    }
+      },
+    });
     expect(harness.calls).toEqual(
-      volumes === "journal-only" ? ["terminate:old"] : ["terminate:old", `destroy:${volumes}`],
+      volumes === "journal-only" ? ["terminate:old"] : ["terminate:old", `destroy:${!keepData}`],
     );
-    expect(calls).toEqual(volumes ? ["ready", "remove-target"] : ["ready"]);
+    expect(calls).toEqual(
+      keepData
+        ? ["ready"]
+        : prepared
+          ? ["ready", "prepare-target", "dispose-prepared"]
+          : ["ready", "remove-target"],
+    );
   }
 });
 
@@ -205,7 +276,7 @@ test("snapshot-only destroy prepares its idle owner before removing native snaps
   expect(preparations).toBe(1);
 });
 
-test.each([false, true, "unavailable"] as const)(
+test.each([false, true, "supported", "unavailable"] as const)(
   "disk journals expose copy removability and completed documents are swept: %s",
   async (prepared) => {
     const root = await mkdtemp(join(tmpdir(), "lando-journal-inventory-"));
@@ -250,8 +321,11 @@ test.each([false, true, "unavailable"] as const)(
                     ...TestRuntimeProvider,
                     capabilities: {
                       ...TestRuntimeProvider.capabilities,
-                      ...(prepared === true ? { fileSyncTargets: "prepared-volume" as const } : {}),
+                      ...(prepared ? { fileSyncTargets: "prepared-volume" as const } : {}),
                     },
+                    ...(prepared === "supported"
+                      ? { prepareRecordedFileSyncDisposal: () => Effect.succeed(Effect.succeed(0)) }
+                      : {}),
                   }),
             ...(prepared === "unavailable"
               ? {
@@ -297,7 +371,7 @@ test.each([false, true, "unavailable"] as const)(
       expect(roots.find((candidate) => candidate.root === appRoot)).toMatchObject({
         root: appRoot,
         journals: [attempt.record],
-        fileSyncCopiesRemovable: !prepared,
+        fileSyncCopiesRemovable: !prepared || prepared === "supported",
       });
       if (prepared === "unavailable")
         expect(missing.scans).toMatchObject([

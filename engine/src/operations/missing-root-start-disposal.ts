@@ -46,8 +46,13 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     const provider = yield* registry.select(ProviderId.make(record.providerId));
     if (provider.id !== record.providerId)
       return yield* Effect.fail(failure("The recorded provider does not match."));
+    const prepared = record.targets.length > 0 && provider.capabilities.fileSyncTargets === "prepared-volume";
     const undeletable =
-      record.targets.length > 0 && provider.capabilities.fileSyncTargets === "prepared-volume";
+      prepared &&
+      (provider.prepareRecordedFileSyncDisposal === undefined ||
+        (options.volumes === "removable" &&
+          provider.supportsRecordedFileSyncDisposal !== undefined &&
+          !(yield* provider.supportsRecordedFileSyncDisposal(recordedApp, record.targets))));
     if (options.volumes === true && undeletable)
       return yield* Effect.fail(
         new FileSyncStopError({
@@ -80,8 +85,32 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
         );
     }
     const removesTargets = options.volumes !== false && !undeletable;
-    const volumes = removesTargets ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
-    const targets = (removesTargets ? record.targets : []).map((target) => ({
+    if (removesTargets && prepared) {
+      // The journal records one target per planned session, including sessions that never started.
+      const names = record.targets.map(({ service, mountKey }) => `${service}/${mountKey}`);
+      if (
+        new Set(names).size !== names.length ||
+        new Set(record.targets.map(({ volumeName }) => volumeName)).size !== names.length ||
+        names.length !== record.sessions.length ||
+        record.sessions.some(({ name }, index) => name !== names[index])
+      )
+        return yield* Effect.fail(failure("The journal's sync targets do not uniquely match its sessions."));
+    }
+    const disposePrepared =
+      removesTargets && prepared && provider.prepareRecordedFileSyncDisposal !== undefined
+        ? yield* provider.prepareRecordedFileSyncDisposal({
+            app: recordedApp,
+            targets: record.targets.map(({ service, mountKey, volumeName }) => ({
+              service,
+              mountKey,
+              volumeName,
+            })),
+          })
+        : undefined;
+    const genericTargets = removesTargets && !prepared ? record.targets : [];
+    const volumes =
+      genericTargets.length > 0 ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
+    const targets = genericTargets.map((target) => ({
       target,
       volume: volumes.find((volume) => volume.identity?.nativeName === target.volumeName),
     }));
@@ -121,6 +150,10 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
       // generation, and a target that reappeared after preflight keeps the journal.
       removeTargets: removesTargets
         ? Effect.gen(function* () {
+            if (disposePrepared !== undefined) {
+              const data = yield* disposePrepared;
+              return { volumesRemoved: { data, cache: 0 }, skipped: [] };
+            }
             let data = 0;
             const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
             for (const { target, volume } of targets) {

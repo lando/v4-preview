@@ -14,7 +14,12 @@ import {
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "./applied-file-sync.ts";
-import { inspectWindowsSyncHelper, removeWindowsSyncHelper } from "./windows-sync-helper.ts";
+import {
+  hasRecordedWindowsSyncBinding,
+  inspectWindowsSyncHelper,
+  prepareRecordedWindowsSyncDisposal,
+  removeWindowsSyncHelper,
+} from "./windows-sync-helper.ts";
 import { quiesceRetainedWindowsSyncWriters } from "./windows-sync-recovery.ts";
 import {
   makeWindowsSyncTargetOperations,
@@ -33,7 +38,12 @@ export interface WindowsFileSyncDeps {
 
 export type WindowsFileSyncProviderContribution = Pick<
   RuntimeProviderShape,
-  "inspectAppliedFileSync" | "prepareFileSyncTargets" | "quiesceRetainedFileSync" | "disposeFileSyncTargets"
+  | "inspectAppliedFileSync"
+  | "prepareFileSyncTargets"
+  | "quiesceRetainedFileSync"
+  | "disposeFileSyncTargets"
+  | "supportsRecordedFileSyncDisposal"
+  | "prepareRecordedFileSyncDisposal"
 >;
 
 export const makeWindowsFileSyncOps = (
@@ -164,6 +174,7 @@ export const makeWindowsFileSyncOps = (
           inspectWindowsSyncHelper(podmanApi, appliedPlanState, {
             appId: String(plan.id),
             appName: plan.name,
+            root: plan.identity?.appRoot ?? plan.root,
             service: String(session.service),
             mountKey: session.mountKey,
             image: windowsSyncImage,
@@ -183,6 +194,12 @@ export const makeWindowsFileSyncOps = (
         const receipts = yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets, disposition);
         return { preparedVolumeNames, ...receipts };
       }),
+      supportsRecordedFileSyncDisposal: (app, targets) =>
+        Effect.forEach(targets, (target) =>
+          hasRecordedWindowsSyncBinding(appliedPlanState, app, target),
+        ).pipe(Effect.map((supported) => supported.every(Boolean))),
+      prepareRecordedFileSyncDisposal: ({ app, targets }) =>
+        prepareRecordedWindowsSyncDisposal(podmanApi, appliedPlanState, ctx, app, targets),
       disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (
         plan: AppPlanBase,
       ) {
@@ -199,6 +216,7 @@ export const makeWindowsFileSyncOps = (
             {
               appId: String(plan.id),
               appName: plan.name,
+              root: plan.identity?.appRoot ?? plan.root,
               service: String(session.service),
               mountKey: session.mountKey,
               image: windowsSyncImage,

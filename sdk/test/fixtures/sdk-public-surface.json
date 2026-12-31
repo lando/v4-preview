@@ -476,6 +476,7 @@
       "planHostChanges?:(options:ProviderSetupInspectOptions) => Effect.Effect<ReadonlyArray<HostChangeProposal>,ProviderError>",
       "platform:HostPlatform",
       "prepareFileSyncTargets?:(plan:AppPlanBase) => Effect.Effect<{ targets:ReadonlyArray<PreparedFileSyncTarget>;},ProviderError>",
+      "prepareRecordedFileSyncDisposal?:(input:{ app:AppRef; targets:ReadonlyArray<{ service:string; mountKey:string; volumeName:string;}>;}) => Effect.Effect<Effect.Effect<number,ProviderError>,ProviderError>",
       "previewApply?:(plan:AppPlan,options:PreviewApplyOptions) => Effect.Effect<Readonly<Record<string,ServiceChangePreview>>,ProviderError>",
       "pullArtifact:(spec:ArtifactPullSpec) => Effect.Effect<PulledArtifact,ProviderError>",
       "quiesceForFileSync?:(target:AppSelector) => Effect.Effect<FileSyncQuiesceResult,ProviderError>",
@@ -497,6 +498,7 @@
       "engineIdentity?:EngineIdentity",
       "setup:(options:ProviderSetupOptions) => Effect.Effect<void,ProviderError|HostChangeApplyError,Scope.Scope>",
       "snapshotVolume:(spec:VolumeSnapshotSpec) => Effect.Effect<VolumeSnapshotRef,ProviderError,Scope.Scope>",
+      "supportsRecordedFileSyncDisposal?:(app:AppRef,targets:ReadonlyArray<{ service:string; mountKey:string }>) => Effect.Effect<boolean,ProviderError>",
       "suspend?:(target:ServiceSelector,identity:ServiceRuntimeIdentity) => Effect.Effect<void,ProviderError>",
       "version:string",
       "waitForExit:(target:ServiceSelector,options?:WaitForExitOptions) => Effect.Effect<ServiceExitResult,ProviderError,Scope.Scope>"
