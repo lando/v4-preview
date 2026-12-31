@@ -1444,6 +1444,10 @@
       }
     },
     {
+      "fixture": "docs/guides/minio/fixtures/authored-build",
+      "digest": "3517a161ceb321b9f4e0b8b11826f870d02222fd4a3685173c0e4475f1600e8b"
+    },
+    {
       "fixture": "docs/guides/minio/fixtures/custom-listeners",
       "digest": "0c2b5f0dc39ba7773e6ecdae9c08f3e0ee94e294d809d7609d048848710e1f39"
     },
