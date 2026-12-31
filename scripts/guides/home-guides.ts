@@ -1514,6 +1514,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
   },
   {
+    feature: "template-full-stack",
+    guide: "templates/full-stack/README.mdx",
+    sources: ["templates/full-stack/template.yml", "templates/full-stack/files/**"],
+  },
+  {
     feature: "template-ghost-theme",
     guide: "templates/ghost-theme/README.mdx",
     sources: ["templates/ghost-theme/template.yml", "templates/ghost-theme/files/**"],
