@@ -8,6 +8,7 @@ import {
   annotateFailureContext,
   annotateFailureRole,
   internalErrorRemediation,
+  mapFailures,
   storagePruneRetryRemediation,
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
@@ -158,6 +159,33 @@ const failureOptions = (
       context: { commandId: "app:exec" },
       rendererMode: "plain",
     }),
+});
+
+test("SIGINT during failure mapping preserves recovery guidance and cleanup roles", async () => {
+  const controller = new AbortController();
+  const io = createBufferedRendererIO();
+  const codes: number[] = [];
+  const primary = { _tag: "InputError", message: "refused", remediation: "Repair input." };
+  const cause = Cause.combine(
+    Cause.fail(primary),
+    annotateFailureRole(Cause.die(new Error("cleanup broke")), "cleanup"),
+  );
+  const operation = Effect.uninterruptible(
+    Effect.gen(function* () {
+      yield* Effect.yieldNow;
+      controller.abort("SIGINT");
+      return yield* Effect.failCause(cause);
+    }),
+  );
+  await runWithRendererHandling(
+    mapFailures(operation, (error) => error),
+    failureOptions(io, controller, codes, "json"),
+  );
+  expect(codes).toEqual([1]);
+  expect(JSON.parse(io.stdout()).error).toMatchObject({
+    ...primary,
+    additionalErrors: [{ _tag: "LandoInternalError", role: "cleanup" }],
+  });
 });
 
 describe("quiet interruption of a command that runs the user's process", () => {

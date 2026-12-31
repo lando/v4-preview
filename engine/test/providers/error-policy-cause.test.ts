@@ -225,3 +225,54 @@ test("native restore forwards the caller's pre-publication check and keeps its f
   expect(forwarded).toBe(beforeCommit);
   expect(exit).toStrictEqual(Exit.fail(secret));
 });
+
+test("a pending abort preserves the redacted provider failure alongside interruption", async () => {
+  const controller = new AbortController();
+  const secret = "provider-interrupt-canary";
+  const error = new ProviderUnavailableError({
+    providerId: "test",
+    operation: "restart",
+    message: secret,
+    remediation: "Retry.",
+  });
+  const provider = withProviderErrorRedaction(
+    {
+      ...TestRuntimeProvider,
+      restart: () =>
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* Effect.yieldNow;
+            controller.abort("SIGINT");
+            return yield* Effect.fail(error);
+          }),
+        ),
+    },
+    createStandaloneRedactor("secrets", { redactionTokens: [secret] }),
+  );
+  const exit = await Effect.runPromiseExit(Effect.scoped(provider.restart(target)), { signal: controller.signal });
+  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
+  expect(exit.cause.reasons.some(Cause.isInterruptReason)).toBe(true);
+  expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
+    kind: "typed",
+    error: { _tag: "ProviderUnavailableError", message: "[redacted]" },
+  });
+});
+
+test("redaction leaves running provider work interruptible", async () => {
+  const controller = new AbortController();
+  const provider = withProviderErrorRedaction(
+    {
+      ...TestRuntimeProvider,
+      restart: () =>
+        Effect.gen(function* () {
+          yield* Effect.yieldNow;
+          yield* Effect.sync(() => controller.abort("SIGINT"));
+          return yield* Effect.die("continued after interrupt");
+        }),
+    },
+    createStandaloneRedactor("secrets"),
+  );
+  const exit = await Effect.runPromiseExit(Effect.scoped(provider.restart(target)), { signal: controller.signal });
+  if (!Exit.isFailure(exit)) throw new Error("Expected interruption");
+  expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+});
