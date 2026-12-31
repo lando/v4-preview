@@ -96,6 +96,26 @@ test("a saved file-sourced service type is not disclosed by lint findings", asyn
   expect(Bun.YAML.parse(await file().text())).toHaveProperty("services.app.type", "quiet-canary");
 });
 
+test("masked impact paths do not broaden which lint warnings a saved edit reports", async () => {
+  await Bun.write(
+    file(),
+    `name: findings\nx-ini: &defaults\n  memory_limit: 128M\nservices:\n${php}    ini:\n      <<: *defaults\n      upload_max_filesize: 256M\n`,
+  );
+  const { value, warnings } = await Effect.runPromise(
+    warned(
+      appConfigSet({
+        cwd: root,
+        key: "x-ini",
+        value: "{memory_limit: 256M}",
+        type: "yaml",
+        redactValue: true,
+      }),
+    ),
+  );
+  expect(value.affectedPaths).toEqual(["x-ini", "services.app.ini"]);
+  expect(warnings).toEqual([]);
+});
+
 test("errors anywhere are reported, warnings only at or under the change", async () => {
   await seed(`${php}    ini:\n      xdebug.mode: develop\n${lowPost}`);
   expect(await set("services.app.environment.A", "b")).toMatchObject([

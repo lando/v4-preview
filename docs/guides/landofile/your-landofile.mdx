@@ -734,7 +734,7 @@ services:
   web: *base
 ```
 
-Run `lando app:config set x-base.image caddy --dry-run`. The line `Also changes services.web.image.` tells you that removing `--dry-run` will change both images. In JSON, `affectedPaths` lists the settings that would change, including the one you set. A local override that keeps its old value isn't listed.
+Run `lando app:config set x-base.image caddy --dry-run`. The line `Also changes services.web.image.` tells you that removing `--dry-run` will change both images. In JSON, `affectedPaths` lists the settings that would change, including the one you set. A local override that keeps its old value isn't listed. With `--value-file`, Lando lists the mapping that receives the value through `<<`, such as `x-copy`, instead of printing keys from your input. It leaves out a path when even the mapping's name would reveal input.
 
 If you try to set `services.web.image` through the alias, Lando suggests a command for the definition only if it can verify that change. If the definition has no ordinary key path, or the proposed change fails validation, use `lando app:config edit`, or edit `.lando.local.yml` by hand when you wrote with `--local`. Don't put `["<<"]` in a write path. To override one inherited value, set the key on the mapping that uses `<<`.
 

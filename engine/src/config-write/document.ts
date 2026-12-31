@@ -89,18 +89,21 @@ export const validateWrite = Effect.fnUntraced(function* <
   },
   baseline?: readonly ValidationIssue[],
 ) {
-  const candidate = validateRevision(document, change.candidate, "candidate");
   const { redactDiagnostics } = change;
-  const evaluated = yield* captureCommandWarnings(
-    redactDiagnostics === undefined
-      ? candidate
-      : candidate.pipe(Effect.provideService(ReplacementPolicyDiagnostics, redactDiagnostics)),
-  );
+  const evaluate = (revision: Revision, role: "candidate" | "baseline") => {
+    const validation = validateRevision(document, revision, role);
+    return captureCommandWarnings(
+      redactDiagnostics === undefined
+        ? validation
+        : validation.pipe(Effect.provideService(ReplacementPolicyDiagnostics, redactDiagnostics)),
+    );
+  };
+  const evaluated = yield* evaluate(change.candidate, "candidate");
   const decoded = evaluated.value;
   const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
   let existing = baseline;
   if (Result.isFailure(decoded) && existing === undefined) {
-    const { value } = yield* captureCommandWarnings(validateRevision(document, change.original, "baseline"));
+    const { value } = yield* evaluate(change.original, "baseline");
     existing = Result.isFailure(value) ? value.failure : [];
   }
   const blocking = blockingIssues(remainingIssues, existing ?? [], change.paths);

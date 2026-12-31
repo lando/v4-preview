@@ -186,7 +186,7 @@ Lando warns once per command about an unknown key, with the closest match when i
 
 You can write a list as `[one, two]`, use `|` or `>` for multiline text, and reuse values with anchors, aliases, and `<<`. Write a populated mapping as an indented block, not an inline JSON object. The only syntax reserved for Landofiles is the `!override` and `!reset` tags.
 
-If validation finds a bad value supplied by an alias, the issue names the setting that received it. Use `lando config set` at the definition to change the shared value. Preview with `--dry-run --format=json`: `affectedPaths` lists each affected setting. Neither `set` nor `unset` can change `hostEvents` indirectly through an anchor.
+If validation finds a bad value supplied by an alias, the issue names the setting that received it. Use `lando config set` at the definition to change the shared value. Preview with `--dry-run --format=json`: `affectedPaths` lists each affected setting. With `--value-file`, Lando lists the mapping that receives the value through `<<` instead of printing keys from your input. It leaves out a path when even the mapping's name would reveal input. Neither `set` nor `unset` can change `hostEvents` indirectly through an anchor.
 
 Double-quoted YAML treats `\t` and `\n` as escapes, so `"C:\temp\new"` becomes a tab and a newline. A backslash that starts no escape, as in `"C:\Users\me"`, is a parse error. Use single quotes (`'C:\temp\new'`) or doubled backslashes (`"C:\\temp\\new"`) for Windows paths. Lando warns at load when a path-like root value decodes with control characters. In `--format=json` that warning has code `LANDO_CONFIG_CONTROL_CHARACTER` and the same `path` and `file` context, and its `remediation` is the quoting fix. The warning never repeats the value.
 

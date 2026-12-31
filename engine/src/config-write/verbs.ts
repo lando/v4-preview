@@ -10,6 +10,7 @@ import {
 import { REDACTED } from "@lando/sdk/secrets";
 import { Effect, Result } from "effect";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
+import { safeSetAffectedPaths } from "./definition-edit.ts";
 import {
   type ConfigDocument,
   persistMutation,
@@ -155,6 +156,10 @@ export const runSetVerb = Effect.fnUntraced(function* <
       const { remainingIssues, blocking } = evaluated;
       baseline = evaluated.baseline;
       if (blocking.length === 0) {
+        const changedPaths = paths.map(formatValidationIssuePath);
+        const affectedPaths = input.redactValue
+          ? safeSetAffectedPaths(paths, path, candidate.value)
+          : changedPaths;
         yield* persistMutation(input, {
           text,
           shouldWrite: changed && !input.dryRun && !preview,
@@ -165,7 +170,8 @@ export const runSetVerb = Effect.fnUntraced(function* <
           key,
           value: input.redactValue ? REDACTED : (yield* SelectionReader)(candidate.next, path, input.masking),
           changed,
-          affectedPaths: paths.map(formatValidationIssuePath),
+          affectedPaths,
+          ...(input.redactValue && { changedPaths }),
           dryRun: input.dryRun,
           ...(input.project && { projection: input.project(evaluated.decoded, path) }),
           ...(remainingIssues.length > 0 ? { remainingIssues } : {}),

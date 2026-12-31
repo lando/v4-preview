@@ -1033,6 +1033,35 @@ variants:
         const dedicated = yield* json(context, 2, `app:config:unset ${note} --value-file -`);
         expect(dedicated.error).toMatchObject({ _tag: "UnknownCliFlagError", flag: "--value-file" });
         expect(yield* read(".lando.yml")).toBe(before);
+
+        // A key the file adds reaches a merge consumer, which is reported as the whole setting.
+        const merged = "name: merged\nx-base: &base\n  keep: one\nx-copy:\n  <<: *base\n  extra: two\n";
+        const cwd = path("merged");
+        yield* Effect.promise(() => mkdir(cwd));
+        yield* write("merged/base.yml", "{keep: one, canaryfield: innocent}\n");
+        const setBase = "app:config set x-base --type yaml --value-file base.yml";
+        for (const format of ["json", "plain"] as const) {
+          yield* write("merged/.lando.yml", merged);
+          for (const dryRun of [true, false]) {
+            const flag = format === "json" ? "--format=json" : "--renderer=plain";
+            const result = yield* context.runCli(`lando ${setBase} ${flag}${dryRun ? " --dry-run" : ""}`, {
+              cwd,
+            });
+            expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+            expect(result.stdout + result.stderr).not.toContain("canaryfield");
+            if (format === "json")
+              expect(JSON.parse(result.stdout).result).toMatchObject({
+                changed: true,
+                dryRun,
+                value: "[redacted]",
+                affectedPaths: ["x-base", "x-copy"],
+              });
+            else expect(result.stdout).toContain("x-copy");
+            if (dryRun) expect(yield* read("merged/.lando.yml")).toBe(merged);
+          }
+          const copy = yield* json(context, 0, "app:config get x-copy", { cwd });
+          expect(copy.result.value).toEqual({ keep: "one", canaryfield: "innocent", extra: "two" });
+        }
       }),
   },
   {

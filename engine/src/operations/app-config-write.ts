@@ -80,6 +80,7 @@ const warnMutationFindings = (
     readonly changed: boolean;
     readonly dryRun: boolean;
     readonly affectedPaths: readonly string[];
+    readonly changedPaths?: readonly string[] | undefined;
     readonly remainingIssues?: readonly ValidationIssue[] | undefined;
     readonly redactValue?: boolean | undefined;
   },
@@ -88,7 +89,7 @@ const warnMutationFindings = (
     ? warnSavedConfigFindings({
         root,
         file,
-        changedPaths: outcome.affectedPaths,
+        changedPaths: outcome.changedPaths ?? outcome.affectedPaths,
         reported: outcome.remainingIssues ?? [],
         redactValue: outcome.redactValue,
       })
