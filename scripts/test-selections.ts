@@ -641,6 +641,17 @@ export const TEST_SELECTIONS = [
     liveProvider: true,
   },
   {
+    id: "mutagen-bump",
+    paths: [
+      "plugins/file-sync-mutagen/test/mutagen-update.test.ts",
+      "plugins/file-sync-mutagen/test/mutagen-archive.test.ts",
+      "plugins/file-sync-mutagen/test/manifest.test.ts",
+      "plugins/file-sync-mutagen/test/provision.test.ts",
+      "plugins/file-sync-mutagen/test/provision-failure.test.ts",
+    ],
+    jobs: [{ workflow: "mutagen-bump.yml", job: "bump" }],
+  },
+  {
     id: "docker-cli-bump",
     paths: [
       "plugins/file-sync-mutagen/test/docker-cli-update.test.ts",
