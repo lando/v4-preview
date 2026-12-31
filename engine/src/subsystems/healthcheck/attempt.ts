@@ -16,6 +16,8 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { type AdmissionError, authorizeHost } from "../../execution/admission.ts";
+import { admittedShellRun } from "../../execution/shell-receiver.ts";
+import { admissionAwareResult } from "../../lifecycle/failure-compensation.ts";
 import { scratchProjectRoot } from "../../scratch-app/identity.ts";
 import { bunShellDialectIssues, describeBunShellIssue } from "../../services/bun-shell-dialect.ts";
 
@@ -122,10 +124,9 @@ export const prepareHealthcheckAttempt = Effect.fnUntraced(function* (input: {
         );
       return {
         rendered: command,
-        run: authorizeHost("host-shell", cwd).pipe(
-          Effect.flatMap((directory) =>
-            shell.run(command, { cwd: directory, capture: true, ...signalOption }),
-          ),
+        run: admittedShellRun(shell)(command, { cwd, capture: true, ...signalOption }).pipe(
+          admissionAwareResult,
+          Effect.flatMap(Effect.fromResult),
           Effect.catchTag("ShellExecError", (error) =>
             error.exitCode === undefined
               ? Effect.fail(hostFailure())

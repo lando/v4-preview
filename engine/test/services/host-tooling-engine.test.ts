@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -12,6 +13,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import {
+  EnvironmentValueResolver,
   type RuntimeProviderShape,
   type ShellCommandOptions,
   ShellRunner,
@@ -20,8 +22,10 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, type Context, Effect, Exit, Layer } from "effect";
+import { Cause, Context, Effect, Exit, Layer } from "effect";
 
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
+import { provideRuntime } from "../../src/runtime/observability.ts";
 import * as HostToolingEngine from "../../src/services/host-tooling-engine";
 import {
   resolveScriptPath,
@@ -273,6 +277,139 @@ describe("HostToolingEngine.layer", () => {
         }
       }
     }
+  });
+
+  for (const denial of [
+    new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." }),
+    new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." }),
+  ]) {
+    test(`blocks injected shell dispatch on ${denial._tag} through a captured runtime`, async () => {
+      const plan = makePlan();
+      const recording = makeRecordingShell();
+      const retained = Context.make(ShellRunner, recording.shell).pipe(
+        Context.add(ExecutionAdmission, {
+          authorizeSecret: () => Effect.void,
+          authorizeHost: (_kind, cwd) => Effect.succeed(cwd),
+        }),
+      );
+      const work = Effect.flatMap(ShellRunner, (shell) =>
+        runHostToolingWith(
+          shell,
+          { tool: "fixture", cwd: plan.root, commands: [["sh", "-c", "first", "lando-tooling"]] },
+          plan,
+          stubProvider,
+        ),
+      );
+      const error = await Effect.runPromise(
+        provideRuntime(work, retained).pipe(
+          Effect.provideService(ExecutionAdmission, {
+            authorizeSecret: () => Effect.void,
+            authorizeHost: () => Effect.fail(denial),
+          }),
+          Effect.flip,
+        ),
+      );
+      expect(recording.calls()).toEqual([]);
+      expect(error).toBe(denial);
+    });
+
+    test(`preserves injected ${denial._tag} and stops before the next shell step`, async () => {
+      let calls = 0;
+      const shell = ShellRunner.of({
+        ...makeRecordingShell().shell,
+        exec: () =>
+          Effect.suspend(() => {
+            calls++;
+            return Effect.fail(denial);
+          }),
+      });
+      const invocation: ToolingInvocation = {
+        tool: "fixture",
+        commands: [
+          ["sh", "-c", "first", "lando-tooling"],
+          ["sh", "-c", "next", "lando-tooling"],
+        ],
+      };
+      const error = await Effect.runPromise(
+        Effect.flip(runHostToolingWith(shell, invocation, makePlan(), stubProvider)),
+      );
+      expect(error).toBe(denial);
+      expect(calls).toBe(1);
+    });
+  }
+
+  test("blocks injected shell work before a denied argv sibling or environment access", async () => {
+    const plan = makePlan();
+    const recording = makeRecordingShell();
+    const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check permissions." });
+    let opened = 0;
+    const exit = await Effect.runPromiseExit(
+      runHostToolingWithEffect(
+        recording.shell,
+        {
+          tool: "fixture",
+          cwd: plan.root,
+          commands: [["sh", "-c", "first", "lando-tooling"], ["second"]],
+        },
+        plan,
+        stubProvider,
+      ).pipe(
+        Effect.provideService(ExecutionAdmission, {
+          authorizeSecret: () => Effect.void,
+          authorizeHost: (kind, cwd) => (kind === "host-shell" ? Effect.succeed(cwd) : Effect.fail(denied)),
+        }),
+        Effect.provideService(EnvironmentValueResolver, {
+          openSession: () => {
+            opened++;
+            return Effect.die("Unexpected session");
+          },
+        }),
+      ),
+    );
+    expect(recording.calls()).toEqual([]);
+    expect(opened).toBe(0);
+    if (Exit.isSuccess(exit)) throw new Error("Expected denial");
+    expect(Cause.squash(exit.cause)).toBe(denied);
+  });
+
+  test("rechecks the current invocation for each injected shell step and uses the authorized directory", async () => {
+    const root = process.platform === "win32" ? "C:/fixture" : "/fixture";
+    const canonical = join(root, "canonical");
+    const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." });
+    let open = true;
+    const calls: unknown[] = [];
+    const shell = ShellRunner.of({
+      ...makeRecordingShell().shell,
+      exec: (source, options) => {
+        calls.push([source, options?.cwd]);
+        open = false;
+        return Effect.succeed({ exitCode: 0, stdout: "", stderr: "" });
+      },
+    });
+    const work = runHostToolingWith(
+      shell,
+      {
+        tool: "fixture",
+        cwd: root,
+        commands: [
+          ["sh", "-c", "first", "lando-tooling"],
+          ["sh", "-c", "second", "lando-tooling"],
+        ],
+      },
+      makePlan(),
+      stubProvider,
+    );
+    const exit = await Effect.runPromiseExit(
+      work.pipe(
+        Effect.provideService(ExecutionAdmission, {
+          authorizeSecret: () => Effect.void,
+          authorizeHost: () => (open ? Effect.succeed(canonical) : Effect.fail(closed)),
+        }),
+      ),
+    );
+    expect(calls).toEqual([["first", canonical]]);
+    if (Exit.isSuccess(exit)) throw new Error("Expected session closure");
+    expect(Cause.squash(exit.cause)).toBe(closed);
   });
 
   test("decodes commands-only normalized sh -c arrays into structural shell without spawning sh", async () => {
@@ -584,6 +721,22 @@ describe("runHostScript", () => {
 });
 
 describe("selected script runner", () => {
+  test("an admitted cwd cannot grant a staged script to an injected runner", async () => {
+    const recording = makeRecordingShell();
+    const result = await Effect.runPromise(
+      runHostScriptEffect("never-read", [], { cwd: makePlan().root }).pipe(
+        Effect.provideService(ShellRunner, recording.shell),
+        Effect.provideService(ExecutionAdmission, {
+          authorizeSecret: () => Effect.void,
+          authorizeHost: (_kind, cwd) => Effect.succeed(cwd),
+        }),
+        Effect.flip,
+      ),
+    );
+    expect(result).toBeInstanceOf(ExecutionPolicyError);
+    expect(recording.runScriptCalls()).toEqual([]);
+  });
+
   test("uses the injected ShellRunner.runScript after containment", async () => {
     const base = await mkdtemp(join(tmpdir(), "lando-host-run-script-inject-"));
     try {

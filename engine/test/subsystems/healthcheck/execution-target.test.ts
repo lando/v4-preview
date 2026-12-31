@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { mergeFailure } from "@lando/sdk/command-result";
 import { ExecutionPolicyError, ExecutionSessionClosedError, ShellExecError } from "@lando/sdk/errors";
 import { AbsolutePath, ContainerUser, ServiceName } from "@lando/sdk/schema";
 import { EventService, type LandoEvent, StreamFrameSink } from "@lando/sdk/services";
@@ -132,6 +133,40 @@ test("host argv preserves every argument and never invokes provider exec", async
   expect(result.healthy).toBe(true);
   expect(seen).toEqual([{ cmd: "probe", args: command.slice(1), cwd: plan.root, capture: true }]);
   expect(fake.calls).toHaveLength(0);
+});
+
+test("a mixed shell exit and session refusal stops readiness without retry", async () => {
+  const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." });
+  const exit = new ShellExecError({
+    command: "probe",
+    message: "Not ready.",
+    remediation: "Retry.",
+    exitCode: 1,
+  });
+  let calls = 0;
+  const runner = makeHealthcheckRunner({
+    ...execSequence([0]),
+    runners: {
+      shell: {
+        run: () =>
+          Effect.suspend(() => {
+            calls++;
+            return Effect.failCause(mergeFailure(Cause.fail(exit), Cause.fail(closed), "cleanup"));
+          }),
+      },
+    },
+  });
+  const outcome = await Effect.runPromiseExit(
+    runner.run(
+      { ...commandPlan("probe", { retries: 3, intervalSeconds: 0 }), executionTarget: "host" },
+      plan.id,
+      web,
+      plan,
+    ),
+  );
+  expect(calls).toBe(1);
+  if (Exit.isSuccess(outcome)) throw new Error("Expected refusal");
+  expect(Cause.squash(outcome.cause)).toBe(closed);
 });
 
 test("host shell exit failure is normal probe evidence with its real exit and stderr", async () => {

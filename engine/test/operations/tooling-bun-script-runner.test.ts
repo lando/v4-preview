@@ -1,10 +1,35 @@
 import { expect, test } from "bun:test";
-import { ShellExecError } from "@lando/sdk/errors";
-import { ShellRunner } from "@lando/sdk/services";
+import { ExecutionPolicyError, ShellExecError } from "@lando/sdk/errors";
+import { EnvironmentValueResolver, ShellRunner } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import { runBunShellTooling } from "../../src/operations/tooling-bun-script.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
 import { approvedScriptFixture, withBunScript } from "./tooling-bun-script-support.ts";
+
+test("a private shell decision rejects file-backed tooling before opening its environment", async () => {
+  await withBunScript("# ---\n# desc: Runner probe\n# ---\nprintf should-not-run\n", async (root) => {
+    let sessions = 0;
+    const exit = await Effect.runPromiseExit(
+      runBunShellTooling({ name: "probe" }, root).pipe(
+        Effect.provideService(ExecutionAdmission, {
+          authorizeSecret: () => Effect.void,
+          authorizeHost: (_kind, cwd) => Effect.succeed(cwd),
+        }),
+        Effect.provideService(EnvironmentValueResolver, {
+          openSession: () => {
+            sessions++;
+            return Effect.die("Unexpected session");
+          },
+        }),
+        Effect.provide(approvedScriptFixture(root)),
+      ),
+    );
+    expect(sessions).toBe(0);
+    if (Exit.isSuccess(exit)) throw new Error("Expected refusal");
+    expect(Cause.squash(exit.cause)).toBeInstanceOf(ExecutionPolicyError);
+  });
+});
 
 test("script-backed tooling reports remediation when the selected ShellRunner is absent", async () => {
   await withBunScript("# ---\n# desc: Runner probe\n# ---\nprintf should-not-run\n", async (root) => {

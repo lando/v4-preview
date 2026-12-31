@@ -1,5 +1,7 @@
 import { Context, type Effect, type Scope, type Stream } from "effect";
 import type {
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   PrivilegeError,
   ProcessExecError,
   ProcessTimeoutError,
@@ -148,18 +150,21 @@ export class ShellRunner extends Context.Service<
     readonly exec: (
       command: string,
       options?: ShellCommandOptions,
-    ) => Effect.Effect<ProcessResult, ShellExecError>;
+    ) => Effect.Effect<ProcessResult, ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError>;
     readonly run: (
       command: string,
       options?: ShellCommandOptions,
-    ) => Effect.Effect<ProcessResult, ShellExecError>;
+    ) => Effect.Effect<ProcessResult, ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError>;
     readonly runScript: (
       path: string,
       options?: ShellScriptOptions,
-    ) => Effect.Effect<ProcessResult, ShellExecError>;
+    ) => Effect.Effect<ProcessResult, ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError>;
     readonly interactive: (
       spec: ShellInteractiveSpec,
-    ) => Effect.Effect<ShellInteractiveResult, ShellExecError>;
+    ) => Effect.Effect<
+      ShellInteractiveResult,
+      ShellExecError | ExecutionPolicyError | ExecutionSessionClosedError
+    >;
   }
 >()("@lando/core/ShellRunner") {}
 
