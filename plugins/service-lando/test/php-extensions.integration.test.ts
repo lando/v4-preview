@@ -65,7 +65,7 @@ echo json_encode([
         truncated: null,
         "unknown class": "__PHP_Incomplete_Class",
         timestamp: "2024-01-15T12:00:00Z",
-        // No server listens there. Naming the path proves the handler read PHP's string.
+        // No server listens there, so the handler has to fail. It must not take PHP down with it.
         session: "Failed to create session ID: memcached (path: 127.0.0.1:1)",
       });
     } finally {
