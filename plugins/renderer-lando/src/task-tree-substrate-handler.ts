@@ -53,13 +53,14 @@ export const makeTaskTreeSubstrateHandler = (
         else renderFooter();
         return;
       }
-      if (
-        event._tag === "task.tree.complete" &&
-        result.completedLines.length > 0 &&
-        viewModel.frameLines().length === 0
-      ) {
-        controller.setFooter(result.completedLines);
-        controller.setFooter([]);
+      if (result.completedLines.length > 0) {
+        if (event._tag === "task.tree.complete" && viewModel.frameLines().length > 0) {
+          controller.commitScrollback(`${result.completedLines.join("\n")}\n`);
+        } else {
+          controller.setFooter(result.completedLines);
+          controller.setFooter([]);
+          if (event._tag === "task.tree.start") renderFooter();
+        }
         return;
       }
       renderFooter();
@@ -89,6 +90,14 @@ export const makeTaskTreeSubstrateHandler = (
     renderFooter,
     openSession,
     closeSession,
-    dispose: () => viewModel.dispose(),
+    dispose: async () => {
+      const expanded = viewModel.expandedTaskId !== undefined;
+      const lines = viewModel.takeExpandedCompletion();
+      viewModel.dispose();
+      if (lines.length === 0) return;
+      if (expanded) await controller.exitFullTail();
+      controller.setFooter(lines);
+      controller.setFooter([]);
+    },
   };
 };

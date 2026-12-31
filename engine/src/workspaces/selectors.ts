@@ -21,6 +21,13 @@ export const currentRequestIn = (state: TargetState, item: TargetWorkspace) =>
       request.result.generation === item.generation,
   );
 
+/** A waiting stop can be newer than the removal that still owns this generation. */
+export const activeRemovalId = (state: TargetState | null, workspaceId: string) => {
+  const item = state && workspaceIn(state, workspaceId);
+  const intent = state && item && currentRequestIn(state, item)?.intent;
+  return intent?.method === "remove" ? intent.requestId : undefined;
+};
+
 export const allowedScope = (access: ScopeAccess, scope: WorkspaceScope, retirement: boolean) =>
   sameScope(access.scope, scope) ||
   (retirement && access.origin.origin === "native" && access.origin.surface === "cli");

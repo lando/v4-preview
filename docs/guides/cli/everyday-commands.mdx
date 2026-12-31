@@ -336,8 +336,13 @@ copies of mounted files. Even after you delete the folder, pruning leaves those
 workers and copies alone. They don't count as leftovers or prevent Lando from
 clearing the app's command cache.
 
-If the report says Lando cannot remove a provider's file-sync copies of a deleted
-app yet, run `lando apps:gc --prune` without `--volumes`. It removes everything
+On Windows, the managed provider checks that each sync volume and helper
+belongs to the deleted project before removing it. Older ownership records
+may lack the project path. If Lando cannot verify ownership, it stops cleanup
+for that folder.
+
+If ownership is uncertain or the report says Lando cannot remove a provider's
+file-sync copies of a deleted app yet, run `lando apps:gc --prune` without `--volumes`. It removes everything
 else selected by your flags and keeps data volumes, file-sync copies, and their
 ownership journals. Requesting `--volumes` fails that root before deletion.
 Otherwise, add `--volumes` to delete data volumes and file-sync copies

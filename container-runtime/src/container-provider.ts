@@ -236,7 +236,15 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const planState = makeProviderPlanState({
     ...client,
     ctx,
-    userDataRoot: options.userDataRoot,
+    // The planner stamps the resolved installation path. On Windows a configured
+    // drive path can still contain forward slashes. Convert only those separators
+    // on our side, leaving native labels and adoption receipts exact.
+    userDataRoot:
+      platform === "win32" &&
+      options.userDataRoot !== undefined &&
+      /^[A-Za-z]:[\\/]/u.test(options.userDataRoot)
+        ? options.userDataRoot.replaceAll("/", "\\")
+        : options.userDataRoot,
     providerName: options.providerName,
     capabilities,
     volumeCreationLabels: dialect.volumeCreationLabels,

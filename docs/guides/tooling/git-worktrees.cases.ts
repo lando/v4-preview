@@ -39,6 +39,7 @@ import { checkpointExperiments, seededWorktrees } from "./git-worktrees-seeded-c
 import {
   smallWorkspaceClaim,
   workspaceApprovalRequired,
+  workspaceExportPatch,
   workspaceFetchCommits,
   workspaceFetchShallow,
   workspaceList,
@@ -563,6 +564,15 @@ export const cases: readonly GuideCase[] = [
     tags: ["workspace", "git"],
     layer: "scenario",
     run: workspaceStartRedirected,
+  },
+  {
+    id: "workspace-export-patch",
+    reason:
+      "Only a stopped workspace can export a tracked patch. The receipt identifies omitted files and the patch applies to the project base.",
+    tags: ["workspace", "git"],
+    layer: "scenario",
+    platforms: ["linux"],
+    run: workspaceExportPatch,
   },
   {
     id: "workspace-fetch-commits",

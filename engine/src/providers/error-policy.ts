@@ -32,6 +32,8 @@ export const withProviderErrorRedaction = (
     openAgentSocketBridge,
     inspectAppliedFileSync,
     prepareFileSyncTargets,
+    inspectRecordedFileSyncDisposal,
+    prepareRecordedFileSyncDisposal,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
     previewApply,
@@ -106,6 +108,18 @@ export const withProviderErrorRedaction = (
     ...(prepareFileSyncTargets === undefined
       ? {}
       : { prepareFileSyncTargets: (plan) => effect(prepareFileSyncTargets.call(runtime, plan)) }),
+    ...(inspectRecordedFileSyncDisposal === undefined
+      ? {}
+      : {
+          inspectRecordedFileSyncDisposal: (app, targets, runtimeObserved) =>
+            effect(inspectRecordedFileSyncDisposal.call(runtime, app, targets, runtimeObserved)),
+        }),
+    ...(prepareRecordedFileSyncDisposal === undefined
+      ? {}
+      : {
+          prepareRecordedFileSyncDisposal: (input) =>
+            effect(prepareRecordedFileSyncDisposal.call(runtime, input)).pipe(Effect.map(effect)),
+        }),
     ...(quiesceRetainedFileSync === undefined
       ? {}
       : { quiesceRetainedFileSync: (input) => effect(quiesceRetainedFileSync.call(runtime, input)) }),

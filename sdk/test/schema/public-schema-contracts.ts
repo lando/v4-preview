@@ -56,6 +56,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   TunnelSession: "sdk/test/schema/tunnel.test.ts",
   WorkspaceAction: "sdk/test/schema/workspace.test.ts",
   WorkspaceClaim: "sdk/test/schema/workspace.test.ts",
+  WorkspaceExport: "sdk/test/schema/workspace.test.ts",
   WorkspaceFetch: "sdk/test/schema/workspace.test.ts",
   WorkspaceHeadroom: "sdk/test/schema/workspace.test.ts",
   WorkspaceInfo: "sdk/test/schema/workspace.test.ts",
@@ -215,6 +216,15 @@ const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
     reason: "learn-outcome",
   },
   WorkspaceClaim: { cpus: 1, memoryBytes: 268_435_456, enforcement: "pending" },
+  WorkspaceExport: {
+    path: "/tmp/workspace.patch",
+    sha256: "a".repeat(64),
+    baseCommit: "b".repeat(40),
+    headCommit: "c".repeat(40),
+    bytes: 123,
+    complete: true,
+    omitted: [],
+  },
   WorkspaceFetch: {
     workspaceId: "ws_1",
     baseCommit: "a".repeat(40),

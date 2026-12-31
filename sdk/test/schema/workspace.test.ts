@@ -10,6 +10,7 @@ import {
 import {
   WorkspaceAction,
   WorkspaceClaim,
+  WorkspaceExport,
   WorkspaceFetch,
   WorkspaceInfo,
   type WorkspaceReceipt,
@@ -55,6 +56,31 @@ describe("workspace fetch contract", () => {
     expect(accepts(silent)).toBe(false);
     expect(accepts({ ...fetched, previousCommit: commit.slice(0, 7) })).toBe(false);
   });
+});
+
+test("a workspace export carries file integrity and omissions without patch bytes", () => {
+  const accepts = (value: unknown) =>
+    Result.isSuccess(Schema.decodeUnknownResult(WorkspaceExport, strict)(value));
+  const exported = {
+    path: "/tmp/workspace.patch",
+    sha256: "a".repeat(64),
+    baseCommit: "b".repeat(40),
+    headCommit: "c".repeat(40),
+    bytes: 123,
+    complete: false,
+    omitted: [
+      { path: "notes.txt", reason: "untracked" },
+      { path: "vendor/", reason: "ignored" },
+    ],
+  } satisfies WorkspaceExport;
+  expect(accepts(exported)).toBe(true);
+  expect(accepts({ ...exported, complete: true, omitted: [], bytes: 0 })).toBe(true);
+  expect(accepts({ ...exported, path: "" })).toBe(false);
+  expect(accepts({ ...exported, sha256: "short" })).toBe(false);
+  expect(accepts({ ...exported, headCommit: "c".repeat(7) })).toBe(false);
+  expect(accepts({ ...exported, bytes: -1 })).toBe(false);
+  expect(accepts({ ...exported, omitted: [{ path: "notes.txt", reason: "tracked" }] })).toBe(false);
+  expect(accepts({ ...exported, patch: "raw diff" })).toBe(false);
 });
 
 test("a removal always says what it deleted and what it kept", () => {

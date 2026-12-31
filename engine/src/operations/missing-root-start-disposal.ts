@@ -60,8 +60,16 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     const idleMarkerStorage = stopWithMarker && (options.idleStop === "observed" || status?.state === "idle");
     const verifyStorage = verifyFileSyncStorage(provider, { ...record, source: "journal" });
     const observedStorage = idleMarkerStorage ? undefined : yield* verifyStorage;
+    const prepared = record.targets.length > 0 && provider.capabilities.fileSyncTargets === "prepared-volume";
     const undeletable =
-      record.targets.length > 0 && provider.capabilities.fileSyncTargets === "prepared-volume";
+      prepared &&
+      (provider.prepareRecordedFileSyncDisposal === undefined ||
+        (options.volumes === "removable" &&
+          provider.inspectRecordedFileSyncDisposal !== undefined &&
+          !(yield* withFileSyncStorage(
+            observedStorage,
+            provider.inspectRecordedFileSyncDisposal(recordedApp, record.targets, false),
+          )).supported));
     if (options.volumes === true && undeletable)
       return yield* Effect.fail(
         new FileSyncStopError({
@@ -98,8 +106,59 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     }
     const storage = idleMarkerStorage && sessions.length > 0 ? yield* verifyStorage : observedStorage;
     const removesTargets = options.volumes !== false && !undeletable;
-    const volumes = removesTargets ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
-    const targets = (removesTargets ? record.targets : []).map((target) => ({
+    if (removesTargets && prepared) {
+      // The journal records one target per planned session, including sessions that never started.
+      const names = record.targets.map(({ service, mountKey }) => `${service}/${mountKey}`);
+      if (
+        new Set(names).size !== names.length ||
+        new Set(record.targets.map(({ volumeName }) => volumeName)).size !== names.length ||
+        names.length !== record.sessions.length ||
+        record.sessions.some(({ name }, index) => name !== names[index])
+      )
+        return yield* Effect.fail(failure("The journal's sync targets do not uniquely match its sessions."));
+    }
+    const disposePrepared =
+      removesTargets && prepared && provider.prepareRecordedFileSyncDisposal !== undefined
+        ? yield* withFileSyncStorage(
+            storage,
+            provider.prepareRecordedFileSyncDisposal({
+              app: recordedApp,
+              targets: record.targets.map(({ service, mountKey, volumeName }) => ({
+                service,
+                mountKey,
+                volumeName,
+              })),
+            }),
+          )
+        : undefined;
+    // A stop while the folder existed may already have flushed and paused this
+    // app. Direct session termination is then forbidden. Resume its app disposal
+    // without ever trying to flush into the missing folder.
+    const lifecycle = prepared && !idleMarkerStorage ? engine.appLifecycle : undefined;
+    const phase =
+      lifecycle === undefined
+        ? undefined
+        : yield* withFileSyncStorage(storage, lifecycle.disposalPhase(recordedApp));
+    const disposing = phase === "drained" || phase === "disposing";
+    // Keep paused sessions restartable with the retained copies and journal.
+    const terminate =
+      disposing && lifecycle !== undefined
+        ? removesTargets
+          ? withFileSyncStorage(storage, lifecycle.dispose(recordedApp))
+          : Effect.void
+        : Effect.forEach(
+            sessions,
+            (session) =>
+              withFileSyncStorage(
+                storage,
+                Effect.suspend(() => engine.terminateSession(session.ref)),
+              ),
+            { discard: true },
+          );
+    const genericTargets = removesTargets && !prepared ? record.targets : [];
+    const volumes =
+      genericTargets.length > 0 ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
+    const targets = genericTargets.map((target) => ({
       target,
       volume: volumes.find((volume) => volume.identity?.nativeName === target.volumeName),
     }));
@@ -133,22 +192,23 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
       idleMarkerStorage,
       checkStorage: storage?.check ?? Effect.void,
       kept: options.volumes === "removable" && undeletable ? record : undefined,
-      terminate: withFileSyncStorage(
-        storage,
-        Effect.forEach(
-          sessions,
-          (session) =>
-            (storage?.check ?? Effect.void).pipe(Effect.andThen(() => engine.terminateSession(session.ref))),
-          { discard: true },
-        ),
-      ),
-      // Owned and orphan cleanup run first and may already have deleted a listed target, so
-      // re-observe every target and skip only explicit absence; removeVolume still pins the
-      // generation, and a target that reappeared after preflight keeps the journal.
+      terminate,
       removeTargets: removesTargets
         ? withFileSyncStorage(
             storage,
             Effect.gen(function* () {
+              if (disposePrepared !== undefined) {
+                const data = yield* disposePrepared;
+                if (disposing && lifecycle !== undefined)
+                  yield* withFileSyncStorage(storage, lifecycle.completeDisposal(recordedApp));
+                // Keep the journal available for retry until the engine settles.
+                const forgetDisposal = lifecycle?.forgetDisposal;
+                if (forgetDisposal !== undefined && (disposing || phase === "completed"))
+                  yield* withFileSyncStorage(storage, forgetDisposal(recordedApp));
+                return { volumesRemoved: { data, cache: 0 }, skipped: [] };
+              }
+              // Owned and orphan cleanup can delete a target first. Skip only verified absence;
+              // removeVolume pins the generation if the target is still present.
               let data = 0;
               const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
               for (const { target, volume } of targets) {

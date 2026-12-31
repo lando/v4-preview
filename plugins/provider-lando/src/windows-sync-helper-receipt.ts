@@ -6,11 +6,21 @@ import { defineTransitions, illegalTransitionMessage, planTransition } from "@la
 import { storeErrorRemediation } from "@lando/state-store";
 import { Effect, Schema } from "effect";
 
-const identity = {
+const binding = Schema.Struct({
+  root: Schema.NonEmptyString,
+  appName: Schema.NonEmptyString,
+  image: Schema.NonEmptyString,
+  owner: Schema.optionalKey(Schema.String),
+  group: Schema.optionalKey(Schema.String),
+});
+
+const fingerprints = {
   specDigest: Schema.String,
   volumeNonce: Schema.String,
   helperNonce: Schema.String,
 };
+// Only new claims can establish the original project folder.
+const identity = { ...fingerprints, binding: Schema.optionalKey(binding) };
 export const WindowsSyncHelperReceipt = Schema.Union([
   Schema.Struct({
     ...identity,
@@ -38,10 +48,10 @@ export const WindowsSyncHelperReceipt = Schema.Union([
   }),
 ]);
 export type Receipt = typeof WindowsSyncHelperReceipt.Type;
-export const WINDOWS_SYNC_HELPER_RECEIPT_VERSION = 2;
+export const WINDOWS_SYNC_HELPER_RECEIPT_VERSION = 3;
 
 const legacyReceipt = Schema.Struct({
-  ...identity,
+  ...fingerprints,
   volumeCreatedAt: Schema.NullOr(Schema.String),
   containerId: Schema.NullOr(Schema.String),
   removing: Schema.optionalKey(Schema.Boolean),
@@ -61,6 +71,10 @@ export const receiptFailure = (message: string, cause?: unknown) =>
 
 const migrateReceipt = (raw: unknown, fromVersion: number): Receipt => {
   // Store refuses newer envelopes before calling this migrator; only older unsupported stamps reach here.
+  if (fromVersion === 2) {
+    const { binding: _binding, ...unbound } = Schema.decodeUnknownSync(WindowsSyncHelperReceipt)(raw);
+    return unbound;
+  }
   if (fromVersion !== 1)
     throw receiptFailure("The sync helper ownership receipt has an unsupported older version.");
   const old = Schema.decodeUnknownSync(legacyReceipt)(raw);
@@ -93,6 +107,7 @@ type ReceiptOperation =
       readonly specDigest: string;
       readonly volumeNonce: string;
       readonly helperNonce: string;
+      readonly binding?: typeof binding.Type;
     }
   | { readonly operation: "record-volume"; readonly volumeCreatedAt: string }
   | { readonly operation: "record-helper"; readonly containerId: string }

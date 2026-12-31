@@ -100,6 +100,7 @@ export const prepareWindowsSyncTargets = Effect.fn("ProviderLando.prepareWindows
     const spec: WindowsSyncHelperSpec = {
       appId: String(plan.id),
       appName: plan.name,
+      root: plan.identity?.appRoot ?? plan.root,
       service: String(session.service),
       mountKey: session.mountKey,
       image,
