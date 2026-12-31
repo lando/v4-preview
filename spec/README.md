@@ -82,7 +82,7 @@ If you are looking for a public surface or policy:
 | `EventService` operations and history | 03 | §11.1 |
 | Event payload schema family | 03 | §11.2 |
 | Subscriber priority, selectors, and factories | 03 | §11.3 |
-| Standard lifecycle sequence, hot-path events, and subscriber failures | 03 | §11.4 + §11.5 + §11.6 |
+| Standard lifecycle sequence, hot-path events, subscriber failures and `LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE` | 03 | §11.4 + §11.5 + §11.6 |
 | Replaceable abstractions, including endpoint declaration and route filter contributions | 04 | §4.2 |
 | Implementation selection precedence | 04 | §4.3 |
 | Plugin manifest contribution registration | 04 | §4.4 |
