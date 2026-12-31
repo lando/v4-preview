@@ -1,5 +1,5 @@
 import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
-import { Effect, Result } from "effect";
+import { Cause, Effect, Result } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import { makePurgeCandidates, purgeKinds } from "./data-root-purge-candidates.ts";
 import { makeDataRootPurgeImages } from "./data-root-purge-images.ts";
@@ -49,7 +49,17 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
   );
   if (Result.isFailure(probe) || !isSuccessStatus(probe.success.status)) {
     const reason = Result.isFailure(probe) ? probe.failure.message : `HTTP ${probe.success.status}`;
-    return { kind: "skipped" as const, endpoint, reason };
+    const pingFailure = Result.isSuccess(probe)
+      ? ("http-error" as const)
+      : Cause.isTimeoutError(probe.failure)
+        ? ("timeout" as const)
+        : ("request-failed" as const);
+    return {
+      kind: "skipped",
+      endpoint,
+      reason,
+      proofFailure: { provider: ctx.providerId, probe: "/_ping", reason: pingFailure },
+    } as const;
   }
 
   const invalid = (message: string) => missingRequest(ctx, operation, message);

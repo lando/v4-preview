@@ -304,6 +304,7 @@ export const makePrepareUninstallCleanup =
               inspection: {
                 status: "skipped",
                 reason: found.reason,
+                ...(found.proofFailure && { proofFailure: found.proofFailure }),
                 ...(found.probeAnswered === undefined ? {} : { probeAnswered: found.probeAnswered }),
               },
             },
@@ -400,6 +401,7 @@ export const makePrepareUninstallCleanup =
             ...(receipt.outsideScope === 0 ? {} : { outsideScope: receipt.outsideScope }),
             result: {
               action: "swept",
+              ...(receipt.proofFailure && { proofFailure: receipt.proofFailure }),
               removed: [...receipt.removed],
               retained: [...receipt.retained],
               failed: [...receipt.failed],
