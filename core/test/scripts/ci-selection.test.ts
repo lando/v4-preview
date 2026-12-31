@@ -705,7 +705,9 @@ describe("CI selection", () => {
                 name: Schema.optional(Schema.String),
                 run: Schema.optional(Schema.String),
                 if: Schema.optional(Schema.String),
-                "timeout-minutes": Schema.optional(Schema.Number),
+                "timeout-minutes": Schema.optional(
+                  Schema.Union([Schema.Number, Schema.String.check(Schema.isPattern(/^\$\{\{.+\}\}$/u))]),
+                ),
               }),
             ),
           }),
