@@ -15,6 +15,8 @@ export const hostProxyUnavailableReason =
 export const hostProxyNoTargetReason =
   "Provider declares no host-proxy Linux container target; host-proxy runLando is disabled.";
 
+export const hostProxyWorkspaceReason = "The app is a workspace; host-proxy runLando is disabled.";
+
 export const hostProxyPlanExtension = (plan: AppPlanBase): HostProxyPlanExtension | undefined => {
   const extension = plan.extensions[HOST_PROXY_PLAN_EXTENSION_KEY];
   if (typeof extension !== "object" || extension === null || Array.isArray(extension)) return undefined;

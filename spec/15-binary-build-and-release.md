@@ -58,7 +58,7 @@ The deprecation gate runs immediately after codegen. For Lando-owned surfaces, i
 | `compose-fixture-manifest` | Compose fixtures | Fixture rejection manifest | Derived drift and fixture tests |
 | `bundled-recipes` | Recipe ship list and manifests | Static recipe index; target embedded recipe assets | Derived drift and recipe tests |
 | `bundled-templates` | Template ship list and `templates/*/template.yml` | Static template index and embedded template trees | Derived drift and template tests |
-| `schema-snapshot` | Public schema, command-result, and bundled-manifest registries | Schema artifacts, references, fixtures, package mirrors | Derived regeneration and schema compatibility |
+| `schema-snapshot` | Public schema, command-result, and bundled-manifest registries | Schema artifacts, references, fixtures, package mirrors | Derived regeneration and schema contract tests (§13.2) |
 | `setup-plugin-flags` | Ship list and setup contributions | Setup flag metadata | Derived drift and command tests |
 | `mcp-allowlist` | Built-in command registry metadata and bundled command descriptors | MCP command allowlist | Derived drift and registry tests |
 | `host-proxy-allowlist` | Command registry metadata | Host-proxy command allowlist | Derived drift and contract tests |
@@ -92,7 +92,7 @@ Compose-vendor, Tomcat, Node release, Xdebug, PHP extension, WP-CLI, and test-ti
 
 Workflows under `.github/workflows/` and local composite actions under `.github/actions/` are maintained directly; no generator emits them. Every third-party action MUST be pinned to a full commit SHA labeled with its exact release (`owner/repo@<sha> # vX.Y.Z`), and Renovate moves those pins in place. `core/test/build/workflow-job-env-contexts.test.ts` and `check:test-ownership` check YAML validity, pinning, local action references, and test-selection bindings.
 
-Pin manifests and workflows remain committed. Pure build products are derived and need not be Git sources of truth. `bun run codegen` runs the catalog in dependency order; `bun run codegen:check` is the pure-drift gate. Semantic gates such as schema compatibility, guide coverage, public transcripts, and boundaries remain separate.
+Pin manifests and workflows remain committed. Pure build products are derived and need not be Git sources of truth. `bun run codegen` runs the catalog in dependency order; `bun run codegen:check` is the pure-drift gate. Semantic gates such as guide coverage, public transcripts, and boundaries remain separate.
 
 ### 17.3 Asset embedding
 

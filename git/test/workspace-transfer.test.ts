@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createGitBundle, quarantineGitBundle } from "@lando/git/bundle";
 import { recentCommits } from "@lando/git/commits";
-import { setWorkspaceRef } from "@lando/git/ref-mutation";
+import { setWorkspaceRefs } from "@lando/git/ref-mutation";
 import { createWorkspaceRepository } from "@lando/git/workspace-repository";
 import { type GitWorktreePin, pinGitWorktree } from "@lando/git/worktree-pin";
 import { Effect } from "effect";
@@ -22,13 +22,13 @@ const receive = Effect.fnUntraced(function* (
 ) {
   const { from, to, commit } = transfer;
   const have = yield* recentCommits(f.host, to, { include: [], limit: 64 });
-  const sent = yield* createGitBundle(f.host, from, { commit, have, maxBytes });
+  const sent = yield* createGitBundle(f.host, from, { commits: [commit], have, maxBytes });
   if (sent.transfer === "none") return undefined;
   return yield* quarantineGitBundle({
     host: f.host,
     pin: to,
     bundle: Bun.file(sent.path).stream(),
-    commit,
+    commits: [commit],
     sha256: sent.sha256,
     maxBytes,
     maxExpandedBytes: maxBytes,
@@ -54,13 +54,14 @@ describe.skipIf(Bun.which("git") === null)("moving commits between a workspace a
         }),
       );
       const ref = "refs/lando/workspaces/fix-cart-01jd8z4k";
-      const fetch = (commit: string) =>
+      const fetch = (commit: string, expected?: string) =>
         run(
           Effect.scoped(
             Effect.gen(function* () {
               const received = yield* receive(f, { from: workspace, to: project, commit });
-              if (received === undefined) yield* setWorkspaceRef({ host: f.host, pin: project, ref, commit });
-              else yield* received.import(ref);
+              if (received === undefined)
+                yield* setWorkspaceRefs(f.host, project, [{ ref, commit, expected }]);
+              else yield* received.import([{ ref, commit, expected }]);
               return received === undefined ? "present" : "transferred";
             }),
           ),
@@ -74,9 +75,9 @@ describe.skipIf(Bun.which("git") === null)("moving commits between a workspace a
       const assertProjectInert = await f.hostile(source);
 
       expect(await fetch(first)).toBe("transferred");
-      expect(await fetch(second)).toBe("transferred");
-      expect(await fetch(second)).toBe("present");
-      expect(await fetch(base)).toBe("present");
+      expect(await fetch(second, first)).toBe("transferred");
+      expect(await fetch(second, second)).toBe("present");
+      expect(await fetch(base, second)).toBe("present");
 
       await assertWorkspaceInert();
       await assertProjectInert();
@@ -123,8 +124,14 @@ describe.skipIf(Bun.which("git") === null)("moving commits between a workspace a
             Effect.gen(function* () {
               const received = yield* receive(f, transfer);
               f.git(source, "commit", "-q", "--allow-empty", "-m", "mine");
-              yield* received?.import(ref) ??
-                setWorkspaceRef({ host: f.host, pin: project, ref, commit: transfer.commit });
+              yield* received?.import([{ ref, commit: transfer.commit, expected: undefined }]) ??
+                setWorkspaceRefs(f.host, project, [
+                  {
+                    ref,
+                    commit: transfer.commit,
+                    expected: undefined,
+                  },
+                ]);
             }),
           ),
         );

@@ -6,7 +6,7 @@ import { join, normalize } from "node:path";
 import { ConfigService, PathsService, RuntimeProviderRegistry } from "@lando/core/services";
 import { TestRuntimeProvider } from "@lando/core/testing";
 import { stripHostProxyRunLando } from "@lando/engine/subsystems/host-proxy/transport";
-import { plugin as mutagenPlugin } from "@lando/file-sync-mutagen";
+import { MUTAGEN_TOOL_VERSION, plugin as mutagenPlugin } from "@lando/file-sync-mutagen";
 import { makeLandoPaths } from "@lando/paths";
 import { plugin as podmanPlugin } from "@lando/provider-podman";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -531,7 +531,10 @@ describe("meta:doctor command", () => {
       doctor({ platform: "win32", env: {} }, [mutagenPlugin]).pipe(Effect.provide(buildLayers(provider))),
     );
     const actual = renderDoctorReportAsNdjson(asReport(result));
-    const expected = readFileSync(WINDOWS_FIXTURE_PATH, "utf-8");
+    const expected = readFileSync(WINDOWS_FIXTURE_PATH, "utf-8").replace(
+      "{{MUTAGEN_TOOL_VERSION}}",
+      MUTAGEN_TOOL_VERSION,
+    );
 
     expect(`${actual}\n`).toBe(expected);
   });

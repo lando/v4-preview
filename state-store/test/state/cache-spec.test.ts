@@ -1,11 +1,13 @@
 import { expect, expectTypeOf, test } from "bun:test";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { renameSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { AbsolutePath } from "@lando/sdk/schema";
 import type { CacheStateBucketSpec } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
+import { TestClock } from "effect/testing";
 
 import { ADVISORY_LOCK_SUFFIX } from "../../src/lock.ts";
 import { makeStateStore } from "../../src/service.ts";
@@ -260,4 +262,66 @@ test("strict cache spec type rejects explicit read policies", () => {
   expectTypeOf<StrictSpec & { readonly onCorrupt: "fail" }>().not.toExtend<CacheSpec>();
   expectTypeOf<StrictSpec & { readonly onVersionMismatch: () => number }>().not.toExtend<CacheSpec>();
   expectTypeOf<StrictSpec & { readonly onNewerVersion: "fail" }>().not.toExtend<CacheSpec>();
+});
+
+test("failed quarantine stops an update before it replaces the unreadable file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-cache-spec-"));
+  try {
+    const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess, roots: rootsAt(root) });
+    const bucket = await Effect.runPromise(
+      store.open({
+        root: "userCache",
+        key: "broken.json",
+        schema: Schema.Number,
+        version: 1,
+        default: 0,
+        lock: "advisory",
+      }),
+    );
+    await writeFile(bucket.path, "broken");
+    const blocked = `${bucket.path}.corrupt-0`;
+    await mkdir(blocked);
+    const update = bucket.update((value) => (value ?? 0) + 1);
+    const run = () => Effect.runPromise(Effect.result(update).pipe(Effect.provide(TestClock.layer())));
+    expect(await run()).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "StateStoreError", reason: "io", operation: "quarantine", path: bucket.path },
+    });
+    expect(await readFile(bucket.path, "utf8")).toBe("broken");
+
+    await rmdir(blocked);
+    expect(await run()).toMatchObject({ _tag: "Success", success: 1 });
+    expect(await readFile(blocked, "utf8")).toBe("broken");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an unlocked reader accepts quarantine completed by another reader", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-cache-spec-"));
+  try {
+    const store = makeStateStore({ privateFileAccess: ownerOnlyFileAccess, roots: rootsAt(root) });
+    const file = join(root, "broken.json");
+    const bucket = await Effect.runPromise(
+      store.open({
+        root: "userCache",
+        key: "broken.json",
+        schema: Schema.Number,
+        version: 1,
+        default: 0,
+        codec: {
+          encode: String,
+          decode: () => {
+            renameSync(file, `${file}.corrupt-1`);
+            throw new Error("Invalid payload");
+          },
+        },
+      }),
+    );
+    await writeFile(file, "broken");
+    expect(await Effect.runPromise(bucket.get)).toBe(0);
+    expect(await readFile(`${file}.corrupt-1`, "utf8")).toBe("broken");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

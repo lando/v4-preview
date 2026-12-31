@@ -2,6 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { chmod, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pinProjectApprovalRoot } from "@lando/engine/project-approval/authorize";
+import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
+import { Effect } from "effect";
+import { saveRoutedProjectApprovals } from "../../src/cli/project-typescript-approval.ts";
+import { processInvocationContext } from "../../src/runtime/invocation-context.ts";
 
 const cli = resolve(import.meta.dirname, "../../bin/lando.ts");
 const roots: string[] = [];
@@ -232,4 +237,34 @@ test("--trust-project saves nothing for a command routing could not find", async
   const refused = await project.run("--trust-project", "up", "--dry-run");
   expect(refused.status, refused.output).not.toBe(0);
   expect(await project.approvals()).toEqual([]);
+}, 60_000);
+
+test("saving a routed approval uses the invocation's file permissions helper", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-approval-access-")));
+  roots.push(root);
+  const conf = join(root, "conf");
+  const projectApprovalRootPin = await pinProjectApprovalRoot(root);
+  const enforced: string[] = [];
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const access = yield* PrivateFileAccessService;
+      yield* saveRoutedProjectApprovals(
+        { entries: [{ canonicalRoot: root, scope: "typescript", digest: "a".repeat(64) }], checks: [] },
+        {
+          ...processInvocationContext(),
+          cwd: root,
+          env: { LANDO_USER_CONF_ROOT: conf },
+          projectApprovalRootPin,
+          privateFileAccess: {
+            verify: access.verify,
+            enforce: (path, kind) => {
+              enforced.push(path);
+              return access.enforce(path, kind);
+            },
+          },
+        },
+      );
+    }).pipe(Effect.provide(PrivateFileAccessService.layer)),
+  );
+  expect(enforced.some((path) => path.startsWith(join(conf, "host-approvals.json.tmp-")))).toBe(true);
 }, 60_000);

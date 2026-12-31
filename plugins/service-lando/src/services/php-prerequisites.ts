@@ -9,6 +9,7 @@ import {
   phpComposerLauncherSource,
 } from "./php-composer-cache.ts";
 import { phpPinnedFileAcquisition } from "./php-file-acquisition.ts";
+import { parallelBuildsCommand } from "./php-parallel-builds.ts";
 
 export const PHP_COMPOSER_RELEASES = {
   "2.7.7": {
@@ -82,22 +83,17 @@ const prerequisitesFor = (version: SupportedPhpVersion, suite: PhpDebianSuite) =
     : { aptPackages: phpAptPackages(suite), build: PHP_EXTENSIONS_TO_BUILD };
 
 /**
- * Builds every extension at once from one shared source tree. `docker-php-ext-install` deletes that
- * tree when its marker file is present, so the marker goes first and the tree goes last. A failure
- * waits for every build, then ends the output with what failed, because Lando shows the last lines.
+ * Builds every extension from one shared source tree. It is unpacked first, because
+ * `docker-php-ext-install` deletes a tree it had to unpack itself.
  */
-const buildExtensionsCommand = (extensions: ReadonlyArray<string>): string =>
+const buildExtensionsCommand = (version: SupportedPhpVersion, extensions: ReadonlyArray<string>): string =>
   [
     "docker-php-source extract",
     "docker-php-ext-configure gd --with-freetype --with-jpeg",
-    "rm -f /usr/src/php/.docker-delete-me",
-    'logs="$(mktemp -d)"',
-    "builds=",
-    `for ext in ${extensions.join(" ")}; do docker-php-ext-install -j"$(nproc)" "$ext" > "$logs/$ext" 2>&1 & builds="$builds $ext:$!"; done`,
-    "failed=",
-    'for build in $builds; do wait "${build#*:}" || failed="$failed ${build%%:*}"; done',
-    'if [ -n "$failed" ]; then set +x; for ext in $failed; do cat "$logs/$ext" >&2; echo "Lando could not build the PHP extension $ext. The output above shows why." >&2; done; exit 1; fi',
-    'rm -rf "$logs"',
+    parallelBuildsCommand(
+      version,
+      extensions.map((name) => ({ name, command: `docker-php-ext-install -j"$(nproc)" ${name}` })),
+    ),
     "docker-php-source delete",
   ].join(" && ");
 
@@ -110,9 +106,11 @@ export const phpPrerequisitesCommand = (
     "set -eux",
     "apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update",
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${aptPackages.join(" ")}`,
-    buildExtensionsCommand(build),
+    buildExtensionsCommand(version, build),
     `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
-    `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
+    `dpkg-query -W -f='\${Package}=\${Version}\\n' > ${PHP_APT_MANIFEST_PATH}`,
+    `test -s ${PHP_APT_MANIFEST_PATH}`,
+    `LC_ALL=C sort -o ${PHP_APT_MANIFEST_PATH} ${PHP_APT_MANIFEST_PATH}`,
     "rm -rf /var/lib/apt/lists/*",
   ].join(" && ");
 };
@@ -131,12 +129,12 @@ const composerRemediation = `Set ${Object.keys(PHP_COMPOSER_MAJORS)
     ", ",
   )}, composer: false, or the object form composer: { version: "2", packages: { "vendor/tool": "^1.0" } }.`;
 
-export const phpComposerCommand = (version: SupportedPhpVersion): ReadonlyArray<string> => [
+export const PHP_COMPOSER_COMMAND: ReadonlyArray<string> = [
   "sh",
   "-ec",
   `printf "%s" "$1" > "$2"; chmod 0755 "$2"; COMPOSER_ALLOW_SUPERUSER=1 "$2" --version`,
   "install-composer",
-  phpComposerLauncherSource(version, PHP_COMPOSER_CACHE_TARGET, PHP_COMPOSER_PHAR),
+  phpComposerLauncherSource(PHP_COMPOSER_CACHE_TARGET, PHP_COMPOSER_PHAR),
   PHP_COMPOSER_LAUNCHER,
 ];
 
@@ -234,7 +232,7 @@ export const phpPrerequisiteBuildSteps = (
     {
       id: PHP_COMPOSER_STEP_ID,
       phase: "build",
-      command: phpComposerCommand(version),
+      command: PHP_COMPOSER_COMMAND,
       user: "root",
       buildKeyInputs: { composer: { version: release.version, sha256: release.sha256 } },
       acquisitions: [

@@ -293,6 +293,7 @@ Flags:
 | `--file` | Translate an explicit source file (repeatable). Scopes translator input. |
 | `--from` | Force a specific translator by id instead of autodetecting. |
 | `--list` | List installed config translators and their input kinds. |
+| `--restore-php-extensions` | Restore supported stock PHP extensions during Lando 3 to Lando 4 conversion. |
 | `--to` | Target encoder id. Only `lando4` may write; other targets are preview-only. |
 | `--write` | Write the declared v4 Landofile layers through the managed-file transaction; an immutable digest-named backup is kept beside each replaced file. |
 
@@ -1885,6 +1886,28 @@ Flags:
 | Flag | Description |
 | --- | --- |
 | `--shell` | Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms. (one of `posix`, `sh`, `bash`, `zsh`, `ksh`, `powershell`, `pwsh`, `fish`, `csh`, `tcsh`) |
+
+## `lando meta:snapshots:forget`
+
+Forget one standalone managed snapshot record in this app without checking or deleting its image.
+
+Destructive. Asks when it finds something to delete or overwrite; pass --yes to skip the question.
+
+Aliases: `lando snapshots:forget`
+
+Arguments:
+
+| Argument | Description |
+| --- | --- |
+| `id` | Exact snapshot ID, never a label. |
+
+Flags:
+
+| Flag | Description |
+| --- | --- |
+| `--dry-run` | Preview the record and image protection that would be released. |
+| `--store` | Exact snapshot store name. |
+| `--yes, -y` | Release this record's protection without prompting. The image may remain. |
 
 ## `lando meta:snapshots:gc`
 

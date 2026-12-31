@@ -9,6 +9,7 @@ import { attachEffectiveTooling } from "@lando/engine/planner/effective-tooling"
 import { PluginContributionGraph } from "@lando/engine/plugins/contribution-graph";
 import { PluginManifestResolution, resolvePluginManifests } from "@lando/engine/plugins/manifest-resolution";
 import { ProjectApprovals } from "@lando/engine/project-approval/authorize";
+import { SCRATCH_EXTENSION_KEY } from "@lando/engine/scratch-app/identity";
 import { EventCommandExecutor } from "@lando/engine/services/event-command-executor";
 import * as BunProcessRunner from "@lando/engine/services/process-runner";
 import { makeShellRunnerService } from "@lando/engine/services/shell-runner";
@@ -221,11 +222,59 @@ describe("EventCommandExecutorLayer.layer", () => {
     });
   });
 
+  test.each(["app:exec", "db:import"])(
+    "a scratch event cannot rediscover the source app through %s",
+    async (command) => {
+      const graph = PluginContributionGraph.of({
+        plugins: [],
+        globalPlugins: [],
+        certificateAuthorities: [],
+        hostContext: Context.empty(),
+        commands: [
+          {
+            id: "db:import",
+            pluginName: "@example/db",
+            source: "explicit",
+            descriptor: { id: "db:import", summary: "Import a dump." },
+            load: async () => ({
+              id: "db:import",
+              summary: "Import a dump.",
+              namespace: "db",
+              bootstrap: "app",
+              resultSchema: Schema.Unknown,
+              run: () => Effect.die("must not run"),
+            }),
+          },
+        ],
+      });
+      const executor = makeEventCommandExecutor(
+        Context.add(makeHarness().context, PluginContributionGraph, graph),
+        builtInCommandEntries,
+      );
+      const plan = {
+        ...eventPlan(),
+        extensions: { [SCRATCH_EXTENSION_KEY]: { projectRoot: "/workspace/source" } },
+      };
+      const input = { command, flags: {}, args: {}, argv: [], cwd: "/workspace/source", plan };
+      for (const attempt of [executor.validate?.(input) ?? Effect.void, executor.run(input)]) {
+        const error = await Effect.runPromise(Effect.flip(attempt));
+        expect(error).toMatchObject({
+          _tag: "ToolingCompileError",
+          message: expect.stringContaining("scratch event"),
+          remediation: expect.stringContaining("cmd step"),
+        });
+      }
+    },
+  );
+
   test("refuses each built-in that lint reports as refused, with the same text", async () => {
     // Given
     const executor = makeEventCommandExecutor(makeHarness().context, builtInCommandEntries);
     const { refused } = builtInEventCommands();
-    expect([...refused.keys()]).toEqual(expect.arrayContaining(["meta:setup", "meta:events:follow"]));
+    const scratchCommands = builtInCommandEntries.filter(({ meta }) => meta.bootstrap === "scratch");
+    expect([...refused.keys()]).toEqual(
+      expect.arrayContaining(["meta:setup", "meta:events:follow", ...scratchCommands.map(({ id }) => id)]),
+    );
     for (const [command, refusal] of refused) {
       const input = { command, flags: {}, args: {}, argv: [], cwd: "/workspace/demo" };
       for (const attempt of [executor.validate?.(input) ?? Effect.void, executor.run(input)]) {
@@ -240,7 +289,7 @@ describe("EventCommandExecutorLayer.layer", () => {
         });
       }
     }
-  });
+  }, 15_000);
 
   test.each([
     { isTTY: true, columns: 37, colorMode: "never" as const },

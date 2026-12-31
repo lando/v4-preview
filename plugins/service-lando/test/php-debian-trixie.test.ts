@@ -297,41 +297,52 @@ describe("PHP database clients on Debian trixie", () => {
 });
 
 describe("PHP PECL pins that GCC 14 rejects on PHP 8.6", () => {
-  test.each(["igbinary", "uploadprogress", "yaml"] as const)(
-    "keeps %s on PHP 8.6 bookworm and refuses it on trixie",
+  const stock = (family: "debian-bookworm" | "debian-trixie"): PhpRuntimePolicy => ({
+    artifactSource: "stock",
+    processAuthority: "lando",
+    baseFamily: { kind: "known", family, evidence: "stock" },
+    reference: `php:8.6-apache-${family === "debian-trixie" ? "trixie" : "bookworm"}`,
+    logMode: "apache-console",
+  });
+
+  test("keeps igbinary on PHP 8.6 bookworm and refuses it on trixie", () => {
+    expect(installablePhpExtensions("8.6")).toContain("igbinary");
+    expect(installablePhpExtensions("8.6", "bookworm")).toContain("igbinary");
+    expect(installablePhpExtensions("8.6", "trixie")).not.toContain("igbinary");
+    expect(installablePhpExtensions("8.5", "trixie")).toContain("igbinary");
+    expect(
+      resolvePhpExtensions({ extensions: ["igbinary"], version: "8.6", policy: stock("debian-bookworm") }),
+    ).toEqual(["igbinary"]);
+    expect(() =>
+      resolvePhpExtensions({ extensions: ["igbinary"], version: "8.6", policy: stock("debian-trixie") }),
+    ).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["extensions", 0],
+            reason: "extensions.unsupported-version",
+            message: 'The PHP extension "igbinary" is not available on PHP 8.6 with Debian trixie.',
+            suggestion: expect.stringMatching(
+              /^Remove "igbinary", or set type to a version that has it: php:8\.1, php:8\.2, php:8\.3, php:8\.4, php:8\.5\. .*GCC 14/,
+            ),
+          }),
+        ],
+      }),
+    );
+  });
+
+  test.each(["uploadprogress", "yaml"] as const)(
+    "keeps %s on PHP 8.6 bookworm and trixie",
     (name) => {
       expect(installablePhpExtensions("8.6")).toContain(name);
       expect(installablePhpExtensions("8.6", "bookworm")).toContain(name);
-      expect(installablePhpExtensions("8.6", "trixie")).not.toContain(name);
-      expect(installablePhpExtensions("8.5", "trixie")).toContain(name);
-      const stock = (family: "debian-bookworm" | "debian-trixie"): PhpRuntimePolicy => ({
-        artifactSource: "stock",
-        processAuthority: "lando",
-        baseFamily: { kind: "known", family, evidence: "stock" },
-        reference: `php:8.6-apache-${family === "debian-trixie" ? "trixie" : "bookworm"}`,
-        logMode: "apache-console",
-      });
+      expect(installablePhpExtensions("8.6", "trixie")).toContain(name);
       expect(
         resolvePhpExtensions({ extensions: [name], version: "8.6", policy: stock("debian-bookworm") }),
       ).toEqual([name]);
-      expect(() =>
+      expect(
         resolvePhpExtensions({ extensions: [name], version: "8.6", policy: stock("debian-trixie") }),
-      ).toThrow(
-        expect.objectContaining({
-          issues: [
-            expect.objectContaining({
-              path: ["extensions", 0],
-              reason: "extensions.unsupported-version",
-              message: `The PHP extension "${name}" is not available on PHP 8.6 with Debian trixie.`,
-              suggestion: expect.stringMatching(
-                new RegExp(
-                  `^Remove "${name}", or set type to a version that has it: php:8\\.1, php:8\\.2, php:8\\.3, php:8\\.4, php:8\\.5\\. .*GCC 14`,
-                ),
-              ),
-            }),
-          ],
-        }),
-      );
+      ).toEqual([name]);
     },
   );
 });

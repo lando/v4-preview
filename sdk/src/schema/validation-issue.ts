@@ -120,17 +120,16 @@ const schemaIssueLeavesInner = (
   options?: SchemaValidationIssueOptions,
 ): ReadonlyArray<ProjectedLeaf> => {
   const walk = (child: SchemaIssue.Issue) => schemaIssueLeavesInner(child, path, options);
-  const kind = schemaIssueKind(
-    issue,
+  // Projected paths omit the directive's synthetic "value" member. Select unions and
+  // classify their failures against the payload at that same path.
+  const site =
     options !== undefined && Object.hasOwn(options, "input")
-      ? { input: valueAt(options.input, path) }
-      : undefined,
-  );
+      ? { input: valueAt(options.input, path, true) }
+      : undefined;
+  const kind = schemaIssueKind(issue, site);
   const classification = kind === undefined ? {} : { kind };
   const unionLeaves = (children: readonly SchemaIssue.Issue[], candidateKind = kind) =>
-    distinctLeaves(
-      sharedUnionLeaves(selectByKeyPresence(children, valueAt(options?.input, path)).map(walk)),
-    ).map((leaf) => {
+    distinctLeaves(sharedUnionLeaves(selectByKeyPresence(children, site?.input).map(walk))).map((leaf) => {
       if (leaf.path.length !== path.length || leaf.kind === "key-name") return leaf;
       const { kind: _kind, ...rest } = leaf;
       return { ...rest, ...(candidateKind === undefined ? {} : { kind: candidateKind }) };
@@ -143,8 +142,7 @@ const schemaIssueLeavesInner = (
     case "Composite":
       return distinctLeaves(issue.issues.flatMap(walk));
     case "AnyOf": {
-      const input =
-        options !== undefined && Object.hasOwn(options, "input") ? valueAt(options.input, path) : issue.input;
+      const input = site === undefined ? issue.input : site.input;
       const shapeCandidates = selectByContainer(issue.issues, input);
       const value = directiveValue(issue.ast);
       if (value !== undefined) {
@@ -157,14 +155,7 @@ const schemaIssueLeavesInner = (
         "lando/union-failure-reason"
       ];
       const summarize = (message: string): readonly ProjectedLeaf[] => {
-        const reason: unknown =
-          typeof resolveReason === "function"
-            ? resolveReason(
-                options !== undefined && Object.hasOwn(options, "input")
-                  ? valueAt(options.input, path, true)
-                  : input,
-              )
-            : undefined;
+        const reason: unknown = typeof resolveReason === "function" ? resolveReason(input) : undefined;
         return [
           {
             _tag: "Type",
@@ -185,15 +176,7 @@ const schemaIssueLeavesInner = (
         });
         return candidates.length === 0
           ? walk(expectationIssue(issue.ast, issue))
-          : unionLeaves(
-              candidates,
-              schemaIssueKind(
-                attempted,
-                options !== undefined && Object.hasOwn(options, "input")
-                  ? { input: valueAt(options.input, path) }
-                  : undefined,
-              ),
-            );
+          : unionLeaves(candidates, schemaIssueKind(attempted, site));
       }
       const message = unionValueMessage(issue.ast, shapeCandidates);
       if (message !== undefined) return summarize(message);

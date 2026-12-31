@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { listCheckpoints, publishCheckpoint } from "@lando/data-mover/checkpoints";
+import {
+  listCheckpoints,
+  preflightSnapshotRemovals,
+  publishCheckpoint,
+  purgeCheckpointManifests,
+} from "@lando/data-mover/checkpoints";
 import { prepareConfirmedRecovery, recoveryInventory } from "@lando/data-mover/recovery-catalog";
 import { StateStoreError } from "@lando/sdk/errors";
 import { type EngineIdentity, SnapshotInfo, type VolumeSnapshotRef, snapshotHandle } from "@lando/sdk/schema";
@@ -11,7 +16,8 @@ import {
   type RuntimeProviderShape,
   StateStore,
 } from "@lando/sdk/services";
-import { Effect, Exit, Schema } from "effect";
+import { DateTime, Effect, Exit, Schema } from "effect";
+import { PreparedSnapshotOwner } from "../src/snapshot-removal.ts";
 import {
   type CheckpointFixture,
   manifest,
@@ -24,10 +30,13 @@ const a = { fingerprint: "A", endpoint: "unix:///original" };
 const b = { fingerprint: "B", endpoint: "unix:///original" };
 const reconnected = { ...a, endpoint: "unix:///reconnected" };
 
-const managed = Effect.fnUntraced(function* (f: CheckpointFixture, source: "capture" | "legacy") {
+const managed = Effect.fnUntraced(function* (
+  f: CheckpointFixture,
+  source: "capture" | "legacy" | "third-party",
+) {
   const info = f.info();
   const image = {
-    provider: "lando",
+    provider: source === "third-party" ? "external" : "lando",
     format: "native",
     id: info.id,
     digest: `sha256:${"a".repeat(64)}`,
@@ -87,6 +96,7 @@ const managed = Effect.fnUntraced(function* (f: CheckpointFixture, source: "capt
   const purge = (approval: string) => prepare(approval).pipe(Effect.flatMap(({ remove }) => remove));
   return {
     runtime,
+    registry,
     image,
     snapshot,
     path,
@@ -248,3 +258,42 @@ test("version 6 sidecars preserve both recording engine and checkpoint protectio
       expect(diskAtDelete).toMatchObject([{ version: 7, data }]);
     }),
   ));
+
+test.each([
+  ["capture", false],
+  ["third-party", false],
+  ["third-party", true],
+] as const)(
+  "a separately approved owner purge verifies interrupted GC on the original engine (%s, present %s)",
+  (source, present) =>
+    withCheckpoints((f) =>
+      Effect.gen(function* () {
+        const { runtime, registry, inventory, purge, calls, snapshot } = yield* managed(f, source);
+        runtime.interrupt = true;
+        expect(Exit.hasInterrupts(yield* purge((yield* inventory).approval).pipe(Effect.exit))).toBe(true);
+        runtime.interrupt = false;
+        const mover = f.mover(f.recording, f.stateStore, registry);
+        const snapshots = yield* mover.listSnapshots({});
+        const preflight = preflightSnapshotRemovals({
+          snapshots,
+          checkpointRoots: [f.owner.appRoot],
+          prepare: () => Effect.void,
+        }).pipe(Effect.provideService(RuntimeProviderRegistry, registry));
+        runtime.inspected = b;
+        expect(yield* preflight.pipe(Effect.flip)).toMatchObject({ operation: "inspectVolumeSnapshot" });
+        runtime.inspected = reconnected;
+        runtime.present = present;
+        yield* preflight;
+        yield* purgeCheckpointManifests(f.owner);
+        const older = { ...f.info("older"), createdAt: DateTime.makeUnsafe(-1000) };
+        yield* Effect.promise(() => f.put(older));
+        expect(yield* mover.pruneSnapshots({ keepLatest: 1 })).toEqual([]);
+        yield* mover
+          .removeSnapshot(snapshotHandle(snapshot))
+          .pipe(Effect.provideService(PreparedSnapshotOwner, snapshot.native.provider));
+        expect(calls).toHaveLength(present ? 2 : 1);
+        if (present) expect(calls[1]?.[1]).toEqual({ startRuntime: false, expectedEngine: reconnected });
+        expect(yield* mover.listSnapshots({})).toEqual([older]);
+      }),
+    ),
+);

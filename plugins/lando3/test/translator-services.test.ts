@@ -218,6 +218,50 @@ test.each([
   expect(outputs[0]?.fragment).toMatchObject({ services: { db: { user: "1001", readiness } } });
 });
 
+test.each([
+  {
+    firstCheck: "'id -u'",
+    later: "meUser: www-data",
+    expected: { user: "www-data", readiness: { command: "id -u", user: "root" } },
+  },
+  {
+    firstCheck: "{command: id, user: www-data}",
+    later: "healthcheck: {delay: 1000}",
+    expected: { readiness: { command: "id", user: "www-data", intervalSeconds: 1 } },
+  },
+  {
+    firstCheck: "{command: id, user: www-data, retry: 2}",
+    later: "healthcheck: ping",
+    expected: { readiness: { command: "ping", user: "root" } },
+  },
+])("keeps the probe identity when converting $later separately", async ({ firstCheck, later, expected }) => {
+  const base = document(
+    ".lando.yml",
+    `name: app\nservices: {web: {type: php:8.3, healthcheck: ${firstCheck}}}`,
+  );
+  const local = document(".lando.local.yml", `services: {web: {${later}}}`);
+  const translator = makeLando3ConfigTranslator();
+  const first = await Effect.runPromise(translator.translate(documentSet([base])));
+  const canonical = first.outputs[0]?.fragment;
+  if (!canonical) throw new Error("expected a converted canonical layer");
+  const second = await Effect.runPromise(
+    translator.translate({
+      ...documentSet([document(".lando.yml", "name: app\nlando: ^4\n"), local]),
+      mode: "single-layer",
+      selectedSourceIds: [local.sourceId],
+      writableLayerIds: ["local"],
+      currentLowerV4Fragments: [{ layerId: "canonical", fragment: canonical }],
+    }),
+  );
+  const effective = mergeLandofiles(
+    [canonical, ...second.outputs.map(({ fragment }) => fragment)].map((fragment) =>
+      Schema.decodeUnknownSync(LandofileAuthoringFragment)(fragment),
+    ),
+  );
+  expect(effective).toMatchObject({ services: { web: expected } });
+  expect(effective).not.toHaveProperty("services.web.readiness.retries");
+});
+
 test("runs the check as root on a service whose user comes from meUser", async () => {
   const { outputs } = await translate(
     "services: {web: {type: 'php:8.3', meUser: www-data, healthcheck: 'id -u'}}",
@@ -265,11 +309,14 @@ test("runs a catalog service healthcheck once at start, not as a container monit
 for (const service of ["api: 4, type: lando", "type: lando, services: {image: 'alpine:3.21'}"]) {
   test.each([
     { authored: "false", expected: false },
-    { authored: '"test -f ready"', expected: "test -f ready" },
-    { authored: '["ready", "literal argument"]', expected: ["ready", "literal argument"] },
+    { authored: '"test -f ready"', expected: { command: "test -f ready", user: "root" } },
+    {
+      authored: '["ready", "literal argument"]',
+      expected: { command: ["ready", "literal argument"], user: "root" },
+    },
     {
       authored: '{command: ["ready"], retry: 0, delay: 0}',
-      expected: { command: ["ready"], retries: 0, intervalSeconds: 0 },
+      expected: { command: ["ready"], user: "root", retries: 0, intervalSeconds: 0 },
     },
   ])(
     `maps lifecycle healthcheck forms to readiness for ${service}: $authored`,

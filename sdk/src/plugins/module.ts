@@ -23,6 +23,7 @@ import type {
   ProviderId,
   PurgeEngineClaim,
   PurgeForgottenEngine,
+  PurgeProofFailure,
   ResourceOwnership,
   ServiceConfig,
 } from "../schema/index.ts";
@@ -74,6 +75,7 @@ export type ProviderPurgeClaim = PurgeEngineClaim;
 export type ProviderPurgeForgottenEngine = PurgeForgottenEngine;
 
 export type ProviderPurgeResult = {
+  readonly proofFailure?: PurgeProofFailure;
   readonly endpoint: string;
   readonly removed: readonly string[];
   readonly retained: readonly string[];
@@ -105,6 +107,7 @@ export type ProviderPurgePreflight = {
 } & (
   | {
       readonly kind: "skipped";
+      readonly proofFailure?: PurgeProofFailure;
       readonly endpoint: string;
       readonly reason: string;
       /**

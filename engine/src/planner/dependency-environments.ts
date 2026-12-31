@@ -271,6 +271,7 @@ export const createDependencyEnvironments = (input: {
       }
       secretFiles.sort((left, right) => (left.file.plan.target < right.file.plan.target ? -1 : 1));
       const platform = compose(representative).platform;
+      const mapping = representative.extensions[PROJECT_USER_MAPPING_EXTENSION_KEY];
       const job: ServicePlan = {
         name,
         type: representative.type,
@@ -283,10 +284,7 @@ export const createDependencyEnvironments = (input: {
         user: "root",
         processUser: { source: "user", user: "root" },
         init: true,
-        ...(representative.projectUser === undefined ||
-        representative.extensions[PROJECT_USER_MAPPING_EXTENSION_KEY] === "image-renumber"
-          ? {}
-          : { projectUser: representative.projectUser }),
+        ...(representative.projectUser === undefined ? {} : { projectUser: representative.projectUser }),
         workingDirectory: app.target,
         mounts: orderMounts(jobMounts),
         ...plannedSecretFiles(secretFiles.map(({ file }) => file)),
@@ -312,6 +310,7 @@ export const createDependencyEnvironments = (input: {
               .filter((step) => step.phase === "build")
               .map((step) => ({ ...step, user: step.user ?? representative.user ?? "root" })),
           },
+          ...(mapping === undefined ? {} : { [PROJECT_USER_MAPPING_EXTENSION_KEY]: mapping }),
           ...environmentSettingsExtension(environmentSettings(representative)),
           [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: {
             kind: intent.kind,

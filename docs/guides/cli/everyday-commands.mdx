@@ -247,6 +247,8 @@ Snapshots and [app checkpoints](../tooling/app-checkpoints.mdx) stay with plain 
 
 Before teardown, Lando checks each container image snapshot with the provider that saved it. If Lando can't verify the recorded engine, the purge stops before `pre-destroy`. Reconnect the original engine and retry. If a deletion fails later, the snapshot's catalog entry stays available for retry.
 
+If the app folder still exists and you no longer need a standalone managed snapshot, you can [forget just its record](../tooling/db-import-export.mdx#forget-one-managed-snapshot-record). This releases protection from image cleanup. It leaves the image itself untouched and can't clear a pending checkpoint removal.
+
 Cache cleanup is independent of data and snapshot deletion. To remove caches and built images during teardown while keeping your database, run:
 
 ```sh

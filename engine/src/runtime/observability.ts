@@ -22,8 +22,10 @@ import {
   Stream,
   Tracer,
 } from "effect";
+import { ExecutionAdmission } from "../execution/admission.ts";
 import { retainDiagnosticTokens } from "../services/diagnostic-redaction.ts";
 import { preserveHostEventMarker } from "./host-event-marker.ts";
+import { CurrentOperationScope } from "./operation-scope.ts";
 
 interface LandoLogDefaults {
   readonly loggers?: ReadonlySet<Logger.Logger<unknown, unknown>> | undefined;
@@ -73,13 +75,15 @@ export const withLandoLogDefaults = <Services>(
 };
 
 /**
- * Retains runtime services only: never a construction-time tracer, span,
- * tracer toggle, error reporter, or host-owned logging reference.
+ * Retains runtime services only. Admission, operation caches, and host observability
+ * belong to the invocation.
  */
 export const runtimeServiceContext = <Services>(
   context: Context.Context<Services>,
 ): Context.Context<Exclude<Services, Tracer.ParentSpan>> => {
   const services = Context.omit(
+    ExecutionAdmission,
+    CurrentOperationScope,
     Tracer.Tracer,
     Tracer.ParentSpan,
     References.TracerEnabled,
@@ -91,7 +95,9 @@ export const runtimeServiceContext = <Services>(
 
 /** The retained services under `host`'s observability, marked as inside a Lando boundary. */
 const boundaryContext = <Services>(host: Context.Context<never>, runtime: Context.Context<Services>) => {
-  const services = preserveHostEventMarker(host, runtimeServiceContext(runtime));
+  const retained = preserveHostEventMarker(host, runtimeServiceContext(runtime));
+  const admission = Context.get(host, ExecutionAdmission);
+  const services = admission === undefined ? retained : Context.add(retained, ExecutionAdmission, admission);
   const loggers = hasHostLoggers(host) ? Context.omit(References.CurrentLoggers)(services) : services;
   const context = hasHostLogLevel(host) ? Context.omit(References.MinimumLogLevel)(loggers) : loggers;
   return Context.add(retainDiagnosticTokens(host, context), InsideErrorBoundary, true);

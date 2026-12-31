@@ -62,6 +62,24 @@ test.each([
   },
 );
 
+test.each([
+  ["BARE", "environment.bare-entry"],
+  ['"A=${HOME}"', "unsupported-expression"],
+] as const)("reports just the offending entry under !override for %s", async (entry, reason) => {
+  const { result } = await lintLayers({
+    ".lando.yml": `name: lint-parity\nservices:\n  web:\n    image: alpine\n    environment: !override [${entry}]\n`,
+  });
+  expect(result.violations).toMatchObject([
+    {
+      path: ["services", "web", "environment", 0],
+      reason,
+      line: 5,
+      column: 29,
+      scopes: ["fragment", "effective"],
+    },
+  ]);
+});
+
 test("merges a null environment defect through an authored override", async () => {
   const { result } = await lintLayers({
     ".lando.yml": "name: lint-parity\nservices:\n  web:\n    environment: !override\n      FOO: null\n",

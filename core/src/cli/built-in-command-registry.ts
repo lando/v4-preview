@@ -67,6 +67,7 @@ const loadAppWorktree = () => import("./command-specs/app-worktree");
 const loadApps = () => import("./command-specs/apps");
 const loadAppsInit = () => import("./command-specs/apps-init");
 const loadAppsScratch = () => import("./command-specs/apps-scratch");
+const loadAppsWorkspace = () => import("./command-specs/apps-workspace");
 const loadMetaBasic = () => import("./command-specs/meta-basic");
 const loadMetaDoctor = () => import("./command-specs/meta-doctor");
 const loadMetaGlobal = () => import("./command-specs/meta-global");
@@ -145,6 +146,14 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "apps:scratch:run": () => loadAppsScratch().then((m) => m.appsScratchRunSpec),
   "apps:scratch:start": () => loadAppsScratch().then((m) => m.appsScratchStartSpec),
   "apps:scratch:stop": () => loadAppsScratch().then((m) => m.appsScratchStopSpec),
+  "apps:workspace:create": () => loadAppsWorkspace().then((m) => m.workspaceCreateSpec),
+  "apps:workspace:export": () => loadAppsWorkspace().then((m) => m.workspaceExportSpec),
+  "apps:workspace:fetch": () => loadAppsWorkspace().then((m) => m.workspaceFetchSpec),
+  "apps:workspace:list": () => loadAppsWorkspace().then((m) => m.workspaceListSpec),
+  "apps:workspace:remove": () => loadAppsWorkspace().then((m) => m.workspaceRemoveSpec),
+  "apps:workspace:start": () => loadAppsWorkspace().then((m) => m.workspaceStartSpec),
+  "apps:workspace:status": () => loadAppsWorkspace().then((m) => m.workspaceStatusSpec),
+  "apps:workspace:stop": () => loadAppsWorkspace().then((m) => m.workspaceStopSpec),
   "meta:bun": () => loadMetaBasic().then((m) => m.metaBunSpec),
   "meta:completion": () => loadMetaBasic().then((m) => m.completionSpec),
   "meta:config": () => loadMetaBasic().then((m) => m.metaConfigSpec),
@@ -184,6 +193,7 @@ const SPEC_LOADERS: Readonly<Record<string, () => Promise<LandoCommandSpec>>> = 
   "meta:recipes:validate": () => loadMetaRecipes().then((m) => m.metaRecipesValidateSpec),
   "meta:setup": () => loadMetaSetup().then((m) => m.setupSpec),
   "meta:shellenv": () => loadMetaBasic().then((m) => m.shellenvSpec),
+  "meta:snapshots:forget": () => loadMetaBasic().then((m) => m.metaSnapshotsForgetSpec),
   "meta:snapshots:gc": () => loadMetaBasic().then((m) => m.metaSnapshotsGcSpec),
   "meta:sources:gc": () => loadMetaBasic().then((m) => m.metaSourcesGcSpec),
   "meta:uninstall": () => loadMetaBasic().then((m) => m.metaUninstallSpec),

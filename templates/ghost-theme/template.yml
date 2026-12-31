@@ -1,0 +1,15 @@
+id: ghost-theme
+title: Ghost theme
+description: Create a Ghost 6 theme with a post list and a single-post layout.
+version: 0.1.0
+values:
+  name: '{{ replace(replace(replace(lower(instance), " ", "-"), "_", "-"), ".", "-") }}'
+checks:
+  - assert: '{{ regexMatch(values.name, "^([a-z0-9]+-)*[a-z0-9]+$") != null }}'
+    message: The theme name is not a valid Ghost theme package name.
+    remediation: Pass --name=my-theme to use a lowercase name with only letters, digits, and single hyphens.
+lando:
+  recipe: ghost-theme
+steps:
+  - lando: true
+  - files: {}

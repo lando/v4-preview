@@ -169,7 +169,11 @@ jobs:
         run: |
           ROOT="$RUNNER_TEMP/workflow-performance-linux-x64"
           test -f "$ROOT/exit-code"
-          exit "$(cat "$ROOT/exit-code")"
+          status="$(cat "$ROOT/exit-code")"
+          if [ "$status" != 0 ]; then
+            bun run scripts/workflow-performance.ts --summarize-failures "$ROOT/report.json" || exit "$status"
+          fi
+          exit "$status"
 
       - name: Ownership-scoped cleanup
         if: always()
@@ -282,7 +286,11 @@ jobs:
         run: |
           ROOT="$RUNNER_TEMP/workflow-performance-linux-arm64"
           test -f "$ROOT/exit-code"
-          exit "$(cat "$ROOT/exit-code")"
+          status="$(cat "$ROOT/exit-code")"
+          if [ "$status" != 0 ]; then
+            bun run scripts/workflow-performance.ts --summarize-failures "$ROOT/report.json" || exit "$status"
+          fi
+          exit "$status"
 
       - name: Ownership-scoped cleanup
         if: always()

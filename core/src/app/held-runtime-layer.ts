@@ -1,4 +1,5 @@
 import { bootstrapError } from "@lando/engine/runtime/runtime-options";
+import { ensurePathOnlyProgramLookup } from "@lando/engine/runtime/windows-program-lookup";
 import type { GlobalConfigSnapshot } from "@lando/engine/services/config";
 import { acquireColdConfig, resolveLandoRootsFromSources } from "@lando/paths";
 import type { LandoInUseError } from "@lando/sdk/errors";
@@ -41,6 +42,7 @@ export function makeLandoRuntime(options: unknown, snapshot?: GlobalConfigSnapsh
       const hostEnv = (yield* HostEnvironment) ?? captured.env;
       const prepared = prepareRuntime(options, snapshot, captured, hostEnv);
       if (Result.isFailure(prepared)) return yield* prepared.failure;
+      ensurePathOnlyProgramLookup();
 
       const { bootstrap, inputs, options: decoded } = prepared.success;
       if (bootstrap !== "none") {

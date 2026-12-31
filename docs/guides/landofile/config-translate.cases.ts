@@ -132,7 +132,8 @@ services:
         expect(review.uncertain).toEqual(["apcu", "bz2"]);
         expect(review.missing).not.toContain("apcu");
         expect(review.missing).not.toContain("bz2");
-        expect(review.unavailable).toContain("imap");
+        // Lando 3's PHP 8.6 image had no imap, so the app did not lose it.
+        expect([...review.missing, ...review.unavailable]).not.toContain("imap");
         // An expression picks an extension, two files define the service, and --file selects one of them.
         expect(review).not.toHaveProperty("appendSelector");
         const local = `services:\n  web:\n    extensions: [${review.missing.join(", ")}]\n`;

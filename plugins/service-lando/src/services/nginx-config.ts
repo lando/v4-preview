@@ -1,3 +1,4 @@
+import { PortablePath } from "@lando/sdk/schema";
 import type { LauncherCommandOptions, ServiceImageIdentity } from "@lando/sdk/services";
 import { ServiceConfigIssue } from "./_feature-helpers.ts";
 import type { InlineFileMount } from "./_inline-mounts.ts";
@@ -48,6 +49,12 @@ const NGINX_TEMP_PATHS: ReadonlyArray<readonly [directive: string, path: string]
 
 /** The image's own default site, replaced by a comment-only inline mount. */
 export const NGINX_DEFAULT_CONF_PATH = "/etc/nginx/conf.d/default.conf" as const;
+
+// Outside the image's HTTP-level conf.d glob: this file is included inside server {}.
+export const NGINX_SERVER_CONFIG_TARGET = PortablePath.make("/etc/nginx/lando-server.conf");
+
+export const nginxServerConfigLines = (enabled: boolean): ReadonlyArray<string> =>
+  enabled ? [`  include ${NGINX_SERVER_CONFIG_TARGET};`] : [];
 
 /**
  * Comment-only content that neutralizes the image's own `default.conf`.

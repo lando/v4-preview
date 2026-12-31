@@ -23,7 +23,7 @@ describe.skipIf(Bun.which("git") === null)("Git bundle limits", () => {
         run(
           Effect.scoped(
             createGitBundle(f.host, pin, {
-              commit,
+              commits: [commit],
               have: Array.from({ length: count }, () => commit),
               maxBytes: 1,
             }),
@@ -53,7 +53,9 @@ describe.skipIf(Bun.which("git") === null)("Git bundle limits", () => {
         const commit = receiver === "exact commit" ? tip : base;
 
         expect(
-          await run(Effect.scoped(createGitBundle(f.host, pin, { commit, have: [tip], maxBytes: 1 }))),
+          await run(
+            Effect.scoped(createGitBundle(f.host, pin, { commits: [commit], have: [tip], maxBytes: 1 })),
+          ),
         ).toEqual({ transfer: "none" });
         await assertInert();
       }),
@@ -91,7 +93,11 @@ describe.skipIf(Bun.which("git") === null)("Git bundle limits", () => {
         const pin = await run(pinGitWorktree(f.host, sender));
 
         await expect(
-          run(Effect.scoped(createGitBundle(f.host, pin, { commit, have: [], maxBytes: 1024 * 1024 }))),
+          run(
+            Effect.scoped(
+              createGitBundle(f.host, pin, { commits: [commit], have: [], maxBytes: 1024 * 1024 }),
+            ),
+          ),
         ).rejects.toMatchObject({ reason: "incomplete-history" });
         await assertInert();
       }),
@@ -110,18 +116,22 @@ describe.skipIf(Bun.which("git") === null)("Git bundle limits", () => {
       const contains = await run(
         Effect.scoped(
           Effect.gen(function* () {
-            const bundle = yield* createGitBundle(f.host, from, { commit, have: [], maxBytes: 1024 });
+            const bundle = yield* createGitBundle(f.host, from, {
+              commits: [commit],
+              have: [],
+              maxBytes: 1024,
+            });
             if (bundle.transfer !== "bundle") throw new Error("Expected a bundle");
             const quarantined = yield* quarantineGitBundle({
               host: f.host,
               pin: to,
               bundle: Bun.file(bundle.path).stream(),
-              commit,
+              commits: [commit],
               sha256: bundle.sha256,
               maxBytes: 1024,
               maxExpandedBytes: 1024,
             });
-            return yield* quarantined.containsPath("file");
+            return yield* quarantined.containsPath(commit, "file");
           }),
         ),
       );
@@ -145,7 +155,11 @@ describe.skipIf(Bun.which("git") === null)("Git bundle limits", () => {
       const { bytes, sha256 } = await run(
         Effect.scoped(
           Effect.gen(function* () {
-            const bundle = yield* createGitBundle(f.host, from, { commit, have: [base], maxBytes: 16_384 });
+            const bundle = yield* createGitBundle(f.host, from, {
+              commits: [commit],
+              have: [base],
+              maxBytes: 16_384,
+            });
             if (bundle.transfer !== "bundle") throw new Error("Expected a thin bundle");
             return { bytes: yield* Effect.promise(() => readFile(bundle.path)), sha256: bundle.sha256 };
           }),
@@ -197,7 +211,7 @@ describe.skipIf(Bun.which("git") === null)("Git bundle limits", () => {
                   yield bytes;
                 },
               },
-              commit,
+              commits: [commit],
               sha256,
               maxBytes: 16_384,
               maxExpandedBytes: 1_760_003,

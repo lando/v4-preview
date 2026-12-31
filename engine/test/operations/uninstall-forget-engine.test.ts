@@ -78,12 +78,16 @@ test("a dry run lists every recorded engine it cannot verify", async () => {
 });
 
 test("purge without a waiver refuses before the first cleanup step and names the claim", async () => {
-  const f = fixture({ claims: [claim] });
+  const proofFailure = { provider: "podman", probe: "identity", reason: "unreadable" } as const;
+  const f = fixture({ claims: [{ ...claim, proofFailure }] });
   const exit = await Effect.runPromise(Effect.exit(uninstall(f.options({ purge: true, yes: true }))));
   expect(Exit.isFailure(exit)).toBe(true);
   const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined;
   const failure = error !== undefined && error._tag === "Some" ? error.value : undefined;
-  expect(failure).toMatchObject({ _tag: "UninstallUnverifiedEnginesError" });
+  expect(failure).toMatchObject({
+    _tag: "UninstallUnverifiedEnginesError",
+    claims: [{ ...claim, proofFailure }],
+  });
   expect((failure as { message: string }).message).toContain(claim.endpoint);
   expect((failure as { remediation: string }).remediation).toContain(`--forget-engine ${claim.id}`);
   expect(f.state.cleaned).toBe(false);
@@ -796,7 +800,12 @@ test("a skipped listing cannot verify a claim by the identity that answers an in
     {
       provider: "podman",
       scope: "data-root",
-      inspection: { status: "skipped", reason: "HTTP 503", probeAnswered: true },
+      inspection: {
+        status: "skipped",
+        reason: "HTTP 503",
+        probeAnswered: true,
+        proofFailure: { provider: "podman", probe: "/_ping", reason: "http-error" },
+      },
     },
   ]);
 

@@ -322,3 +322,46 @@ test("owner close waits for a scoped descendant to terminate before releasing it
     ),
   );
 });
+
+test("a replaced source grant cannot fall back to a broader grant for the same workspace", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lando-owner-grant-")));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const grant = join(root, "grant");
+  const moved = join(root, "original");
+  const workspace = join(grant, "workspace");
+  await mkdir(workspace, { recursive: true });
+  const options = Schema.decodeUnknownSync(ExecutionSessionOptions)({
+    workspaceRoot: workspace,
+    policy: { operations: [], sourceRoots: [grant, root] },
+  });
+  let calls = 0;
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const owner = yield* retainExecutionOwner(options, () => Effect.sync(() => calls++));
+        yield* Effect.promise(async () => {
+          await rename(grant, moved);
+          await mkdir(grant);
+          await rename(join(moved, "workspace"), workspace);
+        });
+        const denied = yield* Effect.flip(owner.invoke({ name: "fixture" }, undefined));
+        expect(denied._tag).toBe("ExecutionPolicyError");
+        expect((yield* owner.observations).records).toEqual([]);
+      }),
+    ),
+  );
+  expect(calls).toBe(0);
+});
+
+test("a pending owner cannot gain a source grant through mutated options", async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "lando-owner-policy-")));
+  onTestFinished(() => rm(workspace, { recursive: true, force: true }));
+  const options = Schema.decodeUnknownSync(ExecutionSessionOptions)({
+    workspaceRoot: workspace,
+    policy: { operations: [], sourceRoots: [] },
+  });
+  const pending = retainExecutionOwner(options, () => Effect.die("unexpected dispatch"));
+  Object.assign(options.policy, { sourceRoots: [workspace] });
+  const result = await Effect.runPromise(Effect.scoped(Effect.result(pending)));
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ExecutionPolicyError" } });
+});

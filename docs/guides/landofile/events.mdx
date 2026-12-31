@@ -306,6 +306,21 @@ for (const services of [[web, app], [app, web]]) {
       <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.path[0] == "events") | [.path[2], .reason]]'`} expectExit={1} expect={{ stdout: "[[1,\"refused-command\"],[2,\"refused-command\"]]\n" }} />
     </Step>
   </Scenario>
+  <Scenario id="workspace-event-approval" render={false} reason="Landofile events cannot start or stop a workspace even with confirmation.">
+    <Step name="reject-workspace-steps">
+      <UseFixture name="events-stopped-service" />
+      <Run command={`lando app:config:set events.pre-start '[{lando: apps:workspace:start, args: {workspace: spike}, flags: {yes: true}}, {lando: apps:workspace:stop, args: {workspace: spike}, flags: {yes: true}}]' --type yaml`} />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.path[0] == "events") | [.path[2], .reason]]'`} expectExit={1} expect={{ stdout: "[[0,\"refused-command\"],[1,\"refused-command\"]]\n" }} />
+    </Step>
+    <Step name="reject-rendered-workspace-steps">
+      <Run command={`lando app:config:set events.pre-start '[{lando: "{{ item.command }}", for: {matrix: {command: [apps:workspace:start]}}, args: {workspace: spike}}]' --type yaml`} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command={`lando start --jq '.error | [._tag, .event, .kind, has("exitCode")]'`} expectExit={1} expect={{ stdout: "[\"LandofileEventStepFailedError\",\"pre-start\",\"command\",false]\n" }} />
+      <Run command={`lando app:config:set events.pre-start '[{lando: "{{ item.command }}", for: {matrix: {command: [apps:workspace:stop]}}, args: {workspace: spike}}]' --type yaml`} />
+      <Run command="lando app:trust --format=json" />
+      <Verify command={`lando start --jq '.error | [._tag, .event, .kind, has("exitCode")]'`} expectExit={1} expect={{ stdout: "[\"LandofileEventStepFailedError\",\"pre-start\",\"command\",false]\n" }} />
+    </Step>
+  </Scenario>
   <Scenario id="command-step-result-redaction" render={false} reason="Regression for #3202 and #3724: CLI command event steps render through the active CLI renderer with the same result redaction policy as direct commands, and stay silent on machine stdout.">
     <Step name="run-command-step-start">
       <Run runtime="library" displayCode="lando start" code={`{
@@ -482,6 +497,10 @@ The field can be absent for a no-op or cleanup without an applied app.
 Cleaning up leftovers, such as orphaned containers, ownership records, or snapshots after the app is gone, skips your steps. Destroy still publishes the plugin lifecycle events; a destroy that fails partway does not publish `post-destroy`.
 
 If you embed Lando, an `App` handle resolved from a Landofile keeps that snapshot, so an edit to `events:` takes effect through a new handle. A handle whose plan came from applied state has no hooks of its own: `start`, `restart`, and `rebuild` plan the Landofile at the recorded root before touching the app, and `stop` and `destroy` read it for hooks, so an edited hook applies without re-resolving that handle. A `task:` step uses the tooling that same Landofile declares, so editing a task changes what the next stop runs. If the Landofile is gone or unusable, stop and destroy report the skip and still tear down, while `start`, `restart`, and `rebuild` fail before anything changes; a file that now names another app fails those starts with `AppResolveError`, and one that only selects another provider fails them with `AppPlacementError`. Host-wide hooks use the host-configuration snapshot held by the runtime.
+
+## Run steps in a scratch app
+
+A scratch app runs its own start, stop and destroy steps. Use a service command or a tooling task to target the scratch containers. Scratch steps cannot invoke built-in or plugin commands because those commands could run against the source app instead. A failed start step fails the scratch start. A failed teardown step produces a warning and cleanup continues.
 
 ## Run the same steps on every app
 

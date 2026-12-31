@@ -7,6 +7,7 @@ import {
   type MetaConfigOptions,
   runConfig,
 } from "@lando/engine/operations/config";
+import { SnapshotForgetResult, forgetSnapshot } from "@lando/engine/operations/snapshot-forget";
 import { SnapshotGcReportResultSchema, snapshotGc } from "@lando/engine/operations/snapshot-gc";
 import {
   type SourceGcReport,
@@ -74,7 +75,12 @@ import {
 import { presentConfigResult } from "../commands/config";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
 import { normalizeShellenvShell, renderShellenv, shellenvDataRoot } from "../commands/shellenv";
-import { renderSnapshotGcReport, snapshotPruneQuestion } from "../commands/snapshots-gc";
+import {
+  renderSnapshotForget,
+  renderSnapshotGcReport,
+  snapshotForgetDescription,
+  snapshotPruneQuestion,
+} from "../commands/snapshots-gc";
 import { renderSourceGcReport } from "../commands/sources-gc";
 import { renderUninstallResult } from "../commands/uninstall";
 import { makePluginUpdateRunner } from "../commands/update-plugins";
@@ -187,6 +193,37 @@ export const shellenvSpec: LandoCommandSpec<string, PathEnvironmentError | Confi
   render: (result) => (typeof result === "string" ? result : undefined),
 };
 
+const forgetId = "meta:snapshots:forget";
+export const metaSnapshotsForgetSpec = {
+  ...builtInMeta(forgetId),
+  resultSchema: SnapshotForgetResult,
+  run: Effect.fn("SnapshotsForgetCommand.run")(function* (input: unknown) {
+    const flags = specFlagsOf(input);
+    const id = stringFlag(specArgsOf(input), "id");
+    const store = stringFlag(flags, "store");
+    if (!id || !store)
+      return yield* new CommandInputValidationError({
+        target: forgetId,
+        kind: !id ? "arg" : "flag",
+        field: !id ? "id" : "store",
+        reason: "required",
+        message: "An exact snapshot ID and store are required.",
+        remediation: "Run lando snapshots:forget ID --store STORE --dry-run in the owning app.",
+      });
+    return yield* Effect.scoped(
+      forgetSnapshot({ id, store, dryRun: booleanFlag(flags, "dry-run") }, (preview) => {
+        const steps = snapshotForgetDescription(preview);
+        return confirmCommand(input, {
+          commandId: forgetId,
+          message: [...steps, "Forget only this record?"].join("\n"),
+          steps,
+        });
+      }),
+    );
+  }),
+  render: (result, _input, ctx) => renderSnapshotForget(result, ctx),
+} satisfies LandoCommandSpec<SnapshotForgetResult>;
+
 export const snapshotGcOptionsFromInput = (input: unknown) => ({
   prune: booleanFlag(specFlagsOf(input), "prune"),
 });
@@ -200,7 +237,9 @@ export const failOnFailedProvider = (report: SnapshotGcReport) => {
     new DataTransferError({
       operation: "snapshotGc",
       message: `Could not ${report.prune ? "clean" : "check"} snapshot images on ${reasons.join("; ")}.${
-        report.prune ? ` Removed ${report.removedCount} before the failure.` : ""
+        report.prune
+          ? ` Removed ${report.removedCount} of ${report.totalCount} orphaned snapshot images.`
+          : ""
       }`,
       remediation: "Fix the provider error, check it with lando doctor, then rerun lando snapshots:gc.",
     }),

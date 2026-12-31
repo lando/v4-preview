@@ -49,8 +49,11 @@ let cached: LandofileParityValidators | undefined;
 /** Compile each published Landofile dialect once per process. */
 export const landofileParityValidators = (): LandofileParityValidators => {
   if (cached) return cached;
-  const draft07 = new Ajv(ajvOptions);
-  const draft2020 = new Ajv2020(ajvOptions);
+  // Share referenced validators and skip the generated-code optimization
+  // pass. Cold runs compile five dialects before checking the first input.
+  const options = { ...ajvOptions, inlineRefs: false, code: { optimize: false } };
+  const draft07 = new Ajv(options);
+  const draft2020 = new Ajv2020(options);
   const standard = LandofileStandardJSONSchema["~standard"].jsonSchema;
   cached = {
     editor: draft07.compile(getEditorJsonSchema("LandofileShape")),

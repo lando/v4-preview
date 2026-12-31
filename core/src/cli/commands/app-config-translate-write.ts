@@ -67,9 +67,8 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
   }
   if (preview.targets.length === 0 && preview.deletions.length === 0)
     return written({ written: [], backups: [], removed: [] });
-  const writable = landofileLayerPaths(appRoot).filter((layer) =>
-    shape.writableLayerIds.includes(layer.layer),
-  );
+  const layers = landofileLayerPaths(appRoot);
+  const writable = layers.filter((layer) => shape.writableLayerIds.includes(layer.layer));
   if (
     preview.targets.some(
       (target) => !writable.some((layer) => layer.layer === target.layer && layer.yamlPath === target.path),
@@ -121,6 +120,16 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
       },
     ]),
   );
+  // A newly created layer can replace a stock PHP build. Guard absent layers
+  // through both the initial commit and recovery of an interrupted batch.
+  const absentLayers = preview.diagnostics.some(({ restoredPhpExtensions }) => restoredPhpExtensions)
+    ? [
+        ...layers.flatMap(({ yamlPath, typescriptPath }) => [yamlPath, typescriptPath]),
+        join(appRoot, ".lando.recipe.yml"),
+      ]
+        .map((path) => relative(appRoot, path))
+        .filter((path) => !expectedBefore.has(path))
+    : [];
   const { env, coldConfig } = yield* CliInvocation;
   const roots = yield* withConfigRootResolution(() => resolveLandoRoots({ env, coldConfig }));
   const batches = makeManagedFileBatches({
@@ -131,7 +140,10 @@ export const writeTranslateTargets = Effect.fnUntraced(function* ({
   const receipt = yield* batches
     .run({
       appRoot,
-      readConditions: [...expectedBefore].map(([path, expectedBefore]) => ({ path, expectedBefore })),
+      readConditions: [
+        ...[...expectedBefore].map(([path, expectedBefore]) => ({ path, expectedBefore })),
+        ...absentLayers.map((path) => ({ path, expectedBefore: { present: false as const } })),
+      ],
       operations: [
         ...preview.targets.map((target) => ({
           kind: "write" as const,

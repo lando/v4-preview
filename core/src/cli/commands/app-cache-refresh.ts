@@ -1,5 +1,5 @@
 import { compileInspectedAppCommands, scriptLoadError } from "@lando/engine/cache/command-compiler";
-import { readRecordedDataName, writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
+import { readCommandAppIdentity, writeAppCommandCacheStrict } from "@lando/engine/cache/command-index-writer";
 import { fingerprintsFromInspection } from "@lando/engine/cache/command-script-freshness";
 import {
   effectiveCommandAliasPolicy,
@@ -9,6 +9,7 @@ import { loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { makeSubscriberRegistrationClosure } from "@lando/engine/lifecycle/subscriber-index";
 import { publishHostShellWarnings } from "@lando/engine/operations/host-shell-warnings";
 import { plannedServiceArtifact } from "@lando/engine/operations/planned-service-artifact";
+import { resolveCommandMetadata } from "@lando/engine/planner/command-metadata";
 import {
   toolingSourceResolverForResolution,
   toolingTaskSetForPlan,
@@ -20,7 +21,11 @@ import { toolingNameShadowWarnings } from "@lando/engine/planner/tooling-name-sh
 import { wildcardRouteTieWarnings } from "@lando/engine/planner/wildcard-route-ties";
 import { publishCommandWarnings } from "@lando/engine/services/command-warnings";
 import { registerPlanRedaction } from "@lando/engine/services/plan-redaction";
-import { type BunShellScriptDiscoveryError, inspectBunShellScripts } from "@lando/landofile/bun-sh-discovery";
+import {
+  type BunShellScriptDiscoveryError,
+  type BunShellScriptInspection,
+  inspectBunShellScripts,
+} from "@lando/landofile/bun-sh-discovery";
 import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { provenanceOf } from "@lando/landofile/provenance";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
@@ -184,60 +189,12 @@ export const renderPlainAppCacheRefreshResult = (result: AppCacheRefreshResult):
 export const renderAppCacheRefreshResult = (result: AppCacheRefreshResult, ctx?: RenderContext): string =>
   renderUiResult(buildAppCacheRefreshDocument(result), ctx, () => renderPlainAppCacheRefreshResult(result));
 
-export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
-  options: AppCacheRefreshOptions,
-): Effect.fn.Return<AppCacheRefreshResult, AppCacheRefreshError, AppCacheRefreshServices> {
-  const landofileService = yield* LandofileService;
-  const pluginRegistry = yield* PluginRegistry;
-  const planner = yield* AppPlanner;
-  const env = options.env ?? (yield* CliInvocation).env;
-
-  const landofile = yield* loadUserLandofile(landofileService, { env });
-  const recordedDataName = yield* readRecordedDataName(landofile.context.appRoot);
-  const plan = yield* planner.plan(landofile, {
-    capabilities: options.capabilities,
-    purpose: options.purpose,
-  });
-  yield* publishHostShellWarnings(plan);
-  const manifests = yield* pluginRegistry.list;
-  const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);
-  yield* publishCommandWarnings(toolingNameShadowWarnings(plan, aliasPolicy, manifests));
-
-  yield* publishCommandWarnings(wildcardRouteTieWarnings(plan));
-
-  const cwd = options.cwd ?? (yield* discoveryCwd());
-  const inspection = yield* inspectBunShellScripts({ appRoot: plan.root });
-  const io = inspection.problems.find((problem) => problem.io);
-  if (io !== undefined) return yield* Effect.fail(io.error);
-  const inputs = yield* readEventCommandInputs(
-    Object.values(plan.events ?? {}).flatMap((entries) => entries.map(({ step }) => step)),
-  );
-  yield* publishCommandWarnings(
-    eventTargetWarnings(plan, { landofile, manifests, scripts: inspection, inputs }),
-  );
-  const redaction = yield* Effect.serviceOption(RedactionService);
-  const planValues = yield* registerPlanRedaction(plan);
-  const redactor = Option.isSome(redaction)
-    ? yield* redaction.value.forProfile("secrets", { hostEnv: env })
-    : createStandaloneRedactor("secrets", {
-        hostEnv: env,
-        redactionTokens: planValues.substring,
-        wholeTokenValues: planValues.wholeToken,
-      });
-  const provenance = provenanceOf(landofile);
-  const tooling = toolingTaskSetForPlan(plan);
-  const entries = yield* Effect.sync(() =>
-    compileInspectedAppCommands({
-      landofile: landofile.document,
-      provenance,
-      sourcePath: plan.metadata.source,
-      inspection,
-      effectiveTooling: tooling.tasks,
-      plan,
-      toolingSource: toolingSourceResolverForResolution(tooling, plan.metadata.source),
-      redact: redactor.redactString,
-    }),
-  );
+const publishCatalogFindings = Effect.fnUntraced(function* (
+  entries: ReturnType<typeof compileInspectedAppCommands>,
+  inspection: BunShellScriptInspection,
+  sourcePath: string,
+  redact: (text: string) => string,
+) {
   const warned = new Set<string>();
   const unavailableTasks = entries
     .flatMap((entry) => {
@@ -263,7 +220,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
       message: finding.message,
       remediation: finding.remediation,
       context: {
-        path: finding.source?.path ?? plan.metadata.source,
+        path: finding.source?.path ?? sourcePath,
         task: finding.task,
       },
     } satisfies LandoCommandWarning;
@@ -272,7 +229,7 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
   for (const problem of inspection.problems) {
     if (warned.has(problem.id ?? problem.file)) continue;
     warned.add(problem.id ?? problem.file);
-    const diagnostic = scriptLoadError(problem, redactor.redactString);
+    const diagnostic = scriptLoadError(problem, redact);
     const warning = {
       code: "LANDO_SCRIPT_INVALID",
       message: diagnostic.message,
@@ -281,6 +238,78 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
     } satisfies LandoCommandWarning;
     yield* publishCommandWarnings([warning]);
   }
+  return unavailableTasks;
+});
+
+const refresh = Effect.fn("AppCacheRefresh.refresh")(function* (
+  options: AppCacheRefreshOptions,
+  implicit: boolean,
+): Effect.fn.Return<AppCacheRefreshResult, AppCacheRefreshError, AppCacheRefreshServices> {
+  const landofileService = yield* LandofileService;
+  const pluginRegistry = yield* PluginRegistry;
+
+  const env = options.env ?? (yield* CliInvocation).env;
+
+  const landofile = yield* loadUserLandofile(landofileService, { env });
+  const app = yield* readCommandAppIdentity(landofile.context.appRoot);
+  const metadata = implicit ? yield* resolveCommandMetadata(landofile, app) : undefined;
+  const { plan, tooling, sourcePath } =
+    metadata ??
+    (yield* AppPlanner.use((planner) =>
+      planner.plan(landofile, { capabilities: options.capabilities, purpose: options.purpose }).pipe(
+        Effect.map((plan) => ({
+          plan,
+          tooling: toolingTaskSetForPlan(plan),
+          sourcePath: plan.metadata.source,
+        })),
+      ),
+    ));
+  const manifests = yield* pluginRegistry.list;
+  if (plan !== undefined && !implicit) {
+    yield* publishHostShellWarnings(plan);
+    const aliasPolicy = yield* effectiveCommandAliasPolicy(landofile.document.commandAliases);
+    yield* publishCommandWarnings(toolingNameShadowWarnings(plan, aliasPolicy, manifests));
+    yield* publishCommandWarnings(wildcardRouteTieWarnings(plan));
+  }
+
+  const cwd = options.cwd ?? (yield* discoveryCwd());
+  const inspection = yield* inspectBunShellScripts({ appRoot: plan?.root ?? app.identity.appRoot });
+  const io = inspection.problems.find((problem) => problem.io);
+  if (io !== undefined) return yield* Effect.fail(io.error);
+  if (plan !== undefined && !implicit) {
+    const inputs = yield* readEventCommandInputs(
+      Object.values(plan.events ?? {}).flatMap((entries) => entries.map(({ step }) => step)),
+    );
+    yield* publishCommandWarnings(
+      eventTargetWarnings(plan, { landofile, manifests, scripts: inspection, inputs }),
+    );
+  }
+  const redaction = yield* Effect.serviceOption(RedactionService);
+  const planValues =
+    plan === undefined ? { substring: [], wholeToken: [] } : yield* registerPlanRedaction(plan);
+  const redactor = Option.isSome(redaction)
+    ? yield* redaction.value.forProfile("secrets", { hostEnv: env })
+    : createStandaloneRedactor("secrets", {
+        hostEnv: env,
+        redactionTokens: planValues.substring,
+        wholeTokenValues: planValues.wholeToken,
+      });
+  const provenance = provenanceOf(landofile);
+  const entries = yield* Effect.sync(() =>
+    compileInspectedAppCommands({
+      landofile: landofile.document,
+      provenance,
+      sourcePath,
+      inspection,
+      effectiveTooling: tooling.tasks,
+      ...(plan === undefined ? {} : { plan }),
+      toolingSource: toolingSourceResolverForResolution(tooling, sourcePath),
+      redact: redactor.redactString,
+    }),
+  );
+  const unavailableTasks = implicit
+    ? []
+    : yield* publishCatalogFindings(entries, inspection, sourcePath, redactor.redactString);
   const aliasError = commandAliasRegistrationError({
     app: landofile.document.commandAliases,
     global: yield* globalCommandAliasPolicy,
@@ -296,21 +325,22 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
     appCommandIds: entries.map((entry) => entry.id),
   });
 
+  const servicePlans = Object.values(plan?.services ?? {});
   const appCachePath = yield* writeAppCommandCacheStrict({
     env,
-    sourceProjectFiles: projectFileSnapshotFor(plan),
+    sourceProjectFiles: plan === undefined ? [] : projectFileSnapshotFor(plan),
     sourceScripts: fingerprintsFromInspection(inspection),
-    recordedDataName,
+    recordedDataName: app.recordedDataName,
     landofile: landofile.document,
     toolingCollisions: tooling.collisions,
-    services: Object.values(plan.services).map(({ name }) => name),
+    services: servicePlans.map(({ name }) => name),
     provenance,
     entries,
     cwd,
     ...(options.cacheRoot === undefined ? {} : { cacheRoot: options.cacheRoot }),
   });
 
-  const services = Object.values(plan.services)
+  const services = (implicit ? [] : servicePlans)
     .map((service) => {
       const artifact = plannedServiceArtifact(service.artifact);
       return {
@@ -322,10 +352,15 @@ export const refreshAppCache = Effect.fn("AppCacheRefresh.refresh")(function* (
     .sort((left, right) => (left.service < right.service ? -1 : left.service > right.service ? 1 : 0));
 
   return {
-    app: plan.name,
+    app: plan?.name ?? landofile.document.name,
     commandsCompiled: entries.length,
     services,
     unavailableTasks,
     ...(appCachePath === undefined ? {} : { appCommandCachePath: appCachePath }),
   };
 });
+
+export const refreshAppCache = (options: AppCacheRefreshOptions) => refresh(options, false);
+
+export const rebuildAppCommandIndex = (options: Omit<AppCacheRefreshOptions, "capabilities" | "purpose">) =>
+  refresh({ ...options, capabilities: "declared-first", purpose: "existing" }, true).pipe(Effect.asVoid);

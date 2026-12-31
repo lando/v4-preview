@@ -17,6 +17,7 @@ const SHIPPED_RECIPE_IDS = [
   "eleventy",
   "empty",
   "fastapi",
+  "ghost-theme",
   "hugo",
   "jekyll",
   "joomla",

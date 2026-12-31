@@ -189,7 +189,16 @@ test("#2147 globalRestart and globalRebuild revalidate a router whose backing se
   const layer = Layer.mergeAll(
     harness.layer,
     Layer.succeed(RouterService, router),
-    Layer.succeed(AppPlanner, AppPlanner.of({ plan: () => Effect.succeed(customPlan) })),
+    Layer.succeed(
+      AppPlanner,
+      AppPlanner.of({
+        plan: () =>
+          Effect.sync(() => {
+            calls.push("plan");
+            return customPlan;
+          }),
+      }),
+    ),
     Layer.succeed(
       BuildOrchestrator,
       BuildOrchestrator.of({
@@ -205,7 +214,7 @@ test("#2147 globalRestart and globalRebuild revalidate a router whose backing se
   await Effect.runPromise(globalRestart().pipe(Effect.provide(layer)));
   await Effect.runPromise(globalRebuild().pipe(Effect.provide(layer)));
 
-  expect(calls).toEqual(["revalidate", "revalidate"]);
+  expect(calls).toEqual(["plan", "revalidate", "plan", "revalidate"]);
 });
 
 test("#2147 globalRestart and globalRebuild skip revalidateStartup for a serviceless router matching a service id", async () => {

@@ -17,6 +17,17 @@ export const eventCommandsOf = (metas: readonly BuiltInCommandMeta[]): BuiltInEv
     const { id, destructive } = meta;
     if (meta.unavailable !== undefined || meta.embeddingExempt !== undefined) {
       refused.set(id, embeddingExemptErrorForMeta(meta));
+    } else if (meta.bootstrap === "scratch") {
+      refused.set(id, {
+        message: `A Landofile event step cannot run ${id} because it requires the scratch runtime.`,
+        remediation: `Remove this event step and run \`lando ${id}\` directly.`,
+        rejectDuringPlanning: true,
+      });
+    } else if (id.startsWith("apps:workspace:")) {
+      refused.set(id, {
+        message: "A Landofile event step cannot run a workspace command.",
+        remediation: "Remove this event step. Run workspace commands yourself, from the project folder.",
+      });
     } else if (id === "app:worktree:create" || id === "app:worktree:destroy") {
       // Create can derive a sibling path and destroy can resolve a name through Git's worktree list.
       // Neither is a folder flag that approval can replace with the physical path it checked.

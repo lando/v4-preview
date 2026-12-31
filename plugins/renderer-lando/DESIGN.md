@@ -175,6 +175,8 @@ Multi-step interactive batches share one OpenTUI renderer session across questio
 - **Motion**: braille spinner on the focused running row only. No decorative motion.
 - **Layout**: open-right left rail. First paint is title, pending rows, footer, emitted together after the declared children are known. Start, restart, and rebuild may show the command title alone before their first tree. The tree replaces that title in place. If no tree starts, the title is erased on completion, failure, or renderer shutdown, not left as scrollback. Prompt-first and nested commands do not open a provisional title.
 
+A command session keeps its task blocks in one frame until the command finishes. When the renderer resumes after a prompt without the original command session, each finished block stays in scrollback before the next one paints. A background block finishes above the selected block. An expanded tail stays open until the reader collapses it or the next block starts. Only the task summary goes into scrollback.
+
 ### Quiet trees
 
 A tree is quiet when it succeeds in under one second, no step wrote output, warned, or failed, and no notice was written while it was open. One second is where the duration grammar switches from milliseconds to seconds. `task-tree-quiet.ts` owns the rule, and two kinds of quiet tree are not narrated:

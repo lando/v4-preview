@@ -1,24 +1,17 @@
 import { Effect, Schema, SchemaTransformation } from "effect";
 import { numberText } from "../yaml/index.ts";
-import { ASSIGNABLE_ENVIRONMENT_NAME, EQUALS_IN_ENVIRONMENT_NAME } from "./environment-name.ts";
+import {
+  assignmentMapNameChecks,
+  emptyEnvironmentName,
+  reservedEnvironmentName,
+} from "./assignment-map-names.ts";
 import { Environment, EnvironmentValue } from "./environment-value.ts";
 import { assignmentMerge } from "./layer-merge.ts";
-import { indexedPropertyNameCheck, propertyNameCheckedRecord } from "./property-name-check.ts";
+import { propertyNameCheckedRecord } from "./property-name-check.ts";
 import { admitsSecretReference } from "./secret-site-annotation.ts";
 
 const DESCRIPTION =
   "Environment variables as a map (KEY: value) or a Compose-style KEY=value list. Names must be nonempty, cannot contain =, and cannot be __proto__. Bare entries and null values are rejected.";
-
-const emptyName = "Environment names cannot be empty.";
-const reservedName =
-  'The key "__proto__" is reserved and cannot be used in an environment map. Choose another name.';
-
-/** Map keys reach the runtime as NAME=value, so a key containing = is refused at the key. */
-export const assignableEnvironmentNames = indexedPropertyNameCheck(
-  ASSIGNABLE_ENVIRONMENT_NAME,
-  EQUALS_IN_ENVIRONMENT_NAME.message,
-  EQUALS_IN_ENVIRONMENT_NAME.reason,
-);
 
 export const EnvironmentAssignment = admitsSecretReference(
   Schema.String.check(
@@ -27,9 +20,12 @@ export const EnvironmentAssignment = admitsSecretReference(
       "lando/issue-reason": "environment.bare-entry",
       toJsonSchema: () => ({ pattern: /=/u.source }),
     }),
-    Schema.isPattern(/^(?!=)/u, { message: emptyName, "lando/issue-reason": "environment.empty-name" }),
+    Schema.isPattern(/^(?!=)/u, {
+      message: emptyEnvironmentName,
+      "lando/issue-reason": "environment.empty-name",
+    }),
     Schema.isPattern(/^(?!__proto__=)/u, {
-      message: reservedName,
+      message: reservedEnvironmentName,
       "lando/issue-reason": "environment.reserved-name",
     }),
   ),
@@ -45,9 +41,13 @@ const EnvironmentMapInput = propertyNameCheckedRecord(
         input === null ? "environment.null-value" : undefined,
     }),
   ).annotate({ expected: "a map or a list of KEY=VALUE strings" }),
-  indexedPropertyNameCheck(/^[\s\S]/u, emptyName, "environment.empty-name"),
-  indexedPropertyNameCheck(/^(?!__proto__(?![\s\S]))/u, reservedName, "environment.reserved-name"),
-  assignableEnvironmentNames,
+  ...assignmentMapNameChecks("environment"),
+);
+
+// Applied plans retain the historical Environment contract. Authored assignments
+// carry the same name checks after decoding as they do on input.
+const AssignmentEnvironment = Schema.Record(Environment.key, Environment.value).check(
+  ...assignmentMapNameChecks("environment"),
 );
 
 export const ComposeEnvironmentInput = Schema.Union([
@@ -57,7 +57,7 @@ export const ComposeEnvironmentInput = Schema.Union([
   .annotate({ description: DESCRIPTION })
   .pipe(
     Schema.decodeTo(
-      Environment,
+      AssignmentEnvironment,
       SchemaTransformation.transformEffect({
         decode: (input) =>
           Effect.succeed(

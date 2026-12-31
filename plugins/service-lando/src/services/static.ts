@@ -27,6 +27,7 @@ import { nginxHiddenPathConfigLines } from "./http-hidden-paths.ts";
 import {
   nginxDefaultSiteFile,
   nginxLauncherCommand,
+  nginxServerConfigLines,
   stockNginxIdentity,
   stockNginxLauncherOptions,
 } from "./nginx-config.ts";
@@ -71,6 +72,7 @@ export const defaultNginxStaticCommand = (
   docRoot: string,
   port: number,
   user: string | undefined,
+  hasServerConfig = false,
 ): ReadonlyArray<string> =>
   nginxLauncherCommand({
     user,
@@ -83,6 +85,7 @@ export const defaultNginxStaticCommand = (
       ...nginxErrorPageConfigLines(),
       ...nginxHiddenPathConfigLines(),
       "  location / { try_files $uri $uri/ =404; }",
+      ...nginxServerConfigLines(hasServerConfig),
       "}",
     ],
   });

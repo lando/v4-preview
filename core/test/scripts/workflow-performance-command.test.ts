@@ -8,6 +8,7 @@ import {
   timeoutMsForPerformanceCommand,
   workflowPerformanceDeadlineRunner,
 } from "../../../scripts/workflow-performance-command.ts";
+import { commandFailureFromStdout } from "../../../scripts/workflow-performance-diagnostic.ts";
 import { buildMeasuredCommands } from "../../../scripts/workflow-performance-measurement.ts";
 import { buildWorkflowPerformancePlan } from "../../../scripts/workflow-performance-plan.ts";
 
@@ -59,6 +60,35 @@ describe("workflow performance command runner", () => {
     });
     expect(result.exitCode).toBe(0);
     expect(result.stdout.endsWith("\n[truncated]")).toBe(true);
+  });
+
+  test("keeps a terminal result intact across chunks after a long progress stream", async () => {
+    const envelope = JSON.stringify({
+      apiVersion: "v4",
+      command: "db:import",
+      ok: false,
+      warnings: [],
+      deprecations: [],
+      error: { _tag: "SqlCommandFailedError", message: "failed", remediation: "Check the fixture." },
+    });
+    const result = await runWorkflowPerformanceCommand({
+      id: "db:import",
+      argv: [
+        process.execPath,
+        "-e",
+        `
+        process.stdout.write("x".repeat(13000) + "\\n" + ${JSON.stringify(envelope.slice(0, 50))});
+        await Bun.sleep(30);
+        console.log(${JSON.stringify(envelope.slice(50))});
+        process.exitCode = 1;
+      `,
+      ],
+      cwd: import.meta.dir,
+      env: process.env,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout.endsWith("\n[truncated]")).toBe(true);
+    expect(commandFailureFromStdout(result.stdout)).toEqual({ _tag: "SqlCommandFailedError" });
   });
 
   test("captures a closed image-pull diagnostic before raw stderr is omitted", async () => {

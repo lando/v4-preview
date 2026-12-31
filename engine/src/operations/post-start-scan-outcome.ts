@@ -35,16 +35,8 @@ export interface ScanOutcome {
 export interface SelectedScanTarget extends ScanTargetUrl {
   /** The redacted check id the result carries. */
   readonly id: string;
-  /** The task-tree child key: the check id, suffixed only when redaction makes two ids equal. */
-  readonly key: string;
   readonly label: string;
 }
-
-/** The id a URL check carries in results and `--only`, redacted like every other check field. */
-export const scanCheckId = (
-  target: Pick<ScanTargetUrl, "service" | "url">,
-  redact: (value: string) => string,
-): string => redact(`http:${target.service}:${target.url}`);
 
 // Use address text so an unparseable HTTP URL still gets a diagnostic.
 export const selectScanTargets = (
@@ -61,17 +53,27 @@ export const keyScanTargets = (
   targets: ReadonlyArray<ScanTargetUrl>,
   redact: (value: string) => string,
 ): ReadonlyArray<SelectedScanTarget> => {
-  const seen = new Map<string, number>();
-  return targets.map((target) => {
-    const id = scanCheckId(target, redact);
-    const occurrence = (seen.get(id) ?? 0) + 1;
-    seen.set(id, occurrence);
-    return {
-      ...target,
-      id,
-      key: occurrence === 1 ? id : `${id}-${occurrence}`,
-      label: `${target.service} ${target.url}`,
-    };
+  const checks = targets.map((target) => ({ target, id: redact(`http:${target.service}:${target.url}`) }));
+  const reserved = new Set<string>();
+  const next = new Map<string, number>();
+  for (const { id } of checks) {
+    if (reserved.has(id)) next.set(id, 1);
+    reserved.add(id);
+  }
+
+  // Number every member so the old ambiguous id matches none. A suffix on
+  // a masked query value would disappear when CLI output is redacted again.
+  return checks.map(({ target, id: base }) => {
+    let id = base;
+    let ordinal = next.get(base);
+    if (ordinal !== undefined) {
+      do {
+        id = `${ordinal++}:${base}`;
+      } while (reserved.has(id));
+      next.set(base, ordinal);
+      reserved.add(id);
+    }
+    return { ...target, id, label: `${target.service} ${target.url}` };
   });
 };
 

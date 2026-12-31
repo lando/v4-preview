@@ -21,6 +21,7 @@ import {
 import pins from "../src/services/php-extension-pins.json" with { type: "json" };
 import { resolvePhpExtensions } from "../src/services/php-extensions.ts";
 import { resolvePhpRuntimePolicy } from "../src/services/php-runtime-policy.ts";
+import { inlineMountFrom } from "./support/error-pages.ts";
 import { planMysqlApp as planApp } from "./support/mysql-planner.ts";
 
 const web = ServiceName.make("web");
@@ -150,7 +151,7 @@ describe("PHP extensions", () => {
     const both = await extensionsCommand({ extensions: ["memcached", "redis", "igbinary", "msgpack"] });
     const alone = await extensionsCommand({ extensions: ["memcached", "redis"] });
     // Then
-    const built = positions(both, "/tmp/igbinary-", "/tmp/msgpack-", "--enable-memcached-igbinary");
+    const built = positions(both, "/tmp/igbinary-", "/tmp/msgpack-", "wait ", "--enable-memcached-igbinary");
     expect(built).toEqual(ascending(built));
     expect(both).toContain("--enable-memcached-msgpack");
     expect(both).toContain("--enable-redis-igbinary --enable-redis-msgpack");
@@ -170,6 +171,17 @@ describe("PHP extensions", () => {
     expect(command).toContain("--ini-name docker-php-ext-zz-event.ini event");
   });
 
+  test("compile brotli's APCu serializer only when APCu is chosen beside it", async () => {
+    // Given / When
+    const both = await extensionsCommand({ extensions: ["brotli", "apcu"] });
+    const alone = await extensionsCommand({ extensions: ["brotli"] });
+    // Then
+    const built = positions(both, "docker-php-ext-enable apcu", "--enable-apcu");
+    expect(built).toEqual(ascending(built));
+    expect(alone).toContain("docker-php-ext-enable brotli");
+    expect(alone).not.toContain("apcu");
+  });
+
   test("take an extension from PHP's source or from PECL, depending on the version", async () => {
     expect(await extensionsCommand({ type: "php:8.3", extensions: ["imap"] })).toContain(
       'docker-php-ext-install -j"$(nproc)" imap',
@@ -179,34 +191,72 @@ describe("PHP extensions", () => {
     expect(String(pecl?.command)).not.toContain("docker-php-ext-install");
   });
 
-  test.skipIf(process.platform === "win32")(
-    "name the extension in the last line of a failed build",
-    async () => {
-      // Given: the planned command, with the image's build tools replaced and one extension failing.
-      const command = await extensionsCommand({ extensions: ["soap", "sockets"] });
+  test("compile releases that use names PHP 8.6 removed, and fix the ones that need more", async () => {
+    // Given / When
+    const [old, current] = await Promise.all(
+      ["8.5", "8.6"].map((version) =>
+        extensionsCommand({ type: `php:${version}`, extensions: ["igbinary", "memcached", "pcov"] }),
+      ),
+    );
+    // Then
+    expect(current?.match(/-DXtOffsetOf=offsetof/gu)).toHaveLength(3);
+    const fixed = positions(String(current), "ZSTR_VAL(&)", "/tmp/memcached-", "ZSTR_VAL(save_path)");
+    expect(fixed).toEqual(ascending(fixed));
+    expect(old).not.toContain("-DXtOffsetOf");
+    expect(old).not.toContain("ZSTR_VAL");
+  });
+
+  describe.skipIf(process.platform === "win32")("in one build", () => {
+    /** Runs the planned command with the image's build tools replaced. */
+    const build = async (extensions: ReadonlyArray<string>, installer: string) => {
+      const command = await extensionsCommand({ extensions });
       const bin = await mkdtemp(join(tmpdir(), "lando-php-extensions-"));
       const tools = {
         "apt-get": "exit 0",
         rm: "exit 0",
         "docker-php-source": "exit 0",
-        "docker-php-ext-install": 'case "$*" in *sockets*) exit 3 ;; esac',
+        "docker-php-ext-install": installer,
       };
       for (const [name, script] of Object.entries(tools)) {
         await writeFile(join(bin, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
       }
-      // When
       const result = Bun.spawnSync(["sh", "-c", command], {
-        env: { PATH: `${bin}:${process.env.PATH}` },
+        env: { PATH: `${bin}:${process.env.PATH}`, TMPDIR: bin },
         stderr: "pipe",
       });
       await rm(bin, { recursive: true });
-      // Then
-      expect(result.exitCode).toBe(3);
-      expect(result.stderr.toString().trimEnd().split("\n").at(-1)).toBe(
-        "Lando could not build the PHP extension sockets for PHP 8.3. The output above shows why.",
+      return { exitCode: result.exitCode, lines: result.stderr.toString().trimEnd().split("\n") };
+    };
+
+    test("name the one that failed in the last line", async () => {
+      // When
+      const { exitCode, lines } = await build(
+        ["soap", "sockets"],
+        'case "$*" in *sockets*) echo "no compiler" >&2; exit 3 ;; esac',
       );
-    },
-  );
+      // Then
+      expect(exitCode).not.toBe(0);
+      expect(lines.slice(-2)).toEqual([
+        "no compiler",
+        "Lando could not build the PHP extension sockets for PHP 8.3. The output above shows why.",
+      ]);
+    });
+
+    test("compile at the same time", async () => {
+      // When: each build waits, for up to ten seconds, until the other has started.
+      const { exitCode, lines } = await build(
+        ["soap", "sockets"],
+        `for last; do :; done
+touch "$TMPDIR/started-$last"
+tries=0
+until [ -e "$TMPDIR/started-soap" ] && [ -e "$TMPDIR/started-sockets" ]; do
+  tries=$((tries + 1)); [ "$tries" -lt 100 ] || exit 1; sleep 0.1
+done`,
+      );
+      // Then
+      expect(exitCode, lines.join("\n")).toBe(0);
+    });
+  });
 
   test("give a service that copies the PHP service the same extensions", async () => {
     // Given / When
@@ -229,6 +279,36 @@ describe("PHP extensions", () => {
     const targets = step?.acquisitions?.map((file) => file.kind === "file" && file.path) ?? [];
     expect(targets.length).toBeGreaterThan(0);
     expect(new Set(targets).size).toBe(targets.length);
+  });
+});
+
+describe("The extension names Composer's hint offers", () => {
+  const LIST = "/usr/local/share/lando/php-extensions.txt";
+
+  test.each([...SUPPORTED_PHP_VERSIONS])(
+    "are mounted, not built into the image, on PHP %s",
+    async (version) => {
+      // Given / When
+      const plan = await planWeb({ type: `php:${version}` });
+      // Then
+      expect(inlineMountFrom(plan, LIST)).toMatchObject({
+        content: `${installablePhpExtensions(version).join("\n")}\n`,
+        mode: 0o444,
+        readOnly: true,
+      });
+      // A catalog change must not rebuild a service that installs none of it. XHProf has a key of its own.
+      const build = JSON.stringify(buildSteps(plan));
+      expect(
+        installablePhpExtensions(version).filter((name) => new RegExp(`\\b${name}\\b`, "u").test(build)),
+      ).toEqual(["xhprof"]);
+    },
+  );
+
+  test("give way to an authored mount, and are left out without Lando's Composer", async () => {
+    const authored = await planWeb({ volumes: ["./tools:/usr/local/share/lando"] });
+    expect(inlineMountFrom(authored, LIST)).toBeUndefined();
+    expect(inlineMountFrom(await planWeb({ composer: false }), LIST)).toBeUndefined();
+    expect(inlineMountFrom(await planWeb({ image: "php:8.3-cli-bookworm" }), LIST)).toBeUndefined();
   });
 });
 

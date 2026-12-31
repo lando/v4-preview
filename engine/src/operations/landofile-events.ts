@@ -1,5 +1,6 @@
 import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { presentLandofileLayers, representativeLandofileLayer } from "@lando/landofile/layers";
+import { shellArg } from "@lando/paths/shell-quote";
 import { planRedactionValues } from "@lando/redaction/plan-values";
 import { RedactionService } from "@lando/redaction/service";
 import { mapFailures } from "@lando/sdk/command-result";
@@ -21,6 +22,8 @@ import {
 import { storeErrorRemediation } from "@lando/state-store";
 import { DateTime, Effect, Option, Result, Schema } from "effect";
 import { type ResolvedAppTarget, loadUserLandofileAt } from "../landofile/app-resolution.ts";
+import { isMissingGrant } from "../project-approval/authorize.ts";
+import { STOP_EVENTS, firedEventNeeds, requireFiredEvents } from "../project-approval/plan-exposure.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { diagnosticRedactionOptions } from "../services/diagnostic-redaction.ts";
 import { applicableTeardownHooks } from "./event-step-availability.ts";
@@ -69,6 +72,16 @@ const skip = (level: "info" | "warn", reason: string, detail?: string): Landofil
   level,
   reason,
   ...(detail === undefined ? {} : { detail }),
+});
+
+const eventDiagnosticRedactor = Effect.fnUntraced(function* (plan: ResolvedAppTarget["plan"]) {
+  const redaction = yield* Effect.serviceOption(RedactionService);
+  if (Option.isNone(redaction)) return undefined;
+  const values = planRedactionValues(plan);
+  return yield* redaction.value.forProfile("secrets", {
+    ...(yield* diagnosticRedactionOptions(values.substring)),
+    wholeTokenValues: values.wholeToken,
+  });
 });
 
 /** For a rejected Landofile, the first value to fix, since the error itself only counts them. */
@@ -198,18 +211,10 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
         : "Check `lando worktree:list` and preserve any data you need before removing volumes.",
     };
   }
-  const redaction = yield* Effect.serviceOption(RedactionService);
-  const values = planRedactionValues(target.plan);
   // Without a redactor the loader text stays out of the notice rather than risk leaking a value.
+  const redactor = source.detail === undefined ? undefined : yield* eventDiagnosticRedactor(target.plan);
   const detail =
-    source.detail === undefined || Option.isNone(redaction)
-      ? ""
-      : `. ${(
-          yield* redaction.value.forProfile("secrets", {
-            ...(yield* diagnosticRedactionOptions(values.substring)),
-            wholeTokenValues: values.wholeToken,
-          })
-        ).redactString(source.detail)}`;
+    source.detail === undefined || redactor === undefined ? "" : `. ${redactor.redactString(source.detail)}`;
   const reason = `${source.reason}${detail}`;
   const body = `Skipping Landofile events for ${target.plan.name}: ${reason}.`;
   const announce =
@@ -238,6 +243,59 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
     },
     announce,
   };
+});
+
+/** The event plan of an operation that goes by the record alone. It reads no Landofile. */
+export const withoutLandofileEvents = ({ plan }: ResolvedAppTarget): PreparedLandofileEventPlan => ({
+  resolved: {
+    plan: { ...plan, events: {} },
+    outcome: { status: "skipped", reason: "the operation runs no Landofile events" },
+  },
+  announce: Effect.void,
+});
+
+/** A workspace stop uses the current event plan only if it can run the whole set without asking. */
+export const prepareWorkspaceStopEvents = Effect.fnUntraced(function* (
+  target: ResolvedAppTarget,
+  workspaceName: string,
+) {
+  const prepared = yield* prepareLandofileEventPlan(target);
+  if (prepared.resolved.outcome.status === "skipped") return prepared;
+  const { plan } = prepared.resolved;
+  const approval = yield* Effect.result(
+    firedEventNeeds(plan, STOP_EVENTS).pipe(
+      Effect.flatMap((needs) => requireFiredEvents(plan, { ...needs, mode: "check" }, needs.steps)),
+    ),
+  );
+  if (Result.isSuccess(approval)) return prepared;
+
+  const missing = approval.failure._tag === "HostApprovalRequiredError" && isMissingGrant(approval.failure);
+  const redactor = missing ? undefined : yield* eventDiagnosticRedactor(plan);
+  const reason = missing
+    ? "changes nobody approved"
+    : (redactor?.redactString(approval.failure.message) ??
+      "Lando could not check approval for the stop events.");
+  const remediation = missing
+    ? `Run \`lando workspace:start ${shellArg(workspaceName)}\` in a terminal to be asked about those changes.`
+    : (redactor?.redactString(approval.failure.remediation) ??
+      "Check access to project approvals and host code.");
+  return {
+    resolved: {
+      plan: { ...plan, events: {} },
+      outcome: { status: "skipped", reason },
+      skip: { level: "warn", remediation },
+    },
+    announce: publishCommandWarnings([
+      {
+        code: "LANDO_EVENTS_SKIPPED",
+        message: missing
+          ? `Skipped the workspace's stop events because they have ${reason}.`
+          : `Skipped the workspace's stop events: ${reason}`,
+        remediation,
+        context: { app: String(plan.id), reason },
+      },
+    ]),
+  } satisfies PreparedLandofileEventPlan;
 });
 
 /** `prepareLandofileEventPlan`, publishing its skip notice right away. */

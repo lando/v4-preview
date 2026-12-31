@@ -970,10 +970,11 @@ export class RuntimeProvider extends Context.Service<
       },
       ProviderError
     >;
-    /** Stop and prove absence of writers on retained sync targets when no applied plan receipt exists. */
-    readonly quiesceRetainedFileSync?: (
-      plan: AppPlanBase,
-    ) => Effect.Effect<RetainedFileSyncQuiescence, ProviderError>;
+    /** Verify retained writers are stopped, or absent before disposing their sync targets. */
+    readonly quiesceRetainedFileSync?: (input: {
+      readonly plan: AppPlanBase;
+      readonly containers: ContainerDisposition;
+    }) => Effect.Effect<RetainedFileSyncQuiescence, ProviderError>;
     /** Remove verified prepared sync resources after durable sessions are disposed. */
     readonly disposeFileSyncTargets?: (plan: AppPlanBase) => Effect.Effect<void, ProviderError>;
 

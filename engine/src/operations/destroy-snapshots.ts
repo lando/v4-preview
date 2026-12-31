@@ -6,7 +6,11 @@ import {
   readCheckpointsToPurge,
 } from "@lando/data-mover/checkpoints";
 import { hasSnapshotLeftovers, removeSnapshotLeftovers } from "@lando/data-mover/snapshot-captures";
-import { countSnapshotSidecars } from "@lando/data-mover/snapshot-catalog";
+import {
+  ExpectedSnapshotSidecar,
+  type SnapshotSidecar,
+  countSnapshotSidecars,
+} from "@lando/data-mover/snapshot-catalog";
 import { PreparedSnapshotOwner } from "@lando/data-mover/snapshot-removal";
 import {
   type AbsolutePath,
@@ -89,7 +93,12 @@ export const previewSnapshotCatalogs = Effect.fn("AppOperation.previewSnapshotCa
   return { checkpoints, snapshots };
 });
 
-const snapshotRemoval = (info: SnapshotInfo, preparedOwners?: ReadonlySet<string>) => ({
+const snapshotRemoval = (
+  info: SnapshotInfo,
+  preparedOwners?: ReadonlySet<string>,
+  expected?: SnapshotSidecar | null,
+) => ({
+  ...(expected !== undefined ? { expected } : {}),
   handle: snapshotHandle(info),
   preparedOwner: info.native && preparedOwners?.has(info.native.provider) ? info.native.provider : undefined,
 });
@@ -105,9 +114,10 @@ export const removeSnapshots = Effect.fn("AppOperation.removeSnapshots")(functio
 ) {
   const mover = yield* DataMover;
   let removed = 0;
-  for (const { handle, preparedOwner } of targets) {
+  for (const { handle, preparedOwner, expected } of targets) {
     const outcome = yield* mover.removeSnapshot(handle).pipe(
       Effect.provideService(PreparedSnapshotOwner, preparedOwner),
+      Effect.provideService(ExpectedSnapshotSidecar, expected),
       Effect.as("removed" as const),
       // Another destroy or prune removed it after listing; it is gone, but not by this purge.
       Effect.catchTag("SnapshotNotFoundError", () => Effect.succeed("absent" as const)),
@@ -144,8 +154,18 @@ export const makeSnapshotPurgeSelection = (request: {
   return Effect.gen(function* () {
     const infos = yield* ownedSnapshots(request.roots);
     const leftoverRoots = yield* snapshotLeftoverRoots(request.roots);
-    yield* preflightSnapshotRemovals({ snapshots: infos, checkpointRoots: leftoverRoots, prepare });
-    const snapshots = infos.map((info) => snapshotRemoval(info, preparedOwners));
+    const verified = yield* preflightSnapshotRemovals({
+      snapshots: infos,
+      checkpointRoots: leftoverRoots,
+      prepare,
+    });
+    const snapshots = infos.map((info) =>
+      snapshotRemoval(
+        info,
+        preparedOwners,
+        info.native ? (verified(snapshotHandle(info)) ?? null) : undefined,
+      ),
+    );
     return { infos, snapshots, leftoverRoots };
   });
 };

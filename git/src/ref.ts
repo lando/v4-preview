@@ -17,3 +17,7 @@ const INVALID_REF_PATTERNS = [
 
 export const isLiteralGitRef = (ref: string): boolean =>
   !INVALID_REF_PATTERNS.some((pattern) => pattern.test(ref));
+
+/** Whether a branch, tag or remote name from an untrusted repository can stand unquoted in a printed command. */
+export const isPlainRefName = (name: string): boolean =>
+  name !== "HEAD" && /^[A-Za-z0-9._/-]+$/u.test(name) && isLiteralGitRef(name);

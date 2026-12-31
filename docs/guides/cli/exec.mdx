@@ -46,6 +46,8 @@ lando exec db -- mysql -u lando -plando myapp < dump.sql
 
 The command gets a terminal only when your stdin and stdout are both terminals. Piped input never goes through one, so nothing echoes back. Pipe the output away (`| grep`) and the command gets no terminal either, so tools that color only on a terminal print plain text. Lando doesn't pass `--color=always` or `FORCE_COLOR` into the service, because piped output is usually data. To keep a tool's color in a pipe, ask the tool, as in `lando exec web -- env FORCE_COLOR=1 npm test | tee test.log`. See [Color from tools inside a service](./verbosity-and-debug.mdx#color-from-tools-inside-a-service).
 
+On Windows, Podman can report that a command has exited before its last output arrives over the named pipe. If the pipe stays open, Lando waits for half a second of silence after exit to collect the remaining output. It does not run the command again.
+
 ## Back up and restore service files
 
 Redirected stdout is not a terminal, so `lando exec` allocates no PTY and streams raw bytes without keeping a second copy in its result. Use that to archive a directory inside a service and land the archive on the host. `-C <path> .` stores the contents of that path, not a top-level folder named after it. Human formats mask only known secret values, even across chunk boundaries. Uncompressed tar files and text assignments such as `PASSWORD=public` keep their bytes unless a known value appears in them. Terminal and redirected output follow the same rule.

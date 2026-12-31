@@ -8,6 +8,42 @@ const SHA256_HEX = "a".repeat(64);
 const UUID = "00000000-0000-0000-0000-000000000000";
 
 const STORE_WIRE_FIXTURES: Readonly<Record<string, unknown>> = {
+  "workspace-client": {
+    projects: [
+      {
+        root: "/tmp/shop",
+        projectId: "project_shop",
+        bindings: [],
+        workspaces: [
+          {
+            scope: { installationId: UUID, projectId: "project_shop" },
+            machine: { alias: "local", installationId: UUID },
+            info: {
+              workspaceId: "ws_1",
+              name: "spike",
+              project: "project_shop",
+              machine: "local",
+              state: "stopped",
+              generation: 2,
+              commit: "a".repeat(40),
+              expired: false,
+              fresh: false,
+            },
+            revision: 2,
+          },
+        ],
+        requests: [],
+      },
+    ],
+  },
+  "workspace-target": {
+    installationId: UUID,
+    budget: { cpus: 2, memoryBytes: 2_147_483_648 },
+    offers: [],
+    workspaces: [],
+    requests: [],
+    tombstones: [],
+  },
   "template-consents": [
     {
       id: SHA256_HEX,
