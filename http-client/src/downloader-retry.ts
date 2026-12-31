@@ -8,37 +8,25 @@
  * failure. Interruption is never retried. No overall deadline applies: three
  * attempts bound the request count, so a slow failure can take three
  * transport waits plus backoff. A `429`/`503` `Retry-After` hint replaces
- * the backoff when it is longer, up to a cap; a hint past the cap ends the
- * run at once rather than retrying earlier than the origin asked.
+ * the backoff when it is longer, up to a cumulative per-download cap; a hint
+ * that would exceed the remaining cap ends the run at once rather than
+ * retrying earlier than the origin asked.
  */
 
 import { mapFailureCause } from "@lando/sdk/command-result";
 import { DownloadFetchError } from "@lando/sdk/errors";
-import { type RetryPolicy, runProbeDetailed } from "@lando/sdk/probe";
-import { Cause, Duration, Effect, Exit, Option, Ref } from "effect";
+import { runProbeDetailed } from "@lando/sdk/probe";
+import { Duration, Effect, Exit, Option, Ref } from "effect";
 
 import type { DownloadError } from "./downloader-errors.ts";
 import { failureObservation } from "./downloader-failure.ts";
-import { MAX_RETRY_AFTER_MS } from "./downloader-retry-after.ts";
+import {
+  ONLINE_ACQUISITION_MAX_ATTEMPTS,
+  fitsRetryAfterBudget,
+  onlineAcquisitionRetryPolicy,
+  soleFailError,
+} from "./downloader-retry-after.ts";
 import { isTransientDownloadFailure } from "./downloader-transient.ts";
-
-const MAX_ATTEMPTS = 3;
-const INITIAL_BACKOFF_MS = 1_000;
-const BACKOFF_FACTOR = 2;
-const MAX_BACKOFF_MS = 4_000;
-
-const TRANSIENT_RETRY_POLICY: RetryPolicy = {
-  maxAttempts: MAX_ATTEMPTS,
-  delay: Duration.millis(INITIAL_BACKOFF_MS),
-  backoff: "exponential",
-  factor: BACKOFF_FACTOR,
-  maxDelay: Duration.millis(MAX_BACKOFF_MS),
-};
-
-const policyBackoffMs = (attempt: number): number =>
-  Math.min(INITIAL_BACKOFF_MS * BACKOFF_FACTOR ** (attempt - 1), MAX_BACKOFF_MS);
-
-const SINGLE_ATTEMPT_POLICY: RetryPolicy = { maxAttempts: 1 };
 
 interface TransientRetryInput<A> {
   readonly enabled: boolean;
@@ -56,24 +44,19 @@ interface TransientRetryInput<A> {
 }
 
 /** What one attempt reports back to the probe driver. */
-interface OnceVerdict {
-  readonly verdict: "retry" | "done";
-  readonly retryAfterMs?: number | undefined;
-}
+type OnceVerdict =
+  | { readonly verdict: "done" }
+  | { readonly verdict: "retry"; readonly failure: DownloadFetchError };
 
-/** The typed error when the cause holds nothing else; defects and interrupts are never retried or rewritten. */
-const soleFailure = <A>(exit: Exit.Exit<A, DownloadError>): DownloadError | undefined => {
-  if (Exit.isSuccess(exit) || exit.cause.reasons.length !== 1) return undefined;
-  const [reason] = exit.cause.reasons;
-  return reason !== undefined && Cause.isFailReason(reason) ? reason.error : undefined;
-};
-
-/** The fetch failure when it is transient and worth another attempt. */
-const retryableFailure = <A>(exit: Exit.Exit<A, DownloadError>): DownloadFetchError | undefined => {
-  const failure = soleFailure(exit);
+/** The fetch failure when it is transient and fits the remaining `Retry-After` budget. */
+const retryableFailure = <A>(
+  exit: Exit.Exit<A, DownloadError>,
+  retryAfterSpentMs: number,
+): DownloadFetchError | undefined => {
+  const failure = soleFailError(exit);
   if (failure?._tag !== "DownloadFetchError" || !isTransientDownloadFailure(failure)) return undefined;
-  // A hint past the cap is not clamped: retrying early is what it forbids.
-  if (failure.retryAfterMs !== undefined && failure.retryAfterMs > MAX_RETRY_AFTER_MS) return undefined;
+  // A hint past the remaining budget is not clamped: retrying early is what it forbids.
+  if (!fitsRetryAfterBudget(failure.retryAfterMs, retryAfterSpentMs)) return undefined;
   return failure;
 };
 
@@ -97,35 +80,41 @@ const annotateFailure = (error: DownloadError, attempts: number, exhausted: bool
 export const runWithTransientRetry = Effect.fnUntraced(function* <A>(
   input: TransientRetryInput<A>,
 ): Effect.fn.Return<A, DownloadError> {
-  const maxAttempts = input.enabled ? MAX_ATTEMPTS : 1;
+  const maxAttempts = input.enabled ? ONLINE_ACQUISITION_MAX_ATTEMPTS : 1;
   const last = yield* Ref.make<Option.Option<Exit.Exit<A, DownloadError>>>(Option.none());
+  let retryAfterSpentMs = 0;
   const once = Effect.gen(function* () {
     const attempt = yield* Ref.updateAndGet(input.attempts, (count) => count + 1);
     const exit = yield* Effect.exit(input.attempt);
     yield* Ref.set(last, Option.some(exit));
-    const failure = retryableFailure(exit);
+    const failure = retryableFailure(exit, retryAfterSpentMs);
     if (failure === undefined || attempt >= maxAttempts) return { verdict: "done" } satisfies OnceVerdict;
-    // A hint longer than the normal policy backoff is named in the notice so a
-    // long wait does not read as a hang.
-    const floorMs = policyBackoffMs(attempt);
-    const waitMs =
-      failure.retryAfterMs !== undefined && failure.retryAfterMs > floorMs ? failure.retryAfterMs : undefined;
-    yield* input.onRetry(
-      failureObservation(failure, { includeRetryAfter: waitMs === undefined }),
-      attempt + 1,
-      maxAttempts,
-      waitMs,
-    );
-    return { verdict: "retry", retryAfterMs: failure.retryAfterMs } satisfies OnceVerdict;
+    return { verdict: "retry", failure } satisfies OnceVerdict;
   });
   yield* runProbeDetailed(
     {
       id: "downloader-transient-retry",
-      policy: input.enabled ? TRANSIENT_RETRY_POLICY : SINGLE_ATTEMPT_POLICY,
+      policy: onlineAcquisitionRetryPolicy(input.enabled),
       classify: (value) => (value.verdict === "retry" ? "red" : "green"),
       // The policy delay stays a floor; a longer server hint wins.
       requestedDelay: ({ value }) =>
-        value.retryAfterMs === undefined ? undefined : Duration.millis(value.retryAfterMs),
+        value.verdict === "retry" && value.failure.retryAfterMs !== undefined
+          ? Duration.millis(value.failure.retryAfterMs)
+          : undefined,
+      beforeRetry: ({ value }, info) => {
+        if (value.verdict !== "retry") return Effect.void;
+        const { failure } = value;
+        if (failure.retryAfterMs !== undefined && failure.retryAfterMs > 0)
+          retryAfterSpentMs += failure.retryAfterMs;
+        // Name the wait in the notice when the server hint stretches past policy backoff.
+        const waitMs = info.delayMs > info.policyDelayMs ? info.delayMs : undefined;
+        return input.onRetry(
+          failureObservation(failure, { includeRetryAfter: waitMs === undefined }),
+          info.nextAttempt,
+          info.maxAttempts,
+          waitMs,
+        );
+      },
     },
     once,
   );
@@ -134,7 +123,7 @@ export const runWithTransientRetry = Effect.fnUntraced(function* <A>(
   if (Option.isNone(recorded)) return yield* Effect.die("internal: no download attempt ran");
   const exit = recorded.value;
   if (Exit.isSuccess(exit)) return exit.value;
-  const failure = soleFailure(exit);
+  const failure = soleFailError(exit);
   if (failure === undefined) return yield* Effect.failCause(exit.cause);
   const attempts = yield* Ref.get(input.attempts);
   const exhausted =

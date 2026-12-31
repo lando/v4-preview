@@ -6,7 +6,11 @@ import { join } from "node:path";
 
 import { RecipeSourceError } from "@lando/sdk/errors";
 
-import { type RecipeRegistryClient, resolveRegistryRecipeSource } from "../../src/recipes/registry-source.ts";
+import {
+  type RecipeRegistryClient,
+  defaultRecipeRegistryClient,
+  resolveRegistryRecipeSource,
+} from "../../src/recipes/registry-source.ts";
 import {
   makeArchiveTransportForBytes,
   makeGitRecipeTransport,
@@ -140,6 +144,36 @@ describe("resolveRegistryRecipeSource", () => {
           if (!(cause instanceof RecipeSourceError)) throw cause;
           expect(cause.kind).toBe("recipe-not-found");
         }
+      });
+    });
+  });
+
+  test("preserves Retry-After wait and remediation when the registry rate-limits a lookup", async () => {
+    await withTempRoot(async (dir) => {
+      await withRecipeSources({ root: join(dir, "sources") }, async ({ session }) => {
+        const registryClient = defaultRecipeRegistryClient(
+          "https://registry.example.test/recipes",
+          async () => ({
+            status: 429,
+            bytes: new Uint8Array(),
+            retryAfterMs: 90_000,
+          }),
+        );
+        const error = await resolveRegistryRecipeSource({
+          id: "demo",
+          registryUrl: "https://registry.example.test/recipes",
+          sources: session,
+          registryClient,
+        }).catch((cause: unknown) => cause);
+        expect(error).toBeInstanceOf(RecipeSourceError);
+        expect(error).toMatchObject({
+          kind: "registry-failed",
+          source: "demo",
+          retryAfterMs: 90_000,
+          message: expect.stringContaining("wait 1 minute 30 seconds"),
+          remediation:
+            "The origin asked Lando to wait 1 minute 30 seconds before retrying; wait at least that long.",
+        });
       });
     });
   });

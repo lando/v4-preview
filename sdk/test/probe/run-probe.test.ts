@@ -4,6 +4,7 @@ import {
   ProbeError,
   ProbeOutcome,
   ProbeResult,
+  type ProbeRetryInfo,
   type ProbeSpec,
   ProbeSpec as ProbeSpecSchema,
   ProbeTimeoutError,
@@ -570,5 +571,126 @@ describe("runProbe requestedDelay edges", () => {
       expect(result.elapsedMs).toBe(0);
       expect(result.lastError).toBe("rate limited");
     }
+  });
+});
+
+describe("runProbe beforeRetry", () => {
+  test("reports attempt index, policy delay, and requested delay before each retry sleep", async () => {
+    const notices: Array<{ readonly error: unknown; readonly info: ProbeRetryInfo }> = [];
+    let attempts = 0;
+    const attempt = Effect.suspend(() => {
+      attempts += 1;
+      if (attempts === 1) return Effect.fail({ code: "slow", retryAfterMs: 5_000 });
+      if (attempts === 2) return Effect.fail({ code: "plain" });
+      return Effect.succeed("ok");
+    });
+    const result = await runUnderClock(
+      runProbe(
+        {
+          ...spec({ maxAttempts: 3, delay: Duration.millis(100), backoff: "exponential", factor: 2 }),
+          requestedDelay: (completed) => {
+            const ms = (completed.error as { retryAfterMs?: number } | undefined)?.retryAfterMs;
+            return ms === undefined ? undefined : Duration.millis(ms);
+          },
+          beforeRetry: (completed, info) =>
+            Effect.sync(() => {
+              notices.push({ error: completed.error, info });
+            }),
+        },
+        attempt,
+      ),
+      "5200 millis",
+    );
+    expect(result.outcome).toBe("green");
+    expect(result.attempts).toBe(3);
+    expect(notices).toEqual([
+      {
+        error: { code: "slow", retryAfterMs: 5_000 },
+        info: {
+          attempt: 1,
+          nextAttempt: 2,
+          maxAttempts: 3,
+          delayMs: 5_000,
+          policyDelayMs: 100,
+          requestedDelayMs: 5_000,
+        },
+      },
+      {
+        error: { code: "plain" },
+        info: {
+          attempt: 2,
+          nextAttempt: 3,
+          maxAttempts: 3,
+          delayMs: 200,
+          policyDelayMs: 200,
+        },
+      },
+    ]);
+  });
+
+  test("does not run when a deadline prevents the next attempt from starting", async () => {
+    let calls = 0;
+    const requestedOverBudget = await drive(
+      runProbe(
+        {
+          ...spec({ maxAttempts: 3, delay: Duration.millis(100), timeout: Duration.millis(500) }),
+          requestedDelay: () => Duration.seconds(5),
+          beforeRetry: () =>
+            Effect.sync(() => {
+              calls += 1;
+            }),
+        },
+        Effect.fail("rate limited"),
+      ),
+    );
+    expect(requestedOverBudget.attempts).toBe(1);
+    expect(calls).toBe(0);
+
+    const policyOverBudget = await runUnderClock(
+      runProbe(
+        {
+          ...spec({ maxAttempts: 3, delay: Duration.millis(1_000), timeout: Duration.millis(500) }),
+          beforeRetry: () =>
+            Effect.sync(() => {
+              calls += 1;
+            }),
+        },
+        Effect.fail("busy"),
+      ),
+      "500 millis",
+    );
+    expect(policyOverBudget.attempts).toBe(1);
+    expect(policyOverBudget.elapsedMs).toBe(500);
+    expect(calls).toBe(0);
+  });
+
+  test("runProbeDetailed passes typed value and info to beforeRetry", async () => {
+    const seen: Array<{ readonly tag: string; readonly delayMs: number }> = [];
+    let attempts = 0;
+    const attempt = Effect.suspend(() =>
+      Effect.succeed(
+        ++attempts === 1
+          ? { ready: false, tag: "warming", waitMs: 300 }
+          : { ready: true, tag: "ok", waitMs: 0 },
+      ),
+    );
+    const result = await runUnderClock(
+      runProbeDetailed(
+        {
+          id: "test:detailed-hook",
+          policy: { maxAttempts: 3, delay: Duration.millis(100) },
+          classify: (value) => (value.ready ? "green" : "red"),
+          requestedDelay: ({ value }) => Duration.millis(value.waitMs),
+          beforeRetry: ({ value }, info) =>
+            Effect.sync(() => {
+              seen.push({ tag: value.tag, delayMs: info.delayMs });
+            }),
+        },
+        attempt,
+      ),
+      "300 millis",
+    );
+    expect(result.result.outcome).toBe("green");
+    expect(seen).toEqual([{ tag: "warming", delayMs: 300 }]);
   });
 });

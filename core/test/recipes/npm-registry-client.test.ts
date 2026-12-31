@@ -222,7 +222,36 @@ describe("npm registry requests", () => {
     expect(error).toMatchObject({
       kind: "download-failed",
       source: packageName,
+      retryAfterMs: 3_600_000,
       remediation: expect.stringContaining("wait 1 hour"),
+      cause: {
+        _tag: "DownloadFetchError",
+        status: 429,
+        retryAfterMs: 3_600_000,
+      },
+    });
+    expect(JSON.stringify(error)).not.toContain(token);
+  });
+
+  test("surfaces Retry-After wait and retryAfterMs for rate-limited packuments (#4572)", async () => {
+    const client = defaultNpmRegistryClient({
+      fetchJson: async () => ({
+        status: 429,
+        bytes: new Uint8Array(),
+        retryAfterMs: 120_000,
+      }),
+      snapshot: async () => config(),
+    });
+
+    const error = await client.packument(packageName).catch((cause: unknown) => cause);
+
+    expect(error).toBeInstanceOf(RecipeSourceError);
+    expect(error).toMatchObject({
+      kind: "registry-failed",
+      source: packageName,
+      retryAfterMs: 120_000,
+      message: expect.stringContaining("asked Lando to wait 2 minutes"),
+      remediation: "The origin asked Lando to wait 2 minutes before retrying; wait at least that long.",
     });
     expect(JSON.stringify(error)).not.toContain(token);
   });

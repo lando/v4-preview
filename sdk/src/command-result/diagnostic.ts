@@ -20,6 +20,9 @@ const ownValue = (value: object | undefined, key: string): unknown => {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim().length > 0 ? value : undefined;
 
+const retryAfterValue = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
 export const causeRemediation = (cause: unknown): string | undefined => {
   if (cause === null || typeof cause !== "object" || !("remediation" in cause)) return undefined;
   return text(cause.remediation);
@@ -76,6 +79,7 @@ const reserved = new Set([
   "cause",
   "remediation",
   "reason",
+  "retryAfterMs",
   "duplicateKey",
   "issues",
   "steps",
@@ -128,6 +132,7 @@ const projectTaggedError = (error: unknown, ancestors: readonly unknown[]): type
   const projectedIssues = isJsonSafe(issues) ? projectIssues(issues) : undefined;
   if (projectedIssues !== undefined) extra.issues = projectedIssues;
   const cause = ownValue(record, "cause");
+  let projectedCause: typeof TaggedErrorJson.Type | undefined;
   if (
     cause !== null &&
     typeof cause === "object" &&
@@ -136,8 +141,13 @@ const projectTaggedError = (error: unknown, ancestors: readonly unknown[]): type
     ancestors.length < 8 &&
     cause !== error &&
     !ancestors.includes(cause)
-  )
-    extra.cause = projectTaggedError(cause, [...ancestors, error]);
+  ) {
+    projectedCause = projectTaggedError(cause, [...ancestors, error]);
+    extra.cause = projectedCause;
+  }
+  const retryAfterMs =
+    retryAfterValue(ownValue(record, "retryAfterMs")) ?? retryAfterValue(projectedCause?.retryAfterMs);
+  if (retryAfterMs !== undefined) extra.retryAfterMs = retryAfterMs;
   const failures = ownValue(record, "failures");
   if (Array.isArray(failures) && !types.isProxy(failures) && ancestors.length < 8) {
     const members: (typeof TaggedErrorJson.Type)[] = [];

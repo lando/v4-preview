@@ -42,6 +42,7 @@ type Step =
       readonly kind: "status";
       readonly status: number;
       readonly retryAfter?: string;
+      readonly date?: string;
       readonly latencySeconds?: number;
       readonly onLatencyStart?: Deferred.Deferred<void>;
     }
@@ -51,6 +52,7 @@ type Step =
       readonly kind: "status-error";
       readonly status: number;
       readonly retryAfter?: string;
+      readonly date?: string;
       readonly latencySeconds?: number;
       readonly onLatencyStart?: Deferred.Deferred<void>;
     }
@@ -95,6 +97,7 @@ const scriptedClient = (steps: ReadonlyArray<Step>, dir?: string) => {
           }
           const response = responseWithStatus("unavailable", step.status);
           if (step.retryAfter !== undefined) response.headers.set("retry-after", step.retryAfter);
+          if (step.date !== undefined) response.headers.set("date", step.date);
           return HttpClientResponse.fromWeb(request, response);
         }
         case "open-error":
@@ -127,7 +130,10 @@ const scriptedClient = (steps: ReadonlyArray<Step>, dir?: string) => {
                   request,
                   new Response("busy", {
                     status: step.status,
-                    ...(step.retryAfter === undefined ? {} : { headers: { "retry-after": step.retryAfter } }),
+                    headers: {
+                      ...(step.retryAfter === undefined ? {} : { "retry-after": step.retryAfter }),
+                      ...(step.date === undefined ? {} : { date: step.date }),
+                    },
                   }),
                 ),
               }),
@@ -828,6 +834,170 @@ describe("Downloader transient retry", () => {
       expect(harness.ofTag("post-download")).toMatchObject([
         { outcome: "failure", failureDetail: "interrupted", attempts: 1 },
       ]);
+    });
+  });
+
+  test("anchors an HTTP-date Retry-After to the response Date header despite host clock skew", async () => {
+    await withTempDir(async (dir) => {
+      // Server says Date = 00:02:00, Retry-After = 00:02:30 (a 30 s wait).
+      // Host TestClock is at 00:00:00 (120 s behind): without Date anchoring,
+      // delta would look like 150 s and fail fast above the 60 s cap.
+      const behind = scriptedClient([
+        {
+          kind: "status",
+          status: 429,
+          date: "Thu, 01 Jan 1970 00:02:00 GMT",
+          retryAfter: "Thu, 01 Jan 1970 00:02:30 GMT",
+        },
+        { kind: "ok" },
+      ]);
+      let getsBeforeHint = -1;
+      const behindRes = await runDownload(fileRequest(dir), behind, (_fiber, h) =>
+        Effect.gen(function* () {
+          yield* h.nextRetry;
+          yield* TestClock.adjust("29 seconds");
+          getsBeforeHint = behind.calls.length;
+          yield* TestClock.adjust("1 second");
+        }),
+      );
+      expect(Exit.isSuccess(behindRes.exit)).toBe(true);
+      expect(getsBeforeHint).toBe(1);
+      expect(behind.calls.length).toBe(2);
+
+      // Host TestClock is at 00:05:00 (180 s ahead of the server): without Date
+      // anchoring, Retry-After would look in the past and retry after 1 s instead of 30 s.
+      const ahead = scriptedClient([
+        {
+          kind: "status",
+          status: 503,
+          date: "Thu, 01 Jan 1970 00:02:00 GMT",
+          retryAfter: "Thu, 01 Jan 1970 00:02:30 GMT",
+        },
+        { kind: "ok" },
+      ]);
+      let aheadGetsBeforeHint = -1;
+      const aheadHarness = capturingEvents();
+      const aheadExit = await Effect.runPromise(
+        Effect.gen(function* () {
+          yield* TestClock.adjust("5 minutes");
+          const downloader = yield* Downloader;
+          const fiber = yield* Effect.forkChild(
+            Effect.scoped(downloader.download(fileRequest(dir, { destination: { kind: "memory" } }))),
+          );
+          yield* aheadHarness.nextRetry;
+          yield* TestClock.adjust("29 seconds");
+          aheadGetsBeforeHint = ahead.calls.length;
+          yield* TestClock.adjust("1 second");
+          return yield* Fiber.await(fiber);
+        }).pipe(
+          Effect.provideService(OnlineAcquisition, true),
+          Effect.provide(DownloaderLayer.pipe(Layer.provide(Layer.merge(ahead.layer, aheadHarness.layer)))),
+          Effect.provide(TestClock.layer()),
+        ),
+      );
+      expect(Exit.isSuccess(aheadExit)).toBe(true);
+      expect(aheadGetsBeforeHint).toBe(1);
+      expect(ahead.calls.length).toBe(2);
+
+      // Malformed Date header falls back to response arrival time.
+      const badDate = scriptedClient([
+        {
+          kind: "status",
+          status: 503,
+          date: "not-a-date",
+          retryAfter: "Thu, 01 Jan 1970 00:00:10 GMT",
+        },
+        { kind: "ok" },
+      ]);
+      let badDateGetsBeforeHint = -1;
+      const badDateRes = await runDownload(
+        fileRequest(dir, { destination: { kind: "memory" } }),
+        badDate,
+        (_fiber, h) =>
+          Effect.gen(function* () {
+            yield* h.nextRetry;
+            yield* TestClock.adjust("9 seconds");
+            badDateGetsBeforeHint = badDate.calls.length;
+            yield* TestClock.adjust("1 second");
+          }),
+      );
+      expect(Exit.isSuccess(badDateRes.exit)).toBe(true);
+      expect(badDateGetsBeforeHint).toBe(1);
+      expect(badDate.calls.length).toBe(2);
+    });
+  });
+
+  test("caps cumulative Retry-After waits across attempts at 60 seconds without blocking normal backoff", async () => {
+    await withTempDir(async (dir) => {
+      // 40 s + 20 s = 60 s fits the cumulative cap and succeeds on attempt 3.
+      const fits = scriptedClient([
+        { kind: "status", status: 429, retryAfter: "40" },
+        { kind: "status", status: 429, retryAfter: "20" },
+        { kind: "ok" },
+      ]);
+      const fitsRes = await runDownload(fileRequest(dir), fits, (_fiber, h) =>
+        Effect.gen(function* () {
+          yield* h.nextRetry;
+          yield* TestClock.adjust("40 seconds");
+          yield* h.nextRetry;
+          yield* TestClock.adjust("20 seconds");
+        }),
+      );
+      expect(Exit.isSuccess(fitsRes.exit)).toBe(true);
+      expect(fits.calls.length).toBe(3);
+
+      // 40 s + 30 s = 70 s exceeds the cumulative cap: fails fast on attempt 2.
+      const over = scriptedClient([
+        { kind: "status", status: 429, retryAfter: "40" },
+        { kind: "status", status: 429, retryAfter: "30" },
+        { kind: "ok" },
+      ]);
+      const overRes = await runDownload(
+        fileRequest(dir, { destination: { kind: "memory" } }),
+        over,
+        (_fiber, h) => Effect.andThen(h.nextRetry, TestClock.adjust("40 seconds")),
+      );
+      expect(Exit.isFailure(overRes.exit)).toBe(true);
+      expect(over.calls.length).toBe(2);
+      const overError = failureOf(overRes.exit);
+      expect(overError).toMatchObject({ _tag: "DownloadFetchError", attempts: 2, retryAfterMs: 30_000 });
+      expect(overError?.message).not.toContain("Gave up");
+      expect(overError?.remediation).toContain("wait 30 seconds");
+
+      // 60 s + 60 s fails immediately on attempt 2 instead of sleeping 120 s.
+      const doubled = scriptedClient([
+        { kind: "status", status: 429, retryAfter: "60" },
+        { kind: "status", status: 429, retryAfter: "60" },
+        { kind: "ok" },
+      ]);
+      const doubledRes = await runDownload(
+        fileRequest(dir, { destination: { kind: "memory" } }),
+        doubled,
+        (_fiber, h) => Effect.andThen(h.nextRetry, TestClock.adjust("60 seconds")),
+      );
+      expect(Exit.isFailure(doubledRes.exit)).toBe(true);
+      expect(doubled.calls.length).toBe(2);
+      expect(failureOf(doubledRes.exit)).toMatchObject({ attempts: 2, retryAfterMs: 60_000 });
+
+      // Spending the 60 s Retry-After budget still allows a subsequent plain 500 to retry on policy backoff.
+      const then500 = scriptedClient([
+        { kind: "status", status: 429, retryAfter: "60" },
+        { kind: "status", status: 500 },
+        { kind: "ok" },
+      ]);
+      const then500Res = await runDownload(
+        fileRequest(dir, { destination: { kind: "memory" } }),
+        then500,
+        (_fiber, h) =>
+          Effect.gen(function* () {
+            yield* h.nextRetry;
+            yield* TestClock.adjust("60 seconds");
+            yield* h.nextRetry;
+            yield* TestClock.adjust("2 seconds");
+          }),
+      );
+      expect(Exit.isSuccess(then500Res.exit)).toBe(true);
+      expect(then500.calls.length).toBe(3);
     });
   });
 });

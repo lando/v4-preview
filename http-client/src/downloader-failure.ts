@@ -1,6 +1,6 @@
 import { DownloadFetchError } from "@lando/sdk/errors";
 
-import { formatRetryAfterWait } from "./downloader-retry-after.ts";
+import { formatRetryAfterWait, retryAfterRemediation } from "./downloader-retry-after.ts";
 import { isTransientHttpStatus } from "./downloader-transient.ts";
 
 export interface DownloadSource {
@@ -85,7 +85,7 @@ const failureRemediation = (
       if (error.status === 401 || error.status === 403)
         return "The origin refused the download; check proxy or registry credentials.";
       if (error.retryAfterMs !== undefined && error.retryAfterMs > 0)
-        return `The origin asked Lando to wait ${formatRetryAfterWait(error.retryAfterMs)} before retrying; wait at least that long.`;
+        return retryAfterRemediation(error.retryAfterMs);
       if (isTransientHttpStatus(error.status)) return "The origin is having trouble; wait a moment.";
       return `Inspect HTTP status ${error.status} from ${source.origin}; fix the origin response or request.`;
     case "redirect":

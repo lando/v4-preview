@@ -208,6 +208,7 @@ export const templateSourceFailure = (error: SourceAcquisitionError): TemplateSo
     kind,
     message: "Could not acquire the Git template.",
     remediation: displaySource(error.remediation),
+    ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }),
   });
 };
 

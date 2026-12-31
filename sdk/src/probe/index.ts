@@ -74,10 +74,10 @@ export interface ClassifyFn {
 }
 
 /**
- * Schema for {@link ProbeSpec}. The `classify` and `requestedDelay` callbacks
- * are intentionally not part of the decoded wire form (functions are not
- * serializable), so the schema validates `id` and `policy` only; a decoded
- * value omits both callbacks.
+ * Schema for {@link ProbeSpec}. The `classify`, `requestedDelay`, and
+ * `beforeRetry` callbacks are intentionally not part of the decoded wire form
+ * (functions are not serializable), so the schema validates `id` and `policy`
+ * only; a decoded value omits all three callbacks.
  */
 export const ProbeSpec = Schema.Struct({
   id: Schema.String,
@@ -85,17 +85,37 @@ export const ProbeSpec = Schema.Struct({
 });
 
 /**
- * One completed attempt, handed to {@link ProbeSpec.requestedDelay}. Exactly
- * one of `value` / `error` is present, mirroring how the attempt settled.
+ * One completed attempt, handed to {@link ProbeSpec.requestedDelay} and
+ * {@link ProbeSpec.beforeRetry}. Exactly one of `value` / `error` is present,
+ * mirroring how the attempt settled.
  */
 export type ProbeAttempt =
   | { readonly outcome: ProbeOutcome; readonly value: unknown; readonly error?: undefined }
   | { readonly outcome: ProbeOutcome; readonly value?: undefined; readonly error: unknown };
 
 /**
+ * Retry timing handed to {@link ProbeSpec.beforeRetry} immediately before
+ * sleeping for the next attempt.
+ */
+export interface ProbeRetryInfo {
+  /** 1-based index of the attempt that just settled (1 = before the 2nd attempt). */
+  readonly attempt: number;
+  /** 1-based index of the next attempt about to run (`attempt + 1`). */
+  readonly nextAttempt: number;
+  /** Maximum attempts permitted by the policy. */
+  readonly maxAttempts: number;
+  /** Actual wait before the next attempt, in milliseconds. */
+  readonly delayMs: number;
+  /** Policy-computed delay before applying `requestedDelay`, in milliseconds. */
+  readonly policyDelayMs: number;
+  /** Validated positive `requestedDelay` in milliseconds, when supplied. */
+  readonly requestedDelayMs?: number | undefined;
+}
+
+/**
  * A probe specification: an id for events/transcripts, the retry policy, and
- * optional verdict classifier and requested-delay callbacks. Neither callback
- * is part of the decoded wire form.
+ * optional verdict classifier, requested-delay, and pre-sleep retry hooks.
+ * None of the callbacks are part of the decoded wire form.
  */
 export interface ProbeSpec extends Schema.Schema.Type<typeof ProbeSpec> {
   /** Optional verdict classifier; defaults to success ⇒ green, failure ⇒ red. */
@@ -112,6 +132,12 @@ export interface ProbeSpec extends Schema.Schema.Type<typeof ProbeSpec> {
    * attempt), so it applies the policy delay only.
    */
   readonly requestedDelay?: ((attempt: ProbeAttempt) => Duration.Duration | undefined) | undefined;
+  /**
+   * Optional effect invoked right before sleeping for the next attempt. Runs
+   * only when another attempt will actually start (after checking `maxAttempts`
+   * and any policy `timeout` deadline). Ignored by {@link toSchedule}.
+   */
+  readonly beforeRetry?: ((attempt: ProbeAttempt, info: ProbeRetryInfo) => Effect.Effect<void>) | undefined;
 }
 
 /** The terminal result of a {@link runProbe} run. Never thrown; always resolved. */
@@ -232,10 +258,14 @@ export const toSchedule = (policy: RetryPolicy): Schedule.Schedule<number> => {
  *   deadline are driven through `Clock`/`Schedule`, never `Date.now()` or
  *   `setTimeout`.
  */
-export const runProbe = Effect.fn("Probe.run")(function* <A, E, R>(
-  spec: ProbeSpec,
+export const runProbe = Effect.fn("Probe.run")(function* <A, E, R, R2 = never>(
+  spec: Omit<ProbeSpec, "beforeRetry"> & {
+    readonly beforeRetry?:
+      | ((attempt: ProbeAttempt, info: ProbeRetryInfo) => Effect.Effect<void, never, R2>)
+      | undefined;
+  },
   attempt: Effect.Effect<A, E, R>,
-): Effect.fn.Return<ProbeResult, ProbeError, R> {
+): Effect.fn.Return<ProbeResult, ProbeError, R | R2> {
   const classified = attempt.pipe(
     Effect.map(
       (value): ClassifiedAttempt<A> => ({
@@ -265,20 +295,19 @@ export const runProbe = Effect.fn("Probe.run")(function* <A, E, R>(
       return Effect.failCause(failureDefectCause(cause));
     }),
   );
-  const { requestedDelay } = spec;
+  const { requestedDelay, beforeRetry } = spec;
+  const toAttempt = (completed: ClassifiedAttempt<A>): ProbeAttempt =>
+    completed._tag === "Value"
+      ? { outcome: completed.outcome, value: completed.value }
+      : { outcome: completed.outcome, error: completed.error };
   return (yield* driveProbe(
     {
       id: spec.id,
       policy: spec.policy,
       requestedDelay:
-        requestedDelay === undefined
-          ? undefined
-          : (completed) =>
-              requestedDelay(
-                completed._tag === "Value"
-                  ? { outcome: completed.outcome, value: completed.value }
-                  : { outcome: completed.outcome, error: completed.error },
-              ),
+        requestedDelay === undefined ? undefined : (completed) => requestedDelay(toAttempt(completed)),
+      beforeRetry:
+        beforeRetry === undefined ? undefined : (completed, info) => beforeRetry(toAttempt(completed), info),
     },
     classified,
   )).result;
@@ -289,8 +318,8 @@ type ClassifiedAttempt<A> =
   | { readonly _tag: "Error"; readonly error: unknown; readonly outcome: ProbeOutcome };
 
 /** Classify completed values, keep the final value as evidence, and propagate exceptional causes. */
-export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, R>(
-  spec: Omit<ProbeSpec, "classify" | "requestedDelay"> & {
+export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, R, R2 = never>(
+  spec: Omit<ProbeSpec, "classify" | "requestedDelay" | "beforeRetry"> & {
     readonly classify?: (value: A) => ProbeOutcome;
     /**
      * As {@link ProbeSpec.requestedDelay}, but only the value branch ever
@@ -303,10 +332,24 @@ export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, 
           readonly error?: undefined;
         }) => Duration.Duration | undefined)
       | undefined;
+    /**
+     * As {@link ProbeSpec.beforeRetry}, narrowed to the value branch because
+     * failures propagate instead of classifying.
+     */
+    readonly beforeRetry?:
+      | ((
+          attempt: {
+            readonly outcome: ProbeOutcome;
+            readonly value: A;
+            readonly error?: undefined;
+          },
+          info: ProbeRetryInfo,
+        ) => Effect.Effect<void, never, R2>)
+      | undefined;
   },
   attempt: Effect.Effect<A, E, R>,
 ) {
-  const { requestedDelay } = spec;
+  const { requestedDelay, beforeRetry } = spec;
   return yield* driveProbe(
     {
       id: spec.id,
@@ -318,6 +361,13 @@ export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, 
               completed._tag === "Value"
                 ? requestedDelay({ outcome: completed.outcome, value: completed.value })
                 : undefined,
+      beforeRetry:
+        beforeRetry === undefined
+          ? undefined
+          : (completed, info) =>
+              completed._tag === "Value"
+                ? beforeRetry({ outcome: completed.outcome, value: completed.value }, info)
+                : Effect.void,
     },
     attempt.pipe(
       Effect.map(
@@ -331,9 +381,12 @@ export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, 
   );
 });
 
-const driveProbe = Effect.fnUntraced(function* <A, E, R>(
-  spec: Omit<ProbeSpec, "classify" | "requestedDelay"> & {
+const driveProbe = Effect.fnUntraced(function* <A, E, R, R2 = never>(
+  spec: Omit<ProbeSpec, "classify" | "requestedDelay" | "beforeRetry"> & {
     readonly requestedDelay?: ((attempt: ClassifiedAttempt<A>) => Duration.Duration | undefined) | undefined;
+    readonly beforeRetry?:
+      | ((attempt: ClassifiedAttempt<A>, info: ProbeRetryInfo) => Effect.Effect<void, never, R2>)
+      | undefined;
   },
   attempt: Effect.Effect<ClassifiedAttempt<A>, E, R>,
 ): Effect.fn.Return<
@@ -342,7 +395,7 @@ const driveProbe = Effect.fnUntraced(function* <A, E, R>(
     readonly last?: { readonly value: A; readonly outcome: ProbeOutcome };
   },
   E,
-  R
+  R | R2
 > {
   const maxAttempts = policyMaxAttempts(spec.policy);
   const timeoutMs = spec.policy.timeout === undefined ? undefined : Duration.toMillis(spec.policy.timeout);
@@ -384,6 +437,14 @@ const driveProbe = Effect.fnUntraced(function* <A, E, R>(
     const validRequestedMs = Number.isFinite(requestedMs) && requestedMs > 0 ? requestedMs : 0;
     const policyWait = delayForRetryIndex(spec.policy, attempts - 1);
     const wait = Math.max(policyWait, validRequestedMs);
+    const retryInfo = (): ProbeRetryInfo => ({
+      attempt: attempts,
+      nextAttempt: attempts + 1,
+      maxAttempts,
+      delayMs: wait,
+      policyDelayMs: policyWait,
+      ...(validRequestedMs > 0 ? { requestedDelayMs: validRequestedMs } : {}),
+    });
     if (deadline !== undefined) {
       const now = yield* Clock.currentTimeMillis;
       const remaining = deadline - now;
@@ -392,10 +453,13 @@ const driveProbe = Effect.fnUntraced(function* <A, E, R>(
       // the next attempt could not start in budget; stop now rather than
       // sleeping toward the deadline for nothing.
       if (validRequestedMs >= remaining) break;
+      // Announce a retry only when the wait leaves room for the next attempt to start.
+      if (wait < remaining && spec.beforeRetry !== undefined) yield* spec.beforeRetry(last, retryInfo());
       if (wait > 0) yield* Effect.sleep(Duration.millis(Math.min(wait, remaining)));
       // After sleeping toward the deadline, the next loop guard re-checks it.
-    } else if (wait > 0) {
-      yield* Effect.sleep(Duration.millis(wait));
+    } else {
+      if (spec.beforeRetry !== undefined) yield* spec.beforeRetry(last, retryInfo());
+      if (wait > 0) yield* Effect.sleep(Duration.millis(wait));
     }
   }
 

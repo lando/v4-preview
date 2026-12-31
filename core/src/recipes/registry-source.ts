@@ -6,7 +6,7 @@
  */
 
 import { httpJsonFetch } from "@lando/engine/services/json-fetch";
-
+import { formatRetryAfterWait, retryAfterRemediation } from "@lando/http-client/downloader-retry-after";
 import { RecipeSourceError, causeMessage } from "@lando/sdk/errors";
 import type {
   LandoCommandWarning,
@@ -41,6 +41,7 @@ const sourceError = (input: {
   readonly source: string;
   readonly kind: "missing-id" | "recipe-not-found" | "registry-invalid" | "registry-failed";
   readonly remediation: string;
+  readonly retryAfterMs?: number;
 }): RecipeSourceError =>
   new RecipeSourceError({
     ...input,
@@ -53,6 +54,21 @@ class RegistryDecodeError extends Error {
   constructor(cause: unknown) {
     super(causeMessage(cause));
     this.name = "RegistryDecodeError";
+  }
+}
+
+class RegistryHttpError extends Error {
+  readonly status: number;
+  readonly retryAfterMs: number | undefined;
+  constructor(status: number, retryAfterMs?: number) {
+    super(
+      retryAfterMs !== undefined && retryAfterMs > 0
+        ? `HTTP ${status} (origin asked Lando to wait ${formatRetryAfterWait(retryAfterMs)})`
+        : `HTTP ${status}`,
+    );
+    this.name = "RegistryHttpError";
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -72,7 +88,7 @@ export const defaultRecipeRegistryClient = (
     });
     if (response.status === 404) return undefined;
     if (response.status < 200 || response.status >= 300) {
-      throw new Error(`HTTP ${response.status}`);
+      throw new RegistryHttpError(response.status, response.retryAfterMs);
     }
     try {
       return decodeRegistryResponse(JSON.parse(new TextDecoder().decode(response.bytes)));
@@ -108,6 +124,18 @@ export const resolveRegistryRecipeSource = async (
         source: id,
         kind: "registry-invalid",
         remediation: "Report the registry response and retry with a valid recipe id.",
+      });
+    }
+    if (cause instanceof RegistryHttpError) {
+      throw sourceError({
+        message: `Could not fetch registry recipe id "${id}" from ${registryUrl}: ${cause.message}`,
+        source: id,
+        kind: "registry-failed",
+        remediation:
+          cause.retryAfterMs !== undefined && cause.retryAfterMs > 0
+            ? retryAfterRemediation(cause.retryAfterMs)
+            : "Check the registry URL and network access, then retry lando init.",
+        ...(cause.retryAfterMs === undefined ? {} : { retryAfterMs: cause.retryAfterMs }),
       });
     }
     throw sourceError({

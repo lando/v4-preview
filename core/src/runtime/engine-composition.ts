@@ -45,7 +45,7 @@ export const baseEngineCompositionInputs: EngineCompositionInputs = {
   landofileSourcePorts: (client, downloader, runtime) => {
     const archive = makeArchiveTransport(downloader, runtime?.requestContext);
     const npmClient = defaultNpmRegistryClient({
-      fetchJson: (url, options) => httpJsonFetch(url, options, client),
+      fetchJson: (url, options) => httpJsonFetch(url, options, client, runtime?.requestContext),
       snapshot: npmRegistryConfigSnapshot(runtime?.registerSecrets, runtime?.readPolicy),
       archive,
     });
