@@ -569,6 +569,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/framework-env-shadow.ts"],
   },
   {
+    feature: "ghost-theme-recipe",
+    guide: "recipes/ghost-theme/README.mdx",
+    sources: ["core/src/recipes/builtin/ghost-theme/source.ts"],
+  },
+  {
     feature: "git-global-ignore",
     guide: "docs/guides/install/path-and-setup.mdx",
     sources: [
@@ -1504,6 +1509,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "template-drupal-module",
     guide: "templates/drupal-module/README.mdx",
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
+  },
+  {
+    feature: "template-ghost-theme",
+    guide: "templates/ghost-theme/README.mdx",
+    sources: ["templates/ghost-theme/template.yml", "templates/ghost-theme/files/**"],
   },
   {
     feature: "template-hugo",
