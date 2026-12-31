@@ -209,9 +209,7 @@ const changedOfflineToolingSettings = (
       const old = previous.get(canonicalJson(path));
       if (
         old !== undefined &&
-        Object.entries(settings).some(
-          ([key, value]) => Object.hasOwn(old, key) && canonicalJson(old[key]) !== canonicalJson(value),
-        )
+        Object.entries(settings).some(([key, value]) => Object.hasOwn(old, key) && old[key] !== value)
       )
         return name;
     }
