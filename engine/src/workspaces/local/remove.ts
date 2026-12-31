@@ -28,7 +28,7 @@ import {
   changed,
   inspectRemoval,
   locateRemoval,
-  readUnnamedWork,
+  readLostCommits,
   refuse,
   removalRoot,
   unkeptCommits,
@@ -91,7 +91,7 @@ const requireCountedCommits = Effect.fnUntraced(function* (
   pin: GitWorktreePin,
 ) {
   const { reflogCommits } = yield* Ref.get(removal.approved);
-  const lost = (yield* readUnnamedWork(removal, workspace, pin)).reflogCommits;
+  const lost = yield* readLostCommits(removal, workspace, pin);
   if (lost.some((commit) => !reflogCommits.includes(commit))) return yield* changed(removal, workspace);
 });
 

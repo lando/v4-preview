@@ -5,7 +5,7 @@ import { mountedFolders, undeletableFolders } from "@lando/git/folder-deletion";
 import type { InertGitHost } from "@lando/git/inert-git";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import { fetchWorkspaceCommits, workspaceHistoryProblem } from "@lando/git/workspace-fetch";
-import { linkedWorktrees, unnamedWork } from "@lando/git/workspace-removal";
+import { linkedWorktrees, reflogOnlyCommits } from "@lando/git/workspace-removal";
 import {
   hiddenWorkspaceFolders,
   locateWorkspaceRepository,
@@ -314,16 +314,16 @@ export const inspectRemoval = Effect.fnUntraced(function* (
 
 type Inspection = Effect.Success<ReturnType<typeof inspectRemoval>>;
 
-/** What the reflog alone names and the project does not have, and whether there is Git LFS content. */
-export const readUnnamedWork = Effect.fnUntraced(function* (
+/** The commits that the reflog alone names and the project does not have. */
+export const readLostCommits = Effect.fnUntraced(function* (
   { host }: Removal,
   { repository }: TargetWorkspace,
   pin: GitWorktreePin,
 ) {
-  const { reflogCommits, lfsContent } = yield* unnamedWork(host, pin);
+  const commits = yield* reflogOnlyCommits(host, pin);
   // The ref of the workspace's own `HEAD` moves with the next fetch, so it keeps none of them.
-  const lost = yield* unpreservedCommits(host, repository, { commits: reflogCommits, ref: "" });
-  return { reflogCommits: [...lost], lfsContent };
+  const lost = yield* unpreservedCommits(host, repository, { commits, ref: "" });
+  return [...lost];
 });
 
 /** The commits the workspace names that no lasting ref of the project keeps. */

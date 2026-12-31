@@ -1,6 +1,7 @@
 import { hasCompleteCommit, resolveGitCommit } from "@lando/git/commits";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import { keptWorkspaceRefs, projectNames } from "@lando/git/workspace-fetch";
+import { leavesLfsContent } from "@lando/git/workspace-removal";
 import { shellArg } from "@lando/paths/shell-quote";
 import { causeRemediation, failureOutcomeFromCause, mapFailureCause } from "@lando/sdk/command-result";
 import {
@@ -38,10 +39,9 @@ import {
   inspectRemoval,
   locateRemoval,
   makeRemoval,
-  readUnnamedWork,
+  readLostCommits,
   refuse,
   refuseUndeletable,
-  unkeptCommits,
   withRemovalTask,
 } from "./removal-folder.ts";
 import { destroyInside, ignoredEntries, judgeIgnored } from "./removal-judgement.ts";
@@ -148,14 +148,17 @@ const previewRemoval = Effect.fnUntraced(function* (
         ),
       )
     : inspect;
-  const { reflogCommits, lfsContent } = yield* readUnnamedWork(removal, workspace, pin);
   return {
     hasApp,
     preview: {
       ...base,
       ...ignoredEntries(inspection),
-      reflogCommits,
-      leavesLfsContent: lfsContent && (yield* unkeptCommits(removal, workspace, inspection)).size > 0,
+      reflogCommits: yield* readLostCommits(removal, workspace, pin),
+      leavesLfsContent: yield* leavesLfsContent(host, {
+        workspace: pin,
+        project: repository,
+        base: workspace.commit,
+      }),
     } satisfies RemovalPreview,
   };
 });

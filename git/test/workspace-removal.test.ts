@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { linkedWorktrees, unnamedWork } from "@lando/git/workspace-removal";
+import { leavesLfsContent, linkedWorktrees, reflogOnlyCommits } from "@lando/git/workspace-removal";
 import {
   createWorkspaceRepository,
   hiddenWorkspaceFolders,
@@ -110,23 +110,47 @@ describe.skipIf(Bun.which("git") === null)("what a workspace removal looks at", 
       expect(await list()).toEqual([{ name: "linked", locked: true, path: linked, present: false }]);
     }));
 
-  test("lists commits that only the reflog names, and notices Git LFS content", () =>
+  test("lists commits that only the reflog names", () =>
     withWorkspace(async ({ root, pin, f }) => {
-      const read = async () => {
-        const { reflogCommits, lfsContent } = await Effect.runPromise(unnamedWork(f.host, pin));
-        return { reflogCommits: reflogCommits.toSorted(), lfsContent };
-      };
-      expect(await read()).toEqual({ reflogCommits: [], lfsContent: false });
+      const read = async () => (await Effect.runPromise(reflogOnlyCommits(f.host, pin))).toSorted();
+      expect(await read()).toEqual([]);
       const lost: string[] = [];
       for (const content of ["one\n", "two\n"]) {
         await f.file(root, "file", content);
         lost.push(f.commit(root));
       }
       f.git(root, "reset", "-q", "--hard", "HEAD~2");
-      await mkdir(join(root, ".git", "lfs", "objects", "ab"), { recursive: true });
-      expect(await read()).toEqual({ reflogCommits: lost.toSorted(), lfsContent: true });
+      expect(await read()).toEqual(lost.toSorted());
       f.git(root, "branch", "keep", "HEAD@{1}");
-      expect(await read()).toMatchObject({ reflogCommits: [] });
+      expect(await read()).toEqual([]);
+    }));
+
+  test("notices Git LFS content that the project lacks, once the workspace has commits of its own", () =>
+    withWorkspace(async ({ root, pin, f }) => {
+      const project = await Effect.runPromise(pinGitWorktree(f.host, join(f.root, "source")));
+      const base = f.git(root, "rev-parse", "HEAD");
+      const leaves = () =>
+        Effect.runPromise(leavesLfsContent(f.host, { workspace: pin, project, base: base.trim() }));
+      const store = async (folder: string, name: string) => {
+        const place = join(folder, ".git", "lfs", "objects", name.slice(0, 2), name.slice(2, 4));
+        await mkdir(place, { recursive: true });
+        await writeFile(join(place, name), "content");
+      };
+      const [downloaded, made] = ["ab".repeat(32), "cd".repeat(32)];
+      await store(root, downloaded);
+      // Only downloaded for the commit it was created from.
+      expect(await leaves()).toBe(false);
+      await store(join(f.root, "source"), downloaded);
+      await f.file(root, "file", "pointer\n");
+      f.commit(root);
+      expect(await leaves()).toBe(false);
+      await store(root, made);
+      expect(await leaves()).toBe(true);
+      // The commits are home, the content is not.
+      f.git(join(f.root, "source"), "fetch", "-q", root, "HEAD:refs/heads/home");
+      expect(await leaves()).toBe(true);
+      await store(join(f.root, "source"), made);
+      expect(await leaves()).toBe(false);
     }));
 
   test("says which changed files an index flag or a filter hides, and names an unfinished am", () =>
