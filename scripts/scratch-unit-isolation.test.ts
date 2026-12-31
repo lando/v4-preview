@@ -100,13 +100,17 @@ const cases = plan.files.map((file) => `<testcase name="example" file="${file}" 
 const stdout = `${plan.marker}\n<testsuites name="bun test" tests="${plan.files.length}" failures="0" skipped="0">${cases}</testsuites>`;
 const observation = { runId: prepared.runId, stdout, exitCode: 0, cleanup: "verified" } as const;
 
-test("success requires fresh evidence from every selected file, clean exit and independent cleanup", () => {
+test("a complete advisory observation requires fresh evidence from every selected file, clean exit and independent cleanup", () => {
   expect(assessScratchIsolation(plan, observation)).toMatchObject({
-    status: "passed",
+    status: "observation-complete",
+    advisory: true,
+    provenance: "unverified",
     passed: plan.files.length,
   });
   expect(assessScratchIsolation(plan, { ...observation, exitCode: 7, cleanup: "failed" })).toMatchObject({
-    status: "failed",
+    status: "observation-incomplete",
+    advisory: true,
+    provenance: "unverified",
     exitCode: 7,
     cleanup: "failed",
   });
@@ -124,8 +128,11 @@ test("success requires fresh evidence from every selected file, clean exit and i
     { stdout: stdout.replace(cases, "") },
     { stdout: stdout.replace(plan.files[0] ?? "", "other.test.ts") },
     { stdout: stdout.replace(" />", "><failure /></testcase>") },
-  ] as const)
-    expect(assessScratchIsolation(plan, { ...observation, ...patch }).status).not.toBe("passed");
+  ] as const) {
+    const result = assessScratchIsolation(plan, { ...observation, ...patch });
+    expect(result).toMatchObject({ advisory: true, provenance: "unverified" });
+    expect(result.status).not.toBe("observation-complete");
+  }
 });
 
 test("a skipped platform case stays visible alongside the executed cases", () => {
@@ -138,11 +145,38 @@ test("a skipped platform case stays visible alongside the executed cases", () =>
     );
   const unexpected = mixed.replace(`file="${plan.files[0]}"><skipped`, 'file="other.test.ts"><skipped');
   expect(assessScratchIsolation(plan, { ...observation, stdout: unexpected })).toMatchObject({
-    status: "failed",
+    status: "observation-incomplete",
+    advisory: true,
+    provenance: "unverified",
   });
   expect(assessScratchIsolation(plan, { ...observation, stdout: mixed })).toMatchObject({
-    status: "passed",
+    status: "observation-complete",
+    advisory: true,
+    provenance: "unverified",
     skipped: 1,
     passed: plan.files.length,
   });
+});
+
+test("rejects contradictory Bun counters and malformed reports without returning raw XML", () => {
+  for (const xml of [
+    stdout.replace('failures="0"', 'errors="1" failures="0"'),
+    stdout.replace('failures="0"', 'failures="1"'),
+    stdout.replace('skipped="0"', 'skipped="1"'),
+    stdout.replace(`tests="${plan.files.length}"`, 'tests="0"'),
+    stdout.replace(cases, `<testsuite tests="1" failures="0" skipped="0">${cases}</testsuite>`),
+    stdout.replace(" />", "><error>private-output</error></testcase>"),
+    stdout.replace(" />", "><failure/><skipped/></testcase>"),
+    stdout.replace(cases, `<!--${cases}-->`),
+    stdout.replace("example", "private-output &"),
+  ]) {
+    const result = assessScratchIsolation(plan, { ...observation, stdout: xml });
+    expect(result).toMatchObject({
+      status: "observation-incomplete",
+      reportComplete: false,
+      advisory: true,
+      provenance: "unverified",
+    });
+    expect(JSON.stringify(result)).not.toContain("private-output");
+  }
 });

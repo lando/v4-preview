@@ -2,11 +2,10 @@
  * Offline acceptance fixture. Only the disposable runtime's provisioner can attest isolation,
  * write recipeYaml to ./scratch-isolation/recipe.yml under a new private root, then
  * pass argv to the current compiled CLI there, with stdin closed and a clean environment.
- * Capture stdout and exit status separately. Verify teardown of the owned scratch,
+ * Keep stdout private. Only return advisory counts and exit status. Verify teardown of the owned scratch,
  * roots and engine independently. A zero exit alone never establishes cleanup.
  */
 import { SaxesParser } from "saxes";
-import { parseJUnitReport } from "./test-results.ts";
 import { TEST_SELECTIONS, type TestSelection } from "./test-selections.ts";
 
 interface Inputs {
@@ -31,7 +30,9 @@ interface Preparation extends Inputs {
   readonly runId: string;
 }
 
-const blocked = (reason: string) => ({ status: "blocked" as const, reason });
+// Caller-supplied preparation, cleanup and test output cannot authenticate a live run.
+const advisory = { advisory: true, provenance: "unverified" } as const;
+const blocked = (reason: string) => ({ ...advisory, status: "blocked" as const, reason });
 
 export const planScratchIsolation = (pins: Inputs, prepared?: Preparation) => {
   if (
@@ -89,6 +90,7 @@ export const planScratchIsolation = (pins: Inputs, prepared?: Preparation) => {
   const marker = `unit-isolation ${prepared.runId} ${pins.tree} ${pins.lockSha256} ${pins.bun} ${pins.image}`;
   const command = guestCommand(pins, marker);
   return {
+    ...advisory,
     status: "planned" as const,
     runId: prepared.runId,
     marker,
@@ -113,51 +115,79 @@ export const assessScratchIsolation = (
   const { runId, exitCode, cleanup, stdout } = observation;
   if (runId !== plan.runId) return blocked("Evidence belongs to another runtime.");
   const header = `${plan.marker}\n`;
-  const report = stdout.slice(header.length);
-  const tests = stdout.startsWith(header) ? readReport(report) : [];
-  const passes = tests.filter(({ status }) => status === "pass");
-  const passed = passes.length;
-  const files = new Set(passes.map(({ file }) => file));
-  const skipped = tests.filter(({ status }) => status === "skip").length;
-  const complete =
-    passed > 0 &&
-    passed + skipped === tests.length &&
-    tests.every(({ file }) => plan.files.includes(file)) &&
-    plan.files.every((file) => files.has(file));
+  const report = stdout.startsWith(header) ? readReport(stdout.slice(header.length), plan.files) : undefined;
   return {
-    status: exitCode === 0 && cleanup === "verified" && complete ? "passed" : "failed",
+    ...advisory,
+    status:
+      exitCode === 0 && cleanup === "verified" && report ? "observation-complete" : "observation-incomplete",
     runId,
     exitCode,
     cleanup,
-    passed,
-    skipped,
-    complete,
+    passed: report?.passed ?? 0,
+    skipped: report?.skipped ?? 0,
+    reportComplete: report !== undefined,
   };
 };
 
-// A partial stream can still contain a passing test from every selected file.
-function readReport(xml: string) {
+// Validate only the Bun unit-isolation format. Each suite counts all its descendants.
+function readReport(xml: string, files: readonly string[]) {
+  const passedFiles = new Set<string>();
+  const suites: { tests: string; skipped: string; start: number; skips: number }[] = [];
+  let count = 0;
+  let skips = 0;
+  let current: string | undefined;
+  let skipped = false;
+  let invalid = false;
   try {
     const parser = new SaxesParser();
-    let total = "";
-    let skipped = "";
-    let first = true;
-    parser.on("opentag", ({ name, attributes }) => {
-      if (!first) return;
-      first = false;
-      if (name === "testsuites" && attributes.name === "bun test" && attributes.failures === "0") {
-        total = attributes.tests ?? "";
-        skipped = attributes.skipped ?? "";
+    parser.on("opentag", ({ name, attributes: a }) => {
+      if (name === "testsuites" || name === "testsuite") {
+        const root = suites.length === 0;
+        if (
+          current !== undefined ||
+          root !== (name === "testsuites") ||
+          (root && a.name !== "bun test") ||
+          (a.file !== undefined && !files.includes(a.file)) ||
+          a.failures !== "0" ||
+          (a.errors !== undefined && a.errors !== "0")
+        )
+          invalid = true;
+        suites.push({ tests: a.tests ?? "", skipped: a.skipped ?? "", start: count, skips });
+      } else if (
+        name === "testcase" &&
+        suites.length &&
+        current === undefined &&
+        a.file &&
+        files.includes(a.file)
+      ) {
+        current = a.file;
+        skipped = false;
+      } else if (name === "skipped" && current !== undefined && !skipped) {
+        skipped = true;
+      } else invalid = true;
+    });
+    parser.on("closetag", ({ name }) => {
+      if (name === "testcase" && current !== undefined) {
+        count++;
+        if (skipped) skips++;
+        else passedFiles.add(current);
+        current = undefined;
+      } else if (name === "testsuite" || name === "testsuites") {
+        const suite = suites.pop();
+        if (
+          !suite ||
+          suite.tests !== String(count - suite.start) ||
+          suite.skipped !== String(skips - suite.skips)
+        )
+          invalid = true;
       }
     });
     parser.write(xml).close();
-    const tests = parseJUnitReport(xml);
-    return total === String(tests.length) &&
-      skipped === String(tests.filter(({ status }) => status === "skip").length)
-      ? tests
-      : [];
+    if (invalid || count === skips || files.some((file) => !passedFiles.has(file))) return undefined;
+    return { passed: count - skips, skipped: skips };
   } catch {
-    return [];
+    // Never expose parser errors containing private report text.
+    return undefined;
   }
 }
 
