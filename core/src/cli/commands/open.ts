@@ -1,13 +1,19 @@
 import { type ResolvedAppTarget, loadUserLandofile } from "@lando/engine/landofile/app-resolution";
 import { resolveAppliedStateTarget } from "@lando/engine/operations/applied-state-target";
 import { observedAppPlan, requireOwningEngine } from "@lando/engine/providers/app-placement";
-import { type HostProxyOpenerError, canOpenHost, openUrl } from "@lando/engine/services/host-opener";
+import {
+  type HostProxyOpenerError,
+  canOpenHost,
+  openUrl,
+  requireUnmanagedHostOpen,
+} from "@lando/engine/services/host-opener";
 import { RedactionService } from "@lando/redaction/service";
 import type { InfoAppError } from "@lando/sdk/app";
 import type {
   CommandInputValidationError,
   ComposeKeyRejectedError,
   EventError,
+  ExecutionPolicyError,
   LandofileLoadExpressionError,
   OpenTargetUnresolvedError,
   ProxyError,
@@ -93,6 +99,7 @@ export type OpenAppError =
   | OpenTargetUnresolvedError
   | HostProxyOpenUrlSchemeError
   | HostProxyOpenerError
+  | ExecutionPolicyError
   | ProxyError
   | EventError
   | LandofileLoadExpressionError;
@@ -159,6 +166,7 @@ const launchOpenTargets = Effect.fnUntraced(function* (
     return { app: plan.name, targets, launch: "printed" as const };
   }
 
+  yield* requireUnmanagedHostOpen;
   const events = yield* EventService;
   const redaction = yield* RedactionService;
   const redactor = yield* redaction.forProfile("secrets", { hostEnv: env });

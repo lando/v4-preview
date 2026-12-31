@@ -108,12 +108,8 @@ const hostRun = Effect.fn("ToolingEngine.run")(function* (
   for (const step of steps) {
     if (invocation.signal?.aborted) return yield* Effect.interrupt;
     const command = hostStepCommand(step);
-    const cwd =
-      step.kind === "argv" && admission !== undefined
-        ? yield* authorizeHost("host-argv", invocation.cwd ?? "")
-        : invocation.cwd;
     const options: ShellCommandOptions = {
-      ...(cwd === undefined ? {} : { cwd }),
+      ...(invocation.cwd === undefined ? {} : { cwd: invocation.cwd }),
       ...(env === undefined ? {} : { env }),
       argv: command.argv,
       ...(invocation.stdinStream === undefined ? {} : { stdinStream: invocation.stdinStream }),

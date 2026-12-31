@@ -14,6 +14,8 @@ import {
 } from "@lando/sdk/schema";
 import {
   EnvironmentValueResolver,
+  EventService,
+  ProcessRunner,
   type RuntimeProviderShape,
   type ShellCommandOptions,
   ShellRunner,
@@ -22,10 +24,11 @@ import {
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Stream } from "effect";
 
 import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import { provideRuntime } from "../../src/runtime/observability.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import * as HostToolingEngine from "../../src/services/host-tooling-engine";
 import {
   resolveScriptPath,
@@ -411,6 +414,88 @@ describe("HostToolingEngine.layer", () => {
     if (Exit.isSuccess(exit)) throw new Error("Expected session closure");
     expect(Cause.squash(exit.cause)).toBe(closed);
   });
+
+  test.each(["legacy", "allowed", "closed", "denied", "changed"] as const)(
+    "host argv checks the prepared directory at dispatch (%s)",
+    async (mode) => {
+      const root = await mkdtemp(join(tmpdir(), "host-argv-"));
+      try {
+        const canonical = await realpath(root);
+        const original = mode === "legacy" ? canonical : join(canonical, "alias");
+        const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Reopen." });
+        const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
+        const events: string[] = [];
+        const calls: unknown[] = [];
+        const runner = ProcessRunner.of({
+          run: () => Effect.die("Unexpected capture"),
+          stream: () => Stream.die("Unexpected stream"),
+          streamWithExit: (request) => {
+            calls.push([request.cmd, request.args, request.cwd]);
+            return Stream.make({ exitCode: 7 });
+          },
+        });
+        const work = runHostToolingWith(
+          makeRecordingShell().shell,
+          { tool: "fixture", commands: [["fixture", "two words"]], cwd: original },
+          makePlan(),
+          stubProvider,
+        ).pipe(
+          Effect.provideService(ProcessRunner, runner),
+          Effect.provideService(HostExecutionDefaults, {
+            cwd: canonical,
+            env: { PATH: canonical },
+            platform: process.platform,
+          }),
+          Effect.provideService(EventService, {
+            publish: (event) =>
+              Effect.sync(() => {
+                events.push(event._tag);
+              }),
+            subscribe: () => Stream.die("unused"),
+            subscribeQueue: Effect.die("unused"),
+            query: () => Effect.die("unused"),
+            waitFor: () => Effect.die("unused"),
+            subscribeWithHistory: () => Effect.never,
+            waitForAny: () => Effect.die("unused"),
+          }),
+        );
+        const result = await Effect.runPromiseExit(
+          mode === "legacy"
+            ? work
+            : work.pipe(
+                Effect.provideService(ExecutionAdmission, {
+                  authorizeSecret: () => Effect.die("Unexpected secret"),
+                  authorizeHost: (kind, cwd) => {
+                    if (kind !== "host-argv" || cwd !== original) return Effect.die("Unexpected authority");
+                    if (mode === "denied") return Effect.fail(denied);
+                    if (events.includes("pre-process-exec")) {
+                      if (mode === "closed") return Effect.fail(closed);
+                      if (mode === "changed") return Effect.succeed(join(canonical, "other"));
+                    }
+                    return Effect.succeed(canonical);
+                  },
+                }),
+              ),
+        );
+        if (mode === "legacy" || mode === "allowed") {
+          expect(calls).toEqual([["fixture", ["two words"], canonical]]);
+          expect(events).toEqual(["pre-process-exec", "post-process-exec"]);
+          if (Exit.isFailure(result)) throw new Error("Expected completion");
+          expect(result.value.exitCode).toBe(7);
+        } else {
+          expect(calls).toEqual([]);
+          expect(events).toEqual(mode === "denied" ? [] : ["pre-process-exec"]);
+          if (Exit.isSuccess(result)) throw new Error("Expected refusal");
+          const [reason] = result.cause.reasons;
+          if (!reason || !Cause.isFailReason(reason)) throw new Error("Expected typed refusal");
+          if (mode === "changed") expect(reason.error).toBeInstanceOf(ExecutionPolicyError);
+          else expect(reason.error).toBe(mode === "closed" ? closed : denied);
+        }
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   test("decodes commands-only normalized sh -c arrays into structural shell without spawning sh", async () => {
     // Given a legacy commands form with the lando-tooling marker
