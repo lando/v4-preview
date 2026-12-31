@@ -4,10 +4,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { makeLandoPaths } from "@lando/paths";
-import { ExecutionPolicyError } from "@lando/sdk/errors";
-import { AbsolutePath, type LandofileEvents, appIdentityKey } from "@lando/sdk/schema";
+import type { StartAppOptions } from "@lando/sdk/app";
+import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
+import {
+  AbsolutePath,
+  type AppPlan,
+  DEPENDENCY_ENVIRONMENT_EXTENSION_KEY,
+  type LandofileEvents,
+  PortablePath,
+  type SecretFileSource,
+  ServiceName,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import { PathsService, ProcessRunner, ShellRunner } from "@lando/sdk/services";
-import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
+import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Cause, Context, Effect, Exit, Layer, Option, Stream } from "effect";
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
@@ -21,63 +31,10 @@ import { attachInvocationAuthority } from "../../src/planner/invocation-authorit
 import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
-import { plan as basePlan, makeHarness } from "../operations/start-progress-topology-support.ts";
+import { plan as basePlan, makeHarness, web } from "../operations/start-progress-topology-support.ts";
 
-test.each([
-  "denied",
-  "pre-init",
-  "post-init",
-  "pre-start",
-  "skipped",
-  "unknown",
-  "allowed",
-  "inactive",
-  "unrelated",
-  "absent",
-  "recheck",
-  "replan",
-] as const)("captured app start preflights known host hooks (%s)", async (mode) => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "lando-start-preflight-")));
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
-  const root = AbsolutePath.make(directory);
-  const tooling = {
-    child: { service: "web", cmd: "fixture-container" },
-    leaf: { service: ":host", cmd: "fixture-host" },
-  };
-  const direct = mode === "pre-init" || mode === "post-init" || mode === "pre-start";
-  const events: LandofileEvents = direct
-    ? { [mode]: [{ service: ":host", cmd: "fixture-direct" }] }
-    : {
-        "post-start": [{ lando: mode === "unknown" ? "app:unknown-script" : "app:child" }],
-        [mode === "unrelated" ? "pre-other" : "pre-child"]: [{ task: "leaf", if: mode !== "inactive" }],
-      };
-  const base = makeExecutableAppPlanFixture({
-    ...basePlan,
-    root,
-    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root), dataName: basePlan.name },
-  });
-  const compiled =
-    mode === "skipped"
-      ? withEventsPlan(base, {
-          "pre-start": [
-            {
-              source: "host",
-              sourceIndex: 0,
-              status: "skipped",
-              step: { service: ":host", cmd: "fixture-skipped" },
-            },
-          ],
-        })
-      : withProjectEvents(base, events);
-  const plan = attachInvocationAuthority(attachEffectiveTooling(compiled, tooling), {
-    sites: authoredInvocationSites({ tooling }, join(root, ".lando.yml")),
-  });
+const makeStartFixture = (plan: AppPlan) => {
   const effects: string[] = [];
-  const decisions: { kind: string; locked: boolean }[] = [];
-  const rejected = new ExecutionPolicyError({
-    message: "Fixture host operation denied.",
-    remediation: "Use an allowed fixture.",
-  });
   const firstProviderSelection = new Error("fixture reached provider selection");
   const block = (effect: string, reason: Error = new Error(`unexpected fixture ${effect}`)) =>
     Effect.sync(() => effects.push(effect)).pipe(Effect.andThen(Effect.die(reason)));
@@ -90,6 +47,8 @@ test.each([
         return undefined;
       }),
     selectProvider: () => block("provider", firstProviderSelection),
+    inspect: () => block("inspection"),
+    onApply: () => block("apply"),
     onBuild: () => effects.push("build"),
     onBuildApp: () => effects.push("build-app"),
     secretStore: {
@@ -123,35 +82,111 @@ test.each([
       interactive: () => block("shell"),
     }),
   );
-  const exit = await Effect.runPromiseExit(
-    Effect.scoped(
-      Effect.gen(function* () {
-        const document = { name: plan.name, events, tooling };
-        const landofile = yield* compileTestLandofile(document, root);
-        const target = plannedAppTarget(mode === "replan" ? { ...plan, events: {} } : plan, landofile, {
-          capabilities: mode === "replan" ? "available" : "live",
-          purpose: "create",
-        });
-        const context = yield* Layer.build(runtimeLayer);
-        const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map(context.mapUnsafe));
-        const lifecycle = yield* makeAppLifecycle(yield* Effect.scope);
-        const app = makeAppHandle(target, runtime, appOperations, lifecycle);
-        const start = app.start();
-        if (mode === "absent") return yield* start;
-        return yield* start.pipe(
-          Effect.provideService(ExecutionAdmission, {
-            authorizeSecret: () => block("secret authorization"),
-            authorizeHost: () => block("host dispatch"),
-            preflightHost: (kind) =>
-              Effect.gen(function* () {
-                const locked = (yield* HeldAppLockKeys).size > 0;
-                decisions.push({ kind, locked });
-                if (mode !== "allowed" && (mode !== "recheck" || locked)) return yield* rejected;
-              }),
+  return {
+    effects,
+    firstProviderSelection,
+    block,
+    run: (
+      document: unknown,
+      captured: AppPlan,
+      admission: typeof ExecutionAdmission.Service,
+      options?: StartAppOptions,
+    ) =>
+      Effect.runPromiseExit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const landofile = yield* compileTestLandofile(document, plan.root);
+            const target = plannedAppTarget(captured, landofile, {
+              capabilities: captured === plan ? "live" : "available",
+              purpose: "create",
+            });
+            const context = yield* Layer.build(runtimeLayer);
+            const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map(context.mapUnsafe));
+            const lifecycle = yield* makeAppLifecycle(yield* Effect.scope);
+            const start = makeAppHandle(target, runtime, appOperations, lifecycle).start(options);
+            return yield* admission === undefined
+              ? start
+              : start.pipe(Effect.provideService(ExecutionAdmission, admission));
           }),
-        );
-      }),
-    ),
+        ),
+      ),
+  };
+};
+
+const startRoot = () => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "lando-start-preflight-")));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  return AbsolutePath.make(directory);
+};
+
+test.each([
+  "denied",
+  "pre-init",
+  "post-init",
+  "pre-start",
+  "skipped",
+  "unknown",
+  "allowed",
+  "inactive",
+  "unrelated",
+  "absent",
+  "recheck",
+  "replan",
+] as const)("captured app start preflights known host hooks (%s)", async (mode) => {
+  const root = startRoot();
+  const tooling = {
+    child: { service: "web", cmd: "fixture-container" },
+    leaf: { service: ":host", cmd: "fixture-host" },
+  };
+  const direct = mode === "pre-init" || mode === "post-init" || mode === "pre-start";
+  const events: LandofileEvents = direct
+    ? { [mode]: [{ service: ":host", cmd: "fixture-direct" }] }
+    : {
+        "post-start": [{ lando: mode === "unknown" ? "app:unknown-script" : "app:child" }],
+        [mode === "unrelated" ? "pre-other" : "pre-child"]: [{ task: "leaf", if: mode !== "inactive" }],
+      };
+  const base = makeExecutableAppPlanFixture({
+    ...basePlan,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root), dataName: basePlan.name },
+  });
+  const compiled =
+    mode === "skipped"
+      ? withEventsPlan(base, {
+          "pre-start": [
+            {
+              source: "host",
+              sourceIndex: 0,
+              status: "skipped",
+              step: { service: ":host", cmd: "fixture-skipped" },
+            },
+          ],
+        })
+      : withProjectEvents(base, events);
+  const plan = attachInvocationAuthority(attachEffectiveTooling(compiled, tooling), {
+    sites: authoredInvocationSites({ tooling }, join(root, ".lando.yml")),
+  });
+  const decisions: { kind: string; locked: boolean }[] = [];
+  const rejected = new ExecutionPolicyError({
+    message: "Fixture host operation denied.",
+    remediation: "Use an allowed fixture.",
+  });
+  const { effects, firstProviderSelection, block, run } = makeStartFixture(plan);
+  const exit = await run(
+    { name: plan.name, events, tooling },
+    mode === "replan" ? { ...plan, events: {} } : plan,
+    mode === "absent"
+      ? undefined
+      : {
+          authorizeSecret: () => block("secret authorization"),
+          authorizeHost: () => block("host dispatch"),
+          preflightHost: (kind) =>
+            Effect.gen(function* () {
+              const locked = (yield* HeldAppLockKeys).size > 0;
+              decisions.push({ kind, locked });
+              if (mode !== "allowed" && (mode !== "recheck" || locked)) return yield* rejected;
+            }),
+        },
   );
   const cause = Exit.isFailure(exit) ? exit.cause : Cause.empty;
   if (mode === "unknown") {
@@ -187,5 +222,155 @@ test.each([
           ]
         : [],
     );
+  }
+});
+
+const runtimeReference = "FIXTURE_SERVICE_REFERENCE";
+const boundReference = "FIXTURE_BOUND_REFERENCE";
+const fileReference = "FIXTURE_FILE_VALUE_REFERENCE";
+const buildReference = "FIXTURE_BUILD_VALUE_REFERENCE";
+const dependencyReference = "FIXTURE_DEPENDENCY_REFERENCE";
+const unrelatedReference = "FIXTURE_UNRELATED_REFERENCE";
+const pullOnlyReference = "FIXTURE_PULL_ONLY_REFERENCE";
+
+const ref = (reference: string) => ({ _tag: "SecretRef" as const, reference });
+const valueSource = (reference: string): SecretFileSource => ({ kind: "value", value: ref(reference) });
+const permissions = { uid: 0, gid: 0, mode: 0o400 };
+const buildSecret = (name: string, source: SecretFileSource) => ({ name, id: name, source, ...permissions });
+const secretFile = (name: string, source: SecretFileSource) => ({
+  name,
+  target: PortablePath.make(`/run/secrets/${name}`),
+  source,
+  ...permissions,
+});
+
+test.each([
+  ["allowed", undefined],
+  ["absent", undefined],
+  ["ref", runtimeReference],
+  ["bound", boundReference],
+  ["secret-file", fileReference],
+  ["build", buildReference],
+  ["closed", runtimeReference],
+  ["recheck", runtimeReference],
+  ["replan", runtimeReference],
+  ["new-service", runtimeReference],
+  ["selected", unrelatedReference],
+  ["dependency", dependencyReference],
+  ["parked", runtimeReference],
+  ["idle-job", dependencyReference],
+  ["reconcile-job", dependencyReference],
+  ["pull-only", pullOnlyReference],
+] as const)("captured app start preflights known environment references (%s)", async (mode, deny) => {
+  const root = startRoot();
+  const dependency = makeServicePlanFixture({
+    name: ServiceName.make("fixture-dependency"),
+    extensions: { [DEPENDENCY_ENVIRONMENT_EXTENSION_KEY]: { kind: "npm", consumers: [web.name] } },
+    environment: { INPUT: ref(dependencyReference) },
+  });
+  const unrelated = makeServicePlanFixture({
+    name: ServiceName.make("fixture-unrelated"),
+    environment: { INPUT: ref(unrelatedReference) },
+  });
+  const service = makeServicePlanFixture({
+    ...web,
+    dependsOn: [{ service: dependency.name, condition: "service_started", required: true }],
+    artifact:
+      mode === "pull-only"
+        ? { kind: "ref", ref: "fixture:latest" }
+        : { kind: "build", context: root, specInline: "FROM scratch" },
+    environment: {
+      FIRST: ref(runtimeReference),
+      SECOND: { _tag: "BoundText", parts: ["sentinel:", { reference: boundReference, encoding: "raw" }] },
+    },
+    secretFiles: [
+      secretFile("value", valueSource(fileReference)),
+      secretFile("file-source", { kind: "file", path: AbsolutePath.make(join(root, "absent-fixture")) }),
+      secretFile("env-source", { kind: "environment", variable: "FIXTURE_ENV_SOURCE" }),
+    ],
+    buildSecrets: [
+      buildSecret("value", valueSource(mode === "pull-only" ? pullOnlyReference : buildReference)),
+      buildSecret("file-source", {
+        kind: "file",
+        path: AbsolutePath.make(join(root, "absent-build-fixture")),
+      }),
+      buildSecret("env-source", { kind: "environment", variable: "FIXTURE_BUILD_ENV_SOURCE" }),
+    ],
+  });
+  const plan = makeExecutableAppPlanFixture({
+    ...basePlan,
+    root,
+    identity: { appRoot: root, ownerKey: appIdentityKey("owner", root), dataName: basePlan.name },
+    services: { [service.name]: service, [dependency.name]: dependency, [unrelated.name]: unrelated },
+  });
+  const { effects, firstProviderSelection, run } = makeStartFixture(plan);
+  const decisions: { reference: string; locked: boolean }[] = [];
+  const rejected =
+    mode === "closed"
+      ? new ExecutionSessionClosedError({
+          message: "Fixture session closed.",
+          remediation: "Open a fixture.",
+        })
+      : new ExecutionPolicyError({
+          message: "Fixture reference denied.",
+          remediation: "Use an allowed fixture.",
+        });
+  const selected =
+    mode === "selected" || mode === "dependency" || mode === "parked" || mode === "new-service";
+  const captured =
+    mode === "replan"
+      ? { ...plan, services: { ...plan.services, [service.name]: { ...service, environment: {} } } }
+      : mode === "new-service"
+        ? { ...plan, primaryService: unrelated.name, services: { [unrelated.name]: unrelated } }
+        : plan;
+  const exit = await run(
+    { name: plan.name },
+    captured,
+    mode === "absent"
+      ? undefined
+      : {
+          authorizeSecret: (reference) =>
+            Effect.gen(function* () {
+              const locked = (yield* HeldAppLockKeys).size > 0;
+              decisions.push({ reference, locked });
+              if (reference === deny && (mode !== "recheck" || locked)) return yield* rejected;
+            }),
+        },
+    mode === "idle-job" || mode === "reconcile-job"
+      ? { services: [dependency.name], reconcile: mode === "reconcile-job" }
+      : selected
+        ? { services: [service.name], park: mode === "parked" }
+        : undefined,
+  );
+  const cause = Exit.isFailure(exit) ? exit.cause : Cause.empty;
+  if (deny !== undefined && mode !== "selected" && mode !== "pull-only" && mode !== "idle-job") {
+    const underLock = mode === "recheck" || mode === "replan" || mode === "new-service";
+    expect({ effects, lastDecision: decisions.at(-1), failure: Cause.findErrorOption(cause) }).toEqual({
+      effects: underLock ? ["lock paths"] : [],
+      lastDecision: { reference: deny, locked: underLock },
+      failure: Option.some(rejected),
+    });
+    expect(
+      decisions.filter(({ reference, locked }) => reference === deny && locked === underLock),
+    ).toHaveLength(1);
+  } else {
+    expect(cause.reasons.filter(Cause.isDieReason).map(({ defect }) => defect)).toEqual([
+      firstProviderSelection,
+    ]);
+    expect(effects).toEqual(["lock paths", "placement", "placement", "provider"]);
+  }
+
+  if (mode === "allowed" || mode === "selected" || mode === "pull-only") {
+    const expected = [runtimeReference, boundReference, fileReference, dependencyReference];
+    if (mode !== "pull-only") expected.push(buildReference);
+    if (!selected) expected.push(unrelatedReference);
+    for (const locked of [false, true]) {
+      const actual = decisions
+        .filter((decision) => decision.locked === locked)
+        .map(({ reference }) => reference);
+      expect(actual.sort()).toEqual([...expected].sort());
+    }
+  } else if (mode === "absent" || mode === "idle-job") {
+    expect(decisions).toEqual([]);
   }
 });

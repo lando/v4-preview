@@ -18,7 +18,6 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option } from "effect";
-import { preflightEventHost } from "../execution/tooling-preflight.ts";
 import {
   type DesiredAppTarget,
   type ResolvedAppTarget,
@@ -55,7 +54,7 @@ import { runAppInitEvents } from "./events.ts";
 import { validateDesiredFileSyncEngine } from "./file-sync-acquire.ts";
 import { preflightSelectedStartFileSync } from "./file-sync-plan.ts";
 import { requireSelectableRouter } from "./global-consumer-admission.ts";
-import { parkedServiceNames, selectParkedStartPlan } from "./parked-start.ts";
+import { parkedServiceNames } from "./parked-start.ts";
 import { requirePendingStartScope, sameStartSelection } from "./pending-start-scope.ts";
 import { findBuildInputIssues, requireBuildInputs } from "./preflight-build-inputs.ts";
 import { publishRecipeOptionWarnings } from "./recipe-options.ts";
@@ -72,6 +71,7 @@ import {
   preflightStartAppDrain,
 } from "./start-internal.ts";
 import { type PreparedStartOverlays, prepareStartOverlays, projectStartOverlays } from "./start-overlays.ts";
+import { preflightStart, selectStartPlan } from "./start-preflight.ts";
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { publishLocalOverrideWarnings } from "./start-warnings.ts";
 import { preflightStopApp } from "./stop-internal.ts";
@@ -182,6 +182,7 @@ interface StartActivation {
   readonly services: ReadonlyArray<ServiceName> | undefined;
   /** Park exactly `services`; their prerequisites start normally. */
   readonly park?: boolean | undefined;
+  readonly reconcile?: boolean | undefined;
   readonly signal: AbortSignal | undefined;
   readonly noSnapshot?: boolean | undefined;
   readonly managed: StartManagedScope | undefined;
@@ -229,8 +230,6 @@ type ActivationCall<A, E, R> = OrdinaryActivationCall<A, E, R> | StorageResetCal
 const isStorageResetCall = <A, E, R>(call: ActivationCall<A, E, R>): call is StorageResetCall<A, E, R> =>
   call[0].operation === "start" && call[0].resetStorage !== undefined;
 
-const startHooks = [...EVENTS_BEFORE_FIRST_BUILD, "post-start"] as const;
-
 function activate<A, E, R, TE, TR>(
   resolved: Effect.Effect<ResolvedAppTarget, TE, TR>,
   ...call: ActivationCall<A, E, R>
@@ -248,9 +247,11 @@ function activate<A, E, R, TE, TR>(
           );
           let plan = target.plan;
           // Reload and identity reconciliation can replace the plan. Check what will actually run
-          // under the lock, before placement, provider preparation or activation side effects.
-          if (request.operation === "start" && request.resetStorage === undefined)
-            yield* preflightEventHost(plan, startHooks);
+          // under the lock, before placement and activation.
+          const checkedStart =
+            request.operation === "start" && request.resetStorage === undefined
+              ? yield* preflightStart(plan, request)
+              : undefined;
           const verifySeed = target.app.kind === "user" ? yield* requireWorktreeLaunch(plan) : Effect.void;
           if (target.app.kind === "user" && target.landofile)
             yield* publishRecipeOptionWarnings(target.landofile);
@@ -265,11 +266,11 @@ function activate<A, E, R, TE, TR>(
             case "start":
             case "rebuild": {
               scoped = request.services !== undefined && request.services.length > 0;
-              if (request.operation === "start" && request.park === true) {
-                selectedPlan = yield* selectParkedStartPlan(plan, request.services);
+              if (request.operation === "start" && request.resetStorage === undefined) {
+                selectedPlan = checkedStart ?? (yield* selectStartPlan(plan, request));
                 break;
               }
-              if (request.operation === "rebuild" || request.resetStorage === undefined) {
+              if (request.operation === "rebuild") {
                 if (scoped) selectedPlan = yield* selectRebuildPlan(plan, request.services);
                 break;
               }
@@ -728,14 +729,15 @@ export const startAppForTarget = Effect.fn("AppOperation.startForTarget")(functi
   managed?: StartManagedScope,
   execution: StartExecution = {},
 ): Effect.fn.Return<StartAppResult, AppActivationError, AppActivationServices> {
-  // Applied records have no authored hooks. Their desired plan is checked under the lock.
-  if (target.phase !== "applied") yield* preflightEventHost(target.plan, startHooks);
+  // Applied records need a desired plan before we can check its hooks and bindings under the lock.
+  if (target.phase !== "applied") yield* preflightStart(target.plan, options, "captured");
   return yield* withAppActivation(
     {
       operation: "start",
       target,
       services: options?.services,
       park: options?.park,
+      reconcile: options?.reconcile,
       signal: options?.signal,
       noSnapshot: options?.noSnapshot,
       managed,
