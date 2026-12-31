@@ -367,6 +367,14 @@ test("keeps outer retryAfterMs precedence and ignores invalid or accessor retryA
   expect(outerWins.retryAfterMs).toBe(0);
 
   for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY, "30000"]) {
+    expect(
+      Schema.decodeUnknownResult(TaggedErrorJson)({
+        _tag: "Outer",
+        message: "Failed.",
+        remediation: "Wait.",
+        retryAfterMs: invalid,
+      })._tag,
+    ).toBe("Failure");
     const projected = taggedErrorJson({
       _tag: "Outer",
       message: "Failed.",

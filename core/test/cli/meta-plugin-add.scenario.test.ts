@@ -10,6 +10,7 @@ import { createBufferedRendererIO } from "@lando/renderer/io";
 import {
   BunSelfReentryError,
   CommandInputValidationError,
+  DownloadFetchError,
   FileIoError,
   InteractionCancelledError,
   PluginPackageOperationError,
@@ -29,6 +30,7 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Cause, Effect, type Exit, Fiber, Layer, Queue, Redacted, Stream } from "effect";
 import { pluginAddSpec } from "../../src/cli/command-specs/meta-plugin.ts";
 import { pluginAdd } from "../../src/cli/commands/plugin-add.ts";
+import { redactPluginPackageError } from "../../src/cli/commands/plugin-package-error.ts";
 import { PromptDelivery } from "../../src/cli/prompt-delivery.ts";
 import { runWithRendererHandling } from "../../src/cli/renderer-boundary";
 import { makeInteractionService } from "../../src/interaction/service.ts";
@@ -2091,3 +2093,50 @@ test.skipIf(process.platform !== "linux").each([
   },
   30_000,
 );
+
+test("redactPluginPackageError preserves retryAfterMs and redacts DownloadFetchError cause", async () => {
+  const { CliInvocation } = await import("../../src/runtime/invocation-context.ts");
+  const secret = "ghp_0123456789abcdef0123456789abcdef0123";
+  const downloadCause = new DownloadFetchError({
+    message: `Couldn't download plugin.tgz from https://registry.example: HTTP 429 (${secret}).`,
+    urlOrigin: "https://registry.example",
+    reason: "http-status",
+    status: 429,
+    retryAfterMs: 3_600_000,
+    attempts: 1,
+    remediation: `The origin asked Lando to wait 1 hour before retrying (${secret}).`,
+  });
+  const original = new PluginPackageOperationError({
+    message: "Plugin package download failed for @acme/plugin.",
+    remediation: downloadCause.remediation,
+    commandId: "meta:plugin:add",
+    operation: "download",
+    packageSpec: "@acme/plugin",
+    cwd: pluginsRoot,
+    detail: downloadCause.message,
+    retryAfterMs: 3_600_000,
+    cause: downloadCause,
+  });
+
+  const redacted = await Effect.runPromise(
+    redactPluginPackageError(original).pipe(
+      Effect.provideService(CliInvocation, {
+        cwd: pluginsRoot,
+        env: { GITHUB_TOKEN: secret },
+        io: createBufferedRendererIO(),
+        setExitCode: () => undefined,
+      }),
+    ),
+  );
+
+  expect(redacted.retryAfterMs).toBe(3_600_000);
+  expect(redacted.cause).toBeInstanceOf(DownloadFetchError);
+  expect(redacted.cause).toMatchObject({
+    _tag: "DownloadFetchError",
+    status: 429,
+    retryAfterMs: 3_600_000,
+    attempts: 1,
+  });
+  expect(JSON.stringify(redacted)).not.toContain(secret);
+  expect(JSON.stringify(redacted.cause)).not.toContain(secret);
+});
