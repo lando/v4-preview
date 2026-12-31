@@ -196,7 +196,7 @@ test("SIGINT during failure mapping preserves recovery guidance and cleanup role
 test("a retained runtime keeps the mapped failure and the active interrupt", async () => {
   const controller = new AbortController();
   const program = Effect.gen(function* () {
-    const runtime = yield* openLandoRuntime({ bootstrap: "minimal", telemetry: false });
+    const runtime = yield* openLandoRuntime({ bootstrap: "none", telemetry: false });
     return yield* runtime.run(mappedFailureDuringAbort(controller));
   });
   const exit = await Effect.runPromiseExit(Effect.scoped(program), { signal: controller.signal });
