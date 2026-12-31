@@ -10,7 +10,7 @@ import { isPathWithin } from "@lando/paths";
 import { isProviderError } from "@lando/redaction/provider-error";
 import { RedactionService, createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
-import { enginePlacementMismatch } from "@lando/sdk/engine-placement";
+import { observeEnginePlacement } from "@lando/sdk/engine-placement";
 import {
   ArchiveFormatError,
   ArtifactTransferError,
@@ -122,6 +122,7 @@ import {
   resolveSnapshotInfo,
 } from "./snapshot-catalog.ts";
 import {
+  isUnboundManagedSnapshot,
   matchesSnapshotSource,
   physicalVolumeGeneration,
   requireSnapshotTargetOwner,
@@ -1567,6 +1568,15 @@ export const makeDataMoverService = (
       }
 
       const nativeSnapshot = info.native;
+      if (isUnboundManagedSnapshot(nativeSnapshot))
+        return yield* Effect.fail(
+          new DataTransferError({
+            message: `Snapshot ${info.id} has no recorded storage identity.`,
+            operation: "restoreVolume",
+            remediation:
+              "Use a snapshot with a verified recording engine or restore a logical backup instead.",
+          }),
+        );
       yield* mapLockFailure(
         withVolumeTransfer(
           persistence.stateStore,
@@ -1677,11 +1687,23 @@ export const layerWithPrivateFileAccess: Layer.Layer<
       const redaction = yield* Effect.serviceOption(RedactionService);
       const events = yield* makeEvents(eventService, redaction);
       const persistence = { paths, stateStore, providerRegistry, privateFileAccess };
-      const refuseForeignEngine = (provider: RuntimeProviderShape, record: AppPlanBase | undefined) => {
-        const mismatch = enginePlacementMismatch({ provider, kind: "user", records: [record] });
-        return mismatch === undefined ? Effect.void : Effect.fail(mismatch);
-      };
-      const service = (target?: DataEndpoint | VolumeRef, providerId?: ProviderId) => {
+      const requireRecordedEngine = Effect.fnUntraced(function* (
+        provider: RuntimeProviderShape,
+        record: AppPlanBase | undefined,
+        prepareIdle: boolean,
+      ) {
+        const mismatch = yield* observeEnginePlacement({
+          provider,
+          kind: "user",
+          records: [record],
+          prepareIdle: prepareIdle ? provider.ensureReady : undefined,
+        });
+        if (mismatch !== undefined) return yield* Effect.fail(mismatch);
+      });
+      const service = (
+        target?: DataEndpoint | VolumeRef,
+        options?: { readonly providerId?: ProviderId; readonly prepareIdle?: boolean },
+      ) => {
         const app =
           target === undefined ? undefined : "_tag" in target ? appFromEndpoint(target) : target.app;
         const volume = target !== undefined && (!("_tag" in target) || target._tag === "volume");
@@ -1690,19 +1712,19 @@ export const layerWithPrivateFileAccess: Layer.Layer<
           // their provider. The bootstrap placeholder is never a selection.
           const supplied = yield* Effect.serviceOption(RuntimeProvider);
           const bound = Option.isSome(supplied) && supplied.value.id !== "stub" ? supplied.value : undefined;
-          if (app === undefined) return bound ?? (yield* providerRegistry.select(providerId));
+          if (app === undefined) return bound ?? (yield* providerRegistry.select(options?.providerId));
           if (bound !== undefined && !volume) {
             const recorded = yield* providerRegistry.readAppliedPlanStrict({
               id: app,
               provider: ProviderId.make(bound.id),
             });
-            yield* refuseForeignEngine(bound, recorded);
+            yield* requireRecordedEngine(bound, recorded, false);
             return bound;
           }
           const inspectAppliedPlans = providerRegistry.appliedStateInventory;
           // The first provider that could not be inspected keeps its own tag and remediation.
           let uninspected: Effect.Error<ReturnType<typeof inspectAppliedPlans>> | undefined;
-          const scope = bound === undefined ? providerId : ProviderId.make(bound.id);
+          const scope = bound === undefined ? options?.providerId : ProviderId.make(bound.id);
           for (const id of scope === undefined ? yield* providerRegistry.list : [scope]) {
             const inspected = yield* Effect.result(inspectAppliedPlans(id));
             if (Result.isFailure(inspected)) {
@@ -1720,7 +1742,7 @@ export const layerWithPrivateFileAccess: Layer.Layer<
                 (volume ? planDataId(recorded) : recorded.id) === app
               ) {
                 const provider = bound ?? (yield* providerRegistry.select(recorded));
-                yield* refuseForeignEngine(provider, recorded);
+                yield* requireRecordedEngine(provider, recorded, volume && options?.prepareIdle === true);
                 return provider;
               }
             }
@@ -1755,22 +1777,30 @@ export const layerWithPrivateFileAccess: Layer.Layer<
       };
       return DataMover.of({
         transfer: (spec) =>
-          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transfer(spec),
+          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from, {
+            prepareIdle: true,
+          }).transfer(spec),
         prepareServiceTransfer: (input) => service(input.to).prepareServiceTransfer(input),
         volumeInitialization: Effect.fn("DataMover.volumeInitialization")((identity) =>
           sharedVolumeInitialization(stateStore, identity),
         ),
         transferWithProgress: (spec) =>
-          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from).transferWithProgress(spec),
-        read: (from) => service(from).read(from),
-        snapshot: (store, opts, onCommit) => service(store).snapshot(store, opts, onCommit),
-        restore: (handle, store, opts) => service(store).restore(handle, store, opts),
-        upgradeVolume: (target, fill, opts) => service(target).upgradeVolume(target, fill, opts),
+          service(appFromEndpoint(spec.from) === undefined ? spec.to : spec.from, {
+            prepareIdle: true,
+          }).transferWithProgress(spec),
+        read: (from) => service(from, { prepareIdle: true }).read(from),
+        snapshot: (store, opts, onCommit) =>
+          service(store, { prepareIdle: true }).snapshot(store, opts, onCommit),
+        restore: (handle, store, opts) => service(store, { prepareIdle: true }).restore(handle, store, opts),
+        upgradeVolume: (target, fill, opts) =>
+          service(target, { prepareIdle: true }).upgradeVolume(target, fill, opts),
         listSnapshots: (filter) => service().listSnapshots(filter),
         resolveSnapshot: (reference, scope) => service().resolveSnapshot(reference, scope),
         findOrphanedSnapshots: Effect.suspend(() => service().findOrphanedSnapshots),
         removeOrphanedSnapshot: (artifact) =>
-          service(undefined, ProviderId.make(artifact.ref.provider)).removeOrphanedSnapshot(artifact),
+          service(undefined, { providerId: ProviderId.make(artifact.ref.provider) }).removeOrphanedSnapshot(
+            artifact,
+          ),
         removeSnapshot: (handle) => service().removeSnapshot(handle),
         pruneSnapshots: (policy) => service().pruneSnapshots(policy),
       });
