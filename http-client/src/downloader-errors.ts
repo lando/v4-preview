@@ -4,14 +4,13 @@
 import {
   DownloadChecksumError,
   DownloadFetchError,
-  type DownloadOfflineError,
   DownloadPersistError,
   DownloadSizeMismatchError,
-  type DownloadSourceForbiddenError,
   HttpTrustError,
   RedirectError,
 } from "@lando/sdk/errors";
 import type { Redactor } from "@lando/sdk/secrets";
+import type { DownloadError } from "@lando/sdk/services";
 import type { VerifiedStreamError } from "@lando/sdk/verified-stream";
 import { Schema } from "effect";
 import type * as HttpClientError from "effect/http/HttpClientError";
@@ -21,13 +20,7 @@ import { withoutFetchVerboseHint } from "./fetch-message.ts";
 import { CaPemLoadError, NetworkTrustResolutionError } from "./network-trust.ts";
 import { transportReason } from "./transport-failure.ts";
 
-export type DownloadError =
-  | DownloadFetchError
-  | DownloadChecksumError
-  | DownloadSizeMismatchError
-  | DownloadPersistError
-  | DownloadOfflineError
-  | DownloadSourceForbiddenError;
+export type { DownloadError };
 
 export const statusError = (status: number, source: DownloadSource): DownloadFetchError | undefined =>
   status >= 200 && status < 300 ? undefined : fetchFailure(source, { reason: "http-status", status });
@@ -146,6 +139,8 @@ export const failureDetailForError = (error: DownloadError): string => {
       return `persist-failed operation=${error.operation}`;
     case "DownloadOfflineError":
       return "offline-cache-miss";
+    case "DownloaderUnavailableError":
+      return "downloader-unavailable";
     case "DownloadSourceForbiddenError":
       return `source-forbidden reason=${error.reason}`;
   }

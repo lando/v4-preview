@@ -17,13 +17,14 @@ const sameFile = (left: BigIntStats, right: BigIntStats): boolean =>
 
 /** Hash one stable regular-file snapshot. Filesystem failures are cache misses. */
 const hashExistingFile = Effect.fnUntraced(
-  function* (path: string, expectedSizeBytes: number | undefined) {
+  function* (path: string, expectedSizeBytes: number | undefined, maxBytes: number | undefined) {
     const before = yield* Effect.tryPromise(() => lstat(path, { bigint: true }));
     const sizeBytes = Number(before.size);
     if (
       !before.isFile() ||
       !Number.isSafeInteger(sizeBytes) ||
       sizeBytes < 0 ||
+      (maxBytes !== undefined && sizeBytes > maxBytes) ||
       (expectedSizeBytes !== undefined && sizeBytes !== expectedSizeBytes)
     ) {
       return undefined;
@@ -72,9 +73,10 @@ const hashExistingFile = Effect.fnUntraced(
 export const tryCacheHit = Effect.fnUntraced(function* (
   request: DownloadRequest,
   destinationPath: string,
+  maxBytes?: number,
 ): Effect.fn.Return<DownloadResult | undefined> {
   if (request.expectedSha256 === undefined) return undefined;
-  const existing = yield* hashExistingFile(destinationPath, request.expectedSizeBytes);
+  const existing = yield* hashExistingFile(destinationPath, request.expectedSizeBytes, maxBytes);
   if (
     existing === undefined ||
     existing.sha256 !== request.expectedSha256 ||
