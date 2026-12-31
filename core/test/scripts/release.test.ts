@@ -403,11 +403,40 @@ describe("release orchestrator", () => {
         stageId: "7-library-bundle",
         cmd: ["bun", "run", "scripts/check-compiled-binary-notices.ts", "--core-dist"],
       },
+      { stageId: "7-library-bundle", cmd: ["bun", "run", "scripts/check-core-package.ts"] },
     ]);
     expect(spawnStages).not.toContainEqual({ stageId: "7-library-bundle", cmd: ["bun", "run", "build"] });
     expect(shellStages.some((entry) => entry.startsWith("12-manifest:mkdir -p dist"))).toBe(true);
     expect(shellStages.some((entry) => entry.includes("gpg --batch"))).toBe(true);
     expect(shellStages.some((entry) => entry.startsWith("1-codegen:"))).toBe(false);
+  });
+
+  test("a failed core archive check stops the library release before publication", async () => {
+    const failure = new Error("missing required archive member");
+
+    await expect(
+      runRelease({
+        manifestGate: passingManifestGate,
+        target: "library",
+        throughStage: "14-publish",
+        env: { GH_TOKEN: "github-token", ...manifestSigningEnv, ...libraryPublishEnv },
+        runner: {
+          spawn: async ({ cmd }) => {
+            if (cmd[2] === "scripts/check-core-package.ts") throw failure;
+          },
+          shell: async ({ stageId }) => {
+            throw new Error(`Unexpected shell stage after the package check: ${stageId}`);
+          },
+        },
+        logger: () => {},
+        now: () => 0,
+      }),
+    ).rejects.toMatchObject({
+      _tag: "ReleaseStageError",
+      stageId: "7-library-bundle",
+      artifactFamily: "library",
+      cause: failure,
+    });
   });
 
   test("stage 5 regenerates schema artifacts through the schema snapshot codegen command", async () => {
