@@ -645,6 +645,12 @@ The check adds the PHP `zip` extension to the stock PHP CLI image for every supp
 
 The daily `wp-cli-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. A failed run changes nothing for apps, which keep installing the committed pin. If you see a `wp-cli-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest.
 
+## Refresh Mutagen and its bundled agents
+
+Run `bun run update:mutagen` on Linux with Bun and Python 3.8 or newer. The updater reads the [latest stable Mutagen release](https://github.com/mutagen-io/mutagen/releases/latest) and its `SHA256SUMS`. When a newer release is available it downloads the macOS and Linux x64 and arm64 archives and the Windows x64 ZIP. It checks each archive's size and SHA-256 before checking the archive layout for the CLI, the agent bundle and its Linux amd64, arm64 and ARMv7 members. It never executes downloaded programs.
+
+The daily `mutagen-bump` workflow proposes `plugins/file-sync-mutagen/mutagen-pin.json` and its generated `mutagen-versions.json` in one rolling PR for review. Changes to the generated manifest select provider integration and the Windows native app lifecycle check on the PR. An unchanged release skips archive downloads. Use `bun run update:mutagen --verify-current` to recheck all five archives when the pin is current without changing files. Run `bun run codegen:mutagen-versions` to regenerate the manifest offline and `bun run test:selection mutagen-bump` for the updater and provisioning checks.
+
 ## Refresh the private Windows Docker CLI
 
 Run `bun run update:docker-cli` with Bun and Info-ZIP's `unzip` on Linux. The updater reads the [Docker Official Images catalog](https://github.com/docker-library/docker/blob/master/versions.json) for stable Docker 29 on Windows x64. A major version change needs separate review. The updater checks the official download URL and archive SHA-256, then reads the single `docker/docker.exe` member and checks its Windows x64 executable header. It records the size and SHA-256 of both files in `plugins/file-sync-mutagen/src/docker-cli-pin.json`. Ordinary `bun run codegen:docker-cli-versions` regenerates the tool manifest offline.
@@ -653,7 +659,7 @@ The daily `docker-cli-bump` workflow proposes only the pin and manifest. Run `bu
 
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `docker-cli-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `mutagen-bump.yml`, `docker-cli-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 
