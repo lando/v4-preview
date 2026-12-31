@@ -44,7 +44,7 @@ import {
   unkeptCommits,
   withRemovalTask,
 } from "./removal-folder.ts";
-import { ignoredEntries, judgeIgnored } from "./removal-judgement.ts";
+import { destroyInside, ignoredEntries, judgeIgnored } from "./removal-judgement.ts";
 import { unreadableRuntime, workspaceResources } from "./remove.ts";
 import { startIsUnfinished, workspaceDrained } from "./stop.ts";
 
@@ -92,17 +92,15 @@ const previewRemoval = Effect.fnUntraced(function* (
   const inventory = yield* removal.inventory;
   const runtime = workspaceRuntime(inventory, root);
   if (runtime === "unknown") return yield* refuse(removal, unreadableRuntime(name));
-  if (folder.state === "created" && (yield* startIsUnfinished(root)) !== undefined)
+  if (folder.state === "created" && (yield* startIsUnfinished(root)) !== undefined) {
+    const { advice, commands } = destroyInside(root, repository.root, " --keep-data");
     return yield* refuse(removal, {
       reason: "not-stopped",
-      message: `An interrupted start of workspace ${name} left file sync unfinished. The commands below stop its app and keep its volumes. Or finish the start: lando workspace:start ${name}.`,
+      message: `An interrupted start of workspace ${name} left file sync unfinished. Finish the start with lando workspace:start ${name}, or stop its app and keep its volumes. ${advice}`,
       items: [],
-      commands: [
-        `cd ${shellArg(root)}`,
-        "lando destroy --keep-data --yes",
-        `cd ${shellArg(repository.root)}`,
-      ],
+      commands,
     });
+  }
 
   const { containers, volumes, recorded } = workspaceResources(inventory, root);
   const volumesUnlisted = workspace.checkout !== undefined && inventory.idleProviderIds.length > 0;

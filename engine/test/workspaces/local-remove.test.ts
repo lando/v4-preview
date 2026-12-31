@@ -405,6 +405,45 @@ test("a commit made after the app is gone stops the removal before the folder go
   );
 });
 
+test("a runtime that stops answering before the app goes is not called a change, and the request goes on", () => {
+  let answering = true;
+  const off = new ProviderUnavailableError({
+    providerId: "test",
+    operation: "list",
+    message: "Off.",
+    remediation: "Turn it on.",
+  });
+  return withWorkspace(
+    { observeServices: (rows) => (answering ? Effect.succeed(rows) : Effect.fail(off)) },
+    async ({ fixture, folder, commit, refused, removed, row }) => {
+      await commit("one");
+      const refusal = await refused({
+        race: {
+          at: "update-ref",
+          run: async () => {
+            answering = false;
+          },
+        },
+      });
+      const requestId = refusal.receipt?.requestId ?? "";
+      expect(refusal).toMatchObject({
+        reason: "not-stopped",
+        message: expect.stringContaining("a provider did not answer"),
+        remediation: `lando doctor\nlando workspace:remove --request ${requestId}`,
+        receipt: { delivery: "unfinished", completed: [] },
+      });
+      expect(fixture.volumes.size).toBe(1);
+      expect(await exists(folder)).toBe(true);
+      expect(await refused({ requestId })).toMatchObject({ reason: "not-stopped" });
+
+      answering = true;
+      await removed({ requestId });
+      expect(await row()).toBeUndefined();
+      expect(await exists(folder)).toBe(false);
+    },
+  );
+});
+
 test("a resume looks and asks again, and a change after a failed deletion keeps it unfinished", () => {
   let failing = true;
   return withWorkspace(

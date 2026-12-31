@@ -89,7 +89,7 @@ export const continueCommands = (
     case "behind":
       return isPlainRefName(name)
         ? {
-            heading: `Continue on your branch ${name}:`,
+            heading: `Continue on your branch ${name}. Merge only after the switch worked:`,
             commands: [`${git} switch ${name}`, `${git} merge ${ref}`],
           }
         : undefined;

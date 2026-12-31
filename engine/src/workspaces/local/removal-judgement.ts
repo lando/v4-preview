@@ -59,6 +59,13 @@ export const listed = (names: readonly string[], shown = 3) =>
     ? names.join(", ")
     : `${names.slice(0, shown).join(", ")} and ${names.length - shown} more`;
 
+/** Destroys an app from inside its folder. Without `--yes`, a `cd` that failed cannot cost another app its data. */
+export const destroyInside = (root: string, projectRoot: string, flags = "") => ({
+  advice:
+    "Run the commands below one at a time: `lando destroy` destroys the app of the folder you are in, so make sure first that `cd` worked.",
+  commands: [`cd ${shellArg(root)}`, `lando destroy${flags}`, `cd ${shellArg(projectRoot)}`],
+});
+
 export const gitIn = (root: string) => `git -C ${shellArg(root)}`;
 
 const abortOperation = (git: string, operation: string, uncommitted: boolean) => {

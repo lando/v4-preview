@@ -38,8 +38,9 @@ test("an app started again after its teardown is stopped first, and then named u
       const recreated = await refused({ requestId });
       expect(recreated).toMatchObject({
         reason: "recreated",
-        remediation: `cd ${folder}\nlando destroy --yes\ncd ${fixture.projectRoot}\nlando workspace:remove --request ${requestId}`,
+        remediation: `cd ${folder}\nlando destroy\ncd ${fixture.projectRoot}\nlando workspace:remove --request ${requestId}`,
       });
+      expect(recreated.message).toContain("destroys the app of the folder you are in");
       expect((await row())?.state).toBe("partial");
       await Effect.runPromise(fixture.provide(destroyApp({ volumes: true, yes: true }, target)));
       await removed({ requestId });

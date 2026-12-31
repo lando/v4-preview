@@ -133,9 +133,10 @@ test("an interrupted start with its folder present is finished by hand first", (
       const refusal = await refused();
       expect(refusal).toMatchObject({
         reason: "not-stopped",
-        remediation: `cd ${folder}\nlando destroy --keep-data --yes\ncd ${fixture.projectRoot}\n${again}`,
+        remediation: `cd ${folder}\nlando destroy --keep-data\ncd ${fixture.projectRoot}\n${again}`,
       });
       expect(refusal.message).toContain("lando workspace:start fix-cart");
+      expect(refusal.message).toContain("destroys the app of the folder you are in");
       expect((await row())?.state).toBe("running");
       await Effect.runPromise(
         fixture.provide(

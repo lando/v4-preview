@@ -734,7 +734,7 @@ describe("workspace:fetch rendering", () => {
       "Fetched workspace fix-cart: 3 new commits.",
       `  Ref   ${ref}  (a41c9d2, was edec846)`,
       "  From  9b1c0f2",
-      "Continue on your branch fix-cart:",
+      "Continue on your branch fix-cart. Merge only after the switch worked:",
       "  git switch fix-cart",
       `  git merge ${ref}`,
     ]);

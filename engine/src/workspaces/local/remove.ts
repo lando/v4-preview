@@ -31,7 +31,7 @@ import {
   unkeptCommits,
   withRemovalTask,
 } from "./removal-folder.ts";
-import { listed } from "./removal-judgement.ts";
+import { destroyInside, listed } from "./removal-judgement.ts";
 import { workspaceDrained } from "./stop.ts";
 
 /** Everything a provider still has for an app root. Copies that file sync keeps name no app folder. */
@@ -67,14 +67,13 @@ const refuseResources = Effect.fnUntraced(function* (
     ...containers.map((service) => `service ${service}`),
     ...volumes.map((volume) => `volume ${volume}`),
   ];
+  const inside = destroyInside(root, repository.root);
+  const gone = folder.state === "absent";
   return yield* refuse(removal, {
     reason: "recreated",
-    message: `The app of workspace ${name} still has containers or volumes, or was started again${items.length === 0 ? "" : `: ${listed(items)}`}.`,
+    message: `The app of workspace ${name} still has containers or volumes, or was started again${items.length === 0 ? "" : `: ${listed(items)}`}.${gone ? "" : ` ${inside.advice}`}`,
     items,
-    commands:
-      folder.state === "absent"
-        ? [`lando destroy --root ${shellArg(root)} --yes`]
-        : [`cd ${shellArg(root)}`, "lando destroy --yes", `cd ${shellArg(repository.root)}`],
+    commands: gone ? [`lando destroy --root ${shellArg(root)} --yes`] : inside.commands,
   });
 });
 
@@ -144,6 +143,7 @@ export const performDestroy = Effect.fnUntraced(function* (
       yield* Ref.update(removal.progress, (progress) => (progress === "new" ? "checking" : progress));
       const place = yield* repeatGuard(removal, command);
       const runtime = workspaceRuntime(yield* removal.inventory, root);
+      if (runtime === "unknown") return yield* refuse(removal, unreadableRuntime(workspace.name));
       if ((runtime !== "stopped" && runtime !== "absent") || !(yield* workspaceDrained(root)))
         return yield* changed(removal, workspace);
       yield* Ref.set(removal.progress, "deleting");
