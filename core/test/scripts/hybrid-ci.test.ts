@@ -113,48 +113,61 @@ test("shadow comparisons bind the current plan, actual reports and distinct atte
   }
 });
 
-test.skipIf(process.platform !== "linux")(
-  "interrupting capture stops a nested writer that ignores SIGTERM",
-  async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "hybrid-interrupt-"));
-    try {
-      await Bun.write(
-        join(cwd, "package.json"),
-        JSON.stringify({ scripts: { "test:unit:shard": "bun run fixture.ts" } }),
-      );
-      await Bun.write(
-        join(cwd, "fixture.ts"),
-        `
-      const writer = Bun.spawn(["/bin/sh","-c",'trap "" TERM; for i in $(seq 100); do echo x >> heartbeat; sleep 0.05; done']);
+for (const graceful of [true, false])
+  test.skipIf(process.platform !== "linux")(
+    graceful
+      ? "capture allows forwarded termination cleanup and rejects a zero exit"
+      : "capture forces a stuck launcher and nested writer to stop after forwarding",
+    async () => {
+      const cwd = await mkdtemp(join(tmpdir(), "hybrid-interrupt-"));
+      try {
+        await Bun.write(
+          join(cwd, "package.json"),
+          JSON.stringify({ scripts: { "test:unit:shard": "bun run fixture.ts" } }),
+        );
+        await Bun.write(
+          join(cwd, "fixture.ts"),
+          `
+      import {writeFileSync} from "node:fs";
+      process.on("SIGTERM", () => {
+        writeFileSync("forwarded", "yes");
+        if (${graceful}) setTimeout(() => {
+          writeFileSync("cleaned", "yes");
+          process.exit(0);
+        }, 100);
+      });
+      const writer = Bun.spawn(["/bin/sh","-c",'trap "" TERM; for i in $(seq 300); do echo x >> heartbeat; sleep 0.05; done']);
       await writer.exited;
     `,
-      );
-      const script = Bun.resolveSync("../../../scripts/hybrid-ci.ts", import.meta.dir);
-      const probe = `import {runCaptureShard} from ${JSON.stringify(script)};
-      try { await runCaptureShard(process.cwd(),"1/4",process.cwd()); }
+        );
+        const script = Bun.resolveSync("../../../scripts/hybrid-ci.ts", import.meta.dir);
+        const probe = `import {runCaptureShard} from ${JSON.stringify(script)};
+      try { await runCaptureShard(process.cwd(),"1/4",process.cwd(),750); }
       catch (error) { if (error.message === "shard failed or cancelled") process.exit(17); throw error; }`;
-      const runner = Bun.spawn([process.execPath, "-e", probe], {
-        cwd,
-        env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: undefined },
-        timeout: 8000,
-        killSignal: "SIGKILL",
-      });
-      const size = () => Bun.file(join(cwd, "heartbeat")).size;
-      try {
-        for (let i = 0; i < 200 && !size(); i++) await Bun.sleep(20);
-        expect(size()).toBeGreaterThan(0);
-        runner.kill("SIGTERM");
-        expect(await runner.exited).toBe(17);
-        const stopped = size();
-        await Bun.sleep(250);
-        expect(size()).toBe(stopped);
+        const runner = Bun.spawn([process.execPath, "-e", probe], {
+          cwd,
+          env: { ...process.env, BUN_FEATURE_FLAG_NO_ORPHANS: undefined },
+          timeout: 8000,
+          killSignal: "SIGKILL",
+        });
+        const size = () => Bun.file(join(cwd, "heartbeat")).size;
+        try {
+          for (let i = 0; i < 200 && !size(); i++) await Bun.sleep(20);
+          expect(size()).toBeGreaterThan(0);
+          runner.kill("SIGTERM");
+          expect(await runner.exited).toBe(17);
+          expect(await Bun.file(join(cwd, "forwarded")).exists()).toBe(true);
+          expect(await Bun.file(join(cwd, "cleaned")).exists()).toBe(graceful);
+          const stopped = size();
+          await Bun.sleep(250);
+          expect(size()).toBe(stopped);
+        } finally {
+          if (runner.exitCode === null && runner.signalCode === null) runner.kill();
+          await runner.exited;
+        }
       } finally {
-        if (runner.exitCode === null && runner.signalCode === null) runner.kill();
-        await runner.exited;
+        await rm(cwd, { recursive: true, force: true });
       }
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  },
-  10000,
-);
+    },
+    10000,
+  );

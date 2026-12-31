@@ -121,7 +121,7 @@ const report = async (directory: string, files: readonly string[]) => {
   }
 };
 
-export const runCaptureShard = async (cwd: string, shard: string, directory: string) => {
+export const runCaptureShard = async (cwd: string, shard: string, directory: string, fallbackMs = 90_000) => {
   const started = Date.now();
   const env = {
     ...scrubLiveEnvironment(process.env).env,
@@ -139,26 +139,31 @@ export const runCaptureShard = async (cwd: string, shard: string, directory: str
     stderr: "ignore",
     stdin: "ignore",
   });
-  let cancelled = false;
-  const cancel = () => {
-    cancelled = true;
-    // Like codegen, stop the private process group before the leader can be reaped.
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-    }
+  let fallback: ReturnType<typeof setTimeout> | undefined;
+  const cancel = (signal: NodeJS.Signals) => {
+    if (fallback !== undefined) return;
+    // Let Bun forward the interrupt to heavy-command. Its scope watchdog owns the
+    // grace, stop, settlement and reap. Only force a stuck launcher after that window.
+    child.kill(signal);
+    fallback = setTimeout(() => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }, fallbackMs);
   };
   const signals = defaultInterruptSignals();
   for (const signal of signals) process.on(signal, cancel);
   try {
     const status = await child.exited;
     const elapsedMs = Date.now() - started;
-    if (cancelled || child.signalCode || status !== 0 || elapsedMs <= 0)
+    if (fallback !== undefined || child.signalCode || status !== 0 || elapsedMs <= 0)
       throw new Refusal("shard failed or cancelled");
     return { started, elapsedMs };
   } finally {
+    clearTimeout(fallback);
     for (const signal of signals) process.off(signal, cancel);
   }
 };
