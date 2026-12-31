@@ -90,6 +90,7 @@ If you are looking for a public surface or policy:
 | `RuntimeProvider` service and capability schema | 05 | §5.3 + §5.4 |
 | Podman storage identity (`lando-storage-identity-v1`, `RuntimeProvider.readEngineIdentity`), engine-bound approvals and record-only teardown | 05 + 12 | §5.3 + §5.3.1 + §5.8.2 + §12.4 |
 | Native volume snapshots: `VolumeSnapshotRef.engine` (since `SnapshotInfo` v5), `inspectVolumeSnapshot`, `VolumeSnapshotInspection`, immutable image IDs and engine-bound removal (`expectedEngine`) | 05 + 11 + 12 | §5.3 + §10.11.2 + §12.4 |
+| Record-only snapshot forget (`meta:snapshots:forget`): offline eligibility, checkpoint, pending-removal and retained-cleanup refusals, image left unchecked | 08 + 11 | §8.2 + §10.11.2 |
 | Multi-apply activation scope: `ApplyOptions.activationServices`, earlier-wave dependency gates and requiredness across waves | 05 + 06 | §5.3 + §6.7 |
 | Exec completion when the container run ends mid-command (`ExecExit`, `ExecContainerEnded`) and the `LANDO_EXEC_CONTAINER_ENDED` warning | 05 + 08 | §5.3 + §8.11.1 |
 | Stable creation-time helper mount, single supervised exec with framed stdin for TTY and non-TTY commands (helper-owned pty for TTY), keyboard attachment and quiet SIGINT presentation, cancellation/disconnect join budget, normal background descendants, missing-mount refusal, `CommandSpec.raw`, and managed Windows limitation | 05 + 08 + 20 | §5.3 + §5.8.1 + §8.4.1 + §22.5 |
