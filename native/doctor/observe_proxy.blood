@@ -1045,11 +1045,19 @@ fn split_ws(line: str) -> Vec<str> {
     fields
 }
 
-fn listen_inodes_for(address: str, port: u64) -> Vec<str> needs { std.sys.Fs } {
+/// The sockets that listen on `port`. The kernel hands the table out in pieces,
+/// so a read can miss one while others come and go. Something that `answered`
+/// is listening, and then an empty result is worth a second read.
+fn listen_inodes(address: str, port: u64, answered: bool, read: (str) -> Option<str>) -> Vec<str> {
+    let found = listed_inodes(address, port, read)
+    if answered && found.is_empty() { listed_inodes(address, port, read) } else { found }
+}
+
+fn listed_inodes(address: str, port: u64, read: (str) -> Option<str>) -> Vec<str> {
     let inodes: Vec<str> = []
     let expected_hex = "${hex_digit((port >> 12) & 15u64)}${hex_digit((port >> 8) & 15u64)}${hex_digit((port >> 4) & 15u64)}${hex_digit(port & 15u64)}".clone()
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        let .Some(content) = read_text_optional(table.clone()) else { continue }
+        let .Some(content) = read(table.clone()) else { continue }
         let table_v6 = table.ends_with("tcp6")
         for line in content.split("\n") {
             let fields = split_ws(line)
@@ -1070,8 +1078,8 @@ fn listen_inodes_for(address: str, port: u64) -> Vec<str> needs { std.sys.Fs } {
     inodes
 }
 
-fn identify_loopback_holder(port: u64) -> Option<HolderObs> needs { std.sys.Fs } {
-    let inodes = listen_inodes_for("127.0.0.1", port)
+fn identify_loopback_holder(port: u64, answered: bool) -> Option<HolderObs> needs { std.sys.Fs } {
+    let inodes = listen_inodes("127.0.0.1", port, answered, { path => read_text_optional(path) })
     if inodes.is_empty() { return .None }
     for pid in proc_pids() {
         let .Some(comm) = read_comm(pid.clone()) else { continue }
@@ -1089,8 +1097,8 @@ fn identify_loopback_holder(port: u64) -> Option<HolderObs> needs { std.sys.Fs }
     .None
 }
 
-fn identify_any_port_holder(port: u64) -> Option<HolderObs> needs { std.sys.Fs } {
-    let inodes = listen_inodes_for("127.0.0.1", port)
+fn identify_any_port_holder(port: u64, answered: bool) -> Option<HolderObs> needs { std.sys.Fs } {
+    let inodes = listen_inodes("127.0.0.1", port, answered, { path => read_text_optional(path) })
     if inodes.is_empty() { return .None }
     for pid in proc_pids() {
         for link in proc_fd_links(pid.clone()) {
@@ -1259,7 +1267,7 @@ fn observe_loopback_snapshot(port: u64, role: str, runtime_bin_dir: Option<str>,
     if tcp == "unknown" {
         return LoopbackPortSnapshot { port, listening: true, kind: "unknown" }
     }
-    let holder = identify_loopback_holder(port)
+    let holder = identify_loopback_holder(port, true)
     let origin = match holder {
         .Some(value) => classify_rootlessport_origin(value.exe.clone(), runtime_bin_dir.clone()),
         .None => "unknown",
@@ -1303,7 +1311,7 @@ fn observe_preferred_snapshot(port: u64, platform: str, runtime_bin_dir: Option<
     if platform != "linux" && platform != "wsl" {
         return PreferredHostPortSnapshot { port, listening: true }
     }
-    let .Some(holder) = identify_any_port_holder(port) else {
+    let .Some(holder) = identify_any_port_holder(port, tcp == "open") else {
         return PreferredHostPortSnapshot { port, listening: true }
     }
     let exe_raw: Option<str> = if comm_looks_like_rootlessport(holder.comm.clone()) {
@@ -1519,4 +1527,17 @@ pub fn valid_acquisition_state(root: std.json.Value) -> bool {
         .None => {},
     }
     true
+}
+
+test "a listener that answered is looked for twice" {
+    let row = "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 4242 1\n"
+    for (answered, expected) in [(true, ["4242"].to_vec()), (false, Vec.new<str>())] {
+        let reads = std.cell.Cell.new(0u64)
+        let found = listen_inodes("127.0.0.1", 8080, answered, { path =>
+            if path != "/proc/net/tcp" { return .None }
+            reads.set(reads.get() + 1)
+            if reads.get() == 1 { .Some("  sl  local_address\n") } else { .Some(row.clone()) }
+        })
+        assert found == expected
+    }
 }
