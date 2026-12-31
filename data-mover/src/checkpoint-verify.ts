@@ -34,6 +34,7 @@ import {
 import { recoveryJournal } from "./recovery-journal.ts";
 import {
   type SnapshotPersistence,
+  type SnapshotSidecar,
   findSnapshotInfo,
   hasCheckpointReceipt,
   openSnapshot,
@@ -124,9 +125,13 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
           });
         if (!stored && info.checkpointRefs?.length) return yield* fail("Missing pinned snapshot sidecar.");
         if (stored && !native.engine && native.provider !== "lando" && stored.nativeRemovalProof) {
-          if (!hasCheckpointReceipt(stored) || purge || !removal.retired ||
+          if (
+            !hasCheckpointReceipt(stored) ||
+            purge ||
+            !removal.retired ||
             !stored.checkpointRefs?.includes(removal.checkpoint.id) ||
-            (yield* liveCheckpointRefs(access, stored)).length > 0)
+            (yield* liveCheckpointRefs(access, stored)).length > 0
+          )
             return yield* fail("Cannot match the deletion receipt to this retired checkpoint.");
           return;
         }
@@ -170,7 +175,7 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
 export const requireCheckpointPayload = Effect.fnUntraced(function* (
   paths: SnapshotPersistence["paths"],
   checkpointId: string,
-  info: SnapshotInfo,
+  info: SnapshotSidecar,
 ) {
   const fail = (cause: unknown) =>
     new AppCheckpointConflictError({
@@ -183,6 +188,7 @@ export const requireCheckpointPayload = Effect.fnUntraced(function* (
         "Check the snapshot store and recording provider, then retry checkpoint capture.",
       ),
     });
+  if (info.nativeRemovalProof !== undefined) return yield* fail("Snapshot removal has already started.");
   const matches =
     info.native === undefined
       ? snapshotArchivePath(paths, info).pipe(

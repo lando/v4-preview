@@ -41,7 +41,9 @@ const fixture = async (
     digest: snapshot.digest,
     sizeBytes: snapshot.sizeBytes,
     format: "native",
-    ...(scenario === "listing" || scenario === "legacy" || scenario === "legacy-no-inspector" ? {} : { engine: recording }),
+    ...(scenario === "listing" || scenario === "legacy" || scenario === "legacy-no-inspector"
+      ? {}
+      : { engine: recording }),
   };
   const info = {
     ...snapshot,
@@ -86,11 +88,18 @@ const fixture = async (
       f.stateStore.open(spec).pipe(
         Effect.map((bucket) => ({
           ...bucket,
-          remove: Effect.suspend(() =>
-            faults.unlink && spec.key === `${info.id}.json`
-              ? Effect.fail(new StateStoreError({ reason: "io", operation: "remove", remediation: "Retry." }))
-              : bucket.remove,
-          ),
+          mutate: (update) =>
+            bucket.mutate((current) =>
+              update(current).pipe(
+                Effect.flatMap((write) =>
+                  faults.unlink && spec.key === `${info.id}.json` && write._tag === "Remove"
+                    ? Effect.fail(
+                        new StateStoreError({ reason: "io", operation: "remove", remediation: "Retry." }),
+                      )
+                    : Effect.succeed(write),
+                ),
+              ),
+            ),
         })),
       ),
   });
@@ -340,3 +349,48 @@ test.each(["before", "after", "unlink"] as const)(
       if (point === "unlink") expect(f.artifacts.get("image")?.digest).toBe("replacement");
     }),
 );
+
+test("a changed receipt cannot authorize another delete or a new checkpoint pin", () =>
+  withCatalog(async (f) => {
+    const { run, handle, checkpoint, removed, faults, journal } = await fixture(f, "listing");
+    await run(publishCheckpoint(checkpoint));
+    faults.unlink = true;
+    expect(await run(deleteCheckpoint(checkpoint).pipe(Effect.flip))).toMatchObject({
+      operation: "remove-sidecar",
+    });
+    faults.unlink = false;
+    const saved = await run(readSnapshot(f, handle));
+    if (!saved?.nativeRemovalProof) throw new Error("Expected a durable receipt.");
+    const other = await run(manifest(handle));
+    expect(await run(publishCheckpoint(other).pipe(Effect.flip))).toMatchObject({
+      reason: "member-integrity",
+    });
+    await f.put({ ...saved, label: "changed" });
+    const resume = deleteCheckpoint(checkpoint, {
+      resume: true,
+      onRetired: () => {},
+      onComplete: () => {},
+    });
+    expect(await run(resume.pipe(Effect.flip))).toMatchObject({ operation: "inspectVolumeSnapshot" });
+    const direct = DataMover.use((mover) => mover.removeSnapshot(handle));
+    expect(await run(direct.pipe(Effect.flip))).toMatchObject({ operation: "verify-sidecar" });
+    expect(await Bun.file(journal).exists()).toBe(true);
+    expect((await run(readSnapshot(f, handle)))?.label).toBe("changed");
+
+    await f.put(saved);
+    await run(resume);
+    expect(await Bun.file(journal).exists()).toBe(false);
+    expect(removed).toHaveLength(1);
+  }));
+
+test("retiring a shared listing-only member preserves the other checkpoint and image", () =>
+  withCatalog(async (f) => {
+    const { run, handle, checkpoint, removed } = await fixture(f, "listing");
+    await run(publishCheckpoint(checkpoint));
+    const other = await run(publishCheckpoint(await run(manifest(handle))));
+    await run(deleteCheckpoint(checkpoint));
+    expect(await run(listCheckpoints(f.owner))).toEqual([other]);
+    expect((await run(readSnapshot(f, handle)))?.checkpointRefs).toEqual([other.id]);
+    expect(removed).toEqual([]);
+    expect(f.artifacts.has("image")).toBe(true);
+  }));
