@@ -54,6 +54,7 @@ export const CI_JOB_TIERS: Readonly<Record<string, CiTier>> = {
       .map((id) => [id, "broad" as const]),
   ),
   "provider-integration-linux-x64-runner": "providers",
+  "php-extension-builds-linux-x64": "providers",
   "guide-scenarios-linux-arm64": "merge-queue",
   "guide-scenarios-windows-x64": "guides",
   "build-windows-x64": "windows-app",
@@ -99,7 +100,7 @@ const affectsProviders = (path: string): boolean =>
       selection.jobs.some(({ job }) => job === "provider-integration-linux-x64-runner") &&
       selectionMatches(selection, path),
   ) ||
-  /^scripts\/(?:ci-prepull-images|ci-selection|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
+  /^scripts\/(?:check-php-extensions-build|ci-prepull-images|ci-selection|php-build-check|php-extension-pins|select-ci|validate-ci|test-shards|test-ownership|test-selections|run-test-selection)\.ts$/.test(
     path,
   );
 

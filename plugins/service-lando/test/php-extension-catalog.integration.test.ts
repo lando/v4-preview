@@ -1,14 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { resolveLiveProviderSocket } from "@lando/engine/testing/live-provider-socket";
 import { serviceTypes } from "../src/index.ts";
-import { SUPPORTED_PHP_VERSIONS } from "../src/services/php.ts";
+import { DEFAULT_PHP_VERSION, SUPPORTED_PHP_VERSIONS } from "../src/services/default-images.ts";
 import { installablePhpExtensions, phpLoadedExtensions } from "../src/services/php-extension-catalog.ts";
 import { buildServiceImage } from "./support/built-service-image.ts";
 import { loadedPhpModules } from "./support/php-modules.ts";
 import { runBuiltImage } from "./support/run-built-image.ts";
 
 const socket = resolveLiveProviderSocket();
-const DEFAULT_PHP_VERSION = "8.3";
 const builtInFull = SUPPORTED_PHP_VERSIONS.filter(
   (version, index, all) => index === 0 || index === all.length - 1 || version === DEFAULT_PHP_VERSION,
 );

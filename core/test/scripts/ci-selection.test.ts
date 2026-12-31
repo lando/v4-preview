@@ -47,6 +47,8 @@ describe("CI selection", () => {
     [".github/workflows/ci.yml", "providers"],
     [".github/actions/setup-ci/action.yml", "providers"],
     ["scripts/test-ownership.ts", "providers"],
+    ["scripts/check-php-extensions-build.ts", "providers"],
+    ["scripts/php-build-check.ts", "providers"],
     ["scripts/test-selections.ts", "providers"],
     ["scripts/run-test-selection.ts", "providers"],
     ["plugins/sql/src/sqlite.ts", "providers"],
@@ -568,7 +570,11 @@ describe("CI selection", () => {
         "process-signal-tests-darwin",
         "perf-budget-linux-x64",
       ];
-      const providers = [...runtime, "provider-integration-linux-x64-runner"];
+      const providers = [
+        ...runtime,
+        "provider-integration-linux-x64-runner",
+        "php-extension-builds-linux-x64",
+      ];
       // Linux arm64 guide scenarios run for architecture-sensitive changes or in the merge queue.
       const linuxArm64Guides = ["container-helper-arm64", "guide-scenarios-linux-arm64"];
       const windowsApp = [

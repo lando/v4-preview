@@ -10,7 +10,7 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { Lando3ServiceFacts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
 import type { V4Wire } from "./lowering-contract.ts";
-import { LEGACY_PHP_EXTENSIONS, assessStockPhp, legacyHad } from "./php-extension-selection.ts";
+import { LEGACY_PHP_EXTENSIONS, assessStockPhp } from "./php-extension-selection.ts";
 import {
   mapping,
   recipeLayerChoices,
@@ -103,7 +103,6 @@ type Compatibility = NonNullable<ConfigTranslateDiagnostic["compatibility"]>;
 
 const remediationFor = ({
   service,
-  phpVersion,
   missing,
   uncertain,
   unavailable,
@@ -126,8 +125,6 @@ const remediationFor = ({
     steps.push(
       `Not available through extensions: ${unavailable.join(", ")}. Use build.artifact if compatible.`,
     );
-  if (unavailable.some((extension) => !legacyHad(phpVersion, extension)))
-    steps.push("IMAP was also absent from the Lando 3 image for this version.");
   return steps.join(" ");
 };
 
@@ -225,12 +222,7 @@ export const phpExtensionReviews = (input: ReviewInput): readonly ConfigTranslat
     if (occurrence === undefined) continue;
     const missing = review.missing.filter((extension) => !uncertain.has(extension));
     const maybeSelected = LEGACY_PHP_EXTENSIONS.filter((extension) => uncertain.has(extension));
-    if (
-      missing.length === 0 &&
-      uncertain.size === 0 &&
-      !unavailable.some((extension) => legacyHad(version, extension))
-    )
-      continue;
+    if (missing.length === 0 && uncertain.size === 0 && unavailable.length === 0) continue;
     const appendSelector =
       missing.length > 0 && uncertain.size === 0 ? appendPath(input.writableCanonical, name) : undefined;
     const compatibility: Compatibility = {
