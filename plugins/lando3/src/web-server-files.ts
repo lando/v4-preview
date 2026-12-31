@@ -67,7 +67,7 @@ export const webServerFile = (key: WebServerKey, source: string, server: WebServ
   if (server.id === "nginx") {
     const { php, service } = server;
     const { certPath, keyPath } = serviceLeafCertificatePaths(service);
-    const snippet = `For extra locations or rewrites, put just those rules in a file and set services.${service}.configFiles.server to its app-relative path. Leave out the surrounding server block.`;
+    const snippet = `Save extra locations or rewrites without the server block in a hidden file such as .lando-locations.conf so nginx does not serve the file. Set services.${service}.configFiles.server to its app-relative path.`;
     return key === "server"
       ? {
           kind: "needs-review",
