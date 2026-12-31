@@ -2,7 +2,12 @@ import { withCheckpointSeed } from "@lando/data-mover/snapshot-seed";
 import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { SnapshotParticipant } from "@lando/sdk/plugins";
-import { type AppPlanBase, type VolumeCreationFact, snapshotHandle } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ServiceName,
+  type VolumeCreationFact,
+  snapshotHandle,
+} from "@lando/sdk/schema";
 import { DataMover, RuntimeCwd, RuntimeProvider, StateStore } from "@lando/sdk/services";
 import type { CheckpointImage } from "@lando/state-store/volume-initialization";
 import { Effect } from "effect";
@@ -46,6 +51,22 @@ export const sourcePlanForSeedSuspension = (input: SeedInput) =>
     ? input.source
     : undefined;
 
+/** Source-only preflight. Repeat under volume coordination before claiming the target. */
+export const requireRunningSeedDatabase = Effect.fnUntraced(function* (
+  provider: PreparedRuntimeProvider,
+  plan: AppPlanBase,
+  service: ServiceName,
+) {
+  const { status } = yield* provider.inspect({ app: plan.id, service, plan });
+  if (status !== "running")
+    return yield* seedRefused(
+      plan.root,
+      "source-database-not-running",
+      `Lando can only copy data from a running source service. Start ${service} first.`,
+      "Run `lando start` in the source app, then repeat the same create command there.",
+    );
+});
+
 export const checkLiveSeedSources = Effect.fnUntraced(function* ({ input, provider }: SeedCopy) {
   if (input.kind === "live") {
     const volumes = new Set<string>();
@@ -56,20 +77,9 @@ export const checkLiveSeedSources = Effect.fnUntraced(function* ({ input, provid
           yield* ownedSeedSource(input.source, source.store);
           volumes.add(source.store);
           break;
-        case "sql": {
-          const observed = yield* provider.inspect({
-            app: input.source.id,
-            service: source.service,
-            plan: input.source,
-          });
-          if (observed.status !== "running")
-            return yield* seedRefused(
-              input.source.root,
-              "source-database-not-running",
-              `Start ${source.service} in the source app before logical seeding.`,
-            );
+        case "sql":
+          yield* requireRunningSeedDatabase(provider, input.source, source.service);
           break;
-        }
         default:
           return kind satisfies never;
       }
