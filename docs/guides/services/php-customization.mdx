@@ -539,7 +539,7 @@ Separate checks build the extension examples on real containers.
     </Step>
   </Scenario>
 
-  <Scenario id="composer-extension-live" layer="e2e" timeout={900000} render={false} reason="Run the printed commands after composer fails for a missing extension, on a fresh clone, on a running app and in an image build, until the same command succeeds">
+  <Scenario id="composer-extension-live" layer="e2e" timeout={900000} render={false} reason="Run the printed commands after composer fails for a missing extension, on a fresh clone and on a running app, until the same command succeeds">
     <Step name="fresh-clone">
       <UseFixture name="composer-extension" />
       <Verify command="lando composer install" expectExit={2} expect={{ stderr: { regex: "ext-redis[\\s\\S]*\\nLando: the app service does not have this PHP extension: redis\\.\\r?\\nRun this on your host, then run Composer again:\\r?\\n\\r?\\n  lando app:config:set 'services\\.app\\.extensions\\[\\+\\]' redis\\r?\\n  lando start\\r?\\n" } }} />
@@ -563,8 +563,14 @@ Separate checks build the extension examples on real containers.
       <Run command="lando start" />
       <Run command="lando composer require 'ext-xdebug:*'" />
       <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"redis\",\"soap\"]\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
       <Run command="lando destroy -y --volumes" />
     </Step>
+  </Scenario>
+
+  <Scenario id="composer-package-extension-live" layer="e2e" timeout={900000} render={false} reason="Follow the hint after an image build fails because a Composer package needs an extension, until the app starts">
     <Step name="image-build">
       <UseFixture name="composer-package-extension" />
       <Verify command="lando start" expectExit={1} expect={{ stderr: { regex: "Lando: this service does not have this PHP extension: soap\\.[\\s\\S]*Add soap to this service's extensions: in your Landofile, then run lando start\\." } }} />
