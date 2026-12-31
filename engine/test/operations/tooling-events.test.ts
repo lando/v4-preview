@@ -49,7 +49,7 @@ import { Cause, Context, Effect, Exit, Layer, Option, Schema, Stream } from "eff
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { appOperations } from "../../src/app/operations.ts";
-import { ExecutionAdmission, makeHostDecision } from "../../src/execution/admission.ts";
+import { ExecutionAdmission, makeHostDecision, makeServiceDecision } from "../../src/execution/admission.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -206,6 +206,7 @@ const harness = (input: {
         return { exitCode, stdout: exitCode === 0 ? "" : Object.values(spec.env ?? {}).join(""), stderr: "" };
       }),
   };
+  const selectedProviders = new Set<object>();
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const eventRuntime =
     input.omitEventRuntime === true
@@ -288,7 +289,9 @@ const harness = (input: {
         select: () =>
           Effect.sync(() => {
             selections.push("select");
-            return outputRegisteredTestProvider(provider, plan);
+            const selected = outputRegisteredTestProvider(provider, plan);
+            selectedProviders.add(selected);
+            return selected;
           }),
       }),
     ),
@@ -350,6 +353,7 @@ const harness = (input: {
     selections,
     inspections,
     plan,
+    selectedProviders,
     captured: Effect.gen(function* () {
       const context = yield* Layer.build(Layer.mergeAll(layer, sink, canonical));
       const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map(context.mapUnsafe));
@@ -1143,7 +1147,46 @@ test.each(["tooling", "exec"] as const)(
             storeReads: storeReads.length,
           });
 
-          yield* run.pipe(Effect.provideService(ExecutionAdmission, { authorizeSecret: () => Effect.void }));
+          const authorizeService = makeServiceDecision(
+            { operations: ["service"], mutableEnvironments: [{ kind: "borrowed", appId: h.plan.id }] },
+            Effect.void,
+            (intent) => {
+              if (intent.target.plan !== h.plan) return;
+              if (intent.kind === "handle" && intent.handle !== handle) return;
+              if (intent.kind === "dispatch" && !h.selectedProviders.has(intent.provider)) return;
+              return "borrowed";
+            },
+          );
+          const serviceDecision = receiver === "exec" ? { authorizeService } : {};
+          if (receiver === "exec") {
+            const before = counts();
+            const refusal = yield* run.pipe(
+              Effect.provideService(ExecutionAdmission, {
+                authorizeSecret: () => Effect.die("unexpected reference"),
+              }),
+              Effect.flip,
+            );
+            expect(refusal._tag).toBe("ExecutionPolicyError");
+            expect(counts()).toEqual(before);
+            for (const stage of ["handle", "app"] as const) {
+              const failure = yield* run.pipe(
+                Effect.provideService(ExecutionAdmission, {
+                  authorizeSecret: () => Effect.die("unexpected reference"),
+                  authorizeService: (intent) =>
+                    intent.kind === stage ? Effect.fail(denied) : authorizeService(intent),
+                }),
+                Effect.flip,
+              );
+              expect(failure).toBe(denied);
+              expect(counts()).toEqual(before);
+            }
+          }
+          yield* run.pipe(
+            Effect.provideService(ExecutionAdmission, {
+              ...serviceDecision,
+              authorizeSecret: () => Effect.void,
+            }),
+          );
           expect(h.selections.length).toBeGreaterThan(0);
           expect(h.executed).toHaveLength(1);
           expect(storeReads).toEqual(["FIXTURE_FIRST", "FIXTURE_SECOND"]);
@@ -1156,6 +1199,7 @@ test.each(["tooling", "exec"] as const)(
             const decisions: string[] = [];
             const exit = yield* run.pipe(
               Effect.provideService(ExecutionAdmission, {
+                ...serviceDecision,
                 authorizeSecret: (reference) =>
                   Effect.suspend(() => {
                     decisions.push(reference);
@@ -1174,6 +1218,7 @@ test.each(["tooling", "exec"] as const)(
           // Approval of the batch cannot replace the resolver's live check.
           const revoked = yield* run.pipe(
             Effect.provideService(ExecutionAdmission, {
+              ...serviceDecision,
               authorizeSecret: () =>
                 h.selections.length === warm.selections ? Effect.void : Effect.fail(denied),
             }),

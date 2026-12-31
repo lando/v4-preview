@@ -19,10 +19,11 @@ import {
   collectExecStream,
   execContainerEndedWarning,
 } from "@lando/sdk/services";
-import { Effect, type Option, type Stream } from "effect";
+import { Effect, type Option, Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
+import { authorizeService } from "../execution/admission.ts";
 import { preflightEnvironment } from "../execution/environment-preflight.ts";
 import { type ResolvedAppTarget, loadUserLandofileAt, planExistingApp } from "../landofile/app-resolution.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
@@ -140,6 +141,8 @@ export const execServiceCommand = Effect.fn("AppOperation.execServiceCommand")(f
   sink: Option.Option<StreamFrameSinkShape>,
 ) {
   const { provider, target, service, options } = input;
+  const intent = { kind: "dispatch" as const, provider, target, service };
+  const admission = yield* authorizeService(intent);
   const host = yield* HostExecutionDefaults;
   const tty = inheritTty(options);
   const session = yield* (yield* EnvironmentValueResolver).openSession();
@@ -168,7 +171,13 @@ export const execServiceCommand = Effect.fn("AppOperation.execServiceCommand")(f
     ...(inheritStdin(options) ? { stdin: "inherit", stdinStream: options.stdinStream } : {}),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   };
-  const { containerEnded, ...result } = yield* collectExecStream(provider.execStream(target, spec), sink, {
+  const stream =
+    admission === undefined
+      ? provider.execStream(target, spec)
+      : Stream.unwrap(
+          authorizeService(intent, admission).pipe(Effect.map(() => provider.execStream(target, spec))),
+        );
+  const { containerEnded, ...result } = yield* collectExecStream(stream, sink, {
     signal: options.signal,
     failure: () => execExitUnobserved(provider.id, target.service),
   });
@@ -181,6 +190,7 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   options: ExecAppRuntimeOptions,
   appTarget?: ResolvedAppTarget,
 ): Effect.fn.Return<ExecAppResult, ExecAppError, ExecAppServices> {
+  yield* authorizeService(appTarget?.plan === undefined ? undefined : { kind: "app", target: appTarget });
   yield* preflightEnvironment(options.env);
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;

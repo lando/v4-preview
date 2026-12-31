@@ -1,6 +1,10 @@
+import type { ResolvedAppTarget } from "@lando/landofile/app-resolution";
 import { hostPathIsAbsolute } from "@lando/paths/host-directory";
+import type { App } from "@lando/sdk/app";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
+import type { ServicePlan } from "@lando/sdk/schema";
+import type { ExecTarget, RuntimeProviderShape } from "@lando/sdk/services";
 import { Cause, Context, Effect } from "effect";
 
 export type AdmissionError = ExecutionPolicyError | ExecutionSessionClosedError;
@@ -49,12 +53,24 @@ export const makeHostDecision = (
   return { preflightHost, authorizeHost };
 };
 
+/** Each check sees the actual objects reaching that receiver. IDs alone cannot establish ownership. */
+type ServiceIntent =
+  | { readonly kind: "handle"; readonly handle: App; readonly target: ResolvedAppTarget }
+  | { readonly kind: "app"; readonly target: ResolvedAppTarget }
+  | {
+      readonly kind: "dispatch";
+      readonly provider: RuntimeProviderShape;
+      readonly target: ExecTarget;
+      readonly service: ServicePlan;
+    };
+
 /**
  * Private invocation state, never a retained service. A receiver needs the caller's
  * live decision, not a snapshot of grants taken when the app was opened.
- * No session installs this until admission is implemented at the receivers.
+ * Private handlers only. There is no public session installation.
  */
 interface InvocationAdmission {
+  readonly authorizeService?: (intent: ServiceIntent) => Effect.Effect<void, AdmissionError>;
   readonly preflightHost?: HostPreflight;
   readonly authorizeHost?: HostDecision;
   readonly authorizeSecret: (reference: string) => Effect.Effect<void, AdmissionError>;
@@ -79,4 +95,54 @@ export const preflightHost: HostPreflight = Effect.fnUntraced(function* (kind) {
   if (admission === undefined) return;
   if (!admission.preflightHost) return yield* denied();
   yield* admission.preflightHost(kind);
+});
+
+const serviceDenied = () =>
+  new ExecutionPolicyError({
+    message: "No service environment is bound to this invocation.",
+    remediation: "Use a verified environment binding.",
+  });
+
+/** An issuer must independently verify the exact bound environment and live caller.
+ * Neither an operation grant nor a matching mutable target proves ownership. */
+export const makeServiceDecision = (
+  policy: Pick<ExecutionPolicy, "operations" | "mutableEnvironments">,
+  live: Effect.Effect<void, ExecutionSessionClosedError>,
+  verify?: (intent: ServiceIntent) => "owned" | "borrowed" | undefined,
+) => {
+  const permitted = policy.operations.includes("service");
+  const owned = policy.mutableEnvironments.some((target) => target.kind === "owned");
+  const borrowed = new Set(
+    policy.mutableEnvironments.flatMap((target) => (target.kind === "borrowed" ? [target.appId] : [])),
+  );
+  return Effect.fnUntraced(function* (intent: ServiceIntent) {
+    yield* live;
+    if (!permitted || !verify) return yield* serviceDenied();
+    const plan = intent.target.plan;
+    if (!plan) return yield* serviceDenied();
+    if (
+      intent.kind === "dispatch" &&
+      (intent.target.app !== plan.id ||
+        intent.service.name !== intent.target.service ||
+        plan.services[intent.target.service] !== intent.service)
+    )
+      return yield* serviceDenied();
+    const binding = verify(intent);
+    if (binding === "owned" && owned) return;
+    if (binding === "borrowed" && borrowed.has(plan.id)) return;
+    return yield* serviceDenied();
+  });
+};
+
+/** Check before preparation and repeat with the same invocation at stream subscription. */
+export const authorizeService = Effect.fnUntraced(function* (
+  intent: ServiceIntent | undefined,
+  expected?: InvocationAdmission,
+) {
+  const admission = yield* ExecutionAdmission;
+  if (expected !== undefined && admission !== expected) return yield* serviceDenied();
+  if (admission === undefined) return;
+  if (intent === undefined || !admission.authorizeService) return yield* serviceDenied();
+  yield* admission.authorizeService(intent);
+  return admission;
 });
