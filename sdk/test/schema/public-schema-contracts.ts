@@ -61,6 +61,7 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   WorkspaceInfo: "sdk/test/schema/workspace.test.ts",
   WorkspacePlacement: "sdk/test/schema/workspace.test.ts",
   WorkspaceReceipt: "sdk/test/schema/workspace.test.ts",
+  WorkspaceRemoveResult: "sdk/test/schema/workspace.test.ts",
   WorkspaceStatus: "sdk/test/schema/workspace.test.ts",
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",
   TemplateSource: "sdk/test/schema/template-source.test.ts",
@@ -236,6 +237,7 @@ const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
   },
   WorkspacePlacement: { mode: "auto", candidates: [] },
   WorkspaceReceipt: { requestId: "r1", workspaceId: "w1", method: "create", delivery: "unknown", next: [] },
+  WorkspaceRemoveResult: { workspaceId: "ws_1", kept: [], removed: [] },
   WorkspaceStatus: { workspaceId: "ws_1", next: [] },
 };
 

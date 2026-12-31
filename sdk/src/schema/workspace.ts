@@ -213,6 +213,30 @@ export const WorkspaceReceipt = Schema.Struct({
 }).annotate({ description: "What is known about a workspace request, including after a failed delivery." });
 export type WorkspaceReceipt = typeof WorkspaceReceipt.Type;
 
+const catalogCount = Schema.Union([Schema.Natural, Schema.Literal("unknown")]);
+
+export const WorkspaceRemoveResult = Schema.Struct({
+  workspaceId,
+  ref: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Project ref that keeps the workspace's HEAD commit. Absent when a branch, tag or other ref already did.",
+  }),
+  kept: keptCommits.annotate({
+    description: "Other named commits this removal put under a ref of their own.",
+  }),
+  removed: Schema.Array(Schema.String).annotate({
+    description: "What was deleted: the workspace folder, and each volume as `volume <name>`.",
+  }),
+  snapshots: Schema.optionalKey(
+    Schema.Struct({
+      snapshots: catalogCount.annotate({ description: "Snapshots kept." }),
+      checkpoints: catalogCount.annotate({ description: "Checkpoints kept." }),
+    }),
+  ).annotate({ description: "What is kept of the workspace's data. Absent when there is none." }),
+  receipt: Schema.optionalKey(WorkspaceReceipt),
+}).annotate({ description: "What removing a workspace deleted and what the project keeps of it." });
+export type WorkspaceRemoveResult = typeof WorkspaceRemoveResult.Type;
+
 export const WorkspaceStatus = Schema.Struct({
   workspaceId,
   workspace,

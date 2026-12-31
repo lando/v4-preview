@@ -122,6 +122,24 @@ export const unmergedRefusal = (
   };
 };
 
+export const judgeIgnored = (
+  name: string,
+  { entries, repositories }: ReturnType<typeof ignoredEntries>,
+  confirmed: readonly string[],
+): RemovalRefusal | undefined => {
+  const unconfirmed = [...new Set([...entries, ...repositories])].filter(
+    (entry) => !confirmed.includes(entry),
+  );
+  return unconfirmed.length === 0
+    ? undefined
+    : {
+        reason: "ignored",
+        message: `Workspace ${name} has ignored files that would be deleted: ${listed(unconfirmed)}.`,
+        items: unconfirmed,
+        commands: [],
+      };
+};
+
 /** Says why deleting this workspace would lose work, or undefined when a "yes" to `confirmed` covers it all. */
 export const judgeRemoval = (
   { inspection, linked, sparse }: RemovalFacts,
@@ -290,14 +308,5 @@ export const judgeRemoval = (
     };
   }
 
-  const { entries } = ignoredEntries(inspection);
-  const unconfirmed = [...entries, ...coveredRepositories].filter((entry) => !confirmed.includes(entry));
-  if (unconfirmed.length > 0)
-    return {
-      reason: "ignored",
-      message: `Workspace ${name} has ignored files that would be deleted: ${listed(unconfirmed)}.`,
-      items: unconfirmed,
-      commands: [],
-    };
-  return undefined;
+  return judgeIgnored(name, ignoredEntries(inspection), confirmed);
 };

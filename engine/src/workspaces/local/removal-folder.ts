@@ -15,6 +15,8 @@ import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import { shellArg } from "@lando/paths/shell-quote";
 import { WorkspaceRemoveRefusedError } from "@lando/sdk/errors";
 import { AbsolutePath, type WorkspaceFetch } from "@lando/sdk/schema";
+import { EventService } from "@lando/sdk/services";
+import { makeTaskTree, runWithTaskTree } from "@lando/sdk/task-progress";
 import { Effect, Ref, type Scope } from "effect";
 import { withAppMutationLock } from "../../operations/app-mutation-lock.ts";
 import type { HostInventory } from "../../operations/host-inventory.ts";
@@ -61,6 +63,26 @@ export const makeRemoval = Effect.fnUntraced(function* (host: InertGitHost, inve
 
 const hold = <E extends HeldFailure["error"]>({ refused }: Removal, error: E, commands: readonly string[]) =>
   Ref.set(refused, { error, commands }).pipe(Effect.andThen(Effect.fail(error)));
+
+/** Shows one long step of a removal the way the stop and the teardown show theirs. */
+export const withRemovalTask = Effect.fnUntraced(function* <A, E, R>(
+  { name, id }: TargetWorkspace,
+  task: { readonly id: string; readonly tree: string; readonly label: string },
+  work: Effect.Effect<A, E, R>,
+) {
+  const label = `${task.tree} ${name}`;
+  const tree = makeTaskTree(yield* EventService, {
+    parentId: `workspace-${task.id}-${id}`,
+    label,
+    children: [{ id: task.id, label: task.label }],
+    prefixChildIds: true,
+  });
+  return yield* runWithTaskTree(tree, () => Effect.andThen(tree.startTask(task.id), work), {
+    success: () => `${label} done`,
+    failure: `${label} failed`,
+    interrupt: `${label} interrupted`,
+  });
+});
 
 export const refuse = (removal: Removal, { commands, ...refusal }: RemovalRefusal) =>
   hold(
@@ -272,22 +294,31 @@ export const bringHome = Effect.fnUntraced(function* (
   if ((yield* unkeptCommits(removal, workspace, inspection)).size === 0) return;
   const ref = workspaceRef(name, id);
   const failed = new Map<string, string>();
-  for (let left = 1; left > 0; ) {
-    const fetched = yield* fetchWorkspaceCommits({
-      host,
-      workspace: pin,
-      project: repository,
-      ref,
-      base,
-    }).pipe(
-      Effect.catchTag("GitRepositoryError", (error) => explainGitFailure(removal, workspace, pin, error)),
-    );
-    if (fetched === undefined)
-      return yield* busy(name, { message: `Other commands kept moving ${ref} while Lando fetched into it.` });
-    yield* Ref.update(kept, (before) => [...before, ...fetched.kept]);
-    for (const { commit, reason } of fetched.failed) failed.set(commit, reason);
-    left = fetched.left;
-  }
+  const fetchAll = Effect.gen(function* () {
+    for (let left = 1; left > 0; ) {
+      const fetched = yield* fetchWorkspaceCommits({
+        host,
+        workspace: pin,
+        project: repository,
+        ref,
+        base,
+      }).pipe(
+        Effect.catchTag("GitRepositoryError", (error) => explainGitFailure(removal, workspace, pin, error)),
+      );
+      if (fetched === undefined)
+        return yield* busy(name, {
+          message: `Other commands kept moving ${ref} while Lando fetched into it.`,
+        });
+      yield* Ref.update(kept, (before) => [...before, ...fetched.kept]);
+      for (const { commit, reason } of fetched.failed) failed.set(commit, reason);
+      left = fetched.left;
+    }
+  });
+  yield* withRemovalTask(
+    workspace,
+    { id: "fetch", tree: "Save the commits of", label: "Bring commits home" },
+    fetchAll,
+  );
   // The names were read again for the fetch. What only the inspection saw is a change that `destroy` notices.
   const unkept = yield* unkeptCommits(removal, workspace, inspection);
   if (unkept.size > 0)

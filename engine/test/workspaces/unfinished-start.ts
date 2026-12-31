@@ -5,7 +5,7 @@ import { beginOrResumeAcceleratedStart } from "../../src/operations/accelerated-
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import type { LocalFixture } from "./local-adapters-fixture.ts";
 
-/** Leaves what a `create` or `start` killed on Windows leaves: a file sync journal that names no finished start. */
+/** Leaves, and answers with, what a `create` or `start` killed on Windows leaves: a file sync journal that names no finished start. */
 export const beginUnfinishedStart = (fixture: LocalFixture, folder: string) =>
   Effect.suspend(() => {
     const root = AbsolutePath.make(folder);
@@ -20,5 +20,5 @@ export const beginUnfinishedStart = (fixture: LocalFixture, folder: string) =>
       mountKey: "app-mount",
       excludes: [],
     });
-    return fixture.provide(beginOrResumeAcceleratedStart(plan, userAppRef(plan)));
+    return fixture.provide(beginOrResumeAcceleratedStart(plan, userAppRef(plan))).pipe(Effect.as(plan));
   });

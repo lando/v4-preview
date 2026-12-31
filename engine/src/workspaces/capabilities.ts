@@ -17,6 +17,7 @@ import type {
 } from "@lando/sdk/errors";
 import type { WorkspaceClaim } from "@lando/sdk/schema";
 import type { Effect, Scope } from "effect";
+import type { DestroyAppError } from "../operations/destroy.ts";
 import type { StopAppError } from "../operations/stop.ts";
 import type { WorkspaceIntent, WorkspaceScope } from "./intent.ts";
 import type { ReplayedOwnerFailure, WorkspaceOwnerError } from "./owner-failure.ts";
@@ -40,7 +41,11 @@ type WorkspaceControllerError =
   | WorkspaceUncertainError
   | WorkspaceUseEndedError;
 
-export type WorkspaceCapabilityError = WorkspaceControllerError | WorkspaceOwnerError | StopAppError;
+export type WorkspaceCapabilityError =
+  | WorkspaceControllerError
+  | WorkspaceOwnerError
+  | StopAppError
+  | DestroyAppError;
 export type WorkspaceTargetError = WorkspaceCapabilityError | ReplayedOwnerFailure;
 export type WorkspaceActivationError = WorkspaceCapabilityError | StartAppError;
 export type WorkspaceMutationError = WorkspaceTargetError | WorkspaceActivationError;

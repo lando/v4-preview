@@ -165,12 +165,18 @@ export const workspaceClient = Effect.fn("WorkspaceClient.open")(function* (repo
     return { workspaceId, workspace: info, next: [] };
   });
 
+  const request = (requestId: string) =>
+    store.read.pipe(
+      Effect.map((project) => project?.requests.find(({ intent }) => intent.requestId === requestId)),
+    );
+
   return {
     bind,
     unbind,
     bindings: store.read.pipe(Effect.map((project) => project?.bindings ?? [])),
     list: store.read.pipe(Effect.map(recordedList)),
     lookup,
+    request,
     status,
     recordFetch: (workspace: ClientWorkspace, headCommit: string) =>
       recordFetch(store, workspace, headCommit),

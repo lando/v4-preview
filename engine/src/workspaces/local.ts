@@ -23,6 +23,11 @@ import {
 } from "./local/lifecycle.ts";
 import { workspaceDetails, workspaceHead, workspaceObserver } from "./local/observe.ts";
 import type { ProjectLocation } from "./local/project.ts";
+import {
+  type RemovalPreview,
+  type RemoveWorkspaceOptions,
+  removeWorkspace,
+} from "./local/remove-workspace.ts";
 import { unavailable } from "./receipts.ts";
 import { makeWorkspaceTarget } from "./target.ts";
 
@@ -31,6 +36,11 @@ export type { WorkspaceFetchDetails } from "./local/fetch.ts";
 export type { CreateWorkspaceOptions, WorkspacePowerOptions } from "./local/lifecycle.ts";
 export type { WorkspaceDetails } from "./local/observe.ts";
 export { type ProjectLocation, whereAmI } from "./local/project.ts";
+export type {
+  RemovalPreview,
+  RemoveWorkspaceOptions,
+  RemovedWorkspaceDetails,
+} from "./local/remove-workspace.ts";
 
 type Inventory = Effect.Effect<HostInventory, never, Scope.Scope>;
 
@@ -277,7 +287,7 @@ const fetchFromWorkspace = Effect.fnUntraced(function* (projectRoot: string, sel
 export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (location: ProjectLocation) {
   const paths = yield* PathsService;
   const env = (yield* resolveScopedHostEnv()) ?? {};
-  const inventory = (method: "create" | "start" | "stop") =>
+  const inventory = (method: "create" | "start" | "stop" | "remove") =>
     inventoryEffect(`apps:workspace:${method}`, "lando workspace:list", env, paths);
   return {
     create: (options: CreateWorkspaceOptions) => createWorkspace(location, options, inventory("create")),
@@ -286,5 +296,9 @@ export const openLocalWorkspaces = Effect.fn("Workspaces.openLocal")(function* (
     stop: (options: WorkspacePowerOptions) =>
       changeWorkspacePower(location.projectRoot, { method: "stop", ...options }, inventory("stop")),
     fetch: (selector: string) => fetchFromWorkspace(location.projectRoot, selector),
+    remove: <E, R>(
+      options: RemoveWorkspaceOptions,
+      confirm: (preview: RemovalPreview) => Effect.Effect<readonly string[], E, R>,
+    ) => removeWorkspace(location, options, inventory("remove"), confirm),
   };
 });
