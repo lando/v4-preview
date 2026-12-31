@@ -570,6 +570,8 @@ A path that names stdin itself, such as `/dev/stdin`, reads stdin like `-` does.
 
 `--local` works with either source. `lando app:config:set`, `lando config set`, `lando global:config set`, and `lando global:config:set` take `--value-file` too.
 
+`--value-file` is only available on the CLI. If you allow an installation or global config `set` through [MCP](../agent-native/mcp.mdx), pass the value in `args.value`. App config is read-only over MCP.
+
 ### Check and edit remotes
 
 Run `lando app:remote:list --format=json` to see your effective remotes with credentials masked. The list reflects your includes, matching variants, local layers, and expression values. All remote commands that use these settings see the same remotes. Pull and push also use the effective `sync` settings. If the project reads variables from your environment, Lando [asks for your approval](../config/project-approval.mdx#approve-environment-access) before a command contacts a remote.
