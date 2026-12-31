@@ -7,9 +7,11 @@ import {
 import {
   type EngineHttpRequest,
   type PodmanApiClient,
+  type ProviderErrorContext,
   buildContainerRemoveRequest,
 } from "@lando/container-runtime/engine-api";
 import { APP_LABEL, PROVIDER_LABEL } from "@lando/container-runtime/labels";
+import { listLabeledContainerRows } from "@lando/container-runtime/podman/discover";
 import {
   buildVolumePruneRequest,
   parseVolumePruneResult,
@@ -19,21 +21,28 @@ import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import { runProbe } from "@lando/sdk/probe";
-import { fileSyncVolumeName } from "@lando/sdk/schema";
+import { type AppRef, fileSyncVolumeName } from "@lando/sdk/schema";
 import { storeErrorRemediation } from "@lando/state-store";
-import { Duration, Effect, Predicate } from "effect";
-import { changeReceipt, openReceipt, stateFailure } from "./windows-sync-helper-receipt.ts";
+import { Duration, Effect, Predicate, Schema } from "effect";
+import {
+  type Receipt,
+  WindowsSyncHelperReceipt,
+  changeReceipt,
+  openReceipt,
+  stateFailure,
+} from "./windows-sync-helper-receipt.ts";
 
 const TARGET_PATH = "/sync";
 const ENTRYPOINT = ["sh", "-c"] as const;
 const KEEP_ALIVE = ["while :; do sleep 3600; done"] as const;
 const HELPER_USER = "0:0";
 const nonce = (): string => randomBytes(32).toString("hex");
-const receiptKey = (spec: WindowsSyncHelperSpec): string =>
+type MountIdentity = Pick<WindowsSyncHelperSpec, "appId" | "service" | "mountKey">;
+const receiptKey = (spec: MountIdentity): string =>
   `${sha256Hex(JSON.stringify([spec.appId, spec.service, spec.mountKey]))}.json`;
 const withReceiptLock = <A, E>(
   stateStore: PluginStateStore,
-  spec: WindowsSyncHelperSpec,
+  spec: MountIdentity,
   body: Effect.Effect<A, E>,
 ) =>
   stateStore
@@ -46,6 +55,7 @@ const REMEDIATION =
 export interface WindowsSyncHelperSpec {
   readonly appId: string;
   readonly appName: string;
+  readonly root?: string;
   readonly service: string;
   readonly mountKey: string;
   /** Immutable image reference; the caller selects a helper image with a shell and sleep. */
@@ -327,7 +337,7 @@ const requireCreatedAt = (body: JsonRecord): Effect.Effect<string, ProviderUnava
     ? Effect.succeed(body.CreatedAt)
     : Effect.fail(failure("syncHelper.volume", "The sync volume has no durable instance fingerprint."));
 
-const loadReceipt = (stateStore: PluginStateStore, spec: WindowsSyncHelperSpec) =>
+const loadReceipt = (stateStore: PluginStateStore, spec: MountIdentity) =>
   openReceipt(stateStore, receiptKey(spec)).pipe(
     Effect.flatMap((bucket) => bucket.get),
     mapFailures(stateFailure),
@@ -335,6 +345,11 @@ const loadReceipt = (stateStore: PluginStateStore, spec: WindowsSyncHelperSpec) 
 
 const collision = (kind: string) =>
   failure("syncHelper", `The ${kind} exists without a complete matching ownership receipt.`);
+
+const requireBoundRoot = (spec: WindowsSyncHelperSpec, receipt: Receipt | null) =>
+  receipt?.binding === undefined || receipt.binding.root === spec.root
+    ? Effect.void
+    : Effect.fail(collision("sync app root"));
 
 /** Change only the verified volume root, never recursive app contents. */
 const ensureSyncRootOwner = Effect.fn("WindowsSyncHelper.ensureSyncRootOwner")(function* (
@@ -420,6 +435,7 @@ export const ensureWindowsSyncHelper = (
       }
       const { volumeName, containerName, digest } = identity(spec);
       let receipt = yield* loadReceipt(stateStore, spec);
+      yield* requireBoundRoot(spec, receipt);
       let volume = yield* inspectVolume(api, volumeName);
       if (receipt === null) {
         if (volume !== undefined) return yield* Effect.fail(collision("sync volume"));
@@ -430,6 +446,17 @@ export const ensureWindowsSyncHelper = (
           specDigest: digest,
           volumeNonce: nonce(),
           helperNonce: nonce(),
+          ...(spec.root === undefined
+            ? {}
+            : {
+                binding: {
+                  root: spec.root,
+                  appName: spec.appName,
+                  image: spec.image,
+                  ...(spec.owner === undefined ? {} : { owner: spec.owner }),
+                  ...(spec.group === undefined ? {} : { group: spec.group }),
+                },
+              }),
         });
       }
       if (receipt.specDigest !== digest) {
@@ -598,6 +625,7 @@ export const inspectWindowsSyncHelper = (
         return yield* Effect.fail(failure("syncHelper.inspect", "Invalid sync helper identity."));
       const { volumeName, containerName, digest } = identity(spec);
       const receipt = yield* loadReceipt(stateStore, spec);
+      yield* requireBoundRoot(spec, receipt);
       const volume = yield* inspectVolume(api, volumeName);
       const container = yield* inspectContainer(api, containerName);
       if (receipt === null) {
@@ -642,6 +670,120 @@ export const inspectWindowsSyncHelper = (
     }),
   );
 
+/** Read every native fingerprint before recording removal or issuing any destructive request. */
+const inspectRemoval = Effect.fnUntraced(function* (
+  api: Api,
+  spec: WindowsSyncHelperSpec,
+  receipt: Receipt | null,
+  removeVolume: boolean,
+) {
+  if (!validSpec(spec)) {
+    return yield* Effect.fail(
+      failure("syncHelper.remove", "Sync helper identity is invalid or its image is not digest-pinned."),
+    );
+  }
+  const { volumeName, containerName, digest } = identity(spec);
+  const volume = yield* inspectVolume(api, volumeName);
+  const container = yield* inspectContainer(api, containerName);
+  if (receipt === null) {
+    if (volume !== undefined || container !== undefined)
+      return yield* Effect.fail(collision("sync resources"));
+    return undefined;
+  }
+  if (receipt.specDigest !== digest) return yield* Effect.fail(collision("sync volume"));
+  if (receipt.volumeCreatedAt === null) {
+    if (!removeVolume || volume !== undefined || container !== undefined)
+      return yield* Effect.fail(collision("sync preparation"));
+    return { volumeName, containerName, hasVolume: false, id: undefined };
+  }
+  if (volume !== undefined) {
+    yield* requireOwnedVolume(
+      volume,
+      volumeName,
+      labelsFor(spec, digest, "volume", receipt.volumeNonce),
+      receipt.volumeCreatedAt,
+    );
+  }
+  if (container === undefined && receipt.phase !== "removing" && receipt.containerId !== null)
+    return yield* Effect.fail(collision("sync helper"));
+  if (container === undefined && !removeVolume && receipt.phase !== "removing") return undefined;
+  if (volume === undefined && !(removeVolume && receipt.phase === "removing"))
+    return yield* Effect.fail(collision("sync volume"));
+  if (container !== undefined && receipt.containerId === null)
+    return yield* Effect.fail(collision("sync helper"));
+  const id =
+    container === undefined || receipt.containerId === null
+      ? undefined
+      : yield* ownedContainerId(
+          api,
+          container,
+          containerName,
+          spec,
+          volumeName,
+          labelsFor(spec, digest, "helper", receipt.helperNonce),
+          receipt.containerId,
+        );
+  return { volumeName, containerName, hasVolume: volume !== undefined, id };
+});
+
+const executeRemoval = Effect.fnUntraced(function* (
+  api: Api,
+  stateStore: PluginStateStore,
+  spec: WindowsSyncHelperSpec,
+  receipt: Receipt,
+  observed: NonNullable<Effect.Success<ReturnType<typeof inspectRemoval>>>,
+  removeVolume: boolean,
+) {
+  const { volumeName, containerName, hasVolume, id } = observed;
+  if (receipt.phase === "claimed") {
+    yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
+    return 0;
+  }
+  yield* changeReceipt(stateStore, receiptKey(spec), { operation: "begin-removal" });
+  if (id !== undefined) {
+    const removed = yield* request(api, buildContainerRemoveRequest(id));
+    if (removed.status !== 200 && removed.status !== 204 && removed.status !== 404) {
+      return yield* Effect.fail(
+        failure("syncHelper.container.remove", `Podman helper remove failed with HTTP ${removed.status}.`),
+      );
+    }
+    if ((yield* inspectContainer(api, containerName)) !== undefined)
+      return yield* Effect.fail(collision("sync helper"));
+  }
+  if (!removeVolume) {
+    yield* changeReceipt(stateStore, receiptKey(spec), { operation: "reset-helper", helperNonce: nonce() });
+    return 0;
+  }
+  let removedVolumes = 0;
+  if (hasVolume) {
+    // Never delete by name alone. This selector is tied to the claimed volume generation.
+    const pruned = yield* request(
+      api,
+      buildVolumePruneRequest({
+        ctx: { providerId: "lando", remediation: REMEDIATION, env: { ...process.env } },
+        filters: { label: [`dev.lando.sync.nonce=${receipt.volumeNonce}`] },
+        all: true,
+      }),
+    );
+    if (pruned.status !== 200) {
+      return yield* Effect.fail(
+        failure("syncHelper.volume.remove", "Podman could not prune the owned sync volume."),
+      );
+    }
+    const report = parseVolumePruneResult(pruned.body);
+    if (report.errors.length > 0) {
+      return yield* Effect.fail(
+        failure("syncHelper.volume.remove", "Podman reported an owned sync volume prune error."),
+      );
+    }
+    if ((yield* inspectVolume(api, volumeName)) !== undefined)
+      return yield* Effect.fail(collision("sync volume"));
+    removedVolumes = report.pruned.some(({ id }) => id === volumeName) ? 1 : 0;
+  }
+  yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
+  return removedVolumes;
+});
+
 /** Remove only the recorded helper container ID. Named-volume deletion is unsafe through Podman's name-only API. */
 export const removeWindowsSyncHelper = (
   api: Api,
@@ -653,99 +795,140 @@ export const removeWindowsSyncHelper = (
     stateStore,
     spec,
     Effect.gen(function* () {
-      if (!validSpec(spec)) {
-        return yield* Effect.fail(
-          failure("syncHelper.remove", "Sync helper identity is invalid or its image is not digest-pinned."),
-        );
-      }
-      const { volumeName, containerName, digest } = identity(spec);
       const receipt = yield* loadReceipt(stateStore, spec);
-      const volume = yield* inspectVolume(api, volumeName);
-      const container = yield* inspectContainer(api, containerName);
-      if (receipt === null) {
-        if (volume !== undefined || container !== undefined)
-          return yield* Effect.fail(collision("sync resources"));
-        return false;
-      }
-      if (receipt.specDigest !== digest) {
-        return yield* Effect.fail(collision("sync volume"));
-      }
-      if (receipt.volumeCreatedAt === null) {
-        if (options.removeVolume !== true || volume !== undefined || container !== undefined)
-          return yield* Effect.fail(collision("sync preparation"));
-        yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
-        return true;
-      }
-      if (volume !== undefined) {
-        yield* requireOwnedVolume(
-          volume,
-          volumeName,
-          labelsFor(spec, digest, "volume", receipt.volumeNonce),
-          receipt.volumeCreatedAt,
-        );
-      }
-      if (container === undefined && receipt.phase !== "removing" && receipt.containerId !== null)
-        return yield* Effect.fail(collision("sync helper"));
-      if (container === undefined && options.removeVolume !== true && receipt.phase !== "removing")
-        return false;
-      if (volume === undefined && !(options.removeVolume === true && receipt.phase === "removing"))
-        return yield* Effect.fail(collision("sync volume"));
-      if (container !== undefined && receipt.containerId === null)
-        return yield* Effect.fail(collision("sync helper"));
-      yield* changeReceipt(stateStore, receiptKey(spec), { operation: "begin-removal" });
-      if (container !== undefined && receipt.containerId !== null) {
-        const id = yield* ownedContainerId(
-          api,
-          container,
-          containerName,
-          spec,
-          volumeName,
-          labelsFor(spec, digest, "helper", receipt.helperNonce),
-          receipt.containerId,
-        );
-        const removed = yield* request(api, buildContainerRemoveRequest(id));
-        if (removed.status !== 200 && removed.status !== 204 && removed.status !== 404) {
-          return yield* Effect.fail(
-            failure(
-              "syncHelper.container.remove",
-              `Podman helper remove failed with HTTP ${removed.status}.`,
-            ),
-          );
-        }
-        if ((yield* inspectContainer(api, containerName)) !== undefined) {
-          return yield* Effect.fail(collision("sync helper"));
-        }
-      }
-      if (options.removeVolume === true) {
-        if (volume !== undefined) {
-          const pruned = yield* request(
-            api,
-            buildVolumePruneRequest({
-              ctx: { providerId: "lando", remediation: REMEDIATION, env: { ...process.env } },
-              filters: { label: [`dev.lando.sync.nonce=${receipt.volumeNonce}`] },
-              all: true,
-            }),
-          );
-          if (pruned.status !== 200) {
-            return yield* Effect.fail(
-              failure("syncHelper.volume.remove", "Podman could not prune the owned sync volume."),
-            );
-          }
-          if (parseVolumePruneResult(pruned.body).errors.length > 0) {
-            return yield* Effect.fail(
-              failure("syncHelper.volume.remove", "Podman reported an owned sync volume prune error."),
-            );
-          }
-          if ((yield* inspectVolume(api, volumeName)) !== undefined)
-            return yield* Effect.fail(collision("sync volume"));
-        }
-        yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
-        return true;
-      }
-      yield* changeReceipt(stateStore, receiptKey(spec), {
-        operation: "reset-helper",
-        helperNonce: nonce(),
-      });
+      yield* requireBoundRoot(spec, receipt);
+      const observed = yield* inspectRemoval(api, spec, receipt, options.removeVolume === true);
+      if (receipt === null || observed === undefined) return false;
+      yield* executeRemoval(api, stateStore, spec, receipt, observed, options.removeVolume === true);
       return true;
     }),
   );
+
+const sameReceipt = Schema.toEquivalence(Schema.NullOr(WindowsSyncHelperReceipt));
+
+/** Legacy receipts lack the original folder. No receipt may mean preparation never started. */
+export const inspectRecordedWindowsSyncBinding = Effect.fnUntraced(function* (
+  stateStore: PluginStateStore,
+  app: AppRef,
+  target: Pick<MountIdentity, "service" | "mountKey">,
+  runningApi?: Api,
+) {
+  const mount = { appId: app.id, service: target.service, mountKey: target.mountKey };
+  const receipt = yield* loadReceipt(stateStore, mount);
+  const binding = receipt?.binding;
+  if (binding !== undefined && binding.root !== app.root)
+    return yield* Effect.fail(collision("sync app root"));
+  // During interrupted removal either resource may disappear while the receipt stays unchanged.
+  // Include the native observation when the scan already has a running engine.
+  const observed =
+    runningApi !== undefined && binding !== undefined && receipt?.phase === "removing"
+      ? yield* inspectRemoval(runningApi, { ...mount, ...binding }, receipt, true)
+      : undefined;
+  return {
+    supported: receipt === null || binding !== undefined,
+    identity: sha256Hex(JSON.stringify([receipt, observed])),
+  };
+});
+
+export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
+  api: Api,
+  stateStore: PluginStateStore,
+  ctx: ProviderErrorContext,
+  app: AppRef,
+  targets: ReadonlyArray<{
+    readonly service: string;
+    readonly mountKey: string;
+    readonly volumeName: string;
+  }>,
+) {
+  // Keep the receipt lock local to one target. Check the whole batch again after writer
+  // teardown, then recheck each generation under the lock that covers its deletion.
+  const check = (
+    target: (typeof targets)[number],
+    mode:
+      | { readonly phase: "prepare" }
+      | {
+          readonly phase: "verify" | "execute";
+          readonly receipt: Receipt | null;
+          readonly hasVolume: boolean;
+          readonly hasHelper: boolean;
+        },
+  ) => {
+    const mount = { appId: app.id, service: target.service, mountKey: target.mountKey };
+    return withReceiptLock(
+      stateStore,
+      mount,
+      Effect.gen(function* () {
+        const receipt = yield* loadReceipt(stateStore, mount);
+        if (mode.phase !== "prepare" && !sameReceipt(receipt, mode.receipt))
+          return yield* Effect.fail(collision("recorded sync generation"));
+        if (receipt === null) {
+          if ((yield* inspectVolume(api, target.volumeName)) !== undefined)
+            return yield* Effect.fail(collision("recorded sync volume"));
+          const rows = yield* listLabeledContainerRows(api, ctx, [`${APP_LABEL}=${app.id}`]);
+          if (
+            rows.some(
+              ({ Labels }) =>
+                Labels?.[APP_LABEL] !== app.id ||
+                (Labels["dev.lando.sync.kind"] === "helper" &&
+                  Labels["dev.lando.sync.service"] === target.service &&
+                  Labels["dev.lando.sync.mount-key"] === target.mountKey),
+            )
+          ) {
+            return yield* Effect.fail(collision("recorded sync helper"));
+          }
+          return { receipt, hasVolume: false, hasHelper: false, removedVolumes: 0 };
+        }
+        const { binding } = receipt;
+        if (binding === undefined)
+          return yield* Effect.fail(
+            new ProviderUnavailableError({
+              providerId: "lando",
+              operation: "prepareRecordedFileSyncDisposal",
+              message:
+                "The sync receipt does not record the original project folder. Lando kept the copies and their journal.",
+              remediation:
+                "Run `lando apps:gc --prune` without --volumes or --purge, or retry `lando destroy --root <path> --keep-data` to keep the files.",
+            }),
+          );
+        if (
+          binding.root !== app.root ||
+          !/^[a-f0-9]{64}$/u.test(receipt.volumeNonce) ||
+          !/^[a-f0-9]{64}$/u.test(receipt.helperNonce)
+        ) {
+          return yield* Effect.fail(collision("recorded sync ownership"));
+        }
+        const spec = { ...mount, ...binding };
+        if (identity(spec).volumeName !== target.volumeName)
+          return yield* Effect.fail(collision("recorded sync volume"));
+        const observed = yield* inspectRemoval(api, spec, receipt, true);
+        const hasVolume = observed?.hasVolume === true;
+        const hasHelper = observed?.id !== undefined;
+        if (mode.phase !== "prepare" && ((!mode.hasVolume && hasVolume) || (!mode.hasHelper && hasHelper)))
+          return yield* Effect.fail(collision("reappearing sync resource"));
+        const removedVolumes =
+          mode.phase === "execute" && observed !== undefined
+            ? yield* executeRemoval(api, stateStore, spec, receipt, observed, true)
+            : 0;
+        return { receipt, hasVolume, hasHelper, removedVolumes };
+      }),
+    );
+  };
+
+  const prepared = yield* Effect.forEach(targets, (target) =>
+    check(target, { phase: "prepare" }).pipe(
+      Effect.map(({ receipt, hasVolume, hasHelper }) => ({ target, receipt, hasVolume, hasHelper })),
+    ),
+  );
+  return Effect.gen(function* () {
+    yield* Effect.forEach(prepared, ({ target, ...proof }) => check(target, { phase: "verify", ...proof }), {
+      discard: true,
+    });
+    let count = 0;
+    for (const { target, ...proof } of prepared) {
+      const { removedVolumes } = yield* check(target, { phase: "execute", ...proof });
+      count += removedVolumes;
+    }
+    return count;
+  });
+});
