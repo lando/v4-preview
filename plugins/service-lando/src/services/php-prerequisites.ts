@@ -105,7 +105,9 @@ export const phpPrerequisitesCommand = (version: SupportedPhpVersion): string =>
     `apt-get -o Acquire::Retries=3 install -y --no-install-recommends ${aptPackages.join(" ")}`,
     buildExtensionsCommand(version, build),
     `mkdir -p ${PHP_APT_MANIFEST_PATH.slice(0, PHP_APT_MANIFEST_PATH.lastIndexOf("/"))}`,
-    `dpkg-query -W -f='\${Package}=\${Version}\\n' | LC_ALL=C sort > ${PHP_APT_MANIFEST_PATH}`,
+    `dpkg-query -W -f='\${Package}=\${Version}\\n' > ${PHP_APT_MANIFEST_PATH}`,
+    `test -s ${PHP_APT_MANIFEST_PATH}`,
+    `LC_ALL=C sort -o ${PHP_APT_MANIFEST_PATH} ${PHP_APT_MANIFEST_PATH}`,
     "rm -rf /var/lib/apt/lists/*",
   ].join(" && ");
 };

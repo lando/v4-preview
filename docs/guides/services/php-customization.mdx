@@ -138,6 +138,8 @@ Every stock PHP service, whether it runs Apache, FPM, or the CLI, loads these on
 
 The [reference](../../reference/php-extensions.mdx#extensions-that-are-already-loaded) has the full list for each PHP version.
 
+To check which Debian package versions Lando used to build the stock extensions, read `/usr/local/share/lando/php-apt-manifest.txt` inside the PHP service. The build stops if the package query fails or returns an empty list.
+
 Stock PHP services with `framework: wordpress` also install pinned, checksum-verified WP-CLI at `/usr/local/bin/wp` and set `WP_CLI_ALLOW_ROOT=1` for Lando tooling. `framework: symfony` installs nothing; it [routes requests to `index.php`](./php.mdx#set-the-webroot-yourself).
 
 ## Install an extension Lando doesn't list
@@ -492,6 +494,8 @@ Separate checks build the extension examples on real containers.
     </Step>
     <Step name="start">
       <Run command="lando start" />
+      <Verify command="lando exec app -- env LC_ALL=C sort -c /usr/local/share/lando/php-apt-manifest.txt" />
+      <Verify command="lando exec app -- grep ^unzip= /usr/local/share/lando/php-apt-manifest.txt" expect={{ stdout: { regex: "^unzip=[^\\s]+" } }} />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { not: { regex: "\\npcov\\r?\\n" } } }} />
       <Verify command="lando exec app -- php -m" expect={{ stderr: { not: { regex: "Warning" } } }} />
