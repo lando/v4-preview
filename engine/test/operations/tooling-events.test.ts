@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
+import { ExecutionPolicyError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -25,6 +26,7 @@ import {
   type ExecTarget,
   InteractionService,
   LandofileService,
+  ProcessRunner,
   RuntimeProviderRegistry,
   ShellRunner,
   StreamFrameSink,
@@ -39,7 +41,11 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
+import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
+import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
+import { appOperations } from "../../src/app/operations.ts";
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import { appConfigLint } from "../../src/operations/app-config-lint.ts";
 import { runEventToolingCommand } from "../../src/operations/event-tooling-command.ts";
 import { runTooling } from "../../src/operations/tooling.ts";
@@ -102,6 +108,7 @@ const promptedApproval = (prompts: string[]) => {
 };
 
 const harness = (input: {
+  readonly inertProcess?: boolean;
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
   readonly provenance?: ToolingProvenance;
   readonly events?: LandofileEvents;
@@ -181,7 +188,13 @@ const harness = (input: {
           Layer.succeed(RedactionService, redaction),
         );
   const layer = Layer.mergeAll(
-    BunProcessRunner.layer,
+    input.inertProcess
+      ? Layer.succeed(ProcessRunner, {
+          run: () => Effect.die("unexpected process"),
+          stream: () => Stream.die("unexpected stream"),
+          streamWithExit: ({ cmd }) => Stream.make({ exitCode: record(cmd) }),
+        })
+      : BunProcessRunner.layer,
     resolverLayer,
     eventRuntime,
     input.approval ?? (input.omitApproval === true ? Layer.empty : approvedToolingFixture(root)),
@@ -309,6 +322,18 @@ const harness = (input: {
     frames,
     selections,
     plan,
+    captured: Effect.gen(function* () {
+      const context = yield* Layer.build(Layer.mergeAll(layer, sink, canonical));
+      const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map(context.mapUnsafe));
+      const lifecycle = yield* makeAppLifecycle(yield* Effect.scope);
+      const handle = makeAppHandle(
+        { plan, root: plan.root, app: { kind: "user", id: plan.id, root: plan.root } },
+        runtime,
+        appOperations,
+        lifecycle,
+      );
+      return handle;
+    }),
     run: (name: string, input?: ToolingInvocationInput) =>
       Effect.runPromise(
         runTooling({ name, ...(input === undefined ? {} : { input }) }).pipe(
@@ -918,4 +943,116 @@ test("never selects a provider for a host-only task and its host-only brackets",
   expect(result._tag).toBe("Success");
   expect(h.executed).toEqual(["echo before", "echo body"]);
   expect(h.selections).toEqual([]);
+});
+
+test.each([
+  ["deny", "pre-child"],
+  ["deep-deny", "pre-grand"],
+  ["deep-allow", "pre-grand"],
+  ["allow", "pre-child"],
+  ["absent", "pre-child"],
+  ["inactive", "pre-child"],
+  ["unrelated", "pre-other"],
+  ["argv", "pre-child"],
+  ["missing", "pre-child"],
+  ["unknown", "pre-child"],
+  ["lifecycle", "pre-start"],
+  ["destroy-only", "pre-destroy"],
+] as const)("transitive post-tooling host-hook admission %s via %s", async (mode, hook) => {
+  const creates = hook === "pre-start" || hook === "pre-destroy";
+  const deep = hook === "pre-grand";
+  const prompts: string[] = [];
+  const decisions: string[] = [];
+  const h = harness({
+    inertProcess: true,
+    tooling: {
+      build: { service: "web", cmd: "fixture-body" },
+      child: { service: "web", cmd: "fixture-child" },
+      grand: { service: "web", cmd: "fixture-grand" },
+      leaf: { service: ":host", cmd: ["fixture-argv"] },
+    },
+    events: {
+      ...(deep ? { "pre-child": [{ lando: "app:grand" }] } : {}),
+      "post-build": [{ lando: creates ? "app:start" : "app:child" }],
+      [hook]: [
+        mode === "argv"
+          ? { task: "leaf" }
+          : mode === "unknown"
+            ? { task: "unknown-script" }
+            : { service: ":host", cmd: "fixture-hook", if: mode !== "inactive" },
+      ],
+    },
+    approval: promptedApproval(prompts),
+  });
+  const denied = new ExecutionPolicyError({
+    message: "Fixture denied.",
+    remediation: "Use a permitted fixture.",
+  });
+  const exit = await Effect.runPromiseExit(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* h.captured;
+        const run = handle.tooling("build");
+        if (mode === "absent") return yield* run;
+        if (mode === "missing")
+          return yield* run.pipe(
+            Effect.provideService(ExecutionAdmission, {
+              authorizeSecret: () => Effect.die("unexpected secret"),
+            }),
+          );
+        return yield* run.pipe(
+          Effect.provideService(ExecutionAdmission, {
+            authorizeSecret: () => Effect.die("unexpected secret"),
+            preflightHost: (kind) => {
+              if (decisions.length === 0)
+                expect([prompts.length, h.selections.length, h.executed.length]).toEqual([0, 0, 0]);
+              decisions.push(kind);
+              return mode === "allow" || mode === "deep-allow" || mode === "argv"
+                ? Effect.void
+                : Effect.fail(denied);
+            },
+          }),
+        );
+      }),
+    ),
+  );
+  if (mode === "missing" || mode === "unknown" || creates) {
+    expect([prompts.length, h.selections.length, h.executed.length]).toEqual([0, 0, 0]);
+    expect(decisions).toEqual([]);
+    expect(Exit.isFailure(exit) && Cause.findErrorOption(exit.cause)).toMatchObject({
+      _tag: "Some",
+      value: { _tag: "ExecutionPolicyError" },
+    });
+    return;
+  }
+  if (mode === "deny" || mode === "deep-deny") {
+    expect({
+      prompts: prompts.length,
+      selected: h.selections,
+      ran: h.executed,
+      decisions,
+      failure: Cause.findErrorOption(Exit.isFailure(exit) ? exit.cause : Cause.empty),
+    }).toEqual({
+      prompts: 0,
+      selected: [],
+      ran: [],
+      decisions: ["host-shell"],
+      failure: Option.some(denied),
+    });
+    return;
+  }
+  expect(Exit.isSuccess(exit), JSON.stringify(exit)).toBe(true);
+  expect(h.executed).toEqual(
+    mode === "inactive" || mode === "unrelated"
+      ? ["fixture-body", "fixture-child"]
+      : [
+          "fixture-body",
+          mode === "argv" ? "fixture-argv" : "fixture-hook",
+          ...(deep ? ["fixture-grand"] : []),
+          "fixture-child",
+        ],
+  );
+  if (mode === "argv") expect(decisions[0]).toBe("host-argv");
+  else if (mode === "allow" || mode === "deep-allow") expect(decisions[0]).toBe("host-shell");
+  else expect(decisions).toEqual([]);
 });

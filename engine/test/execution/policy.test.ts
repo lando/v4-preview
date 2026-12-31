@@ -235,7 +235,7 @@ test("captured tooling delegates each host decision to its caller", async () => 
   const failures: unknown[] = [];
   const caller = (operations: readonly ("host-argv" | "host-shell")[]) => ({
     authorizeSecret: () => Effect.void,
-    authorizeHost: makeHostDecision(operations, Effect.void, Effect.succeed),
+    ...makeHostDecision(operations, Effect.void, Effect.succeed),
   });
   await Effect.runPromise(
     Effect.scoped(
@@ -243,8 +243,7 @@ test("captured tooling delegates each host decision to its caller", async () => 
         const handle = yield* makeHandle({
           runTooling: () =>
             Effect.gen(function* () {
-              // Inspect the typed decision inside the synthetic receiver. Raw App errors
-              // cannot yet carry admission failures to the caller.
+              // Record the outcome inside the synthetic receiver before recording dispatch.
               const result = yield* Effect.result(authorizeHost("host-shell", cwd));
               if (Result.isFailure(result)) failures.push(result.failure);
               else dispatched.push(result.success);

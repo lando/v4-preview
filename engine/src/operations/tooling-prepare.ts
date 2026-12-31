@@ -9,6 +9,7 @@ import type { AppPlan, ToolingInputRevision, ToolingInvocationInput } from "@lan
 import { createRedactor, isSecretInputName } from "@lando/sdk/secrets";
 import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
+import { preflightToolingHost } from "../execution/tooling-preflight.ts";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { shownSitesForPlan } from "../planner/invocation-authority.ts";
 import { holdsUserValues } from "../project-approval/container-use.ts";
@@ -47,6 +48,12 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
   /** Set when the steps before and after the task run too, so one question covers them all. */
   readonly bracketed?: true;
 }) {
+  yield* preflightToolingHost(
+    input.plan,
+    input.options.lookupKey,
+    input.options.task,
+    input.bracketed === true,
+  );
   const planValues = yield* registerPlanRedaction(input.plan);
   const normalizationSource = {
     ...(input.options.source.locate === undefined
