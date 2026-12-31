@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { WorkspaceClaim, WorkspacePlacement } from "@lando/sdk/schema";
-import { Result, Schema } from "effect";
+import { WorkspaceClaim, WorkspacePlacement, getJsonSchema } from "@lando/sdk/schema";
+import Ajv2020 from "ajv/dist/2020.js";
+import { Number as EffectNumber, Result, Schema } from "effect";
+import { ajvOptions } from "./landofile-parity-harness.ts";
 
 const strict = { onExcessProperty: "error" } as const;
 const decode = Schema.decodeUnknownSync(WorkspacePlacement);
@@ -31,6 +33,40 @@ const quoteWithRequested = (requested: { readonly cpus: number; readonly memoryB
     ],
   }) satisfies typeof WorkspacePlacement.Encoded;
 
+// Ajv's division can round a valid CPU quantity to a non-integer quotient.
+const ajv = new Ajv2020(ajvOptions).removeKeyword("multipleOf").addKeyword({
+  keyword: "multipleOf",
+  type: "number",
+  schemaType: "number",
+  validate: (divisor: number, value: number) => EffectNumber.remainder(value, divisor) === 0,
+});
+const validateClaim = ajv.compile(getJsonSchema("WorkspaceClaim"));
+const validateQuote = ajv.compile(getJsonSchema("WorkspacePlacement"));
+
+const cpuVerdicts = (cpus: number) => {
+  const resources = { ...requested, cpus };
+  const claim = { ...resources, enforcement: "pending" };
+  const quote = quoteWithRequested(resources);
+  return {
+    cpus,
+    sdkClaim: Result.isSuccess(decodeClaimResult(claim, strict)),
+    sdkQuote: Result.isSuccess(decodeResult(quote, strict)),
+    jsonClaim: validateClaim(claim),
+    jsonQuote: validateQuote(quote),
+  };
+};
+
+test("claims and quote requests accept every positive thousandth through 8 CPUs in SDK and JSON Schema", () => {
+  const rejected = [];
+  for (let units = 1; units <= 8000; units++) {
+    const verdicts = cpuVerdicts(units / 1000);
+    if (!verdicts.sdkClaim || !verdicts.sdkQuote || !verdicts.jsonClaim || !verdicts.jsonQuote) {
+      rejected.push(verdicts);
+    }
+  }
+  expect(rejected).toEqual([]);
+}, 15_000);
+
 test.each([0.001, 0.043, 0.1, 1.001, 1.1, 4.095])("claims and quotes round-trip %p CPU units", (cpus) => {
   const resources = { ...requested, cpus };
   const claim = { ...resources, enforcement: "pending" } satisfies typeof WorkspaceClaim.Encoded;
@@ -45,14 +81,18 @@ test.each([0.001, 0.043, 0.1, 1.001, 1.1, 4.095])("claims and quotes round-trip 
   expect(encode(decodedQuote, strict)).toEqual(quote);
 });
 
-test.each([0, 0.1234, 0.1000000000001])("rejects invalid CPU units (%p) in claims and quotes", (cpus) => {
-  const resources = { ...requested, cpus };
-  const claim = { ...resources, enforcement: "pending" } satisfies typeof WorkspaceClaim.Encoded;
-  const quote = quoteWithRequested(resources);
-
-  expect(Result.isFailure(decodeClaimResult(claim, strict))).toBe(true);
-  expect(Result.isFailure(decodeResult(quote, strict))).toBe(true);
-});
+test.each([-0.001, 0, 0.1234, 0.1000000000001, 0.9999999999999999, 1.0000000000000002])(
+  "claims and quote requests reject %p CPUs in SDK and JSON Schema",
+  (cpus) => {
+    expect(cpuVerdicts(cpus)).toEqual({
+      cpus,
+      sdkClaim: false,
+      sdkQuote: false,
+      jsonClaim: false,
+      jsonQuote: false,
+    });
+  },
+);
 
 test.each([
   "unsupported-version",
