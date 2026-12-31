@@ -13,7 +13,8 @@ import {
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
 import type { Redactor } from "@lando/sdk/secrets";
-import { Cause, Effect, Layer, Schema } from "effect";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
+import { openLandoRuntime } from "../../src/app/runtime";
 import { formatBugReport } from "../../src/cli/bug-report";
 import {
   CommandInterruptedError,
@@ -161,13 +162,9 @@ const failureOptions = (
     }),
 });
 
-test("SIGINT during failure mapping preserves recovery guidance and cleanup roles", async () => {
-  const controller = new AbortController();
-  const io = createBufferedRendererIO();
-  const codes: number[] = [];
-  const primary = { _tag: "InputError", message: "refused", remediation: "Repair input." };
+const mappedFailureDuringAbort = (controller: AbortController) => {
   const cause = Cause.combine(
-    Cause.fail(primary),
+    Cause.fail({ _tag: "InputError", message: "refused" }),
     annotateFailureRole(Cause.die(new Error("cleanup broke")), "cleanup"),
   );
   const operation = Effect.uninterruptible(
@@ -177,14 +174,37 @@ test("SIGINT during failure mapping preserves recovery guidance and cleanup role
       return yield* Effect.failCause(cause);
     }),
   );
+  return mapFailures(operation, (error) => ({ ...error, remediation: "Repair input." }));
+};
+
+test("SIGINT during failure mapping preserves recovery guidance and cleanup roles", async () => {
+  const controller = new AbortController();
+  const io = createBufferedRendererIO();
+  const codes: number[] = [];
   await runWithRendererHandling(
-    mapFailures(operation, (error) => error),
+    mappedFailureDuringAbort(controller),
     failureOptions(io, controller, codes, "json"),
   );
   expect(codes).toEqual([1]);
   expect(JSON.parse(io.stdout()).error).toMatchObject({
-    ...primary,
+    _tag: "InputError",
+    remediation: "Repair input.",
     additionalErrors: [{ _tag: "LandoInternalError", role: "cleanup" }],
+  });
+});
+
+test("a retained runtime keeps the mapped failure and the active interrupt", async () => {
+  const controller = new AbortController();
+  const program = Effect.gen(function* () {
+    const runtime = yield* openLandoRuntime({ bootstrap: "minimal", telemetry: false });
+    return yield* runtime.run(mappedFailureDuringAbort(controller));
+  });
+  const exit = await Effect.runPromiseExit(Effect.scoped(program), { signal: controller.signal });
+  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
+  expect(exit.cause.reasons.some(Cause.isInterruptReason)).toBe(true);
+  expect(commandFailureOutcome(exit.cause, controller.signal).error).toMatchObject({
+    _tag: "InputError",
+    remediation: "Repair input.",
   });
 });
 

@@ -249,7 +249,7 @@ test("a pending abort preserves the redacted provider failure alongside interrup
     },
     createStandaloneRedactor("secrets", { redactionTokens: [secret] }),
   );
-  const exit = await Effect.runPromiseExit(Effect.scoped(provider.restart(target)), { signal: controller.signal });
+  const exit = await Effect.runPromiseExit(provider.restart(target), { signal: controller.signal });
   if (!Exit.isFailure(exit)) throw new Error("Expected failure");
   expect(exit.cause.reasons.some(Cause.isInterruptReason)).toBe(true);
   expect(failureOutcomeFromCause(exit.cause)).toMatchObject({
@@ -260,19 +260,18 @@ test("a pending abort preserves the redacted provider failure alongside interrup
 
 test("redaction leaves running provider work interruptible", async () => {
   const controller = new AbortController();
+  const started = Promise.withResolvers<void>();
   const provider = withProviderErrorRedaction(
     {
       ...TestRuntimeProvider,
-      restart: () =>
-        Effect.gen(function* () {
-          yield* Effect.yieldNow;
-          yield* Effect.sync(() => controller.abort("SIGINT"));
-          return yield* Effect.die("continued after interrupt");
-        }),
+      restart: () => Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.never)),
     },
     createStandaloneRedactor("secrets"),
   );
-  const exit = await Effect.runPromiseExit(Effect.scoped(provider.restart(target)), { signal: controller.signal });
+  const running = Effect.runPromiseExit(provider.restart(target), { signal: controller.signal });
+  await started.promise;
+  controller.abort("SIGINT");
+  const exit = await running;
   if (!Exit.isFailure(exit)) throw new Error("Expected interruption");
   expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
 });
