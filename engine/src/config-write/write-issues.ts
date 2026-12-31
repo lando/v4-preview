@@ -1,11 +1,5 @@
-import {
-  HostApprovalRequiredError,
-  LandofileLoadError,
-  LandofileLoadFailure,
-  LandofileWriteValidationError,
-} from "@lando/sdk/errors";
+import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type ValidationIssue, type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
-import { Schema } from "effect";
 import { resolveSelector } from "./dot-path.ts";
 import { type ConfigSchemaName, configKeySummary } from "./key-schema.ts";
 import { writeValidationErrorFromIssues } from "./write-core.ts";
@@ -16,7 +10,7 @@ export interface DecodeAttempt {
   readonly issues: readonly ValidationIssue[];
 }
 
-export interface WriteIssueTarget {
+interface WriteIssueTarget {
   readonly file: string;
   readonly key: string;
   readonly path: ValidationIssuePath;
@@ -59,31 +53,6 @@ export const redactSerializationFailure = <E>(error: E, target: WriteIssueTarget
         message: "The value cannot be represented in the config YAML.",
       },
     ],
-  });
-};
-
-export const redactCandidateFailure = <E>(error: E, target: WriteIssueTarget) => {
-  // The approval items can contain candidate-supplied paths, environment names and Git coordinates.
-  if (
-    !(error instanceof LandofileLoadError) &&
-    !(error instanceof HostApprovalRequiredError) &&
-    !Schema.is(LandofileLoadFailure)(error)
-  )
-    return error;
-  const failures = error instanceof LandofileLoadError ? error.failures : [error];
-  return writeValidationErrorFromIssues({
-    file: target.file,
-    path: target.key,
-    issues: failures.map(({ _tag }) => ({
-      path: target.path,
-      reason: _tag,
-      message:
-        _tag === "HostApprovalRequiredError"
-          ? "Validating the supplied value requires project host approval."
-          : "The Landofile could not load with the supplied value.",
-    })),
-    remediation:
-      "Check the supplied value and any files it references, then retry the write. The file was left unchanged.",
   });
 };
 

@@ -13,6 +13,7 @@ import {
   appConfigUnset,
   type appConfigValidate,
 } from "../../src/operations/app-config-write.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import { RecipeOptionCheck } from "../../src/services/recipe-option-check.ts";
 import { approvedTypeScriptFixture } from "../_support/project-typescript-approval.ts";
 
@@ -66,6 +67,96 @@ test("a missing include from a file-sourced value does not disclose its path", a
   expect(result._tag).toBe("Failure");
   expect(JSON.stringify(result)).not.toContain("quiet-canary");
   expect(await Bun.file(localFile()).exists()).toBe(false);
+});
+
+test.each([
+  { file: ".lando.local.yml", content: "services: [oops\n", tag: "LandofileParseError" },
+  { file: ".lando.local.yml", content: "includes: [./existing-missing.yml]\n", tag: "LandofileIncludeError" },
+  {
+    file: ".lando.local.yml",
+    content: 'tooling: {external: {cmd: "make {{ sources.foo }}"}}\n',
+    tag: "NotImplementedError",
+  },
+  {
+    file: ".lando.base.ts",
+    content: 'export default { name: "base" };\n',
+    tag: "HostApprovalRequiredError",
+  },
+] as const)("a file-sourced edit retains an independent $tag", async ({ file, content, tag }) => {
+  const sibling = Bun.file(join(root, file));
+  await Bun.write(sibling, content);
+  const options = { cwd: root, key: "x-check", value: "benign-canary" };
+  const positional = await run(Effect.result(appConfigSet(options)));
+  const fromFile = await run(Effect.result(appConfigSet({ ...options, redactValue: true })));
+
+  expect(positional).toMatchObject({ _tag: "Failure", failure: { _tag: tag } });
+  if (positional._tag === "Failure" && positional.failure._tag === "HostApprovalRequiredError")
+    expect(positional.failure.items).toMatchObject([{ kind: "typescript", file: sibling.name }]);
+  expect(JSON.stringify(fromFile)).toEqual(JSON.stringify(positional));
+  expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
+  expect(await sibling.text()).toBe(content);
+});
+
+test("a candidate include failure does not erase an independent include failure", async () => {
+  await Bun.write(localFile(), "includes: [./existing-missing.yml]\n");
+  const result = await run(
+    Effect.result(
+      appConfigSet({
+        cwd: root,
+        key: "includes",
+        value: "[./candidate-canary.yml]",
+        type: "yaml",
+        redactValue: true,
+      }),
+    ),
+  );
+  expect(result._tag).toBe("Failure");
+  expect(JSON.stringify(result)).toContain("existing-missing.yml");
+  expect(JSON.stringify(result)).not.toContain("candidate-canary");
+  expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
+});
+
+test("an include's candidate-derived approval keeps app:trust guidance without the environment name", async () => {
+  const value = JSON.stringify([
+    {
+      source: "https://127.0.0.1:1/repo.git",
+      path: "fragment.yml",
+      version: "{{ env.CANARY_REF }}",
+    },
+  ]);
+  const result = await run(
+    appConfigSet({ cwd: root, key: "includes", value, type: "json", redactValue: true }).pipe(
+      Effect.provideService(HostExecutionDefaults, {
+        cwd: root,
+        env: { CANARY_REF: "main" },
+        platform: process.platform,
+      }),
+      Effect.result,
+    ),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "HostApprovalRequiredError",
+      items: [{ kind: "environment", detail: ["[redacted]"] }],
+      remediation: expect.stringContaining("lando app:trust"),
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("CANARY_REF");
+  expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
+});
+
+test("a no-op file-sourced set still masks the stored selection's diagnostic", async () => {
+  const value = '{{ { canarytask: { cmds: [{ cmd: "echo ok", defer: true }] } } }}';
+  const content = `name: canonical\ntooling: '${value}'\n`;
+  const canonical = Bun.file(join(root, ".lando.yml"));
+  await Bun.write(canonical, content);
+  const result = await run(
+    Effect.result(appConfigSet({ cwd: root, key: "tooling", value, type: "string", redactValue: true })),
+  );
+  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "NotImplementedError" } });
+  expect(JSON.stringify(result)).not.toContain("canarytask");
+  expect(await canonical.text()).toBe(content);
 });
 
 test.each([

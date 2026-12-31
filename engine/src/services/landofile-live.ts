@@ -26,17 +26,27 @@ import {
   buildTemplateEngineRegistry,
   renderLandofileTemplate as renderLandofileTemplatePackage,
 } from "@lando/landofile/template-render";
+import { AuthorizeProjectTypeScript } from "@lando/landofile/typescript-approval-content";
 import { RedactionService } from "@lando/redaction/service";
-import { mapFailures } from "@lando/sdk/command-result";
-import { Downloader, LandofileService, PathsService, ProcessRunner, StateStore } from "@lando/sdk/services";
-import { Context, Effect, Layer, Option, type Scope } from "effect";
+import { mapFailureCause } from "@lando/sdk/command-result";
+import {
+  Downloader,
+  LandofileService,
+  Logger,
+  PathsService,
+  ProcessRunner,
+  StateStore,
+} from "@lando/sdk/services";
+import { Cause, Context, Effect, Exit, Layer, Option, type Scope } from "effect";
 import * as HttpClient from "effect/http/HttpClient";
 import { landofileRuntimeInputs, landofileSourcePorts } from "../composition.ts";
+import { captureCommandWarnings } from "./command-warnings.ts";
 import { hostConfigReadPolicy } from "./config.ts";
 import { HostExecutionDefaults } from "./host-execution-context.ts";
 import {
   ReplacementPolicyDiagnostics,
-  redactReplacementPolicyFailure,
+  hasReplacementDiagnostics,
+  projectReplacementFailure,
 } from "./landofile-replacement-diagnostics.ts";
 
 const ReadOnlyLandofile = Context.Reference<boolean>("@lando/engine/ReadOnlyLandofile", {
@@ -165,9 +175,48 @@ export const validateLandofileReplacement = Effect.fnUntraced(function* (
   const inputs = yield* scopedLandofileRuntimeInputs;
   const diagnostics = yield* ReplacementPolicyDiagnostics;
   const validate = validateLandofileReplacementPackage(replacement, { ...inputs, overrides });
-  return yield* diagnostics === "redacted"
-    ? validate.pipe(mapFailures(redactReplacementPolicyFailure))
-    : validate;
+  if (diagnostics === undefined) return yield* validate;
+  return yield* validate.pipe(
+    Effect.catchCause((cause) =>
+      Effect.gen(function* () {
+        const { baseline, path } = diagnostics;
+        // This diagnostic replay may read the saved document, but may not run author or plugin code.
+        const comparison =
+          baseline !== undefined &&
+          cause.reasons.every(Cause.isFailReason) &&
+          cause.reasons.some(({ error }) => hasReplacementDiagnostics(error))
+            ? yield* captureCommandWarnings(
+                Effect.exit(
+                  validateLandofileReplacementPackage(
+                    { ...replacement, content: baseline },
+                    {
+                      ...inputs,
+                      overrides,
+                      readOnly: true,
+                      templates: { ...inputs.templates, modules: [] },
+                    },
+                  ).pipe(
+                    Effect.provideService(AuthorizeProjectTypeScript, undefined),
+                    Effect.updateContext((context: Context.Context<never>) => Context.omit(Logger)(context)),
+                  ),
+                ),
+              )
+            : undefined;
+        const failures =
+          comparison !== undefined &&
+          Exit.isFailure(comparison.value) &&
+          comparison.value.cause.reasons.every(Cause.isFailReason)
+            ? comparison.value.cause.reasons.map(({ error }) => error).filter(hasReplacementDiagnostics)
+            : [];
+        const { appRoot, targetFile } = replacement;
+        return yield* Effect.failCause(
+          mapFailureCause(cause, (error) =>
+            projectReplacementFailure(error, { appRoot, targetFile, path }, failures),
+          ),
+        );
+      }),
+    ),
+  );
 });
 
 export const acquireLandofileReplacement = (

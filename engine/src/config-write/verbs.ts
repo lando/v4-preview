@@ -135,7 +135,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           original: { text: source, tree },
           candidate: { text, tree: candidate.next },
           paths: [path, ...paths],
-          ...(input.redactValue && { redactDiagnosticsAt: issueTarget }),
+          ...(input.redactValue && { redactDiagnostics: { path, changed } }),
         },
         baseline,
       );

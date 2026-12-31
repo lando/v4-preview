@@ -1,6 +1,5 @@
 import { dirname } from "node:path";
 import { parseMinimalYaml } from "@lando/paths/yaml-min";
-import { mapFailures } from "@lando/sdk/command-result";
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { parseLandofile } from "@lando/sdk/landofile";
 import {
@@ -17,12 +16,7 @@ import { ReplacementPolicyDiagnostics } from "../services/landofile-replacement-
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import type { ConfigWriteAdvice } from "./write-advice.ts";
-import {
-  type WriteIssueTarget,
-  blockingIssues,
-  originalIssueSelector,
-  redactCandidateFailure,
-} from "./write-issues";
+import { blockingIssues, originalIssueSelector } from "./write-issues";
 
 export interface DocumentSyntax<E, R> {
   readonly policy: YamlReadPolicy;
@@ -88,18 +82,20 @@ export const validateWrite = Effect.fnUntraced(function* <
     readonly original: Revision;
     readonly candidate: Revision;
     readonly paths: readonly ValidationIssuePath[];
-    readonly redactDiagnosticsAt?: WriteIssueTarget;
+    readonly redactDiagnostics?: { readonly path: ValidationIssuePath; readonly changed: boolean };
   },
   baseline?: readonly ValidationIssue[],
 ) {
   const candidate = validateRevision(document, change.candidate, "candidate");
-  const { redactDiagnosticsAt } = change;
-  const evaluated = yield* captureCommandWarnings<D, E | LandofileWriteValidationError, R>(
-    redactDiagnosticsAt === undefined
+  const { redactDiagnostics } = change;
+  const evaluated = yield* captureCommandWarnings(
+    redactDiagnostics === undefined
       ? candidate
       : candidate.pipe(
-          Effect.provideService(ReplacementPolicyDiagnostics, "redacted"),
-          mapFailures((error) => redactCandidateFailure(error, redactDiagnosticsAt)),
+          Effect.provideService(ReplacementPolicyDiagnostics, {
+            path: redactDiagnostics.path,
+            ...(redactDiagnostics.changed ? { baseline: change.original.text } : {}),
+          }),
         ),
   );
   const decoded = evaluated.value;
