@@ -14,7 +14,6 @@ import {
   type AbsolutePath,
   type AppPlanBase,
   type AppRef,
-  type ContainerBringDownReceipt,
   type FileSyncSessionInfo,
   type ServiceShutdownObservation,
   isIdleRunStatus,
@@ -173,10 +172,6 @@ export const preflightStopApp = Effect.fnUntraced(function* (
     const inventory = yield* recordedSessionInventory(target.app, pending, { prior }).pipe(
       mapFailureErrors((cause) => acceleratedStartStopError(target.app, cause)),
     );
-    const retainedWriters =
-      applied !== undefined && pending.record.services !== undefined && runtimeState === "running"
-        ? mergeAppliedPlan(applied, pending.plan)
-        : undefined;
     const base = {
       provider,
       appliedFileSync: {
@@ -196,7 +191,7 @@ export const preflightStopApp = Effect.fnUntraced(function* (
           ...base,
           kind: "running" as const,
           absentServices: new Set<string>(),
-          ...(retainedWriters === undefined ? {} : { retainedWriters }),
+          retainedWriters: mergeAppliedPlan(applied, pending.plan),
         };
   }
   const ref = target.app;
@@ -285,29 +280,18 @@ export const runStopPlan = Effect.fnUntraced(function* (
     teardownPlan,
     foreignGroups,
   } = plan;
-  const quiesceRetained = provider.quiesceRetainedFileSync;
-  const retainedWriters = plan.kind === "running" ? plan.retainedWriters : undefined;
-  // Windows still removes the retained writers of an unfinished accelerated start before stopping, unless
-  // a session already failed: the drain below refuses then, and the containers must outlive that refusal.
-  let retainedRemoved: readonly ContainerBringDownReceipt[] = [];
-  if (
-    retainedWriters !== undefined &&
-    quiesceRetained !== undefined &&
-    sessions.every(({ status }) => status !== "errored")
-  ) {
-    const before = yield* provider.list({ app: teardownPlan.id, includeUnplanned: true });
-    yield* quiesceRetained(retainedWriters);
-    retainedRemoved = before.flatMap((row) =>
-      row.containerId !== undefined && Object.hasOwn(retainedWriters.services, row.service)
-        ? [{ service: row.service, containerId: row.containerId, action: "removed" as const }]
-        : [],
-    );
-  }
   // App workers retire only once the app's containers are proven stopped; a failed stop keeps them.
   const stopOutcome =
     plan.kind === "idle"
       ? yield* stopIdleApp(target, plan).pipe(Effect.as(undefined))
       : yield* provider.bringDown({ app: teardownPlan.id, plan: teardownPlan }, { containers: "stop" });
+  // Let the plan stop services in dependency order before checking for retained writers.
+  const quiesceRetained = provider.quiesceRetainedFileSync;
+  const retainedWriters = plan.kind === "running" ? plan.retainedWriters : undefined;
+  const retained =
+    retainedWriters === undefined || quiesceRetained === undefined
+      ? undefined
+      : yield* quiesceRetained({ plan: retainedWriters, containers: "stop" });
   const unplanned =
     plan.kind === "idle"
       ? undefined
@@ -332,6 +316,7 @@ export const runStopPlan = Effect.fnUntraced(function* (
   }
   const shutdownObservations: readonly ServiceShutdownObservation[] | undefined = mergeShutdownObservations(
     stopOutcome?.shutdownObservations,
+    retained?.shutdownObservations,
     unplanned?.shutdownObservations,
     foreignStopped?.shutdownObservations,
   );
@@ -339,8 +324,8 @@ export const runStopPlan = Effect.fnUntraced(function* (
     unplanned === undefined && foreignStopped === undefined
       ? undefined
       : mergeContainerReceipts(
-          retainedRemoved,
           stopOutcome === undefined || stopOutcome.kind === "no-op" ? undefined : stopOutcome.containers,
+          retained?.containers,
           unplanned?.containers,
           foreignStopped?.containers,
         );

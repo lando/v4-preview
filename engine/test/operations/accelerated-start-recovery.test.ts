@@ -71,6 +71,69 @@ test("retained start rejects changed mounts before helper or session mutation", 
   expect(harness.sessions.map(({ ref }) => String(ref))).toEqual(["old"]);
 });
 
+test.each(["stopped", "absent"] as const)(
+  "first-start stop forwards the retained writer's %s receipt and shutdown facts",
+  async (action) => {
+    const service = web.name;
+    const identity = { appId: app.id, providerId: acceleratedPlan.provider, service, containerId: "cid-web" };
+    const observation =
+      action === "stopped"
+        ? { ...identity, status: "exited" as const, exitCode: 42 }
+        : { ...identity, status: "unknown" as const, reason: "container-absent" as const };
+    const receipt =
+      action === "stopped"
+        ? { service, containerId: identity.containerId, action, stopRequest: { elapsedMs: 31 } }
+        : { service, action };
+    const order: string[] = [];
+    const harness = await Effect.runPromise(
+      recoveryHarness({
+        appliedState: "unknown",
+        harnessOptions: {
+          resolveTeardownEvidence: () => Effect.succeed({ kind: "absent" }),
+          quiesceRetainedFileSync: ({ containers }) =>
+            Effect.sync(() => {
+              order.push("retained");
+              expect(containers).toBe("stop");
+              return {
+                preparedVolumeNames: [session.target.name],
+                containers: [receipt],
+                shutdownObservations: [observation],
+              };
+            }),
+          providerOverrides: {
+            getStatus: Effect.succeed({ state: "running" }),
+            bringDown: () =>
+              Effect.sync(() => {
+                order.push("planned");
+                return {
+                  kind: "stopped" as const,
+                  containers: [
+                    action === "stopped"
+                      ? { service, containerId: identity.containerId, action: "already-stopped" as const }
+                      : { service, action: "absent" as const },
+                  ],
+                };
+              }),
+          },
+        },
+      }),
+    );
+    const result = await Effect.runPromise(stopApp({}, target).pipe(Effect.provide(harness.layer)));
+    expect(order).toEqual(["planned", "retained"]);
+    expect(result.containers).toEqual([receipt]);
+    expect(result.shutdownObservations).toEqual([observation]);
+    expect(result.servicesStopped).toEqual(action === "stopped" ? [service] : []);
+    expect(harness.calls).toContain("drain");
+    expect(harness.sessions.map(({ ref }) => String(ref))).toEqual(["old"]);
+
+    await Effect.runPromise(startApp({}, target).pipe(Effect.provide(harness.layer)));
+    expect(harness.sessions.map(({ ref }) => String(ref))).toEqual(["old"]);
+    expect(
+      await Effect.runPromise(readPendingAcceleratedStart(app).pipe(Effect.provide(harness.layer))),
+    ).toBeNull();
+  },
+);
+
 test.each(["stop", "restart", "rebuild"] as const)(
   "%s handles pending attempts without terminating history",
   async (operation) => {
@@ -160,6 +223,38 @@ test("resume keeps the same attempt and phase without mutating the old session",
   expect(before.pending?.attemptId).toBe(adopted.attemptId);
   expect(adopted.resumedFrom).toBe("apply-intent");
   expect(harness.calls).toEqual([]);
+});
+
+test("retained destroy reports the writer it removed before disposing sync targets", async () => {
+  const receipt = { service: web.name, containerId: "cid-web", action: "removed" } as const;
+  const observation = {
+    appId: app.id,
+    providerId: acceleratedPlan.provider,
+    service: web.name,
+    containerId: receipt.containerId,
+    status: "exited",
+    exitCode: 17,
+  } as const;
+  const harness = await Effect.runPromise(
+    recoveryHarness({
+      appliedState: "unknown",
+      harnessOptions: {
+        quiesceRetainedFileSync: ({ containers }) =>
+          Effect.sync(() => {
+            expect(containers).toBe("remove");
+            return {
+              preparedVolumeNames: [session.target.name],
+              containers: [receipt],
+              shutdownObservations: [observation],
+            };
+          }),
+      },
+    }),
+  );
+  const result = await Effect.runPromise(destroyApp({}, target).pipe(Effect.provide(harness.layer)));
+  expect(result.containers).toEqual([receipt]);
+  expect(result.shutdownObservations).toEqual([observation]);
+  expect(result.servicesDestroyed).toContain(web.name);
 });
 
 test("retained destroy drains before session and target disposal", async () => {
