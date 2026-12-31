@@ -153,6 +153,13 @@ export const FileSyncQuiesceResult = Schema.Struct({
 }).annotate({ description: "Shutdown facts from quiescing file sync writers, without deleting app data." });
 export type FileSyncQuiesceResult = typeof FileSyncQuiesceResult.Type;
 
+/** Verified sync volumes and the actions taken on their writers. */
+export const RetainedFileSyncQuiescence = Schema.Struct({
+  ...FileSyncQuiesceResult.fields,
+  preparedVolumeNames: Schema.Array(Schema.String),
+});
+export type RetainedFileSyncQuiescence = typeof RetainedFileSyncQuiescence.Type;
+
 export const BringDownOutcome = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("stopped").annotate({
