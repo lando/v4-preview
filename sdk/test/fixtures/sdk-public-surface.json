@@ -2858,6 +2858,7 @@
       "encodePanelRequest",
       "encodePanelView",
       "encodeReadyResponse",
+      "inspectTemplateDataContributions",
       "makeAppPlanFixture",
       "makeAppliedAppPlanFixture",
       "makeConfigTranslatorContractSuite",

@@ -369,6 +369,10 @@ For CLI and MCP publication attempts, telemetry records the source kind (bundled
 | `contributes.templateChoices` | Choice sources: `{ id, module, summary }` returning bounded choices for a question. |
 | command `templateStepAllowed` | A plugin command descriptor MAY opt in to being called from a `command` step. |
 
+**Authoring tests.** `inspectTemplateDataContributions` from `@lando/sdk/test` reads a parsed package fixture with the installed loader's `landoPlugin` field. It checks that the package and manifest agree on the npm name and exact version. Template and recipe ids must be valid source ids and unique across both lists. Each path must be a portable relative directory, and a recipe directory ends in its id. Summaries follow the reviewed index display rules. The result gives the declared package identity, kind, id, path, summary and proposed `plugin:<plugin>/<id>` locator. Invalid fixtures fail with `ContractFailure` without echoing authored values.
+
+The helper reads no files and imports no plugin modules. A declaration proves neither installation nor trust. Until the loader supports these contributions, use them only in test fixtures. The runtime rejects both keys.
+
 Plugin step kinds and commands run as trusted host code. Apart from installing a required plugin the user approves (§23.10), they are the only way a template causes host work. Every implementation MUST pass the template-step contract suite (§13.1). A step kind MUST report what it will do through `plan`, and MUST NOT run anything in `plan`.
 
 ### 23.15 Persistence

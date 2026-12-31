@@ -79,4 +79,5 @@ export {
 export * from "./service-contract.ts";
 export * from "./snapshot-participant-contract.ts";
 export * from "./state-store-contract.ts";
+export { inspectTemplateDataContributions } from "./template-data-contract.ts";
 export { yamlRoundTripCorpus, yamlRoundTripRecord } from "./yaml-round-trip-corpus.ts";
