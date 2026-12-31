@@ -3,11 +3,37 @@ import { access, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFi
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { Effect } from "effect";
-import { makeInertGitHost } from "../src/inert-git.ts";
+import { Effect, Stream } from "effect";
+import { type InertGitHost, makeInertGitHost } from "../src/inert-git.ts";
 import { hostGitRunner } from "./support.ts";
 
 const shellWord = (path: string) => `'${path.split(sep).join("/").replaceAll("'", "'\\''")}'`;
+
+/** The same host, counting the Git processes it starts. */
+export const countingHost = (host: InertGitHost) => {
+  let processes = 0;
+  const allocationLimits: string[] = [];
+  const { runner } = host;
+  const counted: InertGitHost = {
+    ...host,
+    runner: {
+      ...runner,
+      run: (request) =>
+        Effect.suspend(() => {
+          processes++;
+          const limit = request.env?.GIT_ALLOC_LIMIT;
+          if (limit !== undefined) allocationLimits.push(limit);
+          return runner.run(request);
+        }),
+      streamWithExit: (request) =>
+        Stream.suspend(() => {
+          processes++;
+          return runner.streamWithExit(request);
+        }),
+    },
+  };
+  return { host: counted, processes: () => processes, allocationLimits };
+};
 
 const fixture = async (root: string) => {
   const home = join(root, "home");
@@ -26,7 +52,8 @@ const fixture = async (root: string) => {
       makeInertGitHost({ runner: hostGitRunner(), environment, stagingDirectory: stage, privateFileAccess }),
     ).pipe(Effect.provide(PrivateFileAccessService.layer)),
   );
-  const git = (cwd: string, ...args: readonly string[]) => {
+  const git = (cwd: string, ...args: readonly string[]) => gitWith("", cwd, ...args);
+  const gitWith = (stdin: string, cwd: string, ...args: readonly string[]) => {
     const result = Bun.spawnSync(
       [
         "git",
@@ -38,7 +65,7 @@ const fixture = async (root: string) => {
         "commit.gpgSign=false",
         ...args,
       ],
-      { cwd, env: environment },
+      { cwd, env: environment, stdin: Buffer.from(stdin) },
     );
     if (!result.success) throw new Error(`fixture git ${args.join(" ")}: ${result.stderr.toString()}`);
     return result.stdout.toString().trimEnd();
@@ -136,7 +163,7 @@ const fixture = async (root: string) => {
       await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
     };
   };
-  return { root, home, xdg, stage, host, git, init, file, commit, hostile };
+  return { root, home, xdg, stage, host, git, gitWith, init, file, commit, hostile };
 };
 
 export const withGitFixture = async (

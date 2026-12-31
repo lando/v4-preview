@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import type { ProcessStreamEvent } from "@lando/sdk/services";
 import { Effect, Stream } from "effect";
-import { completeCommit } from "./commits.ts";
+import { completeCommits } from "./commits.ts";
 import { openWorktreeView } from "./git-view.ts";
 import {
   type InertGitHost,
@@ -18,11 +18,13 @@ import {
 import { repositoryError } from "./repository-error.ts";
 import type { PinnedGit } from "./worktree-pin.ts";
 
-export const transferRef = "refs/lando/transfer";
+export const transferRef = (at: number) => `refs/lando/transfer/${at}`;
 export const byteLimit = (bytes: number) => Number.isSafeInteger(bytes) && bytes >= 0;
 
 // Looking up loose objects can allocate a 1 MiB Git memory-pool block even for a tiny pack.
 const minimumPackAllocationBytes = 1024 * 1024;
+// Git for Windows reads the limit into 32 bits and stops at a larger one.
+const maximumAllocationLimit = 2 ** 32 - 1;
 
 export const discardPayload = (path: string) =>
   gitFs(() => rm(path, { force: true }), "Could not discard the incomplete Git payload.").pipe(Effect.ignore);
@@ -46,7 +48,7 @@ export const stageBundle = Effect.fnUntraced(function* (
 
 const bundleHeader = Effect.fnUntraced(function* (
   payload: { readonly path: string; readonly bytes: number },
-  expected: { readonly commit: string; readonly format: "sha1" | "sha256" },
+  expected: { readonly commits: readonly string[]; readonly format: "sha1" | "sha256" },
 ) {
   const limit = Math.min(1024 * 1024, payload.bytes);
   const bytes = yield* gitFs(
@@ -66,16 +68,17 @@ const bundleHeader = Effect.fnUntraced(function* (
   const blank = bytes.indexOf("\n\n");
   const invalid = repositoryError(
     "invalid-bundle",
-    "The bundle does not advertise exactly the requested commit and transfer ref.",
+    "The bundle does not advertise exactly the requested commits and transfer refs.",
   );
   if (blank < 0 || !bytes.subarray(blank + 2, blank + 6).equals(Buffer.from("PACK"))) return yield* invalid;
   const [signature, ...lines] = bytes.subarray(0, blank).toString("latin1").split("\n");
   if (signature === "# v3 git bundle") {
     if (lines.shift() !== `@object-format=${expected.format}`) return yield* invalid;
   } else if (signature !== "# v2 git bundle" || expected.format !== "sha1") return yield* invalid;
-  if (lines.pop() !== `${expected.commit} ${transferRef}`) return yield* invalid;
+  const advertised = expected.commits.map((commit, at) => `${commit} ${transferRef(at)}`);
+  if (lines.splice(-advertised.length).join("\n") !== advertised.join("\n")) return yield* invalid;
   const prerequisites = new Set<string>();
-  const length = expected.commit.length;
+  const length = expected.format === "sha256" ? 64 : 40;
   for (const line of lines) {
     const id = line.slice(1, length + 1);
     if (!line.startsWith("-") || line[length + 1] !== " " || !oid(id) || prerequisites.has(id))
@@ -91,32 +94,29 @@ export const completePack = Effect.fnUntraced(function* (
   input: {
     readonly path: string;
     readonly bytes: number;
-    readonly commit: string;
+    readonly commits: readonly [string, ...string[]];
     readonly maxExpandedBytes: number;
   },
 ) {
   const format = repo.objectFormat;
-  if (input.commit.length !== (format === "sha256" ? 64 : 40))
+  if (input.commits.some(({ length }) => length !== (format === "sha256" ? 64 : 40)))
     return yield* repositoryError(
       "invalid-bundle",
-      "The advertised commit does not match the repository's object format.",
+      "An advertised commit does not match the repository's object format.",
     );
-  const header = yield* bundleHeader(input, { commit: input.commit, format });
-  const view = yield* openWorktreeView(host, repo, { head: input.commit });
-  for (const prerequisite of header.prerequisites) {
-    if (!(yield* completeCommit(view.git, prerequisite)))
-      return yield* repositoryError(
-        "base-missing",
-        "A bundle prerequisite is not present with all its files.",
-      );
-  }
+  const header = yield* bundleHeader(input, { commits: input.commits, format });
+  const view = yield* openWorktreeView(host, repo, { head: input.commits[0] });
+  if (!(yield* completeCommits(view.git, header.prerequisites)))
+    return yield* repositoryError("base-missing", "A bundle prerequisite is not present with all its files.");
   const packGit = repo.git({
     GIT_DIR: view.dir,
     GIT_WORK_TREE: repo.pin.root,
     XDG_CONFIG_HOME: join(view.dir, "xdg"),
     GIT_ALTERNATE_OBJECT_DIRECTORIES: alternateObjects(repo.pin.commonDir),
     GIT_INDEX_FILE: join(view.dir, "index"),
-    GIT_ALLOC_LIMIT: String(Math.max(minimumPackAllocationBytes, input.maxExpandedBytes)),
+    ...(input.maxExpandedBytes > maximumAllocationLimit
+      ? {}
+      : { GIT_ALLOC_LIMIT: String(Math.max(minimumPackAllocationBytes, input.maxExpandedBytes)) }),
   });
   const packed = yield* packGit.run(
     [
@@ -139,8 +139,10 @@ export const completePack = Effect.fnUntraced(function* (
     return yield* gitExitError(packed, "Git exceeded the quarantine pack allocation limit.", "too-large");
   if (
     packed.exitCode !== 0 &&
-    /unresolved delta|did not receive expected object|could not find/i.test(packed.stderr) &&
-    header.prerequisites.length !== 0
+    ((header.prerequisites.length !== 0 &&
+      /unresolved delta|did not receive expected object|could not find/i.test(packed.stderr)) ||
+      // Git compares an object it receives with the one the repository has.
+      /cannot read existing object|(?:loose|packed) object .+ is corrupt/.test(packed.stderr))
   )
     return yield* gitExitError(
       packed,
@@ -166,10 +168,10 @@ export const completePack = Effect.fnUntraced(function* (
     if (expanded > input.maxExpandedBytes)
       return yield* repositoryError("too-large", "The expanded Git bundle exceeds the byte limit.");
   }
-  if (!(yield* completeCommit(view.git, input.commit)))
+  if (!(yield* completeCommits(view.git, input.commits)))
     return yield* repositoryError(
       "invalid-bundle",
-      "The advertised commit is not present with all its files.",
+      "An advertised commit is not present with all its files.",
     );
   // Prove new history without requiring the receiver to have history behind its prerequisites.
   const connectivity = yield* gitBytes(view.git, [
@@ -177,7 +179,7 @@ export const completePack = Effect.fnUntraced(function* (
     "--objects",
     "--no-object-names",
     "--missing=print",
-    input.commit,
+    ...input.commits,
     "--not",
     ...header.prerequisites,
     "--",

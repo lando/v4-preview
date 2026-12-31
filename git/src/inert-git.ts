@@ -126,6 +126,10 @@ export const stagePath = (host: InertGitHost, kind: "session" | "bundle" | "patc
 
 const redactDiagnostic = createRedactor("secrets").redactString;
 
+/** What Git says last, after the line that names the object and its fault. */
+const gitSummary =
+  /^(?:fatal|error): (?:fsck error in packed object|revision walk setup failed|pack-objects died)$/u;
+
 export const gitExitError = (
   result: { readonly stderr: string; readonly exitCode: number | undefined },
   message: string,
@@ -134,7 +138,7 @@ export const gitExitError = (
   const lines = Bun.stripANSI(result.stderr).split(/\r\n?|\n/u);
   const meaningful = lines
     .map((line) => line.replace(/[\p{Cc}\p{Cf}]/gu, "").trim())
-    .filter((line) => line.length !== 0 && !line.startsWith("hint:"));
+    .filter((line) => line !== "" && !line.startsWith("hint:") && !gitSummary.test(line));
   const hostFailure = meaningful.findLast((line) =>
     /(?:no space left on device|disk quota exceeded|read-only file system|permission denied|input\/output error)/iu.test(
       line,
@@ -212,6 +216,8 @@ export const openInertGit = Effect.fnUntraced(function* (host: InertGitHost) {
         "-c",
         "core.commitGraph=false",
         "-c",
+        "core.warnAmbiguousRefs=false",
+        "-c",
         "maintenance.auto=false",
         "-c",
         "gc.auto=0",
@@ -281,6 +287,25 @@ export const gitBytes = Effect.fnUntraced(function* (
   if (result.exitCode !== 0 || result.stderr !== "")
     return yield* gitExitError(result, "Git could not verify all the requested data.", reason);
   return Buffer.concat(chunks, result.bytes);
+});
+
+/** Read output of any size one line at a time. Ids and ref names only: the text is decoded as Latin-1. */
+export const gitLines = Effect.fnUntraced(function* (
+  git: Git,
+  args: readonly string[],
+  input: Input,
+  onLine: (line: string) => void,
+) {
+  let rest = "";
+  const result = yield* drain(git.stream(args, input), Number.POSITIVE_INFINITY, (chunk) =>
+    Effect.sync(() => {
+      const lines = (rest + Buffer.from(chunk).toString("latin1")).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) onLine(line);
+    }),
+  );
+  if (result.exitCode !== 0 || result.stderr !== "")
+    return yield* gitExitError(result, "Git could not verify all the requested data.");
 });
 
 export const writeGitPayload = Effect.fnUntraced(function* (

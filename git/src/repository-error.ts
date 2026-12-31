@@ -21,6 +21,8 @@ export class GitRepositoryError extends Schema.TaggedError<GitRepositoryError>()
   message: Schema.String,
   remediation: Schema.NonEmptyString,
   paths: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Which of the two repositories of a fetch the error is about. */
+  side: Schema.optionalKey(Schema.Literals(["workspace", "project"])),
 }) {}
 
 const remedies = {

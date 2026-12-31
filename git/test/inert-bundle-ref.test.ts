@@ -6,7 +6,7 @@ import { ProcessExecError } from "@lando/sdk/errors";
 import { Deferred, Effect, Exit, Fiber } from "effect";
 import { createGitBundle, quarantineGitBundle } from "../src/bundle.ts";
 import type { InertGitHost } from "../src/inert-git.ts";
-import { setWorkspaceRef } from "../src/ref-mutation.ts";
+import { setWorkspaceRefs } from "../src/ref-mutation.ts";
 import { pinGitWorktree } from "../src/worktree-pin.ts";
 import { withGitFixture } from "./inert-fixture.ts";
 
@@ -18,7 +18,7 @@ const ref = "refs/lando/workspaces/incoming";
 
 describe.skipIf(Bun.which("git") === null)("inert Git bundle ref import", () => {
   test.each(["missing", "error", "interrupted", "concurrent move"] as const)(
-    "compensates after tip verification: %s",
+    "rolls a published ref back only when its commit proves incomplete: %s",
     (failure) =>
       withGitFixture(async (f) => {
         const source = await f.init("source");
@@ -34,7 +34,6 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundle ref import", () => 
         const from = await run(pinGitWorktree(f.host, source));
         const to = await run(pinGitWorktree(f.host, target));
         const checking = Deferred.makeUnsafe<void>();
-        const expected = `${commit}^{commit}`;
         let published = false;
         const runner: InertGitHost["runner"] = f.host.runner;
         const host: InertGitHost = {
@@ -43,15 +42,13 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundle ref import", () => 
             ...runner,
             run: (request) => {
               if (request.args.includes("update-ref")) published = true;
-              if (!published || !request.args.includes(expected)) return runner.run(request);
+              if (failure === "concurrent move" && published && request.args.includes("--objects"))
+                f.git(target, "update-ref", ref, concurrent);
+              if (!published || !request.args.includes("--objects")) return runner.run(request);
               switch (failure) {
                 case "missing":
-                  return runner.run({
-                    ...request,
-                    args: request.args.map((arg) =>
-                      arg === expected ? `${"0".repeat(commit.length)}^{commit}` : arg,
-                    ),
-                  });
+                case "concurrent move":
+                  return runner.run({ ...request, stdin: `${"0".repeat(commit.length)}\n` });
                 case "error":
                   return Effect.fail(
                     new ProcessExecError({
@@ -61,46 +58,47 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundle ref import", () => 
                     }),
                   );
                 case "interrupted":
-                case "concurrent move":
                   return Deferred.succeed(checking, undefined).pipe(Effect.andThen(Effect.never));
               }
             },
           },
         };
-        const interrupt = failure === "interrupted" || failure === "concurrent move";
         const importBundle = Effect.scoped(
           Effect.gen(function* () {
-            const bundle = yield* createGitBundle(f.host, from, { commit, have: [], maxBytes: 65536 });
+            const bundle = yield* createGitBundle(f.host, from, {
+              commits: [commit],
+              have: [],
+              maxBytes: 65536,
+            });
             if (bundle.transfer !== "bundle") throw new Error("Expected a bundle");
             const verified = yield* quarantineGitBundle({
               host,
               pin: to,
               bundle: Bun.file(bundle.path).stream(),
-              commit,
+              commits: [commit],
               sha256: bundle.sha256,
               maxBytes: bundle.bytes,
               maxExpandedBytes: 65536,
             });
-            yield* verified.import(ref);
+            yield* verified.import([{ ref, commit, expected: expectedOld }]);
           }),
         );
-        if (interrupt) {
+        if (failure === "interrupted") {
           const fiber = Effect.runFork(importBundle);
           try {
             await run(Deferred.await(checking).pipe(Effect.timeout("20 seconds")));
             expect(f.git(target, "rev-parse", ref)).toBe(commit);
-            if (failure === "concurrent move") f.git(target, "update-ref", ref, concurrent, commit);
           } finally {
             await run(Fiber.interrupt(fiber));
           }
           expect(Exit.hasInterrupts(await run(Fiber.await(fiber)))).toBe(true);
         } else {
           await expect(run(importBundle)).rejects.toMatchObject({
-            reason: failure === "missing" ? "incomplete-history" : "git-failed",
+            reason: failure === "error" ? "git-failed" : "incomplete-history",
           });
         }
         expect(f.git(target, "for-each-ref", "--format=%(objectname)", ref)).toBe(
-          failure === "concurrent move" ? concurrent : (expectedOld ?? ""),
+          { missing: "", error: commit, interrupted: commit, "concurrent move": concurrent }[failure],
         );
       }),
   );
@@ -142,7 +140,7 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundle ref import", () => 
           switch (layout) {
             case "main":
             case "linked":
-              await run(setWorkspaceRef({ host: f.host, pin, ref, commit }));
+              await run(setWorkspaceRefs(f.host, pin, [{ ref, commit, expected: undefined }]));
               expect(f.git(repo, "for-each-ref", "--format=%(objectname)", ref)).toBe(commit);
               return;
             case "compacted meanwhile": {
@@ -160,7 +158,7 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundle ref import", () => 
               };
               const spy = spyOn(fs, "readFile").mockImplementation(readList as typeof read);
               try {
-                await run(setWorkspaceRef({ host: f.host, pin, ref, commit }));
+                await run(setWorkspaceRefs(f.host, pin, [{ ref, commit, expected: undefined }]));
               } finally {
                 spy.mockRestore();
               }
@@ -189,14 +187,18 @@ describe.skipIf(Bun.which("git") === null)("inert Git bundle ref import", () => 
               f.git(repo, "config", "--file", nativeConfig, "include.path", include);
               f.git(repo, "config", "--file", nativeConfig, "extensions.refstorage", `reftable://${outside}`);
               // Git versions that do not know this form refuse to run in the repository at all.
-              await expect(run(setWorkspaceRef({ host: f.host, pin, ref, commit }))).rejects.toMatchObject({
+              await expect(
+                run(setWorkspaceRefs(f.host, pin, [{ ref, commit, expected: undefined }])),
+              ).rejects.toMatchObject({
                 reason: expect.stringMatching(/^(?:unsupported-layout|git-failed)$/u),
               });
               await expect(access(outside)).rejects.toMatchObject({ code: "ENOENT" });
               return;
             }
           }
-          await expect(run(setWorkspaceRef({ host: f.host, pin, ref, commit }))).rejects.toMatchObject({
+          await expect(
+            run(setWorkspaceRefs(f.host, pin, [{ ref, commit, expected: undefined }])),
+          ).rejects.toMatchObject({
             reason: redirected ? "git-redirected" : "unsupported-layout",
           });
         }),
