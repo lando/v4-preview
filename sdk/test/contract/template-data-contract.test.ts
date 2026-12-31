@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PluginManifest } from "@lando/sdk/schema";
+import { PluginManifest, decodeTemplateDataPackage } from "@lando/sdk/schema";
 import { ContractFailure, inspectTemplateDataContributions } from "@lando/sdk/test";
 import { Effect, Result, Schema } from "effect";
 
@@ -164,5 +164,46 @@ describe("inspectTemplateDataContributions", () => {
     const options = { onExcessProperty: "error" } as const;
     expect(Result.isSuccess(decode(manifest, options))).toBe(true);
     expect(Result.isFailure(decode({ ...manifest, contributes }, options))).toBe(true);
+  });
+});
+
+describe("decodeTemplateDataPackage", () => {
+  test("projects identity, flags and inert declarations", async () => {
+    const fixture = packageJson({ templates: [template] });
+    const decoded = await Effect.runPromise(decodeTemplateDataPackage(fixture));
+    expect(decoded).toEqual({
+      ...identity,
+      enabled: true,
+      bundled: false,
+      dataOnly: true,
+      contributions: [
+        {
+          ...template,
+          kind: "template",
+          pluginName: identity.name,
+          version: identity.version,
+          locator: "plugin:@fixture/catalog/starter",
+        },
+      ],
+    });
+  });
+
+  test.each([
+    ["entry", { entry: "./synthetic.js" }],
+    ["subscribers", { subscribers: [] }],
+    ["app features", { contributes: { templates: [template], appFeatures: ["synthetic"] } }],
+  ] as const)("marks manifests with %s as mixed and keeps authored flags", async (_label, fields) => {
+    const fixture = packageJson({ templates: [template] });
+    const decoded = await Effect.runPromise(
+      decodeTemplateDataPackage({
+        ...fixture,
+        landoPlugin: { ...fixture.landoPlugin, ...fields, enabled: false, bundled: true },
+      }),
+    );
+    expect(decoded.enabled).toBe(false);
+    expect(decoded.bundled).toBe(true);
+    expect(decoded.dataOnly).toBe(false);
+    expect(decoded).not.toHaveProperty("entry");
+    expect(decoded).not.toHaveProperty("subscribers");
   });
 });

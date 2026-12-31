@@ -231,6 +231,7 @@
     "./plugins/registry": "./src/plugins/registry.ts",
     "./plugins/selection": "./src/plugins/selection.ts",
     "./plugins/setup-flags": "./src/plugins/setup-flags.ts",
+    "./plugins/template-data": "./src/plugins/template-data.ts",
     "./plugins/trust-store": "./src/plugins/trust-store.ts",
     "./project-approval/authorize": "./src/project-approval/authorize.ts",
     "./project-approval/declined": "./src/project-approval/declined.ts",

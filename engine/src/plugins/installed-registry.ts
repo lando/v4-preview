@@ -77,6 +77,15 @@ export const inspectInstalledPluginRegistry = async (
       failures: [{ wholeRegistry: true, pluginId: "registry", pluginPath: pluginsRoot, metadataPath, cause }],
     };
   }
+  return inspectRegistryEntries(pluginsRoot, raw);
+};
+
+// Readers that pin the registry file themselves still use the installed registry's strict decoder.
+export const inspectRegistryEntries = (
+  pluginsRoot: string,
+  raw: Record<string, unknown>,
+): InstalledPluginRegistryInspection => {
+  const metadataPath = installedPluginRegistryPath(pluginsRoot);
   const registry: Record<string, InstalledPluginRegistryEntry> = {};
   const failures: InstalledPluginRegistryFailure[] = [];
   for (const [name, entry] of Object.entries(raw)) {

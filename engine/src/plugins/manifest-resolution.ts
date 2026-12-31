@@ -3,7 +3,7 @@ import { findAppRoot } from "@lando/landofile/discovery";
 import { canonicalJson } from "@lando/sdk/digest";
 import { Context, Effect } from "effect";
 import { loadInstalledPluginManifest } from "./installed-plugin-loader.ts";
-import { inspectInstalledPluginRegistry } from "./installed-registry.ts";
+import { type InstalledPluginRegistry, inspectInstalledPluginRegistry } from "./installed-registry.ts";
 import {
   CatalogDiagnostics,
   type PluginManifestEntry,
@@ -28,9 +28,17 @@ const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResol
   const sources: PluginManifestEntry[][] = [[...input.bundled]];
   const diagnostics = new CatalogDiagnostics();
   const matchedDisables = new Set<string>();
+  // Preserve the registration behind an owner decision for metadata-only readers.
+  // Keeping the decoded rows avoids rereading package manifests during inspection.
+  const registries: Array<{
+    readonly source: PluginManifestSource;
+    readonly path: string;
+    readonly entries: InstalledPluginRegistry;
+  }> = [];
   let manifestFailed = false;
   for (const directory of directories) {
     const inspection = yield* Effect.promise(() => inspectInstalledPluginRegistry(directory.path));
+    registries.push({ ...directory, entries: inspection.registry });
     for (const failure of inspection.failures) {
       if (!failure.wholeRegistry && disabled.has(failure.pluginId)) {
         matchedDisables.add(failure.pluginId);
@@ -94,6 +102,7 @@ const inspectPluginManifests = Effect.fnUntraced(function* (input: ManifestResol
     globalPlugins,
     matchedDisables,
     manifestFailed,
+    registries,
     ...diagnostics,
   };
 });
