@@ -165,6 +165,10 @@ test("rejects contradictory Bun counters and malformed reports without returning
     stdout.replace('skipped="0"', 'skipped="1"'),
     stdout.replace(`tests="${plan.files.length}"`, 'tests="0"'),
     stdout.replace(cases, `<testsuite tests="1" failures="0" skipped="0">${cases}</testsuite>`),
+    stdout.replace(
+      cases,
+      `<testsuite file="${plan.files[0]}" tests="${plan.files.length}" failures="0" skipped="0">${cases}</testsuite>`,
+    ),
     stdout.replace(" />", "><error>private-output</error></testcase>"),
     stdout.replace(" />", "><failure/><skipped/></testcase>"),
     stdout.replace(cases, `<!--${cases}-->`),

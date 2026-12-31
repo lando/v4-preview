@@ -132,7 +132,8 @@ export const assessScratchIsolation = (
 // Validate only the Bun unit-isolation format. Each suite counts all its descendants.
 function readReport(xml: string, files: readonly string[]) {
   const passedFiles = new Set<string>();
-  const suites: { tests: string; skipped: string; start: number; skips: number }[] = [];
+  const suites: { file: string | undefined; tests: string; skipped: string; start: number; skips: number }[] =
+    [];
   let count = 0;
   let skips = 0;
   let current: string | undefined;
@@ -141,6 +142,8 @@ function readReport(xml: string, files: readonly string[]) {
   try {
     const parser = new SaxesParser();
     parser.on("opentag", ({ name, attributes: a }) => {
+      const parentFile = suites.at(-1)?.file;
+      if (parentFile !== undefined && a.file !== undefined && a.file !== parentFile) invalid = true;
       if (name === "testsuites" || name === "testsuite") {
         const root = suites.length === 0;
         if (
@@ -152,7 +155,13 @@ function readReport(xml: string, files: readonly string[]) {
           (a.errors !== undefined && a.errors !== "0")
         )
           invalid = true;
-        suites.push({ tests: a.tests ?? "", skipped: a.skipped ?? "", start: count, skips });
+        suites.push({
+          file: a.file ?? parentFile,
+          tests: a.tests ?? "",
+          skipped: a.skipped ?? "",
+          start: count,
+          skips,
+        });
       } else if (
         name === "testcase" &&
         suites.length &&
