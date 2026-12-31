@@ -221,6 +221,17 @@ jobs:
         with:
           job-index: ${{ strategy.job-index }}
 
+      - name: Report advisory unit shard observation
+        if: ${{ success() && steps.unit-tests.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          # Best effort only. setup-ci starts its clock after checkout.
+          [[ $CI_JOB_STARTED_AT =~ ^[1-9][0-9]{9}$ ]] || exit 0
+          elapsed=$(( $(date +%s) - CI_JOB_STARTED_AT ))
+          if (( elapsed >= 0 && elapsed < 1380 )); then
+            timeout -k 2s 15s bun scripts/hybrid-ci.ts observe-hosted ${{ matrix.shard }}/4 2>/dev/null
+          fi
+
   process-signal-tests-darwin:
     needs: [selection]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'runtime' || needs.selection.outputs.profile == 'providers') }}

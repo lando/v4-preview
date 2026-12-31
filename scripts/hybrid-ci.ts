@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** Local shadow evidence only. No input to this program can certify a hosted job. */
+/** Shadow evidence only. No input to this program can certify a hosted job. */
 import { writeFileSync } from "node:fs";
 import { access, constants, lstat, mkdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -201,21 +201,116 @@ const checkEvidence = async (target: Plan, directory: string) => {
   return { result, started, elapsedMs };
 };
 
+type Summary = Awaited<ReturnType<typeof report>>;
+const observationLimit = 4096;
+const advisory = { advisory: true, hostedSuccessVerified: false, reusable: false };
+const runNumber = (value: unknown): value is string =>
+  typeof value === "string" && /^[1-9][0-9]{0,19}$/u.test(value);
+const isDigest = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+const fingerprint = (target: Plan) => digest(JSON.stringify(target.inputs));
+
+// Reconstruct every public field. Neither runner metadata nor arbitrary report
+// attributes are safe to copy to the Actions log.
+const observation = (
+  { inputs }: Plan,
+  runId: unknown,
+  attempt: unknown,
+  inputsDigest: unknown,
+  result: Summary,
+) => {
+  if (!runNumber(runId) || !runNumber(attempt) || !isDigest(inputsDigest))
+    throw new Refusal("invalid run context");
+  const { cases, skipped, caseDigest, xmlDigest } = result;
+  if (
+    !Number.isSafeInteger(cases) ||
+    cases < inputs.fileCount ||
+    !Number.isSafeInteger(skipped) ||
+    skipped < 0 ||
+    skipped > cases ||
+    !isDigest(caseDigest) ||
+    !isDigest(xmlDigest)
+  )
+    throw new Refusal("invalid case summary");
+  const { job, shard, command, source, fileCount, fileDigest } = inputs;
+  const summary = {
+    ...advisory,
+    state: "hosted-observation",
+    runId,
+    attempt,
+    job,
+    shard,
+    command,
+    source,
+    fileCount,
+    fileDigest,
+    inputsDigest,
+    result: { cases, skipped, caseDigest, xmlDigest },
+  };
+  if (Buffer.byteLength(JSON.stringify(summary)) + 1 > observationLimit)
+    throw new Refusal("oversized observation");
+  return summary;
+};
+
+export const hostedObservation = async (target: Plan, directory: string, env: NodeJS.ProcessEnv) => {
+  if (
+    env.GITHUB_ACTIONS !== "true" ||
+    env.GITHUB_REPOSITORY !== "lando/v4-preview" ||
+    env.GITHUB_WORKFLOW !== "ci" ||
+    env.GITHUB_JOB !== target.inputs.job ||
+    env.GITHUB_SHA !== target.inputs.source.commit
+  )
+    throw new Refusal("invalid hosted context");
+  return observation(
+    target,
+    env.GITHUB_RUN_ID,
+    env.GITHUB_RUN_ATTEMPT,
+    fingerprint(target),
+    await report(directory, target.files),
+  );
+};
+
+export const compareHosted = async (target: Plan, directory: string, file: string) => {
+  const local = await checkEvidence(target, directory);
+  const raw = JSON.parse((await readArtifact(file, observationLimit)).toString());
+  const reference = observation(target, raw.runId, raw.attempt, raw.inputsDigest, raw.result);
+  if (!isDeepStrictEqual(raw, reference)) throw new Refusal("invalid observation or shard mismatch");
+  const reasons = ["unverified hosted observation"];
+  if (reference.inputsDigest !== fingerprint(target)) reasons.push("job inputs mismatch");
+  return {
+    ...comparison(local.result, reference.result, reasons),
+    runId: reference.runId,
+    attempt: reference.attempt,
+  };
+};
+
 const main = async ([action, shard, first, second, ...extra]: string[]) => {
   if (
     !shard ||
     extra.length ||
     !(
-      (action === "plan" && !first) ||
+      ((action === "plan" || action === "observe-hosted") && !first && !second) ||
       (action === "capture" && first && !second) ||
-      (action === "compare" && first && second)
+      ((action === "compare" || action === "compare-hosted") && first && second)
     )
   )
-    throw new Refusal("usage: plan SHARD | capture SHARD NEW_DIR | compare SHARD LOCAL_DIR REFERENCE_DIR");
+    throw new Refusal(
+      "usage: plan SHARD | capture SHARD NEW_DIR | compare SHARD LOCAL_DIR REFERENCE_DIR | observe-hosted SHARD | compare-hosted SHARD LOCAL_DIR SUMMARY.json",
+    );
   const target = await plan(shard);
   if (action === "plan") return { state: "plan", ...target.inputs };
+  if (action === "observe-hosted") {
+    const dir = process.env[TEST_RESULTS_DIR_ENV];
+    if (!process.env.RUNNER_TEMP || dir !== join(process.env.RUNNER_TEMP, "lando-test-results"))
+      throw new Refusal("missing hosted results");
+    return hostedObservation(target, dir, process.env);
+  }
   if (action === "capture" && first) return capture(target, resolve(first));
   if (!first || !second) throw new Refusal("missing inputs");
+  if (action === "compare-hosted") {
+    process.exitCode = 1;
+    return compareHosted(target, first, second);
+  }
   const comparison = await compareEvidence(target, first, second);
   if (comparison.state !== "matching-observations") process.exitCode = 1;
   return comparison;
@@ -228,28 +323,31 @@ export const compareEvidence = async (target: Plan, first: string, second: strin
     : undefined;
   if (local.started === reference?.started) throw new Refusal("duplicate capture");
   const result = reference?.result ?? (await report(second, target.files));
-  const casesMatch = local.result.caseDigest === result.caseDigest;
-  const reasons = [];
-  if (!casesMatch) reasons.push("case mismatch");
-  if (local.result.skipped || result.skipped) reasons.push("skipped cases");
-  if (!reference) reasons.push("missing reference provenance");
   return {
-    state: !casesMatch
-      ? "incomparable"
-      : reasons.length
-        ? "matching-cases-incomplete"
-        : "matching-observations",
-    casesMatch,
-    reasons,
-    local: local.result,
-    reference: result,
+    ...comparison(local.result, result, reference ? [] : ["missing reference provenance"]),
     localMs: local.elapsedMs,
     referenceMs: reference?.elapsedMs,
   };
 };
 
+const comparison = (local: Summary, reference: Summary, limits: readonly string[]) => {
+  const casesMatch =
+    local.caseDigest === reference.caseDigest &&
+    local.cases === reference.cases &&
+    local.skipped === reference.skipped;
+  const reasons = [];
+  if (!casesMatch) reasons.push("case mismatch");
+  if (local.skipped || reference.skipped) reasons.push("skipped cases");
+  reasons.push(...limits);
+  const state = !casesMatch
+    ? "incomparable"
+    : reasons.length
+      ? "matching-cases-incomplete"
+      : "matching-observations";
+  return { state, casesMatch, reasons, local, reference };
+};
+
 if (import.meta.main) {
-  const advisory = { advisory: true, hostedSuccessVerified: false, reusable: false };
   try {
     console.log(JSON.stringify({ ...advisory, ...(await main(process.argv.slice(2))) }));
   } catch (error) {
