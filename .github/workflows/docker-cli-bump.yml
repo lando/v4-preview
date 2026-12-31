@@ -1,0 +1,34 @@
+name: docker-cli-bump
+
+on:
+  schedule:
+    - cron: '47 5 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: docker-cli-bump
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  bump:
+    uses: ./.github/workflows/_maintenance.yml
+    secrets:
+      LANDO_AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.LANDO_AUTOMATION_APP_PRIVATE_KEY }}
+    with:
+      name: docker-cli-bump
+      branch: automation/docker-cli-bump
+      owned-paths: plugins/file-sync-mutagen/src/docker-cli-pin.json plugins/file-sync-mutagen/docker-cli-versions.json
+      test-selection: docker-cli-bump
+      prepare: |
+        git show origin/main:plugins/file-sync-mutagen/src/docker-cli-pin.json > "$MAINT_STATE_DIR/baseline.json"
+        bun run update:docker-cli "$MAINT_STATE_DIR/baseline.json" > "$MAINT_STATE_DIR/docker-cli.md"
+      check-and-report: |
+        git diff --exit-code -- plugins/file-sync-mutagen/docker-cli-versions.json
+        printf '%s\n' "bump the private Windows Mutagen Docker CLI" > "$MAINT_TITLE_FILE"
+        cp "$MAINT_STATE_DIR/docker-cli.md" "$MAINT_BODY_FILE"

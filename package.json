@@ -124,6 +124,7 @@
     "codegen:php-msmtp-pins": "bun run scripts/build-php-msmtp-pins.ts",
     "codegen:github-actions-pins": "bun run scripts/build-github-actions-pins.ts",
     "codegen:tomcat-catalog": "bun run scripts/build-tomcat-catalog.ts",
+    "update:docker-cli": "bun run scripts/update-docker-cli.ts",
     "update:tomcat": "bun run scripts/update-tomcat.ts",
     "codegen:node-releases": "bun run scripts/build-node-releases.ts",
     "update:node-releases": "bun run scripts/update-node-releases.ts",

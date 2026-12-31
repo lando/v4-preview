@@ -645,9 +645,15 @@ The check adds the PHP `zip` extension to the stock PHP CLI image for every supp
 
 The daily `wp-cli-bump` workflow runs the same check on Linux x64 and Linux arm64 runners before it opens or updates the PR. A failure on either one blocks publication. The workflow does not auto-merge. A failed run changes nothing for apps, which keep installing the committed pin. If you see a `wp-cli-bump automation failure` issue, its quoted log shows which check failed; the linked run has the rest.
 
+## Refresh the private Windows Docker CLI
+
+Run `bun run update:docker-cli` with Bun and Info-ZIP's `unzip` on Linux. The updater reads the [Docker Official Images catalog](https://github.com/docker-library/docker/blob/master/versions.json) for stable Docker 29 on Windows x64. A major version change needs separate review. The updater checks the official download URL and archive SHA-256, then reads the single `docker/docker.exe` member and checks its Windows x64 executable header. It records the size and SHA-256 of both files in `plugins/file-sync-mutagen/src/docker-cli-pin.json`. Ordinary `bun run codegen:docker-cli-versions` regenerates the tool manifest offline.
+
+The daily `docker-cli-bump` workflow proposes only the pin and manifest. Run `bun run test:selection docker-cli-bump` to check the updater, provisioning and transport locally. Before merging, check that the Windows x64 native app lifecycle job reports accelerated Mutagen sync and shares files in both directions. The CLI stays in Lando's private `mutagen-docker` directory. System Docker and the Mutagen release pin are independent.
+
 ## Extend the internal maintenance workflows
 
-`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
+`.github/workflows/_maintenance.yml` and `scripts/ci-maintenance-pr.ts` provide the shared reusable workflow used by `tomcat-bump.yml`, `docker-cli-bump.yml`, `compose-vendor-bump.yml`, `node-releases-bump.yml`, `xdebug-bump.yml`, `php-extensions-bump.yml`, `wp-cli-bump.yml`, and `test-timings-refresh.yml`. It runs only on `main` and keeps one rolling PR per caller up to date with the caller's owned paths. The `Lando Maintenance` GitHub App, not `GITHUB_TOKEN`, pushes the branch and opens the PR, so each new head starts the PR's own `pull_request` CI without manual run approval, including the required `ci` check. The workflow never force-pushes or auto-merges.
 
 ### Know when a run publishes
 

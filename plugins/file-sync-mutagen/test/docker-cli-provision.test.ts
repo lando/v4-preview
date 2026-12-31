@@ -7,7 +7,7 @@ import { ToolExtractError, ToolInstallPathError, ToolManifestError } from "@land
 import { ToolManifest } from "@lando/sdk/schema";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Cause, Effect, Exit, Layer, Schema, Stream } from "effect";
-
+import pin from "../src/docker-cli-pin.json" with { type: "json" };
 import {
   DOCKER_CLI_EXECUTABLE_SHA256,
   DOCKER_CLI_EXECUTABLE_SIZE_BYTES,
@@ -89,20 +89,18 @@ const failure = <A, E>(exit: Exit.Exit<A, E>): E => {
 
 describe("private Docker CLI pins", () => {
   test("pin the official Windows x64 archive and isolated install path", () => {
-    expect(DOCKER_CLI_TOOL_MANIFEST.toolVersion).toBe("29.3.1");
+    expect(DOCKER_CLI_TOOL_MANIFEST.toolVersion).toBe(pin.version);
     expect(Object.keys(DOCKER_CLI_TOOL_MANIFEST.artifacts)).toEqual(["win32-x64"]);
     expect(DOCKER_CLI_TOOL_MANIFEST.artifacts["win32-x64"]).toMatchObject({
-      url: "https://download.docker.com/win/static/stable/x86_64/docker-29.3.1.zip",
-      sha256: "9de0daaed958062d2005e2766c856a6671dd95e6202e1ac801c569e22dff7edf",
-      sizeBytes: 46344787,
+      url: `https://download.docker.com/win/static/stable/x86_64/docker-${pin.version}.zip`,
+      sha256: pin.sha256,
+      sizeBytes: pin.sizeBytes,
       archive: "zip",
       member: "docker/docker.exe",
       installName: "mutagen-docker/docker.exe",
     });
-    expect(DOCKER_CLI_EXECUTABLE_SHA256).toBe(
-      "ae4b16d8f152c03db73a9c9e33f89874ec640bfe2128dbd776a172059c94280d",
-    );
-    expect(DOCKER_CLI_EXECUTABLE_SIZE_BYTES).toBe(42072064);
+    expect(DOCKER_CLI_EXECUTABLE_SHA256).toBe(pin.executableSha256);
+    expect(DOCKER_CLI_EXECUTABLE_SIZE_BYTES).toBe(pin.executableSizeBytes);
     expect(dockerCliInstallPath("/private/bin")).toBe("/private/bin/mutagen-docker/docker.exe");
     expect(dockerCliConfigDir("/private/bin")).toBe("/private/bin/mutagen-docker/config");
   });
