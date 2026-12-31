@@ -459,7 +459,7 @@ class FakeEngine:
         self.dir.cleanup()
 
 
-def run_apply(probe, plan, engine, helper=None, stdin_file=None, *, review=False, docker=False):
+def run_apply(probe, plan, engine, helper=None, stdin_file=None, *, review=False, docker=False, secret=None):
     with tempfile.NamedTemporaryFile("w", suffix=".json", dir=engine.dir.name, delete=False) as f:
         json.dump(plan, f)
         plan_path = f.name
@@ -469,6 +469,8 @@ def run_apply(probe, plan, engine, helper=None, stdin_file=None, *, review=False
     if docker:
         args.append("--docker")
     env = {**os.environ, "LANDO_PROVIDER_DEV_REVIEW_BUILD_SECRETS": "1" if review else "0"}
+    if secret is not None:
+        env["LANDO_PROVIDER_DEV_SECRET"] = secret
     return subprocess.run(args, capture_output=True, text=True, timeout=30, env=env)
 
 
@@ -1171,7 +1173,7 @@ def main():
         try:
             res = run_apply(probe, plan, engine)
             check("unresolved environment refuses apply before mutation",
-                  res.returncode == 1 and "UNRESOLVED requires binding resolution" in res.stderr and
+                  res.returncode == 1 and "unresolved environment" in res.stderr and
                   all(method == "GET" for method, _, _ in engine.requests)
                   and not [path for path in Path(plan["identity"]["dataRoot"]).rglob("*") if not path.is_dir()],
                   f"rc={res.returncode} err={res.stderr.strip()[:140]}")
@@ -1192,6 +1194,17 @@ def main():
             check("a replacement without its secret value leaves the running container",
                   first.returncode == 0 and changed.returncode == 1 and writes == [] and engine.running,
                   f"first={first.returncode} changed={changed.returncode} writes={writes} err={changed.stderr.strip()[:200]}")
+            # The probe hands over plain secrets only, so this delivery lacks the composed value.
+            plan["services"]["web"]["environment"]["COMPOSED"] = {
+                "_tag": "BoundText", "parts": ["token ", {"reference": "secret://env/UNRESOLVED", "encoding": "raw"}],
+            }
+            offset = len(engine.requests)
+            partial = run_apply(probe, plan, engine, secret="synthetic-token")
+            writes = [(method, path) for method, path, _ in engine.requests[offset:] if method != "GET"]
+            check("a delivery that lacks one value is refused while the container still runs",
+                  partial.returncode == 1 and "COMPOSED requires binding resolution" in partial.stderr
+                  and writes == [] and engine.running,
+                  f"rc={partial.returncode} writes={writes} err={partial.stderr.strip()[:200]}")
         finally:
             engine.close()
 

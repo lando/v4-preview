@@ -243,9 +243,28 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         .Err(_) => { std.sys.Stdio.eprintln("Could not verify build secret access."); return 1 },
                     }
                 } else { .None }
-                let prepared = match try provider_runtime.prepare(engine, locked, desired, [], token, move access) {
-                    .Ok(value) => value,
-                    .Err(error) => return report_failure(action, error),
+                let prepared = match std.sys.Env.var("LANDO_PROVIDER_DEV_SECRET") {
+                    .Some(text) => {
+                        let waiting = match try provider_runtime.prepare_awaiting_secrets(engine, locked, desired, [], token, move access,
+                            Map.new<str, provider_runtime.RouteBindings>()) {
+                            .Ok(value) => value,
+                            .Err(error) => return report_failure(action, error),
+                        }
+                        let held = provider_runtime.no_secret_environment()
+                        for service in plan.services.values_view() {
+                            let values = Map.new<str, str>()
+                            for (key, value) in service.environment.entries() { if value is .SecretRef(_) { values.insert(key.clone(), text.clone()) } }
+                            held.bind(service.name, move values)
+                        }
+                        match try waiting.deliver(move held, token) {
+                            .Ok(value) => value,
+                            .Err(error) => return report_failure(action, error),
+                        }
+                    },
+                    .None => match try provider_runtime.prepare(engine, locked, desired, [], token, move access) {
+                        .Ok(value) => value,
+                        .Err(error) => return report_failure(action, error),
+                    },
                 }
                 if action == "prepare" {
                     std.sys.Stdio.write_out(std.bytes.of_str("{\"ok\":true}\n")) ?? ()
@@ -259,15 +278,6 @@ fn dispatch(action: str, engine: provider_runtime.CheckedEngine, executable: Opt
                         provider_runtime.stop(engine, locked, target, token)?
                     }
                     if stopped is .Err(error) { return report_failure("restart", error) }
-                }
-                if std.sys.Env.var("LANDO_PROVIDER_DEV_SECRET") is .Some(text) {
-                    let held = provider_runtime.no_secret_environment()
-                    for service in plan.services.values_view() {
-                        let values = Map.new<str, str>()
-                        for (key, value) in service.environment.entries() { if value is .SecretRef(_) { values.insert(key.clone(), text.clone()) } }
-                        held.bind(service.name, move values)
-                    }
-                    prepared.deliver(move held)
                 }
                 let report = match try provider_runtime.apply(locked, prepared, token) {
                     .Ok(value) => value,
