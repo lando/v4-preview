@@ -9,8 +9,6 @@ import { Effect, Option } from "effect";
 import { captureCommandWarnings, publishCommandWarnings } from "../services/command-warnings.ts";
 import { withReadOnlyLandofile } from "../services/landofile-live.ts";
 import { appConfigLint } from "./app-config-lint.ts";
-// TEMPORARY value-file diagnostic (see config-write-debug.ts).
-import { configWriteDebug } from "./config-write-debug.ts";
 
 /** The write already succeeded, so a slow lint gives up instead of holding the command open. */
 const LINT_BUDGET = "5 seconds";
@@ -25,6 +23,7 @@ interface SavedAppConfig {
   readonly changedPaths: readonly string[];
   /** Issues this command already reported. */
   readonly reported: readonly ValidationIssue[];
+  readonly redactValue?: boolean | undefined;
 }
 
 const findingKey = ({ path, message }: Pick<ValidationIssue, "path" | "message">) =>
@@ -51,24 +50,25 @@ const isSavedGitFinding = (file: string, finding: ConfigLintViolation) => {
 };
 
 const findingsWarning = (
-  file: string,
+  { file, redactValue }: SavedAppConfig,
   severity: "error" | "warning",
   findings: readonly ConfigLintViolation[],
 ) => {
   const total = findings.length;
   const count = `${total} ${severity}${total === 1 ? "" : "s"}`;
   const includesSavedGitFinding = findings.some((finding) => isSavedGitFinding(file, finding));
+  const remediation =
+    total > LISTED_FINDINGS
+      ? `Showing ${LISTED_FINDINGS} of ${total}. Run \`lando app:config:lint\` to see them all.`
+      : "Run `lando app:config:lint` to check again.";
   return {
     code: "LANDO_CONFIG_LINT_FINDINGS" as const,
     message:
       severity === "error"
         ? `Saved, but the app's configuration has ${count}. Until you fix ${total === 1 ? "it" : "them"}, the app won't start or the affected tasks won't run.`
         : `Saved. Config lint has ${count} about ${includesSavedGitFinding ? "the saved configuration" : "what you changed"}.`,
-    issues: findings.slice(0, LISTED_FINDINGS).map(toIssue),
-    remediation:
-      total > LISTED_FINDINGS
-        ? `Showing ${LISTED_FINDINGS} of ${total}. Run \`lando app:config:lint\` to see them all.`
-        : "Run `lando app:config:lint` to check again.",
+    ...(redactValue ? {} : { issues: findings.slice(0, LISTED_FINDINGS).map(toIssue) }),
+    remediation: redactValue ? "Run `lando app:config:lint` to see the findings." : remediation,
     context: { file, severity, total: String(total) },
   };
 };
@@ -80,24 +80,13 @@ const findingsWarning = (
  */
 export const warnSavedConfigFindings = Effect.fnUntraced(function* (saved: SavedAppConfig) {
   const registry = yield* Effect.serviceOption(PluginRegistry);
-  // TEMPORARY value-file diagnostic (see configWriteDebug).
-  configWriteDebug("lint-findings-entry", `registry=${Option.isSome(registry) ? "yes" : "no"}`);
   if (Option.isNone(registry)) return;
-  configWriteDebug("lint-findings-lint-start");
   const linted = yield* withReadOnlyLandofile(
     captureCommandWarnings(appConfigLint({ cwd: saved.root })),
   ).pipe(
     Effect.provideService(PluginRegistry, registry.value),
     Effect.timeoutOption(LINT_BUDGET),
     Effect.catchCause(() => Effect.succeedNone),
-  );
-  // TEMPORARY value-file diagnostic (see configWriteDebug): outcome=none
-  // means the lint timed out, failed, or was interrupted inside its budget.
-  configWriteDebug(
-    "lint-findings-lint-settled",
-    Option.isNone(linted)
-      ? "outcome=none"
-      : `outcome=linted violations=${linted.value.value.violations.length}`,
   );
   if (Option.isNone(linted)) return;
   const changed = new Set(saved.changedPaths);
@@ -114,10 +103,8 @@ export const warnSavedConfigFindings = Effect.fnUntraced(function* (saved: Saved
   const warnings = findings
     .filter((finding) => finding.severity === "warning" && (savedGit(finding) || atChange(finding)))
     .toSorted((a, b) => Number(savedGit(b)) - Number(savedGit(a)));
-  // TEMPORARY value-file diagnostic (see configWriteDebug).
-  configWriteDebug("lint-findings-exit", `errors=${errors.length} warnings=${warnings.length}`);
   yield* publishCommandWarnings([
-    ...(errors.length === 0 ? [] : [findingsWarning(saved.file, "error", errors)]),
-    ...(warnings.length === 0 ? [] : [findingsWarning(saved.file, "warning", warnings)]),
+    ...(errors.length === 0 ? [] : [findingsWarning(saved, "error", errors)]),
+    ...(warnings.length === 0 ? [] : [findingsWarning(saved, "warning", warnings)]),
   ]);
 });

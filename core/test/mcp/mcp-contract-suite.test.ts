@@ -298,9 +298,11 @@ describe("MCP contract suite — non-interactive prompt failure surfaces as stru
 describe("MCP contract suite — cancellation mid-call", () => {
   test("canceling an in-flight transport request interrupts the running command", async () => {
     let finalized = false;
+    const started = Promise.withResolvers<void>();
     const done = Promise.withResolvers<void>();
     const blocking = spec("app:exec", () =>
-      Effect.never.pipe(
+      Effect.sync(() => started.resolve()).pipe(
+        Effect.andThen(Effect.never),
         Effect.ensuring(
           Effect.sync(() => {
             finalized = true;
@@ -324,7 +326,7 @@ describe("MCP contract suite — cancellation mid-call", () => {
         .serve({ transport: "stdio" })
         .pipe(Effect.provideService(Stdio.Stdio, inmem.stdio), Effect.forkScoped);
       const id = yield* inmem.push({ toolId: "app:exec" });
-      yield* Effect.sleep("10 millis");
+      yield* Effect.promise(() => started.promise);
       yield* inmem.cancel(id);
       yield* Effect.promise(() => done.promise);
       const replies = yield* inmem.replies;
@@ -344,15 +346,14 @@ describe("MCP contract suite — concurrency cap", () => {
   test("serve never runs more than mcp.maxConcurrent commands at once", async () => {
     let active = 0;
     let maxActive = 0;
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
     const blocking = spec("app:exec", () =>
       Effect.gen(function* () {
         active += 1;
         maxActive = Math.max(maxActive, active);
-        yield* Effect.promise(() => gate);
+        started.resolve();
+        yield* Effect.promise(() => gate.promise);
         active -= 1;
         return {};
       }),
@@ -372,9 +373,11 @@ describe("MCP contract suite — concurrency cap", () => {
         .serve({ transport: "stdio", maxConcurrent: 1 })
         .pipe(Effect.provideService(Stdio.Stdio, inmem.stdio), Effect.forkScoped);
       for (let index = 0; index < 4; index += 1) yield* inmem.push({ toolId: "app:exec" });
+      yield* Effect.promise(() => started.promise);
+      // Time for a second command to start if the cap did not hold.
       yield* Effect.sleep("80 millis");
       const observedMax = maxActive;
-      release();
+      gate.resolve();
       while ((yield* inmem.replies).length < 4) yield* Effect.sleep("10 millis");
       const replies = yield* inmem.replies;
       yield* inmem.close;

@@ -38,7 +38,6 @@ test("the default state layer uses its runner for Windows advisory-lock ACLs", a
     );
     // Lock access is verified before publishing private data.
     expect(worker.requests.map(({ operation }) => operation)).toEqual(["enforce", "verify", "enforce"]);
-    // Persistent worker: one PowerShell process for all ACL operations.
     expect(worker.spawnCount()).toBe(1);
   } finally {
     await rm(root, { recursive: true, force: true });

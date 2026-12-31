@@ -82,7 +82,7 @@ If you are looking for a public surface or policy:
 | `EventService` operations and history | 03 | §11.1 |
 | Event payload schema family | 03 | §11.2 |
 | Subscriber priority, selectors, and factories | 03 | §11.3 |
-| Standard lifecycle sequence, hot-path events, and subscriber failures | 03 | §11.4 + §11.5 + §11.6 |
+| Standard lifecycle sequence, hot-path events, subscriber failures and `LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE` | 03 | §11.4 + §11.5 + §11.6 |
 | Replaceable abstractions, including endpoint declaration and route filter contributions | 04 | §4.2 |
 | Implementation selection precedence | 04 | §4.3 |
 | Plugin manifest contribution registration | 04 | §4.4 |
@@ -102,7 +102,7 @@ If you are looking for a public surface or policy:
 | Durable ownership manifest and verified teardown cleanup | 05 + 12 | §5.3.1 + §12.4.2 |
 | `AppPlan` and `ServicePlan` schema families; applied-state v1–v28 readers, v7-to-v8 `kind` migration, v9 `keepAlive` intent, v10 `RouteText` environments, v11 event-intent removal, v12 planned ports, v13 route-fact members, v14 optional database version intent, v15 `publicPort` and `scheme` members, v16 service dotenv intent, v17 plan-level `primaryService` replacing per-service `primary` flag, v18 `inline` mount members, v19 optional parked services (v17 and v18 frames decode unchanged, keeping `primaryService`), v20 bind `syncOwner` and `generated-job` file-sync reason, v21 `VolumeMountPlan.initialization` for provider fresh-volume root initialization, v22 required `ServicePlan.processUser` main-process identity projected from older records, v23 optional `ServicePlan.documentRoot`, v24 binary database version records, v25 optional `ServicePlan.keyValueEndpoint`, v26 optional `ServicePlan.secretFiles` and `ServicePlan.buildSecrets`, v27 `scratch-app` file-sync reason, v28 optional `imageVersion` and `imageId` on `ServicePlan.dataVersion.series` and a `ServiceDataMigration` upgrade policy, strict applied-map writers, newer-format protection on the stamp alone (`AppliedStateVersionError`), required contribution and registry inventory and targeted strict read | 05 | §5.3.1 + §5.5 + §5.5.2 |
 | Runtime-owned helper creation mount, logical/applied-plan exclusion, non-root cache permissions, and file-log delivery | 05 + 06 + 12 | §5.5 + §6.2.1 + §6.4 + §6.14.3 + §12.1 |
-| Environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
+| Assignment names (environment, labels, build arguments), environment values and executable-plan eligibility | 05 + 07 | §5.5.2 + §7.3.1 |
 | Engine liveness: pings behind slow requests and the `engine-liveness` failure | 05 | §5.7 |
 | Provider extensions and error family, including `AppliedStateVersionError`, `ServiceStartError.publishRefusal`, and `mapStreamCause` | 05 | §5.6 + §5.7 |
 | Bundled providers (managed init helper ownership, existing-runtime rescue) and multi-provider non-goal | 05 | §5.8 + §5.9 |
@@ -158,7 +158,7 @@ If you are looking for a public surface or policy:
 | Stock Python project environment, mount precedence, and Django and FastAPI recipe contracts | 06 + 08 | §6.4 + §6.5 + §6.12.1 + §8.8.10 |
 | MySQL and MariaDB `cnf` and PostgreSQL `conf` settings keys (delivery, precedence, validation) and the MySQL and PostgreSQL first-start checks | 06 | §6.12.1 |
 | Tomcat catalog configuration and custom-image ownership | 06 | §6.12.1 |
-| PHP resolved runtime policy, `framework: wordpress` WP-CLI environment and global config, `framework: symfony` front-controller routing, default non-root home, custom-image/build ownership, retained explicit tooling, the stock prerequisites build (unpinned Debian packages, parallel extensions), stock Xdebug release selection, `extensions` and its catalog, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, `xhprof` with the `xhgui` service, its `xhprof:<service>` tasks, and the `profile:list` / `profile:show` commands, and Mailpit sender diagnostics | 06 + 08 + 11 | §6.12.2 + §6.12.5 + §8.2.9 + §10.14 |
+| PHP resolved runtime policy, `framework: wordpress` WP-CLI environment and global config, `framework: symfony` front-controller routing, default non-root home, custom-image/build ownership, retained explicit tooling, the stock prerequisites build (unpinned Debian packages, parallel extensions), stock Xdebug release selection, `extensions`, its catalog and how PECL releases compile, the Composer hint for a missing extension and its mounted name list, `xdebug` and per-service `xdebug:<service>` tasks, PHP baseline (development defaults and security mitigations), the `ini` settings key and its size-limit advice, `xhprof` with the `xhgui` service, its `xhprof:<service>` tasks, and the `profile:list` / `profile:show` commands, and Mailpit sender diagnostics | 06 + 08 + 11 | §6.12.2 + §6.12.5 + §8.2.9 + §10.14 |
 | Primary listen-port authority, native-variable validation, reserved ports, and Lando-owned clients | 06 | §6.2 + §6.12.1 |
 | MinIO console ports and effective Mailpit/MailHog secondary listeners | 06 | §6.12.1 |
 | Explicit MinIO BYO image/build and typed mail wildcard-bind reachability | 06 | §6.12.1 |
@@ -207,7 +207,7 @@ If you are looking for a public surface or policy:
 | Landofile self port, public service route facts, and activation evidence | 06 + 07 + 12 + 19 | §6.11 + §7.3.1 + §7.3.1.1 + §12.1 + §21.9 |
 | `AppIdCollisionError` recovery, checkout-local rename commands, manual edits, and destructive choices | 07 + 08 | §7.4 + §8.2.1 |
 | Top-level Landofile and Compose-subset keys, per-folder data identity, rename reconciliation, and retirement notices | 07 | §7.4 |
-| Config translation contracts, diagnostics, Lando 3 proxy selector lowering, and PHP extension migration notes | 07 | §7.4.1 |
+| Config translation contracts, diagnostics, Lando 3 proxy selector lowering, and PHP extension migration notes and opt-in restoration | 07 | §7.4.1 |
 | Translation sources, `translate:` refresh, and drift | 07 | §7.4.2 |
 | Global config keys, invocation-scoped source acquisition, runtime decoding, fresh reads, load warnings, and root resolution | 07 + 09 | §7.5 + §7.5.1 + §16.5 |
 | Renamed config keys and `key.renamed` suggestions | 07 + 16 | §7.5 + §7.8 + §18.1 |
@@ -261,6 +261,7 @@ If you are looking for a public surface or policy:
 | Generated Landofiles, candidate validation, immutable review, and unattended init | 08 | §8.8.7 + §8.8.9 |
 | Init sources, source auth, and hoster init | 08 | §8.8.13 |
 | Nested-mount extension recipes and site sync (`drupal-contrib`, `wordpress-plugin`) | 08 | §8.8.10 + §8.8.17 + §8.8.18 |
+| Ghost theme development, app-local sign-in mail, and the bundled `ghost-theme` starter | 08 + 21 | §8.8.10 + §23.9 |
 | Drupal version table, per-major Drush and PHP policy, and recipe option parity | 08 | §8.8.16 |
 | Renderer events, capability snapshots, first paint, task trees, keymaps, and query-free notifications | 08 | §8.9 |
 | Color mode (`--color`, `LANDO_COLOR`, `color:`), host color opt-out (`NO_COLOR`, `TERM=dumb`) and force (`FORCE_COLOR`, `CLICOLOR_FORCE`) for narration, result decoration, help, hyperlinks, and container forwarding | 08 | §8.3 + §8.4.2 + §8.9 |
@@ -298,7 +299,7 @@ If you are looking for a public surface or policy:
 | SSH identity, identities, managed key, sidecar and host agent forwarding, applied sidecar readiness, gpg agent, relay reuse | 11 | §10.4 + §10.5.1 |
 | Probe, healthcheck, and app-check contracts, including helper `probe-http`/`probe-tcp` argv and TCP follow-up execution | 06 + 11 | §6.7 + §10.5 |
 | Endpoint-scoped URL scan defaults, explicit override precedence and global disable policy | 06 + 11 | §6.6 + §10.5.3 |
-| `UrlScanner` (including `publishedOrigins`), `ScanFailureCause`, lifecycle `CheckResult`, and `app:check` (`CheckAppResult`, `AppNotRunningError`, also returned by `profile:*`, and `CheckNotFoundError`) | 06 + 08 + 11 | §6 + §8.2.7 + §8.2.9 + §10.5.3 |
+| `UrlScanner` (including `publishedOrigins`), `ScanFailureCause`, lifecycle `CheckResult`, masked check ids for `--only`, and `app:check` (`CheckAppResult`, `AppNotRunningError`, also returned by `profile:*`, and `CheckNotFoundError`) | 06 + 08 + 11 | §6 + §8.2.7 + §8.2.9 + §10.5.2 + §10.5.3 |
 | `LANDO_URL_UNREACHABLE` context | 08 + 11 | §8.11.1 + §10.5.3 |
 | File-sync engine and Mutagen implementation | 11 | §10.6 |
 | Scope-aware accelerated-start journal, resume, whole-app stop/destroy from any phase, and selected-stop refusal | 11 + 05 | §10.6.3 + §5.3.1 |
@@ -326,7 +327,7 @@ If you are looking for a public surface or policy:
 | Managed-file ownership, ledger, and errors | 11 | §10.13 |
 | MCP service, catalog, transport, and errors | 11 | §10.14 |
 | MCP session-scoped `lando://warning-codes` resource | 08 + 11 | §8.11.1 + §10.14 |
-| MCP `lando://diagnostics` resource, authorization filtering, and repair without reconnecting | 11 | §10.14 |
+| MCP retained tooling refresh on list and call, `lando://diagnostics`, and authorization filtering | 11 | §10.14 |
 | Cache catalog and encodings, including app-plan revisions and scratch desired-plan cache misses | 12 | §12.1 + §12.2 + §12.7 |
 | `AppPlanBase`, `AppPlan`, `AppliedAppPlan`, `AnyAppPlan`, `appliedPlanRecord`, `CompiledEventStep`, and the no-authored-input payload gate | 05 + 12 + 13 | §5.3.1 + §5.5 + §5.5.2 + §12.1 + §12.7.1 + §13.2 |
 | Atomic cache writes and persistent artifacts | 12 | §12.3 + §12.4 |
@@ -337,7 +338,7 @@ If you are looking for a public surface or policy:
 | Source store: layout, integrity, publication and leases, offline reuse, and `meta:sources:gc` | 12 | §12.8 |
 | Test and contract-suite layers, including app-feature contract outcomes and synthetic plan fixtures | 13 | §13.1 |
 | Schema, documentation, type, native-lock, and PR gates, including merge-gate job results and automatic reruns after runner loss | 13 | §13.2 + §13.3 + §13.4 |
-| Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios, app start on Windows x64, nightly e2e on both Linux architectures, and prepared-host acceptance), and release channels | 13 | §13.5 + §13.6 + §13.7 |
+| Distribution forms, CI matrix (including merge-queue Linux arm64 guide scenarios, app start on Windows x64, PHP extension builds, nightly e2e on both Linux architectures, and prepared-host acceptance), and release channels | 13 | §13.5 + §13.6 + §13.7 |
 | Startup and TTY renderer process-exit overhead gates | 13 | §13.6 |
 | Boundary gate policy | 13 | §13.8 |
 | Provider-neutral vocabulary, forbidden dependencies, acceptance, glossary | 14 | §15 |

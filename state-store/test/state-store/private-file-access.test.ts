@@ -13,7 +13,9 @@ import {
 import {
   OWNER_ONLY_FILE_ACL_BODY,
   OWNER_ONLY_FILE_ACL_WORKER_SCRIPT,
+  type PrivateFileAccessSpawn,
   VERIFY_OWNER_ONLY_FILE_ACL_BODY,
+  bunPrivateFileAccessSpawn,
 } from "../../src/private-file-worker.ts";
 import { applyEarlierDirectoryRule, windowsAccessRules } from "../../src/testing.ts";
 import { nativeProcessRunner } from "../private-file-access.ts";
@@ -30,27 +32,7 @@ const runWithAccess = <A>(
         return yield* Effect.promise(() => use(access));
       }).pipe(Effect.provide(PrivateFileAccessService.layerWithOptions(options))),
     ),
-  ).catch((cause: unknown) => {
-    // TEMPORARY value-file diagnostic (PR #4403): native tests run with
-    // tracing on, but CI annotations show only the wrapped error message,
-    // so surface the worker cause (kind and script exception type, never
-    // a path beyond the one already named) in the failure itself.
-    const debug = options.env?.LANDO_VALUE_FILE_DEBUG;
-    if (
-      (debug === "1" || debug === "worker") &&
-      cause instanceof PrivateFileAccessError &&
-      cause.cause instanceof Error
-    ) {
-      throw new Error(`${cause.message} [worker cause: ${cause.cause.message}]`);
-    }
-    throw cause;
-  });
-
-// TEMPORARY value-file diagnostic (PR #4295): native DACL tests run the
-// worker with stage tracing on, so a CI failure annotation shows the
-// operation, response id/ok, script error type, and parent error kind
-// instead of only the wrapped PrivateFileAccessError. Assertions unchanged.
-const nativeWorkerEnv = { ...process.env, LANDO_VALUE_FILE_DEBUG: "worker" };
+  );
 
 describe("owner-only private file access", () => {
   test("passes an untrusted file path only as process data", async () => {
@@ -71,72 +53,13 @@ describe("owner-only private file access", () => {
     expect(worker.commands[0]?.join(" ")).not.toContain(path);
     expect(worker.requests).toEqual([{ id: "1", operation: "enforce", path }]);
     expect(OWNER_ONLY_FILE_ACL_BODY).toContain("SetAccessRuleProtection($true, $false)");
-    expect(OWNER_ONLY_FILE_ACL_BODY).toContain("Write-FileAcl $path $acl");
+    expect(OWNER_ONLY_FILE_ACL_BODY).toContain("Write-FileAcl $path $acl $attributes");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.File]::GetAccessControl($path, $accessSection)");
-    // Directory reads request the Owner section too: the verify-directory
-    // inherited probe compares the owner, which .NET returns only when the
-    // section is asked for (the ACL cmdlet returned it implicitly).
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "[IO.Directory]::GetAccessControl($path, $directoryAccessSection)",
-    );
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "$directoryAccessSection = $accessSection -bor [Security.AccessControl.AccessControlSections]::Owner",
-    );
-    // A still-inherited directory owned by its creator answers inherited
-    // instead of a plain refusal, so staging recovery can tell a creator
-    // that stopped before protecting the ACL from a widened one (#4409).
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "$creationOwners = @($sid.Value, $identity.Owner.Value)",
-    );
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "$directoryAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -in $creationOwners",
-    );
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain('"inherited":true');
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[IO.FileSystemAclExtensions]::GetAccessControl");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Security.AccessControl.FileSecurity]::new()");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Security.AccessControl.DirectorySecurity]::new()");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "[Security.AccessControl.FileSystemAccessRule]::new(",
-    );
-    // ACL work is .NET-only: on Windows x64 the worker spawned after the
-    // parent consumed stdin to EOF hung before readiness with the ACL
-    // cmdlet read as the only cmdlet in that span (PR #4455), so neither
-    // ACL cmdlet nor the security module may come back.
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Get-Acl");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Set-Acl");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Microsoft.PowerShell.Security");
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
       "Add-Type -AssemblyName System.IO.FileSystem.AccessControl",
     );
     expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("WindowsIdentity]::GetCurrent()");
-    // Persistent file-drop worker: requests are files in a per-worker
-    // request directory, answers are JSON lines on stdout. PowerShell
-    // never reads a request from a stream: after the parent consumed
-    // its own stdin to EOF, PowerShell 5.1 on Windows x64 never
-    // returned a request line from a stdin pipe or a loopback socket
-    // (PR #4417 and predecessors), while stdout answers arrived and
-    // native tests without stdin consumption passed. One-shot
-    // processes were correct but too slow for the Windows guide shards
-    // (PR #4429). No listener, no ReadLine; the token, request
-    // directory, and parent pid ride in the environment.
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_TOKEN");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$env:LANDO_PRIVATE_FILE_WORKER_PARENT_PID");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain(
-      "[IO.Directory]::GetFiles($requestDir, 'request-*.json')",
-    );
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Threading.Thread]::Sleep(10)");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("[Console]::OpenStandardOutput()");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain("$workerWriter.AutoFlush = $true");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::OpenStandardInput()");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("TcpListener");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain(".ReadLine()");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("Read-WorkerLine");
-    // A refusal carries the script exception type name (never its
-    // message, which can carry the path).
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).toContain('"error":"\' + $errorType');
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::In");
-    expect(OWNER_ONLY_FILE_ACL_WORKER_SCRIPT).not.toContain("[Console]::Out");
   });
 
   test("isolates Windows PowerShell 5.1 from parent PowerShell 7 modules", async () => {
@@ -164,16 +87,8 @@ describe("owner-only private file access", () => {
       (access) => access.enforce("D:\\tmp\\private.json"),
     );
 
-    // Then only the worker's built-in module path is used, without changing
-    // the parent; the only additions are the worker wiring variables
-    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
-    const {
-      LANDO_PRIVATE_FILE_WORKER_TOKEN: _token,
-      LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR: _requestDir,
-      LANDO_PRIVATE_FILE_WORKER_PARENT_PID: _parentPid,
-      ...restEnv
-    } = childEnv ?? {};
-    expect(restEnv).toEqual({
+    // Then only the worker's built-in module path is used, without changing the parent
+    expect(childEnv).toEqual({
       SystemRoot: "D:\\Windows",
       LANDO_TEST_MARKER: "retained",
       PSModulePath: "D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
@@ -226,16 +141,7 @@ describe("owner-only private file access", () => {
       (access) => access.enforce("D:\\tmp\\private.json"),
     );
 
-    // The parent module path is retained; the only additions are the
-    // worker wiring variables
-    expect(childEnv?.LANDO_PRIVATE_FILE_WORKER_TOKEN).toMatch(/^[0-9a-f]{64}$/u);
-    const {
-      LANDO_PRIVATE_FILE_WORKER_TOKEN: _token,
-      LANDO_PRIVATE_FILE_WORKER_REQUEST_DIR: _requestDir,
-      LANDO_PRIVATE_FILE_WORKER_PARENT_PID: _parentPid,
-      ...restEnv
-    } = childEnv ?? {};
-    expect(restEnv).toEqual(env);
+    expect(childEnv).toBe(env);
   });
 
   test("uses Windows PowerShell on Windows ARM without Program Files", async () => {
@@ -269,7 +175,7 @@ describe("owner-only private file access", () => {
       },
     );
 
-    // Then one persistent PowerShell process serves both operations
+    // Then PowerShell starts only once
     expect(worker.spawnCount()).toBe(1);
   });
 
@@ -291,7 +197,7 @@ describe("owner-only private file access", () => {
       (access) => Promise.all([access.enforce("D:\\tmp\\first.json"), access.verify("D:\\tmp\\second.json")]),
     );
 
-    // Then operations still run one at a time in the persistent process
+    // Then the single worker receives one complete request at a time
     expect(peak).toBe(1);
     expect(worker.spawnCount()).toBe(1);
   });
@@ -308,30 +214,6 @@ describe("owner-only private file access", () => {
         (access) => access.enforce(path),
       ),
     ).rejects.toThrow(new PrivateFileAccessError(path).message);
-  });
-
-  test("names the worker exception type when PowerShell refuses", async () => {
-    // Given a Windows ACL runner that refuses with an exception type name
-    const path = "C:\\tmp\\private.json";
-    const worker = makeRecordingWorkerSpawn(() => ({
-      kind: "response",
-      ok: false,
-      error: "UnauthorizedAccessException",
-    }));
-
-    // When access restriction fails, then the cause names the type, not a path-bearing message
-    const failure = await runWithAccess(
-      { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
-      (access) => access.enforce(path),
-    ).then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
-    expect(failure).toBeInstanceOf(PrivateFileAccessError);
-    expect((failure as PrivateFileAccessError).cause).toBeInstanceOf(Error);
-    expect(((failure as PrivateFileAccessError).cause as Error).message).toBe(
-      "Private file ACL worker rejected the request (UnauthorizedAccessException).",
-    );
   });
 
   test("fails closed when the Windows system root is unavailable", async () => {
@@ -377,7 +259,7 @@ describe("owner-only private file access", () => {
     expect(worker.spawnCount()).toBe(0);
   });
 
-  test("answers a refusal and keeps the worker for the next file", async () => {
+  test("keeps the Windows ACL process when it refuses a file", async () => {
     // Given a worker that refuses a missing file and accepts the next one
     const worker = makeRecordingWorkerSpawn(({ path }) => ({
       kind: "response",
@@ -389,12 +271,12 @@ describe("owner-only private file access", () => {
       { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
       async (access) => {
         const missing = "D:\\tmp\\missing.json";
-        await expect(access.verify(missing)).rejects.toThrow(new PrivateFileAccessError(missing).message);
+        await expect(access.verify(missing)).rejects.toEqual(new PrivateFileAccessError(missing));
         await access.verify("D:\\tmp\\private.json");
       },
     );
 
-    // Then the refusal did not kill the persistent worker
+    // Then the refusal does not cost another PowerShell start
     expect(worker.spawnCount()).toBe(1);
   });
 
@@ -412,9 +294,7 @@ describe("owner-only private file access", () => {
     await runWithAccess(
       { platform: "win32", arch: "x64", env: { SystemRoot: "D:\\Windows" }, spawn: worker.spawn },
       async (access) => {
-        await expect(access.enforce(failedPath)).rejects.toThrow(
-          new PrivateFileAccessError(failedPath).message,
-        );
+        await expect(access.enforce(failedPath)).rejects.toEqual(new PrivateFileAccessError(failedPath));
         await access.verify(recoveredPath);
       },
     );
@@ -438,7 +318,7 @@ describe("owner-only private file access", () => {
     ).rejects.toThrow(new PrivateFileAccessError(path).message);
   });
 
-  test("leaves no Windows ACL process behind when its Effect scope closes", async () => {
+  test("reaps the Windows ACL worker when its Effect scope closes", async () => {
     // Given a scoped private-file service with an active worker
     const worker = makeRecordingWorkerSpawn();
 
@@ -448,8 +328,7 @@ describe("owner-only private file access", () => {
       (access) => access.enforce("D:\\tmp\\private.json"),
     );
 
-    // Then the persistent process was killed and reaped at scope close
-    expect(worker.spawnCount()).toBe(1);
+    // Then the worker process is reaped
     expect(worker.killCount()).toBe(1);
   });
 
@@ -463,7 +342,7 @@ describe("owner-only private file access", () => {
       await handle.close();
       try {
         // When the production ACL helper restricts and verifies the file
-        await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
+        await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
           await access.enforce(path);
           await access.verify(path);
         });
@@ -484,7 +363,7 @@ describe("owner-only private file access", () => {
       const dir = await mkdtemp(join(tmpdir(), "lando-private-acl-café-資料-😀-"));
       const path = join(dir, "秘密-é-🔒.json");
       try {
-        await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
+        await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
           await Effect.runPromise(
             writeFileAtomicScoped(path, "private payload", {
               mode: 0o600,
@@ -504,7 +383,7 @@ describe("owner-only private file access", () => {
           expect(tamper.exitCode).toBe(0);
 
           // When the production verifier inspects the widened DACL, then it fails closed
-          await expect(access.verify(path)).rejects.toThrow(new PrivateFileAccessError(path).message);
+          await expect(access.verify(path)).rejects.toEqual(new PrivateFileAccessError(path));
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
@@ -513,6 +392,37 @@ describe("owner-only private file access", () => {
     120_000,
   );
 });
+
+test.skipIf(process.platform !== "win32")(
+  "the Windows helper takes no command from another installed module",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-private-modules-"));
+    const modules = join(root, "modules");
+    const shadows = ["ConvertFrom-Json", "ConvertTo-Json", "Get-Acl", "New-Object"];
+    try {
+      // Given an installed module that exports the helper's cmdlet names and that PowerShell finds first
+      await mkdir(join(modules, "Shadow"), { recursive: true });
+      await writeFile(
+        join(modules, "Shadow", "Shadow.psm1"),
+        `${shadows.map((name) => `function ${name} { throw 'shadowed' }`).join("\n")}\nExport-ModuleMember -Function *\n`,
+      );
+      const spawn: PrivateFileAccessSpawn = (command, { env }) =>
+        bunPrivateFileAccessSpawn(command, {
+          env: { ...env, PSModulePath: `${modules};${env.PSModulePath}` },
+        });
+      const dir = join(root, "private");
+      await mkdir(dir);
+      // When the helper protects a directory, then it still applies and verifies the rule
+      await runWithAccess({ platform: "win32", env: process.env, spawn }, async (access) => {
+        await access.enforce(dir, "directory");
+        await access.verify(dir, "directory");
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
 
 test.skipIf(process.platform !== "win32")(
   "private snapshot directories pass their owner-only ACL to descendants and reject widening",
@@ -525,10 +435,8 @@ test.skipIf(process.platform !== "win32")(
     if (systemRoot === undefined) throw new Error("native Windows system root is unavailable");
     try {
       await mkdir(dir);
-      await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
-        await expect(access.verify(dir, "directory")).rejects.toThrow(
-          new PrivateFileAccessError(dir).message,
-        );
+      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
         await access.enforce(dir, "directory");
         await access.verify(dir, "directory");
         await mkdir(objects);
@@ -564,9 +472,7 @@ test.skipIf(process.platform !== "win32")(
           }),
         );
         expect(widened.exitCode).toBe(0);
-        await expect(access.verify(dir, "directory")).rejects.toThrow(
-          new PrivateFileAccessError(dir).message,
-        );
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
       });
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -586,13 +492,11 @@ test.skipIf(process.platform !== "win32")(
       await mkdir(child, { recursive: true });
       // Given the rule an earlier Lando gave directories.
       applyEarlierDirectoryRule(dir);
-      await runWithAccess({ platform: "win32", env: nativeWorkerEnv }, async (access) => {
+      await runWithAccess({ platform: "win32", env: process.env }, async (access) => {
         const before = rules();
         // Then it still counts as private, but not as a directory whose entries are.
         await access.verify(dir);
-        await expect(access.verify(dir, "directory")).rejects.toThrow(
-          new PrivateFileAccessError(dir).message,
-        );
+        await expect(access.verify(dir, "directory")).rejects.toEqual(new PrivateFileAccessError(dir));
         // When it is enforced, and enforced again.
         await access.enforce(dir);
         await access.enforce(dir);

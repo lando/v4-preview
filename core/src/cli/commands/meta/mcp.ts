@@ -13,7 +13,6 @@
  * import cycle.
  */
 
-import { AppPlanCacheDrainBudget } from "@lando/engine/cache/service";
 import { RuntimeShutdownSignal } from "@lando/engine/runtime/interrupt";
 import { withoutOperationScope } from "@lando/engine/runtime/operation-scope";
 import { MCP_DEFAULT_ALLOWLIST } from "@lando/mcp/generated-allowlist";
@@ -254,8 +253,6 @@ export const dispatchMcpCommand = async (params: {
         }).pipe(
           Effect.scoped,
           Effect.provideService(RuntimeShutdownSignal, params.signal),
-          // Leave clients time to reap the server after stdin EOF, even if a cache write stalls.
-          Effect.provideService(AppPlanCacheDrainBudget, "2 seconds"),
           // Resource reads and catalog refreshes share this fiber's context for the whole session.
           withoutOperationScope,
         )

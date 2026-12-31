@@ -1,5 +1,5 @@
 import type { PendingApprovals } from "@lando/engine/project-approval/store";
-import { withCliOutputSelections } from "@lando/engine/runtime/cli-options";
+import { setActiveLogLevel, withCliOutputSelections } from "@lando/engine/runtime/cli-options";
 import { HOST_PROXY_WORKER_COMMAND } from "@lando/engine/subsystems/host-proxy/worker";
 import { AGENT_RELAY_WORKER_COMMAND } from "@lando/engine/subsystems/ssh-agent/worker-protocol";
 import { type DiscoveryOperation, runDiscoveryOperation } from "@lando/landofile/operation-scope";
@@ -10,6 +10,7 @@ import { collectSensitiveInputTokens } from "@lando/sdk/secrets";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Exit, Layer, Result, Scope } from "effect";
 import { type CliInvocationContext, processInvocationContext } from "../runtime/invocation-context";
+import { builtInCommandNamespace } from "./built-in-command-facts";
 import { HOST_PROXY_RUNLANDO_ALLOWLIST } from "./built-in-command-meta";
 import { notImplementedErrorForCommand, resolveBuiltInCommand } from "./built-in-command-registry";
 import { isHelpTopic } from "./cold-help";
@@ -22,7 +23,6 @@ import {
   parseBuiltInCommandInput,
   parseCommandTokens,
 } from "./command-input";
-import { startConfigStdinCapture, valueFileDebug } from "./commands/config-value-file";
 import { installCurrentCompiledDecoders } from "./compiled-decoder-gate";
 import { COMPILED_DECODER_ASTS } from "./compiled-decoder-targets";
 import {
@@ -88,6 +88,7 @@ import { hasLifecyclePreview, isLifecyclePreview } from "./lifecycle-preview";
 import { type PluginCommandCatalog, createPluginCommandCatalog } from "./plugin-command-catalog";
 import { pluginFlagDefinitions } from "./plugin-flag-definitions";
 import { projectApprovalPromptEligible } from "./project-approval-interaction";
+import { routingLogLevel } from "./renderer-selection";
 import { runBuiltInCommand } from "./run-built-in-command";
 import { dispatchPluginUnavailable, tryPluginOwnedCommand } from "./run-plugin-owned-command";
 import { renderPreCommandFailure } from "./spec/command-boundary";
@@ -187,10 +188,6 @@ const runCompiledCli = async (
   invocation: CompiledInvocation,
 ): Promise<void> => {
   const { signal, hostProxy, state } = invocation;
-  // TEMPORARY value-file diagnostic (see valueFileDebug in
-  // commands/config-value-file.ts): proves the env reached the child and
-  // dispatch started, even if nothing later is reached.
-  valueFileDebug("dispatcher-entry");
   let prompt = invocation.context.projectApprovalPrompt ?? { allowed: true };
   let context: CliInvocationContext = { ...invocation.context, projectApprovalPrompt: prompt };
   if (signal?.aborted) return;
@@ -300,6 +297,13 @@ const runCompiledCli = async (
     configRenderer: configGlobals.renderer,
     ...(signal === undefined ? {} : { signal }),
     beforeToolingRoute: () => {
+      setActiveLogLevel(
+        routingLogLevel({
+          argv: staticCommandTailGlobals(rawArgv, head),
+          env: context.env,
+          configValue: configGlobals.logLevel,
+        }),
+      );
       const separator = rawArgv.indexOf("--");
       const previews = rawArgv
         .slice(0, separator === -1 ? undefined : separator)
@@ -321,8 +325,6 @@ const runCompiledCli = async (
   });
   const { heldProjectApprovals: _held, ...routedContext } = context;
   context = { ...routedContext, projectApprovalPrompt: prompt };
-  // TEMPORARY value-file diagnostic (see valueFileDebug).
-  valueFileDebug("dispatcher-owner-resolved", `kind=${owner === "handled" ? "handled" : owner.kind}`);
   if (owner === "handled") return;
 
   const policy = ownerPolicy(owner);
@@ -420,8 +422,6 @@ const runCompiledCli = async (
     : resolvedSelections;
   if (!projectApprovalPromptEligible(selections, tokens.argv)) prompt.allowed = false;
   state.selections = selections;
-  // TEMPORARY value-file diagnostic (see valueFileDebug).
-  valueFileDebug("dispatcher-selections-resolved", `kind=${owner.kind}`);
 
   await withCliOutputSelections(
     async () => {
@@ -457,10 +457,12 @@ const runCompiledCli = async (
         if (await rejectUnknownHelpFlags([...tokens.argv, ...split.controls], selections, context)) return;
         const target = tokens.argv.find((arg) => !arg.startsWith("-"));
         if (target !== undefined && !tokens.argv.includes("--all")) {
+          const held = builtInCommandNamespace().lookup(target);
           if (
             resolveBuiltInCommand(target)?.id !== target &&
             !isHelpTopic(target) &&
-            fixedBuiltInRoute(target) === undefined
+            !(held.kind === "reserved" && held.reason === "reserved-name") &&
+            fixedBuiltInRoute(target, held) === undefined
           )
             await reviewProject(split.globals);
           await dispatchHelpTarget(target, catalog, signal, undefined, selections);
@@ -590,7 +592,20 @@ const runCompiledCli = async (
         }
 
         const previewsLifecycle = isLifecyclePreview(entry.id, parsed.success.input.flags);
-        if (previewsLifecycle && trustsProject) {
+        const canApproveWorkspace =
+          entry.id === "apps:workspace:create" || entry.id === "apps:workspace:start";
+        const nothingToTrust = previewsLifecycle
+          ? {
+              conflict: "--dry-run, which saves no approval",
+              remediation: "If the project is not approved yet, review it with `lando app:trust` first.",
+            }
+          : canApproveWorkspace && parsed.success.input.flags.request !== undefined
+            ? {
+                conflict: "--request, which asks for no approval",
+                remediation: "If the workspace needs approval, the retry names the command that asks for it.",
+              }
+            : undefined;
+        if (nothingToTrust !== undefined && trustsProject) {
           await runCompiledCommand(
             Effect.fail(
               new CommandInputValidationError({
@@ -598,9 +613,8 @@ const runCompiledCli = async (
                 field: "trust-project",
                 kind: "flag",
                 reason: "conflict",
-                message: `lando ${entry.id.slice("app:".length)}: --trust-project cannot be combined with --dry-run, which saves no approval.`,
-                remediation:
-                  "Remove --trust-project. If the project is not approved yet, review it with `lando app:trust` first.",
+                message: `lando ${entry.id.replace(/^apps?:/u, "")}: --trust-project cannot be combined with ${nothingToTrust.conflict}.`,
+                remediation: `Remove --trust-project. ${nothingToTrust.remediation}`,
               }),
             ),
             Layer.empty,
@@ -653,77 +667,45 @@ const runCompiledCli = async (
           return;
         }
 
-        // A config `set --value-file -` producer may write and close before
-        // plugin bootstrap finishes; start consuming its pipe now, from the
-        // parsed input, so no bootstrap step (project approval, plugin
-        // discovery, runtime layers, renderer) sits between the producer
-        // and the reader. Selection refuses nothing itself: invocations the
-        // command would reject before reading capture nothing, and the
-        // command spec awaits the captured read with its usual taxonomy.
-        // A host-proxy call's stdin is its protocol, never a value.
-        const stdinCapture =
-          hostProxy === undefined
-            ? startConfigStdinCapture(entry.id, parsed.success.input, context.io, signal)
-            : undefined;
-        if (stdinCapture !== undefined) context = { ...context, configStdinValue: stdinCapture.value };
-        try {
-          // TEMPORARY value-file diagnostic (see valueFileDebug): the
-          // approval/registration/run milestones below bracket each
-          // bootstrap phase the capture read runs alongside.
-          valueFileDebug("bootstrap-approval-start", `command=${entry.id}`);
-          if (
-            entry.meta.bootstrap === "app" ||
+        // It finds the project and the workspace folder itself, wherever in the checkout it runs.
+        if (canApproveWorkspace && trustsProject) prompt.trustedRoots = new Set();
+        if (
+          entry.meta.appIndependent !== true &&
+          (entry.meta.bootstrap === "app" ||
             entry.id === "app:config" ||
             entry.id === "app:config:lint" ||
             entry.id === "app:includes:update" ||
-            entry.id === "app:includes:verify"
-          ) {
-            // What routing reviewed under --trust-project is not reviewed, and so approved, a second time.
-            if (
-              context.explicitlyTrustedProjectRoot === undefined &&
-              entry.id !== "app:trust" &&
-              entry.id !== "app:config:explain"
-            )
-              await reviewProject(split.globals);
-          }
+            entry.id === "app:includes:verify")
+        ) {
+          // What routing reviewed under --trust-project is not reviewed, and so approved, a second time.
           if (
-            trustsProject &&
-            (entry.id === "meta:global:config" ||
-              (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
+            context.explicitlyTrustedProjectRoot === undefined &&
+            entry.id !== "app:trust" &&
+            entry.id !== "app:config:explain"
           )
-            await reviewProject(split.globals, true);
-          if (startsScratch) {
-            const { explicitlyTrustedProjectRoot: _sourceTrust, ...scratchContext } = context;
-            context = trustsProject ? { ...scratchContext, trustScratch: true } : scratchContext;
-          }
-          if (entry.id === "apps:scratch:start" && parsed.success.input.flags.fork === true)
-            context = { ...context, heldProjectApprovals };
-          // TEMPORARY value-file diagnostic (see valueFileDebug).
-          valueFileDebug("bootstrap-approval-end", `command=${entry.id}`);
-          valueFileDebug("bootstrap-plugin-registration-start", `command=${entry.id}`);
-          await registerBundledPlugins();
-          valueFileDebug("bootstrap-plugin-registration-end", `command=${entry.id}`);
-          valueFileDebug("bootstrap-run-built-in-command-start", `command=${entry.id}`);
-          await runBuiltInCommand(entry, tokens, {
-            selections,
-            context,
-            input: parsed.success.input,
-            snapshot: parsed.success.snapshot,
-            ...(signal === undefined ? {} : { signal }),
-            ...(hostProxy === undefined ? {} : { hostProxy }),
-          });
-          valueFileDebug("bootstrap-run-built-in-command-end", `command=${entry.id}`);
-        } finally {
-          // TEMPORARY value-file diagnostic (see valueFileDebug).
-          valueFileDebug(
-            "dispatcher-finally-entry",
-            `command=${entry.id} capture=${stdinCapture === undefined ? "no" : "yes"}`,
-          );
-          // Settle a capture nobody awaited so a slow producer cannot hold
-          // the process open past a bootstrap refusal or other early exit.
-          stdinCapture?.abort();
-          valueFileDebug("dispatcher-finally-exit", `command=${entry.id}`);
+            await reviewProject(split.globals);
         }
+        if (
+          trustsProject &&
+          (entry.id === "meta:global:config" ||
+            (entry.id.startsWith("meta:global:config:") && entry.id !== "meta:global:config:describe"))
+        )
+          await reviewProject(split.globals, true);
+        if (startsScratch) {
+          const { explicitlyTrustedProjectRoot: _sourceTrust, ...scratchContext } = context;
+          context = trustsProject ? { ...scratchContext, trustScratch: true } : scratchContext;
+        }
+        if (entry.id === "apps:scratch:start" && parsed.success.input.flags.fork === true)
+          context = { ...context, heldProjectApprovals };
+        await registerBundledPlugins();
+        await runBuiltInCommand(entry, tokens, {
+          selections,
+          context,
+          input: parsed.success.input,
+          snapshot: parsed.success.snapshot,
+          ...(signal === undefined ? {} : { signal }),
+          ...(hostProxy === undefined ? {} : { hostProxy }),
+        });
       };
 
       switch (owner.kind) {

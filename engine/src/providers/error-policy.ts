@@ -12,7 +12,9 @@ export const withProviderErrorRedaction = (
   // Archive and beforeCommit failures that belong to the caller pass through; provider errors are redacted
   // wherever they sit in the Cause, keeping every reason.
   const effect = <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.catchCause(self, (cause) => Effect.failCause(redactProviderCause(cause, redactor)));
+    Effect.uninterruptibleMask((restore) =>
+      Effect.catchCause(restore(self), (cause) => Effect.failCause(redactProviderCause(cause, redactor))),
+    );
   const stream = <A, E, R>(self: Stream.Stream<A, E, R>): Stream.Stream<A, E, R> =>
     mapStreamCause(self, (cause) => Effect.failCause(redactProviderCause(cause, redactor)));
   const {
@@ -106,7 +108,7 @@ export const withProviderErrorRedaction = (
       : { prepareFileSyncTargets: (plan) => effect(prepareFileSyncTargets.call(runtime, plan)) }),
     ...(quiesceRetainedFileSync === undefined
       ? {}
-      : { quiesceRetainedFileSync: (plan) => effect(quiesceRetainedFileSync.call(runtime, plan)) }),
+      : { quiesceRetainedFileSync: (input) => effect(quiesceRetainedFileSync.call(runtime, input)) }),
     ...(disposeFileSyncTargets === undefined
       ? {}
       : { disposeFileSyncTargets: (plan) => effect(disposeFileSyncTargets.call(runtime, plan)) }),

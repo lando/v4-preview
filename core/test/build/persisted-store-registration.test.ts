@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 import { missingRootSources } from "@lando/engine/operations/missing-root-sources";
@@ -58,6 +60,22 @@ describe("durable StateStore buckets", () => {
 
     expect(sites.length).toBeGreaterThan(0);
     expect([...unlisted, ...stale, ...duplicated]).toEqual([]);
+  });
+
+  test("discovers escaped property names while excluding cache buckets and split fields", async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "lando-bucket-sites-"));
+    try {
+      const file = "core/src/buckets.ts";
+      await Bun.write(
+        resolve(root, file),
+        String.raw`const durable = { k\u0065y: id, "sche\x6da": Example, version: 1 };
+const cache = { key: id, "sche\x6da": Example, version: 1, root: "userCache" };
+const unrelated = [{key:id}, {"sche\x6da": Example, version: 1}];`,
+      );
+      expect(await findDurableBucketSites(root)).toEqual([{ file, line: 1, schema: "Example" }]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test("every store says how a destroyed app's record goes and how apps:gc finds the app", () => {

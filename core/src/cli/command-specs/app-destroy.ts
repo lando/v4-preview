@@ -1,6 +1,9 @@
 import { resolve } from "node:path";
 import { destroyApp, destroyAppAtRoot } from "@lando/engine/operations/destroy";
 import { planDestroy, previewDestroy } from "@lando/engine/operations/destroy-preview";
+import { findStaticAppName } from "@lando/landofile/app-resolution";
+import { findAppRoot } from "@lando/landofile/discovery";
+import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { CommandInputValidationError } from "@lando/sdk/errors";
 import { AbsolutePath, DestroyAppResult, DestroyPreview, ProviderId } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
@@ -13,6 +16,7 @@ import { uiDocumentResult } from "../renderer-boundary";
 import { confirmCommand } from "../require-confirmation";
 import type { LandoCommandSpec } from "../spec/command-spec";
 import { booleanFlag, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { isUnattendedRun } from "../unattended-run";
 
 const validateDestroyFlags = (
   flags: Readonly<Record<string, unknown>>,
@@ -34,6 +38,14 @@ const validateDestroyFlags = (
 const dataRemovalFlags = (flags: Readonly<Record<string, unknown>>): readonly string[] =>
   ["volumes", "purge"].filter((flag) => booleanFlag(flags, flag)).map((flag) => `--${flag}`);
 
+// Use the same operation-scoped discovery as teardown. Never evaluate project code for a prompt.
+const confirmationApp = Effect.fnUntraced(function* () {
+  const root = yield* findAppRoot();
+  if (root === undefined) return { root: yield* discoveryCwd() };
+  const found = yield* findStaticAppName(root);
+  return { root, name: found?.name };
+});
+
 export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (input: unknown) {
   const flags = specFlagsOf(input);
   const error = validateDestroyFlags(flags);
@@ -51,7 +63,11 @@ export const runDestroyCommand = Effect.fn("DestroyCommand.run")(function* (inpu
   };
   const plan = planDestroy(root === undefined ? { kind: "app" } : { kind: "missing", path: root }, options);
   if (booleanFlag(flags, "dry-run")) return yield* previewDestroy(plan);
-  yield* confirmCommand(input, { commandId: "app:destroy", ...destroyQuestion(plan) });
+  if (!options.yes) {
+    // Unattended refusals include the steps in machine output. Keep paths out of that envelope.
+    const app = root === undefined && !(yield* isUnattendedRun(input)) ? yield* confirmationApp() : undefined;
+    yield* confirmCommand(input, { commandId: "app:destroy", ...destroyQuestion(plan, app) });
+  }
   const result = yield* root === undefined ? destroyApp(options) : destroyAppAtRoot(root, options);
   yield* publishShutdownWarnings(result);
   return result;

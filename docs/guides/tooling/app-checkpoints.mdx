@@ -56,7 +56,7 @@ lando checkpoint:list
 
 The newest checkpoint comes first. Each entry shows its id, label, note, time, and the services and stores it covers. Look for **all eligible stores** or **explicit selection** to tell whether you picked the stores yourself. A `pre-restore` backup covers the whole checkpoint you restored or just the stores in a filtered restore. Older checkpoints can show an unknown selection. Always check the store names.
 
-The archive size counts the bytes saved at capture, not the space a restore needs. It's unknown if any snapshot lives in the provider instead of an archive, or if Lando didn't record the total. In a Git repository you also see the commit, branch, and whether you had uncommitted changes. Lando never checks anything out for you.
+The archive size counts the bytes saved at capture, not the space a restore needs. It's unknown if any snapshot lives in the provider instead of an archive, or if Lando didn't record the total. In a local Git checkout without borrowed objects or submodules, including a linked worktree whose repository lists it, you also see the commit, the branch, and whether you had uncommitted changes, if Lando can read them. A detached `HEAD` has no branch to show. Lando never checks anything out for you.
 
 `checkpoint:list` warns you if a saved store no longer belongs to the same service, a saved volume now holds a declared SQLite file, or Lando can't find a record of the app here. It reads local records without starting a runtime or checking the saved data. A checkpoint can still fail to restore even if you see no warning. Restore checks the snapshots and the current volumes before replacing data.
 
@@ -183,6 +183,8 @@ With `--format=json`, `result.removed` includes every deletion the command finis
 Taking or restoring a checkpoint never finishes an interrupted deletion. If a checkpoint you want to restore is already pending removal, choose a different one.
 
 When a snapshot records which container engine saved it, Lando checks that engine before restoring or removing the checkpoint. A matching image on a different engine isn't enough. If this check fails, the checkpoint stays listed and its snapshots stay protected. Reconnect the original engine and retry.
+
+If a provider only lists images and removal stops before Lando records confirmation, an empty list can't prove deletion. Keep the record. Retry removal only if the original provider can verify the exact image is present. You can't use `snapshots:forget` to bypass a pending checkpoint removal.
 
 Already deleted the app folder? [Use `lando apps:gc` to find its backups and delete just those copies](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder). If that cleanup stops partway through and the folder comes back, `checkpoint:list` and `checkpoint:prune` skip the checkpoints awaiting cleanup.
 

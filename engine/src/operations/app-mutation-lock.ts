@@ -18,8 +18,6 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { Context, Effect } from "effect";
 import { SCRATCH_EXTENSION_KEY } from "../scratch-app/identity.ts";
 import { installHolderEnv, isBorrowedOwner } from "./app-lock-borrow.ts";
-// TEMPORARY value-file diagnostic (see config-write-debug.ts).
-import { configWriteDebug } from "./config-write-debug.ts";
 
 export { APP_LOCK_HOLDERS_ENV } from "./app-lock-borrow.ts";
 
@@ -186,8 +184,6 @@ export const withAppMutationLock = Effect.fnUntraced(function* <A, E, R>(
   E | AppLockTimeoutError | StateStoreError,
   R | PathsService | PrivateFileAccessService
 > {
-  // TEMPORARY value-file diagnostic (see configWriteDebug).
-  configWriteDebug("mutation-lock-enter", `kind=${app.kind ?? "user"}`);
   const context = yield* Effect.context<R | PathsService | PrivateFileAccessService>();
   const paths = yield* PathsService;
   const privateFileAccess = yield* PrivateFileAccessService;
@@ -223,11 +219,7 @@ export const withAppMutationLock = Effect.fnUntraced(function* <A, E, R>(
     Effect.provideService(HeldGlobalAppRoot, app.id === "global" ? canonicalRoot : heldGlobalRoot),
     Effect.provide(context),
   );
-  if (held.has(key)) {
-    // TEMPORARY value-file diagnostic (see configWriteDebug).
-    configWriteDebug("mutation-lock-reused");
-    return yield* provided;
-  }
+  if (held.has(key)) return yield* provided;
 
   // Embedded hosts can share a physical global root while using different data roots.
   // A per-root namespace also avoids a shared directory owned by another user in /tmp.
@@ -260,8 +252,6 @@ export const withAppMutationLock = Effect.fnUntraced(function* <A, E, R>(
         mapFailures((cause) => mapAppLockFailure(appId, lockPath, timeoutMs, cause)),
       );
 
-      // TEMPORARY value-file diagnostic (see configWriteDebug).
-      configWriteDebug("mutation-lock-acquired");
       // Install/restore the holder env under acquireRelease so interrupt cannot
       // leave a half-written process.env entry or skip cleanup.
       yield* Effect.acquireRelease(
@@ -273,14 +263,7 @@ export const withAppMutationLock = Effect.fnUntraced(function* <A, E, R>(
         Effect.flatMap(
           (current): Effect.Effect<A, E | StateStoreError, never> =>
             current.key === key
-              ? // TEMPORARY value-file diagnostic (see configWriteDebug):
-                // body-end separates a hang inside the locked body from one
-                // in lock release during scope close.
-                provided.pipe(
-                  Effect.onExit((exit) =>
-                    Effect.sync(() => configWriteDebug("mutation-body-end", `outcome=${exit._tag}`)),
-                  ),
-                )
+              ? provided
               : Effect.fail(
                   new StateStoreError({
                     reason: "path",

@@ -419,17 +419,28 @@ test.each([
                 matrix: Schema.Struct({ shard: Schema.optional(Schema.Array(Schema.Unknown)) }),
               }),
             ),
-            steps: Schema.optional(Schema.Array(Schema.Struct({ run: Schema.optional(Schema.String) }))),
+            steps: Schema.optional(
+              Schema.Array(
+                Schema.Struct({
+                  run: Schema.optional(Schema.String),
+                  "timeout-minutes": Schema.optional(Schema.Unknown),
+                }),
+              ),
+            ),
           }),
         ),
       }),
     )(Bun.YAML.parse(await Bun.file(join(repoRoot, ".github/workflows", workflow)).text()));
     const job = jobs[jobId];
-    const command = job?.steps?.flatMap(
-      ({ run }) => /run-guide-scenarios\.ts (.+)/.exec(run ?? "")?.[1] ?? [],
-    );
+    const commands = job?.steps?.flatMap((step) => {
+      const args = /run-guide-scenarios\.ts (.+)/.exec(step.run ?? "")?.[1];
+      return args ? [{ args, stepCap: step["timeout-minutes"] }] : [];
+    });
     const cap = job?.["timeout-minutes"];
-    if (command?.length !== 1 || cap === undefined) throw new Error(`${workflow} ${jobId} runs no guides`);
+    const command = commands?.[0];
+    if (!command || commands?.length !== 1 || cap === undefined) {
+      throw new Error(`${workflow} ${jobId} must run one guide step`);
+    }
     const expand = async (args: readonly string[]) =>
       (await expandGuideSelection(args, repoRoot, { LANDO_GUIDE_E2E: "1" }))
         .filter((arg) => arg.startsWith("./"))
@@ -438,7 +449,7 @@ test.each([
     // Run each leg's own arguments, so a shard count that disagrees with the matrix leaves files out.
     const legs = await Promise.all(
       (job?.strategy?.matrix.shard ?? []).map((index) =>
-        expand((command[0] ?? "").replace("${{ matrix.shard }}", String(index)).split(" ")),
+        expand(command.args.replace("${{ matrix.shard }}", String(index)).split(" ")),
       ),
     );
     const timings = parseTestTimings(
@@ -451,9 +462,18 @@ test.each([
     );
 
     expect(legs.flat().sort()).toEqual(inventory);
-    expect(Math.max(...minutes)).toBeLessThanOrEqual(Math.min(...minutes) * 1.05);
+    const slowest = Math.max(...minutes);
+    expect(slowest).toBeLessThanOrEqual(Math.min(...minutes) * 1.05);
     // Keep a tenth of the cap free for runner variance.
-    expect(Math.max(...minutes)).toBeLessThanOrEqual(cap * 0.9 - setupMinutes);
+    expect(slowest).toBeLessThanOrEqual(cap * 0.9 - setupMinutes);
+    if (workflow === "ci.yml") {
+      // A stuck smoke test must still leave time to collect and upload evidence.
+      const { stepCap } = command;
+      if (typeof stepCap !== "number") throw new Error(`${jobId} needs a test step timeout`);
+      expect(slowest).toBeLessThanOrEqual(stepCap * 0.9);
+      const diagnosticMinutes = 3;
+      expect(stepCap + setupMinutes + diagnosticMinutes).toBeLessThanOrEqual(cap);
+    }
   },
 );
 

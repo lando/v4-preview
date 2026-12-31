@@ -42,7 +42,6 @@ import {
 import { renderTranslateDiagnostics } from "../commands/app-config-translate-output";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { withMaskedSelection } from "../commands/config-redaction";
-import { resolveConfigSetValue, valueFileDebug } from "../commands/config-value-file";
 import { runAppConfig } from "../config-command-runtime";
 import { maskedResultText } from "../diagnostic-report";
 import { extractSpecFlags } from "../spec/command-boundary";
@@ -50,7 +49,12 @@ import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
 import { booleanFlag, commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { isUnattendedRun } from "../unattended-run";
-import { configSelectorConflict, configWriteOptionsFromInput, validateConfigInput } from "./shared";
+import {
+  configSelectorConflict,
+  configWriteOptionsFromInput,
+  resolveConfigWriteOptions,
+  validateConfigInput,
+} from "./shared";
 
 export const appConfigOptionsFromInput = (
   input: unknown,
@@ -88,17 +92,12 @@ export const appConfigOptionsFromInput = (
     case "edit":
       return {
         ...format,
-        ...(selection.valueFile === undefined ? {} : { valueFile: selection.valueFile }),
         subcommand,
         ...(dryRun ? { dryRun } : {}),
         ...(editor === undefined ? {} : { editor }),
       };
     case "validate":
-      return {
-        ...format,
-        ...(selection.valueFile === undefined ? {} : { valueFile: selection.valueFile }),
-        subcommand,
-      };
+      return { ...format, subcommand };
     case "describe":
       return { ...selection, subcommand };
     case undefined:
@@ -114,23 +113,17 @@ export const appConfigOptionsFromInput = (
   }
 };
 
+const runAppConfigInput = (input: unknown, subcommand?: AppConfigSubcommand) =>
+  resolveConfigWriteOptions(input, appConfigOptionsFromInput(input, subcommand), {
+    command: subcommand === undefined ? "app:config" : `app:config:${subcommand}`,
+    label: "app:config",
+  }).pipe(Effect.flatMap(runAppConfig));
+
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelection<AppConfigResult>({
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
   validateInput: (input) => validateConfigInput("app:config", input),
-  run: Effect.fnUntraced(function* (input: unknown) {
-    // TEMPORARY value-file diagnostic (see valueFileDebug).
-    valueFileDebug("spec-run-entry", "command=app:config");
-    const options = appConfigOptionsFromInput(input);
-    const resolved = yield* resolveConfigSetValue(options, {
-      command: "app:config",
-      label: "app:config",
-      subcommand: options.subcommand ?? "view",
-      key: options.key,
-      path: options.path,
-    });
-    return yield* runAppConfig(resolved as AppConfigOptions);
-  }),
+  run: runAppConfigInput,
   documentOutput: {
     format: "yaml",
     reason:
@@ -262,6 +255,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
       write: flags.write === true,
       list: flags.list === true,
       detect: flags.detect === true,
+      restorePhpExtensions: flags["restore-php-extensions"] === true,
       ...(typeof flags.from === "string" ? { from: flags.from } : {}),
       ...(typeof flags.to === "string" ? { to: flags.to } : {}),
       ...(files === undefined ? {} : { files }),
@@ -301,19 +295,7 @@ const makeAppConfigVerbSpec = (
     ...builtInMeta(`app:config:${subcommand}`),
     resultSchema: AppConfigResultSchema,
     redactionTokens: appConfigRedactionTokens,
-    run: Effect.fnUntraced(function* (input: unknown) {
-      // TEMPORARY value-file diagnostic (see valueFileDebug).
-      valueFileDebug("spec-run-entry", `command=app:config:${subcommand}`);
-      const options = appConfigOptionsFromInput(input, subcommand);
-      const resolved = yield* resolveConfigSetValue(options, {
-        command: `app:config:${subcommand}`,
-        label: "app:config",
-        subcommand,
-        key: options.key,
-        path: options.path,
-      });
-      return yield* runAppConfig({ ...resolved, subcommand } as AppConfigOptions);
-    }),
+    run: (input) => runAppConfigInput(input, subcommand),
     render: (result, input) =>
       presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
   });

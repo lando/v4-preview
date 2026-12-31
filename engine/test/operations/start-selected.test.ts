@@ -823,8 +823,9 @@ describe("selected service start", () => {
           applied = mergeAppliedPlan(applied, options?.recordedPlan ?? plan);
         },
         fileSync: engine,
-        quiesceRetainedFileSync: (plan) =>
+        quiesceRetainedFileSync: ({ plan, containers }) =>
           Effect.sync(() => {
+            expect(containers).toBe(verb === "destroy" ? "remove" : "stop");
             quiesced.push(plan.fileSync.map(({ session }) => String(session.service)).toSorted());
             return {
               preparedVolumeNames: plan.fileSync.flatMap(({ session }) =>
@@ -880,14 +881,9 @@ describe("selected service start", () => {
       const record = await Effect.runPromise(
         readPendingAcceleratedStart(target.app).pipe(Effect.provide(harness.harness.layer)),
       );
-      if (verb === "stop") {
+      if (verb === "stop" || verb === "halted stop") {
         expect(record).toMatchObject({ attemptId: attempt.attemptId, phase: "apply-intent" });
         expect(quiesced).toEqual([["redis", "web"]]);
-        expect(disposed).toEqual([]);
-      } else if (verb === "halted stop") {
-        // The containers are stopped but kept: a last sync that cannot run is no reason to remove them.
-        expect(record).toMatchObject({ attemptId: attempt.attemptId, phase: "apply-intent" });
-        expect(quiesced).toEqual([]);
         expect(disposed).toEqual([]);
       } else expect(record).toBeNull();
       if (verb === "destroy") {

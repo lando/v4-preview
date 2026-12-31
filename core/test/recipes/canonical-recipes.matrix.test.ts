@@ -70,6 +70,7 @@ const CANONICAL_ANSWERS: Readonly<Record<string, CanonicalAnswers>> = {
     name: "wordpress-plugin-canon",
     extras: { php: "8.3", database: "mariadb:11.4", slug: "example" },
   },
+  "ghost-theme": { name: "ghost-theme-canon" },
   fastapi: { name: "fastapi-canon" },
   rails: { name: "rails-canon" },
   jekyll: { name: "jekyll-canon" },
@@ -101,6 +102,7 @@ const EXPECTED_PRIMARY_SERVICE: Readonly<Record<string, string | undefined>> = {
   "drupal-cms": "appserver",
   "drupal-contrib": "appserver",
   "wordpress-plugin": "appserver",
+  "ghost-theme": "ghost",
   fastapi: "web",
   rails: "web",
   jekyll: "builder",
@@ -471,10 +473,15 @@ describe("recipe layer — every bundled recipe parses, renders, discovers, and 
           }
           for (const planned of Object.values(appPlan.services)) {
             for (const key of FORBIDDEN_CONTAINER_SELECTOR_ENV) {
+              // Ghost runs the packaged CMS, not the mounted theme's test process.
+              const expected =
+                recipeId === "ghost-theme" && planned.name === "ghost" && key === "NODE_ENV"
+                  ? "development"
+                  : undefined;
               expect(
                 planned.environment[key],
-                `[${recipeId}/${planned.name}] must not export ${key} in container environment`,
-              ).toBeUndefined();
+                `[${recipeId}/${planned.name}] unexpected ${key} in container environment`,
+              ).toBe(expected);
             }
           }
           if (sqlite) expectSqliteRecipePlan(appPlan, recipeId);

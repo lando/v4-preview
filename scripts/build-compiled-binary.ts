@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import { CONTAINER_HELPER_ARCHES } from "@lando/container-runtime/container-helper";
@@ -244,6 +244,37 @@ export const buildCompiledBinary = async (
     await rm(stagingDir, { recursive: true, force: true });
   }
 };
+
+/**
+ * Stage beside the final binary so the rename stays on one filesystem.
+ * Bun embeds maps for stack traces. Discard the temporary external maps
+ * instead of accumulating chunk files in the default output directory.
+ */
+export const stageDefaultCompiledBinary = async (
+  binary: string,
+  build: (stagedBinary: string) => Promise<unknown>,
+): Promise<void> => {
+  const outdir = dirname(binary);
+  const name = basename(binary);
+  await mkdir(outdir, { recursive: true });
+  const staging = await mkdtemp(resolve(outdir, `.${name}.build-`));
+  try {
+    const candidate = resolve(staging, name);
+    await build(candidate);
+    // Invalidate the previous stamp only after compilation, before replacing the executable.
+    const stamp = `${binary}.source-digest`;
+    await rm(stamp, { force: true });
+    await rename(candidate, binary);
+    // Receipts are best effort. Live tests verify both digests before trusting one.
+    const stagedStamp = `${candidate}.source-digest`;
+    if (await Bun.file(stagedStamp).exists()) {
+      await rename(stagedStamp, stamp).catch(() => console.warn(`Warning: could not install ${stamp}`));
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+};
+
 export const parseCompiledBinaryArgs = (
   args: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -316,9 +347,13 @@ if (import.meta.main) {
     const binary = resolve(
       windows && !options.outfile.endsWith(extension) ? `${options.outfile}${extension}` : options.outfile,
     );
-    // Distribution jobs may publish the entire output directory.
+    // Keep custom builds and their external debug maps at the requested path.
     if (binary === `${DEFAULT_OUTFILE}${extension}`) {
-      await buildWithCompiledBinarySourceReceipt(REPO_ROOT, binary, () => buildCompiledBinary(options));
+      await stageDefaultCompiledBinary(binary, (stagedBinary) =>
+        buildWithCompiledBinarySourceReceipt(REPO_ROOT, stagedBinary, () =>
+          buildCompiledBinary({ ...options, outfile: stagedBinary }),
+        ),
+      );
     } else await buildCompiledBinary(options);
   } catch (error) {
     if (

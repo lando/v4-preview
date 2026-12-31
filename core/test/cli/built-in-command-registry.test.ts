@@ -67,12 +67,39 @@ describe("built-in command registry contract", () => {
       "meta:install",
       "meta:setup",
       "meta:shellenv",
+      "meta:snapshots:forget",
       "meta:templates:trust",
       "meta:uninstall",
     ]);
     for (const entry of entries.filter((candidate) => candidate.meta.embeddingExempt !== undefined)) {
       expect(entry.meta.embeddingExempt?.reason.length).toBeGreaterThan(0);
       expect(entry.meta.embeddingExempt?.remediation.length).toBeGreaterThan(0);
+    }
+  });
+
+  test("workspace commands are hidden aliases of their canonical ids", async () => {
+    const registry = await import("../../src/cli/built-in-command-registry.ts");
+
+    expect(registry.resolveBuiltInCommand("workspace:create")?.id).toBe("apps:workspace:create");
+    expect(registry.resolveBuiltInCommand("workspace:fetch")?.id).toBe("apps:workspace:fetch");
+    expect(registry.resolveBuiltInCommand("workspace:list")?.id).toBe("apps:workspace:list");
+    expect(registry.resolveBuiltInCommand("workspace:remove")?.id).toBe("apps:workspace:remove");
+    expect(registry.resolveBuiltInCommand("workspace:start")?.id).toBe("apps:workspace:start");
+    expect(registry.resolveBuiltInCommand("workspace:status")?.id).toBe("apps:workspace:status");
+    expect(registry.resolveBuiltInCommand("workspace:stop")?.id).toBe("apps:workspace:stop");
+    for (const [id, bootstrap] of [
+      ["apps:workspace:create", "app"],
+      ["apps:workspace:fetch", "minimal"],
+      ["apps:workspace:list", "minimal"],
+      ["apps:workspace:remove", "app"],
+      ["apps:workspace:start", "app"],
+      ["apps:workspace:status", "provider"],
+      ["apps:workspace:stop", "app"],
+    ] as const) {
+      const meta = registry.builtInCommandCatalog[id]?.meta;
+      expect(meta?.hidden, id).toBe(true);
+      expect(meta?.bootstrap, id).toBe(bootstrap);
+      expect(meta?.appIndependent, id).toBe(true);
     }
   });
 

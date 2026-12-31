@@ -1,6 +1,6 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { type PendingApproval, writeApproval } from "@lando/landofile/approval-text";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
 import { projectScriptId } from "@lando/landofile/host-code";
@@ -9,7 +9,8 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { HostApprovalRequiredError } from "@lando/sdk/errors";
 import { Effect } from "effect";
 import { resolveScriptPath } from "../services/host-tooling-engine.ts";
-import { requireApprovals } from "./authorize.ts";
+import { type ApprovalGrant, requireApprovals } from "./authorize.ts";
+import { type ScratchApproval, scratchSourceFile } from "./scratch-approval.ts";
 import { coveredContentDigest } from "./store.ts";
 
 /** `file` is a script under a project's `.lando/scripts/`. */
@@ -29,7 +30,7 @@ export const scriptApproval = (file: string): PendingApproval => {
 const scriptScope = (relativePath: string) => `script:${relativePath}`;
 
 /** One script's approval, with the content it covers. */
-export const reviewProjectScript = Effect.fnUntraced(
+const readScriptReview = Effect.fnUntraced(
   function* (appRoot: string, file: string, relativePath: string) {
     const canonicalRoot = yield* Effect.tryPromise({
       try: () => realpath(appRoot),
@@ -44,6 +45,7 @@ export const reviewProjectScript = Effect.fnUntraced(
     }).pipe(mapFailures(() => denied(canonicalRoot, file)));
     return {
       canonicalRoot,
+      physical,
       scope: scriptScope(relativePath),
       digests: [coveredContentDigest("script", [physical, digest])] as const,
       items: [scriptApproval(file)] as const,
@@ -56,6 +58,34 @@ export const reviewProjectScript = Effect.fnUntraced(
       mapFailures((error) => (error._tag === "HostApprovalRequiredError" ? error : denied(appRoot, file))),
     ),
 );
+
+export const reviewProjectScript = Effect.fnUntraced(function* (
+  appRoot: string,
+  file: string,
+  relativePath: string,
+  scratch?: ScratchApproval,
+) {
+  const copy = yield* readScriptReview(appRoot, file, relativePath);
+  if (scratch?.full !== true || scratch.managed?.root !== copy.canonicalRoot) return copy;
+  const sourceFile = scratchSourceFile(scratch, file);
+  if (sourceFile === file) return copy;
+  // A retained copy can have its own invocation approval. A saved source approval counts only
+  // for the same bytes at the equivalent physical path, with both reads still verified at use.
+  const source = yield* readScriptReview(scratch.source.root, sourceFile, relativePath).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (
+    source === undefined ||
+    source.content !== copy.content ||
+    relative(source.canonicalRoot, source.physical) !== relative(copy.canonicalRoot, copy.physical)
+  )
+    return copy;
+  return {
+    ...copy,
+    digests: source.digests,
+    verifyUnchanged: Effect.andThen(copy.verifyUnchanged, source.verifyUnchanged),
+  };
+});
 
 const denied = (appRoot: string, file: string) =>
   new HostApprovalRequiredError({
@@ -83,9 +113,15 @@ export const readApprovedProjectScript = Effect.fnUntraced(function* (
   appRoot: string,
   file: string,
   relativePath: string,
+  policy?: {
+    readonly scratch?: ScratchApproval | undefined;
+    readonly require: (grant: ApprovalGrant) => Effect.Effect<void, HostApprovalRequiredError>;
+  },
 ) {
-  const review = yield* reviewProjectScript(appRoot, file, relativePath);
-  yield* requireApprovals({ canonicalRoot: review.canonicalRoot, grants: [review] }, "ask");
+  const review = yield* reviewProjectScript(appRoot, file, relativePath, policy?.scratch);
+  yield* policy === undefined
+    ? requireApprovals({ canonicalRoot: review.canonicalRoot, grants: [review] }, "ask")
+    : policy.require(review);
   return review.content;
 });
 

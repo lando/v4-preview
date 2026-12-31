@@ -329,6 +329,16 @@ export const selectLogLevel = (
 export const resolveLogLevel = (options: ResolveLogLevelOptions = {}): ResolveLogLevelResult =>
   selectLogLevel(extractLogLevelFlags(options.argv ?? []), options);
 
+/** The level routing logs at. The command's own selections report an invalid value later. */
+export const routingLogLevel = (options: ResolveLogLevelOptions): LogLevel => {
+  try {
+    return resolveLogLevel(options).level;
+  } catch (error) {
+    if (error instanceof LogLevelSelectionError) return DEFAULT_LOG_LEVEL;
+    throw error;
+  }
+};
+
 export interface TraceSelection {
   readonly enabled: boolean;
   readonly display: boolean;

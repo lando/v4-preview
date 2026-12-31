@@ -40,7 +40,6 @@ import { type CliInvocationSnapshot, newInvocationId } from "./command-lifecycle
 import { CommandPayloadStdout, machineOutputOnStderr } from "./command-payload-stdout";
 import { type CommandTraceCapture, formatCommandTrace } from "./command-tracer";
 import { withCommandTracing } from "./command-tracing";
-import { valueFileDebug } from "./commands/config-value-file";
 import type { RenderedResult } from "./diagnostic-report";
 import { DEFAULT_RESULT_FORMAT, type ResultFormat } from "./format-flags";
 import { withInvocationServices } from "./invocation-services";
@@ -425,17 +424,8 @@ const runInvocation = async <A, E, R, RE>(
       },
       initSpan,
     );
-    // TEMPORARY value-file diagnostic (see valueFileDebug in
-    // commands/config-value-file.ts): the command and its runtime scope
-    // teardown settled; planning/render/commit are what remain.
-    valueFileDebug("command-scope-settled", `command=${command} settled=${settled._tag}`);
     const renderSpan = yield* stages.render.start;
-    valueFileDebug("render-plan-start", `command=${command}`);
     const document = yield* withStageParent(planTerminal(settled), renderSpan);
-    valueFileDebug(
-      "render-plan-complete",
-      `command=${command} document=${document === undefined ? "no" : "yes"}`,
-    );
     if (document !== undefined) {
       // Warnings admitted after narration retired (runtime teardown) follow the result in the
       // run's own format, under the same committer, so each one is still reported exactly once.
@@ -449,13 +439,7 @@ const runInvocation = async <A, E, R, RE>(
               yield* redaction.forProfile("secrets", { hostEnv, redactionTokens: extraTokens }),
             )
           : [];
-      // TEMPORARY value-file diagnostic (see valueFileDebug).
-      valueFileDebug(
-        "terminal-commit-start",
-        `command=${command} writes=${document.writes.length + suffix.length}`,
-      );
       yield* committer.commit({ ...document, writes: [...document.writes, ...suffix] });
-      valueFileDebug("terminal-commit-end", `command=${command}`);
     }
   });
   const rootAttributes = {
@@ -507,8 +491,6 @@ const runInvocation = async <A, E, R, RE>(
           Effect.provideService(References.TracerEnabled, true),
         ),
   );
-  // TEMPORARY value-file diagnostic (see valueFileDebug).
-  valueFileDebug("renderer-boundary-exit", `command=${command} outcome=${exit._tag}`);
   if (run.pipe.broken()) return;
   const redactor = await Effect.runPromise(redaction.forProfile("secrets", { hostEnv }));
   if (Exit.isFailure(exit)) await commitFallback(exit.cause, options, run, redactor);

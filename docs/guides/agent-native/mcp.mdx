@@ -298,20 +298,18 @@ intend to supply; the authoritative binder applies defaults once.
 
 ## Refresh a changed tooling contract
 
-The server retains the revision it advertised and passes it with each tooling
-call. Execution checks it against the resolved task after normal task precedence
-and late connection-client resolution. Changes to input order, names, aliases,
-types, defaults, choices, requiredness, sensitivity, or raw-argument policy reject
-the call with `ToolingInputError` before the body runs. Script-body and
-description-only edits keep the revision compatible.
+With `--tooling`, Lando checks the session app's tasks before each tooling call.
+If the new input contract wasn't advertised when the call arrived, Lando
+returns `McpToolInputError` and asks the client to list tools again. A call
+already in progress keeps its selected task. If its inputs change before
+execution, the task can still return `ToolingInputError` before the body runs.
 
-After changing metadata, read `lando://diagnostics` and inspect `tools/list`
-again. The read reloads the session app's tasks and replaces every changed tool
-contract, as described in
-[Find out why a tool is missing](#find-out-why-a-tool-is-missing). A session that
-doesn't read it keeps the tooling catalog it started with. Reconnecting also
-picks up the current commands, so no refresh command is needed. Rejected calls
-are not automatically replayed. Review the new declaration before retrying.
+After changing metadata, request `tools/list` again to review the current
+declaration before retrying a rejected call. Lando refreshes the existing
+session's catalog when it lists tools. If a Landofile error prevents the refresh,
+the list keeps the last published declarations. Calls that need the broken app
+configuration return a tagged error. Fix the reported error and list the tools
+again before retrying.
 
 If discovery reports `ToolingCommandUnavailableError`, its `reason` is
 `missing-cache`, `stale-cache`, or `invalid-cache`. Those appear only in a rare
@@ -652,14 +650,12 @@ is one read of the resource, reindented, with the app directory shortened to
 }
 ```
 
-Reading the resource is also how a running session catches up with your edits.
-Each read checks the app's tasks and selected plugin commands again and
-republishes the tool catalog from that one snapshot. Fix the file a record
-names, read the resource again, and the record is gone and the tool is in
-`tools/list`. You don't restart the server or reconnect. The reverse holds too:
-break a working task, read the resource, and the tool leaves the list and gains
-a record. When a read changes the catalog, the server sends
-`notifications/tools/list_changed`.
+Reading `lando://diagnostics` checks the session app's tasks and selected plugin
+commands. With tooling enabled, `tools/list` does the same. After fixing the file a record names,
+list tools again to see the restored command, or read the resource to confirm
+the record cleared. If an edit makes a task unavailable, the next refresh
+removes the tool and adds a diagnostic record. When a refresh changes the
+published tool list, the server sends `notifications/tools/list_changed`.
 
 Refreshing the catalog does not reload global configuration. A running
 `lando mcp` server keeps the global settings it read at startup. After you edit
@@ -1184,15 +1180,40 @@ const beforeRepair = id;
 yield* write(landofile, repaired);
 const approval = yield* context.runCli("lando app:trust --format=json");
 expect(approval.exitCode, approval.stdout).toBe(0);
-const refreshed = yield* read;
+expect(yield* list).toContain("app:broken");
 yield* waitForChangeAfter(beforeRepair);
+expect(yield* request("tools/call", { name: "app:broken", arguments: {} })).toMatchObject({
+  result: { structuredContent: { ok: true } },
+});
+const refreshed = yield* read;
 expect(refreshed.diagnostics.map(({ commandId }) => commandId)).toEqual(["fixture:broken"]);
 expect(refreshed.revision).toBeGreaterThan(initial.revision);
-expect(yield* list).toContain("app:broken");
 yield* write(join(plugin, "lazy.ts"), 'import { Effect, Schema } from "effect"; export const spec = { id: "fixture:broken", namespace: "fixture", bootstrap: "app", resultSchema: Schema.String, run: () => Effect.succeed("fixed") };');
 expect((yield* read).diagnostics).toEqual([]);
 for (const name of ["app:broken", "fixture:broken"])
   expect(yield* request("tools/call", { name, arguments: {} })).toMatchObject({ result: { structuredContent: { ok: true } } });
+const beforeInputEdit = id;
+yield* write(landofile, healthy + "    flags:\n      label:\n        required: true\n    cmd: echo {{ flags.label }}\n");
+const approved = yield* context.runCli("lando app:trust --format=json");
+expect(approved.exitCode, approved.stdout).toBe(0);
+const edited = yield* request("tools/list");
+yield* waitForChangeAfter(beforeInputEdit);
+expect(edited.result).toMatchObject({ tools: expect.arrayContaining([expect.objectContaining({
+  name: "app:broken",
+  inputSchema: expect.objectContaining({
+    "x-lando-input-revision": expect.any(String),
+    properties: expect.objectContaining({ flags: expect.objectContaining({ required: ["label"] }) }),
+  }),
+})]) });
+expect(yield* request("tools/call", { name: "app:broken", arguments: { flags: { label: "updated" } } })).toMatchObject({
+  result: { structuredContent: { ok: true, output: { chunks: [expect.objectContaining({ chunk: "updated\n" })] } } },
+});
+const lastGoodList = yield* list;
+yield* write(landofile, "name: [\n");
+expect(yield* list).toEqual(lastGoodList);
+expect(yield* request("tools/call", { name: "app:broken", arguments: {} })).toMatchObject({
+  result: { isError: true, structuredContent: { ok: false, error: { _tag: "LandofileParseError" } } },
+});
 const beforeRegression = id;
 yield* write(landofile, broken);
 expect((yield* read).diagnostics.map(({ commandId }) => commandId)).toEqual(["app:broken"]);

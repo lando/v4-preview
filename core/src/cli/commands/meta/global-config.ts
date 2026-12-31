@@ -56,9 +56,7 @@ export interface GlobalConfigOptions {
   readonly subcommand?: (typeof GLOBAL_CONFIG_SUBCOMMANDS)[number];
   readonly key?: string;
   readonly value?: string;
-  /** `--value-file <path>` (`-` for stdin); resolved to `value` by the command spec. */
-  readonly valueFile?: string;
-  /** The value was read from a file or stdin (`--value-file`); failures must not echo it. */
+  /** The value came from a file or stdin and must be masked in confirmations and failures. */
   readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly format?: "json" | "table";
@@ -119,7 +117,7 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
         key,
         raw,
         type: options.type,
-        redactValue: options.redactValue === true,
+        redactValue: options.redactValue,
         dryRun,
         masking: authoredMasking,
       }),

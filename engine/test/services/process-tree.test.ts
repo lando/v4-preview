@@ -3,7 +3,28 @@ import { ProcessTimeoutError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Cause, Effect, Exit } from "effect";
 import { layer } from "../../src/services/process-runner.ts";
-import { registerDetachedProcess } from "../../src/services/process-tree.ts";
+import { killProcessTree, registerDetachedProcess } from "../../src/services/process-tree.ts";
+
+test.skipIf(process.platform === "win32")(
+  "stopping an exited, unreaped process group is harmless",
+  async () => {
+    const child = Bun.spawn(["/usr/bin/true"], { detached: true });
+    try {
+      // Stay synchronous so Bun cannot reap the child before we signal its group.
+      const deadline = performance.now() + 2000;
+      let state = "";
+      do {
+        const ps = Bun.spawnSync(["/bin/ps", "-o", "state=", "-p", String(child.pid)]);
+        state = ps.stdout.toString().trim();
+      } while (!state.startsWith("Z") && performance.now() < deadline);
+      expect(state).toMatch(/^Z/u);
+      expect(() => killProcessTree(child.pid, "SIGTERM")).not.toThrow();
+      expect(() => killProcessTree(child.pid, "SIGKILL")).not.toThrow();
+    } finally {
+      await child.exited;
+    }
+  },
+);
 
 const isAlive = (pid: number): boolean => {
   try {

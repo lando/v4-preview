@@ -9,7 +9,6 @@ import { RELEASE_REPOSITORY } from "./release-repository.ts";
 type UpdateManifest = typeof UpdateManifestSchema.Encoded;
 
 const zeroSha256 = "0".repeat(64);
-const defaultMinimumVersion = "4.0.0";
 
 export interface BuildUpdateManifestInput {
   readonly version: string;
@@ -63,12 +62,13 @@ const binaryMetadata = async (
 export const buildUpdateManifest = async ({
   version,
   released,
-  minimum = defaultMinimumVersion,
+  minimum,
   distDir = "dist",
   repository = RELEASE_REPOSITORY,
   allowMissingBinaries = false,
 }: BuildUpdateManifestInput): Promise<UpdateManifest> => {
   const latest = normalizeVersion(version);
+  const channel = updateChannelForReleaseVersion(latest);
   const tag = releaseTagForVersion(version);
   const binaries = Object.fromEntries(
     await Promise.all(
@@ -81,10 +81,10 @@ export const buildUpdateManifest = async ({
   );
 
   const manifest = {
-    channel: updateChannelForReleaseVersion(latest),
+    channel,
     latest,
     released,
-    minimum: normalizeVersion(minimum),
+    minimum: normalizeVersion(minimum ?? (channel === "dev" ? "4.0.0-dev.0" : "4.0.0")),
     binaries,
     notes: `https://github.com/${repository}/releases/tag/${tag}`,
   };

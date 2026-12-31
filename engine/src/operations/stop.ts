@@ -1,9 +1,10 @@
 import { basename } from "node:path";
 import { hasCapturedLandofile } from "@lando/landofile/app-resolution";
 import { findAppRoot } from "@lando/landofile/discovery";
-import { discoveryCwd } from "@lando/landofile/operation-discovery";
+import { discoveryCwd, withAppDiscovery } from "@lando/landofile/operation-discovery";
 import type { StopAppError as SdkStopAppError, StopAppOptions, StopAppResult } from "@lando/sdk/app";
 import {
+  AppResolveError,
   type ComposeKeyRejectedError,
   FileSyncStopError,
   type LandofileLoadExpressionError,
@@ -15,6 +16,7 @@ import {
   type FileSystem,
   type LandofileService,
   type PathsService,
+  RuntimeCwd,
   RuntimeProviderRegistry,
   StateStore,
 } from "@lando/sdk/services";
@@ -35,6 +37,7 @@ import {
 } from "../lifecycle/volume-coordination.ts";
 import { planUsesEphemeralSteps } from "../planner/resource-capabilities.ts";
 import {
+  ApprovalsSettled,
   ProjectApprovalPrompt,
   ProjectApprovalRootPin,
   missingProjectApproval,
@@ -43,7 +46,7 @@ import {
 } from "../project-approval/authorize.ts";
 import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
-import { readDiscardableStart } from "./accelerated-start-disposal.ts";
+import { readDiscardableStart, unfinishedStartRefusal } from "./accelerated-start-disposal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import {
   type TeardownResolution,
@@ -57,6 +60,8 @@ import {
   type PreparedLandofileEventPlan,
   landofilePresentAt,
   prepareLandofileEventPlan,
+  prepareWorkspaceStopEvents,
+  withoutLandofileEvents,
 } from "./landofile-events.ts";
 import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
@@ -87,11 +92,17 @@ type StopAppServices =
   | PrivateFileAccessService
   | RuntimeProviderRegistry
   | StateStore;
+type WorkspaceStopMode = {
+  readonly workspaceName: string;
+  /** Stop by the record alone: read no Landofile and run none of its events. */
+  readonly authoredSteps?: false;
+};
 type StopExecution<E = never> = {
   readonly reconcileApp?: AppRef;
   readonly revalidate: boolean;
   readonly requireAppliedEvidence: boolean;
   readonly runInitEvents?: boolean;
+  readonly workspace?: WorkspaceStopMode;
   /** `applied` reads only this app's applied record; `teardown` also accepts orphan and inventory evidence. */
   readonly evidence?: "applied" | "teardown";
   /** No project folder exists, so there is no retained writer to verify or drain. */
@@ -106,7 +117,10 @@ type StopScope = {
   readonly desired: Effect.Effect<ResolvedAppTarget, StopAppError, StopAppServices>;
   /** The cwd command keeps its missing-Landofile error; an explicit root reports unchanged. */
   readonly loadDesiredOnAbsent: boolean;
+  readonly workspace?: WorkspaceStopMode;
 };
+
+type StopMode = "cwd" | "root" | "poweroff" | WorkspaceStopMode;
 
 const unchangedResult = (app: string): StopAppResult => ({
   app,
@@ -173,6 +187,14 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     requestedTarget.plan.provider !== validatedTarget.plan.provider
       ? validatedTarget
       : requestedTarget;
+  const { workspace } = execution;
+  const runInitEvents = execution.runInitEvents !== false && workspace?.authoredSteps !== false;
+  const prepareEvents =
+    workspace === undefined
+      ? prepareLandofileEventPlan(eventTarget)
+      : workspace.authoredSteps === false
+        ? Effect.succeed(withoutLandofileEvents(eventTarget))
+        : prepareWorkspaceStopEvents(eventTarget, workspace.workspaceName);
   yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
   yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
@@ -217,9 +239,9 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       placement.plan ?? placement.superseded[0] ?? validatedTarget.plan,
     );
     yield* requireOwningEngine(previousProvider, target.app.kind, placement.superseded);
-    if (placement.plan !== undefined && execution.runInitEvents !== false) {
-      events = yield* prepareLandofileEventPlan(eventTarget);
-      yield* askAboutEventSteps(events.resolved.plan, STOP_EVENTS);
+    if (placement.plan !== undefined && runInitEvents) {
+      events = yield* prepareEvents;
+      if (workspace === undefined) yield* askAboutEventSteps(events.resolved.plan, STOP_EVENTS);
     }
     superseded = yield* stopSupersededRealizations(placement.superseded, previousProvider);
     // The kept earlier names stay applied until the next start or destroy retires them, and
@@ -288,7 +310,8 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   }
   const provider = owningProvider;
   const stopOptions = {
-    runInitEvents: execution.runInitEvents !== false,
+    runInitEvents,
+    ...(workspace === undefined ? {} : { eventApproval: "checked" as const }),
     ...(execution.beforeStop === undefined ? {} : { beforeStop: execution.beforeStop }),
   };
   const stopped = yield* runtimeState === "idle"
@@ -300,12 +323,13 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
           missingRoot: execution.missingRoot === true,
         }),
         eventTarget,
+        ...(workspace === undefined ? {} : { events: yield* prepareEvents }),
       })
     : Effect.gen(function* () {
         // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
         // needs it under these locks, so it is taken here in order with the rest. Its skip notice
         // waits for the preflight, which must refuse an untrusted stop before anything is published.
-        const prepared = events ?? (yield* prepareLandofileEventPlan(eventTarget));
+        const prepared = events ?? (yield* prepareEvents);
         const eventPlan = prepared.resolved.plan;
         return yield* withPlanVolumeCoordination({
           plan: validatedTarget.plan,
@@ -418,6 +442,7 @@ const stopRetainedStart = Effect.fnUntraced(function* (
   resolution: TeardownResolution,
 ): Effect.fn.Return<StopAppResult, StopAppError, StopAppServices> {
   if (!scope.rootExists) return yield* stopMissingRootStart(scope, pending, resolution);
+  if (scope.workspace?.authoredSteps === false) return yield* unfinishedStartRefusal(scope.root, pending);
   const desired = yield* scope.desired;
   if (desired.root !== scope.root) {
     return yield* Effect.fail(
@@ -444,6 +469,7 @@ const stopRetainedStart = Effect.fnUntraced(function* (
   return (yield* stopAppWithResolvedPlan(scope.options, desired, {
     revalidate: false,
     requireAppliedEvidence: false,
+    ...(scope.workspace === undefined ? {} : { workspace: scope.workspace }),
   })).result;
 });
 
@@ -495,6 +521,7 @@ const stopResolution = (
           revalidate: false,
           requireAppliedEvidence: false,
           missingRoot: !scope.rootExists,
+          ...(scope.workspace === undefined ? {} : { workspace: scope.workspace }),
           ...(resolution.reconcileApp === undefined ? {} : { reconcileApp: resolution.reconcileApp }),
         })).result;
       }
@@ -542,16 +569,25 @@ const stopResolution = (
 const stopAtRoot = Effect.fnUntraced(function* <E, R>(
   requested: string,
   options: StopAppOptions,
-  mode: "cwd" | "root" | "poweroff",
+  mode: StopMode,
   rootExistsAt: (root: AbsolutePath) => Effect.Effect<boolean, E, R>,
 ) {
   const root = yield* canonicalStopRoot(requested);
+  const workspace = typeof mode === "object";
+  if (workspace && root !== requested)
+    return yield* new AppResolveError({
+      reason: "mismatch",
+      detail: "canonical-root",
+      message: "The recorded workspace folder now points to another folder.",
+      remediation: "Restore the workspace folder to its recorded path before retrying.",
+    });
   return yield* withAppMutationLock(
     { kind: "user", id: root, root },
     Effect.gen(function* () {
       const rootExists = yield* rootExistsAt(root);
       const stop = Effect.gen(function* () {
-        const present = yield* landofilePresentAt(root);
+        // Workspace teardown uses recorded ownership, not the Landofile to disambiguate it.
+        const present = workspace ? Result.succeed(false) : yield* landofilePresentAt(root);
         // Both authored forms present is still a Landofile at this root; the loader decides.
         const landofilePresent = Result.isSuccess(present) ? present.success : true;
         const targetFor = rootExists
@@ -568,28 +604,40 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
                 ? resolveDesiredAppTarget("available", "existing")
                 : resolveDesiredAppTargetAtRoot(root, "available", "existing"),
             loadDesiredOnAbsent: mode === "cwd",
+            ...(workspace ? { workspace: mode } : {}),
           },
           resolution,
         );
       });
-      if (mode !== "poweroff" || !rootExists) return yield* stop;
+      if (!workspace && (mode !== "poweroff" || !rootExists)) return yield* stop;
 
       const invocation = yield* ProjectApprovalRootPin;
-      const pin = yield* Effect.tryPromise({
-        try: async () => {
-          if (invocation !== undefined && (await verifyNativeProjectRootPin(invocation)).root === root)
-            return invocation;
-          const selected = await pinProjectApprovalRoot(root);
-          if ((await verifyNativeProjectRootPin(selected)).root !== root)
-            throw new Error("Recorded project root changed");
-          return selected;
-        },
-        catch: () => missingProjectApproval(root, [{ kind: "project-root", file: root, path: [] }]),
-      });
-      return yield* stop.pipe(
+      const pin = rootExists
+        ? yield* Effect.tryPromise({
+            try: async () => {
+              if (invocation !== undefined && (await verifyNativeProjectRootPin(invocation)).root === root)
+                return invocation;
+              const selected = await pinProjectApprovalRoot(root);
+              if ((await verifyNativeProjectRootPin(selected)).root !== root)
+                throw new Error("Recorded project root changed");
+              return selected;
+            },
+            catch: () => missingProjectApproval(root, [{ kind: "project-root", file: root, path: [] }]),
+          })
+        : undefined;
+      const pinned = stop.pipe(
         Effect.provideService(ProjectApprovalRootPin, pin),
         Effect.provideService(ProjectApprovalPrompt, { allowed: false }),
       );
+      return yield* workspace
+        ? withAppDiscovery(
+            root,
+            pinned.pipe(
+              Effect.provideService(RuntimeCwd, root),
+              Effect.provideService(ApprovalsSettled, true),
+            ),
+          )
+        : pinned;
     }),
   );
 });
@@ -612,7 +660,7 @@ export const stopApp = Effect.fn("AppOperation.stop")(function* (
 export const stopAppAtRoot = Effect.fn("AppOperation.stopAtRoot")(function* (
   root: string,
   options: StopAppAtRootOptions = {},
-  mode: "root" | "poweroff" = "root",
+  mode: Exclude<StopMode, "cwd"> = "root",
 ): Effect.fn.Return<StopAppResult, StopAppError, StopAppServices | FileSystem> {
   const { providerId, ...stopOptions } = options;
   const effect = stopAtRoot(root, stopOptions, mode, appRootExists);

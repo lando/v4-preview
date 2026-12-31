@@ -77,8 +77,8 @@ describe("MCP allowlist forbidden-id guard", () => {
     }
   });
 
-  test("db:creds:apply and meta:templates:trust are never-allowed and stay out of defaults even if self-allowed", () => {
-    for (const id of ["db:creds:apply", "meta:templates:trust"]) {
+  test("CLI-only commands stay out of MCP even if self-allowed", () => {
+    for (const id of ["db:creds:apply", "meta:templates:trust", "meta:snapshots:forget"]) {
       expect(isMcpAllowlistForbidden(id)).toBe(true);
       expect(isMcpNeverAllowed(id)).toBe(true);
       expect(MCP_NEVER_ALLOWED_IDS.has(id)).toBe(true);
@@ -91,6 +91,19 @@ describe("MCP allowlist forbidden-id guard", () => {
       });
       expect(catalog.tools.map((tool) => tool.commandId)).not.toContain(id);
     }
+  });
+
+  test.each([
+    "apps:workspace:create",
+    "apps:workspace:fetch",
+    "apps:workspace:list",
+    "apps:workspace:remove",
+    "apps:workspace:start",
+    "apps:workspace:status",
+    "apps:workspace:stop",
+  ])("%s is never allowed and stays out of MCP even when explicitly allowed", (id) => {
+    const { ids } = computeEffectiveAllowlist({ defaults: [], allow: [id, "app:info"] });
+    expect([...ids]).toEqual(["app:info"]);
   });
 
   test("does not flag read-only / lateral ids", () => {

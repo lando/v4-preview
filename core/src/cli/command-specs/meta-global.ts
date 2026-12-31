@@ -45,9 +45,9 @@ import { Effect } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import { presentConfigKeyDescription } from "../commands/config-key-render";
 import { configRedactionTokens, withMaskedSelection } from "../commands/config-redaction";
-import { resolveConfigSetValue } from "../commands/config-value-file";
 import {
   type GlobalConfigOptions,
+  type GlobalConfigSubcommand,
   describeGlobalConfig,
   presentGlobalConfigResult,
 } from "../commands/meta/global-config";
@@ -98,6 +98,7 @@ import {
   logSignalFromInput,
   logTimestampsFromInput,
   redactLogLineStreams,
+  resolveConfigWriteOptions,
   validateConfigInput,
 } from "./shared";
 
@@ -123,23 +124,21 @@ export const globalConfigOptionsFromInput = (input: unknown): GlobalConfigOption
   return opts as GlobalConfigOptions;
 };
 
+const runGlobalConfigInput = (input: unknown, subcommand?: GlobalConfigSubcommand) => {
+  const options = globalConfigOptionsFromInput(input);
+  return resolveConfigWriteOptions(input, subcommand === undefined ? options : { ...options, subcommand }, {
+    command: subcommand === undefined ? "meta:global:config" : `meta:global:config:${subcommand}`,
+    label: "global:config",
+  }).pipe(Effect.flatMap(runGlobalConfig));
+};
+
 export const metaGlobalConfigSpec: LandoCommandSpec<GlobalConfigResult> =
   withMaskedSelection<GlobalConfigResult>({
     ...builtInMeta("meta:global:config"),
     resultSchema: GlobalConfigResultSchema,
     validateInput: (input) => validateConfigInput("meta:global:config", input),
     redactionTokens: configRedactionTokens,
-    run: Effect.fnUntraced(function* (input: unknown) {
-      const options = globalConfigOptionsFromInput(input);
-      const resolved = yield* resolveConfigSetValue(options, {
-        command: "meta:global:config",
-        label: "global:config",
-        subcommand: options.subcommand ?? "view",
-        key: options.key,
-        path: options.path,
-      });
-      return yield* runGlobalConfig(resolved);
-    }),
+    run: runGlobalConfigInput,
     render: (result) => presentGlobalConfigResult(result),
   });
 
@@ -161,17 +160,7 @@ const makeGlobalConfigVerbSpec = (
     ...builtInMeta(`meta:global:config:${subcommand}`),
     resultSchema: GlobalConfigResultSchema,
     redactionTokens: configRedactionTokens,
-    run: Effect.fnUntraced(function* (input: unknown) {
-      const options = globalConfigOptionsFromInput(input);
-      const resolved = yield* resolveConfigSetValue(options, {
-        command: `meta:global:config:${subcommand}`,
-        label: "global:config",
-        subcommand,
-        key: options.key,
-        path: options.path,
-      });
-      return yield* runGlobalConfig({ ...resolved, subcommand });
-    }),
+    run: (input) => runGlobalConfigInput(input, subcommand),
     render: (result) => presentGlobalConfigResult(result),
   });
 

@@ -14,13 +14,15 @@ export const convert = (context: ScenarioContext, command = preview) =>
   Effect.gen(function* () {
     const run = yield* context.runCli(command);
     expect(run.exitCode, `${run.stderr}${run.stdout.slice(0, 2400)}`).toBe(0);
-    const { diagnostics, targets } = JSON.parse(run.stdout).result;
-    const reviews = Schema.decodeUnknownSync(Diagnostics)(diagnostics).flatMap(({ kind, compatibility }) => {
+    const { diagnostics, targets, written } = JSON.parse(run.stdout).result;
+    const notes = Schema.decodeUnknownSync(Diagnostics)(diagnostics);
+    const reviews = notes.flatMap(({ kind, compatibility }) => {
       if (compatibility === undefined) return [];
       expect(kind).toBe("needs-review");
       return [compatibility];
     });
-    return { stdout: run.stdout, diagnostics, targets, reviews };
+    const restorations = notes.flatMap(({ restoredPhpExtensions }) => restoredPhpExtensions ?? []);
+    return { stdout: run.stdout, diagnostics, targets, written, reviews, restorations };
   });
 
 export const reviewOf = (reviews: readonly Review[], service: string): Review => {
@@ -123,4 +125,67 @@ export const composerRequirementsReview = (context: ScenarioContext) =>
     }
     const written = yield* convert(context, `${preview} --write`);
     expect(written.diagnostics).toEqual(shown.diagnostics);
+  });
+
+const restore = `${preview} --restore-php-extensions`;
+
+export const restoreStockPhpExtensions = (context: ScenarioContext) =>
+  Effect.gen(function* () {
+    yield* write(
+      context,
+      ".lando.yml",
+      "name: demo\nservices:\n  worker: {type: 'php:8.3', api: 3}\n  custom: {type: 'php:8.3', api: 3}\n",
+    );
+    yield* write(context, ".lando.local.yml", "services: {custom: {overrides: {image: 'custom:1'}}}\n");
+    yield* write(context, "composer.json", '{"require":{"ext-soap":"*","ext-oauth":"*"}}\n');
+
+    const audit = yield* convert(context);
+    expect(audit.restorations).toEqual([]);
+    for (const { content } of audit.targets) expect(content).not.toContain("extensions:");
+
+    const shown = yield* convert(context, restore);
+    const written = yield* convert(context, `${restore} --write`);
+    expect(written.diagnostics).toEqual(shown.diagnostics);
+    expect(shown.restorations).toEqual([
+      { service: "worker", targetLayer: "canonical", names: expect.arrayContaining(["soap"]) },
+    ]);
+    expect(reviewOf(shown.reviews, "worker")).toMatchObject({
+      unavailable: expect.arrayContaining(["oauth"]),
+    });
+    const names = shown.restorations[0]?.names ?? [];
+    expect(names).not.toContain("oauth");
+    expect(names).toEqual([...new Set(names)]);
+    for (const { path, content } of shown.targets) {
+      expect(yield* Effect.promise(() => Bun.file(path).text())).toBe(content);
+    }
+    const canonical = Bun.file(join(context.testDir, ".lando.yml"));
+    const content = yield* Effect.promise(() => canonical.text());
+    const parsed = Bun.YAML.parse(content);
+    expect(parsed).toMatchObject({ services: { worker: { extensions: names } } });
+    expect(parsed).not.toHaveProperty("services.custom.extensions");
+
+    const repeated = yield* convert(context, `${restore} --write`);
+    expect(repeated.written).toEqual([]);
+    expect(repeated.restorations).toEqual([]);
+    expect(yield* Effect.promise(() => canonical.text())).toBe(content);
+  });
+
+export const restorePhpExtensionsInSelectedLayer = (context: ScenarioContext) =>
+  Effect.gen(function* () {
+    const canonical = 'name: demo\nlando: "^4"\nservices: {web: {type: "php:8.3", extensions: [soap]}}\n';
+    yield* write(context, ".lando.yml", canonical);
+    yield* write(context, ".lando.local.yml", "services: {worker: {type: 'php:8.3', api: 3}}\n");
+
+    const command = `${restore} --file .lando.local.yml`;
+    const shown = yield* convert(context, command);
+    const written = yield* convert(context, `${command} --write`);
+    const local = join(context.testDir, ".lando.local.yml");
+    expect(written.written).toEqual([local]);
+    expect(shown.targets).toMatchObject([{ path: local }]);
+    expect(written.diagnostics).toEqual(shown.diagnostics);
+    expect(shown.restorations).toEqual([
+      { service: "worker", targetLayer: "local", names: expect.arrayContaining(["soap"]) },
+    ]);
+    expect(yield* Effect.promise(() => Bun.file(local).text())).toBe(shown.targets[0].content);
+    expect(yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.yml")).text())).toBe(canonical);
   });

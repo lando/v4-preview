@@ -135,6 +135,59 @@ describe("meta config set (S4)", () => {
     expect(await readConfig()).toBe(before);
   });
 
+  test.each([
+    { mode: "write", previous: "before", dryRun: false, changed: true, saved: "quiet-canary" },
+    { mode: "dry run", previous: "before", dryRun: true, changed: true, saved: "before" },
+    { mode: "no-op", previous: "quiet-canary", dryRun: false, changed: false, saved: "quiet-canary" },
+  ])("a $mode reports the file-sourced mapping without exposing its contents", async (testCase) => {
+    const { previous, dryRun, changed, saved } = testCase;
+    await seed(`serviceDefaults:\n  environment:\n    TEAM: ${previous}\n`);
+    const result = await run(
+      config({
+        subcommand: "set",
+        key: "serviceDefaults.environment",
+        value: "TEAM: quiet-canary",
+        type: "yaml",
+        redactValue: true,
+        dryRun,
+        configPath: configPath(),
+      }),
+    );
+    expect(result).toMatchObject({
+      subcommand: "set",
+      key: "serviceDefaults.environment",
+      value: "[redacted]",
+      configPath: configPath(),
+      changed,
+      dryRun,
+      affectedPaths: changed ? ["serviceDefaults.environment"] : [],
+    });
+    expect(Bun.YAML.parse(await readConfig())).toEqual({ serviceDefaults: { environment: { TEAM: saved } } });
+  });
+
+  test.each([
+    { key: "defaultRenderer", value: "quiet-canary", type: "string" },
+    { key: "router", value: "quiet-canary: true", type: "yaml" },
+    { key: "serviceDefaults.environment", value: '"quiet-canary has whitespace": true', type: "yaml" },
+  ] as const)(
+    "a refusal for file-sourced $key does not expose its contents",
+    async ({ key, value, type }) => {
+      const before = "defaultRenderer: json\n";
+      await seed(before);
+      const result = await run(
+        Effect.result(
+          config({ subcommand: "set", key, value, type, redactValue: true, configPath: configPath() }),
+        ),
+      );
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "LandofileWriteValidationError", path: key, file: configPath() },
+      });
+      expect(JSON.stringify(result)).not.toContain("quiet-canary");
+      expect(await readConfig()).toBe(before);
+    },
+  );
+
   test("array values written by set can be validated by the global config reader", async () => {
     await run(
       config({

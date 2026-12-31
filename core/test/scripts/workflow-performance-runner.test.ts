@@ -3,9 +3,14 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { StreamFrame } from "@lando/sdk/schema";
+import { Schema } from "effect";
 
 import type { WorkflowPerformanceCommand } from "../../../scripts/workflow-performance-command.ts";
-import { evaluateWorkflowPerformanceReport } from "../../../scripts/workflow-performance-report.ts";
+import {
+  decodeWorkflowPerformanceReport,
+  evaluateWorkflowPerformanceReport,
+} from "../../../scripts/workflow-performance-report.ts";
 import { runWorkflowPerformance } from "../../../scripts/workflow-performance-runner.ts";
 import { removeRetainedStores } from "./workflow-performance-retained-stores.ts";
 
@@ -278,8 +283,10 @@ describe("workflow performance runner", () => {
   });
 
   test("retains a controlled failing fixture and exits nonzero", async () => {
+    const reportPath = join(rootDir, "report.json");
     const report = await runWorkflowPerformance({
       ...options(),
+      report: reportPath,
       failingFixtureLane: "mysql-import",
       runCommand: (command) => {
         const controlledFailure =
@@ -288,7 +295,31 @@ describe("workflow performance runner", () => {
           id: command.id,
           durationMs: 1,
           exitCode: controlledFailure ? 9 : 0,
-          stdout: command.id === "prepare:setup" ? setupStdout("unavailable") : "http://app.test",
+          stdout: controlledFailure
+            ? JSON.stringify(
+                Schema.encodeSync(StreamFrame)({
+                  _tag: "result",
+                  envelope: {
+                    apiVersion: "v4",
+                    command: "db:import",
+                    ok: false,
+                    error: {
+                      _tag: "SqlCommandFailedError",
+                      message: "invalid SQL fixture",
+                      remediation: "Check the SQL input.",
+                      service: "database",
+                      command: ["mysql"],
+                      reason: "exit",
+                      exitCode: 9,
+                    },
+                    warnings: [],
+                    deprecations: [],
+                  },
+                }),
+              )
+            : command.id === "prepare:setup"
+              ? setupStdout("unavailable")
+              : "http://app.test",
           stderr: controlledFailure ? "invalid SQL fixture" : "",
         });
       },
@@ -296,9 +327,20 @@ describe("workflow performance runner", () => {
 
     const mysqlImport = report.lanes.find((lane) => lane.id === "mysql-import");
     expect(mysqlImport?.outcome).toBe("failed");
+    const commandFailure = { _tag: "SqlCommandFailedError", reason: "exit" } as const;
     expect(mysqlImport?.samples[0]?.steps[0]).toMatchObject({ exitCode: 9, stderr: "invalid SQL fixture" });
+    expect(mysqlImport?.samples[0]?.steps[0]?.commandFailure).toEqual(commandFailure);
     expect(mysqlImport?.statistics).toBeUndefined();
-    expect(evaluateWorkflowPerformanceReport(report).exitCode).toBe(1);
+    const evaluation = evaluateWorkflowPerformanceReport(report);
+    expect(evaluation.exitCode).toBe(1);
+    expect(evaluation.failures.find((failure) => failure.lane === "mysql-import")?.commandFailure).toEqual(
+      commandFailure,
+    );
+    const rawReport = await Bun.file(reportPath).text();
+    expect(rawReport).not.toContain("invalid SQL fixture");
+    const persisted = decodeWorkflowPerformanceReport(JSON.parse(rawReport));
+    const persistedImport = persisted.lanes.find((lane) => lane.id === "mysql-import");
+    expect(persistedImport?.samples[0]?.steps[0]?.commandFailure).toEqual(commandFailure);
   });
 
   test("fails journey samples when their existing semantic checks fail", async () => {

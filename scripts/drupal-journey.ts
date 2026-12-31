@@ -5,6 +5,7 @@ import {
   type JourneyStep,
   type JourneyStepResult,
   evidenceFor,
+  journeyStepFailure,
   runJourneySteps,
   valueAfter,
   writeAcceptanceReport,
@@ -88,19 +89,8 @@ const httpUrls = (text: string): readonly string[] =>
 export const classifyDrupalJourney = (
   steps: readonly DrupalJourneyStepResult[],
 ): DrupalJourneyClassification => {
-  if (steps.length !== DRUPAL_JOURNEY_STEP_IDS.length) {
-    return failed(`Expected ${DRUPAL_JOURNEY_STEP_IDS.length} steps, got ${steps.length}.`);
-  }
-
-  for (const [index, expectedId] of DRUPAL_JOURNEY_STEP_IDS.entries()) {
-    const step = steps[index];
-    if (step === undefined || step.id !== expectedId) {
-      return failed(`Step ${index} was not ${expectedId}.`);
-    }
-    if (step.exitCode !== 0) {
-      return failed(`Step ${expectedId} exited with code ${step.exitCode}.`);
-    }
-  }
+  const reason = journeyStepFailure(DRUPAL_JOURNEY_STEP_IDS, steps);
+  if (reason !== undefined) return failed(reason);
 
   const appUrls = httpUrls(steps.find((step) => step.id === "info")?.stdout ?? "");
   if (appUrls.length === 0) {

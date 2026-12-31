@@ -57,9 +57,9 @@ const checkNotFound = (input: {
   readonly servicesParked: ReadonlyArray<string>;
 }): CheckNotFoundError => {
   const { unknown, available, servicesDown, servicesParked } = input;
-  // A check id names its service first, so a request for a stopped service can say why it is missing.
+  // Ignore the collision number when explaining why a service is unavailable.
   const named = (names: ReadonlyArray<string>) =>
-    names.filter((name) => unknown.some((id) => id.startsWith(`http:${name}:`)));
+    names.filter((name) => unknown.some((id) => id.replace(/^\d+:/u, "").startsWith(`http:${name}:`)));
   const stopped = named(servicesDown);
   const parked = named(servicesParked);
   const are = (names: ReadonlyArray<string>) => (names.length === 1 ? "is" : "are");

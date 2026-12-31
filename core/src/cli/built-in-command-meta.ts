@@ -177,11 +177,6 @@ export const SETUP_COMMAND_FLAGS: FlagDefinitions = Object.freeze({
 const indexUrlFlag = () =>
   Flags.string({ description: "Select a reviewed index at a credential-free HTTPS URL." });
 
-/** The `--value-file` flag shared by every config `set` surface. */
-const VALUE_FILE_FLAG = Flags.string({
-  description:
-    "Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory.",
-});
 const configPath = {
   path: Flags.string({
     description: 'Key selector with dots, [0] for indices, and ["key.with.dots"] for literal keys.',
@@ -220,7 +215,11 @@ const configVerbs = {
         description: "Value type for set; inferred from the config schema when omitted.",
         options: CONFIG_VALUE_TYPES,
       }),
-      "value-file": VALUE_FILE_FLAG,
+      "value-file": Flags.string({
+        description:
+          "Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory.",
+        allowEmpty: true,
+      }),
       ...configDryRun,
     },
   },
@@ -500,6 +499,10 @@ const RAW_BUILT_IN_COMMAND_META = [
       file: Flags.string({
         description: "Translate an explicit source file (repeatable). Scopes translator input.",
         multiple: true,
+      }),
+      "restore-php-extensions": Flags.boolean({
+        description: "Restore supported stock PHP extensions during Lando 3 to Lando 4 conversion.",
+        default: false,
       }),
       write: Flags.boolean({
         description:
@@ -1225,6 +1228,139 @@ const RAW_BUILT_IN_COMMAND_META = [
       }),
       "include-scratch": Flags.boolean({ description: "Include running scratch apps in the inventory." }),
       all: Flags.boolean({ description: "Include scratch apps along with every discovered user app." }),
+    },
+  },
+  {
+    id: "apps:workspace:list",
+    namespace: "apps",
+    summary: "List workspaces in this project with their live runtime state.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    rendersTable: true,
+    flags: {},
+  },
+  {
+    id: "apps:workspace:create",
+    namespace: "apps",
+    summary: "Create a local workspace and start its app.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      name: Args.string({
+        description: "Workspace name, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      ref: Flags.string({
+        description: "Commit, branch, or tag to create the workspace from (default HEAD).",
+      }),
+      cpus: Flags.string({
+        description: "CPUs to claim, as a positive decimal with at most three places.",
+      }),
+      memory: Flags.string({
+        description: "Memory to claim, as a whole number of MiB or GiB (at least 256MiB).",
+      }),
+      request: Flags.string({ description: "Retry a stored create request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:fetch",
+    namespace: "apps",
+    summary: "Bring a workspace's commits into this project without changing its branches or files.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {},
+  },
+  {
+    id: "apps:workspace:remove",
+    destructive: "when-needed",
+    namespace: "apps",
+    summary:
+      "Remove a local workspace: bring its commits into this project, then delete its folder and app data. Runs no Landofile events.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      "include-ignored": Flags.boolean({
+        description: "Also delete the files in the workspace that Git ignores.",
+        default: false,
+      }),
+      request: Flags.string({ description: "Go on with an unfinished removal by its request ID." }),
+      yes: yesFlag("Skip the confirmation prompt. Ignored files also need --include-ignored."),
+    },
+  },
+  {
+    id: "apps:workspace:start",
+    namespace: "apps",
+    summary: "Start or finish starting a local workspace.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Retry a stored start request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:status",
+    namespace: "apps",
+    summary: "Show one workspace's state and pending request.",
+    bootstrap: "provider",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Ask about one stored request by its request ID." }),
+    },
+  },
+  {
+    id: "apps:workspace:stop",
+    namespace: "apps",
+    summary: "Stop a local workspace without removing its folder or data.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      request: Flags.string({ description: "Retry a stored stop request by its request ID." }),
     },
   },
   {
@@ -2135,6 +2271,29 @@ const RAW_BUILT_IN_COMMAND_META = [
         description:
           "Your shell, or posix for the syntax sh, bash, zsh, and ksh share. Defaults to PowerShell on Windows and to the syntax of your $SHELL on other platforms.",
       }),
+    },
+  },
+  {
+    id: "meta:snapshots:forget",
+    destructive: "when-needed",
+    namespace: "meta",
+    summary:
+      "Forget one standalone managed snapshot record in this app without checking or deleting its image.",
+    bootstrap: "minimal",
+    embeddingExempt: {
+      reason: "Releasing snapshot protection requires a separate native CLI invocation.",
+      remediation:
+        "Review the record with `lando snapshots:forget ID --store STORE --dry-run` from its app folder.",
+    },
+    topLevelAlias: "snapshots:forget",
+    aliases: ["snapshots:forget"],
+    args: { id: Args.string({ description: "Exact snapshot ID, never a label.", required: true }) },
+    flags: {
+      store: Flags.string({ description: "Exact snapshot store name.", required: true }),
+      "dry-run": Flags.boolean({
+        description: "Preview the record and image protection that would be released.",
+      }),
+      yes: yesFlag("Release this record's protection without prompting. The image may remain."),
     },
   },
   {

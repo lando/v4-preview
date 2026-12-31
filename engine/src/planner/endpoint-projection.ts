@@ -41,6 +41,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   readonly host: ServiceTypeHostFacts | undefined;
   readonly env: Readonly<Record<string, string>>;
   readonly gpgForward: boolean;
+  readonly includeHostProxy: boolean;
   readonly routes: ReadonlyMap<string, readonly NormalizedRoute[] | undefined>;
 }) {
   const rows = new Map<string, ServiceEndpointProjection>();
@@ -59,7 +60,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
   for (const seed of input.services) {
     const { resolution, name, serviceType } = seed;
     const loaded = yield* loadServiceFeatures(input.pluginRegistry, {
-      ...declaredServiceFeatures(resolution, input.gpgForward),
+      ...declaredServiceFeatures(resolution, input.gpgForward, input.includeHostProxy),
       serviceTypeId: serviceType.id,
     }).pipe(
       mapFailures((error) => servicePlanError({ appRoot: input.appRoot, serviceName: name, cause: error })),
@@ -221,7 +222,7 @@ export const projectEndpoints = Effect.fnUntraced(function* (input: {
         if (seed.authoredService.configFiles?.[slot] === undefined || claims.has(`configFiles.${slot}`))
           continue;
         const users = {
-          server: "MySQL, MariaDB, PostgreSQL, and MongoDB services read",
+          server: "MySQL, MariaDB, PostgreSQL, MongoDB, and Lando’s generated nginx launcher read",
           dir: "Solr services read",
           php: "PHP services read",
         }[slot];

@@ -6,8 +6,13 @@ import { checkedOption } from "../../cli/commands/init-option-answers.ts";
 import { finiteValues } from "../variant-answers.ts";
 import { lookupRecipeSnapshot } from "./snapshots.ts";
 
-export const checkOption: RecipeOptionCheck["Service"]["check"] = (producer, name, input, mode, options) => {
-  const redactValue = options?.redactValue === true;
+export const checkOption: RecipeOptionCheck["Service"]["check"] = (
+  producer,
+  name,
+  input,
+  mode,
+  redactValue,
+) => {
   const snapshot = lookupRecipeSnapshot(producer.recipeId);
   if (!snapshot || !sameRecipeFamily(producer, snapshot.identity)) return Effect.succeed(undefined);
   const descriptor = Object.hasOwn(snapshot.optionTypes, name) ? snapshot.optionTypes[name] : undefined;

@@ -89,12 +89,6 @@ export const FileSyncSessionSpec = Schema.Struct({
 });
 export type FileSyncSessionSpec = Schema.Schema.Type<typeof FileSyncSessionSpec>;
 
-/** Existing owned sync volumes proved by retained-target writer quiescence. */
-export const RetainedFileSyncQuiescence = Schema.Struct({
-  preparedVolumeNames: Schema.Array(Schema.String),
-});
-export type RetainedFileSyncQuiescence = Schema.Schema.Type<typeof RetainedFileSyncQuiescence>;
-
 /**
  * Provider-owned, verified container endpoint for one planned sync session.
  * The endpoint is data only; its cleanup action stays with the provider.

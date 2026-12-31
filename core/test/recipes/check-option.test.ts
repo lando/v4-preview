@@ -7,9 +7,7 @@ describe("bundled recipe option check", () => {
   test("a redacted numeric value never echoes in the refusal", async () => {
     const canary = 987654321;
     const producer = bundledRecipe("lamp").producer;
-    const redacted = await Effect.runPromise(
-      checkOption(producer, "php", canary, "authored", { redactValue: true }),
-    );
+    const redacted = await Effect.runPromise(checkOption(producer, "php", canary, "authored", true));
     expect(redacted).toMatchObject({ accepted: false });
     expect(JSON.stringify(redacted)).not.toContain(String(canary));
     // The same refusal without redaction names the number, proving the

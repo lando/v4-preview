@@ -39,7 +39,10 @@ export const haltAndRelaunchApp = Effect.fn("AppOperation.haltAndRelaunch")(func
   const unsettled = yield* getRelaunchImages(admitted, prepared, operation);
   const { result: halted } = yield* haltAppRuntime(
     target,
-    admitted.prepareUpgrade.pipe(Effect.andThen(markStartMutation(plan))),
+    admitted.recheckFileSync.pipe(
+      Effect.andThen(admitted.prepareUpgrade),
+      Effect.andThen(markStartMutation(plan)),
+    ),
   );
   yield* managed?.onStopped ?? Effect.void;
 

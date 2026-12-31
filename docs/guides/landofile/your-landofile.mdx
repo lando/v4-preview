@@ -144,7 +144,7 @@ Lando also refuses unquoted values that YAML reads as structure. It doesn't gues
 
 A colon with no space after it is fine inside a value, so `8080:80`, `http://localhost:8080`, `:host`, and `C:\Users\me` need no quotes. `lando app:config:lint --format=json` reports each of these errors as a `landofile.load` violation with the same line and column.
 
-The values you pass to `lando app:config set --type yaml` are the exception to all of this: that flag reads its argument as full YAML 1.2. See [Set a list or a mapping](#set-a-list-or-a-mapping).
+The values you pass to `lando app:config set --type yaml` are the exception to all of this: that flag reads the value as full YAML 1.2, whether it comes from the argument or from `--value-file`. See [Set a list or a mapping](#set-a-list-or-a-mapping).
 
 ## Fix a repeated key
 
@@ -241,6 +241,8 @@ Inspect the effective result with `lando app:config --format=json`. A bad local 
 Compare individual layers with `lando app:config --source raw --format=json`, or inspect their authored composition with `--source merged`. Both can show values that effective validation rejects. See [Inspect each stage of your Landofile](./config-views.mdx). To change a layer from the command line instead of an editor, see [Set, unset, and edit from the CLI](#set-unset-and-edit-from-the-cli).
 
 - Service `environment`, `labels`, and `build.args` merge by name across files. `env` follows the same rule in tooling tasks, shell-computed tooling variables, and `toolingDefaults`. Each file can use a map or a list. If `.lando.yml` sets `environment: [A=1, B=2]` and `.lando.local.yml` sets `environment: {B: "3"}`, you get `A=1` and `B=3`. An empty map keeps inherited names. An empty list clears them. Use `environment: !override [B=3]` to keep only `B`.
+
+  Build argument names in either form must be nonempty and cannot contain `=` or be `__proto__`. The first `=` in a list entry separates the name from its value. For example, `MODE=debug=verbose` assigns the value `debug=verbose` to `MODE`.
 - Routes match by scheme, case-insensitive hostname, and path prefix in either shorthand or object spelling. Omitted scheme means HTTPS and omitted path means `/`. A `both` route participates in both scheme identities; an HTTPS-only overlay leaves its HTTP route alone. Backends and filters are not route identity.
 - `depends_on` matches by service, as a list of names or a condition map. Logs match by `id`, which defaults to the path basename.
 - Route filters match by `name`, otherwise by `type`. Named filters never match unnamed ones. Changing a matched filter's type replaces that entry.
@@ -545,14 +547,28 @@ lando app:config set --local x-option -- -1
 
 After a change, Lando lints the app as it does for any saved write. Git ignores `.lando.local.yml` only if an ignore rule covers it. If Git tracks the file or doesn't ignore it, the warning says which and how to fix it. See [Keep local overrides out of Git](./config-lint.mdx#keep-local-overrides-out-of-git).
 
-For a value that is long, multiline, or awkward to quote, read it from a file instead of the argument. `--value-file <path>` reads that file, and `--value-file -` reads stdin:
+### Read a value from a file or stdin
+
+For a value that is long, multiline, or awkward to quote, give `set` a file instead of a value argument. `--value-file <path>` reads that file, and `--value-file -` reads stdin. This replaces a web service's first scheduled job with a mapping piped from `printf`:
 
 ```sh
-printf 'name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n' | lando app:config:set 'services.web.schedule[0]' --type yaml --value-file -
-lando app:config:set 'services.web.schedule[0]' --type yaml --value-file schedule.yml
+printf 'name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n' | lando app:config set 'services.web.schedule[0]' --type yaml --value-file -
+lando app:config get 'services.web.schedule[0]'
 ```
 
-The content goes through the same `--type` reading and the same refusals as an argument. One trailing newline is dropped, so a file written by `echo` or a heredoc means the same as the argument without it. End the file with a blank line when the value itself must end in a newline. Relative paths resolve against the directory you run the command from, and a path naming stdin itself, such as `/dev/stdin`, reads stdin just like `-`. Pass either the argument or `--value-file`, not both. The same flag works on `lando config set` and `lando global:config set`.
+The same value from a file is `--value-file schedule.yml`. A relative path starts from the directory you run the command in, not from the app root.
+
+A `set` that uses `--value-file` never repeats the value in its confirmation. It shows `[redacted]` instead, in text output and as `result.value` in `--format=json`, including for a `--dry-run` and for a write that changes nothing. A `set` with a value argument confirms as usual. `get` isn't affected: it shows the stored value and masks only what it masks for any key, so use it to check the write.
+
+Lando treats the content like a value argument, with the same `--type` choices and the same refusals. A refusal names the rule without quoting your content and leaves the Landofile as it was. A leading byte-order mark and exactly one trailing newline aren't part of the value, so a file written by `echo`, a heredoc, or an editor means the same as the argument. End the file with a blank line when the value itself must end in a newline.
+
+The value can be at most 1 MiB of UTF-8 text with no NUL bytes. Pass the argument or `--value-file`, not both, and name the key first. Lando fails with `CommandInputValidationError` and exit code 2 when you break one of these rules or when the file is missing or unreadable. In `--format=json`, `error.reason` says which.
+
+Only `set` takes the flag. Another verb of `lando app:config`, `lando config`, or `lando global:config`, such as `lando app:config get` or `lando config unset`, fails the same way with the reason `unsupported`. A colon-form command other than `set`, such as `lando app:config:unset`, has no such flag and fails with `UnknownCliFlagError`. None of them reads the file or stdin.
+
+A path that names stdin itself, such as `/dev/stdin`, reads stdin like `-` does. Lando won't wait on a terminal for the value: when stdin is a terminal, the command fails with `CommandStdioError`. Pipe or redirect the value instead.
+
+`--local` works with either source. `lando app:config:set`, `lando config set`, `lando global:config set`, and `lando global:config:set` take `--value-file` too.
 
 ### Check and edit remotes
 
@@ -740,9 +756,9 @@ lando app:config set services.web.readiness "{kind: http, url: http://localhost:
 lando app:config get services.web.readiness --format=json
 ```
 
-`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando stores `true` and `false` as booleans wherever the key accepts one and tries text first for anything else, except for [existing recipe options](#set-unset-and-edit-from-the-cli). Keys that hold only text, such as build arguments and the default of a tooling argument, keep the word. Add `--type string` to store the word anywhere else. The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses.
+`--type yaml` parses one YAML 1.2 document. Without `--type`, Lando stores `true` and `false` as booleans wherever the key accepts one and tries text first for anything else, except for [existing recipe options](#set-unset-and-edit-from-the-cli). Keys that hold only text, such as build arguments and the default of a tooling argument, keep the word. Add `--type string` to store the word anywhere else. The first command without `--type` would store the string `[:node-install-run, dev]`, not a list. [Write a structured value in any shell](../config/global-config.mdx#write-a-structured-value-in-any-shell) covers the quoting rules and the values Lando refuses. To skip shell quoting altogether, such as for a JSON value, put it in a file and [pass the file](#read-a-value-from-a-file-or-stdin).
 
-When `set` reads an argument as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
+When `set` reads a value as YAML, Compose permission modes follow the same octal rule as the Landofile, even inside a grant or a list. For example, `mode: 0644` sets the same permissions as decimal `420`.
 
 Before saving, Lando validates the candidate file on its own and the effective stack with the candidate in place of the file it writes. A problem the file already had elsewhere doesn't stop you from repairing one key; a write is rejected if it introduces a problem or leaves the written key, or anything under it, invalid. Lando still has to read every layer, so an unreadable file or malformed YAML in another layer stops the command. `edit` opens the file in `$VISUAL` or `$EDITOR`, or the one you pass with `--editor`; it can repair malformed YAML and saves your buffer byte for byte, template directives included.
 
@@ -758,13 +774,13 @@ The warning lists each problem with its location and fix. Until you fix the erro
 
 Errors are listed wherever they are in the app, including ones that were there before. Warnings cover only the keys you changed, with one exception: if Git tracks or doesn't ignore `.lando.local.yml`, a `--local` write lists that warning first. If lint also finds a literal credential in the file, it combines the two warnings.
 
-Lando lists up to five errors and five warnings. Run [`lando app:config:lint`](./config-lint.mdx) to see them all. Scripts can read `LANDO_CONFIG_LINT_FINDINGS` in [`--format=json`](../scripting-with-json.mdx) output.
+Lando lists up to five errors and five warnings. With `--value-file`, it gives just the counts so a diagnostic can't repeat the input. Run [`lando app:config:lint`](./config-lint.mdx) to see all the findings. Scripts can read `LANDO_CONFIG_LINT_FINDINGS` in [`--format=json`](../scripting-with-json.mdx) output.
 
 This check covers `set`, `unset`, and `edit` in `lando app:config`. It doesn't download anything, so it can't check what a remote include adds until Lando has [pinned it](#include-pins-arrive-with-the-next-load).
 
 ### Preview with `--dry-run`
 
-Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do. `--format=json` carries `"dryRun": true` and, for `set`, the value Lando would write. Any `effective` details describe that preview. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
+Add `--dry-run` to any of the three to run the same validation and report the outcome without writing. The text result says what Lando `would` do. `--format=json` carries `"dryRun": true` and, for `set`, the value Lando would write or `[redacted]` for a masked value or `--value-file`. Any `effective` details describe that preview. A dry-run `edit` still opens your editor; Lando validates what you save and then discards it.
 
 ```sh
 lando app:config set services.web.port 4000 --dry-run --format=json

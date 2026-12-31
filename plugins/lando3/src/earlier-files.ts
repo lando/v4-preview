@@ -5,7 +5,8 @@
  * its author wrote can't always be told from what the recipe gave it, so conversion leaves it alone and says
  * what to compare.
  */
-import { typeId } from "./catalog.ts";
+import { isServer, typeId } from "./catalog.ts";
+import { isMailServer } from "./lando3-defaults.ts";
 import { LANDO3_DEFAULT_PORT } from "./lower-listen-port.ts";
 import { type V4Wire, asList, definesService, isRecipeExpression } from "./lowering-contract.ts";
 import { type Report, list } from "./lowering-report.ts";
@@ -86,6 +87,35 @@ export const reviewEarlierFiles = ({
   for (const [legacy, service] of Object.entries(authored)) {
     const name = newName(legacy);
     const below = established.services.get(name);
+    const backend = below?.backend;
+    if (removed.has(name) && typeId(below?.type) === "varnish" && typeof backend === "string") {
+      const server = surviving.get(backend);
+      if (
+        isServer(server?.type) &&
+        server?.port === LANDO3_DEFAULT_PORT &&
+        services.get(backend)?.port === undefined &&
+        frontendsOf(backend).length === 0 &&
+        server.routes === undefined &&
+        established.ownRoutes[backend] === undefined &&
+        server.ports === undefined
+      )
+        report(
+          "needs-review",
+          ["services", legacy],
+          `An earlier file keeps services.${backend}.port at 80. Conversion may have set it only because ${name} used ${backend} as its Varnish backend.`,
+          `If nothing else needs port 80, remove services.${backend}.port from that file to use the server's default.`,
+        );
+    }
+    if (removed.has(name) && below !== undefined) {
+      const host = mapping(below.environment).MAIL_HOST;
+      if (typeof host === "string" && isMailServer(surviving.get(host) ?? {}))
+        report(
+          "needs-review",
+          ["services", legacy],
+          `Removing ${name} also removes the MAIL_HOST setting that connects it to ${host}.`,
+          `If another file brings ${name} back, restore MAIL_HOST and MAIL_PORT in services.${name}.environment and list it in services.${host}.mailFrom if it uses a Lando PHP image.`,
+        );
+    }
     if ((service === null || service === false) && below !== undefined && isRecipeName(name)) {
       const kept = [
         `services.${name}`,

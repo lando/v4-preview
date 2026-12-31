@@ -22,7 +22,12 @@ test.each([{}, { image: "   " }, { build: { artifact: ["echo not-an-artifact"] }
     // Given / When / Then
     await expect(plan(artifact)).rejects.toMatchObject({
       _tag: "ServiceFeatureError",
-      issues: [expect.objectContaining({ path: ["image"], suggestion: expect.any(String) })],
+      issues: [
+        expect.objectContaining({
+          path: ["image"],
+          suggestion: expect.stringMatching(/image.*Compose build.*\/bin\/sh.*mkdir.*minio.*mc/u),
+        }),
+      ],
     });
   },
 );

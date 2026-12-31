@@ -73,9 +73,7 @@ export interface ConfigOptions {
   readonly subcommand?: Exclude<(typeof CONFIG_SUBCOMMANDS)[number], "describe">;
   readonly key?: string;
   readonly value?: string;
-  /** `--value-file <path>` (`-` for stdin); resolved to `value` by the command spec. */
-  readonly valueFile?: string;
-  /** The value was read from a file or stdin (`--value-file`); failures must not echo it. */
+  /** Keep the value out of write results and diagnostics. */
   readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly format?: "json" | "yaml" | "table";
@@ -346,7 +344,7 @@ const metaConfigSet = Effect.fnUntraced(function* (
       },
       raw,
       type: options.type,
-      redactValue: options.redactValue === true,
+      redactValue: options.redactValue,
       dryRun,
       masking: configMasking,
     }),

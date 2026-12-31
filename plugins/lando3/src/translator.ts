@@ -50,7 +50,7 @@ import { foldToTargetLayers, legacyPrefixViews } from "./effective-views.ts";
 import { emptySectionDiagnostics } from "./empty-sections.ts";
 import { establishedAssignmentError } from "./established-assignments.ts";
 import { settingsNow } from "./established-variants.ts";
-import { readAppFiles } from "./file-dialects.ts";
+import { type AppFile, readAppFiles } from "./file-dialects.ts";
 import { establishedAppRecipe } from "./lando3-defaults.ts";
 import { mergeLegacySources, mergedToPlain, occurrencesAt } from "./legacy-merge.ts";
 import { legacyReferenceDiagnostics } from "./legacy-references.ts";
@@ -58,7 +58,8 @@ import { versionNote } from "./lower-catalog-version.ts";
 import { lowerAppNames } from "./lower-top-level.ts";
 import { decodeLando3Landofile } from "./model.ts";
 import { type SourceMoves, withSourceLayouts } from "./output-layout.ts";
-import { phpExtensionReviews } from "./php-extension-review.ts";
+import { restorePhpExtensions } from "./php-extension-restoration.ts";
+import type { PhpExtensionReviewInput } from "./php-extension-review.ts";
 import { mapping } from "./recipe-layer-choices.ts";
 import { recipeLayerOutputs } from "./recipe-layer-outputs.ts";
 import { type EstablishedLayer, lowerRecipeViews } from "./recipe-lowering.ts";
@@ -84,6 +85,7 @@ const convertFiles = Effect.fnUntraced(function* (
   input: ConfigTranslateDocumentSetInput,
   sources: readonly Lando3Source[],
   fallback: ConfigTranslateSourceId,
+  files: readonly AppFile[],
 ): Effect.fn.Return<
   { readonly result: ConfigTranslateResult; readonly moves: SourceMoves },
   ConfigTranslateError
@@ -184,33 +186,43 @@ const convertFiles = Effect.fnUntraced(function* (
     ...unknownKeyDiagnostics(decoded.ignoredKeys, merged, fallback),
   ];
 
-  const { outputs, deletions } = completeLando3CommitSet(
-    sources,
-    planned.outputs,
-    diagnostics.some(({ kind }) => kind === "unsupported"),
-  );
-  const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
+  const blocked = diagnostics.some(({ kind }) => kind === "unsupported");
+  const commit = completeLando3CommitSet(sources, planned.outputs, blocked);
   const legacy = mergedToPlain(merged);
   const authoredServices = isPlainRecord(legacy) && isPlainRecord(legacy.services) ? legacy.services : {};
-  const [onlyOutput] = outputs;
-  const extensionReviews = phpExtensionReviews({
+  const [onlyOutput] = commit.outputs;
+  const reviewInput: PhpExtensionReviewInput = {
     phpExtensions: ports.serviceFacts.php?.phpExtensions,
     merged,
-    layers: [...established, ...planned.written].map(({ fragment }) => fragment),
+    layers: [
+      ...established.map(({ fragment }) => fragment),
+      ...(input.restorePhpExtensions === true
+        ? commit.outputs.map(({ fragment }) => mapping(decodeLandofileSourceValue(fragment)))
+        : planned.written.map(({ fragment }) => fragment)),
+    ],
     authored: authored.convertedServices,
     recipeCandidates: lowered.phpCandidates,
     legacyServices: authoredServices,
     writableCanonical:
+      input.restorePhpExtensions !== true &&
       input.mode === "full" &&
       sources.length === 1 &&
-      outputs.length === 1 &&
+      commit.outputs.length === 1 &&
       input.currentLowerV4Fragments.every(({ layerId }) => layerId === "canonical") &&
       onlyOutput?.targetLayer === "canonical" &&
       writable.has("canonical") &&
       isPlainRecord(onlyOutput.fragment)
         ? mapping(decodeLandofileSourceValue(onlyOutput.fragment))
         : undefined,
+  };
+  const { outputs, diagnostics: extensionReviews } = restorePhpExtensions({
+    commit,
+    input,
+    files,
+    reviewInput,
+    blocked,
   });
+  const outputServices = configTranslateOutputServices(input.currentLowerV4Fragments, outputs);
   const recipeSource = occurrencesAt(merged, ["recipe"]).at(-1)?.sourceId ?? fallback;
   const expectations = [
     ...authored.expectations,
@@ -254,7 +266,12 @@ const convertFiles = Effect.fnUntraced(function* (
     ),
   };
   return {
-    result: { outputs, diagnostics: [...diagnostics, ...extensionReviews], deletions, expectations },
+    result: {
+      outputs,
+      diagnostics: [...diagnostics, ...extensionReviews],
+      deletions: commit.deletions,
+      expectations,
+    },
     moves,
   };
 });
@@ -299,7 +316,7 @@ export const makeLando3ConfigTranslator = (host: Lando3TranslatorPorts): ConfigT
       const [first] = convert;
       if (first === undefined) return { outputs: [], diagnostics: notes, deletions: [] };
       const sources = yield* Effect.forEach(convert, ({ document }) => parseSource(ports)(document));
-      const { result, moves } = yield* convertFiles(ports, input, sources, first.document.sourceId);
+      const { result, moves } = yield* convertFiles(ports, input, sources, first.document.sourceId, files);
       const ranks = new Map(files.map(({ document }, index) => [document.sourceId, index]));
       return {
         ...result,

@@ -117,19 +117,3 @@ test("host-only scenario children preserve Windows ACL launcher env vars and dro
   });
   expect("UNRELATED_SECRET" in child.env).toBe(false);
 });
-
-test("explicit env overrides reach a host-only scenario child, but the spawn guards still win", () => {
-  const child = scenarioChild(["lando", "app:config:set"], {
-    cwd: process.cwd(),
-    env: { LANDO_VALUE_FILE_DEBUG: "from-parent" },
-    envOverrides: {
-      LANDO_VALUE_FILE_DEBUG: "1",
-      PWD: "/elsewhere",
-      BUN_BE_BUN: "1",
-    },
-    mode: "host-only",
-  });
-  expect(child.env.LANDO_VALUE_FILE_DEBUG).toBe("1");
-  expect(child.env.PWD).toBe(process.cwd());
-  expect(child.env.BUN_BE_BUN).toBeUndefined();
-});

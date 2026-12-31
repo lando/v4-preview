@@ -8,6 +8,7 @@ import type { AppId, AppPlan, LandofileEventName } from "@lando/sdk/schema";
 import { type Cause, Context, Effect, Option } from "effect";
 import { REENTRY_REMEDIATION, reenteredEvent } from "../commands/event-command-policy.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import { EventCommandExecutor } from "../services/event-command-executor.ts";
 import type { ResolvedToolingCommandStepLeaf } from "../tooling/step-runner.ts";
 import { eventStepFile, eventStepLabel } from "./event-step-identity.ts";
@@ -148,7 +149,7 @@ export const runCanonicalCommand = Effect.fnUntraced(function* (
       flags: leaf.flags,
       args: leaf.args,
       argv: leaf.raw,
-      cwd: String(plan.root),
+      cwd: scratchProjectRoot(plan),
       silent: leaf.silent,
       plan,
       redactionTokens,

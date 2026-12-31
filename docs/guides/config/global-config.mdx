@@ -466,7 +466,16 @@ expect(JSON.parse(ambiguous.stdout).error.issues).toMatchObject([{ path: ["jobs"
     </Step>
   </Scenario>
 
-`set` works out the value type for you. It reads `true` and `false` as booleans wherever the key accepts one. It tries any other value as text first, then as a YAML document: a number, null, or a flow collection such as `[a, b]` or `{key: value}`. It keeps the first reading the config schema accepts. Pass `--type` when a field accepts more than one type and you want a later reading, for example `--type=number` to store `8080` as a number in a field that also accepts text, `--type=string` to store the word `true` there, or `--type yaml` to store a list in a field that also accepts text. For a long or multiline value, `--value-file <path>` reads the value from a file and `--value-file -` reads it from stdin, with the same `--type` reading and refusals as an argument; pass either the argument or `--value-file`, not both.
+`set` works out the value type for you. It reads `true` and `false` as booleans wherever the key accepts one. It tries any other value as text first, then as a YAML document: a number, null, or a flow collection such as `[a, b]` or `{key: value}`. It keeps the first reading the config schema accepts. Pass `--type` when a field accepts more than one type and you want a later reading, for example `--type=number` to store `8080` as a number in a field that also accepts text, `--type=string` to store the word `true` there, or `--type yaml` to store a list in a field that also accepts text.
+
+For a long or multiline value, read it from a file or from stdin instead of the argument:
+
+```sh
+lando config set notify.commands --type yaml --value-file commands.yml
+printf '[app:start, app:stop]\n' | lando config set notify.commands --type yaml --value-file -
+```
+
+Pass either the argument or `--value-file`, not both. A `set` that uses `--value-file` always confirms with `[redacted]` in place of the value. `lando config get notify.commands` shows what was stored, as it does for any key. `lando global:config set` takes the flag too. [Read a value from a file or stdin](../landofile/your-landofile.mdx#read-a-value-from-a-file-or-stdin) covers how Lando reads the content and what it refuses.
 
 When no reading of the value fits, the error reports the one that got past the type check. For example, `lando config set router.httpPort 99999999` fails with `Expected a value between 1 and 65535`. In `--format=json`, the issue's `kind` is `value` for a failed range or allowed-value check, `type` for the wrong type, and `unexpected` or `missing` for a key that shouldn't or must be there.
 
@@ -494,9 +503,17 @@ for (const [key, shown] of [["defaultSecretStore", "env"], ["api_token", "[redac
 
 ### Write a structured value in any shell
 
-A JSON value needs double quotes inside it, for example `'{"team":"platform"}'`. Windows PowerShell 5.1, the default Windows shell and the one the [Windows installer](../install/windows-installer.mdx) documents, removes embedded double quotes before a native program receives the argument, and `cmd.exe` does not treat single quotes as quotes. The YAML form below has no inner double quotes, so those shells have nothing to strip.
+A JSON value needs double quotes inside it, for example `'{"team":"platform"}'`. Windows PowerShell 5.1, the default Windows shell and the one the [Windows installer](../install/windows-installer.mdx) documents, removes embedded double quotes before a native program receives the argument, and `cmd.exe` does not treat single quotes as quotes.
 
-Write the value as YAML instead: wrap the whole value in the shell's double quotes and use YAML flow syntax with no inner double quotes. A plain YAML scalar keeps `:`, `/`, and a leading `:` as written, so a list such as `[app:start, app:stop]` and a mapping such as `{com.example.docs: http://localhost:3000/api/hello}` survive bash, zsh, PowerShell, and `cmd.exe` unchanged.
+To keep the JSON, save it in a file and pass the file. No shell parses the content, so the same command works everywhere:
+
+```sh
+lando config set serviceDefaults.labels --type json --value-file labels.json
+```
+
+[Read a value from a file or stdin](../landofile/your-landofile.mdx#read-a-value-from-a-file-or-stdin) covers the flag.
+
+To keep the value on the command line, write it as YAML: wrap the whole value in the shell's double quotes and use YAML flow syntax. With no inner double quotes, those shells have nothing to strip. A plain YAML scalar keeps `:`, `/`, and a leading `:` as written, so a list such as `[app:start, app:stop]` and a mapping such as `{com.example.docs: http://localhost:3000/api/hello}` survive bash, zsh, PowerShell, and `cmd.exe` unchanged.
 
 ```sh
 lando config set notify.commands "[app:start, app:stop]" --type yaml
@@ -586,27 +603,6 @@ try {
     <Step name="remove-text-value">
       <Cleanup />
       <Run command="lando config unset defaultFileSyncEngine" />
-    </Step>
-  </Scenario>
-
-  <Scenario id="value-file" render={false} reason="--value-file reads the value from a file, and a boolean key stores false as a boolean">
-    <Step name="set-from-file">
-      <Run runtime="library" displayCode="lando config set telemetry.enabled --value-file flag.txt --format=json" code={`const { join } = yield* Effect.promise(() => import("node:path"));
-yield* Effect.promise(() => Bun.write(join(context.testDir, "flag.txt"), "false\n"));
-const set = yield* context.runCli("lando config set telemetry.enabled --value-file flag.txt --format=json");
-expect(set.exitCode, set.stdout + set.stderr).toBe(0);
-expect(JSON.parse(set.stdout).result.value).toBe(false);
-const both = yield* context.runCli("lando config set telemetry.enabled true --value-file flag.txt --format=json");
-expect(both.exitCode).toBe(2);
-const neither = yield* context.runCli("lando config set telemetry.enabled --format=json");
-expect(neither.exitCode).toBe(2);
-const missing = yield* context.runCli("lando config set telemetry.enabled --value-file absent.txt --format=json");
-expect(missing.exitCode).toBe(2);
-expect(JSON.parse(missing.stdout).error).toMatchObject({ _tag: "CommandInputValidationError", field: "value-file", reason: "missing" });
-const read = yield* context.runCli("lando config get telemetry.enabled --format=json");
-expect(JSON.parse(read.stdout).result.value).toBe(false);
-const unset = yield* context.runCli("lando config unset telemetry.enabled --format=json");
-expect(unset.exitCode, unset.stdout + unset.stderr).toBe(0);`} />
     </Step>
   </Scenario>
 

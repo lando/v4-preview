@@ -78,6 +78,24 @@ test("a value the service type refuses is saved and reported with its fix", asyn
   expect(await file().text()).toContain("xdebug.mode: develop");
 });
 
+test("a saved file-sourced service type is not disclosed by lint findings", async () => {
+  await seed(php);
+  const { value, warnings } = await Effect.runPromise(
+    warned(
+      appConfigSet({
+        cwd: root,
+        key: "services.app.type",
+        value: "quiet-canary",
+        redactValue: true,
+      }),
+    ),
+  );
+  expect(value).toMatchObject({ changed: true, value: "[redacted]" });
+  expect(warnings).toMatchObject([{ code: LINT_CODE, context: { severity: "error" } }]);
+  expect(JSON.stringify(warnings)).not.toContain("quiet-canary");
+  expect(Bun.YAML.parse(await file().text())).toHaveProperty("services.app.type", "quiet-canary");
+});
+
 test("errors anywhere are reported, warnings only at or under the change", async () => {
   await seed(`${php}    ini:\n      xdebug.mode: develop\n${lowPost}`);
   expect(await set("services.app.environment.A", "b")).toMatchObject([

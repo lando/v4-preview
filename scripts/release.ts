@@ -272,6 +272,7 @@ const libraryBundleCommands = (): ReadonlyArray<ReadonlyArray<string>> => [
   ["bun", "install", "--frozen-lockfile", "--os=*", "--cpu=*"],
   ...releasePackageNames.map((packageName) => ["bun", "run", `--filter=${packageName}`, "build"]),
   ["bun", "run", "scripts/check-compiled-binary-notices.ts", "--core-dist"],
+  ["bun", "run", "scripts/check-core-package.ts"],
 ];
 
 const defaultRemediation = "Fix the failed release stage and rerun scripts/release.ts from a clean tree.";
@@ -1397,7 +1398,7 @@ export const RELEASE_STAGES: ReadonlyArray<ReleaseStage> = [
   defineStage({
     id: "7-library-bundle",
     label: "Library bundle",
-    description: "bun build (no --compile) per package.json#exports entry.",
+    description: "Build release packages and verify the packed core archive.",
     forBinary: false,
     forLibrary: true,
     kind: "spawn",

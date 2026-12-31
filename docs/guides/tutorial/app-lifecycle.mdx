@@ -974,6 +974,10 @@ Run `lando destroy` from the app directory when you no longer need its container
 lando destroy
 ```
 
+Check the app's root folder before you confirm, especially if you ran the command from a subfolder. For example, Lando might ask `Destroy the app at /home/me/demo (project name app-lifecycle-demo)?` If Lando can't determine the name without running project code, it shows just the folder.
+
+Outside CI, if you run the command without a terminal, the plain-text refusal identifies the same target. In CI or with `--format=json`, the refusal lists what would be deleted without including the folder or project name.
+
 To tear down the app but keep named data, run `lando destroy --keep-data`. You can't combine `--keep-data` with `--volumes` or `--purge`. `--volumes` explicitly selects the default deletion. The next `lando start` reuses the kept data. If Lando finds that a kept database holds data newer than the version you select now, start stops before it creates a container. It offers the restore point from before the upgrade when it has one, and refuses when it doesn't. To go back to the older version, see [MySQL](../services/mysql.mdx#go-back-to-the-old-version), [MariaDB](../services/mariadb.mdx#go-back-to-the-old-version), or [PostgreSQL](../services/postgres.mdx#go-back-to-the-old-version).
 
 **Check your scripts:** `lando destroy -y` deletes data without asking. If a script relies on an earlier Lando 4 build keeping your database, change it to `lando destroy --keep-data -y`.

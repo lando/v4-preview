@@ -1,4 +1,5 @@
 import { runBunShellTooling } from "@lando/engine/operations/tooling-bun-script";
+import { scratchProjectRoot } from "@lando/engine/scratch-app/identity";
 import { normalizeBunShellScript } from "@lando/landofile/bun-sh-metadata";
 import { readBunShellScript } from "@lando/landofile/bun-sh-script";
 import { takeNamedConsent } from "@lando/landofile/tooling-input";
@@ -9,7 +10,8 @@ import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 
 export const resolveEventScriptTarget = Effect.fnUntraced(function* (name: string, plan: AppPlanBase) {
-  const script = yield* readBunShellScript(String(plan.root), `${name.split(":").join("/")}.bun.sh`);
+  const root = scratchProjectRoot(plan);
+  const script = yield* readBunShellScript(root, `${name.split(":").join("/")}.bun.sh`);
   if (script === undefined) return undefined;
   const metadata = yield* Effect.fromResult(normalizeBunShellScript(script));
   const spec: ExecutableCommandSpec = {
@@ -30,7 +32,7 @@ export const resolveEventScriptTarget = Effect.fnUntraced(function* (name: strin
               yes,
               plan,
             },
-            String(plan.root),
+            root,
           ),
         ),
         Effect.flatMap((result) =>

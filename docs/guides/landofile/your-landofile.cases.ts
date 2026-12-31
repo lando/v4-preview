@@ -107,6 +107,25 @@ const json = Effect.fnUntraced(function* (
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "build-argument-names",
+    reason: "An equals sign belongs in the build argument value. A bad key fails before its value runs.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const app = "name: shop\nservices:\n  web:\n    build:\n      context: .\n      args: ";
+        yield* Effect.promise(() => Bun.write(file, `${app}{"A=B": "{{ env.LANDO_MISSING_ARG }}"}\n`));
+        const invalid = yield* json(context, 1, "app:config --source resolved");
+        expect(invalid.error.issues).toMatchObject([
+          { path: ["services", "web", "build", "args", "A=B"], kind: "key-name", line: 6 },
+        ]);
+        yield* Effect.promise(() => Bun.write(file, `${app}[A=B=C, EMPTY=]\n`));
+        const valid = yield* json(context, 0, "app:config --source resolved");
+        expect(valid.result.landofile.services.web.build.args).toEqual({ A: "B=C", EMPTY: "" });
+      }),
+  },
+  {
     id: "root-flow-mappings",
     reason: "An empty mapping loads as an empty layer and a populated root map gets private repair advice",
     tags: ["landofile"],
@@ -915,91 +934,129 @@ variants:
   {
     id: "set-value-file",
     reason:
-      "--value-file reads a multiline YAML mapping from a file, and refuses a value argument alongside it or neither source.",
+      "--value-file stores a file's content as the value on every app set form, masks it in the confirmation, and refuses bad input without writing or echoing it.",
     tags: ["landofile"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
-        yield* Effect.promise(() =>
-          Bun.write(
-            join(context.testDir, "schedule.yml"),
-            "name: nightly\nevery: 0 2 * * *\nrun: echo nightly\n",
-          ),
-        );
-        const fromFile = yield* context.runCli(
-          "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file schedule.yml --format=json",
-        );
-        expect(fromFile.exitCode, fromFile.stdout + fromFile.stderr).toBe(0);
-        expect(JSON.parse(fromFile.stdout).result.value).toEqual({
-          name: "nightly",
-          every: "0 2 * * *",
-          run: "echo nightly",
-        });
-        const both = yield* context.runCli(
-          "lando app:config:set services.appserver.xdebug true --value-file schedule.yml --format=json",
-        );
-        expect(both.exitCode).toBe(2);
-        const neither = yield* context.runCli("lando app:config:set services.appserver.xdebug --format=json");
-        expect(neither.exitCode).toBe(2);
-        const lint = yield* context.runCli("lando app:config:lint --format=json");
-        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
+        const path = (name: string) => join(context.testDir, name);
+        const write = (name: string, content: string | Uint8Array) =>
+          Effect.promise(() => Bun.write(path(name), content));
+        const read = (name: string) => Effect.promise(() => Bun.file(path(name)).text());
+        const get = (key: string) =>
+          Effect.map(json(context, 0, `app:config get '${key}'`), ({ result }) => result.value);
+        const job = "services.web.schedule[0]";
+        const note = "services.web.environment.NOTE";
+        yield* write(".lando.yml", valuesLandofile);
+
+        // A byte-order mark and the final newline are framing, not content.
+        yield* write("schedule.yml", "\uFEFFname: nightly\nevery: 0 2 * * *\nrun: echo nightly\n");
+        const set = `app:config:set '${job}' --type yaml --value-file schedule.yml`;
+        const preview = yield* json(context, 0, `${set} --dry-run`);
+        expect(preview.result).toMatchObject({ changed: true, dryRun: true, value: "[redacted]" });
+        expect(yield* read(".lando.yml")).toBe(valuesLandofile);
+        for (const changed of [true, false]) {
+          const confirmed = yield* json(context, 0, set);
+          expect(confirmed.result).toMatchObject({ changed, value: "[redacted]" });
+          expect(JSON.stringify(confirmed)).not.toContain("nightly");
+        }
+        expect(yield* get(job)).toEqual({ name: "nightly", every: "0 2 * * *", run: "echo nightly" });
+        const lint = yield* json(context, 0, "app:config:lint");
+        expect(lint.result.valid, JSON.stringify(lint)).toBe(true);
+
+        // Only one trailing newline is dropped, and a relative path starts from the invocation directory.
+        yield* Effect.promise(() => mkdir(path("notes")));
+        yield* write("notes/note.txt", "ship on friday\n\n");
+        const setNote = `lando app:config set ${note} --type string --value-file note.txt --renderer=plain`;
+        for (const command of [setNote, `${setNote} --dry-run`]) {
+          const text = yield* context.runCli(command, { cwd: path("notes") });
+          expect(text.exitCode, text.stderr).toBe(0);
+          expect(text.stdout).toContain("[redacted]");
+          expect(text.stdout + text.stderr).not.toContain("friday");
+        }
+        expect(yield* get(note)).toBe("ship on friday\n");
+
+        yield* write("local.txt", "this checkout\n");
+        const local = yield* json(context, 0, `app:config set ${note} --local --value-file local.txt`);
+        expect(local.result).toMatchObject({ changed: true, value: "[redacted]" });
+        expect(Bun.YAML.parse(yield* read(".lando.local.yml"))).toHaveProperty(note, "this checkout");
+
+        const before = yield* read(".lando.yml");
+        // The file's content is refused by the same rules as an argument, without being repeated.
+        for (const content of ["name: [canary-unclosed\n", "name: canary-tagged\nrun: !reset now\n"]) {
+          yield* write("refused.yml", content);
+          const refused = yield* context.runCli(
+            `lando app:config set '${job}' --type yaml --value-file refused.yml --format=json`,
+          );
+          expect(refused.exitCode, refused.stdout).toBe(1);
+          expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileWriteValidationError");
+          expect(refused.stdout + refused.stderr).not.toContain("canary");
+        }
+
+        yield* write("large.txt", "a".repeat(1_048_577));
+        yield* write("nul.txt", new Uint8Array([0x61, 0x00, 0x62]));
+        yield* write("binary.txt", new Uint8Array([0xff, 0xfe, 0xfd]));
+        for (const [command, field, reason] of [
+          [`app:config set ${note} friday --value-file local.txt`, "value-file", "conflict"],
+          [`app:config:set ${note}`, "value-file", "required"],
+          ["app:config set --value-file local.txt", "key", "required"],
+          [`app:config set ${note} --value-file absent.txt`, "value-file", "missing"],
+          [`app:config set ${note} --value-file large.txt`, "value-file", "too-large"],
+          [`app:config set ${note} --value-file nul.txt`, "value-file", "nul-byte"],
+          [`app:config set ${note} --value-file binary.txt`, "value-file", "invalid-utf8"],
+          [`app:config get ${note} --value-file local.txt`, "value-file", "unsupported"],
+          [`app:config set ${note} --value-file=`, "value-file", "empty"],
+          [`app:config set ${note} --value-file notes`, "value-file", "directory"],
+        ] as const) {
+          const { error } = yield* json(context, 2, command);
+          expect(error, command).toMatchObject({ _tag: "CommandInputValidationError", field, reason });
+        }
+        const dedicated = yield* json(context, 2, `app:config:unset ${note} --value-file -`);
+        expect(dedicated.error).toMatchObject({ _tag: "UnknownCliFlagError", flag: "--value-file" });
+        expect(yield* read(".lando.yml")).toBe(before);
       }),
   },
   {
     id: "set-value-file-stdin",
     reason:
-      "--value-file - reads a multiline YAML mapping from the CLI child's stdin pipe to EOF, then the child exits.",
+      "--value-file - stores multiline YAML piped to a real CLI child that sees EOF at once, and refuses invalid stdin without writing or echoing it.",
     tags: ["landofile"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
-        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
-        const child = yield* context.startCli(
-          "lando app:config:set 'services.web.schedule[0]' --type yaml --value-file - --format=json",
-          // TEMPORARY: stage tracing for the Windows hang below; stderr is
-          // captured in the scenario timeout annotation. Remove with the
-          // tracing once diagnosed.
-          { stdin: "pipe", env: { LANDO_VALUE_FILE_DEBUG: "worker" } },
-        );
-        yield* child.write("name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
-        // On Windows this scenario hung with no data and no EOF whenever the
-        // writer closed immediately after spawn, across four reader surfaces
-        // and with the dispatcher capturing stdin before plugin bootstrap:
-        // the close lands before the compiled child has started far enough
-        // to attach any reader, and that early write-plus-close is lost
-        // through the scenario parent's pipe. It then still hung with the
-        // pipe held open while the capture read synchronously, falsifying
-        // that reader; the capture now reads the descriptor asynchronously.
-        // Hold the pipe open for a bounded interval sized to cold Windows
-        // child startup to the dispatcher's capture, removing the writer-
-        // close variable while early capture plus the async reader is the
-        // combination under test. The result timeout only starts once
-        // `child.result` is awaited, so this does not eat into it, and a
-        // real shell producer keeps its pipe open until it finishes anyway.
-        if (process.platform === "win32") yield* Effect.sleep("10 seconds");
-        yield* child.closeInput;
-        const fromStdin = yield* child.result;
-        expect(fromStdin.exitCode, fromStdin.stdout + fromStdin.stderr).toBe(0);
-        // TEMPORARY: proves the debug env reached the child; remove with
-        // the tracing once the Windows hang is diagnosed.
-        expect(fromStdin.stderr).toContain("stage=capture-settled");
-        expect(fromStdin.stderr).toContain("stage=resolve-stdin-complete");
-        expect(fromStdin.stderr).toContain("stage=stdin-released");
-        expect(fromStdin.stderr).toContain("stage=mutation-lock-acquired");
-        expect(fromStdin.stderr).toContain("stage=write-attempt-enter");
-        expect(fromStdin.stderr).toContain("stage=write-verb-complete");
-        expect(fromStdin.stderr).toContain("stage=mutation-body-end");
-        expect(fromStdin.stderr).toContain("stage=write-complete");
-        expect(fromStdin.stderr).toContain("stage=run-app-config-exit");
-        expect(fromStdin.stderr).toContain("stage=terminal-commit-end");
-        expect(JSON.parse(fromStdin.stdout).result.value).toEqual({
-          name: "weekly",
-          every: "0 3 * * 0",
-          run: "echo weekly",
+        const job = "services.web.schedule[0]";
+        const pipe = Effect.fnUntraced(function* (source: string, input: string) {
+          const child = yield* context.startCli(
+            `lando app:config set '${job}' --type yaml --value-file ${source} --format=json`,
+            { stdin: "pipe" },
+          );
+          yield* child.write(input);
+          yield* child.closeInput;
+          return yield* child.result;
         });
-        const lint = yield* context.runCli("lando app:config:lint --format=json");
-        expect(JSON.parse(lint.stdout).result.valid, lint.stdout).toBe(true);
+        const stored = Effect.map(json(context, 0, `app:config get '${job}'`), ({ result }) => result.value);
+        yield* Effect.promise(() => Bun.write(join(context.testDir, ".lando.yml"), valuesLandofile));
+
+        const weekly = { name: "weekly", every: "0 3 * * 0", run: "echo weekly" };
+        const set = yield* pipe("-", "name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
+        expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+        expect(JSON.parse(set.stdout).result).toMatchObject({ changed: true, value: "[redacted]" });
+        expect(set.stdout + set.stderr).not.toContain("weekly");
+        expect(yield* stored).toEqual(weekly);
+        const lint = yield* json(context, 0, "app:config:lint");
+        expect(lint.result.valid, JSON.stringify(lint)).toBe(true);
+
+        const refused = yield* pipe("-", "name: canary-stdin\nrun: !reset now\n");
+        expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
+        expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileWriteValidationError");
+        expect(refused.stdout + refused.stderr).not.toContain("canary");
+        expect(yield* stored).toEqual(weekly);
+
+        // A path that names stdin reads the same pipe. Windows has no such path.
+        if (process.platform === "win32") return;
+        const alias = yield* pipe("/dev/stdin", "name: hourly\nevery: 0 * * * *\nrun: echo hourly\n");
+        expect(alias.exitCode, alias.stdout + alias.stderr).toBe(0);
+        expect(yield* stored).toEqual({ name: "hourly", every: "0 * * * *", run: "echo hourly" });
       }),
   },
 ];

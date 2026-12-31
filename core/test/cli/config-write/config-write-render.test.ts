@@ -20,6 +20,18 @@ describe("config write rendering", () => {
     expect(result).toBe(`/f: set k = ${expected}.`);
   });
 
+  test("a masked value does not claim the stored value is text", () => {
+    const result = renderConfigWriteResult({
+      file: "/f",
+      subcommand: "set",
+      key: "services.web.schedule[0]",
+      value: "[redacted]",
+      editSavedLabel: "Landofile",
+    });
+    expect(result).toContain("[redacted]");
+    expect(result).not.toContain("(text)");
+  });
+
   test.each([
     ["tracing.otlp.headers.Authorization", "Bearer secret-token-1608"],
     ["tracing.otlp.headers", { "X-Auth": "secret-token-1608" }],

@@ -54,6 +54,18 @@ test("an absent sentinel, including one released just before open, is never recr
   }
 });
 
+test("a probe refuses an unsafe sentinel", async () => {
+  const dir = await tempLockDir();
+  try {
+    expect(await Effect.runPromise(Effect.flip(advisoryLockContended(dir, "shared")))).toMatchObject({
+      _tag: "StateStoreError",
+      reason: "path",
+    });
+  } finally {
+    await removeDir(dir);
+  }
+});
+
 test("an interrupted kernel probe is neither contention nor proof that the lock is free", async () => {
   const dir = await tempLockDir();
   const path = sentinelPath(dir);
@@ -68,6 +80,7 @@ test("an interrupted kernel probe is neither contention nor proof that the lock 
     expect(await Effect.runPromise(Effect.flip(probe))).toMatchObject({
       _tag: "StateStoreError",
       reason: "lock",
+      lockFailure: "refused",
     });
   } finally {
     await removeDir(dir);
@@ -89,7 +102,11 @@ if (process.platform !== "win32") {
       };
       const probe = advisoryLockContended(path, "shared").pipe(Effect.provideService(NativeLockLoader, load));
       if (replaced) {
-        expect(await Effect.runPromise(Effect.flip(probe))).toMatchObject({ _tag: "StateStoreError" });
+        expect(await Effect.runPromise(Effect.flip(probe))).toMatchObject({
+          _tag: "StateStoreError",
+          reason: "lock",
+          lockFailure: "refused",
+        });
         expect(await readFile(path, "utf8")).toBe("successor");
       } else {
         expect(await Effect.runPromise(probe)).toBe(false);

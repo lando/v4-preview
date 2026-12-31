@@ -471,6 +471,11 @@ const joinedPorts = (
 ): readonly unknown[] => {
   const held = asList(inherited.ports);
   const old = before.ports ?? [];
+  // Spell a Compose port that coincides with the recipe default with its protocol.
+  // A later file can then replace the bare default without losing the app's own entry.
+  const added = asList(patch.ports).map((port) =>
+    numericPort(port) !== undefined && after.ports?.includes(String(port)) ? `${port}/tcp` : port,
+  );
   const holdsDefault = old.every((port) => held.includes(port));
   return [
     ...(holdsDefault
@@ -481,10 +486,16 @@ const joinedPorts = (
     ...held.filter(
       (port) =>
         !(holdsDefault && old.some((own) => own === port)) &&
-        !(forwarded !== undefined && targetsPort([port], forwarded)),
+        !(
+          forwarded !== undefined &&
+          (port === String(forwarded) || (namesHostPort(port) && targetsPort([port], forwarded)))
+        ),
     ),
-    ...asList(patch.ports),
-  ].filter((port, index, all) => all.indexOf(port) === index);
+    ...added,
+  ].filter(
+    (port, index, all) =>
+      all.indexOf(port) === index && !(numericPort(port) !== undefined && all.includes(`${port}/tcp`)),
+  );
 };
 
 /**

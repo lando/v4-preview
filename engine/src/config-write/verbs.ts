@@ -1,3 +1,4 @@
+import { mapFailures } from "@lando/sdk/command-result";
 import type { LandofileWriteValidationError } from "@lando/sdk/errors";
 import {
   type ValidationIssue,
@@ -5,6 +6,7 @@ import {
   formatValidationIssuePath,
   validationIssue,
 } from "@lando/sdk/schema";
+import { REDACTED } from "@lando/sdk/secrets";
 import { Effect, Result } from "effect";
 import { captureCommandWarnings } from "../services/command-warnings.ts";
 import {
@@ -32,6 +34,9 @@ import {
   failureRemediation,
   interpretationLabel,
   mergeAttemptIssues,
+  redactCandidateFailure,
+  redactDecodeAttempts,
+  redactWriteRefusal,
 } from "./write-issues.ts";
 import { locateYamlEdit, readEditDocument } from "./yaml-locate";
 
@@ -67,7 +72,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
       readonly raw: string;
       readonly checkedValue?: unknown;
       readonly type?: ValueType | undefined;
-      /** The raw text came from a file or stdin; parse failures must not echo it. */
+      /** The raw text came from a file or stdin and must not be echoed. */
       readonly redactValue?: boolean | undefined;
       readonly masking?: ConfigMasking;
     },
@@ -84,7 +89,8 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const key = selection?.key ?? input.key;
   const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
   const document = readEditDocument(source, input.syntax.policy);
-  const setPath = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
+  const attemptSet = Effect.fnUntraced(function* (path: ValidationIssuePath, preview: boolean) {
+    const issueTarget = { file: input.file, key: input.key, path };
     const denied = input.checkPath?.(path);
     if (denied) return yield* Effect.fail(denied);
     const candidates = yield* Effect.fromResult(
@@ -107,7 +113,10 @@ export const runSetVerb = Effect.fnUntraced(function* <
         }
       }
       const pathRefusal = writePathRefusal(paths, input);
-      if (pathRefusal) return yield* Effect.fail(pathRefusal);
+      if (pathRefusal)
+        return yield* Effect.fail(
+          input.redactValue ? redactWriteRefusal(pathRefusal, issueTarget) : pathRefusal,
+        );
       const text = changed
         ? yield* prepareConfigEdit({
             ...input,
@@ -140,7 +149,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
         });
         return Result.succeed({
           key,
-          value: (yield* SelectionReader)(candidate.next, path, input.masking),
+          value: input.redactValue ? REDACTED : (yield* SelectionReader)(candidate.next, path, input.masking),
           changed,
           affectedPaths: paths.map(formatValidationIssuePath),
           dryRun: input.dryRun,
@@ -161,16 +170,24 @@ export const runSetVerb = Effect.fnUntraced(function* <
         ),
     );
     const reported = kindAccepted.length > 0 ? kindAccepted : attempts;
-    const issues = mergeAttemptIssues(reported);
+    const visible = input.redactValue ? redactDecodeAttempts(reported, path) : reported;
     return yield* Effect.fail(
       writeValidationErrorFromIssues({
         file: input.file,
         path: input.key,
-        issues,
-        remediation: failureRemediation(reported, { file: input.file, key: input.key, path }, input.schema),
+        issues: mergeAttemptIssues(visible),
+        remediation: failureRemediation(visible, issueTarget, input.schema),
       }),
     );
   });
+  const setPath = (path: ValidationIssuePath, preview: boolean) => {
+    const attempt = attemptSet(path, preview);
+    return input.redactValue
+      ? attempt.pipe(
+          mapFailures((error) => redactCandidateFailure(error, { file: input.file, key: input.key, path })),
+        )
+      : attempt;
+  };
   const result = yield* setPath(target.path, false);
   if (Result.isSuccess(result)) return result.success;
   const { definitionPath: path } = result.failure;

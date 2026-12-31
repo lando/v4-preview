@@ -121,6 +121,7 @@ test("a call in flight when a diagnostics refresh reports a same-id task never r
   // Given a published plugin app:deploy and a diagnostics refresh, held mid-read, whose tooling
   // catalog reports a disabled deploy task that claims the id
   let runs = 0;
+  let claim = false;
   let callArrived: Deferred.Deferred<void> | undefined;
   const refreshing = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void>();
@@ -134,6 +135,7 @@ test("a call in flight when a diagnostics refresh reports a same-id task never r
         );
         const listing = Schema.decodeUnknownSync(ToolNames)((yield* client.request("tools/list")).result);
         expect(listing.tools.map((tool) => tool.name)).toEqual(["app:deploy"]);
+        claim = true;
         const diagnostics = yield* client.sendRequest("resources/read", { uri: "lando://diagnostics" });
         yield* Deferred.await(refreshing);
 
@@ -162,15 +164,17 @@ test("a call in flight when a diagnostics refresh reports a same-id task never r
                   ),
               }),
               toolingCatalog: () =>
-                Deferred.succeed(refreshing, undefined).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                  Effect.as<McpToolingCatalog>({
-                    revision: "claimed",
-                    entries: [],
-                    unavailable: [],
-                    claims: ["app:deploy"],
-                  }),
-                ),
+                !claim
+                  ? Effect.succeed({ revision: "empty", entries: [], unavailable: [], claims: [] })
+                  : Deferred.succeed(refreshing, undefined).pipe(
+                      Effect.andThen(Deferred.await(release)),
+                      Effect.as<McpToolingCatalog>({
+                        revision: "claimed",
+                        entries: [],
+                        unavailable: [],
+                        claims: ["app:deploy"],
+                      }),
+                    ),
             },
             [],
             {
@@ -269,4 +273,136 @@ test("a diagnostics refresh that reports a task named after a built-in keeps the
   });
   expect(listed.call).not.toHaveProperty("error");
   expect({ builtInRuns, taskRuns }).toEqual({ builtInRuns: 1, taskRuns: 0 });
+});
+
+test("a tooling call refreshes before admission while a running call keeps its owner", async () => {
+  const started = Deferred.makeUnsafe<void>();
+  const release = Deferred.makeUnsafe<void>();
+  const task = (revision: string) => ({
+    kind: "tooling" as const,
+    spec: {
+      id: "app:greet",
+      summary: revision,
+      resultSchema: Schema.String,
+      run: () =>
+        revision === "first"
+          ? Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(revision),
+            )
+          : Effect.succeed(revision),
+    },
+  });
+  let revision = "first";
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* McpService;
+        const client = yield* startStdioClient(
+          service.serve({ transport: "stdio", tooling: true, maxConcurrent: 2 }),
+        );
+        const params = { name: "app:greet", arguments: {} };
+        const running = yield* client.sendRequest("tools/call", params);
+        yield* Deferred.await(started);
+        revision = "second";
+        const current = yield* client.request("tools/call", params);
+        expect(current.result).toMatchObject({ structuredContent: { result: "second" } });
+        expect((yield* client.request("tools/list")).result).toMatchObject({
+          tools: [expect.objectContaining({ title: "second" })],
+        });
+        yield* Deferred.succeed(release, undefined);
+        expect((yield* running.response).result).toMatchObject({ structuredContent: { result: "first" } });
+        yield* client.close;
+        yield* Fiber.join(client.fiber);
+      }).pipe(
+        Effect.provide(
+          serverLayer({
+            toolingEntries: [task(revision)],
+            toolingCatalog: () =>
+              Effect.succeed({ revision, entries: [task(revision)], unavailable: [], claims: ["app:greet"] }),
+          }),
+        ),
+        Effect.timeout("10 seconds"),
+      ),
+    ),
+  );
+});
+
+test("a cross-app tooling call refreshes the session plugin and tooling together", async () => {
+  const task = {
+    kind: "tooling" as const,
+    spec: {
+      id: "app:greet",
+      summary: "Greeting",
+      resultSchema: Schema.String,
+      run: () => Effect.succeed("hello"),
+    },
+  };
+  const cwd = process.cwd();
+  const target = { ...pluginGeneration("fixture:other", () => {}), key: "other" };
+  let session = pluginGeneration("fixture:old", () => {});
+  let revision = "first";
+  const acquisitions: string[] = [];
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* McpService;
+        const client = yield* startStdioClient(
+          service.serve({
+            transport: "stdio",
+            tooling: true,
+            allow: ["fixture:old", "fixture:new", "fixture:other"],
+          }),
+        );
+        const names = Effect.map(client.request("tools/list"), (response) =>
+          Schema.decodeUnknownSync(ToolNames)(response.result)
+            .tools.map((tool) => tool.name)
+            .sort(),
+        );
+        expect(yield* names).toEqual(["app:greet", "fixture:old"]);
+        session = pluginGeneration("fixture:new", () => {});
+        revision = "second";
+        acquisitions.length = 0;
+        const response = yield* client.request("tools/call", {
+          name: "app:greet",
+          arguments: { appPath: "other" },
+        });
+        expect(response.result).toMatchObject({ structuredContent: { ok: true } });
+        expect(acquisitions).toEqual(["session", "release-session", "other", "release-other"]);
+        // A new list would refresh the session itself. Call the newly published id first.
+        const plugin = yield* client.request("tools/call", { name: "fixture:new", arguments: {} });
+        expect(plugin.result).toMatchObject({ structuredContent: { ok: true } });
+        expect(yield* names).toEqual(["app:greet", "fixture:new", "fixture:other"]);
+        yield* client.close;
+        yield* Fiber.join(client.fiber);
+      }).pipe(
+        Effect.provide(
+          serverLayer({
+            apps: Effect.succeed({
+              acquire: (dir) => {
+                const app = dir === cwd ? "session" : "other";
+                return Effect.acquireRelease(
+                  Effect.sync(() => {
+                    acquisitions.push(app);
+                    return dir === cwd ? session : target;
+                  }),
+                  () =>
+                    Effect.sync(() => {
+                      acquisitions.push(`release-${app}`);
+                    }),
+                );
+              },
+            }),
+            toolingEntries: [task],
+            toolingCatalog: (generation) =>
+              Effect.sync(() => {
+                expect(generation).toBe(session);
+                return { revision, entries: [task], unavailable: [], claims: ["app:greet"] };
+              }),
+          }),
+        ),
+        Effect.timeout("10 seconds"),
+      ),
+    ),
+  );
 });

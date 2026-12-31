@@ -21,8 +21,6 @@ import { setOutcome, unsetOutcome } from "./app-config-effective.ts";
 import { appConfigDocument, appConfigStore } from "./app-config-write-document.ts";
 import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
 import { canonicalAppRoot } from "./app-root-identity.ts";
-// TEMPORARY value-file diagnostic (see config-write-debug.ts).
-import { configWriteDebug } from "./config-write-debug.ts";
 import { checkRecipeOptionEdit } from "./recipe-options.ts";
 
 interface AppConfigKeyOptions {
@@ -35,9 +33,8 @@ interface AppConfigKeyOptions {
 }
 
 export interface AppConfigSetOptions extends AppConfigKeyOptions {
-  readonly value?: string | undefined;
-  /** The value was read from a file or stdin (`--value-file`); failures must not echo it. */
-  readonly redactValue?: boolean | undefined;
+  readonly value?: string;
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
 }
 
@@ -70,7 +67,7 @@ const missingKey = (verb: "set" | "unset", local?: boolean) =>
     message: `\`app config ${verb}\` requires a <key.path>${verb === "set" ? " and a <value>" : ""}.`,
     file: "",
     issues: [validationIssue([], "Missing key path or value.")],
-    remediation: `Usage: \`lando app config ${verb}${local ? " --local" : ""} <key.path>${verb === "set" ? " <value>` or `lando app config set <key.path> --value-file <path>" : ""}\`.`,
+    remediation: `Usage: \`lando app config ${verb}${local ? " --local" : ""} <key.path>${verb === "set" ? " <value>" : ""}\`.`,
   });
 
 export const mutationRoot = (cwd: string | undefined) =>
@@ -84,35 +81,25 @@ const warnMutationFindings = (
     readonly dryRun: boolean;
     readonly affectedPaths: readonly string[];
     readonly remainingIssues?: readonly ValidationIssue[] | undefined;
+    readonly redactValue?: boolean | undefined;
   },
 ) =>
   outcome.changed && !outcome.dryRun
-    ? Effect.sync(() =>
-        // TEMPORARY value-file diagnostic (see configWriteDebug).
-        configWriteDebug("write-findings-start", `changedPaths=${outcome.affectedPaths.length}`),
-      ).pipe(
-        Effect.andThen(
-          warnSavedConfigFindings({
-            root,
-            file,
-            changedPaths: outcome.affectedPaths,
-            reported: outcome.remainingIssues ?? [],
-          }),
-        ),
-        Effect.onExit((exit) =>
-          Effect.sync(() => configWriteDebug("write-findings-end", `outcome=${exit._tag}`)),
-        ),
-      )
+    ? warnSavedConfigFindings({
+        root,
+        file,
+        changedPaths: outcome.affectedPaths,
+        reported: outcome.remainingIssues ?? [],
+        redactValue: outcome.redactValue,
+      })
     : Effect.void;
 
 export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppConfigSetOptions) {
   const key = options.key ?? options.path;
   if (key === undefined || options.value === undefined)
     return yield* Effect.fail(missingKey("set", options.local));
-  const { value: raw, type } = options;
+  const { value: raw, type, redactValue } = options;
   const root = yield* mutationRoot(options.cwd);
-  // TEMPORARY value-file diagnostic (see configWriteDebug).
-  configWriteDebug("write-root-resolved", "verb=set");
   const target = appConfigTarget(root, options.local ? "local" : "canonical");
   const store = appConfigStore(target, "set");
   const dryRun = options.dryRun === true;
@@ -120,19 +107,11 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
     Effect.gen(function* () {
       const document = appConfigDocument(target, attempt, { verb: "set", key });
       const content = yield* document.readText;
-      // TEMPORARY value-file diagnostic (see configWriteDebug): the lock is
-      // held and the current file has been read by this point.
-      configWriteDebug("write-attempt-enter", `textBytes=${content.length}`);
       const checkedValue = yield* checkRecipeOptionEdit(
         { appRoot: root, targetFile: target.file, content },
-        key,
-        raw,
-        type,
-        options.redactValue === true,
+        { key, raw, type, redactValue },
       );
-      // TEMPORARY value-file diagnostic (see configWriteDebug).
-      configWriteDebug("write-recipe-check-complete");
-      const verbOutcome = yield* runSetVerb({
+      return yield* runSetVerb({
         ...document,
         readText: Effect.succeed(content),
         checkedValue,
@@ -141,24 +120,13 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         key,
         raw,
         type,
-        redactValue: options.redactValue === true,
+        redactValue,
         dryRun,
         masking: authoredMasking,
       });
-      // TEMPORARY value-file diagnostic (see configWriteDebug): validation
-      // and publication are done; lock release is next.
-      configWriteDebug("write-verb-complete", `changed=${verbOutcome.changed ? "yes" : "no"}`);
-      return verbOutcome;
     }),
   );
-  // TEMPORARY value-file diagnostic (see configWriteDebug): the mutation
-  // (lock, read, validate, write) is complete; findings lint is next.
-  configWriteDebug(
-    "write-mutation-complete",
-    `verb=set changed=${outcome.changed ? "yes" : "no"} dryRun=${outcome.dryRun ? "yes" : "no"}`,
-  );
-  yield* warnMutationFindings(root, store.file, outcome);
-  configWriteDebug("write-complete", "verb=set");
+  yield* warnMutationFindings(root, store.file, { ...outcome, redactValue });
   const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
     encodeLandofileSourceValue(outcome.value),
   ).pipe(Effect.orDie);

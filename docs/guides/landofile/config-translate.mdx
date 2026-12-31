@@ -55,6 +55,8 @@ Lando checks the converted files together with the Lando 4 files that stay besid
 
 Only the `lando4` target may write. Any other `--to` target is preview-only, and pairing it with `--write` fails with `Target <id> is preview-only.`
 
+For a Lando 3 app, you can [restore supported PHP extensions](./convert-from-lando-3.mdx#restore-the-supported-set-during-conversion) by adding `--restore-php-extensions` to both the preview and the write command.
+
 ## Read the diagnostics
 
 Human diagnostics start with an ASCII summary counting each kind present. Blocking diagnostics come first, followed by changes that need review, omitted values, equivalent rewrites, and generated values. Each diagnostic shows its glyph, bracketed kind, message, and `source:path` location. Use the kind to distinguish the two meanings of `~`:

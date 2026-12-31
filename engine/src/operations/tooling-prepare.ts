@@ -11,15 +11,15 @@ import { numberText } from "@lando/sdk/yaml";
 import { Effect, Option } from "effect";
 import { toolingSourceResolverForPlan } from "../planner/effective-tooling.ts";
 import { shownSitesForPlan } from "../planner/invocation-authority.ts";
-import { requireApprovals } from "../project-approval/authorize.ts";
 import { holdsUserValues } from "../project-approval/container-use.ts";
 import { isHostOnlyTask } from "../project-approval/environment-exposure.ts";
 import { planEnvironmentGrants } from "../project-approval/exposure.ts";
-import { projectRequest, toolingGrant } from "../project-approval/host-code.ts";
+import { toolingGrant } from "../project-approval/host-code.ts";
 import {
   firedEventNeeds,
   requireFiredEvents,
   requirePlanEnvironment,
+  requirePlanGrants,
 } from "../project-approval/plan-exposure.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { preserveInvocationRefusal } from "../tooling/event-errors.ts";
@@ -132,8 +132,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
       ? Effect.void
       : Effect.gen(function* () {
           const environment = !asks && usesContainer ? yield* planEnvironmentGrants(input.plan) : [];
-          const request = yield* projectRequest(String(input.plan.root), [forced, ...environment]);
-          yield* requireApprovals(request, asks ? "check" : "ask");
+          yield* requirePlanGrants(input.plan, [forced, ...environment], asks ? "check" : "ask");
         });
   const authorizeContainer = usesContainer
     ? yield* Effect.cached(requirePlanEnvironment(input.plan, asks ? "check" : "ask"))

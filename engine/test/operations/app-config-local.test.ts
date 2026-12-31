@@ -50,6 +50,67 @@ test("set writes only the local YAML layer and preserves its comments", async ()
   expect(await Bun.file(join(root, ".lando.yml")).text()).toBe("name: canonical\n");
 });
 
+test("a missing include from a file-sourced value does not disclose its path", async () => {
+  const result = await run(
+    Effect.result(
+      appConfigSet({
+        cwd: root,
+        local: true,
+        key: "includes",
+        value: "[./quiet-canary.yml]",
+        type: "yaml",
+        redactValue: true,
+      }),
+    ),
+  );
+  expect(result._tag).toBe("Failure");
+  expect(JSON.stringify(result)).not.toContain("quiet-canary");
+  expect(await Bun.file(localFile()).exists()).toBe(false);
+});
+
+test("a bundled recipe-options mapping refusal does not disclose an input key", async () => {
+  await Bun.write(
+    join(root, ".lando.yml"),
+    `name: canonical
+recipe:
+  id: lamp
+  version: 0.1.0
+  producer:
+    sourceKind: bundled
+    packageName: "@lando/recipe-lamp"
+    recipeId: lamp
+    manifestVersion: 0.1.0
+    contentDigest: sha256:${"0".repeat(64)}
+`,
+  );
+  const result = await run(
+    appConfigSet({
+      cwd: root,
+      local: true,
+      key: "recipe.options",
+      value: "quiet-canary: true",
+      type: "yaml",
+      redactValue: true,
+    }).pipe(
+      Effect.provideService(RecipeOptionCheck, {
+        check: (_producer, name) =>
+          Effect.succeed({
+            accepted: false,
+            message: `Unknown recipe option ${name}.`,
+            suggestion: "Use a declared option.",
+          }),
+      }),
+      Effect.result,
+    ),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "LandofileWriteValidationError", path: "recipe.options", file: localFile() },
+  });
+  expect(JSON.stringify(result)).not.toContain("quiet-canary");
+  expect(await Bun.file(localFile()).exists()).toBe(false);
+});
+
 test("unset does not remove an inherited key or create a missing local file", async () => {
   await expect(run(unset("name"))).resolves.toMatchObject({
     filePath: localFile(),

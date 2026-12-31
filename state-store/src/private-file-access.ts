@@ -3,7 +3,7 @@ import { Context, Effect, Layer } from "effect";
 import {
   InheritedDirectoryAclError,
   type PrivateFileAccessSpawn,
-  childProcessPrivateFileAccessSpawn,
+  bunPrivateFileAccessSpawn,
   makePrivateFileAccessWorker,
   privateFileAclExecutable,
 } from "./private-file-worker.ts";
@@ -33,7 +33,7 @@ export class PrivateFileAccessError extends Error {
   readonly reason: "failed" | "timeout";
 
   constructor(path: string, cause?: unknown) {
-    super(`Failed to verify private file access: ${path}`, cause === undefined ? undefined : { cause });
+    super(`Failed to verify private file access: ${path}`);
     this.name = "PrivateFileAccessError";
     this.path = path;
     this.reason = cause instanceof DOMException && cause.name === "TimeoutError" ? "timeout" : "failed";
@@ -98,7 +98,7 @@ const acquirePrivateFileAccess = (options: PrivateFileAccessOptions) =>
       const worker = makePrivateFileAccessWorker({
         systemRoot,
         env,
-        spawn: options.spawn ?? childProcessPrivateFileAccessSpawn,
+        spawn: options.spawn ?? bunPrivateFileAccessSpawn,
         powershellPath,
       });
       return {
