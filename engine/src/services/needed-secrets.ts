@@ -9,7 +9,8 @@ import type { AppPlanBase, PreviewedSecret, SecretFileSource, ServicePlan } from
 import { parseSecretReference } from "@lando/sdk/secrets";
 import { ConfigService, type EnvironmentValueResolverSession, SecretStore } from "@lando/sdk/services";
 import { Cause, Effect, Option, Result } from "effect";
-import { type AdmissionError, admissionAwareResult, hasAdmissionFailure } from "../execution/admission.ts";
+import { type AdmissionError, hasAdmissionFailure } from "../execution/admission.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 
 /** What one service needs from its secret sources. */
 export interface SecretNeed {

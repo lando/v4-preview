@@ -6,7 +6,7 @@ import {
   type RuntimeProviderShape,
 } from "@lando/sdk/services";
 import { Effect, Redacted, Result } from "effect";
-import { admissionAwareResult } from "../execution/admission.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 

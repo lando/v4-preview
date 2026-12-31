@@ -4,7 +4,7 @@ import { ScratchAppError, isErrnoCode } from "@lando/sdk/errors";
 import { type AbsolutePath, type AppPlan, isLandoScratchSlug } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ScratchAppPaths, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { admissionAwareResult } from "../execution/admission.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { withBuiltImageCleanupBatch } from "../services/build-image-cleanup.ts";
 import { makeScratchBuildTranscriptDir } from "../services/build-transcript.ts";

@@ -18,7 +18,8 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
-import { type AdmissionError, admissionAwareResult } from "../execution/admission.ts";
+import type { AdmissionError } from "../execution/admission.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
 import { projectArtifacts } from "../services/build-artifact-projection.ts";
 import type { ImageLookupProvider } from "../services/source-artifact.ts";

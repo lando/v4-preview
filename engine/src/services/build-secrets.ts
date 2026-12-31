@@ -8,7 +8,8 @@ import {
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver, ResolvedBuildSecret } from "@lando/sdk/services";
 import { Cause, type Context, Effect, Option, Result, Scope } from "effect";
-import { type AdmissionError, admissionAwareResult, hasAdmissionFailure } from "../execution/admission.ts";
+import { type AdmissionError, hasAdmissionFailure } from "../execution/admission.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { unavailableSecrets } from "./needed-secrets.ts";
 

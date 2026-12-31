@@ -31,8 +31,9 @@ import {
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Option, Result } from "effect";
-import { type AdmissionError, admissionAwareResult, isAdmissionError } from "../execution/admission.ts";
+import { type AdmissionError, isAdmissionError } from "../execution/admission.ts";
 import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
