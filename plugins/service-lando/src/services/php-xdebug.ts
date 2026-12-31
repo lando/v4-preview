@@ -84,7 +84,7 @@ export const phpXdebugBuildStep = (
 ): ServiceBuildStepIntent => {
   const { mode } = xdebug;
   const { version, sha256, url } = XDEBUG_RELEASE_BY_PHP_VERSION[phpVersion];
-  const build = { name: "xdebug", version, configure: ["--enable-xdebug"] };
+  const build = { name: "xdebug", version, php: phpVersion, configure: ["--enable-xdebug"] };
   const command = [
     "set -eux",
     ...peclBuildCommands(build),

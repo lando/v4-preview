@@ -76,16 +76,18 @@ export const rebuildIndex = Effect.fnUntraced(function* (from: Git, to: Git, roo
   const flags = nulFields(yield* gitBytes(from, ["ls-files", "-v", "-z"]));
   const indexed = new Set(staged.entries.map(({ path }) => path));
   const skip: string[] = [];
+  const flagged: string[] = [];
   for (const flag of flags) {
-    if (!/^[Ss] /u.test(flag)) continue;
+    if (!/^[a-zS] /u.test(flag)) continue;
     const path = flag.slice(2);
     if (!indexed.has(path)) return yield* repositoryError("unstable", "The index changed while it was read.");
-    if (!(yield* readWorktreePath(root, path))) skip.push(path);
+    if (/^[Ss]/u.test(flag) && !(yield* readWorktreePath(root, path))) skip.push(path);
+    else flagged.push(path);
   }
   yield* gitOutput(to, ["update-index", "-z", "--index-info"], { stdin: staged.raw });
   if (skip.length !== 0)
     yield* gitOutput(to, ["update-index", "--skip-worktree", "-z", "--stdin"], { stdin: nulBytes(skip) });
-  return { ...staged, skip };
+  return { ...staged, skip, flagged };
 });
 
 const setMtimeNoLater = Effect.fnUntraced(function* (path: string, original: bigint) {

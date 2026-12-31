@@ -323,6 +323,7 @@ describe("BUILTIN_RECIPE_DECOMPOSERS — bundled set", () => {
       "drupal-cms",
       "drupal-contrib",
       "wordpress-plugin",
+      "ghost-theme",
       "fastapi",
       "rails",
       "jekyll",

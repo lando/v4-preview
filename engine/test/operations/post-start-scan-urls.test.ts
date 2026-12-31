@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createStandaloneRedactor } from "@lando/redaction/service";
 import { LandoEvent } from "@lando/sdk/events";
 import { type ServiceConnection, ServiceName, type ServiceRoute } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
@@ -292,9 +293,14 @@ test("keeps task rows distinct when redaction gives two URLs the same check id",
       urls,
     }),
   );
-  // Then both results share the redacted id, but each task row keeps its own key.
-  expect(new Set(checks.map(({ id }) => id)).size).toBe(1);
+  // The result and task tree carry the same distinct, masked ids.
+  const checkIds = checks.map(({ id }) => id);
+  expect(checkIds).toEqual([1, 2].map((n) => `${n}:http:web:http://localhost:8080/?MY_TOKEN=[redacted]`));
+  const output = createStandaloneRedactor("secrets", { hostEnv: {} });
+  expect(checkIds.map((id) => output.redactString(id))).toEqual(checkIds);
+  expect(JSON.stringify([checks, published])).not.toMatch(/abc123|def456/);
   const ids = byTag(published, "task.tree.start").flatMap(({ children }) => children.map(({ id }) => id));
   expect(ids).toHaveLength(2);
   expect(new Set(ids).size).toBe(2);
+  expect(ids.every((id, index) => id.endsWith(checkIds[index] ?? ""))).toBe(true);
 });

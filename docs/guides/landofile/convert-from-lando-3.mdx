@@ -367,7 +367,7 @@ Lando 3 started a stopped service to run an event command; Lando 4 event steps n
 
 ## What converts and what doesn't
 
-Review converted startup probes separately from native container monitoring. For `type: lando`, `type: compose`, and catalog services such as `php:8.3`, every top-level `healthcheck` form that Lando 3 ran becomes Lando 4 `readiness`, including strings, argv, objects, and `false`; a probe user remains a container identity. Lando 3 ran a probe without a `user` as root, so on a service with another user, conversion writes `user: root`. `healthcheck: true` has no command, so Lando 3 skipped it and conversion drops it. Lando 3 never ran healthchecks for `type: l337` services, so conversion drops those too. Nested Compose healthchecks stay native `healthcheck`. After conversion, `healthcheck` and `readiness` have independent overrides and disabling rules; see [Make start wait for your app](../services/wait-for-your-app.mdx).
+Review converted startup probes separately from native container monitoring. For `type: lando`, `type: compose`, and catalog services such as `php:8.3`, every top-level `healthcheck` form that Lando 3 ran becomes Lando 4 `readiness`, including strings, argv, objects, and `false`; a probe user remains a container identity. Lando 3 ran a probe without a `user` as root, so conversion writes `user: root` even if a later file changes the service user. `healthcheck: true` has no command, so Lando 3 skipped it and conversion drops it. Lando 3 never ran healthchecks for `type: l337` services, so conversion drops those too. Nested Compose healthchecks stay native `healthcheck`. After conversion, `healthcheck` and `readiness` have independent overrides and disabling rules; see [Make start wait for your app](../services/wait-for-your-app.mdx).
 
 Nothing falls through silently. When a key has both a supported form and a rejected form, the rejected form blocks `--write`.
 
@@ -484,9 +484,25 @@ A type Lando 4 doesn't have at all is `unsupported` unless the service supplies 
 
 Check the PHP `needs-review` notes before you start the app. Lando 3's PHP images loaded extensions such as `soap`, `imagick`, and `apcu` by default. Lando 4's stock PHP image [loads a smaller set](../services/php-customization.mdx#see-what-php-already-loads). Your site can start normally and still fail the first time it calls a SOAP API.
 
-Conversion doesn't add that whole set back, because compiling every extension slows the first start. It keeps what your settings already select: a Laravel app with `cache: redis` still converts with `redis` on `appserver`. For the rest, each PHP service on the stock image gets a note, and you add the names your app uses.
+By default, conversion leaves out the full set because compiling every extension slows the first start. It keeps what your settings already select: a Laravel app with `cache: redis` still converts with `redis` on `appserver`. For the rest, each PHP service on the stock image gets a note, and you add the names your app uses.
 
-Take this Lando 3 file, a Laravel app with a second PHP service for queue jobs:
+#### Restore the supported set during conversion
+
+If you'd prefer a slower first start to finding missing extensions as you use the app, preview the supported set before you convert. Check the service, layer, and extension names in each `generated` note. Keep the flag on the second command to save those choices.
+
+```sh
+lando app:config:translate --from lando3 --restore-php-extensions
+lando app:config:translate --from lando3 --restore-php-extensions --write
+lando app:config:lint
+```
+
+Lando adds missing names to the ordinary `extensions:` list once per stock PHP build. Services that use `from:` share that build. With `--file`, only a build defined in the selected output can change. Check the notes for unavailable names and skipped services, including custom images and conditional extension lists. For example, Lando can skip a Laravel service when a recipe option could add Redis later. A TypeScript Landofile prevents this option because conversion can't check its settings without running it.
+
+With `--format=json`, each addition appears in `diagnostics[].restoredPhpExtensions` with `service`, `targetLayer`, and `names`. Your project's Composer requirements don't change that list.
+
+#### Add only the extensions you need
+
+If you converted without `--restore-php-extensions`, you can add individual names. Take this Lando 3 file, a Laravel app with a second PHP service for queue jobs:
 
 ```yaml nolint
 # Lando 3 .lando.yml
@@ -543,7 +559,7 @@ Otherwise the note is review only. Run `lando app:config` in your environment to
 
 Translation captures `composer.json` with your other source files, so it shows up in `files`, including with `--detect`. Only a Lando 3 conversion reads extension requirements from it, and that never changes the converted files. If you didn't pass the file with `--file` and it's a symlink, has a second hard link, is larger than 1 MiB, can't be read, or isn't valid JSON, the conversion goes ahead and the notes have no `projectRequires`.
 
-`unavailable` names need a different fix. Lando can't install `imagick` or `memcached` through `extensions:` on PHP 8.6, for example. `imap` is listed there too, although Lando 3's PHP 8.6 image didn't load it either. Check the [PHP extension reference](../../reference/php-extensions.mdx) for a compatible PHP version. For an extension that isn't listed at all, like `oauth`, [compile it in a `build.artifact` step](../services/php-customization.mdx#install-an-extension-lando-doesnt-list) if it supports your PHP version.
+`unavailable` names need a different fix, because `extensions:` can't install them on your PHP version. Check the [PHP extension reference](../../reference/php-extensions.mdx) for a version that has the extension. For one that isn't listed at all, like `oauth`, [compile it in a `build.artifact` step](../services/php-customization.mdx#install-an-extension-lando-doesnt-list) if it supports your PHP version.
 
 Lando doesn't review extensions for [a custom image or build context](../services/php-customization.mdx#replace-the-image). Conversion doesn't read included files, so it also skips the note if an include could change which image the service uses. In that case, run `lando app:config` after conversion to check the service's `image`, `build`, and `extensions` settings.
 

@@ -40,8 +40,6 @@ export class HelperSession {
   private readonly decodeOutput: ReturnType<typeof makeHelperExecOutputDecoder>;
   private readonly onEndedBeforeResponse: HelperSessionOptions["onEndedBeforeResponse"];
   private buffered = "";
-  private closed = false;
-  private closePromise: Promise<void> | undefined;
 
   constructor(
     private readonly providerId: string,
@@ -91,24 +89,22 @@ export class HelperSession {
     });
   }
 
+  /** The acquiring scope calls this once, in an uninterruptible finalizer. */
   close(): Effect.Effect<void> {
     return Effect.promise(() => {
-      if (this.closePromise === undefined) this.closePromise = this.closeOnce();
-      return this.closePromise;
-    });
-  }
-
-  private async closeOnce(): Promise<void> {
-    if (!this.closed) {
-      this.closed = true;
       this.input.push(lineBytes({ op: "close" }));
-      await Promise.race([
-        this.next().catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
-      ]);
-    }
-    this.input.close();
-    this.controller.abort();
+      return this.next().catch(() => undefined);
+    }).pipe(
+      Effect.interruptible,
+      Effect.timeoutOption("1 second"),
+      Effect.ensuring(
+        Effect.sync(() => {
+          this.input.close();
+          this.controller.abort();
+        }),
+      ),
+      Effect.asVoid,
+    );
   }
 
   private async next(): Promise<ResponseItem> {

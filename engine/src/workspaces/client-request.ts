@@ -1,3 +1,4 @@
+import { shellArg } from "@lando/paths/shell-quote";
 import {
   WorkspaceMachineError,
   WorkspaceNotFoundError,
@@ -33,7 +34,7 @@ export const unknownWorkspace = () =>
   new WorkspaceNotFoundError({
     reason: "unknown",
     message: "This project has no matching workspace.",
-    remediation: "Run `lando workspace:list` in the original checkout.",
+    remediation: "Run `lando workspace:list` to see the workspaces in this project.",
   });
 
 const changed = () =>
@@ -43,11 +44,11 @@ const changed = () =>
     remediation: "Resume with only --request, or start a new request for the changed inputs.",
   });
 
-const invalidState = () =>
+const invalidState = (workspace: string) =>
   new WorkspaceRequestError({
     reason: "invalid-state",
     message: "This request cannot proceed from the recorded workspace state.",
-    remediation: "Check `lando workspace:status` and use a new request with the current workspace inputs.",
+    remediation: `Run \`lando workspace:status ${shellArg(workspace)}\`, then use the commands it offers.`,
   });
 
 const resume = Effect.fnUntraced(function* (project: ClientProject, input: Retry<Fresh>) {
@@ -74,7 +75,7 @@ const resume = Effect.fnUntraced(function* (project: ClientProject, input: Retry
   });
   if (Option.isNone(proposed) || intentDigest(proposed.value) !== request.digest) return yield* changed();
   const step = workspaceClientRequestTransitions.step("resume", request.delivery);
-  if (step._tag === "Illegal") return yield* invalidState();
+  if (step._tag === "Illegal") return yield* invalidState(intent.name);
   const binding = recordedBinding(project, intent);
   const workspace = project.workspaces.find(({ info }) => info.workspaceId === intent.workspaceId);
   if (request.delivery === "settled") return { project, result: { request, binding, workspace } };
@@ -127,14 +128,7 @@ const reserve = Effect.fnUntraced(function* (project: ClientProject, input: Fres
       const found = findWorkspace(project, input.workspace);
       if (!found) return yield* unknownWorkspace();
       if (found.info.generation === undefined || found.scope.installationId !== installationId) {
-        return yield* invalidState();
-      }
-      if (input.method === "remove" && input.includeIgnored && found.scope.offer) {
-        return yield* new WorkspaceRemoveRefusedError({
-          reason: "not-host",
-          message: "Ignored files may only be removed on the hosting machine.",
-          remediation: "Run the removal on the host, or omit --include-ignored.",
-        });
+        return yield* invalidState(found.info.name);
       }
       if (
         input.method === "remove" &&
@@ -165,10 +159,10 @@ const reserve = Effect.fnUntraced(function* (project: ClientProject, input: Fres
     workspaceId: info.workspaceId,
     generation: info.generation ?? 0,
   });
-  if (Option.isNone(parsed)) return yield* invalidState();
+  if (Option.isNone(parsed)) return yield* invalidState(info.name);
   const intent = parsed.value;
   const step = workspaceClientRequestTransitions.step("reserve", "absent");
-  if (step._tag !== "Advance" || step.to === "absent") return yield* invalidState();
+  if (step._tag !== "Advance" || step.to === "absent") return yield* invalidState(info.name);
   const request: ClientRequest = { intent, digest: intentDigest(intent), delivery: step.to };
   return {
     project: {

@@ -60,6 +60,8 @@ export type AdmissionInput = {
   readonly intent: WorkspaceIntent;
   readonly origin: WorkspaceOrigin;
   readonly digest: string;
+  /** Ignored entries the person agreed to delete, relative to the workspace folder. Never frozen or stored. */
+  readonly confirmedIgnored?: readonly string[];
 };
 export type Lookup =
   | { readonly _tag: "Failed"; readonly failure: TargetFailure; readonly workspace?: never }
@@ -171,7 +173,7 @@ export const precheckEligibility = (
   const workspace = found.workspace;
   const failure = mutationDenial(state, input, workspace);
   if (failure) return failure;
-  if (intent.method === "remove" && origin.origin === "ssh" && intent.includeIgnored) {
+  if (input.confirmedIgnored !== undefined && origin.origin === "ssh") {
     return { tag: "remove", reason: "not-host" };
   }
   if (found._tag === "Resume") {
@@ -201,7 +203,10 @@ export const precheckEligibility = (
   switch (intent.method) {
     case "start":
       if (workspace.state === "running") return undefined;
-      return workspace.state === "stopped" && workspace.checkout !== undefined ? undefined : invalidState;
+      return (workspace.state === "stopped" || workspace.state === "partial") &&
+        workspace.checkout !== undefined
+        ? undefined
+        : invalidState;
     case "stop":
       return workspace.state === "stopped" || workspace.state === "running" || workspace.state === "partial"
         ? undefined
@@ -245,10 +250,15 @@ export const save = (
       : [...state.workspaces.filter((row) => row.id !== workspace.id), workspace],
 });
 
-export const makeInput = (origin: WorkspaceOrigin, intent: WorkspaceIntent): AdmissionInput => ({
+export const makeInput = (
+  origin: WorkspaceOrigin,
+  intent: WorkspaceIntent,
+  confirmedIgnored?: readonly string[],
+): AdmissionInput => ({
   origin,
   intent,
   digest: intentDigest(intent),
+  ...(confirmedIgnored === undefined ? {} : { confirmedIgnored }),
 });
 
 export const offerPolicy = (offer: TargetOffer | undefined, origin: WorkspaceOrigin) => ({

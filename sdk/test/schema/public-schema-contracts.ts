@@ -56,10 +56,12 @@ export const PUBLIC_SCHEMA_CONTRACT_FIXTURES = {
   TunnelSession: "sdk/test/schema/tunnel.test.ts",
   WorkspaceAction: "sdk/test/schema/workspace.test.ts",
   WorkspaceClaim: "sdk/test/schema/workspace.test.ts",
+  WorkspaceFetch: "sdk/test/schema/workspace.test.ts",
   WorkspaceHeadroom: "sdk/test/schema/workspace.test.ts",
   WorkspaceInfo: "sdk/test/schema/workspace.test.ts",
   WorkspacePlacement: "sdk/test/schema/workspace.test.ts",
   WorkspaceReceipt: "sdk/test/schema/workspace.test.ts",
+  WorkspaceRemoveResult: "sdk/test/schema/workspace.test.ts",
   WorkspaceStatus: "sdk/test/schema/workspace.test.ts",
   RecipeSource: "sdk/test/recipes/source-compiler.test.ts",
   TemplateSource: "sdk/test/schema/template-source.test.ts",
@@ -213,6 +215,16 @@ const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
     reason: "learn-outcome",
   },
   WorkspaceClaim: { cpus: 1, memoryBytes: 268_435_456, enforcement: "pending" },
+  WorkspaceFetch: {
+    workspaceId: "ws_1",
+    baseCommit: "a".repeat(40),
+    headCommit: "b".repeat(40),
+    commits: 1,
+    ref: "refs/lando/workspaces/fix-cart-01jd8z4k",
+    kept: [],
+    failed: [],
+    left: 0,
+  },
   WorkspaceInfo: {
     workspaceId: "ws_1",
     name: "fix-cart",
@@ -225,6 +237,7 @@ const fixtureOverrides: Partial<Record<JsonSchemaName, unknown>> = {
   },
   WorkspacePlacement: { mode: "auto", candidates: [] },
   WorkspaceReceipt: { requestId: "r1", workspaceId: "w1", method: "create", delivery: "unknown", next: [] },
+  WorkspaceRemoveResult: { workspaceId: "ws_1", kept: [], removed: [] },
   WorkspaceStatus: { workspaceId: "ws_1", next: [] },
 };
 

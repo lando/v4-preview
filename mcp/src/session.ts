@@ -12,7 +12,7 @@ import * as McpSchema from "effect/ai/McpSchema";
 import * as McpServer from "effect/ai/McpServer";
 import { stringifyBoundedJson } from "./bounded-json";
 import { type McpCallSelectionDeps, type McpCallTarget, selectCallOwner } from "./call-selection";
-import { type McpAllowPolicy, selectMcpOwners } from "./catalog";
+import type { McpAllowPolicy } from "./catalog";
 import { confirmationPrompt } from "./confirmation";
 import type { McpDispatchDeps, McpNotify } from "./dispatch";
 import { dispatchTool, registerToolInputRedaction } from "./dispatch";
@@ -80,18 +80,6 @@ export const serveSession = Effect.fnUntraced(
         ).pipe(Effect.forkScoped, Effect.flatMap(Fiber.join));
         const server = Context.get(context, McpServer.McpServer);
 
-        const sessionOwners = new Map(
-          session.entries.flatMap((entry) => {
-            switch (entry.kind) {
-              case "command":
-                return [[entry.spec.id, entry] as const];
-              case "tooling":
-                return [];
-              default:
-                return entry satisfies never;
-            }
-          }),
-        );
         const handle = (
           toolId: string,
         ): Parameters<Context.Service.Shape<typeof McpServer.McpServer>["addTool"]>[0]["handle"] =>
@@ -119,10 +107,7 @@ export const serveSession = Effect.fnUntraced(
                   message,
                 });
               });
-              const currentEntry = selectMcpOwners(
-                [session.deps.registry.get(toolId), catalog.toolingOwner(toolId)],
-                catalog.ownership(),
-              )[0];
+              const currentEntry = catalog.owners().sessionOwner(toolId);
               const registry =
                 currentEntry === undefined
                   ? session.deps.registry
@@ -233,17 +218,17 @@ export const serveSession = Effect.fnUntraced(
           sessionKey: Exit.isSuccess(sessionGeneration) ? sessionGeneration.value.key : resolve(sessionCwd),
           redactor: session.redactor,
         });
+        const toolingCatalog = session.options.tooling === true ? session.config.toolingCatalog : undefined;
         const selection: McpCallSelectionDeps = {
+          toolingCatalog,
           apps,
           catalog,
           policy: session.policy,
-          sessionOwners,
           deps: session.deps,
           executor: session.executor,
           permits: semaphore,
         };
         if (Exit.isSuccess(sessionGeneration)) yield* catalog.project(sessionGeneration.value);
-        yield* catalog.publishAll;
         yield* Scope.close(startup, Exit.void);
 
         const diagnosticsRead = Effect.scoped(
@@ -252,15 +237,15 @@ export const serveSession = Effect.fnUntraced(
             catalog.refresh(
               Effect.gen(function* () {
                 const generation = yield* apps.acquire(sessionCwd);
-                const tooling =
-                  session.options.tooling === true && session.config.toolingCatalog !== undefined
-                    ? yield* session.config.toolingCatalog(generation)
-                    : undefined;
-                return { generation, session: true as const, ...(tooling === undefined ? {} : { tooling }) };
+                const tooling = toolingCatalog !== undefined ? yield* toolingCatalog(generation) : undefined;
+                return { generation, session: generation, ...(tooling === undefined ? {} : { tooling }) };
               }),
             ),
           ),
         ).pipe(Effect.map((value) => value.diagnostics));
+
+        // A failed rebuild leaves the last complete catalog available for listing.
+        yield* catalog.register(toolingCatalog === undefined ? Effect.void : Effect.ignore(diagnosticsRead));
 
         yield* registerResources(
           session.config.resources ?? [],

@@ -7,7 +7,7 @@ import { fixture } from "./target-fixture.ts";
 
 test.each([
   { method: "start", calls: ["stop", "activate"], state: "running" },
-  { method: "stop", calls: ["stop"], state: "stopped" },
+  { method: "stop", calls: ["stop", "stop"], state: "stopped" },
   { method: "remove", calls: ["stop", "guard", "destroy", "prune"], state: "removing" },
 ] as const)("a current $method still executes after TTL reconciliation", ({ method, calls, state }) =>
   Effect.runPromise(
@@ -58,6 +58,7 @@ test.each(["complete", "unknown"] as const)(
               return yield* new StateStoreError({ reason: "io", operation: "stop", remediation: "Retry." });
             }),
         });
+        yield* h.target.setBudget({ cpus: 4, memoryBytes: 16 * 1024 ** 3 });
         const { name, machine, scope, workspaceId } = h.create("one");
         const userRequest = {
           method: "start",
@@ -166,7 +167,8 @@ test("an unrelated mutation retries expiry after proof that shutdown was never a
           workspaceId,
         }),
       ).toMatchObject({ delivery: "settled", workspace: { state: "stopped", generation: 2 } });
-      expect(attempted).toHaveLength(2);
+      expect(attempted).toHaveLength(3);
+      expect(new Set(attempted).size).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   ));
 

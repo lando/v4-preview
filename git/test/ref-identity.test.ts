@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { exists, mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { createWorktreeBranch, publishWorkspaceRef } from "../src/ref-mutation.ts";
+import { createWorktreeBranch, publishWorkspaceRefs } from "../src/ref-mutation.ts";
 import { pinGitWorktree, pinnedGit } from "../src/worktree-pin.ts";
 import { withGitFixture } from "./inert-fixture.ts";
 
@@ -37,7 +37,7 @@ const expectFixedIdentity = (text: string) => {
 
 describe.skipIf(hostGit === null)("ref mutation committer identity", () => {
   for (const layout of layouts) {
-    for (const operation of ["createWorktreeBranch", "publishWorkspaceRef"] as const) {
+    for (const operation of ["createWorktreeBranch", "publishWorkspaceRefs"] as const) {
       test(`${operation} writes the fixed identity with ${layout} ref storage`, () =>
         withGitFixture(async (f) => {
           const repo = join(f.root, `repo-${operation}-${layout}`);
@@ -67,7 +67,8 @@ describe.skipIf(hostGit === null)("ref mutation committer identity", () => {
                     commit,
                     message: "branch: Created from HEAD",
                   });
-                else yield* publishWorkspaceRef(pinned, { ref: workspaceRef, commit });
+                else
+                  yield* publishWorkspaceRefs(pinned, [{ ref: workspaceRef, commit, expected: undefined }]);
               }),
             ),
           );

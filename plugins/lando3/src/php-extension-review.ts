@@ -10,7 +10,7 @@ import type { ConfigTranslateDiagnostic } from "@lando/sdk/schema";
 import type { Lando3ServiceFacts, LegacyOccurrence, MergedLegacyValue } from "./contract.ts";
 import { occurrencesAt } from "./legacy-merge.ts";
 import type { V4Wire } from "./lowering-contract.ts";
-import { LEGACY_PHP_EXTENSIONS, assessStockPhp, legacyHad } from "./php-extension-selection.ts";
+import { LEGACY_PHP_EXTENSIONS, assessStockPhp } from "./php-extension-selection.ts";
 import {
   mapping,
   recipeLayerChoices,
@@ -66,7 +66,7 @@ const appendPath = (canonical: V4Wire | undefined, service: string): string | un
   return `services.${service}.extensions[+]`;
 };
 
-type ReviewInput = {
+export type PhpExtensionReviewInput = {
   readonly phpExtensions: Lando3ServiceFacts["phpExtensions"];
   readonly merged: MergedLegacyValue | undefined;
   readonly layers: readonly V4Wire[];
@@ -77,7 +77,7 @@ type ReviewInput = {
 };
 
 const sourceOfReview = (
-  { authored, legacyServices, merged, recipeCandidates }: ReviewInput,
+  { authored, legacyServices, merged, recipeCandidates }: PhpExtensionReviewInput,
   {
     name,
     type,
@@ -99,11 +99,32 @@ const sourceOfReview = (
   return recipe.occurrence;
 };
 
+/** Sources to point at even when an unsafe service cannot produce an extension review. */
+export const phpExtensionCandidates = ({
+  authored,
+  legacyServices,
+  merged,
+  recipeCandidates,
+}: PhpExtensionReviewInput): ReadonlyMap<string, LegacyOccurrence> => {
+  const result = new Map([...recipeCandidates].map(([name, candidate]) => [name, candidate.occurrence]));
+  for (const [name, { type }] of authored) {
+    if (typeof type !== "string" || !type.startsWith("php:")) continue;
+    const source = occurrencesAt(merged, ["services", name, "type"]).at(-1);
+    if (source !== undefined) result.set(name, source);
+  }
+  for (const [name, entry] of Object.entries(legacyServices)) {
+    const { type } = mapping(entry);
+    if (typeof type !== "string" || !/^php(?::|$)/u.test(type)) continue;
+    const source = occurrencesAt(merged, ["services", name, "type"]).at(-1);
+    if (source !== undefined) result.set(name, source);
+  }
+  return result;
+};
+
 type Compatibility = NonNullable<ConfigTranslateDiagnostic["compatibility"]>;
 
 const remediationFor = ({
   service,
-  phpVersion,
   missing,
   uncertain,
   unavailable,
@@ -126,12 +147,10 @@ const remediationFor = ({
     steps.push(
       `Not available through extensions: ${unavailable.join(", ")}. Use build.artifact if compatible.`,
     );
-  if (unavailable.some((extension) => !legacyHad(phpVersion, extension)))
-    steps.push("IMAP was also absent from the Lando 3 image for this version.");
   return steps.join(" ");
 };
 
-export const phpExtensionReviews = (input: ReviewInput): readonly ConfigTranslateDiagnostic[] => {
+export const phpExtensionReviews = (input: PhpExtensionReviewInput): readonly ConfigTranslateDiagnostic[] => {
   const { phpExtensions, layers, authored, recipeCandidates } = input;
   if (phpExtensions === undefined) return [];
   const candidates = new Set(recipeCandidates.keys());
@@ -225,12 +244,7 @@ export const phpExtensionReviews = (input: ReviewInput): readonly ConfigTranslat
     if (occurrence === undefined) continue;
     const missing = review.missing.filter((extension) => !uncertain.has(extension));
     const maybeSelected = LEGACY_PHP_EXTENSIONS.filter((extension) => uncertain.has(extension));
-    if (
-      missing.length === 0 &&
-      uncertain.size === 0 &&
-      !unavailable.some((extension) => legacyHad(version, extension))
-    )
-      continue;
+    if (missing.length === 0 && uncertain.size === 0 && unavailable.length === 0) continue;
     const appendSelector =
       missing.length > 0 && uncertain.size === 0 ? appendPath(input.writableCanonical, name) : undefined;
     const compatibility: Compatibility = {

@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { Effect, Fiber, Stream } from "effect";
 
-import { hiddenFolderFor, moveFolder, removalFolderFor } from "../src/placement.ts";
+import { hiddenFolderFor, removalFolderFor } from "../src/placement.ts";
 import {
   gitAddWorktree,
   gitRemoveWorktree,
@@ -14,6 +14,7 @@ import {
   requireRemovableWorktree,
   worktreeIncarnation,
 } from "../src/worktrees.ts";
+import { withMounts } from "./mounts.ts";
 import { worktreeFixture as fixture, hiddenFoldersIn, onlyHiddenFolder } from "./worktree-fixture.ts";
 
 setDefaultTimeout(30_000);
@@ -61,6 +62,25 @@ fixture(
     await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject({ reason: "unmerged" });
   },
 );
+
+if (process.platform !== "win32")
+  fixture(
+    "never deletes what is mounted in a checkout, forced or not",
+    async ({ parent, root, host, run }) => {
+      const path = join(parent, "feature");
+      const target = await run(gitAddWorktree(host, { root, path, branch: "feature" }));
+      const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+      for (const force of [false, true]) {
+        const input = { root, target, reviewed, force };
+        const refused = { reason: "not-deletable", remediation: `umount '${join(path, "data")}'` };
+        await withMounts([join(path, "data")], async () => {
+          await expect(run(requireRemovableWorktree(host, input))).rejects.toMatchObject(refused);
+          await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject(refused);
+        });
+      }
+      expect(await exists(path)).toBe(true);
+    },
+  );
 
 fixture(
   "reports the real pin refusal for an adopted worktree of a shared clone and still allows force removal",
@@ -190,6 +210,29 @@ const prepareRemoval = async ({
   const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
   return { path, input: { root, target, reviewed, force: false } };
 };
+
+if (process.platform !== "win32" && process.getuid?.() !== 0)
+  fixture(
+    "names a file it cannot read by its place in the checkout, not in the hidden folder",
+    async ({ parent, root, git, host, run }) => {
+      const { path, input } = await prepareRemoval({ parent, root, git, host, run });
+      const closed = join(path, "closed");
+      const originalRename = fs.rename;
+      const spy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        if (basename(String(from)) === basename(path)) await mkdir(closed, { mode: 0 });
+        return originalRename(from, to);
+      });
+      try {
+        await expect(run(gitRemoveWorktree(host, input))).rejects.toMatchObject({
+          message: expect.stringContaining(JSON.stringify(closed)),
+        });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await readdir(closed).catch((cause: NodeJS.ErrnoException) => cause.code)).toBe("EACCES");
+      await fs.chmod(closed, 0o755);
+    },
+  );
 
 for (const kind of ["tracked edit", "new file", "ignored file"] as const) {
   fixture(
@@ -493,7 +536,12 @@ fixture(
     const kept = join(path, "kept-folder");
     await mkdir(kept);
     await writeFile(join(kept, "keep.txt"), "keep\n");
-    await fs.chmod(kept, 0o555);
+    const originalRm = fs.rm;
+    const spy = spyOn(fs, "rm").mockImplementation(async (folder, options) => {
+      if (basename(String(folder)) === basename(path))
+        throw Object.assign(new Error("simulated delete failure"), { code: "EACCES" });
+      return originalRm(folder, options);
+    });
     try {
       const exit = await run(Effect.exit(gitRemoveWorktree(host, { root, target, reviewed, force: true })));
       expect(exit._tag).toBe("Failure");
@@ -502,10 +550,26 @@ fixture(
       expect(error.remediation).toMatch(/git worktree prune/u);
       expect(error.remediation).not.toMatch(/then retry/iu);
     } finally {
-      await fs.chmod(kept, 0o755);
+      spy.mockRestore();
     }
     expect(await readFile(join(kept, "keep.txt"), "utf8")).toBe("keep\n");
     expect(await git(root, "worktree", "list", "--porcelain")).not.toContain(path.split(/[\\/]/u).join("/"));
+  },
+  ["linux", "darwin"],
+);
+
+fixture(
+  "force removal deletes the user's own read-only folders",
+  async ({ parent, root, host, run }) => {
+    const path = join(parent, "read-only");
+    const target = await run(gitAddWorktree(host, { root, path, branch: "read-only" }));
+    const reviewed = await run(worktreeIncarnation(target, join(root, ".git")));
+    const folder = join(path, "folder");
+    await mkdir(folder);
+    await writeFile(join(folder, "file.txt"), "file\n");
+    await fs.chmod(folder, 0o555);
+    await run(gitRemoveWorktree(host, { root, target, reviewed, force: true }));
+    expect(await exists(path)).toBe(false);
   },
   ["linux", "darwin"],
 );
@@ -830,28 +894,6 @@ fixture(
 );
 
 fixture(
-  "returns the last cross-device result from a folder move",
-  async ({ parent }) => {
-    const from = join(parent, "from");
-    const to = join(parent, "to");
-    await mkdir(from);
-    let calls = 0;
-    const spy = spyOn(fs, "rename").mockImplementation(async () => {
-      calls++;
-      if (calls <= 7) throw Object.assign(new Error("busy"), { code: "EPERM" });
-      throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
-    });
-    try {
-      expect(await Effect.runPromise(moveFolder(from, to, "worktree"))).toBe("cross-device");
-    } finally {
-      spy.mockRestore();
-      await rm(from, { recursive: true, force: true });
-    }
-  },
-  ["win32"],
-);
-
-fixture(
   "removes without a Git deletion step for normal and force removal",
   async ({ parent, root, git, host, run }) => {
     const { path, input } = await prepareRemoval({ parent, root, git, host, run });
@@ -946,7 +988,7 @@ fixture(
     let attempted = false;
     const originalRm = fs.rm;
     const spy = spyOn(fs, "rm").mockImplementation(async (target, options) => {
-      if (!attempted && basename(String(target)) === basename(build)) {
+      if (basename(String(target)) === basename(build)) {
         attempted = true;
         throw Object.assign(new Error("simulated delete failure"), { code: "EACCES" });
       }

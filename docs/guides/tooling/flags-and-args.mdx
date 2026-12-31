@@ -92,7 +92,7 @@ For a command that accepts only argv, Lando forwards value flags as `--name=valu
 
 MCP, structured event, and library calls keep declared inputs as named maps until an execution adapter needs argv. Defaults and validation run once against the resolved task, after normal task precedence and late connection-client resolution. Omitted values, empty strings, and false are distinct; a supplied false or empty string is not replaced by a default.
 
-Retained callers carry the discovered input revision. Changes to names, aliases, order, types, defaults, choices, requiredness, sensitivity, or raw-argument policy cause `ToolingInputError` before execution. Refresh command metadata and reconnect the MCP client, or resolve the event's command again, before retrying. Description, `prompt`, and body changes do not change the input revision. There is no automatic catalog reload or replay.
+Retained callers carry the discovered input revision. Changes to names, aliases, order, types, defaults, choices, requiredness, sensitivity, or raw-argument policy cause `ToolingInputError` before execution. Ask the MCP server for `tools/list` again, or resolve the event's command again, before retrying. Description, `prompt`, and body changes do not change the input revision. Lando does not replay failed calls.
 
 ## Declare arguments
 

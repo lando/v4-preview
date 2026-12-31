@@ -19,6 +19,15 @@ import { Effect, Layer, Schema } from "effect";
 import { builtInCommandEntries } from "../../src/cli/built-in-command-registry.ts";
 import { appConfigSpec } from "../../src/cli/command-specs/app-config.ts";
 import { appTrustSpec } from "../../src/cli/command-specs/app-trust.ts";
+import {
+  workspaceCreateSpec,
+  workspaceFetchSpec,
+  workspaceListSpec,
+  workspaceRemoveSpec,
+  workspaceStartSpec,
+  workspaceStatusSpec,
+  workspaceStopSpec,
+} from "../../src/cli/command-specs/apps-workspace.ts";
 import { metaConfigSpec, renderUpdateResult } from "../../src/cli/command-specs/meta-basic.ts";
 import { metaGlobalConfigSpec } from "../../src/cli/command-specs/meta-global.ts";
 import { templateTrustSpec } from "../../src/cli/command-specs/template-trust.ts";
@@ -181,6 +190,174 @@ const surfaces: ReadonlyArray<{
   readonly dataHeadings?: readonly string[];
   readonly render: (ctx?: RenderContext) => string;
 }> = [
+  ...(
+    [
+      ["create", workspaceCreateSpec],
+      ["start", workspaceStartSpec],
+      ["stop", workspaceStopSpec],
+    ] as const
+  ).map(([method, spec]) => ({
+    name: spec.id,
+    render: (ctx?: RenderContext) =>
+      renderedText(
+        spec.render?.(
+          {
+            requestId: "req_1",
+            workspaceId: "ws_1",
+            method,
+            delivery: "settled",
+            machine: { alias: "local", installationId: "inst_local" },
+            workspace: {
+              workspaceId: "ws_1",
+              name: "fix-cart",
+              project: "project_1",
+              machine: "local",
+              state: method === "stop" ? "stopped" : "running",
+              generation: 1,
+              trust: "none-required",
+              commit: "a".repeat(40),
+              branch: "fix-cart",
+              services: ["appserver", "database"],
+              ...(method === "stop"
+                ? {}
+                : {
+                    claim: {
+                      cpus: 0.125,
+                      memoryBytes: 256 * 1024 ** 2,
+                      enforcement: "advisory" as const,
+                      enforcementReason: "not-applied" as const,
+                    },
+                    routes: ["https://shop--fix-cart-3f2a9c1e.lndo.site"],
+                  }),
+              expired: false,
+              fresh: false,
+              observedAt: "2026-12-29T10:00:00.000Z",
+              directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
+            },
+            completed:
+              method === "create" ? ["checkout", "activate"] : [method === "stop" ? "stop" : "activate"],
+            next: [],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  })),
+  {
+    name: "apps:workspace:remove",
+    render: (ctx) =>
+      renderedText(
+        workspaceRemoveSpec.render?.(
+          {
+            workspaceId: "ws_1",
+            ref: "refs/lando/workspaces/fix-cart-3f2a9c1e",
+            kept: [],
+            removed: ["/tmp/shop.workspaces/fix-cart-3f2a9c1e", "volume shop_database"],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "apps:workspace:fetch",
+    render: (ctx) =>
+      renderedText(
+        workspaceFetchSpec.render?.(
+          {
+            workspaceId: "ws_1",
+            projectRoot: "/tmp/shop",
+            baseCommit: "a".repeat(40),
+            headCommit: "b".repeat(40),
+            previousCommit: "c".repeat(40),
+            commits: 2,
+            ref: "refs/lando/workspaces/fix-cart-3f2a9c1e",
+            kept: [],
+            failed: [
+              {
+                name: "refs/heads/spike",
+                commit: "d".repeat(40),
+                reason: `Git rejects it: object ${"d".repeat(40)}: missingEmail: invalid author line`,
+              },
+            ],
+            left: 1,
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "apps:workspace:list",
+    render: (ctx) =>
+      renderedText(
+        workspaceListSpec.render?.(
+          {
+            workspaces: [
+              {
+                workspaceId: "ws_1",
+                name: "fix-cart",
+                project: "project_1",
+                machine: "local",
+                state: "running",
+                generation: 1,
+                commit: "a".repeat(40),
+                branch: "fix-cart",
+                fresh: true,
+                observedAt: "2026-12-29T10:00:00.000Z",
+                expired: false,
+                pendingRequests: [],
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
+  {
+    name: "apps:workspace:status",
+    render: (ctx) =>
+      renderedText(
+        workspaceStatusSpec.render?.(
+          {
+            workspaceId: "ws_1",
+            workspace: {
+              workspaceId: "ws_1",
+              name: "fix-cart",
+              project: "project_1",
+              machine: "local",
+              state: "stopped",
+              reason: "approval-required",
+              generation: 1,
+              commit: "a".repeat(40),
+              branch: "fix-cart",
+              fresh: true,
+              observedAt: "2026-12-29T10:00:00.000Z",
+              expired: false,
+              directory: "/tmp/shop.workspaces/fix-cart-3f2a9c1e",
+            },
+            next: [
+              {
+                kind: "inspect",
+                id: "apps:workspace:status",
+                args: { workspace: "ws_1" },
+                flags: {},
+                on: "client",
+                reason: "learn-outcome",
+              },
+            ],
+          },
+          undefined,
+          ctx,
+        ),
+        ctx,
+      ) ?? "",
+  },
   {
     name: "apps:list",
     render: (ctx) =>

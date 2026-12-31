@@ -79,11 +79,15 @@ export const allowedRecovery = (
   actions: readonly WorkspaceAction[],
 ) => {
   if (!fenced && !offerRevoked && !claimReleased) return actions;
-  const allowed = actions.filter(({ kind }) =>
-    fenced
-      ? kind === "inspect"
-      : (!offerRevoked || kind !== "resume") && (!claimReleased || kind !== "supersede"),
-  );
+  const allowed = actions.filter((action) => {
+    if (fenced) return action.kind === "inspect";
+    if (
+      offerRevoked &&
+      (action.kind === "resume" || (action.kind === "supersede" && action.id === "apps:workspace:start"))
+    )
+      return false;
+    return !(claimReleased && action.kind === "supersede" && action.id === "apps:workspace:stop");
+  });
   return actions.length === allowed.length ? actions : allowed;
 };
 

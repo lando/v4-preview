@@ -153,6 +153,10 @@ starts the services. This doesn't guarantee requests will succeed while the
 services are stopped. Lando updates or removes the definition only after the
 services pass readiness.
 
+If a stop hook changes which global services are enabled, restart refuses to
+apply the outdated plan. Run `lando global:list` to check the new selection,
+then `lando global:start` to start those services.
+
 Before any of the three publishes routes, it sets up the router and picks its host ports, so a first `lando global:start` prints which ports it chose. If the router can't be set up, the command fails, the services stay up, and the routes published earlier stay in place. Follow the fix in the error, then run `lando global:start` again.
 
 A failed or interrupted group keeps the services it established, and successful

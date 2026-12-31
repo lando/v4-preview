@@ -23,12 +23,23 @@ export interface ResolveLandofileLoadExpressionsOptions {
   readonly pendingSites?: ParsedPendingSite[] | undefined;
 }
 
-export const assignmentAt = (value: unknown, authored: readonly (string | number)[]) => {
-  if (typeof authored.at(-1) !== "number") return undefined;
+const assignmentRuleAt = (authored: readonly (string | number)[]) => {
   const path = landofilePolicyPath(authored);
   const { descriptor } = resolveLayerMergeRule(LandofileShape, path.slice(0, -1));
-  if (descriptor.kind === "assignments")
-    return { syntax: descriptor.syntax, entry: classifyAssignmentEntry(value, descriptor.syntax) };
+  return descriptor.kind === "assignments" ? descriptor : undefined;
+};
+
+export const assignmentAt = (value: unknown, authored: readonly (string | number)[]) => {
+  if (typeof authored.at(-1) !== "number") return undefined;
+  const rule = assignmentRuleAt(authored);
+  if (rule !== undefined) return { syntax: rule.syntax, entry: classifyAssignmentEntry(value, rule.syntax) };
+};
+
+export const invalidAssignmentMapNameAt = (authored: readonly (string | number)[]) => {
+  const name = authored.at(-1);
+  if (typeof name !== "string" || (name !== "" && name !== "__proto__" && !name.includes("="))) return false;
+  const rule = assignmentRuleAt(authored);
+  return rule !== undefined && classifyAssignmentEntry(name, rule.syntax, "map-key").kind === "invalid";
 };
 
 export const acceptsImport = (path: readonly (string | number)[]): boolean => {

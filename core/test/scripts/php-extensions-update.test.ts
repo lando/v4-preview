@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { changedBuildTargets } from "../../../scripts/check-php-extensions-build.ts";
 import type { ReleaseFetch } from "../../../scripts/pecl-release.ts";
 import {
   type PhpExtensionPins,
@@ -19,13 +20,15 @@ interface Release {
   readonly body?: string;
 }
 
-const tarball = ({ min = "7.0.0", max }: Release) =>
-  new Bun.Archive(
-    {
-      "package.xml": `<package><dependencies><required><php><min>${min}</min>${max === undefined ? "" : `<max>${max}</max>`}</php></required></dependencies></package>`,
-    },
-    { compress: "gzip" },
-  ).blob();
+const tarballs = new Map<string, Promise<Blob>>();
+
+/** Bun.Archive writes the current time into a tarball, so keep one to serve the same bytes every time. */
+const tarball = ({ min = "7.0.0", max }: Release): Promise<Blob> => {
+  const xml = `<package><dependencies><required><php><min>${min}</min>${max === undefined ? "" : `<max>${max}</max>`}</php></required></dependencies></package>`;
+  const bytes = tarballs.get(xml) ?? new Bun.Archive({ "package.xml": xml }, { compress: "gzip" }).blob();
+  tarballs.set(xml, bytes);
+  return bytes;
+};
 
 /** PECL with the given releases of some extensions and none of any other. */
 const pecl = async (packages: Readonly<Record<string, ReadonlyArray<Release>>>): Promise<ReleaseFetch> => {
@@ -217,5 +220,35 @@ describe("PHP extension pin report", () => {
     expect(renderPhpExtensionsReport(changedPhpExtensionPins(empty, after))).toContain(
       "PHP 8.6: was not available",
     );
+  });
+});
+
+describe("PHP extension builds for a change", () => {
+  const pin = (version: string, php: ReadonlyArray<string>) => ({
+    version,
+    url: version,
+    sha256: version,
+    php,
+  });
+  const before = {
+    ...empty,
+    extensions: { redis: [pin("6.2.0", ["8.1", "8.2"])], yaml: [pin("2.3.0", ["8.1", "8.2"])] },
+  };
+  const after = {
+    ...empty,
+    extensions: { redis: [pin("6.3.0", ["8.1", "8.2"])], yaml: [pin("2.4.0", ["8.2"])] },
+  };
+
+  test.each([
+    { change: "other files", paths: ["README.md"], after: before, targets: [] },
+    { change: "pins", paths: [], after, targets: ["8.1:redis", "8.2:redis,yaml"] },
+    {
+      change: "how extensions build",
+      paths: ["plugins/service-lando/src/services/php-pecl-build.ts"],
+      after,
+      targets: ["8.1:all", "8.5:all", "8.6:all", "8.2:redis,yaml"],
+    },
+  ])("cover $change", ({ paths, after, targets }) => {
+    expect(changedBuildTargets({ paths, before, after })).toEqual(targets);
   });
 });

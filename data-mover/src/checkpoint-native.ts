@@ -32,15 +32,25 @@ export const planNativeProbe = Effect.fnUntraced(function* <E, R>(
   return Effect.gen(function* () {
     yield* prepare;
     const artifacts = yield* listVolumeSnapshots.call(provider);
-    const listed = artifacts.some(
-      ({ ref }) =>
-        ref.provider === native.provider &&
-        ref.engine === undefined &&
-        ref.id === native.id &&
-        ref.format === native.format &&
-        ref.digest === native.digest &&
-        ref.sizeBytes === native.sizeBytes,
-    );
+    const matches = artifacts.filter(({ ref }) => ref.id === native.id);
+    const ref = matches[0]?.ref;
+    const listed =
+      matches.length === 1 &&
+      ref !== undefined &&
+      ref.provider === native.provider &&
+      ref.engine === undefined &&
+      ref.format === native.format &&
+      ref.digest === native.digest &&
+      ref.sizeBytes === native.sizeBytes;
     if (listed) return { status: "present", engine: undefined } as const;
   });
+});
+
+export const nativeEvidence = Effect.fnUntraced(function* <E, R>(
+  info: SnapshotInfo,
+  native: VolumeSnapshotRef,
+  select: SelectNative<E, R>,
+) {
+  const probe = yield* planNativeProbe(info, native, select);
+  if (probe) return yield* probe;
 });

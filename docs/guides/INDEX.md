@@ -177,6 +177,7 @@ End-to-end tutorials that exercise several capabilities at once.
 | Template | Issue | Feature | Guide Path | Status |
 |---|---|---|---|---|
 | `drupal-module` | #2512 | Create a Drupal module | [`templates/drupal-module/README.mdx`](../../templates/drupal-module/README.mdx) | Shipped |
+| `ghost-theme` | - | Create a Ghost theme | [`templates/ghost-theme/README.mdx`](../../templates/ghost-theme/README.mdx) | Shipped |
 | `hugo` | #2512 | Create a Hugo site and add the Hugo recipe | [`templates/hugo/README.mdx`](../../templates/hugo/README.mdx) | Shipped |
 | `mailpit` | #2512 | Catch your app's mail with Mailpit | [`templates/mailpit/README.mdx`](../../templates/mailpit/README.mdx) | Shipped |
 | `mean` | #2512 | Create a MEAN project | [`templates/mean/README.mdx`](../../templates/mean/README.mdx) | Shipped |
@@ -199,6 +200,7 @@ project through its recipe.
 | `wordpress` | WordPress (PHP + MariaDB, WP-CLI) | `recipes/wordpress/README.mdx` | Shipped |
 | `bedrock` | Bedrock WordPress (PHP + MariaDB, Composer, WP-CLI) | `recipes/bedrock/README.mdx` | Shipped |
 | `wordpress-plugin` | WordPress plugin or theme (nested mount, volume WordPress site, PHPUnit) | `recipes/wordpress-plugin/README.mdx` | Shipped |
+| `ghost-theme` | Ghost theme (Ghost 6 + SQLite, mounted theme, Mailpit inbox, gscan) | `recipes/ghost-theme/README.mdx` | Shipped |
 | `drupal` | Drupal (PHP + MariaDB/Postgres, Drush; default 11) | `recipes/drupal/README.mdx` | Shipped |
 | `drupal-cms` | Drupal CMS 2 (PHP + MariaDB/Postgres, Drush) | `recipes/drupal-cms/README.mdx` | Shipped |
 | `drupal-contrib` | Drupal contrib extension (nested mount, volume Drupal site, PHPUnit) | `recipes/drupal-contrib/README.mdx` | Shipped |

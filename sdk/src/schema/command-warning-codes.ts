@@ -385,7 +385,7 @@ export const COMMAND_WARNING_CODES = {
     owner: "@lando/sdk",
   },
   LANDO_EVENT_STEP_FAILED: {
-    summary: "A post-lifecycle event failed.",
+    summary: "A lifecycle event step failed.",
     remediation: "Follow the failed step's instructions, or correct the event invocation cycle or depth.",
     context: {
       app: "App identifier.",
@@ -436,6 +436,17 @@ export const COMMAND_WARNING_CODES = {
     context: {
       service: "Service whose container run ended while the command was running.",
       state: "Container state the provider observed after that run ended.",
+    },
+    owner: "@lando/engine",
+  },
+  LANDO_FILE_SYNC_COPIES_KEPT: {
+    summary:
+      "Lando removed an app whose folder is gone but kept its file sync copies, because it cannot delete them on this provider yet.",
+    remediation: "Nothing to do. `lando apps:gc` keeps listing the app folder.",
+    context: {
+      path: "App folder the copies belong to.",
+      provider: "Provider holding the copies.",
+      volumes: "Comma-separated names of the volumes that hold the copies.",
     },
     owner: "@lando/engine",
   },
@@ -642,6 +653,15 @@ export const COMMAND_WARNING_CODES = {
       "Set `destructive` on the command in `package.json#landoPlugin.contributes.commands`, or set it to false if the command is not destructive.",
     context: { commandId: "Canonical id of the command with no declared policy." },
     owner: "@lando/core",
+  },
+  LANDO_PLUGIN_SUBSCRIBERS_UNAVAILABLE: {
+    summary: "Lando could not load a plugin's event subscribers because its state directory was unusable.",
+    remediation: "Check that the plugin state path is a real directory and that you can read and write it.",
+    context: {
+      plugin: "Name of the plugin whose subscribers are unavailable.",
+      path: "Affected state path.",
+    },
+    owner: "@lando/engine",
   },
   LANDO_PROCESS_USER_CHANGED: {
     summary:
@@ -858,11 +878,23 @@ export const COMMAND_WARNING_CODES = {
     context: { service: "Service whose mount was dropped.", target: "Mount destination." },
     owner: "@lando/engine",
   },
+  LANDO_SCRATCH_PLAN_CACHE_UNREADABLE: {
+    summary: "Lando could not read the scratch plan cache and continued using teardown evidence.",
+    remediation: "Follow the scratch plan cache diagnostic.",
+    context: {},
+    owner: "@lando/engine",
+  },
   LANDO_SCRATCH_RESOURCES_MAY_REMAIN: {
     summary: "Scratch resources may remain on a recorded engine that Lando could not reach or verify.",
     remediation:
       "Reconnect to the recorded engine and run `lando scratch:gc --prune` to remove verified orphans.",
     context: { scratch: "Scratch app identifier." },
+    owner: "@lando/engine",
+  },
+  LANDO_SCRATCH_TEARDOWN_STEP_TIMEOUT: {
+    summary: "A scratch teardown event did not finish within the cleanup deadline.",
+    remediation: "Fix the event step to finish promptly.",
+    context: { scratch: "Scratch app identifier.", event: "Lifecycle event name." },
     owner: "@lando/engine",
   },
   LANDO_SCRATCH_VOLUME_RETAINED: {
@@ -1050,6 +1082,19 @@ export const COMMAND_WARNING_CODES = {
     context: { omitted: "Number of additional warnings omitted." },
     owner: "@lando/sdk",
   },
+  LANDO_WORKSPACE_FOLDER_KEPT: {
+    summary: "Another folder is where a removed workspace was, so Lando left it alone.",
+    remediation: "Delete the folder yourself if you do not need it.",
+    context: { workspace: "Workspace name." },
+    owner: "@lando/engine",
+  },
+  LANDO_WORKSPACE_NOT_INSPECTED: {
+    summary:
+      "Lando fetched a stopped workspace's commits but could not check its folder for changes that are not committed.",
+    remediation: "Run `git status` in the workspace folder to see what is wrong with it.",
+    context: { workspace: "Workspace name." },
+    owner: "@lando/engine",
+  },
   LANDO_WORKER_NOT_STOPPED: {
     summary:
       "A host worker that served an app could not be stopped during `lando destroy`, so its record was kept.",
@@ -1104,6 +1149,12 @@ type ContextVariants = {
         readonly error: "LandofileEventLifecycleReentryError" | "LandofileEventInvocationDepthError";
         readonly source?: never;
         readonly index?: never;
+      })
+    | (Pick<ContextFor<"LANDO_EVENT_STEP_FAILED">, "app" | "event"> & {
+        readonly error: "HostApprovalRequiredError";
+        readonly source?: never;
+        readonly index?: never;
+        readonly chain?: never;
       });
   LANDO_IMAGE_VOLUME_UNMAPPED: ContextFor<"LANDO_IMAGE_VOLUME_UNMAPPED"> & {
     readonly action: "created" | "replaced";

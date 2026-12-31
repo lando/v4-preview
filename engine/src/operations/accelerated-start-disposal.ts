@@ -1,12 +1,17 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { FileSyncStopError } from "@lando/sdk/errors";
-import type { AppPlanBase, AppRef } from "@lando/sdk/schema";
+import type { AbsolutePath, AppPlanBase, AppRef } from "@lando/sdk/schema";
 import type { FileSyncError } from "@lando/sdk/services";
 import { storeErrorRemediation } from "@lando/state-store";
 import { Effect } from "effect";
 import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
 import { openJournal, readJournal, resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
-import { digest, journalRecovery, pendingStartTransitions } from "./accelerated-start-record.ts";
+import {
+  type PendingStart,
+  digest,
+  journalRecovery,
+  pendingStartTransitions,
+} from "./accelerated-start-record.ts";
 
 export const acceleratedStartStopError = (app: AppRef, cause: FileSyncError) =>
   new FileSyncStopError({
@@ -15,6 +20,18 @@ export const acceleratedStartStopError = (app: AppRef, cause: FileSyncError) =>
     message: cause.message,
     remediation: cause.remediation,
     cause,
+  });
+
+/** Whoever goes by the record alone cannot finish a start whose file sync may hold the only copy of a file. */
+export const unfinishedStartRefusal = (
+  root: AbsolutePath,
+  { engineId, appId }: Pick<PendingStart, "engineId" | "appId">,
+) =>
+  new FileSyncStopError({
+    engineId,
+    sessionRef: appId,
+    message: `An unfinished start of the app in ${root} may hold files that are not in that folder yet.`,
+    remediation: `Run \`lando destroy --keep-data\` in ${root}, then run the same command again.`,
   });
 
 export const readDiscardableStart = (app: AppRef) =>

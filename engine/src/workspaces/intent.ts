@@ -60,7 +60,6 @@ export const WorkspaceIntent = Schema.Union([
     ...fields,
     method: Schema.Literal("remove"),
     preservedCommit: Schema.optionalKey(WorkspaceCommit),
-    includeIgnored: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 export type WorkspaceIntent = typeof WorkspaceIntent.Type;

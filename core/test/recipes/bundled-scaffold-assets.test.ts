@@ -58,6 +58,11 @@ test("the Hugo template and recipe share the archetype and common layouts", asyn
   }
 });
 
+test("the Rails template and recipe share Gemfile bytes", async () => {
+  const asset = new URL("../../../templates/rails/files/Gemfile", import.meta.url);
+  expect(await Bun.file(asset).bytes()).toEqual(new TextEncoder().encode(RAILS_GEMFILE));
+});
+
 test("bundled content source declines a recipe it does not carry", async () => {
   // Given
   const source = bundledRecipeContentSource("lamp");

@@ -24,7 +24,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { type SelectNative, planNativeProbe } from "./checkpoint-native.ts";
+import { type SelectNative, nativeEvidence, planNativeProbe } from "./checkpoint-native.ts";
 import {
   checkpointEntry,
   liveCheckpointRefs,
@@ -32,9 +32,12 @@ import {
   sameSnapshotHandle,
 } from "./checkpoint-store.ts";
 import { recoveryJournal } from "./recovery-journal.ts";
+import { verifyRecoveryIntent } from "./recovery-native.ts";
 import {
   type SnapshotPersistence,
+  type SnapshotSidecar,
   findSnapshotInfo,
+  hasCheckpointReceipt,
   openSnapshot,
   readSnapshot,
 } from "./snapshot-catalog.ts";
@@ -72,15 +75,6 @@ const recordingProvider = (prepare?: PrepareRecordingProvider) =>
   });
 const selectRecording = recordingProvider();
 
-const nativeEvidence = Effect.fnUntraced(function* <E, R>(
-  info: SnapshotInfo,
-  native: VolumeSnapshotRef,
-  select: SelectNative<E, R>,
-) {
-  const probe = yield* planNativeProbe(info, native, select);
-  if (probe) return yield* probe;
-});
-
 /** Run under the app lock, before retiring any manifest. Removal still rechecks the recorded ref. */
 export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotRemovals")(function* (
   removal: Removal,
@@ -91,6 +85,8 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
     : removal.checkpoint.members.map(({ handle }) => handle);
   const access = { paths: yield* PathsService, stateStore: yield* StateStore };
   const mover = yield* DataMover;
+  const key = (handle: SnapshotHandle) => JSON.stringify([handle.ownerKey, handle.store.store, handle.id]);
+  const verified = new Map<string, SnapshotSidecar>();
   const prepared = new Set<string>();
   const prepareOnce = Effect.fnUntraced(function* (provider: RuntimeProviderShape) {
     if (prepared.has(provider.id)) return;
@@ -102,6 +98,7 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
     yield* withSnapshotLocks(access.stateStore, [handle], () =>
       Effect.gen(function* () {
         const stored = yield* readSnapshot(access, handle);
+        if (stored) verified.set(key(handle), stored);
         // Purge also covers snapshots listed by a mover with its own catalog. Don't recreate a
         // vanished sidecar from an earlier listing, or relist anything during journal recovery.
         let info = stored;
@@ -122,8 +119,41 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
             cause,
           });
         if (!stored && info.checkpointRefs?.length) return yield* fail("Missing pinned snapshot sidecar.");
+        if (stored?.nativeRemovalProof) {
+          const receipt = yield* hasCheckpointReceipt(access, stored);
+          if (!receipt && purge) {
+            yield* verifyRecoveryIntent(access, yield* RuntimeProviderRegistry, stored, prepareOnce).pipe(
+              mapFailures(fail),
+            );
+            return;
+          }
+          if (
+            !receipt ||
+            (!purge && (!removal.retired || !stored.checkpointRefs?.includes(removal.checkpoint.id))) ||
+            (yield* liveCheckpointRefs(access, stored)).length > 0
+          )
+            return yield* fail("Cannot match the deletion receipt to this retired checkpoint.");
+          // A purge retires the owner's journals before unlinking sidecars. A retry
+          // can have no checkpoint roots left, but cannot skip a pending retirement.
+          if (purge && !removal.checkpointRoots.includes(stored.owner.appRoot)) {
+            for (const id of stored.checkpointRefs ?? []) {
+              const retirement = yield* checkpointEntry(access, { owner: stored.owner, id }, "retirement");
+              if ((yield* retirement.read) !== null) return yield* fail("Checkpoint retirement is pending.");
+            }
+          }
+          return;
+        }
         const observed = yield* nativeEvidence(info, native, select).pipe(mapFailures(fail));
-        if (!observed) return yield* fail("No matching native snapshot evidence.");
+        if (!observed) {
+          if (!purge && removal.retired && !native.engine && native.provider !== "lando")
+            return yield* new DataTransferError({
+              operation: "inspectVolumeSnapshot",
+              message: `No confirmed deletion of snapshot ${info.id} on ${native.provider}.`,
+              remediation:
+                "Reconnect the original provider and retry with the original image listed. An empty listing cannot confirm an interrupted deletion.",
+            });
+          return yield* fail("No matching native snapshot evidence.");
+        }
         if (observed.status === "absent") {
           if (!native.engine || (!purge && !removal.retired))
             return yield* fail("The native snapshot is missing.");
@@ -140,20 +170,21 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
         }
         if (stored && !native.engine && observed.engine) {
           const bucket = yield* openSnapshot(access, handle);
-          yield* bucket
-            .set({ ...info, native: { ...native, engine: observed.engine } })
-            .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
+          const bound = { ...info, native: { ...native, engine: observed.engine } };
+          verified.set(key(handle), bound);
+          yield* bucket.set(bound).pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
         }
       }),
     );
   }
+  return (handle: SnapshotHandle) => verified.get(key(handle));
 });
 
 /** Check the captured payload under its snapshot lock, before pinning it in a manifest. */
 export const requireCheckpointPayload = Effect.fnUntraced(function* (
   paths: SnapshotPersistence["paths"],
   checkpointId: string,
-  info: SnapshotInfo,
+  info: SnapshotSidecar,
 ) {
   const fail = (cause: unknown) =>
     new AppCheckpointConflictError({
@@ -166,6 +197,7 @@ export const requireCheckpointPayload = Effect.fnUntraced(function* (
         "Check the snapshot store and recording provider, then retry checkpoint capture.",
       ),
     });
+  if (info.nativeRemovalProof !== undefined) return yield* fail("Snapshot removal has already started.");
   const matches =
     info.native === undefined
       ? snapshotArchivePath(paths, info).pipe(

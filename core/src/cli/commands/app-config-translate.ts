@@ -55,6 +55,7 @@ export interface AppConfigTranslateOptions {
   readonly write?: boolean;
   readonly list?: boolean;
   readonly detect?: boolean;
+  readonly restorePhpExtensions?: boolean;
   readonly from?: string;
   readonly to?: string;
   readonly files?: ReadonlyArray<string>;
@@ -97,6 +98,15 @@ const registeredTranslators: Effect.Effect<
 export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(function* (
   options: AppConfigTranslateOptions = {},
 ): Effect.fn.Return<AppConfigTranslateResult, AppConfigTranslateError, never> {
+  const restorePhpExtensions = options.restorePhpExtensions === true;
+  const targetId = options.to ?? "lando4";
+  if (restorePhpExtensions && (options.list === true || options.detect === true || targetId !== "lando4"))
+    return yield* Effect.fail(
+      new ConfigTranslateError({
+        message: "--restore-php-extensions requires a Lando 3 to Lando 4 conversion.",
+        remediation: "Omit --restore-php-extensions or translate with --from lando3 --to lando4.",
+      }),
+    );
   const resolved = yield* resolveConfigTranslators(options.translators ?? (yield* registeredTranslators));
 
   if (options.list === true) {
@@ -150,7 +160,6 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     };
   }
 
-  const targetId = options.to ?? "lando4";
   const target = resolved.find((translator) => translator.id === targetId);
   if (target?.encode === undefined)
     return yield* Effect.fail(
@@ -169,6 +178,13 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
     Effect.catch((error) => Effect.fail(composerError ?? error)),
   );
   if (composerError !== undefined && selected.id !== "lando3") return yield* Effect.fail(composerError);
+  if (restorePhpExtensions && selected.id !== "lando3")
+    return yield* Effect.fail(
+      new ConfigTranslateError({
+        message: `--restore-php-extensions requires the lando3 source translator; selected "${selected.id}".`,
+        remediation: "Omit --restore-php-extensions or use --from lando3 for Lando 3 source files.",
+      }),
+    );
   const documents =
     selected.id === "lando3" && composer?._tag === "omit"
       ? captured.filter((document) => document !== composer.document)
@@ -176,6 +192,16 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
   const files = documents.map((document) => String(document.sourceId));
 
   const { fragments: currentLowerV4Fragments, unreadable } = yield* readLando4Layers({ appRoot, documents });
+  const typescriptLayer = restorePhpExtensions
+    ? unreadable.find(({ file }) => file.endsWith(".ts"))
+    : undefined;
+  if (typescriptLayer !== undefined)
+    return yield* Effect.fail(
+      new ConfigTranslateError({
+        message: `Cannot restore PHP extensions with ${typescriptLayer.file} present because conversion cannot verify PHP service ownership without running it.`,
+        remediation: "Omit --restore-php-extensions and review PHP extensions manually after conversion.",
+      }),
+    );
   const translate = Effect.fnUntraced(function* (selectedFiles: readonly string[] | undefined) {
     const shape = buildDocumentSetShape({ sourceIds: files, selected: selectedFiles });
     const result = yield* runConfigTranslator(selected, {
@@ -185,6 +211,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       selectedSourceIds: shape.selectedSourceIds.map((sourceId) => ConfigTranslateSourceId.make(sourceId)),
       currentLowerV4Fragments,
       writableLayerIds: shape.writableLayerIds,
+      ...(restorePhpExtensions ? { restorePhpExtensions: true } : {}),
     });
     return { shape, result };
   });
@@ -208,7 +235,7 @@ export const appConfigTranslate = Effect.fn("AppConfigTranslate.translate")(func
       documents,
       lando4Layers: currentLowerV4Fragments,
       unreadable,
-      plainCommand: `lando app:config:translate --from ${selected.id} --write`,
+      plainCommand: `lando app:config:translate --from ${selected.id}${restorePhpExtensions ? " --restore-php-extensions" : ""} --write`,
       translate,
       encode: (candidate) =>
         encodeResult(candidate).pipe(

@@ -2,9 +2,7 @@ import { observeTcpListener } from "@lando/container-runtime/listener-observatio
 import type { AppPlanBase, StartedService } from "@lando/sdk/schema";
 import { EventService, type RuntimeProviderShape, UrlScanner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
-import { resolveScanRedactor } from "../subsystems/scanner/redactor.ts";
 import { runPostStartScan, startupScanUrls } from "./post-start-scan.ts";
-import { type ScanTargetUrl, scanCheckId, selectScanTargets } from "./post-start-scan-outcome.ts";
 
 export interface ScanAppUrlsInput<E> {
   readonly plan: AppPlanBase;
@@ -36,12 +34,12 @@ export const scanSelectedAppUrls = Effect.fnUntraced(function* <E>(input: ScanAp
     const origin = problem === undefined ? URL.parse(url)?.origin : undefined;
     return origin === undefined ? [] : [origin];
   });
-  const selected = input.select === undefined ? urls : yield* selectChecks(plan, urls, input.select);
   return yield* runPostStartScan({
     scanner: scanner.value,
     plan,
     events,
-    urls: selected,
+    urls,
+    ...(input.select === undefined ? {} : { select: input.select }),
     publishedOrigins,
     ...(input.treeId === undefined ? {} : { treeId: input.treeId }),
     observeListener: (service) =>
@@ -49,18 +47,6 @@ export const scanSelectedAppUrls = Effect.fnUntraced(function* <E>(input: ScanAp
         provider.execStream({ app: plan.id, service: service.name, plan }, command),
       ),
   });
-});
-
-const selectChecks = Effect.fnUntraced(function* <E>(
-  plan: AppPlanBase,
-  urls: ReadonlyArray<ScanTargetUrl>,
-  select: NonNullable<ScanAppUrlsInput<E>["select"]>,
-) {
-  const redactor = yield* resolveScanRedactor;
-  const redact = (value: string): string => redactor.redactString(value);
-  const checks = selectScanTargets(urls, plan).map((target) => ({ target, id: scanCheckId(target, redact) }));
-  const kept = new Set(yield* select([...new Set(checks.map(({ id }) => id))]));
-  return checks.flatMap(({ target, id }) => (kept.has(id) ? [target] : []));
 });
 
 /** The scan entry for callers that check every target, so no caller error can widen their channel. */

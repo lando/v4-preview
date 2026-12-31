@@ -220,7 +220,10 @@ export const moveToFrontend = (
   readonly tasks: V4Wire;
 } => {
   const inherited = facts?.services.get(service) ?? {};
-  const environment = followUrl(inherited.environment, service, frontend);
+  // An earlier proxy can have the only address, at a port that stays on the backend.
+  const own = asList(facts?.ownRoutes[service]);
+  const stays = inherited.routes === undefined && own.length > 0 && !own.some(isWeb);
+  const environment = stays ? {} : followUrl(inherited.environment, service, frontend);
   return {
     removed: Object.fromEntries(REMOVED.filter((key) => key in inherited).map((key) => [key, reset()])),
     service: Object.keys(environment).length === 0 ? {} : { environment },
@@ -230,6 +233,6 @@ export const moveToFrontend = (
         .filter((key) => key in inherited && !(key === "webroot" && inherited[key] === "/app"))
         .map((key) => [key, inherited[key]]),
     ),
-    tasks: movedTasks(service, frontend, facts),
+    tasks: stays ? {} : movedTasks(service, frontend, facts),
   };
 };

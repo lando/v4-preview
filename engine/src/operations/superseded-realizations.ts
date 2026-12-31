@@ -29,7 +29,7 @@ import {
 import { fileSyncBundle } from "./file-sync-bundle.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 import { markStartMutation } from "./start-incomplete-notice.ts";
-import { withContainerReceipts } from "./stop-receipts.ts";
+import { servicesTakenDown, withContainerReceipts } from "./stop-receipts.ts";
 import { markUpgradeTeardown } from "./upgrade-teardown-boundary.ts";
 
 export type RetirementReceipt = {
@@ -135,7 +135,10 @@ export const prepareSupersededRealizations = Effect.fn("AppOperation.prepareSupe
       const skipped: NonNullable<OwnedResourcesCleanupResult["skipped"]>[number][] = [];
       for (const { old, app, disposal } of prepared) {
         const body = Effect.gen(function* () {
-          yield* disposal.quiesceRetained;
+          const retainedWriters = yield* disposal.quiesceRetained;
+          observations.push(retainedWriters.shutdownObservations);
+          receipts.push(retainedWriters.containers);
+          for (const service of servicesTakenDown(retainedWriters.containers)) servicesRemoved.add(service);
           const quiesced = yield* disposal.dispose;
           observations.push(quiesced.shutdownObservations);
           receipts.push(quiesced.containers);

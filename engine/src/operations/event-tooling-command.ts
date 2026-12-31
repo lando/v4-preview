@@ -11,6 +11,7 @@ import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
+import { scratchProjectRoot } from "../scratch-app/identity.ts";
 import { EventInvocationSignal } from "./event-invocation.ts";
 import { runBracketedInvocations } from "./tooling-bracket.ts";
 import { prepareToolingInvocation } from "./tooling-prepare.ts";
@@ -52,7 +53,7 @@ export const runEventToolingCommand = Effect.fnUntraced(function* (input: EventT
     ...(input.expectedInputRevision === undefined
       ? {}
       : { expectedInputRevision: input.expectedInputRevision }),
-    cwd: String(plan.root),
+    cwd: scratchProjectRoot(plan),
     ...(signal === undefined ? {} : { signal }),
     source: {
       path: toolingSourcePathForPlan(plan, name),
