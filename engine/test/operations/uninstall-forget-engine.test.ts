@@ -422,8 +422,9 @@ test.each([true, false])("an unreadable store only permits empty retirement (own
   expect(result.forgottenEngines?.map((entry) => entry.engine)).toEqual([recorded.fingerprint]);
   expect(writes).toEqual([]);
   const sweep = result.engines?.find((entry) => entry.provider === "podman")?.result;
+  if (sweep?.action !== "swept") throw new Error("Expected a Podman sweep result");
   expect(sweep).toMatchObject({ action: "swept", removed: [], failed: [] });
-  expect(sweep?.retained).toHaveLength(owned ? 1 : 0);
+  expect(sweep.retained).toHaveLength(owned ? 1 : 0);
   if (owned) {
     expect(sweep).toMatchObject({
       proofFailure: { provider: "podman", probe: "identity", reason: "http-error" },
