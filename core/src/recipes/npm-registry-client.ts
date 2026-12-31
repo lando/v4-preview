@@ -2,7 +2,7 @@ import { httpJsonFetch } from "@lando/engine/services/json-fetch";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { DownloadFetchError, RecipeSourceError, causeMessage } from "@lando/sdk/errors";
 import { displaySource } from "@lando/source-acquisition";
-import type { NpmRegistryTransport } from "@lando/source-acquisition/npm";
+import { type NpmRegistryTransport, npmPackumentUrl } from "@lando/source-acquisition/npm";
 import { Schema } from "effect";
 import { type AuthenticatedArchiveTransport, defaultArchiveTransport } from "./archive-transport";
 import type { NpmRegistryConfig } from "./npm-registry-config";
@@ -59,8 +59,7 @@ export const defaultNpmRegistryClient = (
   const fetchPackument: NpmRegistryTransport["packument"] = async (packageName, options) => {
     const config = await snapshot();
     const registry = config.registryFor(packageName, registryUrl);
-    const encoded = packageName.replace(/\//gu, "%2f");
-    const url = `${registry.replace(/\/+$/u, "")}/${encoded}`;
+    const url = npmPackumentUrl(registry, packageName);
     const authorization = config.authorizationFor(url, registry);
     let response: Awaited<ReturnType<typeof httpJsonFetch>>;
     try {

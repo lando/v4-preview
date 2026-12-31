@@ -22,9 +22,17 @@ const readInput = async (path: string, limit: number) => {
   return bytes;
 };
 
-const [index, ref, archive, ...extra] = Bun.argv.slice(2);
-if (!index || !ref || !archive || extra.length) {
-  console.error("Usage: bun run scripts/check-reviewed-npm.ts <index.json> index:<name> <package.tgz>");
+const [index, ref, archive, flag, packument, registry, metadataUrl, tarball, ...extra] = Bun.argv.slice(2);
+if (
+  !index ||
+  !ref ||
+  !archive ||
+  extra.length ||
+  (flag !== undefined && (flag !== "--packument" || !packument || !registry || !metadataUrl || !tarball))
+) {
+  console.error(
+    "Usage: bun run scripts/check-reviewed-npm.ts <index.json> index:<name> <package.tgz> [--packument <metadata.json> <registry> <metadata-url> <expected-tarball-url>]",
+  );
   process.exitCode = 2;
 } else {
   try {
@@ -32,7 +40,11 @@ if (!index || !ref || !archive || extra.length) {
       await readInput(index, SOURCE_INDEX_MAX_BYTES),
     );
     const bytes = await readInput(archive, 16 * 1024 * 1024);
-    const result = await Effect.runPromise(Effect.result(inspectReviewedNpm(document, ref, bytes)));
+    const evidence =
+      packument && registry && metadataUrl && tarball
+        ? { packument: await readInput(packument, 4 * 1024 * 1024), registry, metadataUrl, tarball }
+        : undefined;
+    const result = await Effect.runPromise(Effect.result(inspectReviewedNpm(document, ref, bytes, evidence)));
     if (result._tag === "Failure") {
       const error = result.failure;
       const hint =
@@ -47,7 +59,7 @@ if (!index || !ref || !archive || extra.length) {
       console.log(JSON.stringify(result.success));
     }
   } catch {
-    console.error("Could not inspect the local index and npm tarball. Check their format and size.");
+    console.error("Could not inspect the local index, npm tarball or metadata. Check their format and size.");
     process.exitCode = 1;
   }
 }
