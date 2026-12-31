@@ -84,7 +84,7 @@ Built and not listed below: the Effect runtime and SDK contracts; the service-ty
 | `registry:<id>` includes | §7.7.1 | Not started | Local, `user:`, git, and `npm:` includes are built. |
 | Git plugin installs and updates | §9.6 | Built | Per-install trust and commit pins are separate from npm grants. `file:` is a Git transport, not directory or tarball installation. |
 | Private Landofile overrides | §7.2, §7.8, §10.8, §10.9 | Built | Setup maintains per-user Git excludes; doctor checks coverage. Start, app doctor and lint warn about tracked or unignored overrides. |
-| Live MCP tooling catalog replacement | §8.5.1, §10.14 | Partial | Tooling descriptors are captured at session start. Reading `lando://diagnostics` refreshes the session app's tooling tools and unavailable-command records, including removal (§10.14); freshness checks on `tools/list` and before a tooling call are not built, so a client that does not read the resource still reconnects. Mid-session plugin tool additions and same-id variants are built (§10.14); atomic whole-catalog replacement remains open. |
+| Live MCP tooling catalog replacement | §8.5.1, §10.14 | Built | Tool lists, tooling calls and diagnostics reads check the session app's command index. A failed rebuild preserves the last published catalog. |
 
 ### Runtime, checks, and build
 
