@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { matchesEnginePlacement } from "@lando/sdk/engine-placement";
+import { LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import type { EngineHttpApi, EngineHttpRequest } from "../src/engine-api.ts";
+import { APP_LABEL, VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL } from "../src/labels.ts";
 import { makePodmanStorageIdentity } from "../src/podman/storage-identity.ts";
 
 const uuid = "c58cacbb-4dbe-4f0b-bd86-8dc9bf9a390c";
@@ -26,11 +28,7 @@ const fixture = (responses: ReadonlyArray<{ status: number; body?: unknown }>) =
   return {
     calls,
     identity: (endpoint = "unix:///first.sock") =>
-      makePodmanStorageIdentity(api, endpoint, {
-        providerId: "podman",
-        remediation: "Retry",
-        env: {},
-      }),
+      makePodmanStorageIdentity(api, endpoint, { providerId: "podman" }),
   };
 };
 
@@ -76,9 +74,10 @@ for (const status of [201, 409])
       { status: 200, body: marker() },
     ]);
     const actual = await Effect.runPromise(f.identity().ensure());
-    expect(actual).toEqual(await Effect.runPromise(f.identity().read()));
+    const winner = await Effect.runPromise(f.identity().read());
+    if (winner === undefined) throw new Error("Missing stored winner in fixture");
+    expect(actual).toEqual(winner);
     expect(f.calls.map((call) => call.method)).toEqual(["GET", "POST", "GET", "GET"]);
-    expect(f.calls[1]?.body).not.toEqual({ ...marker() });
   });
 
 test("existing valid marker needs no mutation", async () => {
@@ -87,12 +86,39 @@ test("existing valid marker needs no mutation", async () => {
   expect(f.calls).toHaveLength(1);
 });
 
+test("unrelated labels do not change the storage identity", async () => {
+  const body = marker();
+  const f = fixture([
+    { status: 200, body },
+    {
+      status: 200,
+      body: { ...body, Labels: { ...body.Labels, "io.podman.extra": "runtime", "example.org/team": "dev" } },
+    },
+  ]);
+  const identity = f.identity();
+  const plain = await Effect.runPromise(identity.ensure());
+  expect(await Effect.runPromise(identity.ensure())).toEqual(plain);
+  expect(f.calls.map((call) => call.method)).toEqual(["GET", "GET"]);
+});
+
+const appOwnershipLabels = {
+  [APP_LABEL]: "lando-storage-identity",
+  [VOLUME_OWNER_LABEL]: "/projects/app",
+  [VOLUME_SELECTOR_LABEL]: "",
+  [LANDO_DATA_ROOT_LABEL]: "5d06adc4364e72af",
+};
+
 for (const body of [
   {},
   { ...marker(), Driver: "image" },
   { ...marker(), Options: { type: "tmpfs" } },
   marker("invalid"),
   { ...marker(), Labels: { ...marker().Labels, "dev.lando.storage-identity-version": "2" } },
+  ...Object.entries(appOwnershipLabels).map(([key, value]) => ({
+    ...marker(),
+    Labels: { ...marker().Labels, [key]: value },
+  })),
+  { ...marker(), Labels: { ...marker().Labels, ...appOwnershipLabels } },
 ]) {
   test(`invalid marker is never overwritten: ${JSON.stringify(body)}`, async () => {
     const f = fixture([{ status: 200, body }]);

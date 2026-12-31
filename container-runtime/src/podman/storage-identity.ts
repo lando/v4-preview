@@ -1,15 +1,17 @@
 import { engineIdentityFor } from "@lando/sdk/engine-placement";
-import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import type { EngineIdentity } from "@lando/sdk/schema";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { type EngineIdentity, LANDO_DATA_ROOT_LABEL } from "@lando/sdk/schema";
+import type { ProviderError } from "@lando/sdk/services";
 import { Effect, Option, Schema } from "effect";
-import type { EngineHttpApi, ProviderErrorContext } from "../engine-api.ts";
+import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "../engine-api.ts";
+import { APP_LABEL, VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL } from "../labels.ts";
 
 // Shared by every installation using this store. It deliberately carries no app/data-root labels.
-const MARKER_NAME = "lando-storage-identity-v1";
+export const PODMAN_STORAGE_IDENTITY_VOLUME = "lando-storage-identity-v1";
 const VERSION_LABEL = "dev.lando.storage-identity-version";
 const UUID_LABEL = "dev.lando.storage-identity";
 const Marker = Schema.Struct({
-  Name: Schema.Literal(MARKER_NAME),
+  Name: Schema.Literal(PODMAN_STORAGE_IDENTITY_VOLUME),
   Driver: Schema.Literal("local"),
   Options: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
   Labels: Schema.Record(Schema.String, Schema.String),
@@ -21,10 +23,14 @@ const Marker = Schema.Struct({
  * back to the hostname/path fingerprint. A cloned database can clone this marker too; it is a
  * continuity token, not an attestation against copying by an engine administrator.
  */
-export const makePodmanStorageIdentity = (
-  api: EngineHttpApi,
+export const makePodmanStorageIdentity = <E extends ProviderError>(
+  api: {
+    readonly request?: (
+      request: Pick<EngineHttpRequest, "method" | "path" | "body">,
+    ) => Effect.Effect<EngineHttpResponse, E>;
+  },
   endpoint: string,
-  ctx: ProviderErrorContext,
+  ctx: Pick<ProviderErrorContext, "providerId">,
 ) => {
   const failure = (detail: string) =>
     new ProviderUnavailableError({
@@ -40,9 +46,9 @@ export const makePodmanStorageIdentity = (
       : api.request({ method, path, ...(body === undefined ? {} : { body }) });
   const read = Effect.fn("PodmanStorageIdentity.read")(function* (): Effect.fn.Return<
     EngineIdentity | undefined,
-    ProviderUnavailableError | ProviderInternalError
+    ProviderUnavailableError | E
   > {
-    const response = yield* request("GET", `/volumes/${MARKER_NAME}`);
+    const response = yield* request("GET", `/volumes/${PODMAN_STORAGE_IDENTITY_VOLUME}`);
     if (response.status === 404) return undefined;
     if (response.status !== 200)
       return yield* Effect.fail(failure(`metadata lookup returned HTTP ${response.status}.`));
@@ -50,6 +56,12 @@ export const makePodmanStorageIdentity = (
     if (Option.isNone(decoded))
       return yield* Effect.fail(failure("the reserved marker has invalid metadata."));
     const marker = decoded.value;
+    if (
+      [APP_LABEL, VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL, LANDO_DATA_ROOT_LABEL].some((key) =>
+        Object.hasOwn(marker.Labels, key),
+      )
+    )
+      return yield* Effect.fail(failure("the reserved marker carries app ownership labels."));
     const uuid = marker.Labels[UUID_LABEL];
     if (
       marker.Labels[VERSION_LABEL] !== "1" ||
@@ -68,7 +80,7 @@ export const makePodmanStorageIdentity = (
     const existing = yield* read();
     if (existing !== undefined) return existing;
     const created = yield* request("POST", "/volumes/create", {
-      Name: MARKER_NAME,
+      Name: PODMAN_STORAGE_IDENTITY_VOLUME,
       Driver: "local",
       Labels: { [VERSION_LABEL]: "1", [UUID_LABEL]: crypto.randomUUID() },
     });
