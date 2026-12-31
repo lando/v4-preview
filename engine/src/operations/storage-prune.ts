@@ -1,3 +1,4 @@
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import type { PruneStorageOptions, StoragePruneResult } from "@lando/sdk/app";
 import { annotateFailureContext } from "@lando/sdk/command-result";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
@@ -18,7 +19,12 @@ import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import type { StorageOwner } from "./storage-holders.ts";
 import { observePruneTarget } from "./storage-prune-observe.ts";
 import { type PendingSkip, type RemovedContainer, releaseCandidate } from "./storage-prune-recheck.ts";
-import { type Candidate, type ListedVolume, owningEngine } from "./storage-prune-target.ts";
+import {
+  type Candidate,
+  type ListedVolume,
+  observeStorageEngine,
+  owningEngine,
+} from "./storage-prune-target.ts";
 
 type Removed = StoragePruneResult["removed"][number];
 type Outcome =
@@ -177,10 +183,17 @@ const executePrune = Effect.fnUntraced(function* (input: {
   );
   const { plan, provider, rows } = owner;
   const unmatched = input.approved === undefined ? undefined : new Set(input.approved);
+  const engine = rows.some(({ candidate }) => candidate !== undefined)
+    ? yield* observeStorageEngine(provider)
+    : undefined;
   const skipped: PendingSkip[] = [];
   const candidates: Candidate[] = [];
   for (const { candidate, holders, listed } of rows) {
-    if (candidate !== undefined && (unmatched === undefined || unmatched.delete(listed.approval)))
+    if (
+      candidate !== undefined &&
+      (unmatched === undefined || unmatched.delete(listed.approval)) &&
+      candidate.identity.engine === engine?.key
+    )
       candidates.push(candidate);
     else skipped.push(keptRow(listed, holders));
   }
@@ -196,16 +209,19 @@ const executePrune = Effect.fnUntraced(function* (input: {
           : 0,
     );
     const stores = candidates.map(({ store }) => store);
-    const outcomes = yield* withPlanVolumeCoordination({
-      plan: { ...plan, services: {}, stores },
-      provider,
-      stateStore: yield* StateStore,
-      ownershipTolerantStores: new Set(stores.map(({ name }) => name)),
-      body: () =>
-        Effect.forEach(candidates, (candidate) =>
-          removeCandidate({ owner, removedContainers, candidate, progress: input.progress }),
-        ),
-    });
+    const outcomes = yield* withTeardownStorage(
+      engine?.proof,
+      withPlanVolumeCoordination({
+        plan: { ...plan, services: {}, stores },
+        provider,
+        stateStore: yield* StateStore,
+        ownershipTolerantStores: new Set(stores.map(({ name }) => name)),
+        body: () =>
+          Effect.forEach(candidates, (candidate) =>
+            removeCandidate({ owner, removedContainers, candidate, progress: input.progress }),
+          ),
+      }),
+    );
     for (const outcome of outcomes) {
       switch (outcome.kind) {
         case "removed":

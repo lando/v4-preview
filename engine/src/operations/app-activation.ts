@@ -1,4 +1,4 @@
-import { withAppStorageActivation } from "@lando/container-runtime/provider-assembly";
+import { withAppStorageActivation, withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
 import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
@@ -86,8 +86,8 @@ import { preflightStopApp } from "./stop-internal.ts";
 import { type StorageResetProof, preflightStorageReset } from "./storage-reset.ts";
 import {
   type ReviewedStorageReset,
+  admitResetEngine,
   planReviewedStorageReset,
-  requireResetEngine,
   requireReviewedVolumes,
 } from "./storage-reset-approval.ts";
 import { selectionRequired } from "./storage-reset-refusals.ts";
@@ -424,6 +424,10 @@ function activate<A, E, R, TE, TR>(
               : [placement.plan, ...placement.superseded, ...(userApp ? priorPlacement : [])],
           );
           yield* verifyPlacement;
+          const resetAdmission =
+            resetSelection === undefined
+              ? undefined
+              : yield* admitResetEngine({ plan, selection: resetSelection, provider, reviewed });
           const activatePrepared = Effect.fnUntraced(function* () {
             let folderWarnings: readonly LandoCommandWarning[] = [];
             if (placement.plan === undefined) {
@@ -597,15 +601,15 @@ function activate<A, E, R, TE, TR>(
                 // Proof and holder evidence read the state a resume left, under this coordination's
                 // exclusive volume locks, and refuse before an init event or any stop.
                 const admittedReset =
-                  resetSelection === undefined
+                  resetAdmission === undefined
                     ? undefined
                     : {
-                        selection: resetSelection,
-                        engine: yield* requireResetEngine(provider),
+                        selection: resetAdmission.selection,
+                        engine: resetAdmission.engine.key,
                         proven: (yield* preflightStorageReset({
                           plan,
                           applied: appliedPlan,
-                          selection: resetSelection,
+                          selection: resetAdmission.selection,
                           provider,
                         })).proof,
                       };
@@ -734,7 +738,10 @@ function activate<A, E, R, TE, TR>(
                 ),
             }).pipe(withIdCollisionAdvice(target, provider), withAuthoredServices);
           });
-          return yield* withRecordedActivationStorage(holding, activatePrepared());
+          return yield* withRecordedActivationStorage(
+            holding,
+            withTeardownStorage(resetAdmission?.engine.proof, activatePrepared()),
+          );
         }),
       ),
     ),

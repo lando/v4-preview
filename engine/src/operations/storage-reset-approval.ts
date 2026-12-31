@@ -12,7 +12,7 @@ import { prepareProvider } from "../providers/prepared.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
 import { validateRequested } from "./service-selection.ts";
-import { owningEngine } from "./storage-prune-target.ts";
+import { observeStorageEngine, owningEngine } from "./storage-prune-target.ts";
 import type { StorageResetProof } from "./storage-reset.ts";
 import { invalidRequest, selectionChanged } from "./storage-reset-refusals.ts";
 import {
@@ -34,11 +34,11 @@ const select = <P extends AppPlanBase>(
   );
 
 export const requireResetEngine = Effect.fnUntraced(function* (
-  provider: Parameters<typeof owningEngine>[0],
+  provider: Parameters<typeof observeStorageEngine>[0],
   expected?: string,
 ) {
-  const engine = yield* owningEngine(provider);
-  if (engine !== undefined && (expected === undefined || expected === engine)) return engine;
+  const engine = yield* observeStorageEngine(provider);
+  if (engine !== undefined && (expected === undefined || expected === engine.key)) return engine;
   return yield* new ProviderUnavailableError({
     providerId: provider.id,
     operation: "storage-reset",
@@ -106,7 +106,7 @@ export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(fun
     appLockTarget(plan),
     Effect.gen(function* () {
       const provider = yield* prepareProvider(yield* (yield* RuntimeProviderRegistry).select(plan));
-      const engine = yield* requireResetEngine(provider);
+      const { key: engine } = yield* requireResetEngine(provider);
       const volumes = yield* Effect.forEach(selection.reset, ({ store }) =>
         volumeReceipt(plan, provider, store),
       );
@@ -121,6 +121,27 @@ export type ReviewedStorageReset = Pick<
   Effect.Success<ReturnType<typeof previewSelectedStorageReset>>,
   "target" | "reset" | "holders" | "startScope" | "volumes" | "engine"
 >;
+
+/** Reject a different store before preflight can reclaim its stale helpers. */
+export const admitResetEngine = Effect.fnUntraced(function* ({
+  plan,
+  selection,
+  provider,
+  reviewed,
+}: {
+  readonly plan: AppPlanBase;
+  readonly selection: StorageResetSelection;
+  readonly provider: RuntimeProviderShape;
+  readonly reviewed: ReviewedStorageReset | undefined;
+}) {
+  const engine = yield* requireResetEngine(provider);
+  if (reviewed !== undefined && reviewed.engine !== engine.key)
+    return yield* selectionChanged(plan, {
+      stores: selection.reset.map(({ store }) => store.name).sort(),
+      holders: selection.holders,
+    });
+  return { selection, engine };
+});
 
 /**
  * Refuses when a volume the reviewer confirmed was replaced, created, or removed while the prompt

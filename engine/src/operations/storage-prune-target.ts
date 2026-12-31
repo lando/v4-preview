@@ -1,6 +1,6 @@
 import type { StorageListResult, StoragePruneResult } from "@lando/sdk/app";
 import { sha256Hex } from "@lando/sdk/digest";
-import { readCurrentEngine } from "@lando/sdk/engine-placement";
+import { isPodmanStorageIdentity, readCurrentEngine } from "@lando/sdk/engine-placement";
 import type { DataStorePlan, VolumeIdentity } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
@@ -12,18 +12,22 @@ type Identity = Omit<VolumeIdentity, "origin"> & {
 };
 export type Candidate = { readonly store: DataStorePlan; readonly identity: Identity };
 
-export const owningEngine = (
+/** Derive the approval key and the native-write proof from the same observation. */
+export const observeStorageEngine = (
   provider: Pick<RuntimeProviderShape, "id" | "engineIdentity" | "readEngineIdentity">,
 ) =>
   readCurrentEngine(provider).pipe(
-    Effect.map((identity) =>
-      identity !== undefined
-        ? `${provider.id}@${identity.fingerprint}`
-        : provider.readEngineIdentity === undefined
-          ? provider.id
-          : undefined,
-    ),
+    Effect.map((identity) => {
+      const providerId = provider.id;
+      const key = identity === undefined ? providerId : `${providerId}@${identity.fingerprint}`;
+      if (provider.readEngineIdentity !== undefined)
+        return identity === undefined ? undefined : { key, proof: { providerId, identity } };
+      return isPodmanStorageIdentity(identity) ? undefined : { key, proof: undefined };
+    }),
   );
+
+export const owningEngine = (provider: Parameters<typeof observeStorageEngine>[0]) =>
+  Effect.map(observeStorageEngine(provider), (observed) => observed?.key);
 
 export const frozenIdentity = (
   engine: string,
