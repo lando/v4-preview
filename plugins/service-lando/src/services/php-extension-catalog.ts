@@ -67,7 +67,8 @@ const RECIPES = {
   },
   mailparse: {},
   memcached: {
-    apt: ["libmemcached-dev", "zlib1g-dev"],
+    // libmemcached's pkg-config file asks for libcrypto, but its Debian package does not depend on it.
+    apt: ["libmemcached-dev", "libssl-dev", "zlib1g-dev"],
     integrates: { igbinary: "--enable-memcached-igbinary", msgpack: "--enable-memcached-msgpack" },
     // PHP 8.6 passes session handlers a zend_string. Fixed upstream in php-memcached#580, not released yet.
     patch: {
@@ -81,7 +82,15 @@ const RECIPES = {
   msgpack: {},
   pcov: {},
   pgsql: { core: ALL, apt: ["libpq-dev"] },
-  rdkafka: { apt: ["librdkafka-dev"] },
+  rdkafka: {
+    apt: ["librdkafka-dev"],
+    // PHP 8.6 removed this macro and says to write what it stood for.
+    patch: {
+      release: "6.0.5",
+      php: ["8.6"],
+      command: "sed -i 's/EMPTY_SWITCH_DEFAULT_CASE();/default: ZEND_UNREACHABLE();/' rdkafka.c",
+    },
+  },
   redis: {
     integrates: { igbinary: "--enable-redis-igbinary", msgpack: "--enable-redis-msgpack" },
   },

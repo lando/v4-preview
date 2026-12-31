@@ -1574,7 +1574,7 @@ jobs:
         with:
           job-index: ${{ strategy.job-index }}
 
-  # Finishes at once unless the change affects how a PHP extension builds.
+  # Builds nothing unless the change affects how a PHP extension builds.
   php-extension-builds-linux-x64:
     needs: [selection]
     if: ${{ always() && !cancelled() && !failure() && needs.selection.result == 'success' && (needs.selection.outputs.broad == 'true' || needs.selection.outputs.profile == 'providers') }}

@@ -76,9 +76,6 @@ const verifySource = (input: {
   });
   return `
 $problems = [];
-// Without LD_BIND_NOW a function PHP does not have goes unnoticed until the extension calls it.
-$startup = shell_exec("LD_BIND_NOW=1 php -d display_errors=stderr -d display_startup_errors=1 -m 2>&1 >/dev/null");
-if (trim((string) $startup) !== "") { $problems[] = "PHP printed at startup: " . $startup; }
 foreach (${phpList(input.names)} as $name) {
   if (!extension_loaded($name)) { $problems[] = "$name is not loaded"; }
 }

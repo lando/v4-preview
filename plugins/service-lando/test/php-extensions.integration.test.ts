@@ -45,21 +45,28 @@ describe.skipIf(socket === undefined)("PHP extensions — live provider", () => 
     try {
       // When
       const script = `
+try {
+  $session = session_start(["save_handler" => "memcached", "save_path" => "127.0.0.1:1", "use_cookies" => 0]);
+} catch (Error $error) {
+  $session = $error->getMessage();
+}
 echo json_encode([
   "truncated" => @igbinary_unserialize(substr(igbinary_serialize([1, 2, 3]), 0, 10)),
   "unknown class" => get_class(igbinary_unserialize(str_replace("stdClass", "NoClass1", igbinary_serialize(new stdClass)))),
   "timestamp" => yaml_parse("when: 2024-01-15T12:00:00Z")["when"],
-  "session" => @session_start(["save_handler" => "memcached", "save_path" => "127.0.0.1:1", "use_cookies" => 0]),
+  "session" => $session,
 ]);`;
       const result = await runBuiltImage(socket.socketPath, built.ref, ["php", "-r", script], {
         offline: true,
       });
       // Then
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({
+      expect(result.exitCode, `${result.stdout}${result.stderr}`).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
         truncated: null,
         "unknown class": "__PHP_Incomplete_Class",
         timestamp: "2024-01-15T12:00:00Z",
+        // No server listens there. Naming the path proves the handler read PHP's string.
+        session: "Failed to create session ID: memcached (path: 127.0.0.1:1)",
       });
     } finally {
       expect(await built.remove()).toBe("removed");
