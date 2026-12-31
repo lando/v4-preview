@@ -33,7 +33,7 @@ import { PrivateFileAccessService } from "@lando/state-store/private-file-access
 import { DateTime, Effect, Option, Result } from "effect";
 import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
 import { isAdmissionError } from "../execution/admission.ts";
-import { admissionAwareResult, mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { mapFailureErrors, settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -651,7 +651,7 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
   event: FailedPostEvent["event"],
   payload?: ExpressionContext["event"],
 ) {
-  const outcome = yield* admissionAwareResult(runAppEvent(plan, event, payload));
+  const outcome = yield* settleOrdinaryFailure(runAppEvent(plan, event, payload));
   if (Result.isSuccess(outcome)) return;
   const error = outcome.failure;
   if (error._tag === "HostApprovalRequiredError") return yield* error;
