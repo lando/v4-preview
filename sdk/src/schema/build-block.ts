@@ -1,6 +1,6 @@
 import { Effect, Predicate, Schema, SchemaTransformation } from "effect";
-
 import { ArtifactBuildScript, BuildScript } from "./artifacts.ts";
+import { assignmentMapNameChecks } from "./assignment-map-names.ts";
 import { BuildSecretEntry, secretGrantInput } from "./compose-grants.ts";
 import { executionSiteKey } from "./execution-site.ts";
 import { assignmentMerge } from "./layer-merge.ts";
@@ -36,6 +36,11 @@ const LandoBuildBlock = Schema.Struct({
   target: anti,
 });
 
+const BuildArgumentMap = propertyNameCheckedRecord(
+  Schema.Record(Schema.String, Schema.String),
+  ...assignmentMapNameChecks("args"),
+);
+
 const ComposeBuildBlock = Schema.Struct({
   context: Schema.String.annotate({
     description: "Build context directory relative to the app root; defaults to . when omitted on input.",
@@ -46,10 +51,9 @@ const ComposeBuildBlock = Schema.Struct({
   dockerfileInline: Schema.optionalKey(Schema.String).annotate({
     description: "Inline Dockerfile contents used instead of a context-relative Dockerfile.",
   }),
-  args: Schema.optionalKey(
-    Schema.Record(Schema.String, Schema.String).annotateKey(assignmentMerge("args")),
-  ).annotate({
-    description: "Build-time ARG values as a map of names to strings.",
+  args: Schema.optionalKey(BuildArgumentMap.annotateKey(assignmentMerge("args"))).annotate({
+    description:
+      "Build-time ARG values as a map of names to strings. Names must be nonempty and cannot contain = or be __proto__.",
   }),
   target: Schema.optionalKey(Schema.String).annotate({
     description: "Target stage name for a multi-stage Dockerfile build.",
@@ -90,7 +94,7 @@ const composeFields = {
   args: executionSiteKey(
     Schema.optionalKey(
       Schema.Union([
-        Schema.Record(Schema.String, Schema.String),
+        BuildArgumentMap,
         Schema.Array(
           Schema.String.check(
             Schema.isPattern(/^(?!__proto__=)[^=]+=/u, {
@@ -103,7 +107,7 @@ const composeFields = {
     "build-arg",
   ).annotate({
     description:
-      'Build-time ARG values as a name-to-string map or a list of "KEY=value" entries; canonicalized to a map.',
+      'Build-time ARG values as a name-to-string map or a list of "KEY=value" entries. Names must be nonempty and cannot contain = or be __proto__.',
   }),
   target: Schema.optionalKey(Schema.String).annotate({
     description: "Target stage name for a multi-stage Dockerfile build.",

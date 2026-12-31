@@ -1386,6 +1386,7 @@
       "encodeLandofileSourceValue",
       "expandRouteSchemes",
       "inertLandofilePath",
+      "isAssignmentMapName",
       "isLandofileOverride",
       "isLandofileReset",
       "isLegacyTagged",
