@@ -3,7 +3,25 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeFixtureRoot, withFixtureCleanup } from "../../../scripts/test-fixture-cleanup.ts";
-import { terminateWindowsProcessTree } from "./fixtures/opentui-prompt.ts";
+import { runPrompt, terminateWindowsProcessTree } from "./fixtures/opentui-prompt.ts";
+
+test.skipIf(process.platform === "win32")(
+  "PTY polling reports a timeout without exposing the child output",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lando-opentui-timeout-"));
+    const command = [process.execPath, "-e"];
+    const env = { PATH: process.env.PATH };
+    await withFixtureCleanup([root], async () => {
+      await expect(runPrompt(command, root, ["process.exit(0)"], env)).resolves.toBe("");
+      await expect(
+        runPrompt(command, root, ['console.log("child output marker"); await Bun.sleep(30000)'], env),
+      ).rejects.toMatchObject({
+        message: "PTY command showed no prompt and did not exit within 10000 ms.",
+      });
+    });
+  },
+  30_000,
+);
 
 const winptyPid = 1048;
 const stoppedDescendant =
