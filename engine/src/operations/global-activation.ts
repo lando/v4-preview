@@ -44,7 +44,7 @@ export const admitGlobalStart = Effect.fn("GlobalApp.admitStart")(function* (
 ) {
   if (options.operation === "restart") yield* globalCreateProviderId();
   const requested = options.operation === "start" ? options.services : undefined;
-  const { loaded, router, selectedProvider, verifyAdmission, selectedIds, close, available } =
+  const { loaded, router, selectProvider, verifyAdmission, selectedIds, close, available } =
     yield* admitExplicit(requested, (plan) =>
       selectGlobalServices({
         commandId: "meta:global:start",
@@ -53,6 +53,7 @@ export const admitGlobalStart = Effect.fn("GlobalApp.admitStart")(function* (
         expandDependencies: true,
       }).pipe(Effect.map((services) => services.map((service) => String(service.name)))),
     );
+  const selectedProvider = yield* selectProvider;
   // Resolve the regenerated plan before halt, including any newly enabled debugger consumer.
   const preparedOverlays =
     options.operation === "restart" ? yield* prepareDebuggerOverlay(loaded.plan) : undefined;
@@ -80,14 +81,14 @@ export const admitGlobalStart = Effect.fn("GlobalApp.admitStart")(function* (
 export type AdmittedGlobalStart = Effect.Success<ReturnType<typeof admitGlobalStart>>;
 
 export const admitGlobalRebuild = Effect.fn("GlobalApp.admitRebuild")(function* () {
-  const { loaded, router, verifyAdmission, available, selectedProvider } = yield* admitExplicit(
+  const { loaded, router, verifyAdmission, available, selectProvider } = yield* admitExplicit(
     undefined,
     (plan) => Effect.succeed(Object.keys(plan.services)),
   );
   // Empty rebuilds with no prior realization only withdraw routes.
   const prepare = Effect.gen(function* () {
     const preparedOverlays = yield* prepareDebuggerOverlay(loaded.plan);
-    const replacement = yield* prepareGlobalReplacement(loaded.plan, selectedProvider, "rebuild");
+    const replacement = yield* prepareGlobalReplacement(loaded.plan, yield* selectProvider, "rebuild");
     return { ...replacement, preparedOverlays };
   });
   return { loaded, router, services: available, verifyAdmission, prepare };

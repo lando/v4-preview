@@ -220,7 +220,8 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
       }
       forgetGlobalEnsure(registry, root);
     }
-    const { loaded, verifyAdmission, selectedProvider } = yield* loadGlobalActivation(requested);
+    const { loaded, verifyAdmission, selectProvider } = yield* loadGlobalActivation(requested);
+    const selectedProvider = yield* selectProvider;
     const events = yield* EventService;
 
     const plan = loaded.plan;

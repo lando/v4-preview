@@ -31,6 +31,6 @@ export const loadGlobalActivation = Effect.fn("GlobalApp.loadActivation")(functi
 ) {
   const loaded = yield* installAndLoadGlobalPlan(services === undefined ? {} : { services });
   const verifyAdmission = yield* captureGlobalStartupAdmission();
-  const selectedProvider = yield* (yield* RuntimeProviderRegistry).select(loaded.plan);
-  return { loaded, verifyAdmission, selectedProvider };
+  const selectProvider = Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.select(loaded.plan));
+  return { loaded, verifyAdmission, selectProvider };
 });

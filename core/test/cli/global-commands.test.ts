@@ -4348,7 +4348,27 @@ describe("meta:global command effects", () => {
             ),
           );
 
-          const exit = await Effect.runPromiseExit(globalRebuild({}).pipe(Effect.provide(layer)));
+          // Planning needs provider capabilities by ID. With no realization to replace,
+          // withdrawal must not require selecting a runtime for the resulting plan.
+          const exit = await Effect.runPromiseExit(
+            globalRebuild().pipe(
+              Effect.updateService(RuntimeProviderRegistry, (registry) =>
+                makeTestRuntimeProviderRegistry({
+                  base: registry,
+                  select: (target) =>
+                    typeof target === "object"
+                      ? Effect.fail(
+                          new NoProviderInstalledError({
+                            message: "No runtime provider for the planned app.",
+                            remediation: "Run lando setup.",
+                          }),
+                        )
+                      : registry.select(target),
+                }),
+              ),
+              Effect.provide(layer),
+            ),
+          );
 
           expect(harness.calls.destroy).toEqual([]);
           expect(harness.calls.build).toEqual([]);
