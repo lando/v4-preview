@@ -261,17 +261,27 @@ test("a pending abort preserves the redacted provider failure alongside interrup
 test("redaction leaves running provider work interruptible", async () => {
   const controller = new AbortController();
   const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let completed = false;
   const provider = withProviderErrorRedaction(
     {
       ...TestRuntimeProvider,
-      restart: () => Effect.sync(() => started.resolve()).pipe(Effect.andThen(Effect.never)),
+      restart: () =>
+        Effect.gen(function* () {
+          started.resolve();
+          yield* Effect.promise(() => release.promise);
+          completed = true;
+          return yield* Effect.die("provider continued after cancellation");
+        }),
     },
     createStandaloneRedactor("secrets"),
   );
   const running = Effect.runPromiseExit(provider.restart(target), { signal: controller.signal });
   await started.promise;
   controller.abort("SIGINT");
+  release.resolve();
   const exit = await running;
+  expect(completed).toBe(false);
   if (!Exit.isFailure(exit)) throw new Error("Expected interruption");
   expect(Cause.hasInterruptsOnly(exit.cause)).toBe(true);
 });
