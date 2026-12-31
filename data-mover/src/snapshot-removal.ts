@@ -130,7 +130,7 @@ export function removeCatalogSnapshot(
       const bucket = yield* openSnapshot(persistence, handle);
       const held = holds(handle);
       let receipt = hasCheckpointReceipt(info) ? info : undefined;
-      if (info.nativeRemovalProof && !receipt && !info.native?.engine)
+      if (info.nativeRemovalProof && !receipt)
         return yield* Effect.fail(stateFailure("verify-sidecar", info.id));
       if (held || refs.length > 0) {
         // Retiring one of several checkpoints prunes only its stale pin, not the shared archive.

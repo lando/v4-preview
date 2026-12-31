@@ -124,7 +124,7 @@ export const preflightSnapshotRemovals = Effect.fn("DataMover.preflightSnapshotR
             cause,
           });
         if (!stored && info.checkpointRefs?.length) return yield* fail("Missing pinned snapshot sidecar.");
-        if (stored && !native.engine && native.provider !== "lando" && stored.nativeRemovalProof) {
+        if (stored?.nativeRemovalProof) {
           if (
             !hasCheckpointReceipt(stored) ||
             purge ||

@@ -360,7 +360,7 @@ test("a changed receipt cannot authorize another delete or a new checkpoint pin"
     });
     faults.unlink = false;
     const saved = await run(readSnapshot(f, handle));
-    if (!saved?.nativeRemovalProof) throw new Error("Expected a durable receipt.");
+    if (!saved?.nativeRemovalProof || !saved.native) throw new Error("Expected a durable receipt.");
     const other = await run(manifest(handle));
     expect(await run(publishCheckpoint(other).pipe(Effect.flip))).toMatchObject({
       reason: "member-integrity",
@@ -368,8 +368,8 @@ test("a changed receipt cannot authorize another delete or a new checkpoint pin"
     await f.put({ ...saved, label: "changed" });
     const resume = deleteCheckpoint(checkpoint, {
       resume: true,
-      onRetired: () => {},
-      onComplete: () => {},
+      onRetired: (id) => expect(id).toBe(checkpoint.id),
+      onComplete: (id) => expect(id).toBe(checkpoint.id),
     });
     expect(await run(resume.pipe(Effect.flip))).toMatchObject({ operation: "inspectVolumeSnapshot" });
     const direct = DataMover.use((mover) => mover.removeSnapshot(handle));
@@ -377,6 +377,8 @@ test("a changed receipt cannot authorize another delete or a new checkpoint pin"
     expect(await Bun.file(journal).exists()).toBe(true);
     expect((await run(readSnapshot(f, handle)))?.label).toBe("changed");
 
+    await f.put({ ...saved, native: { ...saved.native, engine: recording } });
+    expect(await run(direct.pipe(Effect.flip))).toMatchObject({ operation: "verify-sidecar" });
     await f.put(saved);
     await run(resume);
     expect(await Bun.file(journal).exists()).toBe(false);
@@ -387,7 +389,8 @@ test("retiring a shared listing-only member preserves the other checkpoint and i
   withCatalog(async (f) => {
     const { run, handle, checkpoint, removed } = await fixture(f, "listing");
     await run(publishCheckpoint(checkpoint));
-    const other = await run(publishCheckpoint(await run(manifest(handle))));
+    const shared = await run(manifest(handle));
+    const other = await run(publishCheckpoint(shared));
     await run(deleteCheckpoint(checkpoint));
     expect(await run(listCheckpoints(f.owner))).toEqual([other]);
     expect((await run(readSnapshot(f, handle)))?.checkpointRefs).toEqual([other.id]);
