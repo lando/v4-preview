@@ -21,6 +21,7 @@ import { Effect, Layer, Schema } from "effect";
 import type { LiveRegionControllerOptions } from "../src/opentui/live-region-controller.ts";
 import { resetOpenTuiSubstrateAvailabilityForTests } from "../src/opentui/substrate-availability.ts";
 import { makeLandoEventConsumer } from "../src/renderer-runtime.ts";
+import { block, completed } from "./quiet-tree-events.ts";
 
 const ts = "2026-05-19T12:00:00.000Z";
 const ESC = String.fromCharCode(27);
@@ -113,6 +114,7 @@ type ControllerCall =
   | { readonly kind: "dropLive" }
   | { readonly kind: "enterFullTail" }
   | { readonly kind: "exitFullTail" }
+  | { readonly kind: "clearFooter" }
   | { readonly kind: "dispose" };
 
 class FakeTranscriptReader {
@@ -145,7 +147,7 @@ class FakeController {
     if (lines.some((line) => line.includes("build output"))) this.expanded.resolve();
   }
   clearFooter(): void {
-    this.setFooter([]);
+    this.calls.push({ kind: "clearFooter" });
   }
   commitScrollback(text: string): void {
     this.calls.push({ kind: "commitScrollback", text });
@@ -279,8 +281,10 @@ describe("lifecycle-backed task session", () => {
       ]),
     );
     expect(footerTexts(controller)[0]).toBe("╭─ restart");
-    const lastFooter = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-    expect(lastFooter?.kind === "setFooter" && lastFooter.lines.length).toBe(0);
+    expect(
+      controller.calls.findLast((call) => call.kind === "setFooter" || call.kind === "clearFooter")?.kind,
+    ).toBe("clearFooter");
+    expect(footerTexts(controller)).not.toContain("");
     expect(controller.calls.filter((call) => call.kind === "commitScrollback")).toEqual([]);
   });
 
@@ -294,8 +298,10 @@ describe("lifecycle-backed task session", () => {
       ]),
     );
     expect(footerTexts(controller)[0]).toBe("╭─ rebuild");
-    const lastFooter = [...controller.calls].reverse().find((call) => call.kind === "setFooter");
-    expect(lastFooter?.kind === "setFooter" && lastFooter.lines.length).toBe(0);
+    expect(
+      controller.calls.findLast((call) => call.kind === "setFooter" || call.kind === "clearFooter")?.kind,
+    ).toBe("clearFooter");
+    expect(footerTexts(controller)).not.toContain("");
     expect(controller.calls.filter((call) => call.kind === "commitScrollback")).toEqual([]);
   });
 
@@ -466,25 +472,46 @@ describe("lifecycle-backed task session", () => {
     expect(controller.calls.filter((call) => call.kind === "setFooter")).toEqual([]);
   });
 
-  test("without lifecycle, each tree still commits immediately", async () => {
+  test("after a prompt each visible block reaches scrollback before the next one paints", async () => {
+    // The consumer created after the question does not receive the original command init.
+    const { io } = ttyIo();
+    const controller = new FakeController();
+    await Effect.runPromise(
+      drive(io, () => Promise.resolve(controller), [
+        ...block("stop", "app", [completed("app", "Stopped services")]),
+        ...block("destroy", "routes", [completed("routes", "Removed routes")]),
+        ...block("cached", "web", [completed("web", "web cached", undefined, "cached")]),
+        ...block("delete", "folder", [completed("folder", "Deleted folder")]),
+        cliRun("workspace:remove", "remove"),
+      ]),
+    );
+    // Only setFooter([]) releases the preceding frame. A repaint alone can be overwritten.
+    const frames = footerTexts(controller);
+    expect(controller.calls).toContainEqual({ kind: "clearFooter" });
+    const released = frames.flatMap((frame, i) => (frame === "" ? [frames[i - 1]] : []));
+    expect(released).toEqual([
+      expect.stringContaining("Stopped services"),
+      expect.stringContaining("Removed routes"),
+      expect.stringContaining("Deleted folder"),
+    ]);
+    expect(committedText(controller)).toBe("");
+  });
+
+  test("a background tree finishes above the selected tree without replacing it", async () => {
     const { io } = ttyIo();
     const controller = new FakeController();
     await Effect.runPromise(
       drive(io, () => Promise.resolve(controller), [
         treeStart("proxy", ["traefik"], "Starting proxy"),
         taskStart("traefik", "proxy"),
-        taskComplete("traefik"),
-        treeComplete("proxy", "Proxy ready"),
         treeStart("routes", ["appserver"], "Starting routes"),
         taskStart("appserver", "routes"),
-        taskComplete("appserver"),
-        treeComplete("routes", "Routes ready"),
+        taskComplete("traefik"),
+        treeComplete("proxy", "Proxy ready"),
       ]),
     );
-    const painted = footerTexts(controller).join("\n");
-    expect(painted).toContain("Proxy ready");
-    expect(painted).toContain("Routes ready");
-    expect(painted).toContain("Routes ready");
+    expect(committedText(controller)).toContain("Proxy ready");
+    expect(lastPaintedTree(controller)).toContain("Starting routes");
   });
 
   test("non-tree messages still commit immediately during a session", async () => {
