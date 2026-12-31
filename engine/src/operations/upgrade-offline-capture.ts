@@ -54,7 +54,7 @@ export const decideOfflineVolumeCapture = Effect.fn("AppActivation.decideOffline
     store,
     expected,
     occupant: { kind: "none" },
-    adoptionReceipts: (locator) => planAdoptionReceipts(volumePlan, store, locator, provider.id),
+    adoptionReceipts: (locator) => planAdoptionReceipts(volumePlan, store, locator, provider),
     metadata: { capture: "offline-volume", family },
   });
 });

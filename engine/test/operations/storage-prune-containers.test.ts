@@ -3,6 +3,7 @@ import { AbsolutePath, LANDO_DATA_ROOT_LABEL, planAppIdentity } from "@lando/sdk
 import { Effect } from "effect";
 import { listAppStorage } from "../../src/operations/storage-list.ts";
 import { previewStoragePrune, pruneAppStorage } from "../../src/operations/storage-prune.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { byTag, web } from "./start-progress-topology-support.ts";
 import {
   db,
@@ -212,12 +213,20 @@ test("a kept volume reports only the holder left after pruning another volume", 
   ]);
 });
 
-test.each([true, false])(
-  "unlabelled holder needs an exact container adoption receipt (matching ID: %s)",
-  async (matching) => {
+test.each([
+  { engine: "docker", matchingId: true, allowed: true },
+  { engine: "docker", matchingId: false, allowed: false },
+  { engine: "recorded podman", matchingId: true, allowed: true },
+  { engine: "replacement podman", matchingId: true, allowed: false },
+])(
+  "unlabelled holder needs its container adoption receipt on $engine (matching ID: $matchingId)",
+  async ({ engine, matchingId, allowed }) => {
     const provider = resetProvider();
     const identity = { ...planAppIdentity(desired), dataRoot: AbsolutePath.make("/lando/data") };
-    const prior = { ...desired, identity };
+    const endpoint = "unix:///podman.sock";
+    const original = podmanStorage(endpoint).identity;
+    const current = podmanStorage(endpoint, engine === "replacement podman").identity;
+    const prior = { ...desired, identity, ...(engine === "docker" ? {} : { engineIdentity: current }) };
     let adoptedId = "";
     const f = fixture({
       provider,
@@ -237,12 +246,16 @@ test.each([true, false])(
                 appId: prior.id,
                 service: queue,
                 nativeName: "legacy-queue",
-                nativeId: matching ? adoptedId : "replaced-id",
+                nativeId: matchingId ? adoptedId : "replaced-id",
                 dataRoot: identity.dataRoot,
+                ...(engine === "docker" ? {} : { engineFingerprint: original.fingerprint }),
               },
             ],
           }),
         providerOverrides: {
+          ...(engine === "docker"
+            ? {}
+            : { engineIdentity: original, readEngineIdentity: Effect.succeed(current) }),
           list: (query) =>
             provider.list(query).pipe(
               Effect.map((rows) =>
@@ -263,9 +276,9 @@ test.each([true, false])(
     const result = await Effect.runPromise(
       pruneAppStorage(undefined, f.target).pipe(Effect.provide(f.layer)),
     );
-    expect(result.containersRemoved).toEqual(matching ? [{ service: queue, container: adoptedId }] : []);
-    expect(result.removed.map((v) => v.store)).toEqual(matching ? [queueStore] : []);
-    if (!matching)
+    expect(result.containersRemoved).toEqual(allowed ? [{ service: queue, container: adoptedId }] : []);
+    expect(result.removed.map((v) => v.store)).toEqual(allowed ? [queueStore] : []);
+    if (!allowed)
       expect(result.skipped).toMatchObject([{ store: queueStore, reason: "held", heldBy: "other" }]);
   },
 );

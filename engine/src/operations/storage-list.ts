@@ -71,7 +71,7 @@ export const unusedAppVolumes = Effect.fn("AppStorage.unusedVolumes")(function* 
     readOwnership !== undefined &&
     plan.identity?.dataRoot !== undefined &&
     volumes.some(({ labels }) => labels?.[LANDO_DATA_ROOT_LABEL] === undefined)
-      ? adoptionReceiptsFromSummary(yield* readOwnership(plan.provider, plan.root))
+      ? yield* adoptionReceiptsFromSummary(yield* readOwnership(plan.provider, plan.root), provider)
       : [];
   const matches = unusedAppVolumeMatcher(plan, receipts);
   const root = planAppIdentity(plan).appRoot;

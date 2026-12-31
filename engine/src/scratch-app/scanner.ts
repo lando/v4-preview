@@ -109,7 +109,7 @@ export class ScratchResourceScanner extends Context.Service<
         currentDataRoot.pipe(Effect.provideService(PathsService, paths.value)),
       );
       const owns = Effect.fnUntraced(function* (target: {
-        readonly provider: ProviderId;
+        readonly provider: RuntimeProviderShape;
         readonly appRoot?: AbsolutePath | undefined;
         readonly app: string;
         readonly native: Parameters<typeof decideDataRootOwnership>[0];
@@ -118,11 +118,12 @@ export class ScratchResourceScanner extends Context.Service<
         const { native, appRoot, provider, app } = target;
         const summary =
           native.labels?.[LANDO_DATA_ROOT_LABEL] === undefined && appRoot !== undefined
-            ? yield* registry.resourceOwnership?.(provider, appRoot) ?? Effect.succeed(undefined)
+            ? yield* registry.resourceOwnership?.(ProviderId.make(provider.id), appRoot) ??
+                Effect.succeed(undefined)
             : undefined;
-        const receipts = adoptionReceiptsFromSummary(summary).filter(
+        const receipts = (yield* adoptionReceiptsFromSummary(summary, provider)).filter(
           (receipt) =>
-            receipt.appRoot === appRoot && receipt.providerId === provider && receipt.appId === app,
+            receipt.appRoot === appRoot && receipt.providerId === provider.id && receipt.appId === app,
         );
         return decideDataRootOwnership(native, { dataRoot, receipts }) === "owned";
       });
@@ -133,7 +134,7 @@ export class ScratchResourceScanner extends Context.Service<
               scratchIdFromLabels(service.labels, String(service.app)) === undefined
                 ? Effect.succeed(false)
                 : owns({
-                    provider: service.providerId,
+                    provider,
                     appRoot: service.appRoot,
                     app: service.app,
                     native: {
@@ -153,7 +154,7 @@ export class ScratchResourceScanner extends Context.Service<
               scratchIdFromLabels(volume.labels) === undefined
                 ? Effect.succeed(false)
                 : owns({
-                    provider: ProviderId.make(provider.id),
+                    provider,
                     appRoot: volume.identity?.ownerRoot,
                     app: volume.ref.app,
                     native: {

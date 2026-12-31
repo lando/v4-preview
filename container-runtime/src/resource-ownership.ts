@@ -30,7 +30,6 @@ import {
   RESOURCE_OWNERSHIP_NAMESPACE,
   RESOURCE_OWNERSHIP_VERSION,
   type ResourceInventory,
-  inventoryAdoptions,
   inventoryResources,
   ownershipFailure,
   resourcesForPlan,
@@ -344,7 +343,10 @@ export const resourceOwnershipSummary = (
   inventory: ResourceInventory | undefined,
 ): ResourceOwnership | undefined => {
   const resources = inventoryResources(inventory);
-  const adoptions = inventoryAdoptions(inventory);
+  const adoptions =
+    inventory?.groups.flatMap(({ engine, adoptions }) =>
+      (adoptions ?? []).map((batch) => ({ engine, receipts: batch.receipts })),
+    ) ?? [];
   return inventory === undefined ||
     (resources.length === 0 && !adoptions.some((batch) => batch.receipts.length > 0))
     ? undefined
@@ -374,6 +376,7 @@ export const resourceOwnershipSummary = (
               nativeName: receipt.nativeName,
               appId: receipt.appId,
               dataRoot: receipt.dataRoot,
+              ...(batch.engine === undefined ? {} : { engineFingerprint: batch.engine.fingerprint }),
               ...(receipt.kind === "volume"
                 ? receipt.volumeInstance === undefined
                   ? {}

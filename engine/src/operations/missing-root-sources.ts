@@ -1,4 +1,4 @@
-import { type AdoptionReceipt, adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import { type AdoptionReceipt, adoptionReceiptHints } from "@lando/container-runtime/native-ownership";
 import { isGlobalScopedVolume, volumeClassFromLabels } from "@lando/container-runtime/volume-classes";
 import { isPathWithin } from "@lando/paths";
 import { AbsolutePath, AppId, ProviderId, appIdentityKey } from "@lando/sdk/schema";
@@ -116,7 +116,7 @@ export const readRootInventories = Effect.fnUntraced(function* (
             remediation: `Resolve the resource ownership inventory read failure. ${ownership.failure.remediation}`,
           });
         } else {
-          receipts.push(...adoptionReceiptsFromSummary(ownership.success));
+          receipts.push(...adoptionReceiptHints(ownership.success));
         }
       }
     }

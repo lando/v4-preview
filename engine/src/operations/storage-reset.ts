@@ -55,7 +55,10 @@ const proofRefusal = (plan: AppPlanBase, entry: SelectedStore, detail: string): 
 export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
   readonly plan: AppPlanBase;
   readonly store: DataStorePlan;
-  readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume">;
+  readonly provider: Pick<
+    RuntimeProviderShape,
+    "id" | "locateVolume" | "engineIdentity" | "readEngineIdentity"
+  >;
 }): Effect.fn.Return<PlannedVolumeProof, ProviderError> {
   const { plan, store } = input;
   const ref: VolumeRef = { app: planDataId(plan), store: store.name, scope: store.scope };
@@ -73,7 +76,7 @@ export const proveOwnedVolume = Effect.fnUntraced(function* (input: {
   const locator = yield* input.provider.locateVolume(ref);
   const receipts =
     locator.presence === "present" && locator.identity?.origin === "created"
-      ? yield* planAdoptionReceipts(plan, store, locator, input.provider.id)
+      ? yield* planAdoptionReceipts(plan, store, locator, input.provider)
       : [];
   return provePlannedVolume({ plan, store, expected: binding, locator, receipts });
 });
@@ -87,7 +90,10 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
   readonly plan: AppPlanBase;
   readonly applied: AppPlanBase | undefined;
   readonly selection: StorageResetSelection;
-  readonly provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "list" | "volumeHolders">;
+  readonly provider: Pick<
+    RuntimeProviderShape,
+    "id" | "locateVolume" | "list" | "volumeHolders" | "engineIdentity" | "readEngineIdentity"
+  >;
   readonly admitted?: StorageResetProof;
 }): Effect.fn.Return<
   StorageResetPreflight,
@@ -126,7 +132,10 @@ export const preflightStorageReset = Effect.fn("StorageReset.preflight")(functio
     input.plan.identity?.dataRoot !== undefined &&
     serviceRows.some((row) => row.labels?.[LANDO_DATA_ROOT_LABEL] === undefined) &&
     readOwnership !== undefined
-      ? adoptionReceiptsFromSummary(yield* readOwnership(input.plan.provider, input.plan.root))
+      ? yield* adoptionReceiptsFromSummary(
+          yield* readOwnership(input.plan.provider, input.plan.root),
+          input.provider,
+        )
       : [];
   const rows = serviceRows.filter((row) => ownsServiceContainer(input.plan, row, receipts));
   const ownedById = new Map(rows.map((row) => [row.containerId, row]));

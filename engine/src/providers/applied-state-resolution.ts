@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { inventoryProtectsApp, protectedSlotError } from "@lando/container-runtime/applied-state";
 import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
-import { adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import { adoptionReceiptHints, adoptionReceiptsForEngine } from "@lando/container-runtime/native-ownership";
 import type { InventoryGroup } from "@lando/container-runtime/provider-assembly";
 import { isPathWithin } from "@lando/paths";
 import { AppResolveError, AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
@@ -450,7 +450,6 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
   if (selected === undefined || observedProviders.length > 0) {
     // Only a provider that recorded state for this root fails teardown with its status failure;
     // another installed provider that cannot be observed simply contributes no evidence.
-    const receipts = ownershipHints.flatMap(adoptionReceiptsFromSummary);
     const observations = yield* Effect.forEach(observedProviders, (provider) =>
       runtimeEvidence(
         provider,
@@ -458,14 +457,25 @@ const collectEvidence = Effect.fn("RuntimeProviderRegistry.collectEvidence")(fun
         { includeUnplanned: true },
         teardown && selected === undefined && ownershipHints.some((hint) => hint.providerId === provider.id),
       ).pipe(
-        Effect.map((snapshot) =>
-          dataRoot === undefined
-            ? snapshot
-            : scopeRuntimeSnapshot(
-                snapshot,
-                dataRoot,
-                receipts.filter((receipt) => receipt.providerId === provider.id),
-              ),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (snapshot) {
+            if (dataRoot === undefined || snapshot.runtimeObservation.state !== "running") return snapshot;
+            const summaries = ownershipHints.filter((hint) => hint.providerId === provider.id);
+            if (
+              !teardown ||
+              !summaries.some(({ members }) => members?.some(({ dataRoot }) => dataRoot !== undefined))
+            )
+              return scopeRuntimeSnapshot(snapshot, dataRoot, summaries.flatMap(adoptionReceiptHints));
+            const observation = {
+              current: yield* provider.readEngineIdentity ?? Effect.succeed(undefined),
+              requiresMarker: yield* provider.requiresStorageMarker ?? Effect.succeed(false),
+            };
+            return scopeRuntimeSnapshot(
+              snapshot,
+              dataRoot,
+              summaries.flatMap((summary) => adoptionReceiptsForEngine(summary, observation)),
+            );
+          }),
         ),
         Effect.result,
       ),

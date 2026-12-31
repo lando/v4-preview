@@ -109,9 +109,6 @@ export const groupIsEmpty = (group: InventoryGroup): boolean =>
 
 export const inventoryResources = (inventory: ResourceInventory | undefined): OwnedResource[] =>
   inventory?.groups.flatMap((group) => group.resources) ?? [];
-export const inventoryAdoptions = (inventory: ResourceInventory | undefined): AdoptionBatch[] =>
-  inventory?.groups.flatMap((group) => group.adoptions ?? []) ?? [];
-
 const OWNERSHIP_REMEDIATION = "Repair the provider plugin state and retry cleanup before starting this app.";
 
 /** Map ownership store failures; keep upgrade remediation for newer envelopes. */

@@ -192,7 +192,11 @@ export const resolveGlobalStopSelection = Effect.fn("GlobalApp.resolveStopSelect
   const observed = online
     ? yield* resolved.provider.list({ app: evidence.plan.id, includeUnplanned: true })
     : [];
-  const receipts = (evidence.ownership ?? []).flatMap(adoptionReceiptsFromSummary);
+  const receipts = online
+    ? (yield* Effect.forEach(evidence.ownership ?? [], (summary) =>
+        adoptionReceiptsFromSummary(summary, resolved.provider),
+      )).flat()
+    : [];
   const owned = observed.filter(
     (service) =>
       service.app === evidence.plan.id &&

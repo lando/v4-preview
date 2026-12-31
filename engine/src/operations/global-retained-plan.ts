@@ -93,8 +93,9 @@ export const retireGlobalReplacement = Effect.fn("GlobalApp.retireReplacement")(
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   const receipts =
     adopting && Option.isSome(registry)
-      ? adoptionReceiptsFromSummary(
+      ? yield* adoptionReceiptsFromSummary(
           yield* registry.value.resourceOwnership?.(prior.provider, prior.root) ?? Effect.succeed(undefined),
+          provider,
         )
       : [];
   const cleanup = retained.filter(({ name }) =>
@@ -152,9 +153,10 @@ export const reconcileGlobalSiblings = Effect.fn("GlobalApp.reconcileSiblings")(
   const receipts =
     dataRoot === undefined
       ? []
-      : adoptionReceiptsFromSummary(
+      : (yield* adoptionReceiptsFromSummary(
           yield* registry.resourceOwnership?.(desired.provider, desired.root) ?? Effect.succeed(undefined),
-        ).filter(
+          provider,
+        )).filter(
           (receipt) =>
             receipt.providerId === desired.provider &&
             receipt.appRoot === desired.root &&
