@@ -23,6 +23,7 @@ import { Effect, type Option, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { resolveAgentEnvForwardAllowlist } from "../config/agent-env-policy.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
+import { preflightEnvironment } from "../execution/environment-preflight.ts";
 import { type ResolvedAppTarget, loadUserLandofileAt, planExistingApp } from "../landofile/app-resolution.ts";
 import { requireOwningEngine } from "../providers/app-placement.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
@@ -180,6 +181,7 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   options: ExecAppRuntimeOptions,
   appTarget?: ResolvedAppTarget,
 ): Effect.fn.Return<ExecAppResult, ExecAppError, ExecAppServices> {
+  yield* preflightEnvironment(options.env);
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
 

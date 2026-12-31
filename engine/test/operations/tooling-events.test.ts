@@ -5,12 +5,13 @@ import { basename, dirname, join } from "node:path";
 import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { ExecutionPolicyError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
   AppPlan,
   type CurrentExecutableAppPlan,
+  type Environment,
   type EventStep,
   GlobalConfig,
   type LandofileEvents,
@@ -28,6 +29,8 @@ import {
   LandofileService,
   ProcessRunner,
   RuntimeProviderRegistry,
+  SecretStore,
+  type SecretStoreShape,
   ShellRunner,
   StreamFrameSink,
   type StreamFrameSinkFrame,
@@ -63,6 +66,7 @@ import {
   ProjectApprovalPrompt,
   projectApprovalLayer,
 } from "../../src/project-approval/authorize.ts";
+import * as EnvironmentResolver from "../../src/services/environment-value-resolver.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
@@ -109,6 +113,7 @@ const promptedApproval = (prompts: string[]) => {
 
 const harness = (input: {
   readonly inertProcess?: boolean;
+  readonly secretStore?: SecretStoreShape;
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
   readonly provenance?: ToolingProvenance;
   readonly events?: LandofileEvents;
@@ -141,7 +146,18 @@ const harness = (input: {
   const frames: StreamFrameSinkFrame[] = [];
   const selections: string[] = [];
   const redaction = makeRedactionService();
-  const resolverLayer = testEnvironmentResolverLayerFor(redaction);
+  const inspections: string[] = [];
+  const resolverLayer =
+    input.secretStore === undefined
+      ? testEnvironmentResolverLayerFor(redaction)
+      : EnvironmentResolver.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(SecretStore, input.secretStore),
+              Layer.succeed(RedactionService, redaction),
+            ),
+          ),
+        );
   const basePlan: CurrentExecutableAppPlan = makeExecutableAppPlanFixture({
     id: AppId.make("tooling-events"),
     name: "tooling-events",
@@ -172,7 +188,11 @@ const harness = (input: {
     ...TestRuntimeProvider,
     execStream: (_target: ExecTarget, spec: CommandSpec) =>
       Stream.make({ exitCode: record(executedLabel(spec.command, "exec")) }),
-    readContainerSecrets: () => Effect.sync(() => containerHolding(input.appSecrets?.(executed) ?? [])),
+    readContainerSecrets: () =>
+      Effect.sync(() => {
+        inspections.push("container secrets");
+        return containerHolding(input.appSecrets?.(executed) ?? []);
+      }),
     exec: (_target: ExecTarget, spec: CommandSpec) =>
       Effect.sync(() => {
         const exitCode = record(executedLabel(spec.command, "exec"));
@@ -321,6 +341,7 @@ const harness = (input: {
     targets,
     frames,
     selections,
+    inspections,
     plan,
     captured: Effect.gen(function* () {
       const context = yield* Layer.build(Layer.mergeAll(layer, sink, canonical));
@@ -1055,4 +1076,155 @@ test.each([
   if (mode === "argv") expect(decisions[0]).toBe("host-argv");
   else if (mode === "allow" || mode === "deep-allow") expect(decisions[0]).toBe("host-shell");
   else expect(decisions).toEqual([]);
+});
+
+const countingStore = (reads: string[]): SecretStoreShape => ({
+  id: "fixture",
+  get: (reference) =>
+    Effect.sync(() => {
+      reads.push(reference);
+      return "synthetic-sentinel";
+    }),
+  has: () => Effect.die("unexpected fixture store probe"),
+  list: Effect.die("unexpected fixture store enumeration"),
+});
+
+test.each(["tooling", "exec"] as const)(
+  "known invocation environment admission for captured App %s",
+  async (receiver) => {
+    const prompts: string[] = [];
+    const storeReads: string[] = [];
+    const h = harness({
+      inertProcess: true,
+      tooling: { build: { service: "web", cmd: "fixture-body" } },
+      approval: promptedApproval(prompts),
+      secretStore: countingStore(storeReads),
+    });
+    const env: Environment = {
+      FIRST: { _tag: "BoundText", parts: ["fixture:", { reference: "FIXTURE_FIRST", encoding: "raw" }] },
+      SECOND: { _tag: "SecretRef", reference: "FIXTURE_SECOND" },
+    };
+    const denied = new ExecutionPolicyError({
+      message: "Fixture denied.",
+      remediation: "Use a permitted fixture.",
+    });
+    const closed = new ExecutionSessionClosedError({
+      message: "Fixture closed.",
+      remediation: "Open a fixture.",
+    });
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* h.captured;
+          const run =
+            receiver === "tooling"
+              ? handle.tooling("build", { env }).pipe(Effect.asVoid)
+              : handle.exec({ command: ["fixture-body"], env }).pipe(Effect.asVoid);
+          const counts = () => ({
+            prompts: prompts.length,
+            selections: h.selections.length,
+            inspections: h.inspections.length,
+            executed: h.executed.length,
+            storeReads: storeReads.length,
+          });
+
+          yield* run.pipe(Effect.provideService(ExecutionAdmission, { authorizeSecret: () => Effect.void }));
+          expect(h.selections.length).toBeGreaterThan(0);
+          expect(h.executed).toHaveLength(1);
+          expect(storeReads).toEqual(["FIXTURE_FIRST", "FIXTURE_SECOND"]);
+          const warm = counts();
+
+          for (const [refused, stopAt] of [
+            [denied, "FIXTURE_FIRST"],
+            [closed, "FIXTURE_SECOND"],
+          ] as const) {
+            const decisions: string[] = [];
+            const exit = yield* run.pipe(
+              Effect.provideService(ExecutionAdmission, {
+                authorizeSecret: (reference) =>
+                  Effect.suspend(() => {
+                    decisions.push(reference);
+                    return reference === stopAt ? Effect.fail(refused) : Effect.void;
+                  }),
+              }),
+              Effect.exit,
+            );
+            expect(Exit.isFailure(exit) && Cause.findErrorOption(exit.cause)).toEqual(Option.some(refused));
+            expect(decisions).toEqual(
+              stopAt === "FIXTURE_FIRST" ? ["FIXTURE_FIRST"] : ["FIXTURE_FIRST", "FIXTURE_SECOND"],
+            );
+            expect(counts()).toEqual(warm);
+          }
+
+          // Approval of the batch cannot replace the resolver's live check.
+          const revoked = yield* run.pipe(
+            Effect.provideService(ExecutionAdmission, {
+              authorizeSecret: () =>
+                h.selections.length === warm.selections ? Effect.void : Effect.fail(denied),
+            }),
+            Effect.exit,
+          );
+          expect(Exit.isFailure(revoked) && Cause.findErrorOption(revoked.cause)).toEqual(
+            Option.some(denied),
+          );
+          expect(h.executed).toHaveLength(1);
+          expect(storeReads).toHaveLength(warm.storeReads);
+
+          yield* run;
+          expect(h.executed).toHaveLength(2);
+          expect(storeReads.length).toBeGreaterThan(warm.storeReads);
+        }),
+      ),
+    );
+  },
+);
+
+test("known step environment admission precedes the first command and respects overrides", async () => {
+  const prompts: string[] = [];
+  const decisions: string[] = [];
+  const storeReads: string[] = [];
+  const h = harness({
+    inertProcess: true,
+    secretStore: countingStore(storeReads),
+    approval: promptedApproval(prompts),
+    events: { "post-build": [{ service: ":host", cmd: "fixture-after" }] },
+    tooling: {
+      build: {
+        service: "web",
+        env: { VALUE: "${secret:FIXTURE_SHADOWED}" },
+        cmds: [
+          { cmd: "fixture-first", env: { VALUE: "literal" } },
+          { cmd: "fixture-second", env: { VALUE: "${secret:FIXTURE_STEP}" } },
+        ],
+      },
+    },
+  });
+  const denied = new ExecutionPolicyError({
+    message: "Fixture denied.",
+    remediation: "Use a permitted fixture.",
+  });
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* h.captured;
+        const exit = yield* Effect.exit(handle.tooling("build"));
+        expect(Exit.isFailure(exit) && Cause.findErrorOption(exit.cause)).toEqual(Option.some(denied));
+        expect(decisions).toEqual(["FIXTURE_STEP"]);
+        expect([prompts, h.selections, h.inspections, h.executed]).toEqual([[], [], [], []]);
+        yield* handle.tooling("build", { env: { VALUE: "override" } });
+        expect(h.executed).toEqual(["fixture-first", "fixture-second", "fixture-after"]);
+        expect(prompts).toHaveLength(1);
+        expect(storeReads).toEqual([]);
+        expect(decisions).toEqual(["FIXTURE_STEP"]);
+      }),
+    ).pipe(
+      Effect.provideService(ExecutionAdmission, {
+        preflightHost: () => Effect.void,
+        authorizeSecret: (reference) => {
+          decisions.push(reference);
+          return Effect.fail(denied);
+        },
+      }),
+    ),
+  );
 });
