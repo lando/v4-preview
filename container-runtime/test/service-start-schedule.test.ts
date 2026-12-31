@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { mergeFailure } from "@lando/sdk/command-result";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import {
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  ProviderUnavailableError,
+} from "@lando/sdk/errors";
 import {
   AbsolutePath,
   AppId,
@@ -683,6 +687,33 @@ describe("runServiceStartSchedule", () => {
     // Then
     expect(result).toEqual({ _tag: "Settled", changed: true, blocked: [] });
   });
+
+  for (const denial of [
+    new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." }),
+    new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." }),
+  ]) {
+    test(`${denial._tag} on an optional dependency stops its consumer`, async () => {
+      const plan = planOf([
+        service("db"),
+        service("cache", { dependsOn: [dependency("db", "service_started", false)] }),
+      ]);
+      const calls: string[] = [];
+      const outcome = await Effect.runPromise(
+        Effect.flip(
+          runServiceStartSchedule(plan, {
+            ...recordingHandlers(calls),
+            startService: (target) =>
+              Effect.suspend(() => {
+                calls.push(target.name);
+                return Effect.fail(denial);
+              }),
+          }),
+        ),
+      );
+      expect(outcome).toBe(denial);
+      expect(calls).toEqual(["db"]);
+    });
+  }
 
   test("optional start failure retains without cleanup and still starts its dependent", async () => {
     // Given

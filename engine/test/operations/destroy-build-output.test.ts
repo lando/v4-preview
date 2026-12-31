@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
-import { ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
+import { ExecutionSessionClosedError, ProviderUnavailableError, StateStoreError } from "@lando/sdk/errors";
 import { AbsolutePath, ProviderId, ServiceName } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
@@ -327,3 +327,37 @@ test.each([false, true])(
     );
   },
 );
+
+test("a closed session stops authored post-destroy work after a post-stop refusal", async () => {
+  const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a new session." });
+  const hooked = withAuthoredProjectEvents(appliedPlan, {
+    "post-stop": [{ lando: "app:info", ignoreError: true }],
+    "post-destroy": [{ lando: "app:logs" }],
+  });
+  const harness = makeAppliedHarness({ plannedApp: hooked, appliedPlans: [hooked] });
+  const commands: string[] = [];
+  const result = await Effect.runPromise(
+    destroyAppForTarget(
+      { volumes: true, yes: true },
+      {
+        plan: hooked,
+        root: hooked.root,
+        app: { kind: "user", id: hooked.id, root: hooked.root },
+        landofile: literalTestLandofile({ name: hooked.name, services: {} }, hooked.root),
+      },
+    ).pipe(
+      Effect.provideService(EventCommandExecutor, {
+        run: ({ command }) => {
+          commands.push(command);
+          return Effect.fail(closed);
+        },
+      }),
+      Effect.provide(harness.layer),
+      Effect.provide(BunFileSystem.layer),
+      Effect.flip,
+    ),
+  );
+  expect(result).toBe(closed);
+  expect(commands).toEqual(["app:info"]);
+  expect(harness.events.some((event) => event._tag === "post-destroy")).toBe(true);
+});

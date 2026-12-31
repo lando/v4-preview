@@ -8,9 +8,11 @@ import {
   ToolingCompileError,
 } from "@lando/sdk/errors";
 import { type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
+import { type AdmissionError, isAdmissionError } from "../execution/admission.ts";
 
 export type EventBoundaryError = LandofileEventInvocationDepthError | LandofileEventLifecycleReentryError;
 export type EventRuntimeError =
+  | AdmissionError
   | EventBoundaryError
   | LandofileEventStepFailedError
   | HostApprovalRequiredError;
@@ -21,6 +23,7 @@ export const isEventBoundaryError = (error: unknown): error is EventBoundaryErro
 export const isEventRuntimeError = (error: unknown): error is EventRuntimeError =>
   isEventBoundaryError(error) ||
   error instanceof LandofileEventStepFailedError ||
+  isAdmissionError(error) ||
   error instanceof HostApprovalRequiredError;
 
 /** Stable reasons on located issues for refused public route-fact reads. */
@@ -50,6 +53,7 @@ export const markInvocationRefusal = <A extends object>(error: A): A => {
  */
 export const isInvocationRefusal = (error: unknown): boolean =>
   error instanceof AppliedStateVersionError ||
+  isAdmissionError(error) ||
   error instanceof HostApprovalRequiredError ||
   (typeof error === "object" && error !== null && invocationRefusals.has(error));
 

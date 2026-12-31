@@ -10,6 +10,7 @@ import {
   unscopedFailureReason,
   withDeadline,
 } from "@lando/sdk/command-result";
+import type { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import {
   EnvironmentValueResolutionError,
   PlanReplanRequiredError,
@@ -248,7 +249,7 @@ import { startObservation } from "./start-observation.ts";
 export { scratchLabelsForPlan } from "../labels.ts";
 
 type EventPublisher = Pick<Context.Service.Shape<typeof EventService>, "publish">;
-type BringUpError = ProviderError;
+type BringUpError = ProviderError | ExecutionPolicyError | ExecutionSessionClosedError;
 
 /**
  * Neutral fallback used whenever a host has not installed a provider-specific
@@ -318,7 +319,7 @@ interface StartResult {
     readonly dependency: ServiceName;
     readonly error: ServiceStartError;
   };
-  readonly continuationCause?: Cause.Cause<ProviderError>;
+  readonly continuationCause?: Cause.Cause<BringUpError>;
   readonly startFailure?: StartFailure;
 }
 
@@ -379,7 +380,7 @@ export interface BringUpOptions {
     readonly service: ServicePlan;
     readonly ref: string;
     readonly force: boolean;
-  }) => Effect.Effect<string | undefined, BringUpError>;
+  }) => Effect.Effect<string | undefined, ProviderError>;
   readonly eventService?: EventPublisher;
   readonly retryCreateOnMissingImage?: boolean;
   readonly signal?: AbortSignal;
@@ -435,7 +436,7 @@ const prepareCreationEnvironment = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   plan: AppPlanBase,
   service: ServicePlan,
-): Effect.fn.Return<Readonly<Record<string, string>>, ProviderError> {
+): Effect.fn.Return<Readonly<Record<string, string>>, BringUpError> {
   const prepared = deps.creationEnvironments.get(service.name);
   if (prepared !== undefined) return prepared;
   yield* creationEligibility(plan, service);
@@ -456,7 +457,7 @@ const prepareCreationEnvironment = Effect.fnUntraced(function* (
 const prepareSecretFiles = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   service: ServicePlan,
-): Effect.fn.Return<ReadonlyArray<ResolvedSecretFile>, ProviderError> {
+): Effect.fn.Return<ReadonlyArray<ResolvedSecretFile>, BringUpError> {
   if (!hasSecretFiles(service)) return [];
   const prepared = deps.secretFiles.get(service.name);
   if (prepared !== undefined) return prepared;
@@ -480,7 +481,7 @@ const secretFilesChanged = Effect.fnUntraced(function* (
   deps: BringUpDeps,
   service: ServicePlan,
   inspected: InspectedContainer,
-): Effect.fn.Return<boolean, ProviderError> {
+): Effect.fn.Return<boolean, BringUpError> {
   if (!hasSecretFiles(service) || !inspected.exists || inspected.running) return false;
   if (isUnstartedServiceContainer(inspected.body)) return false;
   const id = containerIdOf(inspected.body);
@@ -705,7 +706,7 @@ const serviceChangeReads = (
   deps: BringUpDeps,
   plan: AppPlanBase,
   inspect: (service: ServicePlan) => Effect.Effect<InspectedContainer, ProviderError>,
-): ServiceChangeReads<ProviderError> => ({
+): ServiceChangeReads<BringUpError> => ({
   plan,
   reconcile: deps.options.reconcile === true,
   afterStop: false,
@@ -1142,7 +1143,7 @@ const identityFromCreateResponse = (
   service: ServicePlan,
   name: string,
   response: EngineHttpResponse,
-): Effect.Effect<string | undefined, BringUpError> => {
+): Effect.Effect<string | undefined, ProviderError> => {
   if (response.status === 201 || response.status === 200) {
     return Effect.succeed(parseCreateResponseId(response.body));
   }
@@ -1209,7 +1210,7 @@ const createContainer = Effect.fnUntraced(function* (
   service: ServicePlan,
   name: string,
   endpoints: ReadonlyArray<EndpointPlan>,
-  reassign: (exclude: ReadonlySet<number>) => Effect.Effect<ReadonlyArray<EndpointPlan>, BringUpError>,
+  reassign: (exclude: ReadonlySet<number>) => Effect.Effect<ReadonlyArray<EndpointPlan>, ProviderError>,
   prepared?: PreparedServiceImage,
 ): Effect.fn.Return<CreateContainerResult, BringUpError> {
   yield* prepareCreationEnvironment(deps, plan, service);
@@ -1329,7 +1330,7 @@ const connectNetwork = (
   service: ServicePlan,
   name: string,
   attachment: ServiceNetworkAttachment,
-): Effect.Effect<void, BringUpError> =>
+): Effect.Effect<void, ProviderError> =>
   request(
     deps,
     networkConnectRequest(deps.networkIds.get(attachment.name) ?? attachment.name, name, attachment.aliases),
@@ -1348,7 +1349,7 @@ const connectNetwork = (
     ),
   );
 
-const startContainer = (deps: BringUpDeps, name: string): Effect.Effect<EngineHttpResponse, BringUpError> =>
+const startContainer = (deps: BringUpDeps, name: string): Effect.Effect<EngineHttpResponse, ProviderError> =>
   request(deps, { method: "POST", path: `/containers/${encodeURIComponent(name)}/start` });
 
 /**
@@ -1362,7 +1363,7 @@ const stopForReplacement = Effect.fnUntraced(function* (
   service: ServicePlan,
   containerId: string,
   grace: StopGrace,
-): Effect.fn.Return<void, BringUpError> {
+): Effect.fn.Return<void, ProviderError> {
   const attempt = yield* attemptStop(
     {
       appId: plan.id,
@@ -1480,7 +1481,7 @@ const startService = Effect.fnUntraced(function* (
   beforeStart: {
     readonly inspected: InspectedContainer | undefined;
     /** Gates and continues dependencies before an actual start; a result means do not start. */
-    readonly continueDependencies: Effect.Effect<StartResult | undefined, ProviderError>;
+    readonly continueDependencies: Effect.Effect<StartResult | undefined, BringUpError>;
   },
 ): Effect.fn.Return<StartResult, BringUpError> {
   const name = containerName(plan, service);
@@ -2245,7 +2246,7 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
     readonly sanitize?: ((plan: AppPlanBase) => AppPlanBase) | undefined;
   },
   preview: Omit<PreviewApplyOptions, "reconcile">,
-): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, ProviderError> {
+): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>>, BringUpError> {
   const { api } = options;
   if (api?.request === undefined) return yield* missingApi(options.ctx, "previewApply");
   const { sanitize = (recorded) => recorded } = options;
@@ -2278,7 +2279,7 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       ? []
       : changedCreateSettings({ plan: applied, service: before }, { plan: desired, service: after });
   };
-  const decided = yield* decideServiceChanges<ProviderError>({
+  const decided = yield* decideServiceChanges<BringUpError>({
     ...reads,
     afterStop,
     openFacts,
@@ -2339,16 +2340,14 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
       if (rereads) uncompared.add(service.name);
       return [];
     }),
-    secretFilesChanged: Effect.fnUntraced(
-      function* (service, inspected) {
-        if (!hasSecretFiles(service)) return false;
-        const files = yield* resolveSecretFiles?.(service) ?? Effect.succeed(undefined);
-        if (files === undefined) return undefined;
-        deps.secretFiles.set(service.name, files);
-        return yield* secretFilesChanged(deps, service, inspected);
-      },
-      Effect.catch(() => Effect.succeed(undefined)),
-    ),
+    secretFilesChanged: Effect.fnUntraced(function* (service, inspected) {
+      if (!hasSecretFiles(service)) return false;
+      const files = yield* resolveSecretFiles?.(service) ?? Effect.succeed(undefined);
+      if (files === undefined) return undefined;
+      deps.secretFiles.set(service.name, files);
+      // Only the provider's inspection is best effort. A resolver refusal must abort preview.
+      return yield* secretFilesChanged(deps, service, inspected).pipe(Effect.orElseSucceed(() => undefined));
+    }),
     openStartFacts: (service, inspected) =>
       Effect.map(assignedHostPortTaken(deps, service, inspected), (taken) =>
         taken ? (["host-port"] as const) : [],
@@ -2366,7 +2365,7 @@ export const previewBringUp = Effect.fn("RuntimeProvider.previewBringUp")(functi
 export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
   logicalPlan: AppPlanBase,
   options: BringUpOptions,
-): Effect.fn.Return<ApplyResult, ProviderError> {
+): Effect.fn.Return<ApplyResult, BringUpError> {
   const barrier = yield* seedBarrierFor(logicalPlan, options.ctx.providerId);
   yield* validateHealthcheckExecution(logicalPlan, options.executeReadinessAttempt);
   yield* validateServiceCreates(logicalPlan, options.dialect ?? libpodLifecycleDialect);
@@ -2506,7 +2505,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       ? plan
       : { ...plan, services: { ...options.completionPlan.services, ...plan.services } };
   const { activationServices } = options;
-  const result = yield* runServiceStartSchedule(scheduledPlan, {
+  const result = yield* runServiceStartSchedule<BringUpError, never>(scheduledPlan, {
     ...(activationServices === undefined
       ? {}
       : {
@@ -2538,7 +2537,7 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
       const started = yield* startService(deps, plan, plan.services[service.name] ?? service, {
         inspected: jobConsumers.has(service.name) ? decided?.get(service.name)?.inspected : undefined,
         continueDependencies: interruptOnAbort(
-          Effect.gen(function* (): Effect.fn.Return<StartResult | undefined, ProviderError> {
+          Effect.gen(function* (): Effect.fn.Return<StartResult | undefined, BringUpError> {
             const admission = yield* admit;
             if (admission._tag === "Blocked") return { changed: false, gateBlocked: true };
             const continuation = options.continueHealthyDependency;
@@ -2568,7 +2567,9 @@ export const bringUp = Effect.fn("RuntimeProvider.bringUp")(function* (
           options.signal,
         ),
       }).pipe(
-        Effect.catch((error) => (options.signal?.aborted === true ? Effect.interrupt : Effect.fail(error))),
+        Effect.catchCause((cause) =>
+          options.signal?.aborted === true ? Effect.interrupt : Effect.failCause(cause),
+        ),
       );
       if (started.startedIdentity !== undefined) {
         startedIds.set(service.name, started.startedIdentity);
@@ -3001,7 +3002,7 @@ export const prepareEphemeralServiceRun = Effect.fn("RuntimeProvider.prepareEphe
   options: BringUpOptions,
 ): Effect.fn.Return<
   { readonly spec: EphemeralRunSpec; readonly create: ServiceRunCreate },
-  ProviderError,
+  BringUpError,
   Scope.Scope
 > {
   const api = options.api;

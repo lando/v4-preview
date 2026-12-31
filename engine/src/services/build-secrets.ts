@@ -7,7 +7,8 @@ import {
 } from "@lando/sdk/errors";
 import type { AppPlanBase, ServicePlan } from "@lando/sdk/schema";
 import type { EnvironmentValueResolver, ResolvedBuildSecret } from "@lando/sdk/services";
-import { type Context, Effect, Option, Scope } from "effect";
+import { Cause, type Context, Effect, Option, Result, Scope } from "effect";
+import { type AdmissionError, admissionAwareResult, hasAdmissionFailure } from "../execution/admission.ts";
 import { recheckProjectExposure } from "../project-approval/exposure.ts";
 import { unavailableSecrets } from "./needed-secrets.ts";
 
@@ -17,7 +18,11 @@ export type BuildSecretSource = (
   service: ServicePlan,
 ) => Effect.Effect<
   ReadonlyArray<ResolvedBuildSecret>,
-  SecretStoreError | EnvironmentValueResolutionError | HostApprovalRequiredError | ProviderInternalError
+  | AdmissionError
+  | SecretStoreError
+  | EnvironmentValueResolutionError
+  | HostApprovalRequiredError
+  | ProviderInternalError
 >;
 
 export interface BuildSecrets {
@@ -25,7 +30,7 @@ export interface BuildSecrets {
   /** Everything the builds of `services`, and any that already failed, cannot get; or `undefined`. */
   readonly unavailable: (
     services: ReadonlyArray<ServicePlan>,
-  ) => Effect.Effect<SecretStoreError | SecretsUnavailableError | undefined>;
+  ) => Effect.Effect<SecretStoreError | SecretsUnavailableError | undefined, AdmissionError>;
 }
 
 /** One resolver session for every image an operation builds, opened by the first that needs it. */
@@ -55,7 +60,13 @@ export const openBuildSecrets = Effect.fnUntraced(function* (
         ? Effect.succeed([])
         : Effect.flatMap(session, ({ resolveBuildSecrets }) =>
             resolveBuildSecrets(resolvedPlan, service),
-          ).pipe(Effect.tapError(() => Effect.sync(() => failed.push(service)))),
+          ).pipe(
+            Effect.tapCause((cause) =>
+              Cause.hasFails(cause) && !hasAdmissionFailure(cause)
+                ? Effect.sync(() => failed.push(service))
+                : Effect.void,
+            ),
+          ),
     unavailable: (services) =>
       session.pipe(
         Effect.flatMap((opened) =>
@@ -65,7 +76,8 @@ export const openBuildSecrets = Effect.fnUntraced(function* (
             [...services, ...failed].map((service) => ({ service, build: true })),
           ),
         ),
-        Effect.orElseSucceed(() => undefined),
+        admissionAwareResult,
+        Effect.map((result) => Result.getOrElse(result, () => undefined)),
       ),
   } satisfies BuildSecrets;
 });

@@ -1,9 +1,35 @@
 import { hostPathIsAbsolute } from "@lando/paths/host-directory";
-import { ExecutionPolicyError, type ExecutionSessionClosedError } from "@lando/sdk/errors";
+import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
-import { Context, Effect } from "effect";
+import { Cause, Context, Effect, Result } from "effect";
 
-type AdmissionError = ExecutionPolicyError | ExecutionSessionClosedError;
+export type AdmissionError = ExecutionPolicyError | ExecutionSessionClosedError;
+export const isAdmissionError = (error: unknown): error is AdmissionError =>
+  error instanceof ExecutionPolicyError || error instanceof ExecutionSessionClosedError;
+
+export const hasAdmissionFailure = (cause: Cause.Cause<unknown>) =>
+  cause.reasons.some((reason) => Cause.isFailReason(reason) && isAdmissionError(reason.error));
+
+/** A fallback may consume ordinary failures only. Keep every admission refusal,
+ * defect and interruption, even when an ordinary failure was reported first. */
+export const admissionAwareResult = <A, E, R>(
+  probe: Effect.Effect<A, E, R>,
+): Effect.Effect<Result.Result<A, E>, AdmissionError, R> =>
+  probe.pipe(
+    Effect.map(Result.succeed),
+    Effect.catchCause((cause) => {
+      const fatal = cause.reasons.filter(
+        (reason): reason is Cause.Reason<E & AdmissionError> =>
+          !Cause.isFailReason(reason) || isAdmissionError(reason.error),
+      );
+      if (fatal.length > 0) return Effect.failCause(Cause.fromReasons<AdmissionError>(fatal));
+      const error = Cause.findError(cause);
+      return Result.isSuccess(error)
+        ? Effect.succeed(Result.fail(error.success))
+        : Effect.failCause(error.failure);
+    }),
+  );
+
 type HostKind = Extract<ExecutionPolicy["operations"][number], "host-argv" | "host-shell">;
 type HostDecision = (kind: HostKind, cwd: string) => Effect.Effect<string, AdmissionError>;
 

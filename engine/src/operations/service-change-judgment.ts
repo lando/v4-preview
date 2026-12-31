@@ -17,7 +17,8 @@ import {
   type ServiceChangePreview,
   StateStore,
 } from "@lando/sdk/services";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
+import { type AdmissionError, admissionAwareResult } from "../execution/admission.ts";
 import { artifactBuildStoreKey } from "../services/build-artifact-name.ts";
 import { projectArtifacts } from "../services/build-artifact-projection.ts";
 import type { ImageLookupProvider } from "../services/source-artifact.ts";
@@ -114,7 +115,10 @@ export const judgeServiceChanges = Effect.fnUntraced(function* (
       readonly readable?: (service: ServicePlan) => boolean;
     };
   },
-): Effect.fn.Return<Readonly<Record<string, ServiceChangePreview>> | undefined, ProviderError> {
+): Effect.fn.Return<
+  Readonly<Record<string, ServiceChangePreview>> | undefined,
+  ProviderError | AdmissionError
+> {
   if (provider.previewApply === undefined) return undefined;
   const { images, names, open, secretFiles, ...options } = request;
   const judged = filteredPlan(images.plan, names);
@@ -135,9 +139,10 @@ export const judgeServiceChanges = Effect.fnUntraced(function* (
           resolveSecretFiles: (service) =>
             secretFiles.readable?.(service) === false
               ? Effect.succeed(undefined)
-              : secretFiles.session
-                  .resolveSecretFiles(images.plan, service)
-                  .pipe(Effect.orElseSucceed(() => undefined)),
+              : secretFiles.session.resolveSecretFiles(images.plan, service).pipe(
+                  admissionAwareResult,
+                  Effect.map((result) => Result.getOrElse(result, () => undefined)),
+                ),
         }),
     open: Object.fromEntries(
       Object.values(judged.services).map((service) => [service.name, factsOf(service)]),

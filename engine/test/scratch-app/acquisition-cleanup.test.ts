@@ -5,6 +5,7 @@ import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from
 import { failureOutcomeFromCause } from "@lando/sdk/command-result";
 import {
   EventError,
+  ExecutionPolicyError,
   LandofileValidationError,
   ProviderUnavailableError,
   ScratchAppError,
@@ -211,4 +212,15 @@ test("failed scratch acquisition removes private mounts published during start",
       expect(existsSync(privateMountsOwnerDir(root, ownerKey ?? ""))).toBe(false);
     },
   );
+});
+
+test("a denied apply preserves its error and reaps the instance even with keepOnFailure", async () => {
+  const denial = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
+  await withStartupFixture({ apply: () => Effect.fail(denial) }, async ({ layer, entries }) => {
+    const result = await Effect.runPromise(
+      acquire(true).pipe(Effect.scoped, Effect.flip, Effect.provide(layer)),
+    );
+    expect(result).toBe(denial);
+    expect(entries.size).toBe(0);
+  });
 });

@@ -9,6 +9,7 @@ import {
   StateStore,
 } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { isAdmissionError } from "../execution/admission.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { prepareRouteUrlBindings } from "../lifecycle/route-url-bindings.ts";
 import type { PreparedCertificates } from "../lifecycle/service-certificates.ts";
@@ -48,12 +49,14 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
 ) {
   const { id, plan } = request;
   const startFailure = (fallback: string) => (cause: { readonly _tag: string }) =>
-    new ScratchAppError({
-      operation: "start",
-      message: `Unable to start scratch app ${id}.`,
-      cause,
-      remediation: causeRemediation(cause) ?? fallback,
-    });
+    isAdmissionError(cause)
+      ? cause
+      : new ScratchAppError({
+          operation: "start",
+          message: `Unable to start scratch app ${id}.`,
+          cause,
+          remediation: causeRemediation(cause) ?? fallback,
+        });
   const preparedOverlays = request.preparedOverlays ?? (yield* prepareDebuggerOverlay(plan));
   const runtimePlan = projectDebuggerOverlay(plan, preparedOverlays);
   if (request.admitRuntimePlan !== undefined) yield* request.admitRuntimePlan(runtimePlan);
@@ -104,6 +107,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
     }).pipe(
       mapFailures((cause) =>
         // Route publication failures arrive already named as such; only readiness failures remain.
+        isAdmissionError(cause) ||
         cause instanceof AppPlacementError ||
         cause instanceof RouteUrlBindingError ||
         cause instanceof ScratchAppError
@@ -123,6 +127,7 @@ export const applyScratchStartup = Effect.fn("ScratchApp.applyStartup")(function
   ).pipe(
     Effect.provideService(RouterService, services.router),
     mapFailures((cause) =>
+      isAdmissionError(cause) ||
       cause instanceof AppPlacementError ||
       cause instanceof ScratchAppError ||
       cause instanceof RouteUrlBindingError
