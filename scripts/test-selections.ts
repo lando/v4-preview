@@ -639,6 +639,16 @@ export const TEST_SELECTIONS = [
     liveProvider: true,
   },
   {
+    id: "docker-cli-bump",
+    paths: [
+      "plugins/file-sync-mutagen/test/docker-cli-update.test.ts",
+      "plugins/file-sync-mutagen/test/docker-cli-provision.test.ts",
+      "plugins/file-sync-mutagen/test/mutagen-process-client.test.ts",
+      "plugins/file-sync-mutagen/test/windows-app-client.test.ts",
+    ],
+    jobs: [{ workflow: "docker-cli-bump.yml", job: "bump" }],
+  },
+  {
     id: "tomcat-bump",
     paths: [
       "plugins/service-lando/test/tomcat.test.ts",

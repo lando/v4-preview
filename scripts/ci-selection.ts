@@ -146,6 +146,7 @@ export const WINDOWS_APP_PATHS: readonly RegExp[] = [
   /^core\/container-helper\//u,
   /^plugins\/ca-mkcert\/src\//u,
   /^plugins\/file-sync-mutagen\/src\//u,
+  /^plugins\/file-sync-mutagen\/docker-cli-versions\.json$/u,
   /^plugins\/provider-lando\/src\//u,
   /^plugins\/provider-lando\/runtime-bundle-/u,
   /^plugins\/proxy-traefik\/src\//u,

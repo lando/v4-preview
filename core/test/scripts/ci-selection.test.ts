@@ -137,6 +137,8 @@ describe("CI selection", () => {
     "container-runtime/src/podman/exec-transport.ts",
     "plugins/provider-lando/src/setup.ts",
     "plugins/ca-mkcert/src/root.ts",
+    "plugins/file-sync-mutagen/src/docker-cli-pin.json",
+    "plugins/file-sync-mutagen/docker-cli-versions.json",
     "core/container-helper/main.go",
     "engine/src/operations/uninstall.ts",
     "engine/src/subsystems/host-proxy/run-directory.ts",
