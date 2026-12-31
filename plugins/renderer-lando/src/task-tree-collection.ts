@@ -41,6 +41,7 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
   readonly #output: TaskTreeCollectionOutput;
   #selectedParentId: string | undefined;
   #footerVisible = false;
+  #expandedCompletion: TaskTreeViewModel | undefined;
   #sessionCommandId: string | undefined;
 
   constructor(options: TaskTreeViewModelOptions, output: TaskTreeCollectionOutput) {
@@ -78,7 +79,12 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
       if (owner === parentId) this.#taskOwners.delete(taskId);
     }
     if (this.#selectedParentId === parentId) this.#selectedParentId = [...this.#entries.keys()].at(-1);
-    this.#footerVisible = this.#sessionCommandId !== undefined || this.#entries.size > 0;
+    // Removing a quiet tree must not repaint a previous block already in scrollback.
+    const selected = this.#selectedEntry()?.viewModel;
+    this.#footerVisible =
+      this.#sessionCommandId !== undefined ||
+      (selected !== undefined &&
+        (!selected.renderState().tree?.done || selected.expandedTaskId !== undefined));
     return true;
   }
 
@@ -90,7 +96,7 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
       entry.animation.consume(event);
       this.#select(event.parentId);
       this.#footerVisible = true;
-      return { completedLines: [] };
+      return { completedLines: this.takeExpandedCompletion() };
     }
 
     const entry = this.#entryFor(event);
@@ -109,10 +115,23 @@ export class TaskTreeCollection implements TaskTreeInteractionModel {
       this.#footerVisible = true;
       return { completedLines: [] };
     }
-    if (entry === this.#selectedEntry() && entry.viewModel.expandedTaskId === undefined) {
-      this.#footerVisible = this.#entries.size > 1;
+    if (entry === this.#selectedEntry()) {
+      if (entry.viewModel.expandedTaskId !== undefined) {
+        this.#expandedCompletion = entry.viewModel;
+        return { completedLines: [] };
+      }
+      // Previous trees remain available to Tab, but do not keep this block live.
+      this.#footerVisible = false;
     }
     return { completedLines: entry.viewModel.treeFrameLines() };
+  }
+
+  /** Release only the summary when a new tree or shutdown replaces an expanded tail. */
+  takeExpandedCompletion(): ReadonlyArray<string> {
+    const pending = this.#expandedCompletion;
+    this.#expandedCompletion = undefined;
+    pending?.collapse();
+    return pending?.treeFrameLines() ?? [];
   }
 
   frameLines(): ReadonlyArray<string> {

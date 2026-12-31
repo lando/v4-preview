@@ -62,7 +62,7 @@ export const layer = (
       let unsubscribe: (() => void) | undefined;
       let session: TaskTreeSession = idleSession();
       const toolingStatus = createToolingStatusPainter(color, undefined, () => closing);
-      let active: (SessionSubstrate & { readonly dispose: () => void }) | undefined;
+      let active: (SessionSubstrate & { readonly dispose: () => Promise<void> }) | undefined;
       // Fed every event. Those with no live region to paint are narrated as piped output is.
       const ledger = new QuietTreeLedger();
       const line = yield* startLineNarration(io, {
@@ -286,7 +286,9 @@ export const layer = (
               substrate.controller.clearFooter();
             journal.detach(substrate.controller);
             yield* serialized(substrate.transcriptTail.close);
-            substrate.dispose();
+            yield* Effect.promise(() =>
+              substrate.dispose().catch((cause) => recordOpenTuiSubstrateFailure(cause)),
+            );
             yield* Effect.promise(() =>
               substrate.controller.dispose().catch((cause) => recordOpenTuiSubstrateFailure(cause)),
             );
