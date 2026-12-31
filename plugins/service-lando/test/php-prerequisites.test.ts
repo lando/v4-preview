@@ -418,14 +418,14 @@ describe("PHP build downloads and the build key", () => {
 
 describe("PHP extension builds", () => {
   /** Runs the step in the image's shell with stub tools; each `docker-php-ext-install` runs `build`. */
-  const runStep = async (build: string) => {
+  const runStep = async (build: string, query = "printf '%s\\n' unzip=1 apt=2") => {
     const root = await mkdtemp(join(tmpdir(), "lando-php-extensions-"));
     const trace = join(root, "trace");
     try {
       const install = `ext="$2"; echo "start $ext" >> "$TRACE"; ${build}; echo "end $ext" >> "$TRACE"`;
       const scripts = {
         "apt-get": "exit 0",
-        "dpkg-query": "echo unzip=1",
+        "dpkg-query": query,
         nproc: "echo 2",
         "docker-php-source": 'echo "source $1" >> "$TRACE"',
         "docker-php-ext-configure": 'echo "configure $*" >> "$TRACE"',
@@ -445,7 +445,13 @@ describe("PHP extension builds", () => {
         stderr: "pipe",
       });
       const [exit, output] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-      return { exit, output, trace: (await Bun.file(trace).text()).trim().split("\n") };
+      const manifest = Bun.file(join(root, "share", "php-apt-manifest.txt"));
+      return {
+        exit,
+        output,
+        trace: (await Bun.file(trace).text()).trim().split("\n"),
+        manifest: (await manifest.exists()) ? await manifest.text() : undefined,
+      };
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -466,6 +472,20 @@ describe("PHP extension builds", () => {
     expect(trace.slice(0, 2)).toEqual(["source extract", "configure gd --with-freetype --with-jpeg"]);
     expect(trace.at(-1)).toBe("source delete");
     expect(output).not.toContain("noise from");
+  });
+
+  test("records the sorted package manifest", async () => {
+    const { exit, manifest } = await runStep(":");
+    expect(exit).toBe(0);
+    expect(manifest).toBe("apt=2\nunzip=1\n");
+  });
+
+  test.each([
+    ["a failed package query with partial output", "echo unzip=1; exit 7", 7],
+    ["an empty package query", "exit 0", 1],
+  ] as const)("fails the image build on %s", async (_description, query, expectedExit) => {
+    const { exit } = await runStep(":", query);
+    expect(exit).toBe(expectedExit);
   });
 
   test("a failed build ends the output with its own log after every other build has finished", async () => {
