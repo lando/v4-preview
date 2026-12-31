@@ -1,5 +1,6 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
 import {
   chmod,
   lstat,
@@ -304,6 +305,75 @@ test("removes several leftover stages", async () => {
   expect((await readdir(site)).sort()).toEqual(projectPaths);
 });
 
+describe.each(["README.md", "docs"])("rollback of %s after a later move fails", (name) => {
+  // Adjacent NTFS file indexes can have the same numeric representation.
+  const original = { dev: 9_007_199_254_740_996n, ino: 17_169_973_582_805_888n };
+  const cases = ["unchanged", "ino", "dev", "unreadable"] as const;
+
+  test.each(cases)("identity change: %s", async (scenario) => {
+    const { site, create } = await setup("empty");
+    const published = join(site, name);
+    const contents = name === "docs" ? join(published, "deep/a.txt") : published;
+    const realLstat = fs.lstatSync;
+    let stage = "";
+    let failed = false;
+    const spy = spyOn(fs, "lstatSync").mockImplementation(((
+      path: fs.PathLike,
+      options?: fs.StatSyncOptions,
+    ) => {
+      if (path === join(stage, ".lando.yml")) {
+        failed = true;
+        if (scenario === "ino" || scenario === "dev") {
+          fs.renameSync(published, join(site, "..", "original"));
+          if (name === "docs") fs.mkdirSync(join(published, "deep"), { recursive: true });
+          fs.writeFileSync(contents, "replacement");
+        }
+        throw Object.assign(new Error("later move failed"), { code: "EIO" });
+      }
+      const stats = realLstat(path, options);
+      const checking = failed && path === published;
+      if (!stats || (!checking && path !== join(stage, name))) return stats;
+      if (checking && scenario === "unreadable")
+        throw Object.assign(new Error("unreadable"), { code: "EACCES" });
+      const value = (key: "dev" | "ino") => {
+        const id = checking && scenario === key ? original[key] - 1n : original[key];
+        return options?.bigint ? id : Number(id);
+      };
+      return Object.assign(stats, { dev: value("dev"), ino: value("ino") });
+    }) as typeof fs.lstatSync);
+    try {
+      const error = await failure(
+        create({
+          fill: (path) =>
+            Effect.sync(() => {
+              stage = path;
+            }),
+        }),
+      );
+      expect(failed).toBe(true);
+      expect(error).toMatchObject({ path: join(site, ".lando.yml") });
+      if (scenario !== "unreadable") expect(error).toMatchObject({ _tag: "FileIoError" });
+      if (scenario === "unchanged") {
+        expect(await readdir(site)).toEqual([]);
+      } else {
+        expect(await readdir(site)).toEqual([name]);
+        if (scenario === "unreadable") {
+          expect(error).toMatchObject({
+            phase: "commit",
+            applied: [name],
+            remediation: expect.stringContaining("Move aside"),
+          });
+          expect(await readFile(contents, "utf8")).toBe(name === "docs" ? "docs/deep/a.txt" : name);
+        } else {
+          expect(await readFile(contents, "utf8")).toBe("replacement");
+        }
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "when an entry cannot be moved",
   () => {
@@ -437,6 +507,31 @@ test(
 );
 
 describe.if(process.platform === "win32")("on Windows", () => {
+  test("a held undo never retries the rename on a replacement directory", async () => {
+    const { site, create } = await setup("empty");
+    const published = join(site, "bin");
+    const later = join(site, "docs");
+    const realRename = fs.renameSync;
+    let attempts = 0;
+    const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === later) throw Object.assign(new Error("later move failed"), { code: "EIO" });
+      if (from === published && ++attempts === 1) {
+        realRename(from, join(site, "..", "original"));
+        fs.mkdirSync(published);
+        fs.writeFileSync(join(published, "keep"), "replacement");
+        throw Object.assign(new Error("held open"), { code: "EBUSY" });
+      }
+      realRename(from, to);
+    });
+    try {
+      expect(await failure(create())).toMatchObject({ _tag: "FileIoError", path: later });
+      expect(attempts).toBe(1);
+      expect(await readFile(join(published, "keep"), "utf8")).toBe("replacement");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   /** A process that runs inside a folder keeps Windows from renaming it. */
   const holdOpen = (spawn: Awaited<ReturnType<typeof setup>>["spawn"], stage: string) =>
     spawn([process.execPath, "-e", "console.log('ready'); setInterval(() => {}, 1000)"], join(stage, "docs"));
