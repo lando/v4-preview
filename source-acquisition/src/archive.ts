@@ -82,3 +82,5 @@ export const extractArchive = async (
       );
   }
 };
+
+export { readPinnedNpmPackage } from "./pinned-npm-package.ts";

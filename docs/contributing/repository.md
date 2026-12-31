@@ -200,6 +200,20 @@ don't see it. Tests that call internal modules directly stay in the owning
 package's `test/` tree. See
 [put a feature's tests in its home guide](./guide-authoring.md#put-a-features-tests-in-its-home-guide).
 
+## Check a proposed npm template offline
+
+From the checkout root, pass a local candidate index, its qualified template name and the original package tarball. For example, if your entry is named `starter`, run:
+
+```bash
+bun run scripts/check-reviewed-npm.ts ./candidate.json index:starter ./starter.tgz
+```
+
+The check reads the supplied bytes without contacting a registry or installing anything. It verifies the tarball digest, package name and exact version, then checks the files-only template in the selected directory against the runnable digest. Compare the JSON result's locator, template ID and copy or render actions with the proposed change.
+
+If the check reports `index-mismatch`, confirm that you have the original tarball for that release and check the directory and manifest in the candidate. Repacking the same files can change the tarball digest. The check accepts an index up to 1 MiB and a plain or gzip-compressed USTAR archive up to 16 MiB (32 MiB unpacked). Use at most 4,096 regular files and directories under `package/`. Links and extended tar headers fail the check.
+
+This inventory check does not render the files, verify registry metadata, authorize publication or approve a create plan. The installed CLI still uses Git entries only. Keep the shared index metadata-free.
+
 ## Measure Lando 3 conversion on public apps
 
 Run this from the repository root to count conversions and group blockers in a
