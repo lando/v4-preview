@@ -305,6 +305,7 @@ test.each([false, true, "supported", "unavailable"] as const)(
       };
       const paths = makeLandoPaths({ userDataRoot: join(root, "state"), userCacheRoot: join(root, "cache") });
       const otherRoot = AbsolutePath.make(join(root, "other"));
+      let receiptIdentity = "claimed";
       const layer = Layer.mergeAll(
         DiskStateStore.layerAt(paths.roots),
         PrivateFileAccessService.layer,
@@ -324,7 +325,11 @@ test.each([false, true, "supported", "unavailable"] as const)(
                       ...(prepared ? { fileSyncTargets: "prepared-volume" as const } : {}),
                     },
                     ...(prepared === "supported"
-                      ? { prepareRecordedFileSyncDisposal: () => Effect.succeed(Effect.succeed(0)) }
+                      ? {
+                          inspectRecordedFileSyncDisposal: () =>
+                            Effect.succeed({ supported: true, identity: receiptIdentity }),
+                          prepareRecordedFileSyncDisposal: () => Effect.succeed(Effect.succeed(0)),
+                        }
                       : {}),
                   }),
             ...(prepared === "unavailable"
@@ -373,6 +378,12 @@ test.each([false, true, "supported", "unavailable"] as const)(
         journals: [attempt.record],
         fileSyncCopiesRemovable: !prepared || prepared === "supported",
       });
+      if (prepared === "supported") {
+        receiptIdentity = "helper-created";
+        const changed = await Effect.runPromise(scanMissingAppRoots().pipe(Effect.provide(layer)));
+        expect(changed.candidates).toEqual(missing.candidates);
+        expect(changed.identities.get(appRoot)).not.toEqual(missing.identities.get(appRoot));
+      }
       if (prepared === "unavailable")
         expect(missing.scans).toMatchObject([
           { errorTag: "NoProviderInstalledError", recordedState: true, complete: false },

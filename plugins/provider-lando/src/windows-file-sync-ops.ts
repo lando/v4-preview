@@ -3,6 +3,7 @@ import { libpodPullDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { pullImage as runtimePullImage } from "@lando/container-runtime/image-pull";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import {
@@ -15,7 +16,7 @@ import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "./applied-file-sync.ts";
 import {
-  hasRecordedWindowsSyncBinding,
+  inspectRecordedWindowsSyncBinding,
   inspectWindowsSyncHelper,
   prepareRecordedWindowsSyncDisposal,
   removeWindowsSyncHelper,
@@ -42,7 +43,7 @@ export type WindowsFileSyncProviderContribution = Pick<
   | "prepareFileSyncTargets"
   | "quiesceRetainedFileSync"
   | "disposeFileSyncTargets"
-  | "supportsRecordedFileSyncDisposal"
+  | "inspectRecordedFileSyncDisposal"
   | "prepareRecordedFileSyncDisposal"
 >;
 
@@ -194,10 +195,15 @@ export const makeWindowsFileSyncOps = (
         const receipts = yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets, disposition);
         return { preparedVolumeNames, ...receipts };
       }),
-      supportsRecordedFileSyncDisposal: (app, targets) =>
+      inspectRecordedFileSyncDisposal: (app, targets) =>
         Effect.forEach(targets, (target) =>
-          hasRecordedWindowsSyncBinding(appliedPlanState, app, target),
-        ).pipe(Effect.map((supported) => supported.every(Boolean))),
+          inspectRecordedWindowsSyncBinding(appliedPlanState, app, target),
+        ).pipe(
+          Effect.map((bindings) => ({
+            supported: bindings.every((entry) => entry.supported),
+            identity: sha256Hex(JSON.stringify(bindings)),
+          })),
+        ),
       prepareRecordedFileSyncDisposal: ({ app, targets }) =>
         prepareRecordedWindowsSyncDisposal(podmanApi, appliedPlanState, ctx, app, targets),
       disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (

@@ -51,8 +51,8 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
       prepared &&
       (provider.prepareRecordedFileSyncDisposal === undefined ||
         (options.volumes === "removable" &&
-          provider.supportsRecordedFileSyncDisposal !== undefined &&
-          !(yield* provider.supportsRecordedFileSyncDisposal(recordedApp, record.targets))));
+          provider.inspectRecordedFileSyncDisposal !== undefined &&
+          !(yield* provider.inspectRecordedFileSyncDisposal(recordedApp, record.targets)).supported));
     if (options.volumes === true && undeletable)
       return yield* Effect.fail(
         new FileSyncStopError({

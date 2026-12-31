@@ -76,8 +76,8 @@ export const memberCalls = {
   listArtifacts: (p) => p.listArtifacts({ labels: {} }),
   inspectAppliedFileSync: (p) => required(p.inspectAppliedFileSync)(plan),
   prepareFileSyncTargets: (p) => required(p.prepareFileSyncTargets)(plan),
-  supportsRecordedFileSyncDisposal: (p) =>
-    required(p.supportsRecordedFileSyncDisposal)({ kind: "user", id: plan.id, root: plan.root }, []),
+  inspectRecordedFileSyncDisposal: (p) =>
+    required(p.inspectRecordedFileSyncDisposal)({ kind: "user", id: plan.id, root: plan.root }, []),
   prepareRecordedFileSyncDisposal: (p) =>
     required(p.prepareRecordedFileSyncDisposal)({
       app: { kind: "user", id: plan.id, root: plan.root },

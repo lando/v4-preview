@@ -970,11 +970,11 @@ export class RuntimeProvider extends Context.Service<
       },
       ProviderError
     >;
-    /** Check recorded receipt support without contacting the runtime. Never authorizes removal. */
-    readonly supportsRecordedFileSyncDisposal?: (
+    /** Check local support and fingerprint the recorded generations for confirmation. Never starts a runtime or authorizes removal. */
+    readonly inspectRecordedFileSyncDisposal?: (
       app: AppRef,
       targets: ReadonlyArray<{ readonly service: string; readonly mountKey: string }>,
-    ) => Effect.Effect<boolean, ProviderError>;
+    ) => Effect.Effect<{ readonly supported: boolean; readonly identity: string }, ProviderError>;
     /**
      * Verify every journal target against provider receipts without mutating resources.
      * After writers and sessions stop, the returned effect rechecks those same generations,

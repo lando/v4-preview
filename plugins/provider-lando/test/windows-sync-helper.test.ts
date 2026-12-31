@@ -10,7 +10,7 @@ import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import {
   type WindowsSyncHelperSpec,
   ensureWindowsSyncHelper,
-  hasRecordedWindowsSyncBinding,
+  inspectRecordedWindowsSyncBinding,
   inspectWindowsSyncHelper,
   prepareRecordedWindowsSyncDisposal,
   removeWindowsSyncHelper,
@@ -253,8 +253,10 @@ describe("Recorded Windows sync target disposal", () => {
       }),
     );
     expect(
-      await Effect.runPromise(hasRecordedWindowsSyncBinding(fake.stateStore, recordedApp, recordedTarget)),
-    ).toBe(false);
+      await Effect.runPromise(
+        inspectRecordedWindowsSyncBinding(fake.stateStore, recordedApp, recordedTarget),
+      ),
+    ).toMatchObject({ supported: false });
     const result = await Effect.runPromise(Effect.result(prepareRecorded(fake)));
     expect(result).toMatchObject({
       _tag: "Failure",
@@ -285,7 +287,7 @@ describe("Recorded Windows sync target disposal", () => {
     const fake = makeFakeApi();
     await Effect.runPromise(ensureWindowsSyncHelper(fake.api, fake.stateStore, boundSpec));
     const other = { ...boundSpec, root: "C:\\lando-test\\other" };
-    const offline = hasRecordedWindowsSyncBinding(
+    const offline = inspectRecordedWindowsSyncBinding(
       fake.stateStore,
       { ...recordedApp, root: AbsolutePath.make(other.root) },
       recordedTarget,
@@ -344,6 +346,12 @@ describe("Recorded Windows sync target disposal", () => {
     expect(fake.container).toBeUndefined();
     expect(fake.volume).toBeDefined();
     fake.controls.failContainerInspectAfterDelete = false;
+    const retry = await Effect.runPromise(prepareRecorded(fake));
+    fake.container = orphan;
+    const before = fake.calls.length;
+    expect((await Effect.runPromise(Effect.result(retry)))._tag).toBe("Failure");
+    expect(fake.calls.slice(before).every(({ method }) => method === "GET")).toBe(true);
+    fake.container = undefined;
     expect(await Effect.runPromise(await Effect.runPromise(prepareRecorded(fake)))).toBe(1);
     fake.container = orphan;
     expect((await Effect.runPromise(Effect.result(prepareRecorded(fake))))._tag).toBe("Failure");

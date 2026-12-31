@@ -204,7 +204,7 @@ const scene = async (
     capabilities: { ...TestRuntimeProvider.capabilities, fileSyncTargets: "prepared-volume" as const },
     ...(options.legacyReceipt
       ? {
-          supportsRecordedFileSyncDisposal: () => Effect.succeed(false),
+          inspectRecordedFileSyncDisposal: () => Effect.succeed({ supported: false, identity: "legacy" }),
           prepareRecordedFileSyncDisposal: () => Effect.die("Cannot dispose an unbound legacy receipt"),
         }
       : {}),

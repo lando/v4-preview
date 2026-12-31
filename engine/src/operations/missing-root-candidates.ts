@@ -30,10 +30,15 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
             Effect.flatMap((provider) => {
               if (provider.capabilities.fileSyncTargets !== "prepared-volume") return Effect.succeed(true);
               if (provider.prepareRecordedFileSyncDisposal === undefined) return Effect.succeed(false);
-              return (
-                provider.supportsRecordedFileSyncDisposal?.({ kind: "user", id: appId, root }, targets) ??
-                Effect.succeed(true)
-              );
+              if (provider.inspectRecordedFileSyncDisposal === undefined) return Effect.succeed(true);
+              return provider
+                .inspectRecordedFileSyncDisposal({ kind: "user", id: appId, root }, targets)
+                .pipe(
+                  Effect.map(({ supported, identity }) => {
+                    group.observations.add(digest([id, appId, identity]));
+                    return supported;
+                  }),
+                );
             }),
             Effect.catch((error) => {
               const providerId = ProviderId.make(id);

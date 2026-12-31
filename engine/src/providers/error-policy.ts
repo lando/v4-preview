@@ -32,7 +32,7 @@ export const withProviderErrorRedaction = (
     openAgentSocketBridge,
     inspectAppliedFileSync,
     prepareFileSyncTargets,
-    supportsRecordedFileSyncDisposal,
+    inspectRecordedFileSyncDisposal,
     prepareRecordedFileSyncDisposal,
     quiesceRetainedFileSync,
     disposeFileSyncTargets,
@@ -108,11 +108,11 @@ export const withProviderErrorRedaction = (
     ...(prepareFileSyncTargets === undefined
       ? {}
       : { prepareFileSyncTargets: (plan) => effect(prepareFileSyncTargets.call(runtime, plan)) }),
-    ...(supportsRecordedFileSyncDisposal === undefined
+    ...(inspectRecordedFileSyncDisposal === undefined
       ? {}
       : {
-          supportsRecordedFileSyncDisposal: (app, targets) =>
-            effect(supportsRecordedFileSyncDisposal.call(runtime, app, targets)),
+          inspectRecordedFileSyncDisposal: (app, targets) =>
+            effect(inspectRecordedFileSyncDisposal.call(runtime, app, targets)),
         }),
     ...(prepareRecordedFileSyncDisposal === undefined
       ? {}

@@ -807,7 +807,7 @@ export const removeWindowsSyncHelper = (
 const sameReceipt = Schema.toEquivalence(Schema.NullOr(WindowsSyncHelperReceipt));
 
 /** Legacy receipts lack the original folder. No receipt may mean preparation never started. */
-export const hasRecordedWindowsSyncBinding = (
+export const inspectRecordedWindowsSyncBinding = (
   stateStore: PluginStateStore,
   app: AppRef,
   target: Pick<MountIdentity, "service" | "mountKey">,
@@ -816,7 +816,10 @@ export const hasRecordedWindowsSyncBinding = (
     Effect.flatMap((receipt) =>
       receipt?.binding !== undefined && receipt.binding.root !== app.root
         ? Effect.fail(collision("sync app root"))
-        : Effect.succeed(receipt === null || receipt.binding !== undefined),
+        : Effect.succeed({
+            supported: receipt === null || receipt.binding !== undefined,
+            identity: sha256Hex(JSON.stringify(receipt)),
+          }),
     ),
   );
 
@@ -837,7 +840,12 @@ export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
     target: (typeof targets)[number],
     mode:
       | { readonly phase: "prepare" }
-      | { readonly phase: "verify" | "execute"; readonly receipt: Receipt | null },
+      | {
+          readonly phase: "verify" | "execute";
+          readonly receipt: Receipt | null;
+          readonly hasVolume: boolean;
+          readonly hasHelper: boolean;
+        },
   ) => {
     const mount = { appId: app.id, service: target.service, mountKey: target.mountKey };
     return withReceiptLock(
@@ -862,7 +870,7 @@ export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
           ) {
             return yield* Effect.fail(collision("recorded sync helper"));
           }
-          return { receipt, removedVolumes: 0 };
+          return { receipt, hasVolume: false, hasHelper: false, removedVolumes: 0 };
         }
         const { binding } = receipt;
         if (binding === undefined)
@@ -887,25 +895,31 @@ export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
         if (identity(spec).volumeName !== target.volumeName)
           return yield* Effect.fail(collision("recorded sync volume"));
         const observed = yield* inspectRemoval(api, spec, receipt, true);
+        const hasVolume = observed?.hasVolume === true;
+        const hasHelper = observed?.id !== undefined;
+        if (mode.phase !== "prepare" && ((!mode.hasVolume && hasVolume) || (!mode.hasHelper && hasHelper)))
+          return yield* Effect.fail(collision("reappearing sync resource"));
         const removedVolumes =
           mode.phase === "execute" && observed !== undefined
             ? yield* executeRemoval(api, stateStore, spec, receipt, observed, true)
             : 0;
-        return { receipt, removedVolumes };
+        return { receipt, hasVolume, hasHelper, removedVolumes };
       }),
     );
   };
 
   const prepared = yield* Effect.forEach(targets, (target) =>
-    check(target, { phase: "prepare" }).pipe(Effect.map(({ receipt }) => ({ target, receipt }))),
+    check(target, { phase: "prepare" }).pipe(
+      Effect.map(({ receipt, hasVolume, hasHelper }) => ({ target, receipt, hasVolume, hasHelper })),
+    ),
   );
   return Effect.gen(function* () {
-    yield* Effect.forEach(prepared, ({ target, receipt }) => check(target, { phase: "verify", receipt }), {
+    yield* Effect.forEach(prepared, ({ target, ...proof }) => check(target, { phase: "verify", ...proof }), {
       discard: true,
     });
     let count = 0;
-    for (const { target, receipt } of prepared) {
-      const { removedVolumes } = yield* check(target, { phase: "execute", receipt });
+    for (const { target, ...proof } of prepared) {
+      const { removedVolumes } = yield* check(target, { phase: "execute", ...proof });
       count += removedVolumes;
     }
     return count;
