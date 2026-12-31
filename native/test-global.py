@@ -87,12 +87,21 @@ def stored_reference(fixture, base):
     return json.loads(text)
 
 
+def state_text(source, base):
+    """A stored state file for base. The digest line of .lando.dist.yml covers the text below it."""
+    text = source.read_text().replace("@@BASE@@", str(base))
+    head, marker, rest = text.partition("# lando-global-dist-sha256: ")
+    if not marker:
+        return text
+    body = rest.partition("\n")[2]
+    return f"{head}{marker}{hashlib.sha256(body.encode()).hexdigest()}\n{body}"
+
+
 def run_tool(tool, request):
     return subprocess.run([str(tool)], input=json.dumps(request).encode(), capture_output=True, timeout=120)
 
 
 def write_state(base, fixture):
-    replacements = {"@@BASE@@": str(base)}
     mapping = {
         ".lando.dist.yml": base / "data/global/.lando.dist.yml",
         ".lando.yml": base / "data/global/.lando.yml",
@@ -102,10 +111,7 @@ def write_state(base, fixture):
         source = fixture / "state" / name
         if not source.is_file():
             continue
-        text = source.read_text()
-        for marker, value in replacements.items():
-            text = text.replace(marker, value)
-        target.write_text(text)
+        target.write_text(state_text(source, base))
 
 
 def check_install(tool, base, fixture):
@@ -128,16 +134,12 @@ def check_install(tool, base, fixture):
     }
     if payload != expected:
         raise SystemExit(f"install result differs:\n{json.dumps(payload, indent=2)}\n{json.dumps(expected, indent=2)}")
-    substitutions = {"@@BASE@@": str(base)}
     for name, path in [
         (".lando.dist.yml", base / "data/global/.lando.dist.yml"),
         (".lando.yml", base / "data/global/.lando.yml"),
         ("global.config.yml", base / "conf/global.config.yml"),
     ]:
-        wanted = (fixture / "state" / name).read_text()
-        for marker, value in substitutions.items():
-            wanted = wanted.replace(marker, value)
-        if path.read_text() != wanted:
+        if path.read_text() != state_text(fixture / "state" / name, base):
             raise SystemExit(f"installed {name} differs from the reference file")
     for directory in ["data/ssh", "data/global/proxy-traefik/dynamic"]:
         path = base / directory
