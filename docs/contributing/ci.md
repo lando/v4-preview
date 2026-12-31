@@ -611,7 +611,7 @@ bun run scripts/check-php-extensions-build.ts 8.3:redis 8.4:redis,igbinary
 bun run scripts/check-php-extensions-build.ts 8.6:all
 ```
 
-Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
+Each argument is one image build that runs Lando's own install command, then fails if an extension does not load, loads at another version, calls a function PHP does not have, or makes PHP print a startup warning. `<version>:all` builds every extension that PHP version supports in one image, and Xdebug in another. It also compares the extensions the image loads before that with the table in `php-extension-catalog.ts`.
 
 `--changed-since` builds the pins your branch changed since it left that revision. If the recipes, the install command, or Lando's PHP layer changed, it also builds everything on the oldest, default, and newest PHP versions. A recipe change that affects only another version isn't covered by that, so name that build yourself. The `php-extension-builds-linux-x64` CI job runs `--changed-since` on every `providers` pull request, and builds nothing when nothing about PHP extensions changed. On a push to `main` it covers only the last commit, so the nightly job below is what checks merged changes together.
 

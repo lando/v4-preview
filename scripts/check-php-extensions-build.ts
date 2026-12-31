@@ -15,6 +15,7 @@ import {
 } from "../plugins/service-lando/src/services/php-extension-catalog.ts";
 import { phpExtensionsBuildStep } from "../plugins/service-lando/src/services/php-extensions.ts";
 import { phpPrerequisitesCommand } from "../plugins/service-lando/src/services/php-prerequisites.ts";
+import { xdebugBuildCheck } from "./check-xdebug-build.ts";
 import { type PhpBuildCheck, parseSupportedPhpVersion, runPhpBuildChecks } from "./php-build-check.ts";
 import {
   PHP_EXTENSION_PINS_PATH,
@@ -26,7 +27,8 @@ import {
 const USAGE = `Usage: bun run scripts/check-php-extensions-build.ts <php>:<extension>[,<extension>]... | <php>:all | all
        bun run scripts/check-php-extensions-build.ts --changed-since <revision>
 Each argument is one image build. "all" builds every extension that PHP version supports on top of
-Lando's own PHP layer, and compares the extensions that layer already loads with the catalog.
+Lando's own PHP layer, and compares the extensions that layer already loads with the catalog. It
+builds Xdebug too, in its own image, because Xdebug compiles the same way.
 "--changed-since" builds the pins changed since this branch left a revision. If how extensions build changed, it
 builds "all" on the oldest, default, and newest PHP versions too.`;
 
@@ -94,7 +96,7 @@ if ($problems !== []) { echo implode("\\n", $problems), "\\n"; exit(1); }
 
 const LIST_LOADED = `php -r 'foreach (get_loaded_extensions() as $name) { echo str_replace("zend ", "", strtolower($name)), "\\n"; }' > /tmp/lando-loaded-before`;
 
-const checkFor = (argument: string): PhpBuildCheck => {
+const checksFor = (argument: string): ReadonlyArray<PhpBuildCheck> => {
   const [line = "", list = "", ...extra] = argument.split(":");
   if (list === "" || extra.length > 0) throw new TypeError(USAGE);
   const php = parseSupportedPhpVersion(line);
@@ -108,13 +110,14 @@ const checkFor = (argument: string): PhpBuildCheck => {
       });
   const step = phpExtensionsBuildStep(php, names);
   if (step === undefined) throw new TypeError(`${argument}: the PHP image already loads every one of these.`);
-  return {
+  const check = {
     subject: all ? `all ${names.length} extensions` : names.join(", "),
     image: phpImageFor(php, "cli"),
     ...(all ? { before: `${phpPrerequisitesCommand(php)} && ${LIST_LOADED}` } : {}),
     step,
     verify: verifySource({ php, names, loadedBefore: all ? loaded : undefined }),
   };
+  return all ? [check, xdebugBuildCheck(php)] : [check];
 };
 
 const git = (...args: ReadonlyArray<string>): string => {
@@ -147,5 +150,5 @@ if (import.meta.main) {
           argument === "all" ? SUPPORTED_PHP_VERSIONS.map((php) => `${php}:all`) : [argument],
         );
   if (targets.length === 0) process.stdout.write("No PHP extension build changed.\n");
-  await runPhpBuildChecks(targets.map(checkFor));
+  await runPhpBuildChecks(targets.flatMap(checksFor));
 }
