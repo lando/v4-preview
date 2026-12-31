@@ -5,6 +5,7 @@ import { itemStaysInProject, sourceStaysInProject } from "@lando/engine/project-
 import { projectHostCodeGrants } from "@lando/engine/project-approval/host-code";
 import { findOutsideFiles } from "@lando/engine/project-approval/outside-files";
 import { bunShellScriptPaths } from "@lando/landofile/bun-sh-discovery";
+import { inspectOfflineToolingSettings } from "@lando/landofile/host-code";
 import {
   type ProjectHostItem,
   inspectOfflineProjectHostAccess,
@@ -189,6 +190,35 @@ const introducedHostCode = (after: ApprovalGrant, before: readonly ApprovalGrant
     : `The Lando fragment makes the task "${name}" run on the host.`;
 };
 
+const changedOfflineToolingSettings = (
+  before: AuthoredDocument,
+  after: AuthoredDocument,
+  opaquePaths: readonly (readonly (string | number)[])[],
+) => {
+  const names = new Set(
+    opaquePaths.flatMap(([field, name]) => (field === "tooling" && typeof name === "string" ? [name] : [])),
+  );
+  for (const name of names) {
+    const previous = new Map(
+      inspectOfflineToolingSettings(before.value, name).map(({ path, settings }) => [
+        canonicalJson(path),
+        settings,
+      ]),
+    );
+    for (const { path, settings } of inspectOfflineToolingSettings(after.value, name)) {
+      const old = previous.get(canonicalJson(path));
+      if (
+        old !== undefined &&
+        Object.entries(settings).some(
+          ([key, value]) => Object.hasOwn(old, key) && canonicalJson(old[key]) !== canonicalJson(value),
+        )
+      )
+        return name;
+    }
+  }
+  return undefined;
+};
+
 /** Refuse host access the project gains or changes with the planned files. What it had is not the template's. */
 const refuseAddedHostAccess = Effect.fnUntraced(function* (
   root: string,
@@ -232,13 +262,20 @@ const refuseAddedHostAccess = Effect.fnUntraced(function* (
       introducedHostCode(added, had),
       "Use another task name or a step that runs in a service, or use a plugin for host work.",
     );
+  const opaquePaths = [...(previous?.opaquePaths ?? []), ...current.opaquePaths];
+  const changed =
+    before === undefined ? undefined : changedOfflineToolingSettings(before, after, opaquePaths);
+  if (changed !== undefined)
+    return yield* refuseAuthority(
+      `The Lando fragment changes inherited settings of the project's host task "${changed}".`,
+    );
   const exposed = new Set(previous?.exposure.map(({ key }) => key));
   yield* refuseHostAccess(
     root,
     after,
     current.exposure.flatMap(({ item, key }) => (exposed.has(key) ? [] : [item])),
   );
-  return [...(previous?.opaquePaths ?? []), ...current.opaquePaths];
+  return opaquePaths;
 });
 
 export const validateAddLandoOutputs = Effect.fn("Template.validateAddLandoOutputs")(function* (input: {

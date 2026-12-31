@@ -104,6 +104,9 @@ const strict = { onExcessProperty: "error" } as const;
 const decodeTask = Schema.decodeUnknownResult(ToolingTaskInput);
 const decodeDefaults = Schema.decodeUnknownResult(ToolingDefaultsShape);
 const decodeEvent = Schema.decodeUnknownResult(EventStep);
+const decodeToolingEnv = Schema.decodeUnknownResult(ToolingTaskShape.fields.env);
+const decodeToolingVars = Schema.decodeUnknownResult(ToolingTaskShape.fields.vars);
+const decodeDefaultVars = Schema.decodeUnknownResult(ToolingDefaultsShape.fields.vars);
 
 export const isTemplated = (value: string) => value.includes("{{") || value.includes("${");
 
@@ -181,6 +184,53 @@ const walkToolingHostSites = (
     add(variable, { kind: "tooling-var", path, command: [...path, "sh"] });
   }
   return sites;
+};
+
+/** Compare only settings whose inheritance is readable independently of the rest of a task. */
+const inheritedToolingSettings = (
+  task: Readonly<Record<string, unknown>>,
+  defaults: Readonly<Record<string, unknown>>,
+  site: ToolingHostSite,
+) => {
+  const [group, index] = site.path;
+  const steps: readonly unknown[] = Array.isArray(task.cmds) ? task.cmds : [];
+  const entry = group === "cmds" && typeof index === "number" ? steps[index] : undefined;
+  const step = isPlainRecord(entry) ? entry : undefined;
+  const settings: Record<string, unknown> = {};
+  // An explicit selector on a shell variable resets the task directory.
+  if (site.kind === "tooling-command" || site.selector === undefined) {
+    const dir = step?.dir !== undefined ? step.dir : task.dir !== undefined ? task.dir : defaults.dir;
+    if (dir === undefined || (typeof dir === "string" && !isTemplated(dir))) settings.dir = dir ?? null;
+  }
+  if (site.kind === "tooling-command") {
+    const env = Result.all(
+      [defaults.env, task.env, step?.env].map((layer) =>
+        decodeToolingEnv(layer === undefined ? {} : layer, strict),
+      ),
+    );
+    if (Result.isSuccess(env)) {
+      const [inherited, own, stepEnv] = env.success;
+      settings.env = { ...inherited, ...own, ...stepEnv };
+    }
+    const inherited = decodeDefaultVars(defaults.vars === undefined ? {} : defaults.vars, strict);
+    const own = decodeToolingVars(task.vars === undefined ? {} : task.vars, strict);
+    if (Result.isSuccess(inherited) && Result.isSuccess(own))
+      settings.vars = { ...inherited.success, ...own.success };
+  }
+  return settings;
+};
+
+/** Confirmed sites contribute offline comparison facts, never an event-dispatch target. */
+export const inspectOfflineToolingSettings = (document: Readonly<Record<string, unknown>>, name: string) => {
+  if (!isPlainRecord(document.tooling) || !Object.hasOwn(document.tooling, name)) return [];
+  const entry = document.tooling[name];
+  const task = typeof entry === "string" ? { cmd: entry } : entry;
+  const defaults = document.toolingDefaults === undefined ? {} : document.toolingDefaults;
+  if (!isPlainRecord(task) || !isPlainRecord(defaults)) return [];
+  if (task.disabled !== undefined && task.disabled !== false) return [];
+  return walkToolingHostSites(task, { defaultsService: defaults.service })
+    .filter(({ reach }) => reach === "host")
+    .map((site) => ({ path: site.path, settings: inheritedToolingSettings(task, defaults, site) }));
 };
 
 /** Each place a decoded task runs, or may run, code on the host. */
