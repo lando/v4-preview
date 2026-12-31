@@ -722,6 +722,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/app-config-translate-diagnostics.ts",
       "core/src/cli/commands/app-config-translate-php.ts",
       "plugins/lando3/src/php-extension-review.ts",
+      "plugins/lando3/src/php-extension-restoration.ts",
       "plugins/lando3/src/php-extension-selection.ts",
       "plugins/lando3/src/recipe-layer-choices.ts",
       "plugins/lando3/src/recipe-php-candidates.ts",

@@ -484,9 +484,25 @@ A type Lando 4 doesn't have at all is `unsupported` unless the service supplies 
 
 Check the PHP `needs-review` notes before you start the app. Lando 3's PHP images loaded extensions such as `soap`, `imagick`, and `apcu` by default. Lando 4's stock PHP image [loads a smaller set](../services/php-customization.mdx#see-what-php-already-loads). Your site can start normally and still fail the first time it calls a SOAP API.
 
-Conversion doesn't add that whole set back, because compiling every extension slows the first start. It keeps what your settings already select: a Laravel app with `cache: redis` still converts with `redis` on `appserver`. For the rest, each PHP service on the stock image gets a note, and you add the names your app uses.
+By default, conversion leaves out the full set because compiling every extension slows the first start. It keeps what your settings already select: a Laravel app with `cache: redis` still converts with `redis` on `appserver`. For the rest, each PHP service on the stock image gets a note, and you add the names your app uses.
 
-Take this Lando 3 file, a Laravel app with a second PHP service for queue jobs:
+#### Restore the supported set during conversion
+
+If you'd prefer a slower first start to finding missing extensions as you use the app, preview the supported set before you convert. Check the service, layer, and extension names in each `generated` note. Keep the flag on the second command to save those choices.
+
+```sh
+lando app:config:translate --from lando3 --restore-php-extensions
+lando app:config:translate --from lando3 --restore-php-extensions --write
+lando app:config:lint
+```
+
+Lando adds missing names to the ordinary `extensions:` list once per stock PHP build. Services that use `from:` share that build. With `--file`, only a build defined in the selected output can change. Check the notes for unavailable names and skipped services, including custom images and conditional extension lists. For example, Lando can skip a Laravel service when a recipe option could add Redis later. A TypeScript Landofile prevents this option because conversion can't check its settings without running it.
+
+With `--format=json`, each addition appears in `diagnostics[].restoredPhpExtensions` with `service`, `targetLayer`, and `names`. Your project's Composer requirements don't change that list.
+
+#### Add only the extensions you need
+
+If you converted without `--restore-php-extensions`, you can add individual names. Take this Lando 3 file, a Laravel app with a second PHP service for queue jobs:
 
 ```yaml nolint
 # Lando 3 .lando.yml
