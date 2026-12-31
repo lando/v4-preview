@@ -6,13 +6,15 @@ import {
   stepNamesHost,
   toolingHostSites,
 } from "@lando/landofile/host-code";
+import { normalizeToolingTask } from "@lando/landofile/tooling-normalize";
 import { ExecutionPolicyError } from "@lando/sdk/errors";
 import type { AppPlan, EventStep, LandofileEventName, ToolingTaskShape } from "@lando/sdk/schema";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { runnableCompiledSteps } from "../planner/effective-events.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { eventReach } from "../project-approval/event-reach.ts";
-import { ExecutionAdmission, preflightHost } from "./admission.ts";
+import { ExecutionAdmission, preflightHost, requireUnmanagedService } from "./admission.ts";
+import { authorizeToolingService, preflightToolingServices } from "./tooling-service.ts";
 
 const unresolved = () =>
   new ExecutionPolicyError({
@@ -48,19 +50,20 @@ export const preflightToolingHost = Effect.fnUntraced(function* (
 ) {
   if ((yield* ExecutionAdmission) === undefined) return;
   yield* checkTask(task);
-  if (bracketed) yield* preflightEventHost(plan, [`pre-${name}`, `post-${name}`]);
+  if (bracketed) yield* preflightEventHost(plan, [`pre-${name}`, `post-${name}`], true);
 });
 
 /** Inspect only steps eligible for dispatch, including nested tooling brackets. */
 export const preflightEventHost = Effect.fnUntraced(function* (
   plan: AppPlan,
   events: readonly LandofileEventName[],
+  toolingBrackets = false,
 ) {
   if (!plan.events || (yield* ExecutionAdmission) === undefined) return;
   const active = Object.fromEntries(
     Object.entries(plan.events).map(([event, entries]) => [event, runnableCompiledSteps(entries)]),
   );
-  const { fired, creates } = eventReach({ ...plan, events: active }, events);
+  const { fired, creates, seen, usesPlan } = eventReach({ ...plan, events: active }, events);
   // Approval includes every lifecycle event when a command may create the app.
   // Only activation can determine the actual hooks, so do not infer a grant here.
   if (creates) {
@@ -101,6 +104,32 @@ export const preflightEventHost = Effect.fnUntraced(function* (
           return yield* unresolved();
         }
       }
+    }
+  }
+
+  // Only tooling brackets are covered here. A running-service grant never
+  // authorizes creating a one-off container or invoking a lifecycle command.
+  if (!toolingBrackets) return;
+  if (usesPlan) return yield* requireUnmanagedService;
+  for (const event of seen) {
+    for (const { step, source } of active[event] ?? []) {
+      if (source === "host" || isInactiveEventStep(step) || stepNamesHost(step)) continue;
+      if (typeof step !== "string" && (step.task !== undefined || step.lando !== undefined)) {
+        const name = step.task ?? step.lando?.slice(4);
+        const task = name && wrapsTask(step, targets.tasks) ? targets.tasks[name] : undefined;
+        if (!name || !task) return yield* requireUnmanagedService;
+        const nested = normalizeToolingTask(name, task);
+        if (Result.isFailure(nested)) return yield* requireUnmanagedService;
+        yield* preflightToolingServices(plan, nested.success, task, "hook");
+        continue;
+      }
+      const owner = event.replace(/^(?:pre|post)-/u, "");
+      const inherited = targets.tasks[owner]?.service;
+      const service =
+        (typeof step === "string" ? undefined : step.service) ??
+        (inherited === ":host" ? undefined : inherited);
+      const user = typeof step === "string" ? undefined : step.user;
+      yield* authorizeToolingService(plan, owner, service, user, "hook");
     }
   }
 });

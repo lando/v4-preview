@@ -4,7 +4,7 @@ import type { App } from "@lando/sdk/app";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
 import type { ServicePlan } from "@lando/sdk/schema";
-import type { ExecTarget, RuntimeProviderShape } from "@lando/sdk/services";
+import type { ExecTarget, RuntimeProviderShape, ToolingEngine } from "@lando/sdk/services";
 import { Cause, Context, Effect } from "effect";
 
 export type AdmissionError = ExecutionPolicyError | ExecutionSessionClosedError;
@@ -57,6 +57,15 @@ export const makeHostDecision = (
 type ServiceIntent =
   | { readonly kind: "handle"; readonly handle: App; readonly target: ResolvedAppTarget }
   | { readonly kind: "app"; readonly target: ResolvedAppTarget }
+  | {
+      readonly kind: "tooling";
+      readonly tool: string;
+      readonly hook: boolean;
+      readonly provider?: RuntimeProviderShape;
+      readonly engine?: ToolingEngine["Service"];
+      readonly target: ExecTarget;
+      readonly service: ServicePlan;
+    }
   | {
       readonly kind: "dispatch";
       readonly provider: RuntimeProviderShape;
@@ -111,6 +120,8 @@ export const makeServiceDecision = (
   verify?: (intent: ServiceIntent) => "owned" | "borrowed" | undefined,
 ) => {
   const permitted = policy.operations.includes("service");
+  const tooling = policy.operations.includes("tooling");
+  const hooks = policy.operations.includes("hooks");
   const owned = policy.mutableEnvironments.some((target) => target.kind === "owned");
   const borrowed = new Set(
     policy.mutableEnvironments.flatMap((target) => (target.kind === "borrowed" ? [target.appId] : [])),
@@ -120,8 +131,10 @@ export const makeServiceDecision = (
     if (!permitted || !verify) return yield* serviceDenied();
     const plan = intent.target.plan;
     if (!plan) return yield* serviceDenied();
+    if (intent.kind === "tooling" && (!tooling || !owned || (intent.hook && !hooks)))
+      return yield* serviceDenied();
     if (
-      intent.kind === "dispatch" &&
+      (intent.kind === "dispatch" || intent.kind === "tooling") &&
       (intent.target.app !== plan.id ||
         intent.service.name !== intent.target.service ||
         plan.services[intent.target.service] !== intent.service)
@@ -129,7 +142,7 @@ export const makeServiceDecision = (
       return yield* serviceDenied();
     const binding = verify(intent);
     if (binding === "owned" && owned) return;
-    if (binding === "borrowed" && borrowed.has(plan.id)) return;
+    if (intent.kind !== "tooling" && binding === "borrowed" && borrowed.has(plan.id)) return;
     return yield* serviceDenied();
   });
 };
@@ -146,3 +159,6 @@ export const authorizeService = Effect.fnUntraced(function* (
   yield* admission.authorizeService(intent);
   return admission;
 });
+
+/** This work has no supported binding in a managed invocation. */
+export const requireUnmanagedService = Effect.asVoid(authorizeService(undefined));

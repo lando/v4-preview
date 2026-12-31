@@ -37,7 +37,8 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema, type Scope } from "effect";
-import type { AdmissionError } from "../execution/admission.ts";
+import { type AdmissionError, ExecutionAdmission } from "../execution/admission.ts";
+import { authorizeToolingService } from "../execution/tooling-service.ts";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
 import { missingProjectApproval } from "../project-approval/authorize.ts";
@@ -388,9 +389,17 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   ToolingExecutionError | E,
   ToolingEngine | RuntimeProviderRegistry | EnvironmentValueResolver | Scope.Scope
 > {
+  const admission = yield* ExecutionAdmission;
+  if (admission !== undefined) {
+    for (const invocation of input.invocations) {
+      if (invocation.service !== ":host")
+        yield* authorizeToolingService(input.plan, invocation.tool, invocation.service, invocation.user);
+    }
+  }
   const authorizeHost = input.authorizeHost ?? unapprovedTooling(input);
   if (input.invocations.some(({ service }) => service === ":host")) yield* authorizeHost;
-  const session = yield* (yield* EnvironmentValueResolver).openSession();
+  const legacySession =
+    admission === undefined ? yield* (yield* EnvironmentValueResolver).openSession() : undefined;
   // Running-command defaults come from the applied plan: a container created
   // before the project user existed has no mapping, so its commands must keep
   // the old identity. Reuse this lookup for the placement verdict.
@@ -406,6 +415,16 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   const provider = input.requiresProvider
     ? yield* admitRecordedApp(selected, planAppKind(input.plan), [appliedPlan])
     : selected;
+  if (admission !== undefined) {
+    for (const invocation of input.invocations) {
+      if (invocation.service === ":host") continue;
+      yield* authorizeToolingService(input.plan, invocation.tool, invocation.service, invocation.user, {
+        provider,
+        engine: yield* ToolingEngine,
+      });
+    }
+  }
+  const session = legacySession ?? (yield* (yield* EnvironmentValueResolver).openSession());
   let combined: ToolingEngineResult = {
     tool: input.tool,
     service: "",
@@ -420,6 +439,7 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
   for (const [index, { whenStopped, ...typedInvocation }] of input.invocations.entries()) {
     let invocation = {
       ...typedInvocation,
+      ...(admission === undefined ? {} : { agentEnvAllowlist: [] }),
       ...(typedInvocation.env === undefined
         ? {}
         : { env: yield* session.resolveEnvironment(typedInvocation.env) }),
@@ -432,8 +452,9 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
           ? undefined
           : Object.values(services).find((service) => String(service.name) === serviceName);
       const target = findService(input.plan.services);
+      // Starting or parking an idle service requires separate lifecycle authority.
       prepared =
-        input.prepareContainerStep !== undefined && target !== undefined
+        admission === undefined && input.prepareContainerStep !== undefined && target !== undefined
           ? yield* input.prepareContainerStep(provider, { index, service: target.name, whenStopped })
           : undefined;
       if (prepared?.refreshed) appliedPlan = yield* readAppliedPlan;
@@ -491,7 +512,12 @@ export const executeToolingInvocations = Effect.fnUntraced(function* <E = never>
               hostRun,
             );
           })
-        : Effect.flatMap(ToolingEngine, (engine) => engine.run(invocation, input.plan, provider));
+        : Effect.flatMap(ToolingEngine, (engine) =>
+            authorizeToolingService(input.plan, invocation.tool, invocation.service, invocation.user, {
+              provider,
+              engine,
+            }).pipe(Effect.andThen(() => engine.run(invocation, input.plan, provider))),
+          );
     const result = yield* withToolingOutput(
       Effect.suspend(() => (invocation.signal?.aborted ? Effect.interrupt : run)),
     ).pipe(

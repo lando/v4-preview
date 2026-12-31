@@ -121,6 +121,7 @@ const fixtureRoot = () => {
 const harness = (input: {
   readonly root?: string;
   readonly inertProcess?: boolean;
+  readonly denyHooks?: boolean;
   readonly secretStore?: SecretStoreShape;
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
   readonly provenance?: ToolingProvenance;
@@ -207,6 +208,25 @@ const harness = (input: {
       }),
   };
   const selectedProviders = new Set<object>();
+  const engines = new Set<object>();
+  const toolingDecision = makeServiceDecision(
+    {
+      operations: input.denyHooks ? ["tooling", "service"] : ["tooling", "service", "hooks"],
+      mutableEnvironments: [{ kind: "owned" }],
+    },
+    Effect.void,
+    (intent) => {
+      if (
+        intent.kind !== "tooling" ||
+        intent.target.plan !== plan ||
+        intent.service !== plan.services[service.name]
+      )
+        return;
+      if (intent.engine !== undefined && !engines.has(intent.engine)) return;
+      if (intent.provider !== undefined && !selectedProviders.has(intent.provider)) return;
+      return "owned";
+    },
+  );
   const config = Schema.decodeUnknownSync(GlobalConfig)({});
   const eventRuntime =
     input.omitEventRuntime === true
@@ -354,8 +374,10 @@ const harness = (input: {
     inspections,
     plan,
     selectedProviders,
+    toolingDecision,
     captured: Effect.gen(function* () {
       const context = yield* Layer.build(Layer.mergeAll(layer, sink, canonical));
+      engines.add(Context.get(context, ToolingEngine));
       const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map(context.mapUnsafe));
       const lifecycle = yield* makeAppLifecycle(yield* Effect.scope);
       const handle = makeAppHandle(
@@ -1045,6 +1067,7 @@ test.each([
           Effect.provideService(ExecutionAdmission, {
             authorizeSecret: () => Effect.die("unexpected secret"),
             ...host,
+            authorizeService: h.toolingDecision,
             preflightHost: (kind) => {
               if (decisions.length === 0)
                 expect([prompts.length, h.selections.length, h.executed.length]).toEqual([0, 0, 0]);
@@ -1157,7 +1180,9 @@ test.each(["tooling", "exec"] as const)(
               return "borrowed";
             },
           );
-          const serviceDecision = receiver === "exec" ? { authorizeService } : {};
+          const serviceDecision = {
+            authorizeService: receiver === "exec" ? authorizeService : h.toolingDecision,
+          };
           if (receiver === "exec") {
             const before = counts();
             const refusal = yield* run.pipe(
@@ -1281,6 +1306,7 @@ test("known step environment admission precedes the first command and respects o
       }),
     ).pipe(
       Effect.provideService(ExecutionAdmission, {
+        authorizeService: h.toolingDecision,
         ...makeHostDecision(["host-shell"], Effect.void, (cwd) =>
           cwd === h.plan.root ? Effect.succeed(cwd) : Effect.fail(denied),
         ),
@@ -1292,3 +1318,97 @@ test("known step environment admission precedes the first command and respects o
     ),
   );
 });
+
+test.each(["later service", "no grant", "closed at engine"] as const)(
+  "private service tooling stops before dispatch for %s",
+  async (mode) => {
+    const prompts: string[] = [];
+    const h = harness({
+      inertProcess: true,
+      approval: promptedApproval(prompts),
+      tooling: {
+        build: {
+          service: "web",
+          cmds: [{ cmd: "first" }, { cmd: "second", service: mode === "later service" ? "worker" : "web" }],
+        },
+      },
+    });
+    const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Reopen." });
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* h.captured;
+          const run = handle.tooling("build");
+          return yield* Effect.flip(
+            run.pipe(
+              Effect.provideService(ExecutionAdmission, {
+                authorizeSecret: () => Effect.die("unexpected"),
+                ...(mode === "no grant"
+                  ? {}
+                  : {
+                      authorizeService: (intent) =>
+                        mode === "closed at engine" &&
+                        intent.kind === "tooling" &&
+                        intent.engine !== undefined
+                          ? Effect.fail(closed)
+                          : h.toolingDecision(intent),
+                    }),
+              }),
+            ),
+          );
+        }),
+      ),
+    );
+    expect(h.executed).toEqual([]);
+    if (mode === "closed at engine") {
+      expect(result).toBe(closed);
+      expect(h.selections.length).toBeGreaterThan(0);
+    } else {
+      expect(result._tag).toBe("ExecutionPolicyError");
+      expect([prompts, h.selections, h.inspections]).toEqual([[], [], []]);
+    }
+  },
+);
+
+test.each(["allowed", "no hooks", "nested", "ephemeral"] as const)(
+  "private service tooling post-hook %s",
+  async (mode) => {
+    const prompts: string[] = [];
+    const h = harness({
+      inertProcess: true,
+      denyHooks: mode === "no hooks" || mode === "nested",
+      approval: promptedApproval(prompts),
+      tooling: { build: { service: "web", cmd: "body" }, child: { service: "web", cmd: "child" } },
+      events: {
+        "post-build": [
+          mode === "nested"
+            ? { lando: "app:child" }
+            : { service: "web", cmd: "after", ...(mode === "ephemeral" ? { ephemeral: true } : {}) },
+        ],
+      },
+    });
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* h.captured;
+          return yield* handle.tooling("build").pipe(
+            Effect.provideService(ExecutionAdmission, {
+              authorizeSecret: () => Effect.die("unexpected"),
+              authorizeService: h.toolingDecision,
+            }),
+          );
+        }),
+      ),
+    );
+    if (mode === "allowed") {
+      expect(exit._tag).toBe("Success");
+      expect(h.executed).toEqual(["body", "after"]);
+    } else {
+      expect([h.executed, prompts, h.selections, h.inspections]).toEqual([[], [], [], []]);
+      expect(exit).toMatchObject({
+        _tag: "Failure",
+        cause: { reasons: [{ error: { _tag: "ExecutionPolicyError" } }] },
+      });
+    }
+  },
+);

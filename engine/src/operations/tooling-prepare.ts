@@ -100,6 +100,7 @@ export const prepareToolingInvocation = Effect.fnUntraced(function* (input: {
     (site) => site.path[0] !== "vars" || !Object.hasOwn(callerVars, String(site.path[1])),
   );
   const admitted = yield* admitToolingTask({
+    plan: input.plan,
     ...input.options,
     name: input.options.lookupKey,
     sites: input.sites,
