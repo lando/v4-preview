@@ -2335,3 +2335,110 @@ test("a recipe brings no Composer task to an app that turned Composer off", asyn
   ))
     expect(mapping(mapping(document.tooling)["create-project"]).disabled ?? true).toBe(true);
 });
+
+test.each([
+  [
+    "3307",
+    [
+      { target: 3306, protocol: "tcp" },
+      { target: 3306, published: 3307, protocol: "tcp" },
+    ],
+  ],
+  ["false", [{ target: 3306, protocol: "tcp" }]],
+  ["true", [{ target: 3306, protocol: "tcp" }]],
+] as const)("a recipe keeps its explicit Compose port under portforward: %s", async (value, ports) => {
+  const main = 'name: app\nrecipe: lamp\nservices: {database: {overrides: {ports: ["3306"]}}}\n';
+  const local = `services: {database: {portforward: ${value}}}\n`;
+  const first = await convert({ [ONE]: main });
+  for (const { services } of [
+    await convert({ [LOCAL]: local }, first.outputs),
+    await convert({ [ONE]: main, [LOCAL]: local }),
+  ]) {
+    expect(mapping(services.database).ports).toHaveLength(ports.length);
+    expect(mapping(services.database).ports).toEqual(expect.arrayContaining([...ports]));
+  }
+});
+
+test("removing a converted mail sender explains how to reconnect it in another layer", async () => {
+  const first = await convert({
+    [ONE]: "name: app\nservices: {worker: {type: node:22}, mail: {type: mailpit, mailFrom: [worker]}}\n",
+  });
+  const { diagnostics } = await convert({ [LOCAL]: "services: {worker: null}\n" }, first.outputs);
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "worker"],
+      remediation: expect.stringContaining("services.mail.mailFrom"),
+    }),
+  );
+});
+
+test("a recipe explains what an earlier Compose service leaves out", async () => {
+  const image = await convert({
+    ".lando.base.yml": "services: {appserver: {overrides: {image: 'php:8.3-apache'}}}\n",
+  });
+  const result = await convert({ [ONE]: "name: app\nrecipe: wordpress\n" }, image.outputs);
+  expect(result.services.appserver).toMatchObject({ type: "compose", image: "php:8.3-apache" });
+  expect(result.notes).toContainEqual(expect.stringContaining("services.appserver.framework"));
+});
+
+test("nginx leaves an earlier removal of upload folders in place and names the setting", async () => {
+  const recipe = await convert({ [ONE]: "name: app\nrecipe: laravel\n" });
+  const image = await convert(
+    { [LOCAL]: "services: {appserver: {overrides: {image: 'my/php:1'}}}\n" },
+    recipe.outputs,
+  );
+  const result = await convert({ ".lando.user.yml": "services: {appserver: {via: nginx}}\n" }, [
+    ...recipe.outputs,
+    ...image.outputs,
+  ]);
+  expect(result.services["appserver-nginx"]).not.toHaveProperty("uploadDirs");
+  expect(result.diagnostics).toContainEqual(
+    expect.objectContaining({
+      kind: "needs-review",
+      keyPath: ["services", "appserver", "via"],
+      remediation: expect.stringContaining("services.appserver-nginx.uploadDirs"),
+    }),
+  );
+});
+
+test("WordPress tasks still read the public address on a port that stays with the backend", async () => {
+  const main = "name: app\nrecipe: wordpress\n";
+  const local = "services: {appserver: {type: 'node:24'}}\nproxy: {appserver: ['app.lndo.site:3000']}\n";
+  const user = "config: {via: nginx}\nservices: {appserver: {type: 'php:8.3'}}\n";
+  const recipe = await convert({ [ONE]: main });
+  const node = await convert({ [LOCAL]: local }, recipe.outputs);
+  for (const { document, services } of [
+    await convert({ [ONE]: main, [LOCAL]: local, ".lando.user.yml": user }),
+    await convert({ ".lando.user.yml": user }, [...recipe.outputs, ...node.outputs]),
+  ]) {
+    expect(ports(document, "appserver")).toEqual(["app.lndo.site:3000"]);
+    expect(ports(document, "appserver-nginx")).toEqual([]);
+    for (const task of ["wp-install", "wp-replace-url"]) {
+      expect(mapping(mapping(document.tooling)[task]).cmd).toContainEqual(
+        expect.stringMatching(/services(?:\.appserver|\["appserver"\])\.url/u),
+      );
+    }
+    expect(mapping(services.appserver).via).toBe("fpm");
+  }
+});
+
+test("a timing overlay on an existing host readiness check adds no container user", async () => {
+  const web = { type: "php:8.3", readiness: { target: "host", command: "echo ready" } };
+  const { services } = await convert(
+    { [LOCAL]: "services: {web: {healthcheck: {delay: 1000}}}\n" },
+    established({ name: "app", lando: "^4", services: { web } }),
+  );
+  expect(mapping(services.web).readiness).toMatchObject({
+    target: "host",
+    command: "echo ready",
+    intervalSeconds: 1,
+  });
+  expect(mapping(services.web).readiness).not.toHaveProperty("user");
+  const replacement = await convert(
+    { [LOCAL]: "services: {web: {healthcheck: {command: id}}}\n" },
+    established({ name: "app", lando: "^4", services: { web } }),
+  );
+  expect(mapping(replacement.services.web).readiness).toMatchObject({ command: "id", user: "root" });
+  expect(mapping(replacement.services.web).readiness).not.toHaveProperty("target", "host");
+});

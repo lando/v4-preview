@@ -243,6 +243,35 @@ export const cases: readonly GuideCase[] = [
       }),
   },
   {
+    id: "convert-probe-before-service-user",
+    reason: "A later service user must leave the Lando 3 startup check running as root.",
+    tags: ["translate"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const local = Bun.file(join(context.testDir, ".lando.local.yml"));
+        const overlay = "services: {web: {meUser: www-data}}\n";
+        yield* Effect.promise(async () => {
+          await Bun.write(
+            join(context.testDir, ".lando.yml"),
+            "name: checks\nservices: {web: {type: php:8.3, healthcheck: id}}\n",
+          );
+          await Bun.write(local, overlay);
+        });
+        const first = yield* context.runCli(`${write} --file .lando.yml`);
+        expect(first.exitCode, first.stdout).toBe(0);
+        expect(yield* Effect.promise(() => local.text())).toBe(overlay);
+        const second = yield* context.runCli(`${write} --file .lando.local.yml`);
+        expect(second.exitCode, second.stdout).toBe(0);
+        const config = yield* context.runCli("lando app:config --format=json");
+        expect(config.exitCode, config.stdout).toBe(0);
+        expect(JSON.parse(config.stdout).result.landofile.services.web).toMatchObject({
+          user: "www-data",
+          readiness: { command: "id", user: "root" },
+        });
+      }),
+  },
+  {
     id: "convert-environment-layers",
     reason: "Reload each translated prefix: a legacy list replaces a map, then the next list adds entries.",
     tags: ["translate"],
