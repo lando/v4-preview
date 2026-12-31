@@ -17,6 +17,7 @@ import type {
 } from "@lando/sdk/errors";
 import type { WorkspaceClaim } from "@lando/sdk/schema";
 import type { Effect, Scope } from "effect";
+import type { DestroyAppError } from "../operations/destroy.ts";
 import type { StopAppError } from "../operations/stop.ts";
 import type { WorkspaceIntent, WorkspaceScope } from "./intent.ts";
 import type { ReplayedOwnerFailure, WorkspaceOwnerError } from "./owner-failure.ts";
@@ -40,7 +41,11 @@ type WorkspaceControllerError =
   | WorkspaceUncertainError
   | WorkspaceUseEndedError;
 
-export type WorkspaceCapabilityError = WorkspaceControllerError | WorkspaceOwnerError | StopAppError;
+export type WorkspaceCapabilityError =
+  | WorkspaceControllerError
+  | WorkspaceOwnerError
+  | StopAppError
+  | DestroyAppError;
 export type WorkspaceTargetError = WorkspaceCapabilityError | ReplayedOwnerFailure;
 export type WorkspaceActivationError = WorkspaceCapabilityError | StartAppError;
 export type WorkspaceMutationError = WorkspaceTargetError | WorkspaceActivationError;
@@ -106,8 +111,8 @@ export type StepCommand<S extends WorkspaceStep> = {
   readonly agentAllowed: boolean;
   readonly quarantine?: { readonly path: string };
   readonly removal?: RemovalGuard;
-  /** Ignored Git repositories the person confirmed deleting, relative to the workspace folder. */
-  readonly confirmedRepositories?: readonly string[];
+  /** Ignored entries the person agreed to delete, nested Git repositories included, relative to the folder. */
+  readonly confirmedIgnored?: readonly string[];
 };
 
 type Result<A, E = WorkspaceCapabilityError> = Effect.Effect<A, E, Scope.Scope>;
@@ -208,8 +213,7 @@ export interface WorkspaceLifecycleCapability {
    *   as a copy: refuse as `replaced`.
    * - Neither, or nothing there: "Absent". A folder that can't be read is a failure, never "Absent".
    * - The checkpoint has a completed `destroy` and the app has resources again: refuse as `recreated`.
-   * - `includeIgnored` with an ignored Git repository that `confirmedRepositories` lacks: refuse as
-   *   `ignored`.
+   * - An ignored entry that `confirmedIgnored` lacks: refuse as `ignored`.
    *
    * Name what to act on in the refusal's `items`. The message can be replaced, and `items` go to SSH
    * clients too, so never put a host path in them.

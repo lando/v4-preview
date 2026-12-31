@@ -144,7 +144,7 @@ The registry is authoritative for ids, aliases, bootstrap levels, flags, and res
 | `apps:workspace:offer:revoke` | `workspace:offer:revoke` | `minimal` | Revoke an offer, optionally `--drain` running workspaces ([Workspaces](./workspaces.md) §4) |
 | `apps:workspace:peer` | none (hidden) | `minimal` | Framed SSH peer handler (`- - --format json`, [Workspaces](./workspaces.md) §7.1); never in MCP |
 | `apps:workspace:preview` | `workspace:preview` | `minimal` | Hold a private foreground tunnel to a running workspace's primary route ([Workspaces](./workspaces.md) §4) |
-| `apps:workspace:remove` | `workspace:remove` | `minimal` | Remove a stopped, clean, preserved workspace locally or over SSH; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4) |
+| `apps:workspace:remove` | `workspace:remove` | `app` | Bring a workspace's commits home, stop it, and delete it locally or over SSH, without Landofile events; `--include-ignored` is host-only ([Workspaces](./workspaces.md) §4, §9.4); hidden local command in D1 |
 | `apps:workspace:run` | `workspace:run` | `minimal` | Run one declared container tooling task with typed inputs in a running workspace ([Workspaces](./workspaces.md) §4); MCP explicit |
 | `apps:workspace:start` | `workspace:start` | `app` | Start a stopped workspace, or finish a partial one that has a checkout, claiming capacity unless it still holds its claim ([Workspaces](./workspaces.md) §4); hidden local command in D1, MCP explicit later |
 | `apps:workspace:status` | `workspace:status` | `provider` | Refresh workspace state, trust, and the status of the latest pending request or the one `--request` names ([Workspaces](./workspaces.md) §4); runs at the provider tier to report the app's URLs; MCP explicit |

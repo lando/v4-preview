@@ -46,7 +46,7 @@ import {
 } from "../project-approval/authorize.ts";
 import { STOP_EVENTS, askAboutEventSteps } from "../project-approval/plan-exposure.ts";
 import { TeardownProvider, requireOwningEngine, resolveAppPlacement } from "../providers/app-placement.ts";
-import { readDiscardableStart } from "./accelerated-start-disposal.ts";
+import { readDiscardableStart, unfinishedStartRefusal } from "./accelerated-start-disposal.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import {
   type TeardownResolution,
@@ -61,6 +61,7 @@ import {
   landofilePresentAt,
   prepareLandofileEventPlan,
   prepareWorkspaceStopEvents,
+  withoutLandofileEvents,
 } from "./landofile-events.ts";
 import { listLeftovers } from "./owned-containers.ts";
 import { validateRequested } from "./service-selection.ts";
@@ -91,12 +92,17 @@ type StopAppServices =
   | PrivateFileAccessService
   | RuntimeProviderRegistry
   | StateStore;
+type WorkspaceStopMode = {
+  readonly workspaceName: string;
+  /** Stop by the record alone: read no Landofile and run none of its events. */
+  readonly authoredSteps?: false;
+};
 type StopExecution<E = never> = {
   readonly reconcileApp?: AppRef;
   readonly revalidate: boolean;
   readonly requireAppliedEvidence: boolean;
   readonly runInitEvents?: boolean;
-  readonly workspaceName?: string;
+  readonly workspace?: WorkspaceStopMode;
   /** `applied` reads only this app's applied record; `teardown` also accepts orphan and inventory evidence. */
   readonly evidence?: "applied" | "teardown";
   /** No project folder exists, so there is no retained writer to verify or drain. */
@@ -111,10 +117,10 @@ type StopScope = {
   readonly desired: Effect.Effect<ResolvedAppTarget, StopAppError, StopAppServices>;
   /** The cwd command keeps its missing-Landofile error; an explicit root reports unchanged. */
   readonly loadDesiredOnAbsent: boolean;
-  readonly workspaceName?: string;
+  readonly workspace?: WorkspaceStopMode;
 };
 
-type StopMode = "cwd" | "root" | "poweroff" | { readonly workspaceName: string };
+type StopMode = "cwd" | "root" | "poweroff" | WorkspaceStopMode;
 
 const unchangedResult = (app: string): StopAppResult => ({
   app,
@@ -181,10 +187,14 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
     requestedTarget.plan.provider !== validatedTarget.plan.provider
       ? validatedTarget
       : requestedTarget;
+  const { workspace } = execution;
+  const runInitEvents = execution.runInitEvents !== false && workspace?.authoredSteps !== false;
   const prepareEvents =
-    execution.workspaceName === undefined
+    workspace === undefined
       ? prepareLandofileEventPlan(eventTarget)
-      : prepareWorkspaceStopEvents(eventTarget, execution.workspaceName);
+      : workspace.authoredSteps === false
+        ? Effect.succeed(withoutLandofileEvents(eventTarget))
+        : prepareWorkspaceStopEvents(eventTarget, workspace.workspaceName);
   yield* registry.readAppliedPlanStrict(validatedTarget.plan);
   const owningProvider = yield* registry.select(validatedTarget.plan);
   yield* requireOwningEngine(owningProvider, target.app.kind, [placement.plan, ...placement.superseded]);
@@ -229,9 +239,9 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
       placement.plan ?? placement.superseded[0] ?? validatedTarget.plan,
     );
     yield* requireOwningEngine(previousProvider, target.app.kind, placement.superseded);
-    if (placement.plan !== undefined && execution.runInitEvents !== false) {
+    if (placement.plan !== undefined && runInitEvents) {
       events = yield* prepareEvents;
-      if (execution.workspaceName === undefined) yield* askAboutEventSteps(events.resolved.plan, STOP_EVENTS);
+      if (workspace === undefined) yield* askAboutEventSteps(events.resolved.plan, STOP_EVENTS);
     }
     superseded = yield* stopSupersededRealizations(placement.superseded, previousProvider);
     // The kept earlier names stay applied until the next start or destroy retires them, and
@@ -300,8 +310,8 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
   }
   const provider = owningProvider;
   const stopOptions = {
-    runInitEvents: execution.runInitEvents !== false,
-    ...(execution.workspaceName === undefined ? {} : { eventApproval: "checked" as const }),
+    runInitEvents,
+    ...(workspace === undefined ? {} : { eventApproval: "checked" as const }),
     ...(execution.beforeStop === undefined ? {} : { beforeStop: execution.beforeStop }),
   };
   const stopped = yield* runtimeState === "idle"
@@ -313,7 +323,7 @@ const stopResolvedRuntime = Effect.fnUntraced(function* <E>(
           missingRoot: execution.missingRoot === true,
         }),
         eventTarget,
-        ...(execution.workspaceName === undefined ? {} : { events: yield* prepareEvents }),
+        ...(workspace === undefined ? {} : { events: yield* prepareEvents }),
       })
     : Effect.gen(function* () {
         // The Landofile can mount a volume the applied plan lacks. An ephemeral step's one-off
@@ -432,6 +442,7 @@ const stopRetainedStart = Effect.fnUntraced(function* (
   resolution: TeardownResolution,
 ): Effect.fn.Return<StopAppResult, StopAppError, StopAppServices> {
   if (!scope.rootExists) return yield* stopMissingRootStart(scope, pending, resolution);
+  if (scope.workspace?.authoredSteps === false) return yield* unfinishedStartRefusal(scope.root, pending);
   const desired = yield* scope.desired;
   if (desired.root !== scope.root) {
     return yield* Effect.fail(
@@ -458,7 +469,7 @@ const stopRetainedStart = Effect.fnUntraced(function* (
   return (yield* stopAppWithResolvedPlan(scope.options, desired, {
     revalidate: false,
     requireAppliedEvidence: false,
-    ...(scope.workspaceName === undefined ? {} : { workspaceName: scope.workspaceName }),
+    ...(scope.workspace === undefined ? {} : { workspace: scope.workspace }),
   })).result;
 });
 
@@ -510,7 +521,7 @@ const stopResolution = (
           revalidate: false,
           requireAppliedEvidence: false,
           missingRoot: !scope.rootExists,
-          ...(scope.workspaceName === undefined ? {} : { workspaceName: scope.workspaceName }),
+          ...(scope.workspace === undefined ? {} : { workspace: scope.workspace }),
           ...(resolution.reconcileApp === undefined ? {} : { reconcileApp: resolution.reconcileApp }),
         })).result;
       }
@@ -593,7 +604,7 @@ const stopAtRoot = Effect.fnUntraced(function* <E, R>(
                 ? resolveDesiredAppTarget("available", "existing")
                 : resolveDesiredAppTargetAtRoot(root, "available", "existing"),
             loadDesiredOnAbsent: mode === "cwd",
-            ...(workspace ? { workspaceName: mode.workspaceName } : {}),
+            ...(workspace ? { workspace: mode } : {}),
           },
           resolution,
         );

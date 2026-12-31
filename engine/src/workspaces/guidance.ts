@@ -112,6 +112,14 @@ const removalGuidance = {
     "Submodule content or metadata cannot be safely removed.",
     "Inspect and preserve the submodule work on the host before trying again.",
   ],
+  "linked-worktree": [
+    "Other Git worktrees use the workspace's repository.",
+    "Commit their work to a branch, then remove them with `git worktree remove` on the host.",
+  ],
+  "not-deletable": [
+    "The workspace has folders of another user, or another file system mounted in it.",
+    "Change their owner, or unmount them, on the host before trying to remove the workspace.",
+  ],
   changed: [
     "The workspace changed after inspection.",
     "Stop concurrent writers, run workspace:status, and start a fresh guarded removal.",
@@ -133,7 +141,7 @@ const unfinishedRemovalAction = (reason: keyof typeof removalGuidance, remediati
     case "changed":
       return undefined;
     case "ignored":
-      return "Preserve them outside the workspace folder, or confirm them again if the original request used --include-ignored.";
+      return "Preserve them outside the workspace folder, or confirm their removal with --include-ignored.";
     default:
       return remediation;
   }
@@ -172,8 +180,8 @@ export const remediationForReceipt = (
 export const uncertainRemediation = (value: WorkspaceReceipt) => {
   const local = value.machine?.alias === "local";
   const subject = shellArg(value.workspace?.name ?? value.workspaceId);
-  if (local && value.method === "stop" && value.delivery === "unfinished")
-    return `Run \`lando workspace:stop ${subject}\` again to finish stopping it.`;
+  if (local && value.delivery === "unfinished" && (value.method === "stop" || value.method === "remove"))
+    return `Run \`lando workspace:${value.method} ${subject}\` again to finish ${value.method === "stop" ? "stopping" : "removing"} it.`;
   const finish = value.next.some(({ kind, id }) => kind === "supersede" && id === "apps:workspace:start");
   if (finish && value.workspace !== undefined)
     return local

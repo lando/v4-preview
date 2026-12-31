@@ -143,9 +143,11 @@ export const readTrackedChanges = Effect.fnUntraced(function* (git: Git) {
   return changes;
 });
 
+/** A file Lando cannot compare, because only the filter that wrote it knows what Git would record. */
+export type BlockedFilter = { readonly path: string; readonly filter: string };
 type FilteredChanges = {
   readonly preserved: ReadonlySet<string>;
-  readonly blocked: readonly string[];
+  readonly blocked: readonly BlockedFilter[];
 };
 
 const readSmallBlobs = Effect.fnUntraced(function* (git: Git, objects: readonly string[]) {
@@ -191,7 +193,7 @@ export const readFilteredChanges = Effect.fnUntraced(function* (
     if (name !== undefined && program !== "") drivers.add(name);
   }
   const preserved = new Set<string>();
-  const blocked: string[] = [];
+  const blocked: BlockedFilter[] = [];
   const candidates = options.entries.filter(
     ({ path, mode, stage }) => stage === "0" && mode !== "160000" && options.changed.has(path),
   );
@@ -214,7 +216,7 @@ export const readFilteredChanges = Effect.fnUntraced(function* (
     if (item === undefined) continue;
     if (name === "lfs" && item.isFile() && (entry.mode === "100644" || entry.mode === "100755"))
       lfs.push(entry);
-    else if (drivers.has(utf8(name))) blocked.push(entry.path);
+    else if (drivers.has(utf8(name))) blocked.push({ path: entry.path, filter: utf8(name) });
   }
   if (lfs.length === 0) return { preserved, blocked };
   const modes = new Map((yield* readTrackedChanges(git)).map(({ path, mode }) => [path, mode]));
@@ -229,7 +231,7 @@ export const readFilteredChanges = Effect.fnUntraced(function* (
     if (held === "pointer") continue;
     if (held === "content" && (modes.get(entry.path) ?? entry.mode) === entry.mode) preserved.add(entry.path);
     // Without LFS on this host, Git would record the downloaded content in place of its pointer.
-    else if (drivers.has("lfs") || pointer !== undefined) blocked.push(entry.path);
+    else if (drivers.has("lfs") || pointer !== undefined) blocked.push({ path: entry.path, filter: "lfs" });
   }
   return { preserved, blocked };
 });

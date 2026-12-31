@@ -186,6 +186,7 @@ describe("registry-wide confirmation flags", () => {
         "app:storage:prune",
         "apps:gc",
         "apps:poweroff",
+        "apps:workspace:remove",
         "db:export",
         "db:import",
         "db:reset",

@@ -20,7 +20,7 @@ import { userAppRef } from "../../src/landofile/app-resolution.ts";
 import { beginOrResumeAcceleratedStart } from "../../src/operations/accelerated-start-journal.ts";
 import { observeHostInventory } from "../../src/operations/host-inventory.ts";
 import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
-import { workspaceObserver } from "../../src/workspaces/local/observe.ts";
+import { withRecordedOwners, workspaceObserver } from "../../src/workspaces/local/observe.ts";
 import { workspaceDrained } from "../../src/workspaces/local/stop.ts";
 import { acceleratedPlan, session } from "../operations/accelerated-start-recovery-support.ts";
 import { withLocalFixture } from "./local-adapters-fixture.ts";
@@ -255,7 +255,9 @@ test.each(cases)("observes stopped-app drain evidence: $label", (example) =>
             ),
       );
     };
-    const inventory = provide(observeHostInventory({ retryCommand: "lando workspace:list" }));
+    const inventory = provide(
+      Effect.flatMap(observeHostInventory({ retryCommand: "lando workspace:list" }), withRecordedOwners),
+    );
     const observation = await Effect.runPromise(
       Effect.scoped(workspaceObserver(fixture.host, inventory, drain)(fixture.workspaceState({ checkout }))),
     );

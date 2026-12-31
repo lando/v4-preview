@@ -123,6 +123,7 @@ import {
   WorkspaceInfo,
   WorkspacePlacement,
   WorkspaceReceipt,
+  WorkspaceRemoveResult,
   WorkspaceStatus,
 } from "./workspace.ts";
 
@@ -270,6 +271,7 @@ const rawPublicSchemaRegistry = schemaRegistry({
   WorkspaceInfo,
   WorkspacePlacement,
   WorkspaceReceipt,
+  WorkspaceRemoveResult,
   WorkspaceStatus,
 });
 

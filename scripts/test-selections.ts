@@ -150,6 +150,7 @@ export const TEST_SELECTIONS = [
     noOrphans: true,
     paths: [
       "git/test/commits-preserved.test.ts",
+      "git/test/folder-deletion.test.ts",
       "git/test/git-trust.test.ts",
       "git/test/inert-bundle-allocation.test.ts",
       "git/test/inert-bundle-ref.test.ts",
@@ -170,6 +171,7 @@ export const TEST_SELECTIONS = [
       "git/test/repository.test.ts",
       "git/test/staging.test.ts",
       "git/test/workspace-fetch.test.ts",
+      "git/test/workspace-removal.test.ts",
       "git/test/workspace-remove.test.ts",
       "git/test/workspace-repository.test.ts",
       "git/test/workspace-transfer.test.ts",

@@ -9,7 +9,7 @@ import {
   whereAmI,
 } from "@lando/engine/workspaces/local";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { WorkspaceFetch, WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
+import { WorkspaceFetch, WorkspaceReceipt, WorkspaceRemoveResult, WorkspaceStatus } from "@lando/sdk/schema";
 import { RuntimeCwd } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
@@ -30,9 +30,15 @@ import {
   buildWorkspaceFetchDocument,
   renderPlainWorkspaceFetchResult,
 } from "../commands/apps-workspace-fetch";
+import {
+  type WorkspaceRemoveView,
+  buildWorkspaceRemoveDocument,
+  confirmWorkspaceRemoval,
+  renderPlainWorkspaceRemoveResult,
+} from "../commands/apps-workspace-remove";
 import { uiDocumentResult } from "../renderer-boundary";
 import type { LandoCommandSpec } from "../spec/command-spec";
-import { specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
+import { booleanFlag, specArgsOf, specFlagsOf, stringFlag } from "../spec/input-coercion";
 
 const noteFor = (location: ProjectLocation, action = "Showing workspaces for"): string | undefined => {
   switch (location.kind) {
@@ -232,7 +238,7 @@ export const workspaceCreateOptionsFromInput = Effect.fnUntraced(function* (
 });
 
 const powerOptionsFromInput = Effect.fnUntraced(function* (
-  method: "start" | "stop",
+  method: "remove" | "start" | "stop",
   input: unknown,
 ): Effect.fn.Return<WorkspacePowerOptions, CommandInputValidationError> {
   const workspace = stringFlag(specArgsOf(input), "workspace");
@@ -300,3 +306,45 @@ const mutationSpec = (method: "create" | "start" | "stop"): LandoCommandSpec<Wor
 export const workspaceCreateSpec = mutationSpec("create");
 export const workspaceStartSpec = mutationSpec("start");
 export const workspaceStopSpec = mutationSpec("stop");
+
+const removeFromHere = Effect.fnUntraced(function* (
+  input: unknown,
+  onView?: (view: WorkspaceRemoveView, note: string | undefined) => void,
+) {
+  const target = yield* powerOptionsFromInput("remove", input);
+  const given = specFlagsOf(input);
+  const flags = (["yes", "include-ignored"] as const).flatMap((flag) =>
+    booleanFlag(given, flag) ? [`--${flag}` as const] : [],
+  );
+  const location = yield* whereAmI(yield* RuntimeCwd);
+  const view = yield* (yield* openLocalWorkspaces(location)).remove({ ...target, flags }, (preview) =>
+    confirmWorkspaceRemoval(input, preview),
+  );
+  onView?.(
+    { ...view, projectRoot: location.projectRoot, inProject: location.kind === "project" },
+    noteFor(location, "Using the project at"),
+  );
+  return view.result;
+});
+
+const renderRemove = (view: WorkspaceRemoveView, note?: string) =>
+  uiDocumentResult(buildWorkspaceRemoveDocument(view, note), () =>
+    renderPlainWorkspaceRemoveResult(view, note),
+  );
+
+export const workspaceRemoveSpec: LandoCommandSpec<WorkspaceRemoveResult> = {
+  ...builtInMeta("apps:workspace:remove"),
+  resultSchema: WorkspaceRemoveResult,
+  run: (input) => removeFromHere(input),
+  prepareExecution: ({ input }) => {
+    let render = (result: WorkspaceRemoveResult) => renderRemove({ result });
+    return Result.succeed({
+      operation: removeFromHere(input, (view, note) => {
+        render = () => renderRemove(view, note);
+      }),
+      render: (result) => render(result),
+    });
+  },
+  render: (result) => renderRemove({ result }),
+  formatError: formatWorkspaceMutationError,
+};

@@ -1277,6 +1277,31 @@ const RAW_BUILT_IN_COMMAND_META = [
     flags: {},
   },
   {
+    id: "apps:workspace:remove",
+    destructive: "when-needed",
+    namespace: "apps",
+    summary:
+      "Remove a local workspace: bring its commits into this project, then delete its folder and app data. Runs no Landofile events.",
+    bootstrap: "app",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name or ID, required unless --request is given.",
+        required: false,
+      }),
+    },
+    flags: {
+      "include-ignored": Flags.boolean({
+        description: "Also delete the files in the workspace that Git ignores.",
+        default: false,
+      }),
+      request: Flags.string({ description: "Go on with an unfinished removal by its request ID." }),
+      yes: yesFlag("Skip the confirmation prompt. Ignored files also need --include-ignored."),
+    },
+  },
+  {
     id: "apps:workspace:start",
     namespace: "apps",
     summary: "Start or finish starting a local workspace.",

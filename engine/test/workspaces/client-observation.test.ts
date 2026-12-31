@@ -172,11 +172,6 @@ test(
       );
       const known = yield* client.lookup(workspaceId);
       expect(known).toMatchObject({ info: { headCommit: fetched }, lastFetchedCommit: fetched });
-      expect(
-        yield* Effect.flip(
-          client.mutate({ method: "remove", workspace: workspaceId, includeIgnored: true }, unexpected),
-        ),
-      ).toMatchObject({ reason: "not-host" });
       yield* Effect.flip(
         client.mutate({ method: "remove", workspace: workspaceId, preservedCommit: fetched }, lost),
       );

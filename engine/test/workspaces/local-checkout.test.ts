@@ -78,7 +78,7 @@ test("an interrupted stop of a workspace without a checkout can be finished", ()
     expect(await Effect.runPromise(fixture.provide(stopEvidence(fixture.host, command)))).toEqual({
       outcome: "not-applied",
     });
-    expect(await Effect.runPromise(fixture.provide(performStop(fixture.host, command)))).toEqual({
+    expect(await Effect.runPromise(fixture.provide(performStop(fixture.host, command, true)))).toEqual({
       step: "stop",
     });
   }));

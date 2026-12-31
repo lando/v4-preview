@@ -108,7 +108,7 @@ const freeze = Effect.fnUntraced(function* (
     return yield* repositoryError(
       "unrepresentable",
       "An external Git filter controls these files. Commit them with Git instead.",
-      snapshot.blockedFilters.map(displayGitPath),
+      snapshot.blockedFilters.map(({ path }) => displayGitPath(path)),
     );
   const uninitialized = snapshot.submodules.filter(
     (module) =>

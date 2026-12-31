@@ -5,13 +5,26 @@ import { discoveryCwd } from "@lando/landofile/operation-discovery";
 import { makeDiskBackend, makeManagedFileService } from "@lando/managed-file/service";
 import { makeLandoPaths } from "@lando/paths";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
-import { HostApprovalRequiredError, type ProxyError } from "@lando/sdk/errors";
-import { AbsolutePath, type AppPlan, type AppPlanBase, ProviderId, ServiceName } from "@lando/sdk/schema";
+import { HostApprovalRequiredError, ProviderUnavailableError, type ProxyError } from "@lando/sdk/errors";
+import {
+  AbsoluteContainerPath,
+  AbsolutePath,
+  AppId,
+  AppPlan,
+  type AppPlanBase,
+  type FileSyncSessionInfo,
+  LANDO_DATA_ROOT_LABEL,
+  ProviderId,
+  type ResourceOwnership,
+  ServiceName,
+  appIdentityKey,
+} from "@lando/sdk/schema";
 import {
   type AppPlanOptions,
   AppPlanner,
   type AppPlannerError,
   BuildOrchestrator,
+  DataMover,
   EventService,
   FileSystem,
   GlobalAppService,
@@ -21,6 +34,7 @@ import {
   LandofileService,
   type LandofileServiceError,
   ManagedFileService,
+  type OwnedResourcesCleanupOptions,
   PathsService,
   type ProviderError,
   type ProviderSelectionError,
@@ -31,6 +45,7 @@ import {
 } from "@lando/sdk/services";
 import {
   type AppPlanFixtureOverrides,
+  TestFileSyncEngine,
   makeExecutableAppPlanFixture,
   makeServicePlanFixture,
   makeTestRouterService,
@@ -39,11 +54,12 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { layerAt } from "@lando/state-store/service";
-import { Effect, Exit, Layer, Scope, Stream } from "effect";
+import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
 import { bundledPluginModules } from "../../src/composition.ts";
 import { makeGlobalAppServiceForRoot } from "../../src/global-app/service.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { WORKTREE_ISOLATION_PLAN_KEY } from "../../src/planner/worktree-isolation.ts";
+import { FileSyncResolver } from "../../src/plugins/file-sync-resolver.ts";
 import { layerWith as registryLayer } from "../../src/plugins/registry.ts";
 import {
   ProjectApprovalPrompt,
@@ -86,6 +102,7 @@ import {
 } from "../../src/workspaces/state.ts";
 import { makeWorkspaceTarget } from "../../src/workspaces/target.ts";
 import { literalTestLandofile } from "../compiled-landofile.ts";
+import { emptySnapshots } from "../operations/data-mover-support.ts";
 import { ownerOnlyFileAccess } from "../private-file-access.ts";
 
 const GiB = 1024 ** 3;
@@ -105,28 +122,93 @@ export type LocalFixtureOptions = {
   readonly interactive?: boolean;
   readonly landofile?: "yaml" | "ts";
   readonly services?: string;
+  /** Go on in the folder of a fixture whose process was killed, with the plans and volumes its runtime still has. */
+  readonly parent?: string;
+  /** Give each applied app a volume of its own. */
+  readonly database?: boolean;
   /** Publish routes through the test router when true; disable the router in the fixture Landofile when false. */
   readonly routes?: boolean;
   readonly onApply?: (phase: "before" | "after", plan: AppPlan) => Effect.Effect<void, ProviderError>;
   readonly beforeBringDown?: Effect.Effect<void, ProviderError>;
+  /** The runtime is not running, so it lists neither services nor volumes. */
+  readonly idle?: () => boolean;
+  /** A second provider that does not answer, or is not running, and what its records say about an app folder. */
+  readonly other?: {
+    readonly state: "unreachable" | "idle";
+    readonly records: (
+      root: AbsolutePath,
+    ) => Effect.Effect<ResourceOwnership | undefined, ProviderUnavailableError>;
+  };
   readonly beforeRemoveRoutes?: Effect.Effect<void, ProxyError>;
   readonly onEvent?: (event: LandoEvent) => void;
   readonly observeServices?: (
     services: readonly ServiceRuntimeInfo[],
   ) => Effect.Effect<readonly ServiceRuntimeInfo[], ProviderError>;
+  /** A runtime that keeps synced copies in a volume, as Lando's own does on Windows. */
+  readonly preparedSync?: { readonly copies: string; readonly sessions: FileSyncSessionInfo[] };
   readonly inspectAppliedFileSync?: NonNullable<
     import("@lando/sdk/services").RuntimeProviderShape["inspectAppliedFileSync"]
   >;
 };
+
+const otherProviderId = ProviderId.make("other");
 
 const isStep = <S extends WorkspaceStep>(
   command: StepCommand<WorkspaceStep>,
   step: S,
 ): command is StepCommand<S> => command.entry.step === step;
 
+const RuntimeState = Schema.fromJsonString(
+  Schema.Struct({
+    plans: Schema.Array(AppPlan),
+    volumes: Schema.Array(Schema.Tuple([Schema.String, Schema.UndefinedOr(AbsolutePath)])),
+  }),
+);
+const decodeRuntime = Schema.decodeUnknownSync(RuntimeState);
+const encodeRuntime = Schema.encodeSync(RuntimeState);
+
+const resolverFor = (sessions: FileSyncSessionInfo[]): FileSyncResolver["Service"] => {
+  const engine = {
+    ...TestFileSyncEngine,
+    id: "mutagen",
+    listSessions: () => Effect.sync(() => [...sessions]),
+    terminateSession: (ref: FileSyncSessionInfo["ref"]) =>
+      Effect.sync(() => void sessions.splice(sessions.findIndex((session) => session.ref === ref) >>> 0, 1)),
+  };
+  return {
+    candidates: [],
+    select: () => Effect.succeed(undefined),
+    acquire: () => Effect.succeed(engine),
+  };
+};
+
 const makeLocalFixture = async (options: LocalFixtureOptions) => {
   const testProvider = makeTestRuntimeProvider();
-  const appliedPlans: AppPlan[] = [];
+  const { preparedSync } = options;
+  const parent = options.parent ?? (await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-local-"))));
+  const runtimeFile = Bun.file(join(parent, "runtime.json"));
+  const left =
+    options.parent === undefined ? { plans: [], volumes: [] } : decodeRuntime(await runtimeFile.text());
+  const appliedPlans: AppPlan[] = [...left.plans];
+  /** Native volume names and the app root that each is labelled with. Only `database` makes an app own one. */
+  const volumes = new Map<string, AbsolutePath | undefined>(left.volumes);
+  const saveRuntime = Effect.promise(() =>
+    runtimeFile.write(encodeRuntime({ plans: appliedPlans, volumes: [...volumes] })),
+  );
+  const removeVolumes = (owner: AbsolutePath) => {
+    const owned = [...volumes].flatMap(([volume, root]) => (root === owner ? [volume] : []));
+    for (const volume of owned) volumes.delete(volume);
+    return owned.length;
+  };
+  const ownership = (root: AbsolutePath) =>
+    [...volumes.values()].includes(root)
+      ? {
+          appRoot: root,
+          ownerKey: appIdentityKey("owner", root),
+          providerId: ProviderId.make("test"),
+          appIds: [AppId.make("left")],
+        }
+      : undefined;
   let observeCalls = 0;
   const provider = {
     ...testProvider,
@@ -149,16 +231,79 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
         const index = appliedPlans.findIndex((item) => item.id === plan.id && item.root === plan.root);
         if (index === -1) appliedPlans.push(recorded);
         else appliedPlans[index] = recorded;
+        if (options.database === true) volumes.set(`${plan.slug}_database`, plan.root);
+        yield* saveRuntime;
         return result;
       }),
     bringDown: (...args: Parameters<typeof testProvider.bringDown>) =>
-      (options.beforeBringDown ?? Effect.void).pipe(Effect.andThen(testProvider.bringDown(...args))),
+      (options.beforeBringDown ?? Effect.void).pipe(
+        Effect.andThen(testProvider.bringDown(...args)),
+        Effect.tap(() =>
+          Effect.suspend(() => {
+            const [target, down] = args;
+            if (down.containers !== "remove") return Effect.void;
+            const index = appliedPlans.findIndex(({ id }) => id === target.app);
+            const [removed] = index === -1 ? [] : appliedPlans.splice(index, 1);
+            if (down.volumes && removed !== undefined) removeVolumes(removed.root);
+            return saveRuntime;
+          }),
+        ),
+      ),
+    ...(options.database === true
+      ? {
+          canCleanupOwnedResources: Effect.succeed(true),
+          resourceOwnership: (root: AbsolutePath) => Effect.sync(() => ownership(root)),
+          cleanupOwnedResources: (root: AbsolutePath, cleanup: OwnedResourcesCleanupOptions) =>
+            Effect.sync(() => ({
+              servicesRemoved: [],
+              networksRemoved: 0,
+              volumesRemoved: { data: cleanup.volumes ? removeVolumes(root) : 0, cache: 0 },
+            })).pipe(Effect.tap(saveRuntime)),
+        }
+      : {}),
+    ...(preparedSync === undefined
+      ? {}
+      : {
+          capabilities: {
+            ...testProvider.capabilities,
+            composeServiceFields: { supported: ["labels" as const, "configs" as const] },
+            fileSyncTargets: "prepared-volume" as const,
+          },
+          inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
+          prepareFileSyncTargets: ({ fileSync }: Pick<AppPlan, "fileSync">) =>
+            Effect.succeed({
+              targets: fileSync.map(({ session }) => ({
+                session,
+                endpoint: {
+                  _tag: "container" as const,
+                  containerId: "sync-helper",
+                  path: AbsoluteContainerPath.make("/sync"),
+                  volumeName: preparedSync.copies,
+                },
+              })),
+            }),
+          quiesceRetainedFileSync: () => Effect.succeed({ preparedVolumeNames: [preparedSync.copies] }),
+          disposeFileSyncTargets: () => Effect.sync(() => void volumes.delete(preparedSync.copies)),
+        }),
     ...(options.inspectAppliedFileSync === undefined
       ? {}
       : { inspectAppliedFileSync: options.inspectAppliedFileSync }),
   } as const;
+  const { other } = options;
+  const otherError = new ProviderUnavailableError({
+    providerId: otherProviderId,
+    operation: "getStatus",
+    message: "There is no socket.",
+    remediation: "Start it.",
+  });
+  const otherProvider = {
+    ...testProvider,
+    id: otherProviderId,
+    getStatus: Effect.suspend(() =>
+      other?.state === "idle" ? Effect.succeed({ state: "idle" as const }) : Effect.fail(otherError),
+    ),
+  };
   const router = makeTestRouterService();
-  const parent = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-local-")));
   const home = join(parent, "home");
   const xdg = join(home, "xdg");
   await mkdir(join(xdg, "git"), { recursive: true });
@@ -193,8 +338,8 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
   const projectName = options.projectName ?? "shop";
   const expectedWorkspaceName = `${projectName}-${isolationSlug}`;
   const workspaceRoot = workspaceFolder(projectRoot, workspaceName, workspaceId);
-  await mkdir(projectRoot);
-  git(projectRoot, "init", "-q", "--initial-branch=main");
+  await mkdir(projectRoot, { recursive: true });
+  if (options.parent === undefined) git(projectRoot, "init", "-q", "--initial-branch=main");
   const projectFile = async (name: string, content: string) => {
     const path = join(projectRoot, name);
     await mkdir(dirname(path), { recursive: true });
@@ -211,8 +356,10 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     await rm(join(projectRoot, ".lando.yml"));
     await projectFile(".lando.ts", `export default { name: ${JSON.stringify(projectName)} };\n`);
   }
-  git(projectRoot, "add", "-A");
-  git(projectRoot, "commit", "-qm", "initial");
+  if (options.parent === undefined) {
+    git(projectRoot, "add", "-A");
+    git(projectRoot, "commit", "-qm", "initial");
+  }
   const commit = git(projectRoot, "rev-parse", "HEAD");
 
   const paths = makeLandoPaths({
@@ -267,6 +414,9 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
           name: appliedOverrides.name ?? expectedWorkspaceName,
           slug: appliedOverrides.slug ?? expectedWorkspaceName,
         });
+  const recordedPlan = (root: AbsolutePath) =>
+    appliedPlans.find((plan) => plan.root === root) ??
+    (root === AbsolutePath.make(workspaceRoot) ? appliedPlan() : undefined);
   const projectPlan = () =>
     makeExecutableAppPlanFixture({
       ...projectOverrides.current,
@@ -396,36 +546,90 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
         query: () => Effect.succeed([]),
       }),
     ),
+    Layer.succeed(DataMover, emptySnapshots),
+    ...(preparedSync === undefined
+      ? []
+      : [Layer.succeed(FileSyncResolver, FileSyncResolver.of(resolverFor(preparedSync.sessions)))]),
     Layer.succeed(InteractionService, interactionService),
     Layer.succeed(ProjectApprovalPrompt, prompt),
     Layer.succeed(
       RuntimeProviderRegistry,
       makeTestRuntimeProviderRegistry({
-        list: Effect.succeed([provider.id]),
-        select: () => Effect.succeed(provider),
+        list: Effect.succeed([provider.id, ...(other === undefined ? [] : [otherProviderId])]),
+        select: (target) => Effect.succeed(target === otherProviderId ? otherProvider : provider),
+        ...(other === undefined
+          ? {}
+          : {
+              hasRecordedOwnership: (id: ProviderId) => Effect.succeed(id === otherProviderId),
+              resourceOwnership: (id: ProviderId, root: AbsolutePath) =>
+                id === otherProviderId ? other.records(root) : Effect.sync(() => ownership(root)),
+            }),
         observeRuntime: Effect.sync(() => {
           observeCalls += 1;
         }).pipe(
           Effect.andThen(provider.list({})),
           Effect.flatMap((services) => options.observeServices?.(services) ?? Effect.succeed(services)),
           Effect.map((services) => [
-            {
-              providerId: provider.id,
-              runtimeObservation: { state: "running" as const },
-              appliedPlans: [],
-              services,
-              volumes: [],
-            },
+            options.idle?.() === true
+              ? {
+                  providerId: provider.id,
+                  runtimeObservation: { state: "idle" as const },
+                  appliedPlans: [],
+                  services: [],
+                  volumes: [],
+                }
+              : {
+                  providerId: provider.id,
+                  runtimeObservation: { state: "running" as const },
+                  appliedPlans: [],
+                  services,
+                  volumes: [...volumes].map(([nativeName, ownerRoot]) => ({
+                    ref: { app: AppId.make("fixture"), store: nativeName },
+                    labels: { [LANDO_DATA_ROOT_LABEL]: paths.roots.userDataRoot },
+                    ...(ownerRoot === undefined
+                      ? {}
+                      : {
+                          identity: {
+                            coordinationKey: nativeName,
+                            nativeName,
+                            generation: "one",
+                            ownerRoot,
+                            origin: "created" as const,
+                          },
+                        }),
+                  })),
+                },
+            ...(other === undefined
+              ? []
+              : [
+                  {
+                    providerId: otherProviderId,
+                    runtimeObservation:
+                      other.state === "idle"
+                        ? { state: "idle" as const }
+                        : { state: "unavailable" as const, error: otherError },
+                    appliedPlans: [],
+                    services: [],
+                    volumes: [],
+                  },
+                ]),
           ]),
         ),
-        appliedStateInventory: () => Effect.succeed({ plans: [...appliedPlans], unreadable: [] }),
-        resolveAppliedPlan: (root, _app, lookup) =>
-          Effect.sync(() => {
-            if (lookup !== "exact") return undefined;
-            const recorded = appliedPlans.find((plan) => plan.root === root);
-            if (recorded !== undefined) return recorded;
-            return root === AbsolutePath.make(workspaceRoot) ? appliedPlan() : undefined;
-          }),
+        appliedStateInventory: (id) =>
+          Effect.succeed({ plans: id === otherProviderId ? [] : [...appliedPlans], unreadable: [] }),
+        divergent: {
+          resolveAppliedPlan: (root, _app, lookup) =>
+            Effect.sync(() => (lookup === "exact" ? recordedPlan(root) : undefined)),
+          resolveTeardownEvidence: (root) =>
+            Effect.sync(() => {
+              const plan = recordedPlan(root);
+              const owned = ownership(root);
+              if (plan !== undefined) return { kind: "applied" as const, plan };
+              return owned === undefined
+                ? { kind: "absent" as const }
+                : { kind: "owned" as const, ownership: [owned] };
+            }),
+        },
       }),
     ),
   );
@@ -589,6 +793,9 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
     git,
     projectFile,
     planCalls,
+    appliedPlans,
+    volumes,
+    saveRuntime,
     startCalls,
     interaction,
     prompt,

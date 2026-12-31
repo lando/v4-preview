@@ -9,16 +9,23 @@ import { PinnedAppRoot } from "../../operations/app-root-identity.ts";
 import { acquireFileSyncEngine } from "../../operations/file-sync-acquire.ts";
 import { stopAppAtRoot } from "../../operations/stop.ts";
 import { inspectStopFileSync } from "../../operations/stop-internal.ts";
-import { canonicalStopRoot } from "../../operations/stop-root.ts";
+import { appRootExists, canonicalStopRoot } from "../../operations/stop-root.ts";
 import type { CompletedStep, StepCommand, StepEvidence } from "../capabilities.ts";
 import { workspaceRuntimeRoot } from "./git.ts";
 
 export const performStop = Effect.fnUntraced(function* (
   host: InertGitHost,
   { workspace }: StepCommand<"stop">,
+  /** Only `workspace:stop` runs the app's own steps. One of them could keep a removal from ever going on. */
+  authoredSteps: boolean,
 ) {
   const root = yield* workspaceRuntimeRoot(host, workspace);
-  if (root !== undefined) yield* stopAppAtRoot(root, {}, { workspaceName: workspace.name });
+  if (root !== undefined)
+    yield* stopAppAtRoot(
+      root,
+      {},
+      { workspaceName: workspace.name, ...(authoredSteps ? {} : { authoredSteps }) },
+    );
   return { step: "stop" } satisfies CompletedStep;
 });
 
@@ -42,12 +49,37 @@ export const stopEvidence = Effect.fnUntraced(
   Effect.orElseSucceed(() => ({ outcome: "unknown" }) as const),
 );
 
+/** Finishes the stop of an interrupted attempt. Holding the lock proves that nothing of that attempt still runs. */
+export const resolveStop = Effect.fnUntraced(
+  function* (host: InertGitHost, command: StepCommand<"stop">) {
+    const root = yield* workspaceRuntimeRoot(host, command.workspace);
+    const stop = performStop(host, command, false);
+    const completed = yield* root === undefined
+      ? stop
+      : withAppMutationLock({ kind: "user", id: root, root }, stop);
+    return { outcome: "complete", completed } as const;
+  },
+  Effect.orElseSucceed(() => ({ outcome: "unknown" }) as const),
+);
+
+/** Whether a killed `create` or `start` left file sync halfway. Only Lando's own runtime on Windows has any. */
+export const startIsUnfinished = Effect.fnUntraced(function* (root: AbsolutePath) {
+  const { pending } = yield* readJournal({ kind: "user", root });
+  return pending !== null && pending.phase !== "completed" ? pending : undefined;
+});
+
 export const workspaceDrained = Effect.fnUntraced(
   function* (root: AbsolutePath) {
     if ((yield* canonicalStopRoot(root)) !== root) return false;
     // The start journal is keyed by root, even if nothing has been applied there yet.
-    const { pending } = yield* readJournal({ kind: "user", root });
-    if (pending !== null && pending.phase !== "completed") return false;
+    const unfinished = yield* startIsUnfinished(root);
+    if (unfinished !== undefined) {
+      // With the folder gone there is nothing left to sync into. Destroying the app keeps the copies.
+      if (yield* appRootExists(root)) return false;
+      const engine = yield* acquireFileSyncEngine(unfinished.engineId);
+      const app = { kind: "user", id: unfinished.appId, root } as const;
+      return (yield* engine.listSessions({ app })).length === 0;
+    }
 
     const registry = yield* RuntimeProviderRegistry;
     const plan = yield* registry.resolveAppliedPlan(root, undefined, "exact");

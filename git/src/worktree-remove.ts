@@ -4,6 +4,7 @@ import { isErrnoCode } from "@lando/sdk/errno";
 import { AppWorktreeError } from "@lando/sdk/errors";
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect, Exit, Result } from "effect";
+import { mountedFolders, unmount } from "./folder-deletion.ts";
 import { type InertGitHost, gitFs, optionalStat } from "./inert-git.ts";
 import { type OwnedDirectory, openOwnedDirectory } from "./owned-directory.ts";
 import { hiddenFolderFor, removalFolderFor } from "./placement.ts";
@@ -195,6 +196,13 @@ const findRemovable = Effect.fnUntraced(function* (host: InertGitHost, input: Re
       message: "This checkout contains another registered Git worktree.",
       remediation: "Move or remove the nested worktree before retrying.",
     });
+  const mounted = yield* mountedFolders(path);
+  if (mounted.length > 0)
+    return yield* worktreeProblem(path, {
+      reason: "not-deletable",
+      message: `Another file system is mounted in this checkout: ${mounted.join(", ")}. Deleting the checkout would delete the files there.`,
+      remediation: unmount(mounted),
+    });
   return {
     path,
     commonDir,
@@ -284,7 +292,7 @@ const inspectRemovable = Effect.fnUntraced(function* (
       inspection.ignored.length === 0 &&
       inspection.operation === undefined &&
       inspection.blockedFilters.length !== 0 &&
-      inspection.changed.every((file) => inspection.blockedFilters.includes(file));
+      inspection.changed.every((file) => inspection.blockedFilters.some(({ path }) => path === file));
     return yield* onlyFiltered ? worktreeFilteredFiles(path) : worktreeFilesDirty(path);
   }
 });

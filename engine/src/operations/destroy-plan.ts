@@ -7,7 +7,11 @@ import { type AppliedOrphanGroup, RuntimeProviderRegistry } from "@lando/sdk/ser
 import { Effect, Result } from "effect";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import { TeardownProvider } from "../providers/app-placement.ts";
-import { pendingStartDisposal, readDiscardableStart } from "./accelerated-start-disposal.ts";
+import {
+  pendingStartDisposal,
+  readDiscardableStart,
+  unfinishedStartRefusal,
+} from "./accelerated-start-disposal.ts";
 import type { TeardownResolution } from "./applied-state-target.ts";
 import { type SnapshotPurge, makeSnapshotPurgeSelection } from "./destroy-snapshots.ts";
 import { prepareDestroySteps } from "./destroy-steps.ts";
@@ -162,14 +166,7 @@ export const planUserTeardown = Effect.fn("AppOperation.planUserTeardown")(funct
   const first = unfinished[0];
   // Only an app whose folder is gone has nothing left to sync back to.
   if (request.byRoot === "recorded" && first?.pending != null && (yield* appRootExists(root)))
-    return yield* Effect.fail(
-      new FileSyncStopError({
-        engineId: first.pending.engineId,
-        sessionRef: first.pending.appId,
-        message: `An unfinished start of the app in ${root} may hold files that are not in that folder yet.`,
-        remediation: `Run \`lando destroy --keep-data\` in ${root}, then run the same command again.`,
-      }),
-    );
+    return yield* unfinishedStartRefusal(root, first.pending);
   const missingStart =
     request.byRoot !== undefined && first?.pending != null
       ? yield* prepareMissingRootStartDisposal(first.app, first.pending, {

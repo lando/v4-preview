@@ -2,12 +2,21 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { WorkspaceDetails, WorkspaceFetchDetails } from "@lando/engine/workspaces/local";
+import type {
+  RemovedWorkspaceDetails,
+  WorkspaceDetails,
+  WorkspaceFetchDetails,
+} from "@lando/engine/workspaces/local";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { stripAnsi } from "@lando/renderer/console-layout";
 import { formatRailDocument } from "@lando/renderer/ui";
 import { CommandInputValidationError, ProxyError } from "@lando/sdk/errors";
-import type { WorkspaceFetch, WorkspaceReceipt, WorkspaceStatus } from "@lando/sdk/schema";
+import type {
+  WorkspaceFetch,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
+} from "@lando/sdk/schema";
 import { RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { formatPlainUiDocument } from "@lando/sdk/ui";
 import { Context, Effect, Layer, Option } from "effect";
@@ -35,6 +44,7 @@ import {
   buildWorkspaceFetchDocument,
   renderPlainWorkspaceFetchResult,
 } from "../../src/cli/commands/apps-workspace-fetch.ts";
+import { renderPlainWorkspaceRemoveResult } from "../../src/cli/commands/apps-workspace-remove.ts";
 import { commandNameCandidates } from "../../src/cli/completion/names.ts";
 import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 
@@ -724,7 +734,7 @@ describe("workspace:fetch rendering", () => {
       "Fetched workspace fix-cart: 3 new commits.",
       `  Ref   ${ref}  (a41c9d2, was edec846)`,
       "  From  9b1c0f2",
-      "Continue on your branch fix-cart:",
+      "Continue on your branch fix-cart. Merge only after the switch worked:",
       "  git switch fix-cart",
       `  git merge ${ref}`,
     ]);
@@ -770,5 +780,61 @@ describe("workspace:fetch rendering", () => {
     expect(lines.filter((line) => line.startsWith("  branch"))).toHaveLength(10);
     const quote = process.platform === "win32" ? '"' : "'";
     expect(lines.at(-1)).toBe(`  and 54 more: git for-each-ref ${quote}${ref}*${quote}`);
+  });
+});
+
+describe("workspace:remove rendering", () => {
+  const ref = "refs/lando/workspaces/fix-cart-3f2a9c1e";
+  const folder = "/home/me/code/shop.workspaces/fix-cart-3f2a9c1e";
+  const plain = (
+    result: Partial<WorkspaceRemoveResult> = {},
+    details: Partial<RemovedWorkspaceDetails> = {},
+    inProject = true,
+  ) =>
+    renderPlainWorkspaceRemoveResult({
+      result: { workspaceId: "ws_1", kept: [], removed: [folder], ...result },
+      details: { name: "fix-cart", folder, folderState: "created", ...details },
+      projectRoot: "/home/me/code/shop",
+      inProject,
+    }).split("\n");
+  const home = { refCommit: "a41c9d2".padEnd(40, "0"), takenNames: ["main"], branch: "absent" as const };
+
+  test("says where the commits are and how to continue on them", () => {
+    const stash = { name: "stash@{0}", commit: "3".repeat(40), ref: `${ref}.${"3".repeat(40)}` };
+    expect(plain({ ref, kept: [stash] }, home, false)).toEqual([
+      "Removed workspace fix-cart.",
+      `  Kept  ${ref}  (a41c9d2)`,
+      "Continue here:",
+      `  git -C /home/me/code/shop switch -c fix-cart ${ref}`,
+      "Also kept, because no branch or tag of this project has them:",
+      `  stash@{0}  git -C /home/me/code/shop stash apply ${stash.ref}`,
+    ]);
+    expect(plain({ kept: Array(12).fill(stash) }).at(-1)).toBe(`  and 2 more: git for-each-ref '${ref}*'`);
+  });
+
+  test("says so when there was nothing to bring, or nothing to delete", () => {
+    expect(plain()).toEqual(["Removed workspace fix-cart. This project already had its commits."]);
+    expect(plain({ removed: [] }, { folderState: "absent" })).toEqual([
+      "Removed the record of workspace fix-cart. It had no folder and no app data.",
+    ]);
+    expect(plain({ removed: [] }, { folderState: "absent", volumesUnlisted: true })).toEqual([
+      "Removed the record of workspace fix-cart. It had no folder.",
+    ]);
+    expect(plain({ removed: ["volume shop_database"] }, { folderState: "absent" })).toEqual([
+      "Removed workspace fix-cart.",
+    ]);
+  });
+
+  test("names the snapshots that stay, and the command only when it works", () => {
+    const snapshots = { snapshots: 3, checkpoints: 1 } as const;
+    expect(plain({ ref, snapshots }, home).at(-1)).toBe(
+      `Kept 3 snapshots and 1 checkpoint of this workspace. Delete them: lando destroy --root ${folder} --purge`,
+    );
+    expect(plain({ snapshots }, { folderState: "foreign" }).at(-1)).toBe(
+      "Kept 3 snapshots and 1 checkpoint of this workspace.",
+    );
+    expect(plain({ snapshots: { snapshots: "unknown", checkpoints: 0 } }).at(-1)).toStartWith(
+      "Lando could not count the snapshots",
+    );
   });
 });

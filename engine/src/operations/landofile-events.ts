@@ -245,6 +245,15 @@ export const prepareLandofileEventPlan = Effect.fnUntraced(function* (
   };
 });
 
+/** The event plan of an operation that goes by the record alone. It reads no Landofile. */
+export const withoutLandofileEvents = ({ plan }: ResolvedAppTarget): PreparedLandofileEventPlan => ({
+  resolved: {
+    plan: { ...plan, events: {} },
+    outcome: { status: "skipped", reason: "the operation runs no Landofile events" },
+  },
+  announce: Effect.void,
+});
+
 /** A workspace stop uses the current event plan only if it can run the whole set without asking. */
 export const prepareWorkspaceStopEvents = Effect.fnUntraced(function* (
   target: ResolvedAppTarget,

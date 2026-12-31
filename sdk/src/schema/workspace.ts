@@ -82,6 +82,14 @@ export type WorkspaceInfo = typeof WorkspaceInfo.Type;
 
 // ==== Fetched commits
 
+const keptCommits = Schema.Array(
+  Schema.Struct({
+    name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),
+    commit: commitOid.annotate({ description: "Commit the name had when it was read." }),
+    ref: Schema.String.annotate({ description: "Project ref that now names the commit." }),
+  }),
+);
+
 export const WorkspaceFetch = Schema.Struct({
   workspaceId,
   projectRoot: Schema.optionalKey(Schema.String).annotate({
@@ -103,13 +111,7 @@ export const WorkspaceFetch = Schema.Struct({
   sha256: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u))).annotate({
     description: "SHA-256 digest of the transfer for HEAD.",
   }),
-  kept: Schema.Array(
-    Schema.Struct({
-      name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),
-      commit: commitOid.annotate({ description: "Commit the name had when it was read." }),
-      ref: Schema.String.annotate({ description: "Project ref that now names the commit." }),
-    }),
-  ).annotate({ description: "Other named commits this fetch put under a ref of their own." }),
+  kept: keptCommits.annotate({ description: "Other named commits this fetch put under a ref of their own." }),
   failed: Schema.Array(
     Schema.Struct({
       name: Schema.String.annotate({ description: "Ref or stash in the workspace that names the commit." }),
@@ -210,6 +212,32 @@ export const WorkspaceReceipt = Schema.Struct({
   next,
 }).annotate({ description: "What is known about a workspace request, including after a failed delivery." });
 export type WorkspaceReceipt = typeof WorkspaceReceipt.Type;
+
+const catalogCount = Schema.Union([Schema.Natural, Schema.Literal("unknown")]);
+
+export const WorkspaceRemoveResult = Schema.Struct({
+  workspaceId,
+  ref: Schema.optionalKey(Schema.String).annotate({
+    description:
+      "Project ref that keeps the workspace's HEAD commit. Absent when a branch, tag or other ref already did.",
+  }),
+  kept: keptCommits.annotate({
+    description:
+      "Other commits of this workspace that only a ref of their own keeps in the project. The name is a short commit ID when the workspace no longer had one for it.",
+  }),
+  removed: Schema.Array(Schema.String).annotate({
+    description:
+      "What was deleted: the workspace folder, and each volume as `volume <name>`. A runtime that was not running cannot name them.",
+  }),
+  snapshots: Schema.optionalKey(
+    Schema.Struct({
+      snapshots: catalogCount.annotate({ description: "Snapshots kept." }),
+      checkpoints: catalogCount.annotate({ description: "Checkpoints kept." }),
+    }),
+  ).annotate({ description: "What is kept of the workspace's data. Absent when there is none." }),
+  receipt: Schema.optionalKey(WorkspaceReceipt),
+}).annotate({ description: "What removing a workspace deleted and what the project keeps of it." });
+export type WorkspaceRemoveResult = typeof WorkspaceRemoveResult.Type;
 
 export const WorkspaceStatus = Schema.Struct({
   workspaceId,

@@ -309,42 +309,42 @@ test("a destroy that refuses a changed workspace still names what changed", () =
     }),
   ));
 
-test("each removal attempt deletes only the repositories confirmed for it", () =>
+test("each removal attempt deletes only the ignored entries confirmed for it", () =>
   check(
     Effect.gen(function* () {
       let crash = true;
       const seen: [string, readonly string[] | undefined][] = [];
       const h = yield* fixture({
-        guards: ({ confirmedRepositories }) =>
+        guards: ({ confirmedIgnored }) =>
           Effect.sync(() => {
-            seen.push(["guard", confirmedRepositories]);
+            seen.push(["guard", confirmedIgnored]);
             return { _tag: "Inspected", inspectionDigest: "a".repeat(64) };
           }),
-        before: ({ entry, intent, confirmedRepositories }) => {
+        before: ({ entry, intent, confirmedIgnored }) => {
           if (intent.method !== "remove") return Effect.void;
-          seen.push([entry.step, confirmedRepositories]);
+          seen.push([entry.step, confirmedIgnored]);
           if (entry.step !== "prune" || !crash) return Effect.void;
           crash = false;
           return Effect.fail(changed());
         },
       });
-      const remove = { ...(yield* prepareStoppedRemoval(h)), includeIgnored: true } as const;
-      const attempt = (confirmedRepositories: readonly string[]) =>
+      const remove = yield* prepareStoppedRemoval(h);
+      const attempt = (confirmedIgnored: readonly string[]) =>
         h.target.mutate({
           origin: h.origin,
           intent: remove,
           digest: intentDigest(remove),
-          confirmedRepositories,
+          confirmedIgnored,
         });
-      yield* Effect.flip(attempt(["vendor/one"]));
-      yield* attempt(["vendor/one", "vendor/two"]);
+      yield* Effect.flip(attempt([".env"]));
+      yield* attempt([".env", "vendor/two/"]);
 
       expect(seen).toEqual([
-        ["guard", ["vendor/one"]],
-        ["destroy", ["vendor/one"]],
-        ["prune", ["vendor/one"]],
-        ["guard", ["vendor/one", "vendor/two"]],
-        ["prune", ["vendor/one", "vendor/two"]],
+        ["guard", [".env"]],
+        ["destroy", [".env"]],
+        ["prune", [".env"]],
+        ["guard", [".env", "vendor/two/"]],
+        ["prune", [".env", "vendor/two/"]],
       ]);
     }),
   ));
@@ -441,7 +441,7 @@ test("changed after dispatch cannot settle a remove when deletion evidence is un
     }),
   ));
 
-test("an SSH includeIgnored refusal is recorded, replayed, and guards or deletes nothing", () =>
+test("a consent list from SSH is refused, recorded, replayed, and guards or deletes nothing", () =>
   check(
     Effect.gen(function* () {
       let guarded = 0;
@@ -473,10 +473,15 @@ test("an SSH includeIgnored refusal is recorded, replayed, and guards or deletes
         method: "remove",
         requestId: "remove-ignored",
         generation: 2,
-        includeIgnored: true,
       } as const;
+      const attempt = h.target.mutate({
+        origin,
+        intent: remove,
+        digest: intentDigest(remove),
+        confirmedIgnored: [".env"],
+      });
 
-      const live = yield* Effect.flip(h.run(remove, origin));
+      const live = yield* Effect.flip(attempt);
       expect(live).toMatchObject({
         _tag: "WorkspaceRemoveRefusedError",
         reason: "not-host",
@@ -502,7 +507,7 @@ test("an SSH includeIgnored refusal is recorded, replayed, and guards or deletes
         delivery: "settled",
         outcome: "not-host",
       });
-      expect(yield* Effect.flip(h.run(remove, origin))).toEqual(live);
+      expect(yield* Effect.flip(attempt)).toEqual(live);
       expect(guarded).toBe(0);
       expect(performed).toBe(0);
       expect([...h.deleted]).toEqual([]);

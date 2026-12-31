@@ -2,7 +2,6 @@ import type { InertGitHost } from "@lando/git/inert-git";
 import { annotateWorkspaceReceipt, failureOutcomeFromCause } from "@lando/sdk/command-result";
 import { AbsolutePath, WorkspaceReceipt } from "@lando/sdk/schema";
 import { type Cause, Effect, Exit, Schema, type Scope } from "effect";
-import type { HostInventory } from "../../operations/host-inventory.ts";
 import { startApp } from "../../operations/start.ts";
 import { ProjectApprovalPrompt } from "../../project-approval/authorize.ts";
 import { makeEngineGitHost } from "../../services/git-host.ts";
@@ -27,12 +26,14 @@ import { type WorktreeStart, authorizeStart, performActivate } from "./activate.
 import { checkoutEvidence, performCheckout } from "./checkout.ts";
 import { probeSource, quarantine, repository } from "./git.ts";
 import { sampleHeadroom } from "./headroom.ts";
-import { workspaceDetails, workspaceHead, workspaceObserver } from "./observe.ts";
+import { type WorkspaceInventory, workspaceDetails, workspaceHead, workspaceObserver } from "./observe.ts";
 import { type ProjectLocation, refuseCreateLocation } from "./project.ts";
+import type { Removal } from "./removal-folder.ts";
+import { destroyEvidence, guardRemoval, performDestroy, performPrune, pruneEvidence } from "./remove.ts";
 import { checkWorkspaceSource, validateWorkspaceName } from "./source-checks.ts";
-import { performStop, stopEvidence, workspaceDrained } from "./stop.ts";
+import { performStop, resolveStop, stopEvidence, workspaceDrained } from "./stop.ts";
 
-type Inventory = Effect.Effect<HostInventory, never, Scope.Scope>;
+type Inventory = Effect.Effect<WorkspaceInventory, never, Scope.Scope>;
 type LocalMutation = Extract<ClientMutation, { readonly method: "create" | "start" | "stop" }>;
 
 const failUnavailable = <A = never>(): Effect.Effect<A, WorkspaceCapabilityError, Scope.Scope> =>
@@ -51,6 +52,9 @@ type LocalServices = Effect.Services<
   | ReturnType<typeof performCheckout>
   | ReturnType<typeof performStop>
   | ReturnType<typeof workspaceDrained>
+  | ReturnType<typeof guardRemoval>
+  | ReturnType<typeof performDestroy>
+  | ReturnType<typeof performPrune>
   | ReturnType<typeof authorizeStart>
   | typeof sampleHeadroom
 >;
@@ -60,11 +64,13 @@ const isStep = <S extends WorkspaceStep>(
   step: S,
 ): command is StepCommand<S> => command.entry.step === step;
 
-const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
+export const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
   readonly host: InertGitHost;
   readonly inventory: Inventory;
+  /** Only the removal command may delete, and none of its stops runs the app's own steps. */
+  readonly removal?: Removal;
 }) {
-  const { host, inventory } = input;
+  const { host, inventory, removal } = input;
   const context = yield* Effect.context<LocalServices>();
   const provide = <A, E, R extends LocalServices>(effect: Effect.Effect<A, E, R>) =>
     Effect.provide(effect, context);
@@ -80,7 +86,9 @@ const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
   ): Effect.Effect<CompletedStep, WorkspaceActivationError, Scope.Scope> {
     if (isStep(command, "checkout")) return provide(performCheckout(host, command));
     if (isStep(command, "activate")) return provide(activate(command));
-    if (isStep(command, "stop")) return provide(performStop(host, command));
+    if (isStep(command, "stop")) return provide(performStop(host, command, removal === undefined));
+    if (removal !== undefined && isStep(command, "destroy")) return provide(performDestroy(removal, command));
+    if (removal !== undefined && isStep(command, "prune")) return provide(performPrune(removal, command));
     return failUnavailable();
   }
 
@@ -89,6 +97,9 @@ const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
   ): Effect.Effect<StepEvidence, WorkspaceCapabilityError, Scope.Scope> => {
     if (isStep(command, "checkout")) return provide(checkoutEvidence(host, command));
     if (isStep(command, "stop")) return provide(stopEvidence(host, command));
+    if (removal !== undefined && isStep(command, "destroy"))
+      return provide(destroyEvidence(removal, command));
+    if (removal !== undefined && isStep(command, "prune")) return provide(pruneEvidence(removal, command));
     return Effect.succeed({ outcome: "unknown" });
   };
 
@@ -102,7 +113,7 @@ const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
   const lifecycle: WorkspaceLifecycleCapability = {
     perform,
     evidence,
-    resolveMaintenanceStop: () => Effect.succeed({ outcome: "unknown" } as const),
+    resolveMaintenanceStop: (command) => provide(resolveStop(host, command)),
     authorizeStart: (workspace) => provide(authorizeStart(workspace)),
     observe: workspaceObserver(host, inventory, (root) => provide(workspaceDrained(root))),
     prepareSiblingHints: Effect.gen(function* () {
@@ -117,7 +128,8 @@ const makeLocalWorkspaceCapabilities = Effect.fnUntraced(function* (input: {
         workspace.held ? provide(workspaceDrained(root)) : Effect.succeed(false),
       );
     }),
-    guardRemoval: () => failUnavailable(),
+    guardRemoval: (command) =>
+      removal === undefined ? failUnavailable() : provide(guardRemoval(removal, command)),
     authorizeUse: () => failUnavailable(),
   };
 
@@ -150,7 +162,7 @@ const withWorkspaceDirectory = Effect.fnUntraced(function* (receipt: WorkspaceRe
   return directory === undefined ? receipt : { ...receipt, workspace: { ...workspace, directory } };
 });
 
-const attachFailureDirectory = Effect.fnUntraced(function* <E>(cause: Cause.Cause<E>) {
+export const attachFailureDirectory = Effect.fnUntraced(function* <E>(cause: Cause.Cause<E>) {
   const { workspaceReceipt, error } = failureOutcomeFromCause(cause);
   const typed = hasTypedReceipt(error) ? error.context.receipt : undefined;
   const original = workspaceReceipt ?? (Schema.is(WorkspaceReceipt)(typed) ? typed : undefined);

@@ -1082,6 +1082,12 @@ export const COMMAND_WARNING_CODES = {
     context: { omitted: "Number of additional warnings omitted." },
     owner: "@lando/sdk",
   },
+  LANDO_WORKSPACE_FOLDER_KEPT: {
+    summary: "Another folder is where a removed workspace was, so Lando left it alone.",
+    remediation: "Delete the folder yourself if you do not need it.",
+    context: { workspace: "Workspace name." },
+    owner: "@lando/engine",
+  },
   LANDO_WORKSPACE_NOT_INSPECTED: {
     summary:
       "Lando fetched a stopped workspace's commits but could not check its folder for changes that are not committed.",

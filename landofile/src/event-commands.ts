@@ -84,6 +84,7 @@ export const EVENT_COMMAND_APPROVAL: Readonly<Record<string, CommandApproval>> =
   "apps:workspace:create": "never",
   "apps:workspace:fetch": "never",
   "apps:workspace:list": "never",
+  "apps:workspace:remove": "never",
   "apps:workspace:start": "never",
   "apps:workspace:status": "never",
   "apps:workspace:stop": "never",

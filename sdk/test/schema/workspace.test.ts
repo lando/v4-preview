@@ -13,6 +13,7 @@ import {
   WorkspaceFetch,
   WorkspaceInfo,
   type WorkspaceReceipt,
+  WorkspaceRemoveResult,
   WorkspaceStatus,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
@@ -54,6 +55,21 @@ describe("workspace fetch contract", () => {
     expect(accepts(silent)).toBe(false);
     expect(accepts({ ...fetched, previousCommit: commit.slice(0, 7) })).toBe(false);
   });
+});
+
+test("a removal always says what it deleted and what it kept", () => {
+  const accepts = (value: unknown) =>
+    Result.isSuccess(Schema.decodeUnknownResult(WorkspaceRemoveResult, strict)(value));
+  const kept = [
+    { name: "refs/stash", commit: "b".repeat(40), ref: "refs/lando/workspaces/spike-01jd8z4k.b" },
+  ];
+  const removed = ["/tmp/shop.workspaces/spike-01jd8z4k", "volume shop_database"];
+  expect(accepts({ workspaceId, kept, removed })).toBe(true);
+  expect(accepts({ workspaceId, kept, removed, snapshots: { snapshots: 3, checkpoints: "unknown" } })).toBe(
+    true,
+  );
+  expect(accepts({ workspaceId, removed })).toBe(false);
+  expect(accepts({ workspaceId, kept })).toBe(false);
 });
 
 describe("workspace recovery contracts", () => {
