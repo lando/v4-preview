@@ -13,7 +13,7 @@ import { Effect, Fiber } from "effect";
 import { CliInvocation } from "../runtime/invocation-context";
 import { makeLandoRuntime } from "../runtime/layer";
 import { withUserDataInUse } from "./command-in-use";
-import { refreshAppCache } from "./commands/app-cache-refresh";
+import { rebuildAppCommandIndex } from "./commands/app-cache-refresh";
 import { emitDiagnosticLine } from "./compiled-runtime";
 import { readConfigCliGlobals } from "./config-cli-globals";
 import type { CliAppCommandCacheReadResult } from "./tooling-cache-status";
@@ -107,10 +107,7 @@ export const rebuildToolingCache = Effect.fnUntraced(function* (
   const invocation = yield* CliInvocation;
   const env = options.env ?? invocation.env;
   yield* Effect.promise(() => import("../runtime/bundled-plugins"));
-  const rebuild = withDiscoveryCwd(
-    cwd,
-    refreshAppCache({ capabilities: "declared-first", purpose: "existing", cwd, env, ...cacheRoot }),
-  ).pipe(
+  const rebuild = withDiscoveryCwd(cwd, rebuildAppCommandIndex({ cwd, env, ...cacheRoot })).pipe(
     Effect.provide(
       makeLandoRuntime({
         bootstrap: "app",

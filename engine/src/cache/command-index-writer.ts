@@ -33,7 +33,7 @@ import type { CommandScriptFingerprint } from "./command-script-observations.ts"
 import { appCommandCachePath, appToolingCompilationCachePath } from "./paths.ts";
 import type { ProjectFileFingerprint } from "./project-file-fingerprint.ts";
 
-export { readRecordedDataName } from "./command-index-observations.ts";
+export { readCommandAppIdentity } from "./command-index-observations.ts";
 export {
   type AppCommandCacheReadResult,
   type ReadAppCommandCacheOptions,
