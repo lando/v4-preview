@@ -33,10 +33,11 @@ const Packument = Schema.Struct({
   ),
 });
 
+const redactText = (text: string, config: NpmRegistryConfig): string =>
+  createStandaloneRedactor("secrets", { authoritativeTokens: config.redactionTokens }).redactString(text);
+
 const failureDetail = (cause: unknown, config: NpmRegistryConfig): string =>
-  createStandaloneRedactor("secrets", { authoritativeTokens: config.redactionTokens }).redactString(
-    causeMessage(cause),
-  );
+  redactText(causeMessage(cause), config);
 
 const displayRegistry = displaySource;
 
@@ -129,7 +130,9 @@ export const defaultNpmRegistryClient = (
         kind: auth ? "auth" : "download-failed",
         remediation: auth
           ? config.authRemediation(registry)
-          : "Check the tarball URL, network access, and certificate trust, then retry.",
+          : cause instanceof DownloadFetchError
+            ? redactText(cause.remediation, config)
+            : "Check the tarball URL, network access, and certificate trust, then retry.",
       });
     }
   };

@@ -195,6 +195,38 @@ describe("npm registry requests", () => {
     expect(JSON.stringify(error)).not.toContain(token);
   });
 
+  test("preserves redacted DownloadFetchError remediation for rate-limited tarballs", async () => {
+    const client = defaultNpmRegistryClient({
+      fetchJson: async () => ({ status: 200, bytes: bytes(metadata) }),
+      snapshot: async () => config(),
+      archive: {
+        fetch: async () => {
+          throw new DownloadFetchError({
+            message: `Couldn't download plugin.tgz from https://npm.example.test: the origin returned HTTP 429 and asked Lando to wait 1 hour (${token}).`,
+            urlOrigin: "https://npm.example.test",
+            reason: "http-status",
+            status: 429,
+            retryAfterMs: 3_600_000,
+            attempts: 1,
+            remediation: `The origin asked Lando to wait 1 hour before retrying; wait at least that long (${token}).`,
+          });
+        },
+      },
+    });
+
+    const error = await client
+      .tarball({ packageName, dist: metadata.versions["1.0.0"].dist })
+      .catch((cause: unknown) => cause);
+
+    expect(error).toBeInstanceOf(RecipeSourceError);
+    expect(error).toMatchObject({
+      kind: "download-failed",
+      source: packageName,
+      remediation: expect.stringContaining("wait 1 hour"),
+    });
+    expect(JSON.stringify(error)).not.toContain(token);
+  });
+
   test("creates a fresh client-backed transport per factory call site", async () => {
     let count = 0;
     const make = () => {

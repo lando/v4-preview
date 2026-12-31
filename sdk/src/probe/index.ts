@@ -264,7 +264,23 @@ export const runProbe = Effect.fn("Probe.run")(function* <A, E, R>(
       return Effect.failCause(failureDefectCause(cause));
     }),
   );
-  return (yield* driveProbe(spec, classified)).result;
+  const { requestedDelay } = spec;
+  return (yield* driveProbe(
+    {
+      id: spec.id,
+      policy: spec.policy,
+      requestedDelay:
+        requestedDelay === undefined
+          ? undefined
+          : (completed) =>
+              requestedDelay(
+                completed._tag === "Value"
+                  ? { outcome: completed.outcome, value: completed.value }
+                  : { outcome: completed.outcome, error: completed.error },
+              ),
+    },
+    classified,
+  )).result;
 });
 
 type ClassifiedAttempt<A> =
@@ -279,12 +295,29 @@ export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, 
      * As {@link ProbeSpec.requestedDelay}, but only the value branch ever
      * occurs here: failures propagate instead of classifying.
      */
-    readonly requestedDelay?: ((attempt: ProbeAttempt) => Duration.Duration | undefined) | undefined;
+    readonly requestedDelay?:
+      | ((attempt: {
+          readonly outcome: ProbeOutcome;
+          readonly value: A;
+          readonly error?: undefined;
+        }) => Duration.Duration | undefined)
+      | undefined;
   },
   attempt: Effect.Effect<A, E, R>,
 ) {
+  const { requestedDelay } = spec;
   return yield* driveProbe(
-    spec,
+    {
+      id: spec.id,
+      policy: spec.policy,
+      requestedDelay:
+        requestedDelay === undefined
+          ? undefined
+          : (completed) =>
+              completed._tag === "Value"
+                ? requestedDelay({ outcome: completed.outcome, value: completed.value })
+                : undefined,
+    },
     attempt.pipe(
       Effect.map(
         (value): ClassifiedAttempt<A> => ({
@@ -298,7 +331,9 @@ export const runProbeDetailed = Effect.fn("Probe.runDetailed")(function* <A, E, 
 });
 
 const driveProbe = Effect.fnUntraced(function* <A, E, R>(
-  spec: Omit<ProbeSpec, "classify">,
+  spec: Omit<ProbeSpec, "classify" | "requestedDelay"> & {
+    readonly requestedDelay?: ((attempt: ClassifiedAttempt<A>) => Duration.Duration | undefined) | undefined;
+  },
   attempt: Effect.Effect<ClassifiedAttempt<A>, E, R>,
 ): Effect.fn.Return<
   {
@@ -343,14 +378,11 @@ const driveProbe = Effect.fnUntraced(function* <A, E, R>(
     // No more attempts available: stop without an extra delay.
     if (attempts >= maxAttempts) break;
 
-    const requested = spec.requestedDelay?.(
-      last._tag === "Value"
-        ? { outcome: last.outcome, value: last.value }
-        : { outcome: last.outcome, error: last.error },
-    );
+    const requested = spec.requestedDelay?.(last);
     const requestedMs = requested === undefined ? 0 : Duration.toMillis(requested);
+    const validRequestedMs = Number.isFinite(requestedMs) && requestedMs > 0 ? requestedMs : 0;
     const policyWait = delayForRetryIndex(spec.policy, attempts - 1);
-    const wait = Math.max(policyWait, Number.isFinite(requestedMs) && requestedMs > 0 ? requestedMs : 0);
+    const wait = Math.max(policyWait, validRequestedMs);
     if (deadline !== undefined) {
       const now = yield* Clock.currentTimeMillis;
       const remaining = deadline - now;
@@ -358,7 +390,7 @@ const driveProbe = Effect.fnUntraced(function* <A, E, R>(
       // A requested minimum wait that cannot fit before the deadline means
       // the next attempt could not start in budget; stop now rather than
       // sleeping toward the deadline for nothing.
-      if (wait >= remaining && wait > policyWait) break;
+      if (validRequestedMs >= remaining) break;
       if (wait > 0) yield* Effect.sleep(Duration.millis(Math.min(wait, remaining)));
       // After sleeping toward the deadline, the next loop guard re-checks it.
     } else if (wait > 0) {

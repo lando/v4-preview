@@ -495,8 +495,7 @@ describe("runProbe requestedDelay", () => {
           id: "test:probe",
           policy: { maxAttempts: 3, delay: Duration.millis(100) },
           classify: (value) => (value.ready ? "green" : "red"),
-          requestedDelay: (completed) =>
-            Duration.millis((completed.value as { waitMs?: number } | undefined)?.waitMs ?? 0),
+          requestedDelay: ({ value }) => Duration.millis(value.waitMs),
         },
         attempt,
       ),
@@ -504,6 +503,23 @@ describe("runProbe requestedDelay", () => {
     );
     expect(result.result.outcome).toBe("green");
     expect(result.result.elapsedMs).toBe(2_000);
+  });
+
+  test("a requested delay may exceed the policy maxDelay cap", async () => {
+    let attempts = 0;
+    const attempt = Effect.suspend(() => (++attempts === 1 ? Effect.fail("nope") : Effect.succeed("ok")));
+    const result = await runUnderClock(
+      runProbe(
+        {
+          ...spec({ maxAttempts: 3, delay: Duration.millis(100), maxDelay: Duration.millis(200) }),
+          requestedDelay: () => Duration.seconds(5),
+        },
+        attempt,
+      ),
+      "5 seconds",
+    );
+    expect(result.outcome).toBe("green");
+    expect(result.elapsedMs).toBe(5_000);
   });
 });
 
@@ -537,21 +553,22 @@ describe("runProbe requestedDelay edges", () => {
     expect(result.attempts).toBe(1);
     expect(result.elapsedMs).toBe(0);
   });
-});
 
-test("a requested delay may exceed the policy maxDelay cap", async () => {
-  let attempts = 0;
-  const attempt = Effect.suspend(() => (++attempts === 1 ? Effect.fail("nope") : Effect.succeed("ok")));
-  const result = await runUnderClock(
-    runProbe(
-      {
-        ...spec({ maxAttempts: 3, delay: Duration.millis(100), maxDelay: Duration.millis(200) }),
-        requestedDelay: () => Duration.seconds(5),
-      },
-      attempt,
-    ),
-    "5 seconds",
-  );
-  expect(result.outcome).toBe("green");
-  expect(result.elapsedMs).toBe(5_000);
+  test("a requested delay at or below the policy delay still ends at once when it cannot fit the deadline", async () => {
+    for (const requestedMs of [800, 1_000]) {
+      const result = await drive(
+        runProbe(
+          {
+            ...spec({ maxAttempts: 3, delay: Duration.millis(1_000), timeout: Duration.millis(500) }),
+            requestedDelay: () => Duration.millis(requestedMs),
+          },
+          Effect.fail("rate limited"),
+        ),
+      );
+      expect(result.outcome).toBe("red");
+      expect(result.attempts).toBe(1);
+      expect(result.elapsedMs).toBe(0);
+      expect(result.lastError).toBe("rate limited");
+    }
+  });
 });

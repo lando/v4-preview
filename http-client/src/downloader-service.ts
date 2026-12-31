@@ -134,14 +134,9 @@ export const makeDownloaderService = (
       // a tap just before mapping: a Retry-After HTTP-date is dated from
       // when the response arrived, not from when the attempt started.
       let failureAt = yield* Clock.currentTimeMillis;
-      const stampFailure = Clock.currentTimeMillis.pipe(
-        Effect.tap((now) =>
-          Effect.sync(() => {
-            failureAt = now;
-          }),
-        ),
-        Effect.asVoid,
-      );
+      const stampFailure = Effect.map(Clock.currentTimeMillis, (now) => {
+        failureAt = now;
+      });
       const headers = HttpClient.withScope(http)
         .get(
           request.url,

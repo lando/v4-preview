@@ -2,11 +2,11 @@
  * `Retry-After` handling for verified downloads.
  *
  * Only `429` and `503` carry an honored hint; a hint on any other status is
- * ignored rather than
- * letting an origin dictate waits for failures Lando would not retry anyway.
- * The hint is honored up to {@link MAX_RETRY_AFTER_MS}; a longer hint fails
- * the download immediately instead of being silently clamped, because
- * retrying earlier than the origin asked is exactly what the header forbids.
+ * ignored rather than letting an origin dictate waits for failures Lando would
+ * not retry anyway. The hint is honored up to {@link MAX_RETRY_AFTER_MS}; a
+ * longer hint fails the download immediately instead of being silently clamped,
+ * because retrying earlier than the origin asked is exactly what the header
+ * forbids.
  */
 
 import { Duration, Result } from "effect";
@@ -20,6 +20,23 @@ import * as Headers from "effect/http/Headers";
  * fails fast and names the wait so the user can retry when it would work.
  */
 export const MAX_RETRY_AFTER_MS = 60_000;
+
+const MAX_DISPLAY_WAIT_MS = 30 * 86_400_000;
+const WAIT_UNITS: ReadonlyArray<readonly [number, string]> = [
+  [86_400, "day"],
+  [3_600, "hour"],
+  [60, "minute"],
+  [1, "second"],
+];
+
+const retryAfterHeader = (headers: Readonly<Record<string, string>> | undefined): string | undefined => {
+  if (headers === undefined) return undefined;
+  if ("retry-after" in headers) return headers["retry-after"];
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === "retry-after") return value;
+  }
+  return undefined;
+};
 
 /**
  * Parse a response's `Retry-After` header into a wait in milliseconds,
@@ -36,7 +53,7 @@ export const retryAfterMsFor = (
   nowMs: number,
 ): number | undefined => {
   if (status !== 429 && status !== 503) return undefined;
-  const value = headers?.["retry-after"];
+  const value = retryAfterHeader(headers);
   if (value === undefined) return undefined;
   const parsed = Headers.parseRetryAfter(value);
   if (Result.isFailure(parsed)) return undefined;
@@ -45,25 +62,22 @@ export const retryAfterMsFor = (
   return Math.max(0, millis);
 };
 
-/** Human wait text for messages and remediation, for example `30 seconds` or `1 hour 1 minute`. */
+/**
+ * Human wait text for messages and remediation, for example `30 seconds` or
+ * `1 hour 1 minute`. Rounds fractional seconds up so real-world HTTP-date
+ * deltas never print millisecond noise or understate a minimum wait.
+ */
 export const formatRetryAfterWait = (retryAfterMs: number): string => {
-  if (retryAfterMs < 1_000) return `${retryAfterMs} millisecond${retryAfterMs === 1 ? "" : "s"}`;
+  if (retryAfterMs <= 0) return "0 seconds";
   // Display ceiling only; the structured wait stays exact.
-  if (retryAfterMs > 30 * 86_400_000) return "more than 30 days";
-  const units: ReadonlyArray<readonly [number, string]> = [
-    [86_400_000, "day"],
-    [3_600_000, "hour"],
-    [60_000, "minute"],
-    [1_000, "second"],
-  ];
+  if (retryAfterMs > MAX_DISPLAY_WAIT_MS) return "more than 30 days";
   const parts: string[] = [];
-  let remaining = retryAfterMs;
-  for (const [unitMs, name] of units) {
-    const count = Math.floor(remaining / unitMs);
+  let remaining = Math.ceil(retryAfterMs / 1_000);
+  for (const [unitSeconds, name] of WAIT_UNITS) {
+    const count = Math.floor(remaining / unitSeconds);
     if (count === 0) continue;
-    remaining -= count * unitMs;
+    remaining -= count * unitSeconds;
     parts.push(`${count} ${name}${count === 1 ? "" : "s"}`);
   }
-  if (remaining > 0) parts.push(`${remaining} millisecond${remaining === 1 ? "" : "s"}`);
   return parts.join(" ");
 };

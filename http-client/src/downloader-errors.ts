@@ -57,9 +57,6 @@ export const mapHttpClientError = (
     responseStatus === undefined || (responseStatus >= 200 && responseStatus < 300)
       ? undefined
       : responseStatus;
-  // A status-filtering client reports the response on the error; its
-  // Retry-After hint rides along the same way a returned response's does.
-  const retryAfterMs = retryAfterMsFor(status, error.response?.headers, nowMs);
   const trust = Schema.is(HttpTrustError)(cause) ? cause : undefined;
   const redirect = Schema.is(RedirectError)(cause) ? cause : undefined;
   const classified =
@@ -70,6 +67,10 @@ export const mapHttpClientError = (
         : status !== undefined
           ? { reason: "http-status" as const }
           : transportReason(cause);
+  // Only an http-status failure honors or names the hint; a trust or redirect
+  // cause on the same response must not carry a wait.
+  const retryAfterMs =
+    classified.reason === "http-status" ? retryAfterMsFor(status, error.response?.headers, nowMs) : undefined;
   const remediation =
     cause !== null &&
     typeof cause === "object" &&
@@ -95,9 +96,7 @@ export const mapHttpClientError = (
     ...classified,
     ...(remediation === undefined ? {} : { remediation }),
     ...(status === undefined ? {} : { status }),
-    // Only an http-status failure honors or names the hint; a trust or
-    // redirect cause on the same response must not carry a wait.
-    ...(retryAfterMs === undefined || classified.reason !== "http-status" ? {} : { retryAfterMs }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     ...(trust === undefined ? {} : { trustCause: trust.kind, remediation: trust.remediation }),
     // Unusable trust settings stop the request before any TLS handshake, so name the setting.
     ...(trust !== undefined &&
