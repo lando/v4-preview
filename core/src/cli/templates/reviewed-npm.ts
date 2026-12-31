@@ -1,10 +1,11 @@
-import { type SourceIndex, decodeSourceIndex } from "@lando/engine/templates/source-index";
+import { decodeSourceIndex } from "@lando/engine/templates/source-index";
 import { mapFailures } from "@lando/sdk/command-result";
 import { TemplateManifestError, TemplateSourceError } from "@lando/sdk/errors";
 import { readPinnedNpmPackage } from "@lando/source-acquisition/archive";
 import { Effect } from "effect";
 import type { AdmittedFile } from "./files";
 import { admitRemoteFile, inspectRemoteFiles } from "./git-source";
+import { readAdmittedFile } from "./plan";
 
 const mismatch = (remediation: string) =>
   new TemplateSourceError({
@@ -13,17 +14,26 @@ const mismatch = (remediation: string) =>
     remediation,
   });
 
-/** Review supplied bytes only. The resulting inventory cannot be used as an approved plan. */
+/** The offline report contains source digests, never a plan or an approval. */
 export const inspectReviewedNpm = Effect.fn("Template.inspectReviewedNpm")(function* (
   document: string,
   ref: string,
   bytes: Uint8Array,
 ) {
-  const index = yield* decodeSourceIndex(document);
-  return yield* inspectEntry(index, ref, bytes);
+  const { files, ...identity } = yield* acquireReviewedNpm(document, ref, bytes);
+  const inventory = yield* Effect.forEach(files, (file) =>
+    readAdmittedFile(file).pipe(Effect.map(({ sourceFile }) => sourceFile)),
+  );
+  return { ...identity, files: inventory };
 });
 
-const inspectEntry = Effect.fnUntraced(function* (index: SourceIndex, ref: string, bytes: Uint8Array) {
+/** Retain only the selected package files, independently of the caller's archive and any cache. */
+export const acquireReviewedNpm = Effect.fn("Template.acquireReviewedNpm")(function* (
+  document: string,
+  ref: string,
+  bytes: Uint8Array,
+) {
+  const index = yield* decodeSourceIndex(document);
   const selected = index.lookup(ref.startsWith("index:") ? ref.slice("index:".length) : "");
   if (
     selected.status !== "found" ||
@@ -61,16 +71,21 @@ const inspectEntry = Effect.fnUntraced(function* (index: SourceIndex, ref: strin
   const filesRoot = `${prefix}files/`;
   for (const [path, content] of files) {
     if (path.startsWith(filesRoot))
-      inventory.push(yield* admitRemoteFile(path.slice(filesRoot.length), Effect.succeed(content)));
+      inventory.push(
+        yield* admitRemoteFile(
+          path.slice(filesRoot.length),
+          Effect.sync(() => content.slice()),
+        ),
+      );
   }
   const inspected = yield* inspectRemoteFiles(manifest, inventory);
   if (inspected.runnableDigest !== runnableDigest)
     return yield* mismatch("Check the reviewed runnable digest against the selected manifest.");
-  return {
+  return Object.freeze({
     ref,
     locator,
     id: inspected.source.id,
-    files: inspected.files.map(({ path, rendered }) => ({ path, action: rendered ? "render" : "copy" })),
+    files: Object.freeze(inspected.files.map((file) => Object.freeze(file))),
     runnableDigest,
-  };
+  });
 });
