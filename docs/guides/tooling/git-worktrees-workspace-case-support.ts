@@ -253,10 +253,12 @@ export const workspaceStartRedirected: GuideCase["run"] = (context) =>
     });
     const { error } = yield* workspaceRefuse(context, folder, ["workspace:start", "spike"]);
     expect(error).toMatchObject({
-      _tag: "GitRepositoryError",
+      _tag: "WorkspaceSourceError",
       reason: "git-redirected",
-      context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+      remediation: expect.stringContaining("lando workspace:remove spike"),
     });
+    const status = yield* workspaceStatus(context, shop, "spike");
+    expect(status.workspace).toMatchObject({ state: "stopped", directory: folder });
   });
 
 const fetchableWorkspace = Effect.fnUntraced(function* (context: Context) {
@@ -421,7 +423,13 @@ export const workspaceRemoveWithoutFolder: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
     const { shop, folder } = yield* fetchableWorkspace(context);
     yield* Effect.promise(() => rm(folder, { recursive: true }));
+    const missing = yield* workspaceStatus(context, shop, "spike");
+    expect(missing.workspace?.reason).toContain("folder is missing");
+    expect(missing.workspace?.reason).toContain("lando workspace:remove spike");
     yield* write(join(folder, "theirs.txt"), "\n");
+    const replaced = yield* workspaceList(context, shop);
+    expect(replaced.workspaces[0]?.reason).toContain("folder is replaced");
+    expect(replaced.workspaces[0]?.reason).toContain("lando workspace:remove spike");
     const run = yield* lando(context, shop, ["workspace:remove", "spike", "--yes"]);
     expect(run.exitCode, run.stdout + run.stderr).toBe(0);
     expect(JSON.parse(run.stdout)).toMatchObject({

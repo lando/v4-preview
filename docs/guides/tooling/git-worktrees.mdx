@@ -11,7 +11,7 @@ One command adds a `git worktree` so you can run a feature branch alongside your
 
 **Run only code you trust in a linked worktree.** Linked worktrees share the main checkout's Git repository, including its configuration and hooks. A container with write access to those files can change what Git does when you later run it in the main checkout.
 
-Use a standalone clone if you need separate Git metadata. Neither a worktree nor a clone is a security sandbox.
+Use a standalone clone if you need separate Git metadata. Each clone has its own stash list. In linked worktrees, adding a stash from any checkout renumbers the entries for all of them. Check the contents before dropping a stash, even if you copied its position a moment ago. Neither a worktree nor a clone is a security sandbox.
 
 You need Lando 4 with a ready provider and Git on your `PATH`. The default provider is `lando` (managed Podman).
 
