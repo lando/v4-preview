@@ -129,6 +129,8 @@ export type LocalFixtureOptions = {
   readonly routes?: boolean;
   readonly onApply?: (phase: "before" | "after", plan: AppPlan) => Effect.Effect<void, ProviderError>;
   readonly beforeBringDown?: Effect.Effect<void, ProviderError>;
+  /** The runtime is not running, so it lists neither services nor volumes. */
+  readonly idle?: () => boolean;
   readonly beforeRemoveRoutes?: Effect.Effect<void, ProxyError>;
   readonly onEvent?: (event: LandoEvent) => void;
   readonly observeServices?: (
@@ -537,27 +539,35 @@ const makeLocalFixture = async (options: LocalFixtureOptions) => {
           Effect.andThen(provider.list({})),
           Effect.flatMap((services) => options.observeServices?.(services) ?? Effect.succeed(services)),
           Effect.map((services) => [
-            {
-              providerId: provider.id,
-              runtimeObservation: { state: "running" as const },
-              appliedPlans: [],
-              services,
-              volumes: [...volumes].map(([nativeName, ownerRoot]) => ({
-                ref: { app: AppId.make("fixture"), store: nativeName },
-                labels: { [LANDO_DATA_ROOT_LABEL]: paths.roots.userDataRoot },
-                ...(ownerRoot === undefined
-                  ? {}
-                  : {
-                      identity: {
-                        coordinationKey: nativeName,
-                        nativeName,
-                        generation: "one",
-                        ownerRoot,
-                        origin: "created" as const,
-                      },
-                    }),
-              })),
-            },
+            options.idle?.() === true
+              ? {
+                  providerId: provider.id,
+                  runtimeObservation: { state: "idle" as const },
+                  appliedPlans: [],
+                  services: [],
+                  volumes: [],
+                }
+              : {
+                  providerId: provider.id,
+                  runtimeObservation: { state: "running" as const },
+                  appliedPlans: [],
+                  services,
+                  volumes: [...volumes].map(([nativeName, ownerRoot]) => ({
+                    ref: { app: AppId.make("fixture"), store: nativeName },
+                    labels: { [LANDO_DATA_ROOT_LABEL]: paths.roots.userDataRoot },
+                    ...(ownerRoot === undefined
+                      ? {}
+                      : {
+                          identity: {
+                            coordinationKey: nativeName,
+                            nativeName,
+                            generation: "one",
+                            ownerRoot,
+                            origin: "created" as const,
+                          },
+                        }),
+                  })),
+                },
           ]),
         ),
         appliedStateInventory: () => Effect.succeed({ plans: [...appliedPlans], unreadable: [] }),

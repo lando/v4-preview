@@ -32,7 +32,8 @@ const missingFolder = ({ folder, folderState, lastCommit }: RemovalPreview): rea
 ];
 
 const removalQuestion = (preview: RemovalPreview): string => {
-  const { name, volumes, volumesUnlisted, entries, repositories, reflogCommits } = preview;
+  const { name, volumes, volumesUnlisted, entries, repositories } = preview;
+  const reflogCommits = preview.reflogCommits.length;
   const hasFolder = preview.folderState === "created";
   const shown = entries.slice(0, maxAskedEntries).map(escapeDiagnosticText).join(", ");
   const rows: readonly Row[] = [
@@ -141,12 +142,12 @@ export type WorkspaceRemoveView = {
 const removedTitle = (
   name: string,
   { ref, kept, removed }: WorkspaceRemoveResult,
-  folderState: RemovedWorkspaceDetails["folderState"],
+  { folderState, volumesUnlisted }: Partial<RemovedWorkspaceDetails>,
 ) => {
   if (folderState === "created" && ref === undefined && kept.length === 0)
     return `Removed workspace ${name}. This project already had its commits.`;
   if (folderState === "absent" && removed.length === 0)
-    return `Removed the record of workspace ${name}. It had no folder and no app data.`;
+    return `Removed the record of workspace ${name}. It had no folder${volumesUnlisted ? "" : " and no app data"}.`;
   return `Removed workspace ${name}.`;
 };
 
@@ -180,7 +181,7 @@ const present = ({ result, details, projectRoot, inProject }: WorkspaceRemoveVie
     offer: takenNames && nameOffers(takenNames),
   };
   return {
-    title: removedTitle(name, result, details?.folderState),
+    title: removedTitle(name, result, details ?? {}),
     rows:
       ref === undefined
         ? []

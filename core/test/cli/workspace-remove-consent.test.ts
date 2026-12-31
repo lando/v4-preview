@@ -16,7 +16,7 @@ const plain: RemovalPreview = {
   volumesUnlisted: false,
   entries: [],
   repositories: [],
-  reflogCommits: 0,
+  reflogCommits: [],
   leavesLfsContent: false,
 };
 const withIgnored = { ...plain, entries: ["node_modules", ".env"], repositories: ["node_modules/acme"] };
@@ -125,13 +125,13 @@ describe("what the question says", () => {
     (await ask({ ...plain, ...preview })).questions[0]?.split("\n") ?? [];
 
   test("a running app, and what no commit keeps", async () => {
-    const lines = await question({ running: true, reflogCommits: 14, leavesLfsContent: true });
+    const lines = await question({ running: true, reflogCommits: many(14), leavesLfsContent: true });
     expect(lines).toContain("The workspace is running and is stopped first.");
     expect(lines).toContain(
       "14 commits that only Git's reflog remembers (after a reset, an amend or a dropped stash) are not kept.",
     );
     expect(lines).toContain("Git LFS content made in this workspace is not copied. Push it first.");
-    expect(await question({ reflogCommits: 1 })).toContain(
+    expect(await question({ reflogCommits: many(1) })).toContain(
       "1 commit that only Git's reflog remembers (after a reset, an amend or a dropped stash) is not kept.",
     );
   });

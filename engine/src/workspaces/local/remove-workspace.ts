@@ -1,7 +1,6 @@
 import { hasCompleteCommit, resolveGitCommit } from "@lando/git/commits";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import { projectNames } from "@lando/git/workspace-fetch";
-import { unnamedWork } from "@lando/git/workspace-removal";
 import { shellArg } from "@lando/paths/shell-quote";
 import { causeRemediation, failureOutcomeFromCause, mapFailureCause } from "@lando/sdk/command-result";
 import {
@@ -39,13 +38,14 @@ import {
   inspectRemoval,
   locateRemoval,
   makeRemoval,
+  readUnnamedWork,
   refuse,
   refuseUndeletable,
   unkeptCommits,
   withRemovalTask,
 } from "./removal-folder.ts";
 import { destroyInside, ignoredEntries, judgeIgnored } from "./removal-judgement.ts";
-import { unreadableRuntime, workspaceResources } from "./remove.ts";
+import { hasUnlistedVolumes, unreadableRuntime, workspaceResources } from "./remove.ts";
 import { startIsUnfinished, workspaceDrained } from "./stop.ts";
 
 export type RemoveWorkspaceOptions = WorkspacePowerOptions & {
@@ -65,7 +65,7 @@ export type RemovalPreview = {
   /** Ignored entries, and Git repositories inside them. A "yes" covers only what the person was shown. */
   readonly entries: readonly string[];
   readonly repositories: readonly string[];
-  readonly reflogCommits: number;
+  readonly reflogCommits: readonly string[];
   /** Commits come home without the Git LFS content they name. */
   readonly leavesLfsContent: boolean;
   /** The last commit Lando knows of a folder that it cannot check any more. */
@@ -77,6 +77,7 @@ export type RemovedWorkspaceDetails = Partial<Pick<WorkspaceFetchDetails, "taken
   readonly name: string;
   readonly folder?: string;
   readonly folderState?: RemovalPreview["folderState"];
+  readonly volumesUnlisted?: boolean;
   readonly refCommit?: string;
 };
 
@@ -103,7 +104,7 @@ const previewRemoval = Effect.fnUntraced(function* (
   }
 
   const { containers, volumes, recorded } = workspaceResources(inventory, root);
-  const volumesUnlisted = workspace.checkout !== undefined && inventory.idleProviderIds.length > 0;
+  const volumesUnlisted = hasUnlistedVolumes(workspace, inventory);
   const hasApp = containers.length > 0 || volumes.length > 0 || volumesUnlisted || recorded;
   const base = {
     volumesUnlisted,
@@ -124,7 +125,7 @@ const previewRemoval = Effect.fnUntraced(function* (
         ...base,
         entries: [],
         repositories: [],
-        reflogCommits: 0,
+        reflogCommits: [],
         leavesLfsContent: false,
         lastCommit: { commit, inProject },
       } satisfies RemovalPreview,
@@ -147,7 +148,7 @@ const previewRemoval = Effect.fnUntraced(function* (
         ),
       )
     : inspect;
-  const { reflogCommits, lfsContent } = yield* unnamedWork(host, pin);
+  const { reflogCommits, lfsContent } = yield* readUnnamedWork(removal, workspace, pin);
   return {
     hasApp,
     preview: {
@@ -336,6 +337,7 @@ export const removeWorkspace = <E, R>(
       const unconfirmed = judgeIgnored(name, preview, confirmed);
       if (unconfirmed !== undefined)
         return yield* explained(refuse(removal, unconfirmed), { requestId, stopped: false });
+      yield* Ref.set(removal.approved, preview);
 
       const mustStop =
         requestId === undefined && (workspace.held || preview.running || !(yield* workspaceDrained(root)));
@@ -384,13 +386,16 @@ export const removeWorkspace = <E, R>(
       const refCommit = yield* resolveGitCommit(host, workspace.repository, ref).pipe(
         Effect.orElseSucceed(() => undefined),
       );
+      const deletedVolumes = yield* Ref.get(removal.deletedVolumes);
       const result: WorkspaceRemoveResult = {
         workspaceId,
         ...(refCommit === undefined ? {} : { ref }),
         kept: yield* Ref.get(removal.kept),
         removed: [
           ...(preview.folderState === "created" ? [root] : []),
-          ...preview.volumes.map((volume) => `volume ${volume}`),
+          ...(deletedVolumes === "unlisted"
+            ? ["volumes that Lando could not name"]
+            : deletedVolumes.map((volume) => `volume ${volume}`)),
         ],
         ...(snapshots.snapshots === 0 && snapshots.checkpoints === 0 ? {} : { snapshots }),
         receipt,
@@ -399,6 +404,7 @@ export const removeWorkspace = <E, R>(
         name,
         folder: root,
         folderState: preview.folderState,
+        volumesUnlisted: preview.volumesUnlisted,
         ...(refCommit === undefined
           ? {}
           : {

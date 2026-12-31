@@ -4,7 +4,7 @@ import { unpreservedCommits } from "@lando/git/commits";
 import type { InertGitHost } from "@lando/git/inert-git";
 import { GitRepositoryError } from "@lando/git/repository-error";
 import { fetchWorkspaceCommits, workspaceHistoryProblem } from "@lando/git/workspace-fetch";
-import { linkedWorktrees } from "@lando/git/workspace-removal";
+import { linkedWorktrees, unnamedWork } from "@lando/git/workspace-removal";
 import {
   hiddenWorkspaceFolders,
   locateWorkspaceRepository,
@@ -39,12 +39,23 @@ type HeldFailure = {
   readonly commands: readonly string[];
 };
 
+/** What the person agreed to lose, beside the ignored entries that each delivery carries. */
+type Approval = {
+  readonly volumes: readonly string[];
+  /** The question said that Lando could not list the volumes, so the answer covers them all. */
+  readonly volumesUnlisted: boolean;
+  readonly reflogCommits: readonly string[];
+};
+
 /** One attempt at a removal, from its preview to its last step. */
 export type Removal = {
   readonly host: InertGitHost;
   readonly inventory: Effect.Effect<HostInventory, never, Scope.Scope>;
   /** The controller words a stored failure anew, so the command takes text and commands from here. */
   readonly refused: Ref.Ref<HeldFailure | undefined>;
+  readonly approved: Ref.Ref<Approval>;
+  /** The names of the volumes this attempt deleted, or of none when Lando could not list them. */
+  readonly deletedVolumes: Ref.Ref<readonly string[] | "unlisted">;
   /** Commits other than `HEAD` that this attempt brought home. */
   readonly kept: Ref.Ref<WorkspaceFetch["kept"]>;
   /** "checking": no attempt deleted anything yet, and `destroy` is still making sure that it may. */
@@ -56,6 +67,8 @@ export const makeRemoval = Effect.fnUntraced(function* (host: InertGitHost, inve
     host,
     inventory,
     refused: yield* Ref.make<HeldFailure | undefined>(undefined),
+    approved: yield* Ref.make<Approval>({ volumes: [], volumesUnlisted: false, reflogCommits: [] }),
+    deletedVolumes: yield* Ref.make<readonly string[] | "unlisted">([]),
     kept: yield* Ref.make<WorkspaceFetch["kept"]>([]),
     progress: yield* Ref.make<"new" | "checking" | "deleting">("new"),
   } satisfies Removal;
@@ -271,6 +284,18 @@ export const inspectRemoval = Effect.fnUntraced(function* (
 });
 
 type Inspection = Effect.Success<ReturnType<typeof inspectRemoval>>;
+
+/** What the reflog alone names and the project does not have, and whether there is Git LFS content. */
+export const readUnnamedWork = Effect.fnUntraced(function* (
+  { host }: Removal,
+  { repository }: TargetWorkspace,
+  pin: GitWorktreePin,
+) {
+  const { reflogCommits, lfsContent } = yield* unnamedWork(host, pin);
+  // The ref of the workspace's own `HEAD` moves with the next fetch, so it keeps none of them.
+  const lost = yield* unpreservedCommits(host, repository, { commits: reflogCommits, ref: "" });
+  return { reflogCommits: [...lost], lfsContent };
+});
 
 /** The commits the workspace names that no lasting ref of the project keeps. */
 export const unkeptCommits = (

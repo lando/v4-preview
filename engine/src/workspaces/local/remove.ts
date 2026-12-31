@@ -4,6 +4,7 @@ import {
   hiddenWorkspaceFolders,
   removeWorkspaceRepository,
 } from "@lando/git/workspace-repository";
+import type { GitWorktreePin } from "@lando/git/worktree-pin";
 import { shellArg } from "@lando/paths/shell-quote";
 import type { AbsolutePath } from "@lando/sdk/schema";
 import { Effect, Ref } from "effect";
@@ -26,6 +27,7 @@ import {
   bringHome,
   inspectRemoval,
   locateRemoval,
+  readUnnamedWork,
   refuse,
   removalRoot,
   unkeptCommits,
@@ -46,6 +48,10 @@ export const workspaceResources = (inventory: HostInventory, root: string) => ({
   ),
   recorded: inventory.appliedPlans.some((plan) => exactUserPlan(plan, root)),
 });
+
+/** A runtime that is not running lists no volumes, and a removal starts it to delete them. */
+export const hasUnlistedVolumes = ({ checkout }: TargetWorkspace, { idleProviderIds }: HostInventory) =>
+  checkout !== undefined && idleProviderIds.length > 0;
 
 export const unreadableRuntime = (name: string) => ({
   reason: "not-stopped" as const,
@@ -77,6 +83,17 @@ const refuseResources = Effect.fnUntraced(function* (
   });
 });
 
+/** A "yes" covers only the commits that the question counted. */
+const requireCountedCommits = Effect.fnUntraced(function* (
+  removal: Removal,
+  workspace: TargetWorkspace,
+  pin: GitWorktreePin,
+) {
+  const { reflogCommits } = yield* Ref.get(removal.approved);
+  const lost = (yield* readUnnamedWork(removal, workspace, pin)).reflogCommits;
+  if (lost.some((commit) => !reflogCommits.includes(commit))) return yield* changed(removal, workspace);
+});
+
 /** Whatever the first guard passed and the second one does not is a change made in between. */
 const isChange = (error: { readonly _tag: string; readonly reason?: unknown }) =>
   error._tag === "WorkspaceRemoveRefusedError" ||
@@ -101,6 +118,7 @@ export const guardRemoval = Effect.fnUntraced(function* (
   const { pin } = place.folder;
   const inspection = yield* inspectRemoval(removal, workspace, pin, confirmedIgnored ?? []);
   yield* bringHome(removal, workspace, pin, inspection);
+  yield* requireCountedCommits(removal, workspace, pin);
   return { _tag: "Inspected", inspectionDigest: inspection.identity } satisfies RemovalGuard;
 });
 
@@ -121,6 +139,7 @@ const repeatGuard = Effect.fnUntraced(
         (yield* unkeptCommits(removal, workspace, inspection)).size > 0
       )
         return yield* changed(removal, workspace);
+      yield* requireCountedCommits(removal, workspace, folder.pin);
     }
     return place;
   },
@@ -142,15 +161,30 @@ export const performDestroy = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       yield* Ref.update(removal.progress, (progress) => (progress === "new" ? "checking" : progress));
       const place = yield* repeatGuard(removal, command);
-      const runtime = workspaceRuntime(yield* removal.inventory, root);
+      const inventory = yield* removal.inventory;
+      const runtime = workspaceRuntime(inventory, root);
       if (runtime === "unknown") return yield* refuse(removal, unreadableRuntime(workspace.name));
+      const { volumes } = workspaceResources(inventory, root);
+      const unlisted = hasUnlistedVolumes(workspace, inventory);
+      const approved = yield* Ref.get(removal.approved);
+      if (
+        !approved.volumesUnlisted &&
+        (unlisted || volumes.some((volume) => !approved.volumes.includes(volume)))
+      )
+        return yield* changed(removal, workspace);
       if ((runtime !== "stopped" && runtime !== "absent") || !(yield* workspaceDrained(root)))
         return yield* changed(removal, workspace);
       yield* Ref.set(removal.progress, "deleting");
       // Without a recorded checkout Lando never started an app here, and the folder is someone else's.
       if (workspace.checkout === undefined && place.folder.state === "foreign") return;
-      yield* destroyWorkspaceAppAtRoot(root);
+      const { dataVolumesRemoved, cacheVolumesRemoved } = yield* destroyWorkspaceAppAtRoot(root);
       yield* refuseResources(removal, workspace, place);
+      yield* Ref.set(
+        removal.deletedVolumes,
+        unlisted && volumes.length === 0 && (dataVolumesRemoved || cacheVolumesRemoved)
+          ? "unlisted"
+          : volumes,
+      );
     }),
   );
   return { step: "destroy" } satisfies CompletedStep;

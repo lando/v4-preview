@@ -2,7 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { Effect } from "effect";
-import { type InertGitHost, gitFs, gitOutput, optionalStat } from "./inert-git.ts";
+import { type InertGitHost, gitFs, gitOutput, oid, optionalStat } from "./inert-git.ts";
 import { namedCommits } from "./named-commits.ts";
 import { type GitWorktreePin, pinnedGit } from "./worktree-pin.ts";
 
@@ -43,16 +43,16 @@ export const unnamedWork = (host: InertGitHost, pin: GitWorktreePin) =>
     Effect.gen(function* () {
       const repo = yield* pinnedGit(host, pin);
       const named = (yield* namedCommits(repo)).filter(({ lost }) => lost === undefined);
-      const count = yield* gitOutput(
+      const commits = yield* gitOutput(
         repo.refs,
         // Git versions disagree on whether an earlier `--not` also turns the lines of stdin around.
-        ["rev-list", "--count", "--ignore-missing", "--reflog", "--stdin", "--not", "--remotes"],
+        ["rev-list", "--ignore-missing", "--reflog", "--stdin", "--not", "--remotes"],
         { stdin: named.map(({ commit }) => `^${commit}\n`).join("") },
       );
       const lfs = yield* gitFs(
         () => names(join(pin.commonDir, "lfs", "objects")),
         "Could not check for Git LFS content.",
       );
-      return { reflogCommits: Number(count), lfsContent: lfs.length > 0 };
+      return { reflogCommits: commits.split("\n").filter(oid), lfsContent: lfs.length > 0 };
     }),
   );

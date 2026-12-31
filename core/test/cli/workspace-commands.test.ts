@@ -817,6 +817,9 @@ describe("workspace:remove rendering", () => {
     expect(plain({ removed: [] }, { folderState: "absent" })).toEqual([
       "Removed the record of workspace fix-cart. It had no folder and no app data.",
     ]);
+    expect(plain({ removed: [] }, { folderState: "absent", volumesUnlisted: true })).toEqual([
+      "Removed the record of workspace fix-cart. It had no folder.",
+    ]);
     expect(plain({ removed: ["volume shop_database"] }, { folderState: "absent" })).toEqual([
       "Removed workspace fix-cart.",
     ]);

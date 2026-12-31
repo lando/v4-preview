@@ -110,19 +110,23 @@ describe.skipIf(Bun.which("git") === null)("what a workspace removal looks at", 
       expect(await list()).toEqual([{ name: "linked", locked: true, path: linked, present: false }]);
     }));
 
-  test("counts commits that only the reflog names, and notices Git LFS content", () =>
+  test("lists commits that only the reflog names, and notices Git LFS content", () =>
     withWorkspace(async ({ root, pin, f }) => {
-      const read = () => Effect.runPromise(unnamedWork(f.host, pin));
-      expect(await read()).toEqual({ reflogCommits: 0, lfsContent: false });
+      const read = async () => {
+        const { reflogCommits, lfsContent } = await Effect.runPromise(unnamedWork(f.host, pin));
+        return { reflogCommits: reflogCommits.toSorted(), lfsContent };
+      };
+      expect(await read()).toEqual({ reflogCommits: [], lfsContent: false });
+      const lost: string[] = [];
       for (const content of ["one\n", "two\n"]) {
         await f.file(root, "file", content);
-        f.commit(root);
+        lost.push(f.commit(root));
       }
       f.git(root, "reset", "-q", "--hard", "HEAD~2");
       await mkdir(join(root, ".git", "lfs", "objects", "ab"), { recursive: true });
-      expect(await read()).toEqual({ reflogCommits: 2, lfsContent: true });
+      expect(await read()).toEqual({ reflogCommits: lost.toSorted(), lfsContent: true });
       f.git(root, "branch", "keep", "HEAD@{1}");
-      expect(await read()).toMatchObject({ reflogCommits: 0 });
+      expect(await read()).toMatchObject({ reflogCommits: [] });
     }));
 
   test("says which changed files an index flag or a filter hides, and names an unfinished am", () =>

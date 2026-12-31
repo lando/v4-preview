@@ -83,7 +83,7 @@ test("the question names what goes, and a yes covers only that", () =>
         volumesUnlisted: false,
         entries: [".env", "node_modules", "vendor"],
         repositories: ["vendor/acme"],
-        reflogCommits: 1,
+        reflogCommits: [expect.stringMatching(/^[0-9a-f]{40}$/u)],
         leavesLfsContent: false,
       },
     ]);

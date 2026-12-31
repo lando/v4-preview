@@ -225,7 +225,8 @@ export const WorkspaceRemoveResult = Schema.Struct({
     description: "Other named commits this removal put under a ref of their own.",
   }),
   removed: Schema.Array(Schema.String).annotate({
-    description: "What was deleted: the workspace folder, and each volume as `volume <name>`.",
+    description:
+      "What was deleted: the workspace folder, and each volume as `volume <name>`. A runtime that was not running cannot name them.",
   }),
   snapshots: Schema.optionalKey(
     Schema.Struct({
