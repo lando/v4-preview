@@ -176,6 +176,19 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
     );
   const requireDataPlane = (operation: string): Effect.Effect<ProviderDataPlane, ProviderUnavailableError> =>
     input.dataPlane === undefined ? Effect.fail(unavailable(operation)) : Effect.succeed(input.dataPlane);
+  const mutateVolume = <A, E, R>(
+    operation: "importVolume" | "snapshotVolume" | "restoreVolume" | "removeVolume",
+    app: AppId,
+    delegate: (dataPlane: ProviderDataPlane) => Effect.Effect<A, E, R>,
+  ) =>
+    requireDataPlane(operation).pipe(
+      Effect.flatMap((dataPlane) =>
+        beforeMutation(app).pipe(
+          Effect.andThen(before(operation)),
+          Effect.flatMap(() => onAppMutation({ app }, delegate(dataPlane))),
+        ),
+      ),
+    );
   const resolveRunSpec = (
     spec: Parameters<RuntimeProviderShape["run"]>[0],
     operation: "run" | "runStream",
@@ -317,28 +330,21 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
       Stream.unwrap(
         requireDataPlane("exportVolume").pipe(
           Effect.flatMap((dataPlane) =>
-            before("exportVolume").pipe(Effect.map(() => dataPlane.exportVolume(ref))),
+            beforeMutation(ref.app).pipe(
+              Effect.andThen(before("exportVolume")),
+              Effect.map(() => {
+                // Export can reconcile interrupted publications before it reads the volume.
+                const stream = dataPlane.exportVolume(ref);
+                return input.onAppMutationStream?.({ app: ref.app }, stream) ?? stream;
+              }),
+            ),
           ),
         ),
       ),
     importVolume: <E, R>(spec: VolumeImportSpec<E, R>) =>
-      requireDataPlane("importVolume").pipe(
-        Effect.flatMap((dataPlane) =>
-          beforeMutation(spec.target.app).pipe(
-            Effect.andThen(before("importVolume")),
-            Effect.flatMap(() => onAppMutation({ app: spec.target.app }, dataPlane.importVolume(spec))),
-          ),
-        ),
-      ),
+      mutateVolume("importVolume", spec.target.app, (dataPlane) => dataPlane.importVolume(spec)),
     snapshotVolume: (spec) =>
-      requireDataPlane("snapshotVolume").pipe(
-        Effect.flatMap((dataPlane) =>
-          beforeMutation(spec.volume.app).pipe(
-            Effect.andThen(before("snapshotVolume")),
-            Effect.flatMap(() => dataPlane.snapshotVolume(spec)),
-          ),
-        ),
-      ),
+      mutateVolume("snapshotVolume", spec.volume.app, (dataPlane) => dataPlane.snapshotVolume(spec)),
     removeVolumeSnapshot: (snapshot, options) =>
       requireDataPlane("removeVolumeSnapshot").pipe(
         Effect.flatMap((dataPlane) =>
@@ -355,14 +361,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
       spec: Parameters<RuntimeProviderShape["restoreVolume"]>[0],
       options?: { readonly beforeCommit?: Effect.Effect<void, E>; readonly onCommit?: () => void },
     ) =>
-      requireDataPlane("restoreVolume").pipe(
-        Effect.flatMap((dataPlane) =>
-          beforeMutation(spec.target.app).pipe(
-            Effect.andThen(before("restoreVolume")),
-            Effect.flatMap(() => dataPlane.restoreVolume(spec, options)),
-          ),
-        ),
-      ),
+      mutateVolume("restoreVolume", spec.target.app, (dataPlane) => dataPlane.restoreVolume(spec, options)),
     listVolumes: (filter, options) =>
       requireDataPlane("listVolumes").pipe(
         Effect.flatMap((dataPlane) =>
@@ -370,16 +369,7 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
         ),
       ),
     removeVolume: (ref, expectedGeneration) =>
-      requireDataPlane("removeVolume").pipe(
-        Effect.flatMap((dataPlane) =>
-          beforeMutation(ref.app).pipe(
-            Effect.andThen(before("removeVolume")),
-            Effect.flatMap(() =>
-              onAppMutation({ app: ref.app }, dataPlane.removeVolume(ref, expectedGeneration)),
-            ),
-          ),
-        ),
-      ),
+      mutateVolume("removeVolume", ref.app, (dataPlane) => dataPlane.removeVolume(ref, expectedGeneration)),
     copyToService: (target, spec) =>
       requireDataPlane("copyToService").pipe(
         Effect.flatMap((dataPlane) =>
