@@ -62,6 +62,29 @@ Record per-PR macOS and Windows performance results as advisory. Treat nightly p
 
 Finish the report with separate conclusions for **selected CI** and **broader acceptance**, each using the outcome vocabulary above. List every outstanding mandatory or applicable conditional row and its blocker or next action. Broader acceptance is `pass` only when all required evidence is current and passing; absent evidence must remain visible even when selected CI passes.
 
+### Compare local unit shard results
+
+On Linux x64, use a trusted, clean checkout with the pinned Bun, bootstrapped dependencies, generated SDK declarations, and both container helpers. Capture runs repository code. Never use it to run an untrusted PR. Start with the plan to inspect the revision, shard size and input digests without running tests.
+
+```bash
+bun scripts/hybrid-ci.ts plan 1/4
+evidence=$(mktemp -d)
+bun scripts/hybrid-ci.ts capture 1/4 "$evidence/local"
+bun scripts/hybrid-ci.ts compare 1/4 "$evidence/local" "$evidence/reference"
+```
+
+For the last command, put an existing second capture of the same revision in `$evidence/reference`. Each capture needs a fresh directory outside the checkout. Keep the directory private. The raw `unit.xml` may contain sensitive output. Do not upload it or commit it.
+
+Capture runs `bun run test:unit:shard 1/4` with `LANDO_TEST_RESULTS_DIR`. It measures elapsed time locally and omits the hosted timing collector's `--timings` and `--update-timings` flags. The receipt records the ordered selection, report and case digests, counts, commit, tree, original parents and setup fingerprints. For a GitHub pull request merge ref, compare the synthetic merge commit with its base and head parents in that order. Testing the branch tip alone does not cover that merge. A new merge commit needs fresh evidence.
+
+Linux shards normally include platform-specific skips. Capture keeps a receipt for a successful command with skips and exits nonzero with `captured-with-skips`. This tool cannot distinguish optional skips from required ones.
+
+Comparison recomputes the plan and reads both reports. For valid reports, inspect `local` and `reference` for case and skip counts, case digests and XML digests. Case identity includes skip status. A case mismatch, invalid report or changed input yields `incomparable`.
+
+When cases agree but either report includes skips or the reference has only `unit.xml`, comparison returns `matching-cases-incomplete` and lists the reasons. An XML file alone supplies no authenticated provenance or reference duration. Both incomplete and incomparable results exit nonzero.
+
+`matching-observations` means the recorded inputs and cases agree. Local files and timestamps cannot prove independent execution, installed dependencies, runner identity or hosted success. Every result is advisory and ineligible for reuse. Required checks still run. A future verifier would need authoritative workflow, job, attempt, revision and artifact evidence before counting any saved work.
+
 ### Reproduce the problem first
 
 A fix starts from a failure you've seen on current `main`. Reproduce it in an isolated temp app with the command a user would run, and put the command, its output, and the provider in the PR description or in the issue it closes. Reviewers can then check the fix against the failure, not a description of it.
