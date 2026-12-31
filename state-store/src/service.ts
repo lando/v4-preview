@@ -147,10 +147,19 @@ export const layerWith = (options: StateWriterOptions): Layer.Layer<StateStore> 
 export const layer = layerWith({});
 
 /** A disk store over roots a caller resolved itself, such as from a CLI invocation's environment. */
-export const layerAt = (roots: LandoRoots, options: StateWriterOptions = {}): Layer.Layer<StateStore> =>
-  Layer.effect(
+export const layerAt = (
+  roots: LandoRoots,
+  options: StateWriterOptions = {},
+  privateFileAccess?: PrivateFileAccess,
+): Layer.Layer<StateStore> => {
+  const access =
+    privateFileAccess === undefined
+      ? PrivateFileAccessService.layer
+      : Layer.succeed(PrivateFileAccessService, privateFileAccess);
+  return Layer.effect(
     StateStore,
     Effect.gen(function* () {
       return makeStateStore({ ...options, privateFileAccess: yield* PrivateFileAccessService, roots });
     }),
-  ).pipe(Layer.provide(PrivateFileAccessService.layer));
+  ).pipe(Layer.provide(access));
+};
