@@ -453,7 +453,7 @@
       "importVolume:<E,R>(spec:VolumeImportSpec<E,R>) => Effect.Effect<void,ProviderError|E,Scope.Scope|R>",
       "inspect:(target:ServiceSelector) => Effect.Effect<ServiceRuntimeInfo,ProviderError>",
       "inspectAppliedFileSync?:(plan:AppPlanBase) => Effect.Effect<AppliedFileSyncInspection,ProviderError>",
-      "inspectRecordedFileSyncDisposal?:(app:AppRef,targets:ReadonlyArray<{ service:string; mountKey:string }>) => Effect.Effect<{ supported:boolean; identity:string },ProviderError>",
+      "inspectRecordedFileSyncDisposal?:(app:AppRef,targets:ReadonlyArray<{ service:string; mountKey:string }>,runtimeObserved:boolean) => Effect.Effect<{ supported:boolean; identity:string },ProviderError>",
       "inspectReclaimableStorage?:(options:{ detail:\"summary\"|\"full\";sizes:boolean;}) => Effect.Effect<ReclaimableStorageInventory,ProviderError>",
       "inspectResourceNames?:(query:DoctorResourceNameQuery) => Effect.Effect<ReadonlyArray<string>,ProviderError>",
       "inspectVolumeSnapshot?:(snapshot:VolumeSnapshotRef) => Effect.Effect<VolumeSnapshotInspection,ProviderError>",

@@ -807,21 +807,28 @@ export const removeWindowsSyncHelper = (
 const sameReceipt = Schema.toEquivalence(Schema.NullOr(WindowsSyncHelperReceipt));
 
 /** Legacy receipts lack the original folder. No receipt may mean preparation never started. */
-export const inspectRecordedWindowsSyncBinding = (
+export const inspectRecordedWindowsSyncBinding = Effect.fnUntraced(function* (
   stateStore: PluginStateStore,
   app: AppRef,
   target: Pick<MountIdentity, "service" | "mountKey">,
-) =>
-  loadReceipt(stateStore, { appId: app.id, service: target.service, mountKey: target.mountKey }).pipe(
-    Effect.flatMap((receipt) =>
-      receipt?.binding !== undefined && receipt.binding.root !== app.root
-        ? Effect.fail(collision("sync app root"))
-        : Effect.succeed({
-            supported: receipt === null || receipt.binding !== undefined,
-            identity: sha256Hex(JSON.stringify(receipt)),
-          }),
-    ),
-  );
+  runningApi?: Api,
+) {
+  const mount = { appId: app.id, service: target.service, mountKey: target.mountKey };
+  const receipt = yield* loadReceipt(stateStore, mount);
+  const binding = receipt?.binding;
+  if (binding !== undefined && binding.root !== app.root)
+    return yield* Effect.fail(collision("sync app root"));
+  // During interrupted removal either resource may disappear while the receipt stays unchanged.
+  // Include the native observation when the scan already has a running engine.
+  const observed =
+    runningApi !== undefined && binding !== undefined && receipt?.phase === "removing"
+      ? yield* inspectRemoval(runningApi, { ...mount, ...binding }, receipt, true)
+      : undefined;
+  return {
+    supported: receipt === null || binding !== undefined,
+    identity: sha256Hex(JSON.stringify([receipt, observed])),
+  };
+});
 
 export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
   api: Api,

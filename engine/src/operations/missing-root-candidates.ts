@@ -32,7 +32,14 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
               if (provider.prepareRecordedFileSyncDisposal === undefined) return Effect.succeed(false);
               if (provider.inspectRecordedFileSyncDisposal === undefined) return Effect.succeed(true);
               return provider
-                .inspectRecordedFileSyncDisposal({ kind: "user", id: appId, root }, targets)
+                .inspectRecordedFileSyncDisposal(
+                  { kind: "user", id: appId, root },
+                  targets,
+                  snapshots.some(
+                    (snapshot) =>
+                      snapshot.providerId === id && snapshot.runtimeObservation.state === "running",
+                  ),
+                )
                 .pipe(
                   Effect.map(({ supported, identity }) => {
                     group.observations.add(digest([id, appId, identity]));

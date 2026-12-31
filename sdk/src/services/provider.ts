@@ -974,6 +974,7 @@ export class RuntimeProvider extends Context.Service<
     readonly inspectRecordedFileSyncDisposal?: (
       app: AppRef,
       targets: ReadonlyArray<{ readonly service: string; readonly mountKey: string }>,
+      runtimeObserved: boolean,
     ) => Effect.Effect<{ readonly supported: boolean; readonly identity: string }, ProviderError>;
     /**
      * Verify every journal target against provider receipts without mutating resources.

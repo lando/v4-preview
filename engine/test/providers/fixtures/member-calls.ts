@@ -77,7 +77,7 @@ export const memberCalls = {
   inspectAppliedFileSync: (p) => required(p.inspectAppliedFileSync)(plan),
   prepareFileSyncTargets: (p) => required(p.prepareFileSyncTargets)(plan),
   inspectRecordedFileSyncDisposal: (p) =>
-    required(p.inspectRecordedFileSyncDisposal)({ kind: "user", id: plan.id, root: plan.root }, []),
+    required(p.inspectRecordedFileSyncDisposal)({ kind: "user", id: plan.id, root: plan.root }, [], false),
   prepareRecordedFileSyncDisposal: (p) =>
     required(p.prepareRecordedFileSyncDisposal)({
       app: { kind: "user", id: plan.id, root: plan.root },

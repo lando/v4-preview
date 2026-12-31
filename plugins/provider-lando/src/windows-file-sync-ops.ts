@@ -195,9 +195,14 @@ export const makeWindowsFileSyncOps = (
         const receipts = yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets, disposition);
         return { preparedVolumeNames, ...receipts };
       }),
-      inspectRecordedFileSyncDisposal: (app, targets) =>
+      inspectRecordedFileSyncDisposal: (app, targets, runtimeObserved) =>
         Effect.forEach(targets, (target) =>
-          inspectRecordedWindowsSyncBinding(appliedPlanState, app, target),
+          inspectRecordedWindowsSyncBinding(
+            appliedPlanState,
+            app,
+            target,
+            runtimeObserved ? podmanApi : undefined,
+          ),
         ).pipe(
           Effect.map((bindings) => ({
             supported: bindings.every((entry) => entry.supported),

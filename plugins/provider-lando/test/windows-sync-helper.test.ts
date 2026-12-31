@@ -346,8 +346,11 @@ describe("Recorded Windows sync target disposal", () => {
     expect(fake.container).toBeUndefined();
     expect(fake.volume).toBeDefined();
     fake.controls.failContainerInspectAfterDelete = false;
+    const inspect = inspectRecordedWindowsSyncBinding(fake.stateStore, recordedApp, recordedTarget, fake.api);
+    const absent = await Effect.runPromise(inspect);
     const retry = await Effect.runPromise(prepareRecorded(fake));
     fake.container = orphan;
+    expect((await Effect.runPromise(inspect)).identity).not.toBe(absent.identity);
     const before = fake.calls.length;
     expect((await Effect.runPromise(Effect.result(retry)))._tag).toBe("Failure");
     expect(fake.calls.slice(before).every(({ method }) => method === "GET")).toBe(true);

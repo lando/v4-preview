@@ -111,8 +111,8 @@ export const withProviderErrorRedaction = (
     ...(inspectRecordedFileSyncDisposal === undefined
       ? {}
       : {
-          inspectRecordedFileSyncDisposal: (app, targets) =>
-            effect(inspectRecordedFileSyncDisposal.call(runtime, app, targets)),
+          inspectRecordedFileSyncDisposal: (app, targets, runtimeObserved) =>
+            effect(inspectRecordedFileSyncDisposal.call(runtime, app, targets, runtimeObserved)),
         }),
     ...(prepareRecordedFileSyncDisposal === undefined
       ? {}
