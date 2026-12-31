@@ -153,8 +153,8 @@ export const minioServiceFeature: ServiceFeatureDefinition = {
     if (!service.image?.trim() && !(service.build !== undefined && "context" in service.build)) {
       throw new ServiceConfigIssue(
         ["image"],
-        "MinIO requires an effective compatible image or Compose build.",
-        "Set image to a compatible MinIO image or provide a Compose build with context; a Lando build-script alone is not a base artifact.",
+        "MinIO has no default image.",
+        "Set image or use a Compose build with context. A build script alone cannot supply the image. The default launcher needs /bin/sh, writable /data and both mkdir and minio on PATH. The health check needs mc on PATH.",
       );
     }
     minioPorts(ctx);
