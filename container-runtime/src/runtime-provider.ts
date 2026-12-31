@@ -251,9 +251,16 @@ export const makeResolvedProviderOps = (input: ResolvedProviderOpsInput): Resolv
       ),
     volumeHolders: (ref, lookup) =>
       requireDataPlane("volumeHolders").pipe(
-        Effect.flatMap((dataPlane) =>
-          before("volumeHolders").pipe(Effect.flatMap(() => dataPlane.volumeHolders(ref, lookup))),
-        ),
+        Effect.flatMap((dataPlane) => {
+          const reclaim = lookup?.reclaimStaleHelpers === true;
+          return (reclaim ? beforeMutation(ref.app) : Effect.void).pipe(
+            Effect.andThen(before("volumeHolders")),
+            Effect.flatMap(() => {
+              const holders = dataPlane.volumeHolders(ref, lookup);
+              return reclaim ? onAppMutation({ app: ref.app }, holders) : holders;
+            }),
+          );
+        }),
       ),
     observeVolume: (target, destination) => observeVolume(target, destination),
     ...(input.dataPlane === undefined

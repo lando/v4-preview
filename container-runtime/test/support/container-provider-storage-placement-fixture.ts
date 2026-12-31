@@ -53,7 +53,7 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
   const networks = new Map<string, Readonly<Record<string, string>>>();
   const requests: string[] = [];
   const writes: string[] = [];
-  const api: EngineHttpApi = {
+  const api = {
     request: ({ method, path, body }) =>
       Effect.sync(() => {
         requests.push(`${method} ${path}`);
@@ -97,7 +97,7 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
           return { status: 204, body: "" };
         return path.startsWith("/containers/json") ? { status: 200, body: "[]" } : { status: 404, body: "" };
       }),
-  };
+  } satisfies EngineHttpApi;
   const podmanStorage = makePodmanStorageIdentity(api, endpoint, ctx);
   const options = {
     providerId,
@@ -135,10 +135,17 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
     },
   };
   return {
-    assemble: (persisted = false) =>
-      assembleContainerRuntimeProvider({
+    assemble: (persisted = false, containerRequest?: EngineHttpApi["request"]) => {
+      const client = {
+        request: (input: Parameters<typeof api.request>[0]) =>
+          containerRequest !== undefined && input.path.startsWith("/containers/")
+            ? containerRequest(input)
+            : api.request(input),
+      };
+      return assembleContainerRuntimeProvider({
         ...options,
-        podmanStorage: makePodmanStorageIdentity(api, endpoint, ctx),
+        api: client,
+        podmanStorage: makePodmanStorageIdentity(client, endpoint, ctx),
         ...(persisted
           ? {
               appliedState: {
@@ -149,7 +156,8 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
               },
             }
           : {}),
-      }),
+      });
+    },
     podmanStorage,
     persistPlan: (record: AppliedAppPlan) => plans.persistAppliedPlan(stateStore, record),
     seedPlan: (record: AppliedAppPlan) => {
