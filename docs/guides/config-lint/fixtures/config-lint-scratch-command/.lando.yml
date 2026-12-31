@@ -1,3 +1,4 @@
+# lando-lint: expect-invalid app:config:lint landofile.event@events.post-go.0.lando
 name: scratch-event-command
 tooling:
   go:

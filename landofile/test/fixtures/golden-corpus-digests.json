@@ -431,6 +431,10 @@
       "digest": "e49efe9be02afde4041b7ed66bc85d434acb3233414cfa986a15897b95da3557"
     },
     {
+      "fixture": "docs/guides/config-lint/fixtures/config-lint-scratch-command",
+      "digest": "30e4bebc602b467e736bc3ef24d58e922360bd55884ff02f49ae5bb432121d3c"
+    },
+    {
       "fixture": "docs/guides/config-lint/fixtures/config-lint-script-names",
       "digest": "73a32af6a646f9952a3099689e2624c4f7b8f247649d5841a9e2844a31fff7c5"
     },

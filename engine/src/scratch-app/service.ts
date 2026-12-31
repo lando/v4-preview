@@ -1392,7 +1392,15 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
       (yield* readCachedPlan(scratchPaths.planCache)) ??
       (yield* providerRegistry
         .resolveAppliedPlan(AbsolutePath.make(entry.rootPath), { kind: "scratch", id: entry.id }, "exact")
-        .pipe(mapFailures((cause) => scratchAppError("info", cause.message, cause))));
+        .pipe(
+          // Registry details remain useful without a provider. Keep ambiguous or unreadable state visible.
+          Effect.catchTag("AppResolveError", (error) =>
+            error.reason === "not-found" && error.detail === "provider-evidence"
+              ? Effect.succeed(undefined)
+              : Effect.fail(error),
+          ),
+          mapFailures((cause) => scratchAppError("info", cause.message, cause)),
+        ));
     const info = { ...summaryFromEntry(entry), ...scratchPlanDetail(plan) };
     if (plan === undefined || plan.routes.length === 0 || !routerEnabled(plan)) return info;
     const observation = yield* router.observeRoutes(routeOwnerFromPlan(plan), plan.routes).pipe(
