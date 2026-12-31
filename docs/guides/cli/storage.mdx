@@ -223,6 +223,8 @@ A volume held only by Lando data helpers, the short-lived containers Lando runs 
 
 Prune needs a complete volume inventory. When the app has been started before, prune can start its stopped runtime to read the inventory, but only when it can ask you or you passed `--yes` or `--approve`. Otherwise it tells you to start the runtime first. `lando storage:list` and `lando doctor` never start it. If Lando can't read a complete inventory, prune fails instead of reporting nothing to remove.
 
+If an older volume has no label naming your Lando data directory, Lando checks the record it made when it adopted the volume. On Podman, that record applies only to the [original store](../setup/provider-selection.mdx#keep-the-podman-storage-marker). It can't authorize pruning or resetting a volume with the same name on another store.
+
 Without a terminal, prune refuses with `CommandConfirmationError` when it needs confirmation and has something to delete.
 
 ### Approve specific volumes from a script or agent
