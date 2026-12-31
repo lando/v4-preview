@@ -19,6 +19,7 @@ import {
   parseSource,
   referenceMatches,
   relativePath,
+  reservedPluginName,
   sorted,
   sourceFiles,
   staticSpecifierStarts,
@@ -127,7 +128,13 @@ export const selectAffectedTests = async (options: {
       const manifest = config.manifestFields.has(path);
       const reads = (value: string): boolean =>
         referenceMatches(value, path, file, root) || (manifest && namesAnyManifest(repoPath, norm(value)));
-      if (literals.some(({ value }) => reads(value)) || joined.some(reads))
+      if (
+        literals.some(
+          ({ value, start }) =>
+            reads(value) && (path !== "bun.lock" || !reservedPluginName(repoPath, source, start)),
+        ) ||
+        joined.some(reads)
+      )
         fixtureSources.set(path, [...(fixtureSources.get(path) ?? []), file]);
     }
     const targets: string[] = [];

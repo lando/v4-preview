@@ -657,6 +657,30 @@ test("attributes a transitive lockfile resolution edit to its runtime owners and
   ]);
 });
 
+test.each([
+  ["!RESERVED_PLUGIN_STATE_NAMES.has(id)", false],
+  ["RESERVED_PLUGIN_STATE_NAMES.has(id)", true],
+  ["load(RESERVED_PLUGIN_STATE_NAMES)", true],
+  ["[...RESERVED_PLUGIN_STATE_NAMES]", true],
+  ['Bun.file("bun.lock")', true],
+] as const)("recognizes the plugin name denylist without losing a reader: %s", async (use, reads) => {
+  const root = await dependencyFixture();
+  const reader = "scripts/plugin.test.ts";
+  await put(root, reader, 'import "../state-store/src/plugin";');
+  await put(
+    root,
+    "state-store/src/plugin.ts",
+    `const RESERVED_PLUGIN_STATE_NAMES = new Set(["bun.lock"]); export const check = id => ${use};`,
+  );
+  const result = await selectAffectedTests({
+    root,
+    changed: ["bun.lock"],
+    baseRef: "HEAD",
+    eligible: [reader, "test/lock-reader.test.ts"],
+  });
+  expect(result.selected).toEqual([...(reads ? [reader] : []), "test/lock-reader.test.ts"]);
+});
+
 test("a dev-only manifest and lockfile edit stays with its owner and file readers", async () => {
   const root = await dependencyFixture();
   const devDependencies = { added: "^1" };
