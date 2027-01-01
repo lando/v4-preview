@@ -40,10 +40,10 @@ const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) => {
   return describeJsonSchemaPath(
     documentFor(authored ? "LandofileAuthoringShape" : name),
     path,
-    (description, kinds) => ({
+    (description, kinds, ambiguousBooleans) => ({
       description,
       takesCollection: kinds.has("array") || kinds.has("object"),
-      takesBooleanOrText: kinds.has("boolean") && kinds.has("string"),
+      ambiguousBooleans,
     }),
   );
 };
@@ -79,11 +79,14 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
     key === undefined || key === "" ? [] : yield* Effect.fromResult(parseConfigPath(key, document.label));
   const description = descriptionFor(document.schema, path);
   if (Result.isSuccess(description)) {
-    const { description: described, takesCollection, takesBooleanOrText } = description.success;
+    const { description: described, takesCollection, ambiguousBooleans } = description.success;
     const selected = selectedEntryKeys(described, key, path);
     if (path.length === 0 || (kind === "installation" && path[0] === "hostEvents")) return selected;
     const guidance: string[] = [];
-    if (takesBooleanOrText) guidance.push("To keep `true` or `false` as text, use `--type string`.");
+    if (ambiguousBooleans.length > 0) {
+      const spellings = ambiguousBooleans.map((spelling) => `\`${spelling}\``).join(" or ");
+      guidance.push(`To keep ${spellings} as text, use \`--type string\`.`);
+    }
     if (takesCollection)
       guidance.push("For multiline YAML, pass `--value-file <path> --type yaml` (`-` reads stdin).");
     if (guidance.length === 0) return selected;

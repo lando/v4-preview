@@ -38,6 +38,26 @@ const alternatives = (summaries: readonly string[]): string => {
 
 const VALUE_KINDS = ["string", "integer", "number", "boolean", "null", "array", "object"] as const;
 type ValueKind = (typeof VALUE_KINDS)[number];
+const BOOLEAN_SPELLINGS = ["true", "false"] as const;
+type BooleanSpelling = (typeof BOOLEAN_SPELLINGS)[number];
+const BOOLEAN_SAMPLES = [true, false, ...BOOLEAN_SPELLINGS] as const;
+type BooleanSample = (typeof BOOLEAN_SAMPLES)[number];
+
+const admitsSample = (node: JsonSchema.JsonSchema, sample: BooleanSample): boolean => {
+  if (node.not !== undefined || node.if !== undefined) return false;
+  if (Array.isArray(node.enum) && !node.enum.includes(sample)) return false;
+  if (typeof sample !== "string") return true;
+  if (node.format !== undefined) return false;
+  if (typeof node.minLength === "number" && sample.length < node.minLength) return false;
+  if (typeof node.maxLength === "number" && sample.length > node.maxLength) return false;
+  if (typeof node.pattern !== "string") return true;
+  try {
+    return new RegExp(node.pattern, "u").test(sample);
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
+};
 
 const admitsKind = (types: readonly unknown[], kind: ValueKind): boolean =>
   types.includes(kind) || (kind === "integer" && types.includes("number"));
@@ -55,17 +75,23 @@ const valueKind = (value: unknown): ValueKind | undefined => {
 export const schemaSummary = (
   document: JsonSchema.JsonSchema,
   node: SchemaNode,
-): { readonly text: string; readonly kinds: ReadonlySet<ValueKind> } => {
+  inspectBooleanSamples = false,
+): {
+  readonly text: string;
+  readonly kinds: ReadonlySet<ValueKind>;
+  readonly ambiguousBooleans: readonly BooleanSpelling[];
+} => {
   const active = new Set<unknown>();
   const kinds = new Set<ValueKind>();
-  const visit = (node: SchemaNode, atKey: boolean): readonly string[] => {
+  const samples = new Set<BooleanSample>();
+  const visit = (node: SchemaNode, atKey: boolean, collectSamples = false): readonly string[] => {
     if (active.has(node)) return ["any value"];
     active.add(node);
-    const summary = summarize(node, atKey);
+    const summary = summarize(node, atKey, collectSamples);
     active.delete(node);
     return summary;
   };
-  const summarize = (node: SchemaNode, atKey: boolean): readonly string[] => {
+  const summarize = (node: SchemaNode, atKey: boolean, collectSamples: boolean): readonly string[] => {
     const parts = conjuncts(document, node);
     if (parts.some(forbidden)) return ["not accepted"];
     const objects = parts.filter((part) => typeof part !== "boolean");
@@ -100,7 +126,10 @@ export const schemaSummary = (
       });
       const summaries = branches.flatMap((branch) => {
         const member = schemaNode(branch);
-        return member === undefined ? [] : visit(conjoin([...siblings, member]), atKey);
+        // A matching oneOf arm is not proof that the other arms reject the same sample.
+        return member === undefined
+          ? []
+          : visit(conjoin([...siblings, member]), atKey, collectSamples && keyword === "anyOf");
       });
       active.delete(branches);
       const accepted = summaries.filter((summary) => summary !== "not accepted");
@@ -110,18 +139,26 @@ export const schemaSummary = (
     const choices = objects.flatMap((part) =>
       "const" in part ? [[part.const]] : Array.isArray(part.enum) ? [part.enum] : [],
     );
-    const firstChoices = choices[0];
-    if (firstChoices !== undefined) {
-      const accepted = firstChoices.filter((value) => {
-        const kind = valueKind(value);
-        return (
-          kind !== undefined &&
-          typeSets.every((types) => admitsKind(types, kind)) &&
-          choices.every((values) =>
-            values.some((candidate) => JSON.stringify(candidate) === JSON.stringify(value)),
-          )
-        );
-      });
+    const accepted = choices[0]?.filter((value) => {
+      const kind = valueKind(value);
+      return (
+        kind !== undefined &&
+        typeSets.every((types) => admitsKind(types, kind)) &&
+        choices.every((values) =>
+          values.some((candidate) => JSON.stringify(candidate) === JSON.stringify(value)),
+        )
+      );
+    });
+    if (collectSamples) {
+      for (const sample of BOOLEAN_SAMPLES) {
+        const matches =
+          accepted === undefined
+            ? typeSets.length > 0 && typeSets.every((types) => types.includes(typeof sample))
+            : accepted.includes(sample);
+        if (matches && objects.every((part) => admitsSample(part, sample))) samples.add(sample);
+      }
+    }
+    if (accepted !== undefined) {
       if (accepted.length === 0) return ["not accepted"];
       if (atKey) {
         for (const value of accepted) {
@@ -204,5 +241,9 @@ export const schemaSummary = (
     const unit = type === "array" ? "item" : "entry";
     return [summary + quantityQualifier(minimum, maximum, unit)];
   };
-  return { text: alternatives(visit(node, true)), kinds };
+  const text = alternatives(visit(node, true, inspectBooleanSamples));
+  const ambiguousBooleans = BOOLEAN_SPELLINGS.filter(
+    (spelling) => samples.has(spelling) && samples.has(spelling === "true"),
+  );
+  return { text, kinds, ambiguousBooleans };
 };

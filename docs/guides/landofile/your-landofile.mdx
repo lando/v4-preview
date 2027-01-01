@@ -510,7 +510,11 @@ lando app:config describe services.web
 lando app:config describe 'services.web.environment["x.dotted"]'
 ```
 
-The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys. When `set` rejects a value, its remediation names the same accepted type. Where a `set` flag helps, the description says so. A key that takes text or a boolean, such as an environment variable, points you to `--type string` for keeping `true` or `false` as text. A key that takes a list or mapping, such as `services.web.schedule`, points you to [`--value-file`](#read-a-value-from-a-file-or-stdin) with `--type yaml` for multiline YAML. `--format=json` carries the same hint in `result.description`. When the key's name is the problem, such as `services.web.environment["A=B"]`, the remediation says what a name there can be and leaves the value out of it. In JSON, that issue's `kind` is `key-name`.
+The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys.
+
+The description also names a `set` flag when one helps. If the key accepts `true` and `false` both as booleans and as text, as an environment variable does, it points you to `--type string` to keep them as text. If the key takes a list or mapping, such as `services.web.schedule`, it points you to [`--value-file`](#read-a-value-from-a-file-or-stdin) with `--type yaml` for multiline YAML. `--format=json` carries the hint in `result.description`.
+
+When `set` rejects a value, its remediation names the same accepted type. When the key's name is the problem, such as `services.web.environment["A=B"]`, the remediation says what a name there can be and leaves the value out of it. In JSON, that issue's `kind` is `key-name`.
 
 Under `recipe.options`, `set` takes the type from the option when the recipe ships with Lando. For any other recipe, it keeps the type of the value already in the file it writes, `.lando.yml` or, with `--local`, `.lando.local.yml`: `lando app:config set recipe.options.testing true` changes `false` to `true`, but it changes `"false"` to `"true"`. There, use `--type boolean` to turn text into a boolean.
 

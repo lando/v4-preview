@@ -93,12 +93,15 @@ test("an entry selected by a field describes an item of its list, named as selec
   expect(selected.description).toContain("--value-file <path>");
 });
 
-test("a boolean literal alternative still gets text guidance", async () => {
-  const result = await Effect.runPromise(describeConfigKey("app", "services.web.composer"));
-  expect(result.description).toContain("--type string");
-  expect(result.schema).toMatchObject({
-    anyOf: expect.arrayContaining([{ type: "boolean", enum: [false] }]),
-  });
+test.each([
+  ["xhprof", []],
+  ["composer", ["false"]],
+  ["environment.NOTE", ["true", "false"]],
+] as const)("describes only the ambiguous boolean spellings for %s", async (key, spellings) => {
+  const result = await Effect.runPromise(describeConfigKey("app", `services.web.${key}`));
+  const guidance = result.description?.split("\n").find((line) => line.includes("--type string")) ?? "";
+  expect([...guidance.matchAll(/`(true|false)`/g)].map((match) => match[1])).toEqual([...spellings]);
+  expect(guidance.includes("--type string")).toBe(spellings.length > 0);
 });
 
 test.each([
