@@ -83,4 +83,4 @@ export const extractArchive = async (
   }
 };
 
-export { readPinnedNpmPackage } from "./pinned-npm-package.ts";
+export { type ReviewedNpmEvidence, readPinnedNpmPackage } from "./pinned-npm-package.ts";

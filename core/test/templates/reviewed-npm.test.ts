@@ -4,9 +4,12 @@ import { join, resolve } from "node:path";
 import { templateRunnableDigest } from "@lando/engine/templates/consent-policy";
 import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
+import { withTestSources } from "@lando/source-acquisition/testing";
 import { Effect, Result } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { acquireReviewedNpm, inspectReviewedNpm } from "../../src/cli/templates/reviewed-npm.ts";
+import { defaultNpmRegistryClient } from "../../src/recipes/npm-registry-client.ts";
+import { parseNpmRegistryConfig } from "../../src/recipes/npm-registry-config.ts";
 
 const name = "@fixture/reviewed";
 const version = "1.2.3";
@@ -80,15 +83,25 @@ test("inspects a reviewed exact npm package entirely from local bytes", async ()
   );
 });
 
-const review = async (document: string, bytes: Uint8Array<ArrayBuffer>) => {
+const review = async (
+  document: string,
+  bytes: Uint8Array<ArrayBuffer>,
+  evidence?: {
+    packument: Uint8Array<ArrayBuffer>;
+    routes: readonly string[];
+  },
+) => {
   const cwd = makeProcessTestDir("reviewed-npm-");
   // Bun maintains its own cache under HOME, independently of Lando's configured roots.
   const home = makeProcessTestDir("reviewed-npm-home-");
   const indexPath = join(cwd, "index.json");
   const archivePath = join(cwd, "package.tgz");
   await Promise.all([Bun.write(indexPath, document), Bun.write(archivePath, bytes)]);
+  const metadataPath = join(cwd, "metadata.json");
+  if (evidence) await Bun.write(metadataPath, evidence.packument);
+  const args = evidence ? ["--packument", metadataPath, ...evidence.routes] : [];
   const script = resolve(import.meta.dir, "../../../scripts/check-reviewed-npm.ts");
-  const child = Bun.spawn([process.execPath, "run", script, indexPath, ref, archivePath], {
+  const child = Bun.spawn([process.execPath, "run", script, indexPath, ref, archivePath, ...args], {
     cwd,
     env: {
       HOME: home,
@@ -105,7 +118,12 @@ const review = async (document: string, bytes: Uint8Array<ArrayBuffer>) => {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
-  expect((await readdir(cwd)).sort()).toEqual(["index.json", "package.tgz"]);
+  expect((await readdir(cwd)).sort()).toEqual([
+    "index.json",
+    ...(evidence ? ["metadata.json"] : []),
+    "package.tgz",
+  ]);
+  if (evidence) expect(await Bun.file(metadataPath).bytes()).toEqual(evidence.packument);
   expect(await Bun.file(indexPath).bytes()).toEqual(new TextEncoder().encode(document));
   expect(await Bun.file(archivePath).bytes()).toEqual(bytes);
   return { exitCode, stdout, stderr };
@@ -117,6 +135,61 @@ test("reviews an index entry with the offline npm review script", async () => {
   expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
   expect(JSON.parse(stdout)).toEqual(expected(entry.locator));
 });
+
+test("checks an exact scoped registry response and independently expected transfer against local bytes", async () => {
+  const { bytes, entry } = await fixture();
+  const registry = "https://registry.example.test:8443/team/";
+  const tarball = "https://archives.example.test/releases/starter.tgz";
+  const integrity = `sha384-${new Bun.CryptoHasher("sha384").update(bytes).digest("base64")}`;
+  const row = { name, version, dist: { tarball, integrity } };
+  const packument = new TextEncoder().encode(JSON.stringify({ name, versions: { [version]: row } }));
+  const metadataUrl = `${registry}@fixture%2freviewed`;
+  const responses: { url: string; bytes: Uint8Array<ArrayBuffer> }[] = [];
+  const client = defaultNpmRegistryClient({
+    snapshot: async () => parseNpmRegistryConfig(`@fixture:registry=${registry}`, {}, "/synthetic/npmrc"),
+    fetchJson: async (url, options) => {
+      expect(url).toBe(metadataUrl);
+      expect(options?.headers).toEqual([{ name: "accept", value: "application/json" }]);
+      responses.push({ url, bytes: packument.slice() });
+      return { status: 200, bytes: packument };
+    },
+    archive: {
+      fetch: async (url, options) => {
+        expect(url).toBe(tarball);
+        expect(options?.authorization).toBeUndefined();
+        responses.push({ url, bytes: bytes.slice() });
+        return bytes;
+      },
+    },
+  });
+  await withTestSources({ npmRegistry: client }, ({ session }) =>
+    Effect.gen(function* () {
+      const pin = yield* session.resolveNpm({ name, selector: version });
+      expect(pin.registry).toBe(registry);
+      yield* session.materializeNpm(pin);
+    }),
+  );
+  expect(responses.map(({ url }) => url)).toEqual([metadataUrl, tarball]);
+  const [metadata, archive] = responses;
+  if (!metadata || !archive) throw new Error("Incomplete synthetic registry capture");
+  const routes = [registry, metadata.url, tarball];
+  const document = indexDocument(entry);
+  const result = await review(document, archive.bytes, { packument: metadata.bytes, routes });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ ...expected(entry.locator), checkedPackument: true });
+  const wrong = await review(document, archive.bytes, {
+    packument: new TextEncoder().encode(
+      JSON.stringify({ name, versions: { [version]: { ...row, name: "private-marker" } } }),
+    ),
+    routes,
+  });
+  expect(wrong.exitCode).toBe(1);
+  expect(wrong.stdout).toBe("");
+  expect(wrong.stderr).toContain("index-mismatch");
+  expect(wrong.stderr).not.toContain("private-marker");
+  const partial = await review(document, bytes, { packument, routes: [registry] });
+  expect(partial.exitCode).toBe(2);
+}, 30000);
 
 test("preserves an invalid leading BOM and reports failure without echoing input", async () => {
   const { bytes, entry } = await fixture();

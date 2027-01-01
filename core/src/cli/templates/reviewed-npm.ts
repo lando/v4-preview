@@ -1,7 +1,7 @@
 import { decodeSourceIndex } from "@lando/engine/templates/source-index";
 import { mapFailures } from "@lando/sdk/command-result";
 import { TemplateManifestError, TemplateSourceError } from "@lando/sdk/errors";
-import { readPinnedNpmPackage } from "@lando/source-acquisition/archive";
+import { type ReviewedNpmEvidence, readPinnedNpmPackage } from "@lando/source-acquisition/archive";
 import { Effect } from "effect";
 import type { AdmittedFile } from "./files";
 import { admitRemoteFile, inspectRemoteFiles } from "./git-source";
@@ -19,12 +19,13 @@ export const inspectReviewedNpm = Effect.fn("Template.inspectReviewedNpm")(funct
   document: string,
   ref: string,
   bytes: Uint8Array,
+  evidence?: ReviewedNpmEvidence,
 ) {
-  const { files, ...identity } = yield* acquireReviewedNpm(document, ref, bytes);
+  const { files, ...identity } = yield* acquireReviewedNpm(document, ref, bytes, evidence);
   const inventory = yield* Effect.forEach(files, (file) =>
     readAdmittedFile(file).pipe(Effect.map(({ sourceFile }) => sourceFile)),
   );
-  return { ...identity, files: inventory };
+  return { ...identity, files: inventory, ...(evidence ? { checkedPackument: true } : {}) };
 });
 
 /** Retain only the selected package files, independently of the caller's archive and any cache. */
@@ -32,6 +33,7 @@ export const acquireReviewedNpm = Effect.fn("Template.acquireReviewedNpm")(funct
   document: string,
   ref: string,
   bytes: Uint8Array,
+  evidence?: ReviewedNpmEvidence,
 ) {
   const index = yield* decodeSourceIndex(document);
   const selected = index.lookup(ref.startsWith("index:") ? ref.slice("index:".length) : "");
@@ -46,9 +48,11 @@ export const acquireReviewedNpm = Effect.fn("Template.acquireReviewedNpm")(funct
       remediation: "Use index:<name> for a template pinned to an npm package in the supplied index.",
     });
   const { locator, runnableDigest } = selected.entry;
-  const { files, directories } = yield* readPinnedNpmPackage(bytes, locator).pipe(
+  const { files, directories } = yield* readPinnedNpmPackage(bytes, locator, evidence).pipe(
     mapFailures(() =>
-      mismatch("Check the original tarball, package identity, archive format and integrity pin."),
+      mismatch(
+        "Check the original tarball, package identity, supplied metadata, archive format and integrity pin.",
+      ),
     ),
   );
   const prefix = locator.subdir === undefined ? "" : `${locator.subdir}/`;
