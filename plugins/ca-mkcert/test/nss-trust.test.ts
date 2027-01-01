@@ -462,6 +462,9 @@ describe("NSS database discovery", () => {
         await writeCert9(badKeyDir);
         await writeFile(join(outside, "key4.db"), "");
         await symlink(join(outside, "key4.db"), join(badKeyDir, "key4.db"));
+        const danglingKeyDir = join(firefoxDir(), "p5.dangling");
+        await writeCert9(danglingKeyDir);
+        await symlink(join(outside, "absent.db"), join(danglingKeyDir, "key4.db"));
 
         await writeFile(
           join(firefoxDir(), "profiles.ini"),
@@ -479,6 +482,10 @@ describe("NSS database discovery", () => {
             "Name=symkey",
             "IsRelative=1",
             "Path=p4.symkey",
+            "[Profile3]",
+            "Name=dangling",
+            "IsRelative=1",
+            "Path=p5.dangling",
           ].join("\n"),
         );
 
@@ -933,6 +940,36 @@ describe("NSS trust", () => {
     expect(after.map(({ status }) => status.state)).toEqual(["trusted"]);
     expect(certutil.moduleConfigs()).toEqual([]);
     expect(certutil.opened().filter((opened) => existsSync(opened))).toEqual([]);
+  });
+
+  test("a database Lando cannot link into a temporary directory is unknown", async () => {
+    await writeCert9(legacyChromium());
+    const certutil = makeFakeCertutil({ [legacyChromium()]: [] });
+    const path = await onPath("certutil");
+    const saved = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+    const absent = join(home, "absent");
+    Object.assign(process.env, { TMPDIR: absent, TMP: absent, TEMP: absent });
+    try {
+      const rows = await inspect(certutil, path);
+      expect(rows.map(({ status }) => status)).toEqual([
+        {
+          ...CHROMIUM,
+          location: legacyChromium(),
+          state: "unknown",
+          reason: "inspection-failed",
+          detail: expect.stringContaining(
+            `Cannot link ${legacyChromium()} into a temporary directory: ENOENT`,
+          ),
+          remediation:
+            "Close Chrome or your Chromium-based browser if the database is locked, then run `lando doctor`.",
+        },
+      ]);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 
   test("a failed write leaves the database untrusted with certutil's error", async () => {

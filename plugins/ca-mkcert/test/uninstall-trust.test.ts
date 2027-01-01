@@ -30,6 +30,10 @@ const SHA1 = "6BDF0095A4C98D80C015A3E24146B22DFF0DBBCA";
 const SHA256 =
   "D4:AB:14:F1:74:9F:27:BC:35:6B:71:25:D2:82:A1:DA:64:33:09:56:77:54:8F:3C:F9:05:3E:C4:42:FA:C7:40";
 
+/** A Snap or Flatpak browser's own directory must never reach certutil: NSS loads the modules it configures. */
+const sandboxedRemoval = (db: string): string =>
+  `\`db=$(mktemp -d) && ln -s ${quote(`${db}/cert9.db`)} ${quote(`${db}/key4.db`)} "$db" && certutil -D -d "sql:$db" -n '${NICKNAME}'; rm -r "$db"\``;
+
 describe("mkcert CAROOT resolution", () => {
   test.each<[string, HostPlatform, Record<string, string>, string | undefined]>([
     ["CAROOT wins everywhere", "win32", { CAROOT: "/ca", LOCALAPPDATA: "C:\\L" }, "/ca"],
@@ -353,7 +357,7 @@ describe("local CA uninstall step", () => {
       `${fpFfLegacyRoot}/f1.default`,
       `${fpFfXdgRoot}/f2.default`,
     ]) {
-      expect(step.detail).toContain(`\`certutil -D -d sql:${db} -n '${NICKNAME}'\``);
+      expect(step.detail).toContain(sandboxedRemoval(db));
     }
   });
 
@@ -372,8 +376,9 @@ describe("local CA uninstall step", () => {
       ...GECKO_FORKS,
     ];
     const discovered: string[] = [];
-    const unregistered: string[] = [];
-    const addPair = async (root: string) => {
+    const removals: string[] = [];
+    const nativeRemoval = (db: string) => `\`certutil -D -d ${quote(`sql:${db}`)} -n '${NICKNAME}'\``;
+    const addPair = async (root: string, removal: (db: string) => string) => {
       const registered = join(root, "registered.default");
       const extra = join(root, "orphan.default");
       await mkdir(registered, { recursive: true });
@@ -385,16 +390,16 @@ describe("local CA uninstall step", () => {
         "[Profile0]\nName=registered\nIsRelative=1\nPath=registered.default\n",
       );
       discovered.push(registered);
-      unregistered.push(extra);
+      removals.push(removal(registered), removal(extra));
     };
     for (const browser of browsers) {
-      await addPair(join(home, browser.legacy));
+      await addPair(join(home, browser.legacy), nativeRemoval);
       if (browser.xdg !== undefined) {
-        await addPair(join(xdgConfig, browser.xdg));
+        await addPair(join(xdgConfig, browser.xdg), nativeRemoval);
       }
-      await addPair(join(home, browser.flatpakLegacy));
+      await addPair(join(home, browser.flatpakLegacy), sandboxedRemoval);
       if (browser.flatpakXdg !== undefined) {
-        await addPair(join(home, browser.flatpakXdg));
+        await addPair(join(home, browser.flatpakXdg), sandboxedRemoval);
       }
     }
     const env = { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: xdgConfig, PATH: "" };
@@ -405,9 +410,7 @@ describe("local CA uninstall step", () => {
     expect(new Set(found.map(({ browser }) => browser))).toEqual(new Set(browsers.map(({ name }) => name)));
     const step = await plan("linux", { env, ...realHomeAccess(home) });
     expect(step.status).toBe("manual");
-    for (const db of [...discovered, ...unregistered]) {
-      expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${db}`)} -n '${NICKNAME}'\``);
-    }
+    for (const removal of removals) expect(step.detail).toContain(removal);
   });
 
   test.each(CHROMIUM_SANDBOXES)(
@@ -422,7 +425,7 @@ describe("local CA uninstall step", () => {
         exists: (path) => present.has(path),
       });
       for (const db of databases) {
-        expect(step.detail).toContain(`\`certutil -D -d sql:${db} -n '${NICKNAME}'\``);
+        expect(step.detail).toContain(sandboxedRemoval(db));
       }
     },
   );

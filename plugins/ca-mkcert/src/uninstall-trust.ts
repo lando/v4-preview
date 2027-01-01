@@ -101,6 +101,17 @@ const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<s
   return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
 };
 
+/** Remove `nickname` from one database without loading modules a sandboxed browser wrote beside it. */
+const nssRemoval = (dir: string, home: string | undefined, nickname: string): string => {
+  const sandboxed =
+    home !== undefined && ["snap", ".var"].some((name) => dir.startsWith(`${posix.join(home, name)}/`));
+  if (!sandboxed) {
+    return `${dir.startsWith("/etc/") ? "sudo " : ""}certutil -D -d ${quote(`sql:${dir}`)} -n '${nickname}'`;
+  }
+  const files = ["cert9.db", "key4.db"].map((file) => quote(posix.join(dir, file))).join(" ");
+  return `db=$(mktemp -d) && ln -s ${files} "$db" && certutil -D -d "sql:$db" -n '${nickname}'; rm -r "$db"`;
+};
+
 const dedupeNssDirs = async (dirs: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
   const keys = await Promise.all(dirs.map((dir) => realpath(dir).catch(() => posix.join(dir, "."))));
   const seen = new Set<string>();
@@ -177,9 +188,7 @@ const manualDetail = Effect.fnUntraced(function* (host: Host, caroot: string, pe
     ]),
   );
   const dirs = yield* Effect.promise(() => dedupeNssDirs([...scanned, ...written.map(({ dir }) => dir)]));
-  const nss = dirs.map((dir) =>
-    run(`${dir.startsWith("/etc/") ? "sudo " : ""}certutil -D -d ${quote(`sql:${dir}`)} -n '${ca.nickname}'`),
-  );
+  const nss = dirs.map((dir) => run(nssRemoval(dir, host.access.env.HOME, ca.nickname)));
   const brew = (yield* Effect.promise(() => locateBundles(host.access.env, host.platform))).map(
     ({ prefix }) => run(`${quote(posix.join(prefix, "bin", "brew"))} postinstall ca-certificates`),
   );

@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { causeMessage } from "@lando/sdk/errors";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessResult, ProcessRunner } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";

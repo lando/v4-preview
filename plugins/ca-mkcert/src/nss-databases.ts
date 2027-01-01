@@ -8,7 +8,7 @@
  * system-wide `/etc/pki/nssdb` and legacy `cert8.db` (DBM) databases are out of scope.
  */
 import { Database, constants } from "bun:sqlite";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import path, { basename, isAbsolute, join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -241,22 +241,32 @@ const parseProfilesIni = (text: string): ReadonlyArray<ProfileEntry> => {
   return profiles;
 };
 
+/** Whether `key4.db` is absent or resolves in scope. certutil would create a dangling link's target. */
+const key4InScope = async (dir: string, allowed: (real: string) => boolean): Promise<boolean> => {
+  const key4 = join(dir, "key4.db");
+  const real = await realpath(key4).catch(() => undefined);
+  if (real !== undefined) return allowed(real);
+  return lstat(key4).then(
+    () => false,
+    () => true,
+  );
+};
+
 const resolveCert9Dir = async (
   dir: string,
   allowed: (real: string) => boolean,
 ): Promise<string | undefined> => {
-  const [realDir, realCert9, realKey4] = await Promise.all([
+  const [realDir, realCert9] = await Promise.all([
     realpath(dir).catch(() => undefined),
     realpath(join(dir, "cert9.db")).catch(() => undefined),
-    realpath(join(dir, "key4.db")).catch(() => undefined),
   ]);
   if (
     realDir === undefined ||
     realCert9 === undefined ||
     !allowed(realDir) ||
     !allowed(realCert9) ||
-    (realKey4 !== undefined && !allowed(realKey4)) ||
-    !(await isFile(realCert9))
+    !(await isFile(realCert9)) ||
+    !(await key4InScope(dir, allowed))
   ) {
     return undefined;
   }
