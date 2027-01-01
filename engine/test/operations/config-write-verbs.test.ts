@@ -648,7 +648,7 @@ describe("config write verbs", () => {
     expect(writes).toEqual([]);
   });
 
-  test.each(["---\nname: nightly", "!custom value", "count: .inf"])(
+  test.each(["---\nname: quiet-canary", "!custom quiet-canary", "quiet-canary: .inf"])(
     "refuses a file-sourced YAML value exactly like an argument: %s",
     async (raw) => {
       const { io, writes } = fixture();
@@ -659,7 +659,7 @@ describe("config write verbs", () => {
       const positional = await set(false);
       const fromFile = await set(true);
       expect(fromFile).toMatchObject({ _tag: "LandofileWriteValidationError", message: positional.message });
-      expect(JSON.stringify(fromFile)).not.toContain(raw);
+      expect(JSON.stringify(fromFile)).not.toContain("quiet-canary");
       expect(writes).toEqual([]);
     },
   );
