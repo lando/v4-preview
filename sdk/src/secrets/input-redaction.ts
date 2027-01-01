@@ -5,12 +5,18 @@ export interface SensitiveInputFieldSpec {
   readonly sensitive?: boolean;
 }
 
-const collectNestedStrings = (value: unknown, into: string[], seen: WeakSet<object>): void => {
+const collectNestedValues = (value: unknown, into: string[], seen: WeakSet<object>): void => {
   const pending: unknown[] = [value];
   while (pending.length > 0) {
     const current = pending.pop();
     if (typeof current === "string") {
       if (current.length > 0) into.push(current);
+      continue;
+    }
+    // A numeric PIN is the same secret written without quotes. Booleans are
+    // typed facts (`yes: true`), never secret bytes, so they stay out.
+    if (typeof current === "number" && Number.isFinite(current)) {
+      into.push(String(current));
       continue;
     }
     if (current === null || typeof current !== "object" || seen.has(current)) continue;
@@ -21,7 +27,7 @@ const collectNestedStrings = (value: unknown, into: string[], seen: WeakSet<obje
 };
 
 /**
- * Collect non-empty string values supplied for inputs that are explicitly marked
+ * Collect non-empty string values and finite numbers (as decimal text) supplied for inputs that are explicitly marked
  * `sensitive: true` or whose name matches both `isSecretStructuralName`
  * and `isSecretInputName`.
  *
@@ -45,7 +51,7 @@ export const collectSensitiveInputTokens = (
       declaration !== null &&
       Reflect.get(declaration, "sensitive") === true;
     if (!explicit && !(isSecretStructuralName(name) && isSecretInputName(name))) continue;
-    collectNestedStrings(supplied, raw, seen);
+    collectNestedValues(supplied, raw, seen);
   }
   return [...new Set(raw)];
 };

@@ -51,13 +51,13 @@ import { rejoinAppliedRouterAppNetworks } from "../lifecycle/router-networks.ts"
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { completeStartup } from "../lifecycle/startup-completion.ts";
 import { withBuildProvider } from "../services/build-orchestrator.ts";
+import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { debuggerHostConfigured } from "../subsystems/debugger-host.ts";
 import { interruptOnAbort } from "../subsystems/healthcheck/attempt.ts";
 import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import { prepareDebuggerOverlay, projectDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { canonicalAppRoot } from "./app-mutation-lock.ts";
 import { collectPlanConnections, startedServices } from "./connection-collector.ts";
-
 import { withOrdinaryMounts } from "./file-sync-plan.ts";
 import { globalAppRef, includeAvailableDependencies } from "./global-common.ts";
 import { withGlobalConsumerReservation } from "./global-consumer-lease.ts";
@@ -178,6 +178,7 @@ export const ensureGlobalServicesRunning = Effect.fnUntraced(
       if (observed !== undefined) {
         return yield* Effect.gen(function* () {
           const events = yield* EventService;
+          yield* registerPlanRedaction(cached.plan);
           yield* events.publish(
             PreGlobalStartEvent.make({
               scope: "global",
@@ -252,6 +253,8 @@ const startColdGlobalServices = Effect.fnUntraced(function* (
   const planServices = Object.values(plan.services);
 
   yield* verifyAdmission;
+  // The frame carries the whole plan, so its sensitive values register before it is published.
+  yield* registerPlanRedaction(plan);
   yield* events.publish(
     PreGlobalStartEvent.make({
       scope: "global",

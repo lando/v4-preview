@@ -2,6 +2,7 @@ import { classifyLoweredEnvRedaction, planRedactionValues } from "@lando/redacti
 import { RedactionService } from "@lando/redaction/service";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
+import { sensitiveEventCommandTokensForPlan } from "./event-command-redaction.ts";
 
 export const registerPlanRedaction = Effect.fnUntraced(function* (
   plan: AppPlanBase,
@@ -14,8 +15,15 @@ export const registerPlanRedaction = Effect.fnUntraced(function* (
       publicValues: planValues.publicValues,
     }),
   );
+  const eventCommandTokens = yield* sensitiveEventCommandTokensForPlan(plan);
   const values = {
-    substring: [...planValues.substring, ...lowered.flatMap((values) => values.substring)],
+    substring: [
+      ...new Set([
+        ...planValues.substring,
+        ...eventCommandTokens,
+        ...lowered.flatMap((values) => values.substring),
+      ]),
+    ],
     wholeToken: [...planValues.wholeToken, ...lowered.flatMap((values) => values.wholeToken)],
     publicValues: planValues.publicValues,
   };

@@ -25,6 +25,10 @@ export interface EventInputFinding {
 /** What the commands these steps name accept, for each command that says so without loading its module. */
 export const readEventCommandInputs = Effect.fnUntraced(function* (
   steps: Iterable<EventStep>,
+  cold?: {
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly cwd?: string;
+  },
 ): Effect.fn.Return<ReadonlyMap<string, RecordedCommandSpec>> {
   const ids = new Set(
     Array.from(steps, (step, index) => compileEventStepLeaf(step, index)).flatMap((leaf) =>
@@ -55,7 +59,14 @@ export const readEventCommandInputs = Effect.fnUntraced(function* (
     }),
   );
   return yield* Effect.promise(() =>
-    recordedCommandInputs({ ids: [...ids], plugins, cacheRoot: paths?.roots.userCacheRoot }),
+    recordedCommandInputs({
+      ids: [...ids],
+      plugins,
+      cacheRoot: paths?.roots.userCacheRoot,
+      ...(cold === undefined
+        ? {}
+        : { coldEnv: cold.env, ...(cold.cwd === undefined ? {} : { coldCwd: cold.cwd }) }),
+    }),
   );
 });
 

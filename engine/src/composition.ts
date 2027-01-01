@@ -44,6 +44,12 @@ export type RecordedCommandInputs = (request: {
   /** The plugin that declares each id, for the ids a plugin declares. */
   readonly plugins: ReadonlyMap<string, RecordedCommandOwner>;
   readonly cacheRoot: string | undefined;
+  /**
+   * Set when the caller runs without a plugin graph (a bootstrap-none view): the host may then
+   * resolve installed plugins cold from these inputs, without loading any plugin module.
+   */
+  readonly coldEnv?: Readonly<Record<string, string | undefined>>;
+  readonly coldCwd?: string;
 }) => Promise<ReadonlyMap<string, RecordedCommandSpec>>;
 
 export interface RecordedCommandSpec extends EventCommandInputSpec {

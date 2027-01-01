@@ -114,6 +114,7 @@ import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";
 import { HostExecutionDefaults } from "../services/host-execution-context.ts";
 import { scopedLandofileRuntimeInputs } from "../services/landofile-live.ts";
+import { registerPlanRedaction } from "../services/plan-redaction.ts";
 import { prepareDebuggerOverlay, projectDebuggerOverlay } from "../subsystems/start-overlay-registry.ts";
 import { withScratchAcquisition } from "./acquisition.ts";
 import { excludeFromTimeMachine } from "./backup-exclusion.ts";
@@ -927,6 +928,7 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
         yield* shareAppRoot(request.entry.rootPath);
         const startup = yield* prepare;
         const planned = { ...payload, app: { ...payload.app, root: startup.plan.root }, plan: startup.plan };
+        yield* registerPlanRedaction(startup.plan);
         yield* publishAcquisitionEvent(
           PostScratchMaterializeEvent.make({ ...planned, timestamp: DateTime.nowUnsafe() }),
         );

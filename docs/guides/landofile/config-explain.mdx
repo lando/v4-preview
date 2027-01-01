@@ -76,7 +76,7 @@ A reference counts only when the site still holds the complete generated express
 lando app:config:explain --format=json
 ```
 
-The JSON envelope's `result` carries `landofilePath`, `form`, `recipe`, `comparison`, and an `options` array. Each option has `name`, `value`, optional `default`, `status`, `references` (`path` + `expression`), and `takenOver` (`path`, `generatedExpression`, `currentValue`). `currentValue` is the value your file holds now, with its own type and with secrets masked; it's missing when the site is gone from the file. Scripts and agents should read this instead of scraping the text.
+The JSON envelope's `result` carries `landofilePath`, `form`, `recipe`, `comparison`, and an `options` array. Each option has `name`, `value`, optional `default`, `status`, `references` (`path` + `expression`), and `takenOver` (`path`, `generatedExpression`, `currentValue`). `currentValue` is the value your file holds now, with its own type and with secrets masked, including a value an event step gives a command input declared `sensitive: true`; it's missing when the site is gone from the file. Scripts and agents should read this instead of scraping the text.
 
 ## When the comparison is blocked
 
