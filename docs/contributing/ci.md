@@ -85,6 +85,18 @@ When cases agree but either report includes skips or the reference has only `uni
 
 `matching-observations` means the recorded inputs and cases agree. Local files and timestamps cannot prove independent execution, installed dependencies, runner identity or hosted success. Every result is advisory and ineligible for reuse. Required checks still run. A future verifier would need authoritative workflow, job, attempt, revision and artifact evidence before counting any saved work.
 
+#### Compare a hosted observation
+
+After a successful Linux unit shard uploads its results, the advisory step tries to print one `hosted-observation` JSON line. It skips the attempt near the job deadline. The step reconstructs the plan from the checkout after the tests finish and summarizes the finished JUnit file. It prints counts and digests without test names or paths. A missing observation provides no evidence.
+
+Check the run, attempt, shard and checkout against GitHub. Save only the JSON object from that step as `observation.json`. In the same trusted checkout used for the local capture, run the comparison with the matching shard number.
+
+```bash
+bun scripts/hybrid-ci.ts compare-hosted 1/4 "$evidence/local" observation.json
+```
+
+This comparison always exits nonzero. A different revision or file selection prevents comparison. Matching cases remain incomplete, with separate reasons for skips and different job inputs such as a different Linux image. Compare the case digests across runs. The XML digest identifies the reported bytes, including run-specific timing, and cannot be independently checked without the report. Candidate code can forge the entire observation.
+
 ### Reproduce the problem first
 
 A fix starts from a failure you've seen on current `main`. Reproduce it in an isolated temp app with the command a user would run, and put the command, its output, and the provider in the PR description or in the issue it closes. Reviewers can then check the fix against the failure, not a description of it.
