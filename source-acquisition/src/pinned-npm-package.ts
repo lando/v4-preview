@@ -26,8 +26,7 @@ export interface ReviewedNpmEvidence {
 }
 
 const maxManifestBytes = 1024 * 1024;
-const maxPackumentBytes = 4 * 1024 * 1024;
-const maxInputBytes = 16 * 1024 * 1024;
+export const reviewedNpmLimits = Object.freeze({ metadata: 4 * 1024 * 1024, archive: 16 * 1024 * 1024 });
 const maxBytes = 32 * 1024 * 1024;
 const refusal = () =>
   extractFailure("Cannot verify the reviewed npm package.", "Use the original reviewed npm tarball.");
@@ -90,14 +89,14 @@ const validRoute = (value: string, kind: "registry" | "tarball") => {
   );
 };
 
-const verifyEvidence = (input: Uint8Array, pin: ReviewedNpmPin, evidence: ReviewedNpmEvidence) => {
-  if (
-    !validRoute(evidence.registry, "registry") ||
-    !validRoute(evidence.tarball, "tarball") ||
-    evidence.metadataUrl !== npmPackumentUrl(evidence.registry, pin.name)
-  )
-    throw refusal();
-  const packument = readJson(evidence.packument, maxPackumentBytes);
+export const matchesReviewedNpmRoutes = (name: string, routes: Omit<ReviewedNpmEvidence, "packument">) =>
+  validRoute(routes.registry, "registry") &&
+  validRoute(routes.tarball, "tarball") &&
+  routes.metadataUrl === npmPackumentUrl(routes.registry, name);
+
+const readDistribution = (pin: ReviewedNpmPin, evidence: ReviewedNpmEvidence) => {
+  if (!matchesReviewedNpmRoutes(pin.name, evidence)) throw refusal();
+  const packument = readJson(evidence.packument, reviewedNpmLimits.metadata);
   if (ownProperty(packument, "name") !== pin.name) throw refusal();
   const version = ownProperty(ownProperty(packument, "versions"), pin.version);
   verifyIdentity(version, pin);
@@ -107,18 +106,43 @@ const verifyEvidence = (input: Uint8Array, pin: ReviewedNpmPin, evidence: Review
   if (
     typeof integrity !== "string" ||
     integrity.trim() !== integrity ||
-    !/^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/u.test(integrity) ||
-    checkNpmPackageDistIntegrity(input, { tarball: evidence.tarball, integrity }).status !== "verified"
+    !/^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/u.test(integrity)
   )
     throw refusal();
 
   const shasum = ownProperty(dist, "shasum");
   if (
     shasum !== undefined &&
-    (typeof shasum !== "string" ||
-      shasum.length !== 40 ||
-      !/^[a-f0-9]+$/iu.test(shasum) ||
-      checkNpmPackageDistIntegrity(input, { tarball: evidence.tarball, shasum }).status !== "verified")
+    (typeof shasum !== "string" || shasum.length !== 40 || !/^[a-f0-9]+$/iu.test(shasum))
+  )
+    throw refusal();
+  return { integrity, shasum };
+};
+
+// Check the exact release before asking for an archive. The final read still verifies both digests.
+export const checkReviewedNpmMetadata = (pin: ReviewedNpmPin, evidence: ReviewedNpmEvidence) =>
+  Effect.try({
+    try: () => {
+      const { integrity } = readDistribution(pin, evidence);
+      const algorithm = integrity.slice(0, 6);
+      const encoded = integrity.slice(7);
+      const digest = Buffer.from(encoded, "base64");
+      if (
+        digest.length * 8 !== Number(algorithm.slice(3)) ||
+        digest.toString("base64") !== encoded ||
+        (algorithm === pin.integrity.algorithm && digest.toString("hex") !== pin.integrity.hex)
+      )
+        throw refusal();
+    },
+    catch: refusal,
+  });
+
+const verifyEvidence = (input: Uint8Array, pin: ReviewedNpmPin, evidence: ReviewedNpmEvidence) => {
+  const { integrity, shasum } = readDistribution(pin, evidence);
+  const { tarball } = evidence;
+  if (
+    checkNpmPackageDistIntegrity(input, { tarball, integrity }).status !== "verified" ||
+    (shasum !== undefined && checkNpmPackageDistIntegrity(input, { tarball, shasum }).status !== "verified")
   )
     throw refusal();
 };
@@ -133,7 +157,7 @@ export const readPinnedNpmPackage = Effect.fnUntraced(function* (
   pin: ReviewedNpmPin,
   evidence?: ReviewedNpmEvidence,
 ): Effect.fn.Return<PinnedPackage, SourceAcquisitionError> {
-  if (bytes.length > maxInputBytes) return yield* refusal();
+  if (bytes.length > reviewedNpmLimits.archive) return yield* refusal();
   const input = new Uint8Array(bytes);
   const actual = createHash(pin.integrity.algorithm).update(input).digest("hex");
   yield* verifyAuthoredNpmDigest("reviewed npm package", pin.integrity, actual);
