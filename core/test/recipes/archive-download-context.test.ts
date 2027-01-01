@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scopedLandofileRuntimeInputs } from "@lando/engine/services/landofile-live";
+import { sha256Hex } from "@lando/sdk/digest";
 import { Downloader, OnlineAcquisition } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { retainedSourceTransports } from "../../src/recipes/runtime-sources.ts";
@@ -30,7 +31,7 @@ test.each([true, false])(
           url: request.url,
           kind: "file" as const,
           path,
-          sha256: "unused-by-transport",
+          sha256: sha256Hex(payload),
           sizeBytes: payload.length,
           fromCache: false,
         };
