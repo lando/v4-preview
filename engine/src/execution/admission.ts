@@ -34,7 +34,7 @@ const denied = () =>
  * Dispatch also checks the pinned directory. Its caller resolves cwd against its own root. */
 export const makeHostDecision = (
   operations: ExecutionPolicy["operations"],
-  ensureOpen: Effect.Effect<void, ExecutionSessionClosedError>,
+  ensureOpen: Effect.Effect<void, AdmissionError>,
   sourceDirectory: (cwd: string) => Effect.Effect<string, ExecutionPolicyError>,
 ): { readonly preflightHost: HostPreflight; readonly authorizeHost: HostDecision } => {
   const grants = new Set(operations.filter((kind) => kind === "host-argv" || kind === "host-shell"));
