@@ -7,6 +7,7 @@ import { getAtPath, setAtPath, unsetAtPath } from "./dot-path";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import { type Resolved, selectedEntryRefusal } from "./selected-entry";
 import { parseTypedValue, projectYamlPermissionModes } from "./value-parse";
+import { documentSizeRemediation } from "./write-advice";
 import { type ValueType, parseConfigValue, writeValidationErrorFromIssues } from "./write-core";
 import type { readEditDocument } from "./yaml-locate";
 import { authoredTreesEqual } from "./yaml-verify";
@@ -44,6 +45,9 @@ export const writeIntent = (
         file: input.file,
         path: input.key,
         issues: [{ path, reason, message }],
+        ...(reason === "document-too-large" && {
+          remediation: `${documentSizeRemediation} You can also retry with a smaller value. The file was left unchanged.`,
+        }),
       }),
     );
   }

@@ -4,7 +4,12 @@ import { Effect, Result } from "effect";
 import { type DocumentSyntax, resolveDocumentEffect } from "./document";
 import { appendedListPath, getAtPath } from "./dot-path";
 import { type UnsupportedEdit, documentTooLarge } from "./unsupported-edit";
-import { type ConfigWriteAdvice, editConfigInstruction, replacementSuggestion } from "./write-advice.ts";
+import {
+  type ConfigWriteAdvice,
+  documentSizeRemediation,
+  editConfigInstruction,
+  replacementSuggestion,
+} from "./write-advice.ts";
 import { writeValidationErrorFromIssues } from "./write-core";
 import { type YamlEdit, spliceYamlEdit } from "./yaml-edit";
 import { readEditDocument } from "./yaml-locate";
@@ -96,7 +101,7 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
       : refusal;
   const remediation =
     suggestion === undefined && issue.reason === "document-too-large"
-      ? "Make room in the config file, then retry."
+      ? documentSizeRemediation
       : `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`;
   return yield* fail(suggestion, remediation, issue);
 });

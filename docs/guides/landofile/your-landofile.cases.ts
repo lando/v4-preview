@@ -1107,6 +1107,29 @@ variants:
           expect(diagnostics).not.toMatch(/\b(?!1048576\b)\d{7}\b/);
           expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(original);
         }
+
+        yield* Effect.promise(() => Bun.write(join(context.testDir, "value.txt"), "g".repeat(1_048_576)));
+        for (const original of ["name: capped\nx-limit: g\n", "name: capped\nx-limit: &v g\nx-copy: *v\n"]) {
+          yield* Effect.promise(() => Bun.write(file, original));
+          for (const flag of [" --dry-run", ""]) {
+            const { exitCode, stdout, stderr } = yield* context.runCli(
+              `lando app:config set x-limit --type string --value-file value.txt --format=json${flag}`,
+            );
+            expect(exitCode, stdout + stderr).toBe(1);
+            const { error } = JSON.parse(stdout);
+            expect(error).toMatchObject({
+              _tag: "LandofileWriteValidationError",
+              issues: [{ path: [], reason: "document-too-large" }],
+            });
+            expect(error.issues[0]).not.toHaveProperty("suggestion");
+            expect(error.remediation).toMatch(/\S/);
+            expect(error.remediation).not.toContain("lando app:config edit");
+            expect(stdout + stderr).not.toContain("g".repeat(32));
+            const diagnostics = JSON.stringify([error.remediation, error.issues]);
+            expect(diagnostics).not.toMatch(/\b(?!1048576\b)\d{7}\b/);
+            expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(original);
+          }
+        }
       }),
   },
   {
