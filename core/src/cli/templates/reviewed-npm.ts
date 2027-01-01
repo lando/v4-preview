@@ -28,13 +28,7 @@ export const inspectReviewedNpm = Effect.fn("Template.inspectReviewedNpm")(funct
   return { ...identity, files: inventory, ...(evidence ? { checkedPackument: true } : {}) };
 });
 
-/** Retain only the selected package files, independently of the caller's archive and any cache. */
-export const acquireReviewedNpm = Effect.fn("Template.acquireReviewedNpm")(function* (
-  document: string,
-  ref: string,
-  bytes: Uint8Array,
-  evidence?: ReviewedNpmEvidence,
-) {
+export const reviewedNpmSelection = Effect.fnUntraced(function* (document: string, ref: string) {
   const index = yield* decodeSourceIndex(document);
   const selected = index.lookup(ref.startsWith("index:") ? ref.slice("index:".length) : "");
   if (
@@ -48,6 +42,17 @@ export const acquireReviewedNpm = Effect.fn("Template.acquireReviewedNpm")(funct
       remediation: "Use index:<name> for a template pinned to an npm package in the supplied index.",
     });
   const { locator, runnableDigest } = selected.entry;
+  return { locator, runnableDigest };
+});
+
+/** Retain only the selected package files, independently of the caller's archive and any cache. */
+export const acquireReviewedNpm = Effect.fn("Template.acquireReviewedNpm")(function* (
+  document: string,
+  ref: string,
+  bytes: Uint8Array,
+  evidence?: ReviewedNpmEvidence,
+) {
+  const { locator, runnableDigest } = yield* reviewedNpmSelection(document, ref);
   const { files, directories } = yield* readPinnedNpmPackage(bytes, locator, evidence).pipe(
     mapFailures(() =>
       mismatch(

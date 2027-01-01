@@ -2,14 +2,17 @@ import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { templateRunnableDigest } from "@lando/engine/templates/consent-policy";
+import { createBufferedRendererIO } from "@lando/renderer/io";
 import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
 import { withTestSources } from "@lando/source-acquisition/testing";
-import { Effect, Result } from "effect";
+import { Effect, Result, Scope } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
 import { acquireReviewedNpm, inspectReviewedNpm } from "../../src/cli/templates/reviewed-npm.ts";
+import { bindReviewedNpmIntake } from "../../src/cli/templates/reviewed-npm-routes.ts";
 import { defaultNpmRegistryClient } from "../../src/recipes/npm-registry-client.ts";
 import { parseNpmRegistryConfig } from "../../src/recipes/npm-registry-config.ts";
+import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 
 const name = "@fixture/reviewed";
 const version = "1.2.3";
@@ -318,3 +321,203 @@ test("separates a missing directory from a missing manifest in the selected dire
   expect(await reject("absent")).toMatchObject({ _tag: "TemplateSourceError", kind: "index-mismatch" });
   expect(await reject("empty")).toMatchObject({ _tag: "TemplateManifestError" });
 });
+
+const routeFixture = async () => {
+  const { entry, bytes } = await fixture();
+  const document = indexDocument(entry);
+  const registry = "https://registry.example.test:8443/team/";
+  const metadataUrl = `${registry}@fixture%2freviewed`;
+  const tarball = "https://archives.example.test/releases/starter.tgz";
+  const integrity = `sha512-${new Bun.CryptoHasher("sha512").update(bytes).digest("base64")}`;
+  const row = { name, version, dist: { tarball, integrity } };
+  const metadata = JSON.stringify({ name, versions: { [version]: row } });
+  const encoder = new TextEncoder();
+  const authority = {
+    indexDigest: sha256Hex(document),
+    ref,
+    registry,
+    metadataUrl,
+    tarball,
+
+    signal: new AbortController().signal,
+  };
+  const owner = {
+    cwd: "/synthetic",
+    env: {},
+    io: createBufferedRendererIO(),
+    setExitCode: () => undefined,
+  };
+  const calls: Array<[string, number]> = [];
+  const receive = (url: string, maxBytes: number) => {
+    calls.push([url, maxBytes]);
+    return { status: 200, bytes: url === metadataUrl ? encoder.encode(metadata) : bytes };
+  };
+  const config = parseNpmRegistryConfig(`@fixture:registry=${registry}`, {}, "/synthetic/npmrc");
+  return { authority, bytes, document, row, metadata, owner, calls, receive, config };
+};
+
+test("consumes a bounded reviewed route pair once and retains independently verified files", async () => {
+  const route = await routeFixture();
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const intake = bindReviewedNpmIntake(
+        route.owner,
+        yield* Effect.scope,
+        route.config,
+        route.authority,
+        route.receive,
+      );
+      const read = intake(route.document, ref);
+      const approved = route.authority.tarball;
+      route.authority.tarball = "https://changed.example.test/changed.tgz";
+      const acquired = yield* read;
+      route.authority.tarball = approved;
+      route.bytes.fill(0);
+      expect(acquired.runnableDigest).toBe(runnableDigest);
+      expect(yield* Effect.forEach(acquired.files, (file) => file.read)).toEqual(
+        ["a\n", "z\n"].map((value) => new TextEncoder().encode(value)),
+      );
+      expect(yield* Effect.flip(read)).toMatchObject({ _tag: "TemplateSourceError" });
+    }).pipe(Effect.scoped, Effect.provideService(CliInvocation, route.owner)),
+  );
+  expect(route.calls).toEqual([
+    [route.authority.metadataUrl, 4 * 1024 * 1024],
+    [route.authority.tarball, 16 * 1024 * 1024],
+  ]);
+});
+
+test("refuses missing or mismatched route authority and stale invocation ownership before dispatch", async () => {
+  const route = await routeFixture();
+  const { authority, receive, document, owner } = route;
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      for (const [approval, input, selection] of [
+        [undefined, document, ref],
+        [authority, `${document}\n`, ref],
+        [authority, document, "index:other"],
+        [authority, document.replace(version, "1.2.4"), ref],
+        [authority, document.replace(runnableDigest, "0".repeat(64)), ref],
+        [{ ...authority, signal: AbortSignal.abort() }, document, ref],
+        [{ ...authority, tarball: `${authority.tarball}?query` }, document, ref],
+        [{ ...authority, metadataUrl: `${authority.metadataUrl}?extra=1` }, document, ref],
+        [{ ...authority, tarball: authority.tarball.replace("https:", "http:") }, document, ref],
+      ] as const) {
+        const intake = bindReviewedNpmIntake(owner, yield* Effect.scope, route.config, approval, receive);
+        expect(yield* Effect.flip(intake(input, selection))).toMatchObject({ _tag: "TemplateSourceError" });
+      }
+      const intake = bindReviewedNpmIntake(owner, yield* Effect.scope, route.config, authority, receive);
+      const use = () => Effect.flip(intake(document, ref));
+      expect(yield* use().pipe(Effect.provideService(CliInvocation, { ...owner }))).toMatchObject({
+        _tag: "TemplateSourceError",
+      });
+      expect(yield* use().pipe(Effect.scoped)).toMatchObject({ _tag: "TemplateSourceError" });
+      const other = parseNpmRegistryConfig("registry=https://other.example.test/", {}, "/synthetic/npmrc");
+      const mismatch = bindReviewedNpmIntake(owner, yield* Effect.scope, other, authority, receive);
+      expect(yield* Effect.flip(mismatch(document, ref))).toMatchObject({ _tag: "TemplateSourceError" });
+      for (const protectedUrl of [authority.metadataUrl, authority.tarball]) {
+        const protectedConfig = {
+          registryFor: route.config.registryFor,
+          credentialFor: (url: string) =>
+            url === protectedUrl ? { kind: "bearer" as const, token: "", authorization: "" } : undefined,
+        };
+        const blocked = bindReviewedNpmIntake(
+          owner,
+          yield* Effect.scope,
+          protectedConfig,
+          authority,
+          receive,
+        );
+        expect(yield* Effect.flip(blocked(document, ref))).toMatchObject({ _tag: "TemplateSourceError" });
+      }
+      const closed = yield* Effect.scoped(Effect.scope);
+      const stale = bindReviewedNpmIntake(owner, closed, route.config, authority, receive);
+      expect(
+        yield* Effect.flip(stale(document, ref)).pipe(Effect.provideService(Scope.Scope, closed)),
+      ).toMatchObject({ _tag: "TemplateSourceError" });
+    }).pipe(Effect.scoped, Effect.provideService(CliInvocation, owner)),
+  );
+  expect(
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const intake = bindReviewedNpmIntake(owner, yield* Effect.scope, route.config, authority, receive);
+        return yield* Effect.flip(intake(document, ref));
+      }).pipe(Effect.scoped),
+    ),
+  ).toMatchObject({ _tag: "TemplateSourceError" });
+  expect(route.calls).toEqual([]);
+});
+
+test("stops after metadata when cancelled, redirected, oversized, ambiguous, or inconsistent with the pin", async () => {
+  const route = await routeFixture();
+  const { metadata, row, authority, owner } = route;
+  const packument = (dist: typeof row.dist) =>
+    JSON.stringify({ name, versions: { [version]: { ...row, dist } } });
+  const encoder = new TextEncoder();
+  for (const [status, body, cancel] of [
+    [302, metadata, false],
+    [429, metadata, false],
+    [200, metadata.replace(version, "1.2.4"), false],
+    [200, undefined, false],
+    [200, metadata, true],
+    [200, metadata.replace('{"name":', '{"name":"other","name":'), false],
+    [200, packument({ ...row.dist, tarball: "https://other.example.test/archive.tgz" }), false],
+    [200, packument({ ...row.dist, integrity: row.dist.integrity.replace(/sha512-./, "sha512-!") }), false],
+    [200, packument({ ...row.dist, integrity: `sha512-${"A".repeat(86)}==` }), false],
+  ] as const) {
+    const abort = new AbortController();
+    const calls: string[] = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const intake = bindReviewedNpmIntake(
+          owner,
+          yield* Effect.scope,
+          route.config,
+          { ...authority, signal: abort.signal },
+          (url, maxBytes) => {
+            calls.push(url);
+            if (cancel) abort.abort();
+            return {
+              status,
+              bytes: body === undefined ? new Uint8Array(maxBytes + 1) : encoder.encode(body),
+            };
+          },
+        );
+        expect(yield* Effect.flip(intake(route.document, ref))).toMatchObject({
+          _tag: "TemplateSourceError",
+        });
+      }).pipe(Effect.scoped, Effect.provideService(CliInvocation, owner)),
+    );
+    expect(calls).toEqual([authority.metadataUrl]);
+  }
+});
+
+test.each(["changed", "oversized", "redirected"] as const)(
+  "refuses a %s archive without retrying the route pair",
+  async (failure) => {
+    const route = await routeFixture();
+    if (failure === "changed") route.bytes.fill(0);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const intake = bindReviewedNpmIntake(
+          route.owner,
+          yield* Effect.scope,
+          route.config,
+          route.authority,
+          (url, limit) => {
+            const response = route.receive(url, limit);
+            if (url !== route.authority.tarball) return response;
+            if (failure === "oversized") return { status: 200, bytes: new Uint8Array(limit + 1) };
+            if (failure === "redirected") return { ...response, status: 307 };
+            return response;
+          },
+        );
+        for (let attempt = 0; attempt < 2; attempt++) {
+          expect(yield* Effect.flip(intake(route.document, ref))).toMatchObject({
+            _tag: "TemplateSourceError",
+          });
+        }
+      }).pipe(Effect.scoped, Effect.provideService(CliInvocation, route.owner)),
+    );
+    expect(route.calls.map(([url]) => url)).toEqual([route.authority.metadataUrl, route.authority.tarball]);
+  },
+);
