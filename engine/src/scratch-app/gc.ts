@@ -4,6 +4,8 @@ import { ScratchAppError, isErrnoCode } from "@lando/sdk/errors";
 import { type AbsolutePath, type AppPlan, isLandoScratchSlug } from "@lando/sdk/schema";
 import { PathsService, RuntimeProviderRegistry, type ScratchAppPaths, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
+import { isAdmissionError } from "../execution/admission.ts";
+import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
 import { withBuiltImageCleanupBatch } from "../services/build-image-cleanup.ts";
 import { makeScratchBuildTranscriptDir } from "../services/build-transcript.ts";
@@ -117,11 +119,12 @@ export const makeScratchGc = Effect.fnUntraced(function* (services: {
                 });
               }),
             )
-            .pipe(Effect.result);
+            .pipe(settleOrdinaryFailure);
           if (result._tag === "Success") {
             if (result.success.finalized) reaped.push(id);
             else skipped.push(...result.success.skipped);
-          } else errors.push(`${id}: ${result.failure.message}`);
+          } else if (isAdmissionError(result.failure)) return yield* result.failure;
+          else errors.push(`${id}: ${result.failure.message}`);
         }
       }),
     ).pipe(

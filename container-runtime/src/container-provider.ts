@@ -1,4 +1,9 @@
-import type { AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
+import type {
+  AppliedStateVersionError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  ProviderUnavailableError,
+} from "@lando/sdk/errors";
 import type { LogFileAccess } from "@lando/sdk/log-follow";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type {
@@ -229,7 +234,15 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const planState = makeProviderPlanState({
     ...client,
     ctx,
-    userDataRoot: options.userDataRoot,
+    // The planner stamps the resolved installation path. On Windows a configured
+    // drive path can still contain forward slashes. Convert only those separators
+    // on our side, leaving native labels and adoption receipts exact.
+    userDataRoot:
+      platform === "win32" &&
+      options.userDataRoot !== undefined &&
+      /^[A-Za-z]:[\\/]/u.test(options.userDataRoot)
+        ? options.userDataRoot.replaceAll("/", "\\")
+        : options.userDataRoot,
     providerName: options.providerName,
     capabilities,
     volumeCreationLabels: dialect.volumeCreationLabels,
@@ -509,7 +522,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     apply: Effect.fn("RuntimeProvider.apply")(function* (
       plan: AppPlanBase,
       applyOptions: ApplyOptions,
-    ): Effect.fn.Return<ApplyResult, ProviderError> {
+    ): Effect.fn.Return<ApplyResult, ProviderError | ExecutionPolicyError | ExecutionSessionClosedError> {
       const seed = yield* seedBarrierFor(plan, ctx.providerId);
       yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
       yield* validateServiceCreates(plan, dialect.lifecycle ?? libpodLifecycleDialect);

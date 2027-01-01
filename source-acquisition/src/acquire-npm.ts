@@ -27,8 +27,15 @@ const missingIntegrity = (source: string) =>
     remediation: "Publish the package with dist.integrity or dist.shasum before acquiring it.",
   });
 
-const metadataFailure = (error: SourceAcquisitionError) =>
-  new SourceAcquisitionError({ ...error, message: error.message, phase: "metadata" });
+const withPhase = (error: SourceAcquisitionError, phase: NonNullable<SourceAcquisitionError["phase"]>) =>
+  new SourceAcquisitionError({
+    ...error,
+    message: error.message,
+    ...(error.cause === undefined ? {} : { cause: error.cause }),
+    phase,
+  });
+
+const metadataFailure = (error: SourceAcquisitionError) => withPhase(error, "metadata");
 
 export const npmAcquisition = (
   options: SourceStoreOptions,
@@ -139,11 +146,7 @@ export const npmAcquisition = (
       );
     const bytes = yield* acquireTransport(source, (signal) =>
       transport().tarball({ packageName: pin.name, dist: pin.dist, signal }),
-    ).pipe(
-      mapFailures(
-        (error) => new SourceAcquisitionError({ ...error, message: error.message, phase: "download" }),
-      ),
-    );
+    ).pipe(mapFailures((error) => withPhase(error, "download")));
     const integrity = checkNpmPackageDistIntegrity(bytes, pin.dist);
     switch (integrity.status) {
       case "unverifiable":

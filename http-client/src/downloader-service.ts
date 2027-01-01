@@ -4,7 +4,11 @@
 import { join } from "node:path";
 import { createStandaloneRedactor } from "@lando/redaction/service";
 import { mapFailures, mapStreamFailures } from "@lando/sdk/command-result";
-import { DownloadOfflineError } from "@lando/sdk/errors";
+import {
+  DownloadOfflineError,
+  DownloadSizeMismatchError,
+  DownloaderUnavailableError,
+} from "@lando/sdk/errors";
 import type { DownloadRequest, DownloadResult, DownloaderCapabilities } from "@lando/sdk/schema";
 import type { DownloaderShape } from "@lando/sdk/services";
 import { OnlineAcquisition } from "@lando/sdk/services";
@@ -15,7 +19,7 @@ import {
   persistVerifiedStream,
 } from "@lando/sdk/verified-stream";
 import { Clock, DateTime, Effect, type Exit, Ref, Stream } from "effect";
-import type * as HttpClient from "effect/http/HttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientError from "effect/http/HttpClientError";
 
 import { tryCacheHit } from "./downloader-cache.ts";
@@ -34,6 +38,7 @@ import {
 import { fetchFailure } from "./downloader-failure.ts";
 import { runWithTransientRetry } from "./downloader-retry.ts";
 import { urlOrigin, validateDestinationFilename, validateSource } from "./downloader-validate.ts";
+import { supportsRedirectPolicy } from "./live.ts";
 import { RequestPolicy, type RequestPolicyShape } from "./policy.ts";
 
 const CAPABILITIES: DownloaderCapabilities = {
@@ -48,7 +53,8 @@ const HEADER_TIMEOUT = "120 seconds";
 const IDLE_TIMEOUT = "60 seconds";
 
 /** Build the fiber-local egress policy for one download request. */
-const requestPolicyFor = (request: DownloadRequest): RequestPolicyShape => ({
+const requestPolicyFor = (request: DownloadRequest, denyRedirects: boolean): RequestPolicyShape => ({
+  ...(denyRedirects ? { redirect: "error" } : {}),
   onBehalfOf: "downloader",
   // Own 120s/60s stall deadlines below; plain-client defaults must not preempt them.
   headersTimeoutMs: false,
@@ -62,11 +68,14 @@ const requestPolicyFor = (request: DownloadRequest): RequestPolicyShape => ({
 /**
  * Build a `Downloader` service over a resolved Effect `HttpClient` and event
  * seam. The `events` seam defaults to a no-op so library callers without an
- * `EventService` keep working.
+ * `EventService` keep working. Limits belong to this concrete receiver, so a
+ * legacy third-party downloader cannot silently discard a request restriction.
+ * maxBytes caps each decoded response and cache hit independently of exact size.
  */
 export const makeDownloaderService = (
   http: HttpClient.HttpClient,
   events: DownloaderEvents = noopDownloaderEvents,
+  { maxBytes, redirect }: { readonly maxBytes?: number; readonly redirect?: "error" } = {},
 ): DownloaderShape => ({
   id: "core-downloader",
   capabilities: CAPABILITIES,
@@ -78,7 +87,9 @@ export const makeDownloaderService = (
     const tokenRedact = tokenRedactor.redactString;
     const redact = (text: string): string => tokenRedact(events.redactText(text));
     const callerId = request.callerId;
-    const policy = requestPolicyFor(request);
+    const { expectedSizeBytes } = request;
+    const denyRedirects = redirect === "error" || (yield* RequestPolicy).redirect === "error";
+    const policy = requestPolicyFor(request, denyRedirects);
 
     const filename = request.destination.kind === "file" ? request.destination.filename : undefined;
     const source = {
@@ -90,7 +101,7 @@ export const makeDownloaderService = (
     const build = makeDownloadEventBuilders({
       origin,
       callerId,
-      expectedSizeBytes: request.expectedSizeBytes,
+      expectedSizeBytes,
       filename,
       redact,
     });
@@ -99,21 +110,34 @@ export const makeDownloaderService = (
     const progress = yield* Ref.make(0);
     const attempts = yield* Ref.make(0);
 
-    const tapProgress = <E, R>(body: Stream.Stream<Uint8Array, E, R>): Stream.Stream<Uint8Array, E, R> =>
+    const tapProgress = <E, R>(body: Stream.Stream<Uint8Array, E, R>) =>
       body.pipe(
         Stream.tap((chunk) =>
-          Ref.updateAndGet(progress, (total) => total + chunk.length).pipe(
-            Effect.flatMap((total) =>
-              DateTime.now.pipe(
-                Effect.flatMap((timestamp) => events.publish(build.progress(total, timestamp))),
-              ),
-            ),
-          ),
+          Effect.gen(function* () {
+            const total = yield* Ref.updateAndGet(progress, (previous) => previous + chunk.byteLength);
+            // An exact size at or below the cap already stops the verified stream before writing.
+            if (maxBytes !== undefined && expectedSizeBytes === undefined && total > maxBytes)
+              return yield* new DownloadSizeMismatchError({
+                message: `Download exceeded the limit of ${maxBytes} bytes.`,
+                urlOrigin: source.origin,
+                expectedSizeBytes: maxBytes,
+                actualSizeBytes: total,
+                remediation: "Check the artifact size and the configured download limit.",
+              });
+            yield* events.publish(build.progress(total, yield* DateTime.now));
+          }),
         ),
       );
 
     const fetchBody = Effect.fnUntraced(function* () {
-      const headers = http
+      // Error mapping is synchronous, so the failure instant is captured in
+      // a tap just before mapping: a Retry-After HTTP-date is dated from
+      // when the response arrived, not from when the attempt started.
+      let failureAt = yield* Clock.currentTimeMillis;
+      const stampFailure = Effect.map(Clock.currentTimeMillis, (now) => {
+        failureAt = now;
+      });
+      const headers = HttpClient.withScope(http)
         .get(
           request.url,
           request.headers === undefined
@@ -124,8 +148,9 @@ export const makeDownloaderService = (
         )
         .pipe(
           Effect.provideService(RequestPolicy, policy),
+          Effect.tapCause(() => stampFailure),
           mapFailures((error: HttpClientError.HttpClientError) =>
-            mapHttpClientError(error, source, tokenRedactor),
+            mapHttpClientError(error, source, tokenRedactor, failureAt),
           ),
         );
       const response = yield* network
@@ -142,11 +167,17 @@ export const makeDownloaderService = (
             }),
           )
         : headers;
-      const httpError = statusError(response.status, source);
+      const httpError = statusError(
+        response.status,
+        source,
+        response.headers,
+        yield* Clock.currentTimeMillis,
+      );
       if (httpError !== undefined) return yield* Effect.fail(httpError);
       const body = response.stream.pipe(
+        Stream.tapCause(() => stampFailure),
         mapStreamFailures((error: HttpClientError.HttpClientError) =>
-          mapHttpClientError(error, source, tokenRedactor),
+          mapHttpClientError(error, source, tokenRedactor, failureAt),
         ),
       );
       return tapProgress(
@@ -178,10 +209,11 @@ export const makeDownloaderService = (
       reason: string,
       nextAttempt: number,
       maxAttempts: number,
+      waitMs?: number,
     ) {
       const sink = yield* CurrentTaskDetail;
       const timestamp = yield* DateTime.now;
-      const notice = build.retryNotice({ reason, nextAttempt, maxAttempts, timestamp });
+      const notice = build.retryNotice({ reason, nextAttempt, maxAttempts, timestamp, waitMs });
       yield* sink === undefined ? events.publish(notice) : sink(notice.body);
     });
 
@@ -196,7 +228,7 @@ export const makeDownloaderService = (
             const result = yield* collectVerifiedStream({
               body,
               expectedSha256: request.expectedSha256,
-              expectedSizeBytes: request.expectedSizeBytes,
+              expectedSizeBytes,
             });
             return {
               url: request.url,
@@ -210,7 +242,7 @@ export const makeDownloaderService = (
             body,
             destinationPath,
             expectedSha256: request.expectedSha256,
-            expectedSizeBytes: request.expectedSizeBytes,
+            expectedSizeBytes,
           });
           return {
             url: request.url,
@@ -224,14 +256,34 @@ export const makeDownloaderService = (
       ).pipe(mapVerifiedStreamFailures((error) => mapVerifiedError(error, origin)));
 
     const fetchWithRetry = (destinationPath: string | undefined) =>
-      runWithTransientRetry({
-        enabled,
-        attempts,
-        attempt: transfer(destinationPath),
-        onRetry: retryNotice,
-      });
+      denyRedirects && !supportsRedirectPolicy(http)
+        ? Effect.fail(
+            new DownloaderUnavailableError({
+              message: "The HTTP client cannot guarantee redirect refusal.",
+              remediation: "Use the built-in HTTP client for downloads that forbid redirects.",
+            }),
+          )
+        : runWithTransientRetry({
+            enabled,
+            attempts,
+            attempt: transfer(destinationPath),
+            onRetry: retryNotice,
+          });
 
     const core = Effect.gen(function* () {
+      if (
+        maxBytes !== undefined &&
+        (!Number.isSafeInteger(maxBytes) ||
+          maxBytes < 0 ||
+          (expectedSizeBytes !== undefined &&
+            (!Number.isSafeInteger(expectedSizeBytes) ||
+              expectedSizeBytes < 0 ||
+              expectedSizeBytes > maxBytes)))
+      )
+        return yield* new DownloaderUnavailableError({
+          message: "The download size and byte limit must be valid and the size must fit the limit.",
+          remediation: "Use a nonnegative safe integer byte limit that accommodates the expected size.",
+        });
       const sourceError = validateSource(request);
       if (sourceError !== undefined) return yield* Effect.fail(sourceError);
 
@@ -240,7 +292,7 @@ export const makeDownloaderService = (
         const destinationError = validateDestinationFilename(filename);
         if (destinationError !== undefined) return yield* Effect.fail(destinationError);
         const destinationPath = join(directory, filename);
-        const cached = yield* tryCacheHit(request, destinationPath);
+        const cached = yield* tryCacheHit(request, destinationPath, maxBytes);
         if (cached !== undefined) return cached;
         if (request.offline === true) return yield* offlineMiss();
         return yield* fetchWithRetry(destinationPath);

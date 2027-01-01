@@ -86,7 +86,7 @@ test.each(["preview", "locked recheck"] as const)(
     const replace = Effect.gen(function* () {
       const original = yield* provider.inspect({ app: prior.id, service: queue });
       yield* provider.bringDownObserved(original, "remove");
-      yield* Effect.scoped(provider.apply(prior, { reconcile: false }));
+      yield* Effect.scoped(provider.apply(prior, { reconcile: false })).pipe(Effect.orDie);
     });
     const f = fixture({
       provider,

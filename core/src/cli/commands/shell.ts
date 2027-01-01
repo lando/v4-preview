@@ -10,6 +10,7 @@ import {
   appliedServicePlanFrom,
   selectCommandIdentity,
 } from "@lando/engine/services/execution-identity";
+import { requireUnmanagedShell } from "@lando/engine/services/shell-runner";
 import { RedactionService, createPayloadValues } from "@lando/redaction/service";
 import { isStdioRendererIO } from "@lando/renderer/io";
 import { emitOptionalStderr, emitOptionalStdout } from "@lando/renderer/output";
@@ -17,6 +18,8 @@ import type { AppPlanResolutionError } from "@lando/sdk/app";
 import {
   type AppPlacementError,
   type DeprecatedSurfaceError,
+  type ExecutionPolicyError,
+  type ExecutionSessionClosedError,
   type ShellExecError,
   ShellRequiresTtyError,
   type ToolingExecError,
@@ -128,6 +131,8 @@ export type ShellAppError =
   | AppPlanResolutionError
   | ProviderError
   | DeprecatedSurfaceError
+  | ExecutionPolicyError
+  | ExecutionSessionClosedError
   | ShellExecError
   | ShellRequiresTtyError
   | ToolingExecError;
@@ -345,6 +350,7 @@ export const shellApp = Effect.fn("ShellApp.shell")(function* (
   if (!interactive) return yield* Effect.fail(shellRequiresTtyError());
 
   const cwd = options.cwd ?? String(plan.root);
+  yield* requireUnmanagedShell(cwd);
   const hostUser = sourceEnv.USER ?? sourceEnv.USERNAME;
   const hostHome = sourceEnv.HOME ?? sourceEnv.USERPROFILE;
   const env: Record<string, string> = {

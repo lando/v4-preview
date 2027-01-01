@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { mergeFailure } from "@lando/sdk/command-result";
+import { ExecutionSessionClosedError, HealthcheckError } from "@lando/sdk/errors";
 import { ServiceName } from "@lando/sdk/schema";
 import type { RuntimeProviderShape, ServiceRuntimeInfo } from "@lando/sdk/services";
 import { makeTestRuntimeProvider } from "@lando/sdk/test";
-import { DateTime, Effect, Fiber, Stream } from "effect";
+import { Cause, DateTime, Effect, Exit, Fiber, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { waitForServiceReadiness } from "../../src/operations/service-readiness.ts";
 import { startReadinessTreeId } from "../../src/operations/start-progress.ts";
@@ -25,6 +27,24 @@ const running: RuntimeProviderShape["inspect"] = (target) =>
     publications: { status: "unknown" as const },
     lastStartedAt: DateTime.toDate(DateTime.makeUnsafe(-10_000)),
   });
+
+test("a mixed probe failure cannot hide session closure behind ordinary readiness diagnostics", async () => {
+  const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." });
+  const error = new HealthcheckError({ service: web.name, message: "Probe failed.", remediation: "Retry." });
+  const harness = makeHarness();
+  const exit = await Effect.runPromiseExit(
+    waitForServiceReadiness({
+      provider: { ...makeTestRuntimeProvider(), inspect: running },
+      plan: { ...plan, services: { [web.name]: { ...web, healthcheck: check } } },
+      services: [web.name],
+      runner: { run: () => Effect.failCause(mergeFailure(Cause.fail(error), Cause.fail(closed), "cleanup")) },
+    }).pipe(Effect.provide(harness.layer)),
+  );
+  if (Exit.isSuccess(exit)) throw new Error("Expected refusal");
+  expect(exit.cause.reasons.some((reason) => Cause.isFailReason(reason) && reason.error === closed)).toBe(
+    true,
+  );
+});
 
 test.each([false, true])(
   "instant readiness does not emit a task tree (healthcheck=%s)",

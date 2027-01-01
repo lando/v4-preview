@@ -5,6 +5,8 @@ import type {
   ArtifactBuildError,
   ArtifactTransferError,
   EnvironmentValueResolutionError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   HealthcheckTargetUnsupportedError,
   NoProviderInstalledError,
   PlanReplanRequiredError,
@@ -300,7 +302,7 @@ export interface ApplyOptions {
   readonly executeReadinessAttempt?: (
     serviceName: ServiceName,
     probe: HealthcheckPlan,
-  ) => Effect.Effect<ProcessResult, ProviderError>;
+  ) => Effect.Effect<ProcessResult, ProviderError | ExecutionPolicyError | ExecutionSessionClosedError>;
   /**
    * Continue a green `service_healthy` edge before actually starting or replacing its consumer.
    * Never called for kept consumers, non-green gates, or dependencies outside this apply
@@ -313,10 +315,16 @@ export interface ApplyOptions {
     readonly dependency: ServiceName;
     readonly containerId: string;
     readonly createdVolumes: readonly VolumeCreationFact[];
-  }) => Effect.Effect<ServiceStartError | undefined, ProviderError>;
+  }) => Effect.Effect<
+    ServiceStartError | undefined,
+    ProviderError | ExecutionPolicyError | ExecutionSessionClosedError
+  >;
   readonly resolveServiceEnvironment?: (
     service: ServicePlan,
-  ) => Effect.Effect<Readonly<Record<string, string>>, ProviderError>;
+  ) => Effect.Effect<
+    Readonly<Record<string, string>>,
+    ProviderError | ExecutionPolicyError | ExecutionSessionClosedError
+  >;
   /**
    * Resolves `service.secretFiles`. The provider resolves every service it is about to start before
    * it changes anything, and writes the files only into a container that never started. One that ran
@@ -325,7 +333,10 @@ export interface ApplyOptions {
    */
   readonly resolveSecretFiles?: (
     service: ServicePlan,
-  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile>, ProviderError>;
+  ) => Effect.Effect<
+    ReadonlyArray<ResolvedSecretFile>,
+    ProviderError | ExecutionPolicyError | ExecutionSessionClosedError
+  >;
   /** Await each verified creation before starting services; failure aborts apply. Never called for adoption. */
   readonly onVolumeCreated?: (
     fact: import("../schema/volume-initialization.ts").VolumeCreationFact,
@@ -367,7 +378,10 @@ export interface PreviewApplyOptions {
   /** Asked only for a container that would start again. `undefined` means the files are not known. */
   readonly resolveSecretFiles?: (
     service: ServicePlan,
-  ) => Effect.Effect<ReadonlyArray<ResolvedSecretFile> | undefined>;
+  ) => Effect.Effect<
+    ReadonlyArray<ResolvedSecretFile> | undefined,
+    ExecutionPolicyError | ExecutionSessionClosedError
+  >;
 }
 
 /** One secret file ready to write; `target`, `uid`, `gid`, and `mode` are the planned ones. */
@@ -970,6 +984,25 @@ export class RuntimeProvider extends Context.Service<
       },
       ProviderError
     >;
+    /** Check local support and fingerprint the recorded generations for confirmation. Never starts a runtime or authorizes removal. */
+    readonly inspectRecordedFileSyncDisposal?: (
+      app: AppRef,
+      targets: ReadonlyArray<{ readonly service: string; readonly mountKey: string }>,
+      runtimeObserved: boolean,
+    ) => Effect.Effect<{ readonly supported: boolean; readonly identity: string }, ProviderError>;
+    /**
+     * Verify every journal target against provider receipts without mutating resources.
+     * After writers and sessions stop, the returned effect rechecks those same generations,
+     * disposes them and returns the number of data volumes removed. Missing proof must fail.
+     */
+    readonly prepareRecordedFileSyncDisposal?: (input: {
+      readonly app: AppRef;
+      readonly targets: ReadonlyArray<{
+        readonly service: string;
+        readonly mountKey: string;
+        readonly volumeName: string;
+      }>;
+    }) => Effect.Effect<Effect.Effect<number, ProviderError>, ProviderError>;
     /** Verify retained writers are stopped, or absent before disposing their sync targets. */
     readonly quiesceRetainedFileSync?: (input: {
       readonly plan: AppPlanBase;
@@ -981,7 +1014,11 @@ export class RuntimeProvider extends Context.Service<
     readonly apply: (
       plan: AppPlan,
       options: ApplyOptions,
-    ) => Effect.Effect<ApplyResult, ProviderError, Scope.Scope>;
+    ) => Effect.Effect<
+      ApplyResult,
+      ProviderError | ExecutionPolicyError | ExecutionSessionClosedError,
+      Scope.Scope
+    >;
     /**
      * What `apply` would do to each service's container now, by the decision `apply` itself makes.
      * Lists and inspects containers; never writes, pulls, builds, or starts a stopped runtime. An
@@ -991,7 +1028,10 @@ export class RuntimeProvider extends Context.Service<
     readonly previewApply?: (
       plan: AppPlan,
       options: PreviewApplyOptions,
-    ) => Effect.Effect<Readonly<Record<string, ServiceChangePreview>>, ProviderError>;
+    ) => Effect.Effect<
+      Readonly<Record<string, ServiceChangePreview>>,
+      ProviderError | ExecutionPolicyError | ExecutionSessionClosedError
+    >;
     /**
      * Describe, without values, the container create request `apply` would send for one service of
      * an unprepared desired plan, or why it cannot be lowered. Pure: no engine calls, image reads,
@@ -1085,7 +1125,11 @@ export class RuntimeProvider extends Context.Service<
     readonly runEphemeralService?: (
       target: EphemeralServiceTarget,
       command: CommandSpec,
-    ) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
+    ) => Stream.Stream<
+      ExecChunk,
+      ProviderError | ExecutionPolicyError | ExecutionSessionClosedError,
+      Scope.Scope
+    >;
     readonly run: (spec: EphemeralRunSpec) => Effect.Effect<ExecResult, ProviderError, Scope.Scope>;
     readonly runStream: (spec: EphemeralRunSpec) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
     readonly logs: (target: LogTarget, options: LogOptions) => Stream.Stream<LogChunk, ProviderError>;

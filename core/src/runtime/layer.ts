@@ -335,9 +335,7 @@ function buildLandoRuntime(
     Layer.succeed(HostEnvironment, hostEnv),
     interactionServiceFor(decoded),
     ...(bootstrap === "none" || bootstrap === "minimal" ? embeddingLayers : []),
-    ...(bootstrap === "minimal" || bootstrap === "app" || bootstrap === "scratch"
-      ? [hostShellProcessOverride]
-      : []),
+    ...(bootstrap === "none" ? [] : [hostShellProcessOverride]),
   ];
   const hostLayers =
     decoded.installSignalHandlers === true ? [...baseHostLayers, signalHandlersLayer] : baseHostLayers;

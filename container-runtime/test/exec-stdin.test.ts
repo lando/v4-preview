@@ -11,7 +11,8 @@ import {
 } from "@lando/sdk/schema";
 import type { CommandSpec, ExecTarget } from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Duration, Effect, Stream } from "effect";
+import { Duration, Effect, Fiber, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import type { EngineHttpApi, EngineHttpRequest, EngineHttpResponse } from "../src/engine-api.ts";
 import { exec, execStream } from "../src/podman/exec-transport.ts";
 import { ContainerTransportError } from "../src/transport.ts";
@@ -501,35 +502,60 @@ describe("podman exec stdin completion", () => {
 });
 
 describe("podman exec delayed output", () => {
-  const apiWithStream = (attached: Stream.Stream<Uint8Array, ProviderUnavailableError>): EngineHttpApi => ({
-    execAttachNeedsInspectCompletion: true,
-    request: (input) =>
-      Effect.sync(() => {
-        if (input.path === createPath) return { status: 201, body: JSON.stringify({ Id: "exec-1" }) };
+  // Stay quiet longer than the drain window before Podman reports exit.
+  const exitAfterMs = 1000;
+  const runDelayedExec = (attached: Stream.Stream<Uint8Array, ProviderUnavailableError>) => {
+    const api: EngineHttpApi = {
+      execAttachNeedsInspectCompletion: true,
+      request: (input) => {
+        if (input.path === createPath)
+          return Effect.succeed({ status: 201, body: JSON.stringify({ Id: "exec-1" }) });
         if (input.path === "/exec/exec-1/json") {
-          return { status: 200, body: JSON.stringify({ Running: false, ExitCode: 19 }) };
+          return Effect.succeed({ status: 200, body: JSON.stringify({ Running: false, ExitCode: 19 }) }).pipe(
+            Effect.delay(exitAfterMs),
+          );
         }
-        return { status: 500, body: "unexpected request" };
-      }),
-    stream: (input) =>
-      Stream.suspend(() => {
-        input.onResponseHead?.();
-        return attached;
-      }),
-  });
+        return Effect.succeed({ status: 500, body: "unexpected request" });
+      },
+      stream: (input) =>
+        Stream.suspend(() => {
+          input.onResponseHead?.();
+          return attached;
+        }),
+    };
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const fiber = yield* exec(plan, target, { command: ["probe"] }, { api, ctx }).pipe(
+          Effect.timed,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(exitAfterMs + 1000);
+        return yield* Fiber.join(fiber);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  };
 
   test("retains a final frame arriving 250 ms after Podman reports exit", async () => {
     const attached = Stream.make(attachFrame(1, "first")).pipe(
       Stream.concat(
-        Stream.fromEffect(Effect.sleep(Duration.millis(250)).pipe(Effect.as(attachFrame(2, "last")))),
+        Stream.fromEffect(Effect.sleep(exitAfterMs + 250).pipe(Effect.as(attachFrame(2, "last")))),
       ),
       Stream.concat(Stream.never),
     );
 
-    const result = await runExec(apiWithStream(attached), { command: ["probe"] });
+    const [elapsed, result] = await runDelayedExec(attached);
+    // The 100 ms probe must observe 500 ms of quiet after the last frame.
+    expect(Duration.toMillis(elapsed)).toBeGreaterThanOrEqual(exitAfterMs + 750);
+    expect(Duration.toMillis(elapsed)).toBeLessThan(exitAfterMs + 850);
 
     expect(result).toEqual({ stdout: "first", stderr: "last", exitCode: 19 });
   }, 5_000);
+
+  test("does not wait for more output after EOF while exit inspection is pending", async () => {
+    const [elapsed, result] = await runDelayedExec(Stream.make(attachFrame(1, "done")));
+    expect(result).toEqual({ stdout: "done", stderr: "", exitCode: 19 });
+    expect(Duration.toMillis(elapsed)).toBe(exitAfterMs);
+  });
 
   test("propagates a real stream error after Podman reports exit", async () => {
     const failure = new ProviderUnavailableError({
@@ -540,13 +566,11 @@ describe("podman exec delayed output", () => {
     });
     const attached = Stream.make(attachFrame(1, "first")).pipe(
       Stream.concat(
-        Stream.fromEffect(Effect.sleep(Duration.millis(200))).pipe(
-          Stream.flatMap(() => Stream.fail(failure)),
-        ),
+        Stream.fromEffect(Effect.sleep(exitAfterMs + 200)).pipe(Stream.flatMap(() => Stream.fail(failure))),
       ),
     );
 
-    await expect(runExec(apiWithStream(attached), { command: ["probe"] })).rejects.toMatchObject({
+    await expect(runDelayedExec(attached)).rejects.toMatchObject({
       message: "attach stream failed",
     });
   }, 5_000);

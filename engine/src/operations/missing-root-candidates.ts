@@ -24,16 +24,29 @@ export const collectMissingAppRoots = Effect.fnUntraced(function* (
           ? undefined
           : yield* classifyMissingRoot({ root, providers: group.placementProviders, placement });
       const providers = yield* Effect.forEach(
-        [
-          ...new Set(
-            group.journals
-              .filter((journal) => journal.targets.length > 0)
-              .map((journal) => journal.providerId),
-          ),
-        ],
-        (id) =>
+        group.journals.filter((journal) => journal.targets.length > 0),
+        ({ providerId: id, appId, targets }) =>
           registry.select(ProviderId.make(id)).pipe(
-            Effect.map((provider) => provider.capabilities.fileSyncTargets !== "prepared-volume"),
+            Effect.flatMap((provider) => {
+              if (provider.capabilities.fileSyncTargets !== "prepared-volume") return Effect.succeed(true);
+              if (provider.prepareRecordedFileSyncDisposal === undefined) return Effect.succeed(false);
+              if (provider.inspectRecordedFileSyncDisposal === undefined) return Effect.succeed(true);
+              return provider
+                .inspectRecordedFileSyncDisposal(
+                  { kind: "user", id: appId, root },
+                  targets,
+                  snapshots.some(
+                    (snapshot) =>
+                      snapshot.providerId === id && snapshot.runtimeObservation.state === "running",
+                  ),
+                )
+                .pipe(
+                  Effect.map(({ supported, identity }) => {
+                    group.observations.add(digest([id, appId, identity]));
+                    return supported;
+                  }),
+                );
+            }),
             Effect.catch((error) => {
               const providerId = ProviderId.make(id);
               if (scanFailures.has(providerId)) return Effect.succeed(false);

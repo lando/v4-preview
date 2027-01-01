@@ -1,11 +1,12 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { ShellExecError } from "@lando/sdk/errors";
 import { Cause, Effect } from "effect";
+import { type AdmissionError, isAdmissionError } from "../execution/admission.ts";
 
 /** A shell status is completion only when it is the sole reason the shell failed. */
 export const recoverToolingShellResult =
   <E, E2>(wrap: (error: E) => E2) =>
-  <A, R>(execution: Effect.Effect<A, E, R>) =>
+  <A, R>(execution: Effect.Effect<A, E | AdmissionError, R>) =>
     execution.pipe(
       Effect.catchCause((cause) => {
         const [reason] = cause.reasons;
@@ -24,5 +25,5 @@ export const recoverToolingShellResult =
         }
         return Effect.failCause(cause);
       }),
-      mapFailures(wrap),
+      mapFailures((error) => (isAdmissionError(error) ? error : wrap(error))),
     );

@@ -148,6 +148,7 @@ const scene = async (
     readonly unfinishedStart?: boolean;
     /** The runtime prepares the sync copies itself, and their labels name no app folder. */
     readonly preparedVolumes?: boolean;
+    readonly legacyReceipt?: boolean;
   } = {},
 ) => {
   const base = await realpath(await mkdtemp(join(tmpdir(), "lando-workspace-root-")));
@@ -201,6 +202,12 @@ const scene = async (
     );
   const preparedVolumes = {
     capabilities: { ...TestRuntimeProvider.capabilities, fileSyncTargets: "prepared-volume" as const },
+    ...(options.legacyReceipt
+      ? {
+          inspectRecordedFileSyncDisposal: () => Effect.succeed({ supported: false, identity: "legacy" }),
+          prepareRecordedFileSyncDisposal: () => Effect.die("Cannot dispose an unbound legacy receipt"),
+        }
+      : {}),
     inspectAppliedFileSync: () => Effect.succeed({ status: "missing" as const }),
     prepareFileSyncTargets: () =>
       Effect.succeed({
@@ -508,7 +515,7 @@ test("keeps only the sync copies Lando cannot delete once the folder is gone, an
     everything(),
     { ...everything(), plan: false, containers: new Set(["web", "worker"]) },
   ]) {
-    const s = await scene(held, { unfinishedStart: true, preparedVolumes: true });
+    const s = await scene(held, { unfinishedStart: true, preparedVolumes: true, legacyReceipt: !held.plan });
     await rm(s.root, { recursive: true });
 
     for (const run of [1, 2]) {

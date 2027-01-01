@@ -1,0 +1,25 @@
+id: full-stack
+title: Full-stack Node.js monorepo
+description: Create a web page and a JSON API in separate npm workspaces.
+version: 0.1.0
+tags: [node, monorepo]
+lando:
+  fragment:
+    services:
+      web:
+        type: node:22
+        packageRoot: apps/web
+        command: [node, /app/apps/web/server.js]
+        environment:
+          API_URL: http://api:3000
+        depends_on: [api]
+        routes:
+          - hostname: "{{ app.name }}.{{ router.defaultDomain }}"
+      api:
+        type: node:22
+        packageRoot: apps/api
+        command: [node, /app/apps/api/server.js]
+steps:
+  - files: {}
+  - lando: true
+  - message: Run lando app:config in the project folder to inspect the web and API services.

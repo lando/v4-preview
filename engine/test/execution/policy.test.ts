@@ -7,7 +7,7 @@ import { Context, Effect, Result, Stream } from "effect";
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { type AppOperations, appOperations } from "../../src/app/operations.ts";
-import { ExecutionAdmission } from "../../src/execution/admission.ts";
+import { ExecutionAdmission, authorizeHost, makeHostDecision } from "../../src/execution/admission.ts";
 import { provideRuntime, runtimeServiceContext } from "../../src/runtime/observability.ts";
 
 const plan = makeAppPlanFixture({
@@ -134,4 +134,39 @@ test("logs use the consuming caller's admission on stream pull and finalization"
     { phase: "pull", admission: undefined },
     { phase: "finalize", admission: undefined },
   ]);
+});
+
+test("captured tooling delegates each host decision to its caller", async () => {
+  const cwd = process.platform === "win32" ? "C:/fixture" : "/fixture";
+  const dispatched: string[] = [];
+  const failures: unknown[] = [];
+  const caller = (operations: readonly ("host-argv" | "host-shell")[]) => ({
+    authorizeSecret: () => Effect.void,
+    authorizeHost: makeHostDecision(operations, Effect.void, Effect.succeed),
+  });
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handle = yield* makeHandle({
+          runTooling: () =>
+            Effect.gen(function* () {
+              // Inspect the typed decision inside the synthetic receiver. Raw App errors
+              // cannot yet carry admission failures to the caller.
+              const result = yield* Effect.result(authorizeHost("host-shell", cwd));
+              if (Result.isFailure(result)) failures.push(result.failure);
+              else dispatched.push(result.success);
+              return { tool: "probe", service: "web", exitCode: Result.isFailure(result) ? 1 : 0 };
+            }),
+        });
+        const invoke = handle.tooling("probe");
+        yield* invoke.pipe(Effect.provideService(ExecutionAdmission, caller(["host-argv"])));
+        expect(dispatched).toEqual([]);
+        yield* invoke.pipe(Effect.provideService(ExecutionAdmission, caller(["host-shell"])));
+        yield* invoke;
+      }),
+    ),
+  );
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toBeInstanceOf(ExecutionPolicyError);
+  expect(dispatched).toEqual([cwd, cwd]);
 });

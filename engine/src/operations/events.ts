@@ -30,9 +30,10 @@ import {
   ShellRunner,
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, Result } from "effect";
 import { resolvePlanAgentEnvAllowlist } from "../config/agent-env-policy.ts";
-import { mapFailureErrors } from "../lifecycle/failure-compensation.ts";
+import { isAdmissionError } from "../execution/admission.ts";
+import { mapFailureErrors, settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { effectiveToolingForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
 import { admitRecordedApp, planAppKind } from "../providers/app-placement.ts";
@@ -589,6 +590,7 @@ export const warnAppEventFailure = Effect.fnUntraced(function* (
   event: LandofileEventName,
   error: EventRuntimeError,
 ) {
+  if (isAdmissionError(error)) return yield* error;
   const service = yield* Effect.serviceOption(RedactionService);
   const tokens = yield* registerPlanRedaction(plan);
   const options = {
@@ -649,15 +651,12 @@ export const runPostAppEvent = Effect.fn("AppOperation.runPostEvent")(function* 
   event: FailedPostEvent["event"],
   payload?: ExpressionContext["event"],
 ) {
-  return yield* runAppEvent(plan, event, payload).pipe(
-    Effect.catch((error) =>
-      Effect.gen(function* () {
-        if (error._tag === "HostApprovalRequiredError") return yield* error;
-        const stepFailure = yield* warnAppEventFailure(plan, event, error);
-        return { status: "failed", event, stepFailure } satisfies FailedPostEvent;
-      }),
-    ),
-  );
+  const outcome = yield* settleOrdinaryFailure(runAppEvent(plan, event, payload));
+  if (Result.isSuccess(outcome)) return;
+  const error = outcome.failure;
+  if (error._tag === "HostApprovalRequiredError") return yield* error;
+  const stepFailure = yield* warnAppEventFailure(plan, event, error);
+  return { status: "failed", event, stepFailure } satisfies FailedPostEvent;
 });
 
 export const publishAndRunAppEvent = Effect.fnUntraced(function* (

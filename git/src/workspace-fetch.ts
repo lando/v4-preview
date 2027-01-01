@@ -112,7 +112,7 @@ const commitProblem = (input: FetchInput, error: GitRepositoryError) => {
     case "incomplete-history":
       return lostPart(error.side, detail);
     case "ref-conflict":
-      return `${text} Delete that ref in the project, then fetch again.`;
+      return `${text} Check what that ref keeps in the project before resolving the conflict.`;
     default:
       return undefined;
   }

@@ -49,6 +49,8 @@ export const mapSourceAcquisitionError = (
       source: displaySource(cause.source),
       kind: recipeKind(cause.kind, context, cause.phase),
       remediation: displaySource(cause.remediation),
+      ...(cause.retryAfterMs === undefined ? {} : { retryAfterMs: cause.retryAfterMs }),
+      ...(cause.cause === undefined ? {} : { cause: cause.cause }),
     });
   // Raw store failures (including newer-version) keep their remediation instead of
   // the generic source-coordinates advice.

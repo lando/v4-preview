@@ -5,6 +5,7 @@ import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@l
 import type { LandoCommandWarning, ServicePlan } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Deferred, Duration, Effect, Option, Result } from "effect";
+import type { AdmissionError } from "../execution/admission.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import type { ObservedService } from "./connection-collector.ts";
 import { reconcileReadinessState } from "./connection-state.ts";
@@ -170,7 +171,11 @@ export const makeServiceSupervision = Effect.fnUntraced(function* (
   });
   const wait = <R>(
     name: string,
-    effect: Effect.Effect<ReadinessRow, ServiceNotReadyError | HealthcheckTargetUnsupportedError, R>,
+    effect: Effect.Effect<
+      ReadinessRow,
+      ServiceNotReadyError | HealthcheckTargetUnsupportedError | AdmissionError,
+      R
+    >,
   ) => {
     const actor = actors.get(name);
     return actor === undefined
