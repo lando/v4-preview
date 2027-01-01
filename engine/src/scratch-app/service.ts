@@ -871,11 +871,11 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
     const credentialChanges =
       placement.plan !== undefined
         ? yield* start
-        : yield* withAppStorageActivation(provider, markedPlan, Effect.result(start)).pipe(
+        : yield* withAppStorageActivation(provider, markedPlan, Effect.exit(start)).pipe(
             mapFailures((cause) =>
               scratchAppError("start", `Unable to verify storage for scratch app ${scratchId}.`, cause),
             ),
-            Effect.flatMap(Effect.fromResult),
+            Effect.flatten,
           );
     return {
       id: scratchId,
