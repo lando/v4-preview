@@ -42,6 +42,7 @@ import {
   redactWriteRefusal,
 } from "./write-issues.ts";
 import { locateYamlEdit, readEditDocument } from "./yaml-locate";
+import { canExcludeYamlSelection } from "./yaml-reference.ts";
 
 export {
   type ConfigDocument,
@@ -93,9 +94,10 @@ export const runSetVerb = Effect.fnUntraced(function* <
   const target = yield* Effect.fromResult(resolveSetPath(tree, key, input.file));
   const document = readEditDocument(source, input.syntax.policy);
   const withoutSelection = (path: ValidationIssuePath) => {
-    // Expanded YAML aliases can retain the removed value at another path.
-    if (Result.isFailure(document) || document.success.anchors.size !== 0) return undefined;
+    if (Result.isFailure(document)) return undefined;
     if (getAtPath(tree, path) === undefined) return source;
+    if (document.success.anchors.size !== 0 && !canExcludeYamlSelection(document.success, path))
+      return undefined;
     const { changed, next } = unsetAtPath(tree, path);
     if (!changed || !isPlainRecord(next)) return undefined;
     const comparison = emitLandofileYamlEither(next);
@@ -164,6 +166,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           text,
           shouldWrite: changed && !input.dryRun && !preview,
           ...evaluated,
+          indexedWarningSelectors: input.redactValue,
           warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
         });
         return Result.succeed({

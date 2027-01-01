@@ -189,7 +189,7 @@ test.each(
   const sibling = Bun.file(join(root, file));
   await Bun.write(sibling, content);
   const canonical = Bun.file(join(root, ".lando.yml"));
-  const saved = `name: canonical\nx-check: ${stored}\n`;
+  const saved = `name: canonical\nx-base: &base {keep: one}\nx-copy: *base\nx-check: ${stored}\n`;
   await Bun.write(canonical, saved);
   const options = { cwd: root, key: "x-check", value: "benign-canary" };
   const positional = await run(Effect.result(appConfigSet(options)));
@@ -202,6 +202,35 @@ test.each(
   expect(await canonical.text()).toBe(saved);
   expect(await sibling.text()).toBe(content);
 });
+
+test.each(["definition", "alias", "nested alias"] as const)(
+  "replay does not disclose selection contents with a YAML %s",
+  async (form) => {
+    const includes = ["./quiet-canary.yml"];
+    const list = JSON.stringify(includes);
+    const choice =
+      form === "definition"
+        ? `x-choice: &paths ${list}\n`
+        : `x-source: &paths ${list}\nx-choice: ${form === "alias" ? "*paths" : "{nested: *paths}"}\n`;
+    const source = `name: canonical\n${choice}includes: *paths\n`;
+    const canonical = Bun.file(join(root, ".lando.yml"));
+    await Bun.write(canonical, source);
+    const result = await run(
+      Effect.result(
+        appConfigSet({
+          cwd: root,
+          key: "x-choice",
+          value: form === "nested alias" ? JSON.stringify({ nested: includes }) : list,
+          type: "json",
+          redactValue: true,
+        }),
+      ),
+    );
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "LandofileLoadError" } });
+    expect(JSON.stringify(result)).not.toContain("quiet-canary");
+    expect(await canonical.text()).toBe(source);
+  },
+);
 
 test.each([
   { mode: "new", saved: "", supplied: "[./other-canary.yml]", hidden: ["other-canary"] },

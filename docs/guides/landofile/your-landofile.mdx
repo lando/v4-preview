@@ -714,7 +714,7 @@ lando app:config get 'services.web.schedule[name="nightly [eu]"]'
 lando app:config get 'x-items["display.name"=Report]'
 ```
 
-`["name=nightly"]` is a different selector: it names the literal key `name=nightly`. When a job has a unique literal name in the file that declares it, lint and validation show a selector like `services.web.schedule[name=report].every`. If two jobs share the name, use the index shown in the diagnostic. JSON keeps the indexes in `path` and `source.path` and gives the named selector in `displayPath` when available.
+`["name=nightly"]` is a different selector: it names the literal key `name=nightly`. When a job has a unique literal name in the file that declares it, lint and validation show a selector like `services.web.schedule[name=report].every`. If two jobs share the name, use the index shown in the diagnostic. JSON keeps the indexes in `path` and `source.path` and gives the named selector in `displayPath` when available. After a `set` with `--value-file`, a warning about that job uses its index instead of printing a name from the value.
 
 #### When Lando refuses an edit
 
@@ -1611,6 +1611,23 @@ expect(result).toMatchObject({ valid: false, violations: [{
 const preview = yield* context.runCli("lando app:config set 'services.web.schedule[1].name' fresh --dry-run --format=json");
 expect(preview.exitCode, preview.stdout + preview.stderr).toBe(0);
 expect(JSON.parse(preview.stdout).warnings[0].issues[0]).not.toHaveProperty("displayPath");
+yield* Effect.promise(() => Bun.write(join(context.testDir, "job-name.txt"), "newcanary\n"));
+for (const { dryRun, changed } of [
+  { dryRun: true, changed: true },
+  { dryRun: false, changed: true },
+  { dryRun: false, changed: false },
+  { dryRun: true, changed: false },
+]) {
+  const renamed = yield* context.runCli("lando app:config set 'services.web.schedule[1].name' --value-file job-name.txt --format=json" + (dryRun ? " --dry-run" : ""));
+  expect(renamed.exitCode, renamed.stdout + renamed.stderr).toBe(0);
+  expect(renamed.stdout + renamed.stderr).not.toContain("newcanary");
+  const envelope = JSON.parse(renamed.stdout);
+  expect(envelope.result).toMatchObject({ dryRun, changed });
+  expect(envelope.warnings[0].issues[0]).toMatchObject({ path, source: { path, layer: "canonical" } });
+}
+const renamedJob = yield* context.runCli("lando app:config get 'services.web.schedule[1].name' --source raw --format=json");
+expect(renamedJob.exitCode, renamedJob.stdout + renamedJob.stderr).toBe(0);
+expect(JSON.parse(renamedJob.stdout).result.value[0].document).toBe("newcanary");
 yield* Effect.promise(() => Bun.write(file, header + report + backup));
 const set = yield* context.runCli(["lando", "app:config", "set", result.violations[0].displayPath, "@daily"]);
 expect(set.exitCode, set.stdout + set.stderr).toBe(0);

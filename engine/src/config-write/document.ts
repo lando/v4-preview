@@ -133,6 +133,7 @@ export const persistMutation = Effect.fnUntraced(function* <
     readonly shouldWrite: boolean;
     readonly decoded: D;
     readonly remainingIssues?: readonly ValidationIssue[];
+    readonly indexedWarningSelectors?: boolean | undefined;
     readonly warnings?: readonly CommandWarning[];
     /** What the winning evaluation's own bound dropped, added to the invocation's count. */
     readonly omitted: number;
@@ -145,7 +146,13 @@ export const persistMutation = Effect.fnUntraced(function* <
     [
       ...(mutation.warnings ?? []),
       ...(mutation.remainingIssues?.length
-        ? [preexistingConfigIssuesWarning(input.file, mutation.remainingIssues)]
+        ? [
+            preexistingConfigIssuesWarning(
+              input.file,
+              mutation.remainingIssues,
+              mutation.indexedWarningSelectors,
+            ),
+          ]
         : []),
     ],
     { omitted: mutation.omitted },
