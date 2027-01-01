@@ -3,10 +3,12 @@ import {
   type ExecutionObservation,
   type ExecutionObservationSnapshot,
   ExecutionOperationMetadata,
+  ExecutionPolicy,
   type ExecutionSessionOptions,
 } from "@lando/sdk/execution";
 import { RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Effect, Exit, Fiber, Schema, Scope, type Tracer } from "effect";
+import { ExecutionAdmission, makeHostDecision, makeServiceDecision } from "../execution/admission.ts";
 import { pinExecutionRoots } from "../execution/roots.ts";
 import { provideRuntime, runtimeServiceContext } from "./observability.ts";
 
@@ -24,12 +26,50 @@ const metadataDenied = () =>
     remediation: "Provide a short nonsecret name and optional source identity.",
   });
 
+// Decoding fills in policy defaults, so only non-default policy ceilings are distinguishable.
+const policyDefaults = Schema.decodeUnknownSync(ExecutionPolicy)({ operations: [], sourceRoots: [] });
+const byteLimits = ["captureBytes", "artifactBytes", "sessionArtifactBytes"] as const;
+const unsupported = () =>
+  new ExecutionPolicyError({
+    message: "This execution owner cannot enforce nested policies, deadlines or custom byte limits.",
+    remediation: "Use an independent owner with default byte limits and no deadline.",
+  });
+
+const requireIndependent = Effect.fnUntraced(function* () {
+  if ((yield* ExecutionAdmission) !== undefined) return yield* unsupported();
+});
+
+const snapshotPolicy = (options: typeof ExecutionSessionOptions.Type) => {
+  const { policy } = options;
+  return {
+    executionRoots: pinExecutionRoots(options),
+    grants: {
+      operations: [...policy.operations],
+      mutableEnvironments: policy.mutableEnvironments.map((target) => ({ ...target })),
+    },
+    references: new Set(policy.secretReferences),
+    unsupportedLimits:
+      options.deadlineMs !== undefined ||
+      policy.deadlineMs !== undefined ||
+      byteLimits.some((key) => options[key] !== undefined || policy[key] !== policyDefaults[key]),
+    capacity: options.observationRecords ?? policy.observationRecords,
+    policyCapacity: policy.observationRecords,
+  };
+};
+
 const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
-  executionRoots: ReturnType<typeof pinExecutionRoots>,
-  capacity: number,
-  policyCapacity: number,
+  snapshot: ReturnType<typeof snapshotPolicy>,
   handle: (input: Input) => Effect.Effect<A, E, R>,
 ) {
+  yield* requireIndependent();
+  const { executionRoots, grants, references, unsupportedLimits, capacity, policyCapacity } = snapshot;
+  if (unsupportedLimits) return yield* unsupported();
+  // The policy carries exact reference strings, but no live session-store ownership proof.
+  if ([...references].some((reference) => reference.startsWith("lando-session://")))
+    return yield* new ExecutionPolicyError({
+      message: "This execution owner cannot verify session-scoped secret references.",
+      remediation: "Omit session-scoped references until their owning store can verify custody.",
+    });
   if (capacity > policyCapacity)
     return yield* new ExecutionPolicyError({
       message: "The requested observation count exceeds execution policy.",
@@ -44,12 +84,41 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
       message: "The execution owner requires a sequential release scope.",
       remediation: "Acquire the retained runtime and its owner inside the same sequential scope.",
     });
-  const { workspace, revalidate } = yield* executionRoots;
+  const { workspace, revalidate, sourceDirectory } = yield* executionRoots;
   // The worker scope registers after the retained services, so reverse-order release drains it first.
   const workers = yield* Scope.fork(owner, "parallel");
   const isOpen = () => owner.state._tag !== "Closed" && workers.state._tag !== "Closed";
   const ensureOpen = Effect.suspend(() => (isOpen() ? Effect.void : Effect.fail(closed())));
   yield* ensureOpen;
+  const invokeHandler = Effect.fnUntraced(function* (input: Input) {
+    const scope = yield* Effect.scope;
+    const live: Effect.Effect<void, ExecutionSessionClosedError> = Effect.flatMap(
+      ExecutionAdmission,
+      (current) =>
+        isOpen() && scope.state._tag !== "Closed" && current === decision
+          ? Effect.void
+          : Effect.fail(closed()),
+    );
+    const authorizeSecret = Effect.fnUntraced(function* (reference: string) {
+      yield* live;
+      if (!references.has(reference))
+        return yield* new ExecutionPolicyError({
+          message: "The secret reference is not authorized for this invocation.",
+          remediation: "Grant the exact reference before opening the execution owner.",
+        });
+    });
+    const decision: NonNullable<Context.Service.Shape<typeof ExecutionAdmission>> = Object.freeze({
+      ...makeHostDecision(grants.operations, live, sourceDirectory),
+      authorizeSecret,
+      // No environment verifier until retained ownership is established.
+      authorizeService: makeServiceDecision(grants, live),
+    });
+    return yield* live.pipe(
+      Effect.andThen(() => handle(input)),
+      Effect.provideService(RuntimeCwd, workspace),
+      Effect.provideService(ExecutionAdmission, decision),
+    );
+  });
   const id = crypto.randomUUID();
   const slots: ExecutionObservation[] = [];
   let oldest = 0;
@@ -85,6 +154,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           yield* ensureOpen;
+          yield* requireIndependent();
           const { name, source } = yield* readMetadata(metadata).pipe(
             Effect.catch(() => Effect.fail(metadataDenied())),
           );
@@ -102,12 +172,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
                   metadata: safeMetadata,
                   startedAt: yield* DateTime.now,
                 };
-                const invocation = Effect.scoped(
-                  provideRuntime(
-                    Effect.suspend(() => handle(input)).pipe(Effect.provideService(RuntimeCwd, workspace)),
-                    runtime,
-                  ),
-                );
+                const invocation = Effect.scoped(provideRuntime(invokeHandler(input), runtime));
                 return yield* admitted(invocation).pipe(
                   Effect.onExit((exit) =>
                     DateTime.now.pipe(
@@ -135,16 +200,8 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
   };
 });
 
-/** Private carrier for one built-in handler. No policy-gated execution methods are installed here. */
+/** Private handler only. No environment is bound to this owner. */
 export const retainExecutionOwner = <Input, A, E, R>(
   options: typeof ExecutionSessionOptions.Type,
   handle: (input: Input) => Effect.Effect<A, E, R>,
-) => {
-  const policyCapacity = options.policy.observationRecords;
-  return makeExecutionOwner(
-    pinExecutionRoots(options),
-    options.observationRecords ?? policyCapacity,
-    policyCapacity,
-    handle,
-  );
-};
+) => makeExecutionOwner(snapshotPolicy(options), handle);
