@@ -1,9 +1,11 @@
 import {
   type GitWorktree,
   gitRemoveWorktree,
+  recoverWorktreeRemoval,
   requireRemovableWorktree,
   verifyWorktreeIncarnation,
   worktreeIncarnation,
+  worktreeRemovalFolder,
 } from "@lando/git/worktrees";
 import { findAppRoot } from "@lando/landofile/discovery";
 import { isPathWithin } from "@lando/paths";
@@ -35,6 +37,7 @@ import {
   readWorktreeRepository,
   verifyLinkedWorktree,
   withWorktreeRepository,
+  worktreeGitHost,
   worktreePath,
 } from "./worktree-repository.ts";
 import { normalizeWorktreeSlug } from "./worktree-request.ts";
@@ -55,10 +58,12 @@ const selectWorktree = Effect.fnUntraced(function* (repository: WorktreeReposito
   const inventory = yield* observeHostInventory({ retryCommand: "lando worktree:destroy" });
   const slug = normalizeWorktreeSlug(name);
   const matches: GitWorktree[] = [];
+  const recordPaths = repository.trees.map(({ path }) => path);
   for (const tree of repository.trees) {
-    const local = tree.prunable
-      ? undefined
-      : yield* readLocalWorktree(tree.path).pipe(Effect.catch(() => Effect.succeed(undefined)));
+    const localRoot = tree.prunable
+      ? worktreeRemovalFolder(tree.path, recordPaths, repository.commonDir)
+      : tree.path;
+    const local = yield* readLocalWorktree(localRoot).pipe(Effect.catch(() => Effect.succeed(undefined)));
     const storedSlug = local?.["x-lando-worktree"].slug;
     if (
       local?.name === name ||
@@ -99,15 +104,18 @@ const preflightDestroy = Effect.fnUntraced(function* (
     });
   const reviewed = yield* worktreeIncarnation(target, repository.commonDir);
   if (input.removeGitWorktree !== true) return { pinned, reviewed };
+  const host = yield* worktreeGitHost;
   const force = input.force === true;
   const managedLocal = force ? undefined : yield* proveWorktreeLocal(target.path);
   const removal = {
     root: repository.checkout.path,
     target,
     force,
+    reviewed,
+    host,
     ...(managedLocal === undefined ? {} : { managedLocal }),
   };
-  yield* requireRemovableWorktree(removal);
+  yield* requireRemovableWorktree(host, removal);
   return { pinned, reviewed, removal };
 });
 
@@ -123,9 +131,26 @@ const exactWorktreeTarget = Effect.fnUntraced(function* (root: AbsolutePath) {
   });
 });
 
-const reviewDestroy = Effect.fnUntraced(function* (input: DestroyWorktreeOptions) {
-  const repository = yield* readWorktreeRepository();
-  const { target, inventory } = yield* selectWorktree(repository, input.name);
+const reviewDestroy = Effect.fnUntraced(function* (input: DestroyWorktreeOptions, recover = false) {
+  let repository = yield* readWorktreeRepository();
+  let selected: Effect.Success<ReturnType<typeof selectWorktree>>;
+  if (recover && input.removeGitWorktree === true) {
+    const host = yield* worktreeGitHost;
+    const recovered = yield* withWorktreeRepository(repository, (current) =>
+      Effect.gen(function* () {
+        const chosen = yield* selectWorktree(current, input.name);
+        yield* recoverWorktreeRemoval(host, {
+          root: current.checkout.path,
+          path: chosen.target.path,
+        });
+        const nextRepository = yield* readWorktreeRepository();
+        return { repository: nextRepository, selected: yield* selectWorktree(nextRepository, input.name) };
+      }),
+    );
+    repository = recovered.repository;
+    selected = recovered.selected;
+  } else selected = yield* selectWorktree(repository, input.name);
+  const { target, inventory } = selected;
   const { pinned, reviewed, removal } = yield* preflightDestroy(repository, target, input);
   const options = {
     volumes: input.volumes === true || input.purge === true,
@@ -189,7 +214,7 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
   input: DestroyWorktreeOptions,
   confirm?: (plan: DestroyPlan) => Effect.Effect<void, E, R>,
 ) {
-  const { repository, target, pinned, reviewed, removal, options, plan } = yield* reviewDestroy(input);
+  const { repository, target, pinned, reviewed, removal, options, plan } = yield* reviewDestroy(input, true);
   const root = pinned.targetRoot;
   yield* confirm?.(plan) ?? Effect.void;
   // Only --yes and library calls authorize skipping backup steps. The checkout question doesn't.
@@ -200,7 +225,7 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
       { kind: "user", id: target.path, root: target.path },
       Effect.gen(function* () {
         yield* verifyLinkedWorktree(current, target);
-        if (removal !== undefined) yield* requireRemovableWorktree(removal);
+        if (removal !== undefined) yield* requireRemovableWorktree(removal.host, removal);
         yield* verifyWorktreeIncarnation(target, current.commonDir, reviewed);
         if (removal !== undefined && !removal.force)
           yield* inWorktreeTarget(pinned, refuseWorktreeTeardownHooks(root));
@@ -211,7 +236,7 @@ export const destroyAppWorktree = Effect.fn("AppWorktree.destroy")(function* <E,
               pinned,
               destroyExactWorktree(root, execution, removal !== undefined),
             );
-            if (removal !== undefined) yield* gitRemoveWorktree({ ...removal, reviewed });
+            if (removal !== undefined) yield* gitRemoveWorktree(removal.host, { ...removal, reviewed });
             return {
               ...teardown,
               path: target.path,

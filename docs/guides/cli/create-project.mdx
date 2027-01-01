@@ -619,6 +619,8 @@ Lando never changes a secret file that's already there. If it holds the same con
 
 A template can't change what your project runs on your host or run anything there itself, whether in a task, in an event step or through a Lando command. It also can't write a file that your Landofile already loads. Lando refuses those plans and names the task or event.
 
+For example, a task with `service: ":host"` can inherit its working directory from `toolingDefaults.dir`. Lando refuses a fragment that changes where that command runs, even if an unrelated field on the task is invalid. If the task already sets its own `dir`, changing the default leaves its directory alone.
+
 ### When Lando leaves your Landofile alone
 
 Lando edits `.lando.yml` only when it can check the result without running your configuration. It writes the fragment but doesn't touch the root Landofile when:

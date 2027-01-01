@@ -45,6 +45,7 @@ The [PHP extension reference](../../reference/php-extensions.mdx) lists every na
 
 - Write names the way `php -m` prints them, in lower case: `redis`, not `ext-redis` or `php-redis`.
 - Lando installs what an extension needs to load. `event` brings `sockets`, for example. You don't install Debian packages yourself.
+- Some extensions can serialize data with another one you list beside them. List `igbinary` or `msgpack` with `memcached`, and it becomes memcached's default serializer. `redis` can use either one too. `apcu` can use `brotli` after you set `apc.serializer: brotli` under [`ini:`](./php-settings.mdx).
 - A name PHP already loads, such as `mbstring`, is accepted and changes nothing, so you can list everything your `composer.json` requires without checking which ones are built in.
 - Xdebug and XHProf have their own keys, because they need more than the extension. Use [`xdebug:`](#turn-on-xdebug) and [`xhprof:`](../tooling/xhprof-xhgui.mdx).
 - Some extensions have no release for the newest PHP version yet. Lando tells you which versions have the one you asked for.
@@ -136,6 +137,8 @@ Every stock PHP service, whether it runs Apache, FPM, or the CLI, loads these on
 | `zip` | ZIP archive support |
 
 The [reference](../../reference/php-extensions.mdx#extensions-that-are-already-loaded) has the full list for each PHP version.
+
+To check which Debian package versions Lando used to build the stock extensions, read `/usr/local/share/lando/php-apt-manifest.txt` inside the PHP service. The build stops if the package query fails or returns an empty list.
 
 Stock PHP services with `framework: wordpress` also install pinned, checksum-verified WP-CLI at `/usr/local/bin/wp` and set `WP_CLI_ALLOW_ROOT=1` for Lando tooling. `framework: symfony` installs nothing; it [routes requests to `index.php`](./php.mdx#set-the-webroot-yourself).
 
@@ -491,6 +494,8 @@ Separate checks build the extension examples on real containers.
     </Step>
     <Step name="start">
       <Run command="lando start" />
+      <Verify command="lando exec app -- env LC_ALL=C sort -c /usr/local/share/lando/php-apt-manifest.txt" />
+      <Verify command="lando exec app -- grep ^unzip= /usr/local/share/lando/php-apt-manifest.txt" expect={{ stdout: { regex: "^unzip=[^\\s]+" } }} />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { not: { regex: "\\npcov\\r?\\n" } } }} />
       <Verify command="lando exec app -- php -m" expect={{ stderr: { not: { regex: "Warning" } } }} />
@@ -512,6 +517,25 @@ Separate checks build the extension examples on real containers.
       <Run command="lando start" />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { not: { regex: "\\npcov\\r?\\n" } } }} />
       <Verify command="lando exec app -- php -m" expect={{ stdout: { regex: "\\nredis\\r?\\n[\\s\\S]*\\nsoap\\r?\\n" } }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="extension-serializers-live" layer="e2e" timeout={900000} render={false} reason="Extensions listed together are compiled against each other: igbinary and msgpack into redis and memcached, and brotli into apcu">
+    <Step name="start">
+      <UseFixture name="extensions" />
+      <Run command={`lando app:config:set services.app.extensions '["apcu","brotli","igbinary","memcached","msgpack","redis"]' --type json`} />
+      <Run command={`lando app:config:set services.app.ini '{"apc.serializer":"brotli"}' --type json`} />
+      <Run command="lando start" />
+    </Step>
+    <Step name="serializers">
+      <Verify command="lando exec app -- php --ri redis" expect={{ stdout: { regex: "Available serializers => php, json, igbinary, msgpack" } }} />
+      <Verify command="lando exec app -- php --ri memcached" expect={{ stdout: { regex: "igbinary support => yes[\\s\\S]*msgpack support => yes" } }} />
+      <Verify command={`lando exec app -- php -r 'echo ini_get("memcached.serializer");'`} expect={{ stdout: "igbinary" }} />
+      <Verify command={`lando exec app -- php -d apc.enable_cli=1 -r 'apcu_store("text", [str_repeat("lando", 20000)]); echo apcu_cache_info()["cache_list"][0]["mem_size"] < 10000 ? "compressed" : "not compressed";'`} expect={{ stdout: "compressed" }} />
     </Step>
     <Step name="cleanup">
       <Cleanup />
@@ -543,6 +567,19 @@ Separate checks build the extension examples on real containers.
       <Run command="lando start" />
       <Run command="lando composer require 'ext-xdebug:*'" />
       <Verify command="lando app:config --jq .result.landofile.services.app.extensions" expect={{ stdout: "[\"redis\",\"soap\"]\n" }} />
+    </Step>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y --volumes" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="composer-package-extension-live" layer="e2e" timeout={900000} render={false} reason="Follow the hint after an image build fails because a Composer package needs an extension, until the app starts">
+    <Step name="image-build">
+      <UseFixture name="composer-package-extension" />
+      <Verify command="lando start" expectExit={1} expect={{ stderr: { regex: "Lando: this service does not have this PHP extension: soap\\.[\\s\\S]*Add soap to this service's extensions: in your Landofile, then run lando start\\." } }} />
+      <Run command="lando app:config:set 'services.app.extensions[+]' soap" />
+      <Run command="lando start" />
     </Step>
     <Step name="cleanup">
       <Cleanup />

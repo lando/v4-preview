@@ -1,5 +1,5 @@
 // allow: SIZE_OK - Protocol fixtures and lifecycle regressions stay together in this test-only port.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, jest, test } from "bun:test";
 import type { DataPlaneApiClient, DataPlaneHttpRequest } from "@lando/container-runtime/data-plane";
 import { scopedDockerLogFileAccess } from "@lando/container-runtime/log-file-access";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
@@ -358,6 +358,18 @@ describe("Docker-compatible scoped log file access", () => {
     expect(Exit.isFailure(exit)).toBe(true);
     expect(fake.archives).toHaveLength(0);
     expect(fake.execs).toHaveLength(0);
+  });
+
+  test("releases the close deadline when the helper acknowledges immediately", async () => {
+    const fake = makeFakeApi();
+    jest.useFakeTimers();
+    try {
+      await Effect.runPromise(Effect.scoped(accessFor(fake.api)));
+      expect(fake.commands).toEqual(["close"]);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("aborts an unresponsive session close", async () => {

@@ -3,13 +3,24 @@ import { libpodPullDialect } from "@lando/container-runtime/dialect";
 import type { PodmanApiClient, ProviderErrorContext } from "@lando/container-runtime/engine-api";
 import { pullImage as runtimePullImage } from "@lando/container-runtime/image-pull";
 import { mapFailures } from "@lando/sdk/command-result";
+import { sha256Hex } from "@lando/sdk/digest";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import type { PluginStateStore } from "@lando/sdk/plugins";
-import { type AppPlanBase, type HostPlatform, hostPlatformFamily } from "@lando/sdk/schema";
+import {
+  type AppPlanBase,
+  type ContainerDisposition,
+  type HostPlatform,
+  hostPlatformFamily,
+} from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { inspectAppliedFileSync, verifiedFileSyncSessions } from "./applied-file-sync.ts";
-import { inspectWindowsSyncHelper, removeWindowsSyncHelper } from "./windows-sync-helper.ts";
+import {
+  inspectRecordedWindowsSyncBinding,
+  inspectWindowsSyncHelper,
+  prepareRecordedWindowsSyncDisposal,
+  removeWindowsSyncHelper,
+} from "./windows-sync-helper.ts";
 import { quiesceRetainedWindowsSyncWriters } from "./windows-sync-recovery.ts";
 import {
   makeWindowsSyncTargetOperations,
@@ -28,7 +39,12 @@ export interface WindowsFileSyncDeps {
 
 export type WindowsFileSyncProviderContribution = Pick<
   RuntimeProviderShape,
-  "inspectAppliedFileSync" | "prepareFileSyncTargets" | "quiesceRetainedFileSync" | "disposeFileSyncTargets"
+  | "inspectAppliedFileSync"
+  | "prepareFileSyncTargets"
+  | "quiesceRetainedFileSync"
+  | "disposeFileSyncTargets"
+  | "inspectRecordedFileSyncDisposal"
+  | "prepareRecordedFileSyncDisposal"
 >;
 
 export const makeWindowsFileSyncOps = (
@@ -141,9 +157,13 @@ export const makeWindowsFileSyncOps = (
             })),
           })),
         ),
-      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* (
-        plan: AppPlanBase,
-      ) {
+      quiesceRetainedFileSync: Effect.fn("LandoProvider.quiesceRetainedFileSync")(function* ({
+        plan,
+        containers: disposition,
+      }: {
+        readonly plan: AppPlanBase;
+        readonly containers: ContainerDisposition;
+      }) {
         const specs = yield* resolveVerifiedSessions(plan, "quiesceRetainedFileSync", {
           unverified: "Retained sync plan cannot be verified.",
           unverifiedRemediation: "Restore the recorded app plan before retrying retained cleanup.",
@@ -155,6 +175,7 @@ export const makeWindowsFileSyncOps = (
           inspectWindowsSyncHelper(podmanApi, appliedPlanState, {
             appId: String(plan.id),
             appName: plan.name,
+            root: plan.identity?.appRoot ?? plan.root,
             service: String(session.service),
             mountKey: session.mountKey,
             image: windowsSyncImage,
@@ -171,9 +192,25 @@ export const makeWindowsFileSyncOps = (
             }),
           ),
         );
-        yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets);
-        return { preparedVolumeNames };
+        const receipts = yield* quiesceRetainedWindowsSyncWriters(podmanApi, plan, targets, disposition);
+        return { preparedVolumeNames, ...receipts };
       }),
+      inspectRecordedFileSyncDisposal: (app, targets, runtimeObserved) =>
+        Effect.forEach(targets, (target) =>
+          inspectRecordedWindowsSyncBinding(
+            appliedPlanState,
+            app,
+            target,
+            runtimeObserved ? podmanApi : undefined,
+          ),
+        ).pipe(
+          Effect.map((bindings) => ({
+            supported: bindings.every((entry) => entry.supported),
+            identity: sha256Hex(JSON.stringify(bindings)),
+          })),
+        ),
+      prepareRecordedFileSyncDisposal: ({ app, targets }) =>
+        prepareRecordedWindowsSyncDisposal(podmanApi, appliedPlanState, ctx, app, targets),
       disposeFileSyncTargets: Effect.fn("LandoProvider.disposeFileSyncTargets")(function* (
         plan: AppPlanBase,
       ) {
@@ -190,6 +227,7 @@ export const makeWindowsFileSyncOps = (
             {
               appId: String(plan.id),
               appName: plan.name,
+              root: plan.identity?.appRoot ?? plan.root,
               service: String(session.service),
               mountKey: session.mountKey,
               image: windowsSyncImage,

@@ -18,6 +18,7 @@ export const convert = async (
   canonical: string,
   local = "",
   established: readonly { readonly layerId: LandofileLayer; readonly fragment: unknown }[] = [],
+  restorePhpExtensions = false,
 ) => {
   const load = makeConfigTranslators(await loadLando3TranslatorPorts(serviceTypeFacts)).get("lando3");
   if (load === undefined) throw new Error("Expected the bundled Lando 3 translator.");
@@ -39,6 +40,7 @@ export const convert = async (
       Schema.decodeUnknownSync(ConfigTranslateInput)({
         _tag: "landofile-document-set",
         documents,
+        ...(restorePhpExtensions ? { restorePhpExtensions } : {}),
         mode: established.length === 0 ? "full" : "single-layer",
         selectedSourceIds: documents
           .filter(({ layerId }) => established.length === 0 || layerId === "local")

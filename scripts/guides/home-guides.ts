@@ -103,9 +103,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "engine/src/operations/checkpoint-seed*.ts",
       "engine/src/operations/worktree-*.ts",
       "engine/src/planner/worktree-isolation.ts",
+      "git/src/incomplete-history.ts",
+      "git/src/owned-directory.ts",
+      "git/src/placement.ts",
+      "git/src/worktree-branch.ts",
+      "git/src/worktree-create.ts",
       "git/src/worktree-destination.ts",
       "git/src/worktree-filters.ts",
       "git/src/worktree-incarnation.ts",
+      "git/src/worktree-registration.ts",
+      "git/src/worktree-remove.ts",
       "git/src/worktree-repository.ts",
       "git/src/worktrees.ts",
     ],
@@ -374,6 +381,8 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "db-commands",
     guide: "docs/guides/tooling/db-import-export.mdx",
     sources: [
+      "data-mover/src/forget-snapshot.ts",
+      "engine/src/operations/snapshot-forget.ts",
       "data-mover/src/snapshot-retention.ts",
       "plugins/sql/src/actions.ts",
       "plugins/sql/src/checked-execution.ts",
@@ -571,6 +580,11 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["engine/src/operations/framework-env-shadow.ts"],
   },
   {
+    feature: "ghost-theme-recipe",
+    guide: "recipes/ghost-theme/README.mdx",
+    sources: ["core/src/recipes/builtin/ghost-theme/source.ts"],
+  },
+  {
     feature: "git-global-ignore",
     guide: "docs/guides/install/path-and-setup.mdx",
     sources: [
@@ -724,6 +738,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "core/src/cli/commands/app-config-translate-diagnostics.ts",
       "core/src/cli/commands/app-config-translate-php.ts",
       "plugins/lando3/src/php-extension-review.ts",
+      "plugins/lando3/src/php-extension-restoration.ts",
       "plugins/lando3/src/php-extension-selection.ts",
       "plugins/lando3/src/recipe-layer-choices.ts",
       "plugins/lando3/src/recipe-php-candidates.ts",
@@ -864,6 +879,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/service-lando/src/services/php-composer-extension-hint.ts",
       "plugins/service-lando/src/services/php-extension-catalog.ts",
       "plugins/service-lando/src/services/php-extensions.ts",
+      "plugins/service-lando/src/services/php-parallel-builds.ts",
       "plugins/service-lando/src/services/php-pecl-build.ts",
       "plugins/service-lando/src/services/php-prerequisites.ts",
     ],
@@ -1507,6 +1523,16 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     sources: ["templates/drupal-module/template.yml", "templates/drupal-module/files/**"],
   },
   {
+    feature: "template-full-stack",
+    guide: "templates/full-stack/README.mdx",
+    sources: ["templates/full-stack/template.yml", "templates/full-stack/files/**"],
+  },
+  {
+    feature: "template-ghost-theme",
+    guide: "templates/ghost-theme/README.mdx",
+    sources: ["templates/ghost-theme/template.yml", "templates/ghost-theme/files/**"],
+  },
+  {
     feature: "template-hugo",
     guide: "templates/hugo/README.mdx",
     sources: ["templates/hugo/template.yml", "templates/hugo/files/**"],
@@ -1524,7 +1550,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
   {
     feature: "template-node-postgres",
     guide: "templates/node-postgres/README.mdx",
-    sources: ["templates/node-postgres/template.yml"],
+    sources: ["templates/node-postgres/template.yml", "templates/node-postgres/files/**"],
   },
   {
     feature: "template-plugin",
@@ -1612,5 +1638,22 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "wordpress-recipe",
     guide: "docs/guides/recipes/wordpress-workflow.mdx",
     sources: ["core/src/recipes/builtin/source-wordpress.ts", "core/src/recipes/builtin/wordpress/source.ts"],
+  },
+  {
+    feature: "workspaces",
+    guide: "docs/guides/tooling/git-worktrees.mdx",
+    sources: [
+      "core/src/cli/command-specs/apps-workspace.ts",
+      "core/src/cli/commands/apps-workspace-create.ts",
+      "core/src/cli/commands/apps-workspace-fetch.ts",
+      "core/src/cli/commands/apps-workspace-remove.ts",
+      "core/src/cli/commands/apps-workspace.ts",
+      "engine/src/workspaces/folder.ts",
+      "engine/src/workspaces/local.ts",
+      "engine/src/workspaces/local/**",
+      "git/src/workspace-fetch.ts",
+      "git/src/workspace-removal.ts",
+      "git/src/workspace-repository.ts",
+    ],
   },
 ];

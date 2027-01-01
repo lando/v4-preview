@@ -531,7 +531,7 @@ export const InfoAppResult = Schema.Struct({
   }),
   hostProxy: Schema.optionalKey(InfoAppHostProxy).annotate({
     description:
-      "In-container Lando command capability, present only when a selected service is host-proxy eligible; not worker health.",
+      "In-container Lando command capability, present when a selected service is host-proxy eligible or when the app is a workspace, which never gets it; not worker health.",
   }),
   fileSync: Schema.optionalKey(FileSyncInfo).annotate({
     description: "File synchronization status, when available.",

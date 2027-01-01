@@ -295,7 +295,9 @@ A `task:` step can name a `.bun.sh` script by its name or its id, such as `hello
 
 If a [variant](./your-landofile.mdx#switch-images-with-a-variant) defines the missing service or task but its `when` is false, the finding says so. A wrong `toolingDefaults.service` is one finding at `toolingDefaults.service`, however many tasks inherit it.
 
-These mistakes don't stop Lando from planning the app, with one exception. Suppose a step passes `event.*`, in `vars`, `flags`, `args`, or `raw`, to a `task` that doesn't exist, or, in a `lando:` step, to an unknown command with a colon in its id, such as `app:biuld`. The name could belong to a script or a plugin command that runs on your computer, so lint also reports `host-choice`, and `lando start` refuses to run until you fix it. See [Run tasks at app lifecycle events](./events.mdx) for where a step can use `event.*`.
+If a `lando:` step names a scratch app command such as `apps:scratch:start`, both lint and planning report `refused-command` at the step. Remove it from the Landofile and run the command yourself.
+
+Planning also refuses a step that passes `event.*`, in `vars`, `flags`, `args`, or `raw`, to a `task` that doesn't exist or an unknown `lando:` command with a colon in its id, such as `app:biuld`. The name could belong to a script or a plugin command that runs on your computer, so lint also reports `host-choice`. See [Run tasks at app lifecycle events](./events.mdx) for where a step can use `event.*`.
 
 Otherwise, only the step or task with the wrong name fails, and what that means for `lando start` depends on the event; see [Handle a failed step](./events.mdx#handle-a-failed-step). `lando app:cache:refresh` and `lando start` print each wrong event step as a `LANDO_EVENT_TARGET_INVALID` warning. They don't report wrong `service` values in tooling tasks.
 
@@ -376,7 +378,7 @@ Like a wrong name, refused input doesn't stop Lando from planning the app. `land
 
 ## Read reserved tooling names
 
-`run`, `scratch`, and every `scratch:*` name belong to scratch apps, `global:*` names belong to the global app, and `init` and `create` belong to Lando's commands that start new apps. A tooling task with one of those names is a `landofile.tooling` error at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch` or `global`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
+`run`, `scratch`, and every `scratch:*` name belong to scratch apps, `global:*` names belong to the global app, and `init` and `create` belong to Lando's commands that start new apps. Lando reserves `workspace` and `workspace:*` for a coming feature. A tooling task with one of those names is a `landofile.tooling` error at `["tooling", "<name>"]`, whether it comes from your Landofile, a tooling include namespaced `scratch`, `global`, or `workspace`, or a service type. The same rule covers a task whose brackets would land on a reserved event: a task named `start` would bind `pre-start`, and one named `pull` would bind the `post-pull` sync hook. `lando start` rejects the same tasks, and `commandAliases.custom` can't hand those names to a task. A task you wrote points `source` at your `tooling:` entry; rename it. A service type's task points `source` at that service's `type`; drop it by setting `tooling.<name>: false`.
 
 ```yaml
 tooling:
@@ -924,6 +926,15 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
     </Hidden>
     <Step name="cleanup-unknown-targets"><Cleanup /></Step>
   </Scenario>
+  <Scenario id="refuse-scratch-command-step" render={false} reason="Lint and planning agree before the tooling command runs">
+    <Step name="lint-and-planning-refuse-scratch-command">
+      <UseFixture name="config-lint-scratch-command" />
+      <Verify command={`lando app:config:lint --jq '[.result.violations[] | select(.reason == "refused-command") | .path]'`} expectExit={1} expect={{ stdout: '[["events","post-go",0,"lando"]]\n' }} />
+      <Run command="lando app:cache:refresh --format=json" expectExit={1} />
+      <Verify errorTag="LandofileValidationError" expect={{ regex: "events\\.post-go\\[0\\]\\.lando[\\s\\S]*apps:scratch:start" }} />
+    </Step>
+    <Step name="cleanup-scratch-command"><Cleanup /></Step>
+  </Scenario>
   <Scenario id="command-input-findings" render>
     <Step name="lint-command-input">
       <UseFixture name="config-lint-command-input" />
@@ -1112,6 +1123,13 @@ expect(JSON.parse(run.stdout).error.issues).toContainEqual(expect.objectContaini
       <Verify command="lando app:config:lint --format=json" expectExit={1} expect={{ stdout: { regex: "\"rule\":\\s*\"landofile\\.tooling\",\\s*\"severity\":\\s*\"error\",\\s*\"path\":\\s*\\[\"tooling\",\\s*\"create\"\\],\\s*\"message\":\\s*\"[^\"]*apps:create" } }} />
     </Step>
     <Step name="cleanup-reserved-builtins"><Cleanup /></Step>
+  </Scenario>
+  <Scenario id="reserved-workspace-names" render={false} reason="Tooling cannot claim workspace names before any workspace command ships">
+    <Step name="lint-reserved-workspace">
+      <UseFixture name="config-lint-reserved-workspace" />
+      <Verify command={`lando app:config:lint --format=json --jq '[.result.violations[] | select(.rule == "landofile.tooling" and .severity == "error") | .path] | sort'`} expectExit={1} expect={{ stdout: "[[\"tooling\",\"workspace\"],[\"tooling\",\"workspace:create\"]]\n" }} />
+    </Step>
+    <Step name="cleanup-reserved-workspace"><Cleanup /></Step>
   </Scenario>
   <Scenario id="script-name-lando-keeps" render={false} reason="Lint reports the script name an index rebuild refuses">
     <Step name="lint-script-name">

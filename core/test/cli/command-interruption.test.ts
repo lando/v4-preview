@@ -8,11 +8,13 @@ import {
   annotateFailureContext,
   annotateFailureRole,
   internalErrorRemediation,
+  mapFailures,
   storagePruneRetryRemediation,
   storageResetStartRemediation,
 } from "@lando/sdk/command-result";
 import type { Redactor } from "@lando/sdk/secrets";
-import { Cause, Effect, Layer, Schema } from "effect";
+import { Cause, Effect, Exit, Layer, Schema } from "effect";
+import { openLandoRuntime } from "../../src/app/runtime";
 import { formatBugReport } from "../../src/cli/bug-report";
 import {
   CommandInterruptedError,
@@ -158,6 +160,52 @@ const failureOptions = (
       context: { commandId: "app:exec" },
       rendererMode: "plain",
     }),
+});
+
+const mappedFailureDuringAbort = (controller: AbortController) => {
+  const cause = Cause.combine(
+    Cause.fail({ _tag: "InputError", message: "refused" }),
+    annotateFailureRole(Cause.die(new Error("cleanup broke")), "cleanup"),
+  );
+  const operation = Effect.uninterruptible(
+    Effect.gen(function* () {
+      yield* Effect.yieldNow;
+      controller.abort("SIGINT");
+      return yield* Effect.failCause(cause);
+    }),
+  );
+  return mapFailures(operation, (error) => ({ ...error, remediation: "Repair input." }));
+};
+
+test("SIGINT during failure mapping preserves recovery guidance and cleanup roles", async () => {
+  const controller = new AbortController();
+  const io = createBufferedRendererIO();
+  const codes: number[] = [];
+  await runWithRendererHandling(
+    mappedFailureDuringAbort(controller),
+    failureOptions(io, controller, codes, "json"),
+  );
+  expect(codes).toEqual([1]);
+  expect(JSON.parse(io.stdout()).error).toMatchObject({
+    _tag: "InputError",
+    remediation: "Repair input.",
+    additionalErrors: [{ _tag: "LandoInternalError", role: "cleanup" }],
+  });
+});
+
+test("a retained runtime keeps the mapped failure and the active interrupt", async () => {
+  const controller = new AbortController();
+  const program = Effect.gen(function* () {
+    const runtime = yield* openLandoRuntime({ bootstrap: "none", telemetry: false });
+    return yield* runtime.run(mappedFailureDuringAbort(controller));
+  });
+  const exit = await Effect.runPromiseExit(Effect.scoped(program), { signal: controller.signal });
+  if (!Exit.isFailure(exit)) throw new Error("Expected failure");
+  expect(exit.cause.reasons.some(Cause.isInterruptReason)).toBe(true);
+  expect(commandFailureOutcome(exit.cause, controller.signal).error).toMatchObject({
+    _tag: "InputError",
+    remediation: "Repair input.",
+  });
 });
 
 describe("quiet interruption of a command that runs the user's process", () => {

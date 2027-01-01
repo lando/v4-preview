@@ -187,6 +187,7 @@ test("removing a tooling task does not grant its implicit allowance to a selecte
     resultSchema: Schema.String,
     run: () => Effect.succeed("tooling"),
   };
+  let removed = false;
   const generation: McpAppGeneration = {
     key: process.cwd(),
     context: Context.makeUnsafe<unknown>(new Map()),
@@ -211,7 +212,7 @@ test("removing a tooling task does not grant its implicit allowance to a selecte
         const client = yield* startStdioClient(service.serve({ transport: "stdio", tooling: true }));
         const before = yield* client.request("tools/list");
         expect(before.result).toMatchObject({ tools: [expect.objectContaining({ name: spec.id })] });
-        yield* client.request("resources/read", { uri: "lando://diagnostics" });
+        removed = true;
         expect((yield* client.request("tools/list")).result).toMatchObject({ tools: [] });
         expect(yield* client.request("tools/call", { name: spec.id, arguments: {} })).toHaveProperty("error");
         yield* client.close;
@@ -222,7 +223,12 @@ test("removing a tooling task does not grant its implicit allowance to a selecte
             toolingEntries: [{ kind: "tooling" as const, spec }],
             apps: Effect.succeed({ acquire: () => Effect.succeed(generation) }),
             toolingCatalog: () =>
-              Effect.succeed({ revision: "removed", entries: [], unavailable: [], claims: [] }),
+              Effect.succeed({
+                revision: removed ? "removed" : "present",
+                entries: removed ? [] : [{ kind: "tooling" as const, spec }],
+                unavailable: [],
+                claims: [],
+              }),
           }),
         ),
       ),

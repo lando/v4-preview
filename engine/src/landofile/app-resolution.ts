@@ -199,6 +199,13 @@ export const resolveDesiredAppTargetAtRoot = (
   capabilities: PlanCapabilitySource,
   purpose: AppPlanPurpose,
 ) => desiredTargetAtRoot(root, { capabilities, readOnly: false, purpose });
+
+/** Plans the Landofile at exactly `root` without repairing an unfinished Landofile transaction. */
+export const resolveDesiredAppTargetReadOnlyAtRoot = (
+  root: AbsolutePath,
+  capabilities: PlanCapabilitySource,
+  purpose: AppPlanPurpose,
+) => withReadOnlyLandofile(desiredTargetAtRoot(root, { capabilities, readOnly: true, purpose }));
 /**
  * Reloads the target's own Landofile at its pinned root, never falling back from an explicit source
  * to directory discovery. `readOnly` refuses an unfinished transaction instead of repairing it.

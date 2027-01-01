@@ -150,13 +150,15 @@ export class WorkspaceRemoveRefusedError extends Schema.TaggedError<WorkspaceRem
       "unmerged",
       "main-checkout",
       "submodule",
+      "linked-worktree",
+      "not-deletable",
       "changed",
       "replaced",
       "recreated",
     ]),
     items: Schema.optionalKey(Schema.Array(Schema.String)).annotate({
       description:
-        "What to act on: refs for unmerged, paths relative to the workspace folder for dirty, untracked, ignored and submodule.",
+        "What to act on: refs for unmerged, worktree names for linked-worktree, services and volumes for recreated, and paths relative to the workspace folder for dirty, untracked, ignored, submodule and not-deletable.",
     }),
   },
 ) {}

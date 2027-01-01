@@ -1,9 +1,5 @@
 import { PortablePath, landoCacheStoreName } from "@lando/sdk/schema";
-import type { SupportedPhpVersion } from "./default-images.ts";
-import {
-  PHP_COMPOSER_EXTENSION_HINT,
-  phpComposerExtensionHintConstants,
-} from "./php-composer-extension-hint.ts";
+import { PHP_COMPOSER_EXTENSION_HINT } from "./php-composer-extension-hint.ts";
 
 export const PHP_COMPOSER_CACHE_TARGET = "/var/lib/lando/composer-cache" as const;
 
@@ -30,13 +26,12 @@ export const PHP_COMPOSER_LAUNCHER = "/usr/local/bin/composer" as const;
  * a PHP script, so `php -d … composer` keeps working, and Composer itself runs
  * unchanged from the pinned phar.
  */
-export const phpComposerLauncherSource = (version: SupportedPhpVersion, root: string, phar: string): string =>
+export const phpComposerLauncherSource = (root: string, phar: string): string =>
   [
     "#!/usr/bin/env php",
     "<?php",
     `const LANDO_COMPOSER_CACHE_ROOT = ${phpString(root)};`,
     `const LANDO_COMPOSER_PHAR = ${phpString(phar)};`,
-    phpComposerExtensionHintConstants(version),
     SELECT_CACHE,
     PHP_COMPOSER_EXTENSION_HINT,
     RUN_COMPOSER,

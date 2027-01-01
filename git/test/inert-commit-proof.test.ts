@@ -7,17 +7,21 @@ import { Effect, Stream } from "effect";
 import {
   commitContainsPath,
   hasCompleteCommit,
-  isCommitPreserved,
   recentCommits,
   resolveGitCommit,
+  unpreservedCommits,
 } from "../src/commits.ts";
-import { setWorkspaceRef } from "../src/ref-mutation.ts";
-import { pinGitWorktree } from "../src/worktree-pin.ts";
+import type { InertGitHost } from "../src/inert-git.ts";
+import { setWorkspaceRefs } from "../src/ref-mutation.ts";
+import { type GitWorktreePin, pinGitWorktree } from "../src/worktree-pin.ts";
 import { withGitFixture } from "./inert-fixture.ts";
 
 setDefaultTimeout(30_000);
 
 const run = Effect.runPromise;
+const ref = "refs/lando/workspaces/fetched";
+const isKept = async (host: InertGitHost, pin: GitWorktreePin, commit: string) =>
+  (await run(unpreservedCommits(host, pin, { commits: [commit], ref }))).size === 0;
 
 describe.skipIf(Bun.which("git") === null)("Git commit proof", () => {
   test("resolves complete commits and only durable refs retain them", () =>
@@ -28,7 +32,7 @@ describe.skipIf(Bun.which("git") === null)("Git commit proof", () => {
       await f.file(repo, "second", "second\n");
       const tip = f.commit(repo);
       const pin = await run(pinGitWorktree(f.host, repo));
-      expect(await run(isCommitPreserved(f.host, pin, base))).toBe(true);
+      expect(await isKept(f.host, pin, base)).toBe(true);
       f.git(repo, "checkout", "--detach", "-q", base);
       f.git(repo, "branch", "-D", "main");
       f.git(repo, "update-ref", "refs/original/tip", tip);
@@ -37,11 +41,19 @@ describe.skipIf(Bun.which("git") === null)("Git commit proof", () => {
       expect(await run(resolveGitCommit(f.host, pin, "HEAD"))).toBe(base);
       expect(await run(hasCompleteCommit(f.host, pin, tip))).toBe(true);
       expect(await run(commitContainsPath(f.host, pin, tip, ".lando/plugins"))).toBe(true);
-      expect(await run(isCommitPreserved(f.host, pin, tip))).toBe(false);
+      expect(await isKept(f.host, pin, tip)).toBe(false);
       expect(await run(recentCommits(f.host, pin, { include: [tip], limit: 1 }))).toEqual([tip]);
       await assertInert();
-      await run(setWorkspaceRef({ host: f.host, pin, ref: "refs/lando/workspaces/fetched", commit: tip }));
-      expect(await run(isCommitPreserved(f.host, pin, tip))).toBe(true);
+      await run(
+        setWorkspaceRefs(f.host, pin, [
+          {
+            ref,
+            commit: tip,
+            expected: undefined,
+          },
+        ]),
+      );
+      expect(await isKept(f.host, pin, tip)).toBe(true);
     }));
 
   test("does not treat a symbolic remote HEAD targeting a worktree ref as preservation", () =>
@@ -55,7 +67,7 @@ describe.skipIf(Bun.which("git") === null)("Git commit proof", () => {
       f.git(source, "symbolic-ref", "refs/remotes/x/HEAD", "refs/worktree/local");
       const pin = await run(pinGitWorktree(f.host, source));
 
-      expect(await run(isCommitPreserved(f.host, pin, commit))).toBe(false);
+      expect(await isKept(f.host, pin, commit)).toBe(false);
     }));
 
   test.each(["timeout", "disk I/O"] as const)(
@@ -72,7 +84,7 @@ describe.skipIf(Bun.which("git") === null)("Git commit proof", () => {
           runner: {
             ...runner,
             streamWithExit: (request: Parameters<typeof runner.streamWithExit>[0]) => {
-              if (!request.args.includes("ls-tree")) return runner.streamWithExit(request);
+              if (!request.args.includes("rev-list")) return runner.streamWithExit(request);
               return failure === "timeout"
                 ? Stream.fail(
                     new ProcessTimeoutError({

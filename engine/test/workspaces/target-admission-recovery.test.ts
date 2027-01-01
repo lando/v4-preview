@@ -7,41 +7,110 @@ import { fixture } from "./target-fixture.ts";
 const check = <E>(body: Effect.Effect<void, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(body));
 const crash = () => new StateStoreError({ reason: "io", operation: "mutate", remediation: "Check status." });
 
-test("a stopped pre-checkout workspace refuses a fresh start without holding a claim", () =>
-  check(
-    Effect.gen(function* () {
-      const h = yield* fixture({
-        before: ({ entry }) => (entry.step === "checkout" ? Effect.fail(crash()) : Effect.void),
-      });
-      const create = h.create("one");
-      const { workspaceId, name, scope, machine } = create;
-      const base = { workspaceId, name, scope, machine };
-      expect(yield* Effect.result(h.run(create))).toMatchObject({ failure: { _tag: "StateStoreError" } });
-      yield* h.run({ ...base, method: "stop", generation: 1, requestId: "stop-one" });
-      const start = { ...base, method: "start", generation: 2, requestId: "start-one" } as const;
+test.each(["local", "builder"] as const)(
+  "a stopped pre-checkout workspace on %s refuses a fresh start without holding a claim",
+  (alias) =>
+    check(
+      Effect.gen(function* () {
+        const h = yield* fixture({
+          before: ({ entry, workspace }) =>
+            entry.step === "checkout" && workspace.id === "one" ? Effect.fail(crash()) : Effect.void,
+        });
+        const create = { ...h.create("one"), machine: { ...h.machine, alias } };
+        const { workspaceId, name, scope, machine } = create;
+        const base = { workspaceId, name, scope, machine };
+        expect(yield* Effect.result(h.run(create))).toMatchObject({ failure: { _tag: "StateStoreError" } });
+        yield* h.run({ ...base, method: "stop", generation: 1, requestId: "stop-one" });
+        const start = { ...base, method: "start", generation: 2, requestId: "start-one" } as const;
 
-      const refusal = yield* Effect.result(h.run(start));
+        const refusal = yield* Effect.result(h.run(start));
 
-      expect(refusal).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          reason: "invalid-state",
-          context: { receipt: { workspace: { state: "stopped", generation: 2 } } },
-        },
-      });
-      if (refusal._tag === "Failure")
-        expect(refusal.failure.remediation).toMatch(/workspace:remove.*workspace:create/u);
-      expect(yield* Effect.result(h.run(start))).toEqual(refusal);
-      const status = yield* h.target.status({ ...base, origin: h.origin });
-      expect(status.workspace?.claim).toBeUndefined();
-      expect(h.running.has(workspaceId)).toBe(false);
-      expect(
-        yield* h.run({ ...base, method: "remove", generation: 2, requestId: "remove-one" }),
-      ).toMatchObject({
-        delivery: "settled",
-      });
-    }),
-  ));
+        expect(refusal).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            reason: "invalid-state",
+            context: { receipt: { workspace: { state: "stopped", generation: 2 } } },
+          },
+        });
+        if (refusal._tag === "Failure") {
+          if (alias === "local")
+            expect(refusal.failure.remediation).toBe("Create another workspace with a different name.");
+          else expect(refusal.failure.remediation).toMatch(/workspace:remove.*workspace:create/u);
+        }
+        expect(yield* Effect.result(h.run(start))).toEqual(refusal);
+        const status = yield* h.target.status({ ...base, origin: h.origin });
+        expect(status.workspace?.claim).toBeUndefined();
+        expect(h.running.has(workspaceId)).toBe(false);
+        if (alias === "local") {
+          expect(yield* h.run(h.create("two"))).toMatchObject({
+            delivery: "settled",
+            workspace: { name: "two", state: "running" },
+          });
+        }
+        expect(
+          yield* h.run({ ...base, method: "remove", generation: 2, requestId: "remove-one" }),
+        ).toMatchObject({
+          delivery: "settled",
+        });
+      }),
+    ),
+);
+
+test.each(["local", "builder"] as const)(
+  "a partial workspace on %s with no checkout refuses a fresh start and claims nothing",
+  (alias) =>
+    check(
+      Effect.gen(function* () {
+        let checkoutBlocked = true;
+        const h = yield* fixture({
+          before: ({ entry }) =>
+            entry.step === "checkout" && checkoutBlocked ? Effect.fail(crash()) : Effect.void,
+        });
+        const create = { ...h.create("one"), machine: { ...h.machine, alias } };
+        const { workspaceId, name, scope, machine } = create;
+        const base = { workspaceId, name, scope, machine };
+        expect(yield* Effect.result(h.run(create))).toMatchObject({ failure: { _tag: "StateStoreError" } });
+        const start = { ...base, method: "start", generation: 1, requestId: "start-one" } as const;
+
+        const refusal = yield* Effect.result(h.run(start));
+
+        expect(refusal).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "WorkspaceRequestError",
+            reason: "invalid-state",
+            context: { receipt: { workspace: { state: "partial", generation: 1 } } },
+          },
+        });
+        if (refusal._tag === "Failure") {
+          if (alias === "local") expect(refusal.failure.remediation).toContain("lando workspace:status one");
+          else {
+            expect(refusal.failure.remediation).toContain("workspace:remove --request");
+            expect(refusal.failure.remediation).toContain("workspace:start");
+            expect(refusal.failure.remediation).toContain("workspace:stop");
+          }
+        }
+        expect(yield* Effect.result(h.run(start))).toEqual(refusal);
+        const status = yield* h.target.status({ ...base, origin: h.origin, requestId: create.requestId });
+        expect(status.workspace).toMatchObject({ state: "partial" });
+        expect(status.workspace?.claim).toBeUndefined();
+        expect(h.running.has(workspaceId)).toBe(false);
+        expect(h.checkouts.has(workspaceId)).toBe(false);
+        expect(status.next).toContainEqual(
+          expect.objectContaining({
+            kind: "resume",
+            id: "apps:workspace:create",
+            flags: { request: "create-one" },
+          }),
+        );
+        checkoutBlocked = false;
+        expect(yield* h.run(create)).toMatchObject({
+          delivery: "settled",
+          workspace: { name: "one", state: "running" },
+        });
+      }),
+    ),
+);
 
 test("a fresh running start renews stored TTL, while replay never moves the expiry again", () =>
   check(

@@ -128,12 +128,10 @@ const phpReviewRow = (group: PhpGroup): UiRow => {
   if (configured.length > 0) details.push(`Already selected: ${configured.join(", ")}`);
   if (uncertain.length > 0)
     details.push(`Selection unknown: ${uncertain.join(", ")}. Check lando app:config before adding.`);
-  if (unavailable.length > 0) {
-    const names = unavailable.map((name) =>
-      phpVersion === "8.6" && name === "imap" ? "imap (also absent in Lando 3)" : name,
+  if (unavailable.length > 0)
+    details.push(
+      `Unavailable via extensions: ${unavailable.join(", ")}. Consider build.artifact if compatible.`,
     );
-    details.push(`Unavailable via extensions: ${names.join(", ")}. Consider build.artifact if compatible.`);
-  }
   const actions = phpActions(group, declared);
   return {
     label: [...locations].join(", "),

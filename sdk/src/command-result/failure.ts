@@ -100,7 +100,10 @@ export const mapFailures: {
     self: Effect.Effect<A, E, R>,
     f: (error: E, role: FailureRole | undefined) => E2,
   ): Effect.Effect<A, E2, R> =>
-    Effect.catchCause(self, (cause) => Effect.failCause(mapFailureCause(cause, f))),
+    // A pending interrupt must not replace the failure while we remap its reasons.
+    Effect.uninterruptibleMask((restore) =>
+      Effect.catchCause(restore(self), (cause) => Effect.failCause(mapFailureCause(cause, f))),
+    ),
 );
 
 const isDoneReason = (reason: Cause.Reason<unknown>): reason is Cause.Fail<Cause.Done<void>> =>

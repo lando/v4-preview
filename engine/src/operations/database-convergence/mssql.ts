@@ -1,4 +1,8 @@
-import { quoteMssqlIdentifier, quoteMssqlString } from "@lando/sdk/database-creds";
+import {
+  mssqlBootRecoveredFragment,
+  quoteMssqlIdentifier,
+  quoteMssqlString,
+} from "@lando/sdk/database-creds";
 import { Effect } from "effect";
 import { classifyAdminFailure, firstTrimmedLine, step } from "./client.ts";
 import {
@@ -81,7 +85,7 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
     };
   }
 
-  const admin = Effect.fnUntraced(function* (
+  const proveSa = Effect.fnUntraced(function* (
     candidate: AdminCredential,
   ): Effect.fn.Return<
     "accepted" | "rejected" | "insufficient-privilege",
@@ -105,6 +109,24 @@ export const mssql = (context: AdapterContext): CredentialAdapter => {
       return yield* Effect.fail(context.failure("The sa login is disabled; refusing credential apply."));
     }
     return "accepted";
+  });
+
+  const admin: CredentialAdapter["admin"] = Effect.fnUntraced(function* (candidate) {
+    const proof = yield* proveSa(candidate);
+    if (proof !== "insufficient-privilege") return proof;
+
+    // A cold server may accept sa before it can prove sysadmin. Only a failed proof needs
+    // the boot log. Recovery can finish between the proof and the log read, so confirm
+    // the result once on the recovered server before reporting a privilege failure.
+    const boot = yield* context.run({ argv: ["/bin/sh", "-c", mssqlBootRecoveredFragment], helper: true });
+    if (boot.exitCode !== 0) {
+      return yield* context.failure(
+        "The database server is still starting up or recovering.",
+        undefined,
+        "transient",
+      );
+    }
+    return yield* proveSa(candidate);
   });
 
   type Pending = { readonly pending: ReturnType<AdapterContext["failure"]> };

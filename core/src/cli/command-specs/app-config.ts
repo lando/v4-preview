@@ -253,6 +253,7 @@ export const appConfigTranslateSpec: LandoCommandSpec<AppConfigTranslateResult> 
       write: flags.write === true,
       list: flags.list === true,
       detect: flags.detect === true,
+      restorePhpExtensions: flags["restore-php-extensions"] === true,
       ...(typeof flags.from === "string" ? { from: flags.from } : {}),
       ...(typeof flags.to === "string" ? { to: flags.to } : {}),
       ...(files === undefined ? {} : { files }),

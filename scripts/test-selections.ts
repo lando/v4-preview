@@ -114,6 +114,11 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
   {
+    id: "windows-program-lookup",
+    paths: ["core/test/bin/program-lookup.test.ts"],
+    jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
+  },
+  {
     id: "shell-dialect",
     paths: [
       "engine/test/services/bun-shell-dialect.test.ts",
@@ -144,6 +149,8 @@ export const TEST_SELECTIONS = [
     id: "git-portable",
     noOrphans: true,
     paths: [
+      "git/test/commits-preserved.test.ts",
+      "git/test/folder-deletion.test.ts",
       "git/test/git-trust.test.ts",
       "git/test/inert-bundle-allocation.test.ts",
       "git/test/inert-bundle-ref.test.ts",
@@ -158,11 +165,19 @@ export const TEST_SELECTIONS = [
       "git/test/inert-submodules.test.ts",
       "git/test/inert-worktree.test.ts",
       "git/test/linked-worktree.test.ts",
+      "git/test/owned-directory.test.ts",
       "git/test/project-config-programs.test.ts",
+      "git/test/ref-identity.test.ts",
       "git/test/repository.test.ts",
       "git/test/staging.test.ts",
+      "git/test/workspace-fetch.test.ts",
+      "git/test/workspace-removal.test.ts",
+      "git/test/workspace-remove.test.ts",
       "git/test/workspace-repository.test.ts",
       "git/test/workspace-transfer.test.ts",
+      "git/test/worktree-create.test.ts",
+      "git/test/worktree-programs.test.ts",
+      "git/test/worktree-remove.test.ts",
     ],
     jobs: [{ workflow: "ci.yml", job: "static-checks-platform" }],
   },
@@ -624,6 +639,27 @@ export const TEST_SELECTIONS = [
     jobs: [{ workflow: "nightly.yml", job: "service-listener-matrix-linux-x64" }],
     needs: "LANDO_TEST_LISTENER_MATRIX_STRICT=1 and live socket",
     liveProvider: true,
+  },
+  {
+    id: "mutagen-bump",
+    paths: [
+      "plugins/file-sync-mutagen/test/mutagen-update.test.ts",
+      "plugins/file-sync-mutagen/test/mutagen-archive.test.ts",
+      "plugins/file-sync-mutagen/test/manifest.test.ts",
+      "plugins/file-sync-mutagen/test/provision.test.ts",
+      "plugins/file-sync-mutagen/test/provision-failure.test.ts",
+    ],
+    jobs: [{ workflow: "mutagen-bump.yml", job: "bump" }],
+  },
+  {
+    id: "docker-cli-bump",
+    paths: [
+      "plugins/file-sync-mutagen/test/docker-cli-update.test.ts",
+      "plugins/file-sync-mutagen/test/docker-cli-provision.test.ts",
+      "plugins/file-sync-mutagen/test/mutagen-process-client.test.ts",
+      "plugins/file-sync-mutagen/test/windows-app-client.test.ts",
+    ],
+    jobs: [{ workflow: "docker-cli-bump.yml", job: "bump" }],
   },
   {
     id: "tomcat-bump",

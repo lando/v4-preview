@@ -10,8 +10,11 @@ import {
 import {
   WorkspaceAction,
   WorkspaceClaim,
+  WorkspaceExport,
+  WorkspaceFetch,
   WorkspaceInfo,
   type WorkspaceReceipt,
+  WorkspaceRemoveResult,
   WorkspaceStatus,
 } from "@lando/sdk/schema";
 import { Result, Schema } from "effect";
@@ -31,6 +34,69 @@ const info = {
 } satisfies WorkspaceInfo;
 const requested = { cpus: 0.125, memoryBytes: 256 * 1024 * 1024 };
 const failureFields = { message: "Request failed.", remediation: "Check workspace status." };
+
+describe("workspace fetch contract", () => {
+  const commit = "b".repeat(40);
+  const fetched = {
+    workspaceId,
+    baseCommit: "a".repeat(40),
+    headCommit: commit,
+    commits: 0,
+    ref: "refs/lando/workspaces/spike-01jd8z4k",
+    kept: [],
+    failed: [{ name: "refs/heads/old", commit, reason: "Git rejects it." }],
+    left: 0,
+  } satisfies WorkspaceFetch;
+  const accepts = (value: unknown) =>
+    Result.isSuccess(Schema.decodeUnknownResult(WorkspaceFetch, strict)(value));
+
+  test("always says what could not come, and names commits in full", () => {
+    const { failed: _failed, ...silent } = fetched;
+    expect(accepts(fetched)).toBe(true);
+    expect(accepts(silent)).toBe(false);
+    expect(accepts({ ...fetched, previousCommit: commit.slice(0, 7) })).toBe(false);
+  });
+});
+
+test("a workspace export carries file integrity and omissions without patch bytes", () => {
+  const accepts = (value: unknown) =>
+    Result.isSuccess(Schema.decodeUnknownResult(WorkspaceExport, strict)(value));
+  const exported = {
+    path: "/tmp/workspace.patch",
+    sha256: "a".repeat(64),
+    baseCommit: "b".repeat(40),
+    headCommit: "c".repeat(40),
+    bytes: 123,
+    complete: false,
+    omitted: [
+      { path: "notes.txt", reason: "untracked" },
+      { path: "vendor/", reason: "ignored" },
+    ],
+  } satisfies WorkspaceExport;
+  expect(accepts(exported)).toBe(true);
+  expect(accepts({ ...exported, complete: true, omitted: [], bytes: 0 })).toBe(true);
+  expect(accepts({ ...exported, path: "" })).toBe(false);
+  expect(accepts({ ...exported, sha256: "short" })).toBe(false);
+  expect(accepts({ ...exported, headCommit: "c".repeat(7) })).toBe(false);
+  expect(accepts({ ...exported, bytes: -1 })).toBe(false);
+  expect(accepts({ ...exported, omitted: [{ path: "notes.txt", reason: "tracked" }] })).toBe(false);
+  expect(accepts({ ...exported, patch: "raw diff" })).toBe(false);
+});
+
+test("a removal always says what it deleted and what it kept", () => {
+  const accepts = (value: unknown) =>
+    Result.isSuccess(Schema.decodeUnknownResult(WorkspaceRemoveResult, strict)(value));
+  const kept = [
+    { name: "refs/stash", commit: "b".repeat(40), ref: "refs/lando/workspaces/spike-01jd8z4k.b" },
+  ];
+  const removed = ["/tmp/shop.workspaces/spike-01jd8z4k", "volume shop_database"];
+  expect(accepts({ workspaceId, kept, removed })).toBe(true);
+  expect(accepts({ workspaceId, kept, removed, snapshots: { snapshots: 3, checkpoints: "unknown" } })).toBe(
+    true,
+  );
+  expect(accepts({ workspaceId, removed })).toBe(false);
+  expect(accepts({ workspaceId, kept })).toBe(false);
+});
 
 describe("workspace recovery contracts", () => {
   test("a lost create response preserves the chosen installation and exact resume inputs", () => {
@@ -86,19 +152,43 @@ describe("workspace recovery contracts", () => {
     expect(Schema.decodeUnknownSync(WorkspaceUncertainError)(wire, strict).context?.receipt).toEqual(receipt);
   });
 
-  test("a new stop supersedes a request, while a stop with --request resumes it", () => {
-    const stop = { id: "apps:workspace:stop", on: "client", reason: "release-held-claim" };
-    const fresh = { ...stop, args: { workspace: workspaceId }, flags: {} };
-    const retry = { ...stop, args: {}, flags: { request: "req_stop" }, reason: "resume-same-machine" };
+  test("a new stop or start supersedes a request, while a stop or start with --request resumes it", () => {
+    const supersede = (id: "apps:workspace:stop" | "apps:workspace:start", reason: string) => ({
+      kind: "supersede" as const,
+      id,
+      args: { workspace: workspaceId },
+      flags: {},
+      on: "client" as const,
+      reason,
+    });
+    const fresh = supersede("apps:workspace:stop", "release-held-claim");
+    const { kind: _kind, ...withoutKind } = fresh;
+    const retry = {
+      ...supersede("apps:workspace:stop", "resume-same-machine"),
+      args: {},
+      flags: { request: "req_stop" },
+    };
     const decode = Schema.decodeUnknownResult(WorkspaceAction);
-    expect(Result.isSuccess(decode({ ...fresh, kind: "supersede" }, strict))).toBe(true);
-    expect(Result.isSuccess(decode({ ...retry, kind: "resume" }, strict))).toBe(true);
-    for (const invalid of [
+    for (const valid of [
       fresh,
+      supersede("apps:workspace:start", "finish-partial"),
+      { ...retry, kind: "resume" },
+      {
+        ...supersede("apps:workspace:start", "finish-partial"),
+        args: {},
+        flags: { request: "req_start" },
+        kind: "resume",
+      },
+    ]) {
+      expect(Result.isSuccess(decode(valid, strict))).toBe(true);
+    }
+    for (const invalid of [
+      withoutKind,
       { ...fresh, kind: "inspect" },
       { ...fresh, kind: "resume" },
       { ...retry, kind: "supersede" },
       { ...retry, kind: "resume", id: "apps:workspace:status" },
+      { ...fresh, id: "apps:workspace:remove" },
     ]) {
       expect(Result.isFailure(decode(invalid, strict))).toBe(true);
     }
@@ -145,16 +235,19 @@ describe("workspace recovery contracts", () => {
     },
   );
 
-  test("only advisory claims require and allow the unsupported-provider reason", () => {
-    const isClaim = Schema.is(WorkspaceClaim);
-    const unsupported = { enforcementReason: "provider-unsupported" };
-    for (const enforcement of ["pending", "per-container"]) {
-      expect(isClaim({ ...requested, enforcement })).toBe(true);
-      expect(isClaim({ ...requested, enforcement, ...unsupported })).toBe(false);
-    }
-    expect(isClaim({ ...requested, enforcement: "advisory" })).toBe(false);
-    expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason: "unknown" })).toBe(false);
-  });
+  test.each(["provider-unsupported", "not-applied"])(
+    "only advisory claims accept %s",
+    (enforcementReason) => {
+      const isClaim = Schema.is(WorkspaceClaim);
+      for (const enforcement of ["pending", "per-container"]) {
+        expect(isClaim({ ...requested, enforcement })).toBe(true);
+        expect(isClaim({ ...requested, enforcement, enforcementReason })).toBe(false);
+      }
+      expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason })).toBe(true);
+      expect(isClaim({ ...requested, enforcement: "advisory" })).toBe(false);
+      expect(isClaim({ ...requested, enforcement: "advisory", enforcementReason: "unknown" })).toBe(false);
+    },
+  );
 
   test.each([{ cpus: 0 }, { cpus: 0.1234 }, { memoryBytes: requested.memoryBytes - 1 }])(
     "rejects out-of-range or imprecise claims: %j",

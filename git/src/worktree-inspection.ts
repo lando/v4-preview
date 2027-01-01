@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { Effect, type Scope } from "effect";
-import { namedCommits } from "./commits.ts";
 import { openWorktreeView } from "./git-view.ts";
 import { type InertGitHost, displayGitPath, gitFs, gitOutput, nulBytes, optionalStat } from "./inert-git.ts";
+import { namedCommits } from "./named-commits.ts";
 import { type GitRepositoryError, repositoryError } from "./repository-error.ts";
 import { type GitlinkChange, readSubmodule, readSubmoduleMetadata } from "./submodules.ts";
 import { copyWorktreeIndex, readStagedPaths, rebuildIndex } from "./worktree-index.ts";
@@ -21,9 +21,9 @@ import {
   requireCommit,
   resolveCommit,
 } from "./worktree-pin.ts";
-import { readFilteredChanges, readStatus } from "./worktree-status.ts";
+import { type BlockedFilter, readFilteredChanges, readStatus } from "./worktree-status.ts";
 
-type Submodule = { readonly path: string; readonly state: "unpopulated" | "clean" | "changed" };
+type Submodule = { readonly path: string; readonly state: "missing" | "unpopulated" | "clean" | "changed" };
 type WorktreeState = {
   readonly headCommit: string;
   readonly changed: readonly string[];
@@ -34,7 +34,9 @@ type WorktreeState = {
   readonly submoduleMetadata: readonly string[];
   readonly links: readonly GitlinkChange[];
   readonly preservedFilters: ReadonlySet<string>;
-  readonly blockedFilters: readonly string[];
+  readonly blockedFilters: readonly BlockedFilter[];
+  /** Changed files that an index flag hides from Git, so `git add` skips them. */
+  readonly flagged: readonly string[];
   readonly index: Effect.Success<ReturnType<typeof copyWorktreeIndex>>;
   readonly view: Effect.Success<ReturnType<typeof openWorktreeView>>;
   readonly identity: string;
@@ -46,6 +48,7 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
   options: {
     readonly unchanged: readonly IgnoreReceipt[];
     readonly prefix?: string;
+    readonly checkHead?: boolean;
   },
 ): Effect.fn.Return<WorktreeState, GitRepositoryError, Scope.Scope> {
   const { pin, refs } = repo;
@@ -113,7 +116,7 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
         if (sparseOmissions.has(entry.path)) submodules.push({ path, state: "unpopulated" });
         else {
           changed.add(entry.path);
-          submodules.push({ path, state: "changed" });
+          submodules.push({ path, state: "missing" });
           links.push({ kind: "remove", path: entry.path });
         }
         break;
@@ -137,7 +140,8 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
         if (dirty || moved) changed.add(entry.path);
         for (const file of nested.untracked) untracked.add(`${entry.path}/${file}`);
         for (const file of nested.ignored) ignored.add(`${entry.path}/${file}`);
-        for (const file of nested.blockedFilters) blockedFilters.push(`${entry.path}/${file}`);
+        for (const { path: file, filter } of nested.blockedFilters)
+          blockedFilters.push({ path: `${entry.path}/${file}`, filter });
         submodules.push({ path, state: dirty || moved ? "changed" : "clean" }, ...nested.submodules);
         submoduleMetadata.push(...nested.submoduleMetadata);
         for (const folder of nested.nestedRepositories) submoduleRepositories.push(`${entry.path}/${folder}`);
@@ -173,7 +177,7 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
     },
     digest,
   );
-  if ((yield* resolveCommit(refs, "HEAD")) !== head)
+  if (options.checkHead !== false && (yield* resolveCommit(refs, "HEAD")) !== head)
     return yield* repositoryError("unstable", "HEAD changed during the checkout inspection.");
   return {
     headCommit: head,
@@ -188,6 +192,7 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
     links,
     preservedFilters: filters.preserved,
     blockedFilters,
+    flagged: index.flagged.filter((path) => changed.has(path)),
     index,
     view,
     identity: digest.digest("hex"),
@@ -195,19 +200,25 @@ export const snapshotWorktree = Effect.fnUntraced(function* (
 });
 
 /** What Git would `--continue` or `--abort`. A clean checkout can still be in the middle of one. */
-const unfinishedOperation = Effect.fnUntraced(function* ({ pin, refs }: PinnedGit) {
+const unfinishedOperation = Effect.fnUntraced(function* ({ pin, refs, config }: PinnedGit) {
   const exists = (name: string) =>
     gitFs(() => optionalStat(join(pin.gitDir, name)), "Could not inspect the checkout's Git state.").pipe(
       Effect.map((info) => info !== undefined),
     );
+  const filesStorage = config.get("extensions.refstorage") !== "reftable";
   // Git can keep these as refs instead of files.
   const named = (name: string) =>
     resolveCommit(refs, name).pipe(Effect.map((commit) => commit !== undefined));
+  const namedOrFile = Effect.fnUntraced(function* (name: string) {
+    if (filesStorage && !(yield* exists(name))) return false;
+    return yield* named(name);
+  });
   // A stopped rebase also names the commit it picked, so look for the rebase first.
+  if (yield* exists("rebase-apply/applying")) return "am";
   if ((yield* exists("rebase-merge")) || (yield* exists("rebase-apply"))) return "rebase";
-  if (yield* named("MERGE_HEAD")) return "merge";
-  if (yield* named("REVERT_HEAD")) return "revert";
-  if ((yield* named("CHERRY_PICK_HEAD")) || (yield* exists("sequencer"))) return "cherry-pick";
+  if (yield* namedOrFile("MERGE_HEAD")) return "merge";
+  if (yield* namedOrFile("REVERT_HEAD")) return "revert";
+  if ((yield* namedOrFile("CHERRY_PICK_HEAD")) || (yield* exists("sequencer"))) return "cherry-pick";
   if (yield* exists("BISECT_LOG")) return "bisect";
   return undefined;
 });
@@ -216,31 +227,57 @@ const unfinishedOperation = Effect.fnUntraced(function* ({ pin, refs }: PinnedGi
  * Everything that deleting the checkout would lose. `identity` changes when any of it does, except commits and
  * refs in a submodule: never delete while `submoduleMetadata` or a populated submodule is listed.
  */
+const inspectWorktree = Effect.fnUntraced(function* <A>(
+  host: InertGitHost,
+  repo: PinnedGit,
+  options: { readonly unchanged?: readonly IgnoreReceipt[] },
+  commitsFor: (head: string) => Effect.Effect<A, GitRepositoryError>,
+) {
+  const snapshot = yield* snapshotWorktree(host, repo, {
+    unchanged: options.unchanged ?? [],
+    checkHead: false,
+  });
+  const operation = yield* unfinishedOperation(repo);
+  const commits = yield* commitsFor(snapshot.headCommit);
+  if ((yield* resolveCommit(repo.refs, "HEAD")) !== snapshot.headCommit)
+    return yield* repositoryError("unstable", "HEAD changed during the checkout inspection.");
+  yield* recheckGitWorktreePin(repo.pin);
+  return {
+    headCommit: snapshot.headCommit,
+    commits,
+    ...(operation === undefined ? {} : { operation }),
+    changed: snapshot.changed.map(displayGitPath),
+    untracked: snapshot.untracked.map(displayGitPath),
+    ignored: snapshot.ignored.map(displayGitPath),
+    blockedFilters: snapshot.blockedFilters.map(({ path, filter }) => ({
+      path: displayGitPath(path),
+      filter,
+    })),
+    flagged: snapshot.flagged.map(displayGitPath),
+    nestedRepositories: snapshot.nestedRepositories.map(displayGitPath),
+    submodules: snapshot.submodules.map(({ path, state }) => ({ path: displayGitPath(path), state })),
+    submoduleMetadata: snapshot.submoduleMetadata.map(displayGitPath),
+    identity: new Bun.CryptoHasher("sha256")
+      .update(JSON.stringify([snapshot.identity, operation, commits]))
+      .digest("hex"),
+  };
+});
+
+export const inspectOpenedWorktree = (
+  host: InertGitHost,
+  repo: PinnedGit,
+  options: { readonly unchanged?: readonly IgnoreReceipt[] } = {},
+) => inspectWorktree(host, repo, options, (head) => namedCommits(repo, head));
+
+export const inspectRemovalWorktree = (
+  host: InertGitHost,
+  repo: PinnedGit,
+  options: { readonly unchanged?: readonly IgnoreReceipt[] } = {},
+) => inspectWorktree(host, repo, options, () => Effect.void);
+
 export const inspectGitWorktree = (
   host: InertGitHost,
   pin: GitWorktreePin,
   options: { readonly unchanged?: readonly IgnoreReceipt[] } = {},
 ) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const repo = yield* pinnedGit(host, pin);
-      const snapshot = yield* snapshotWorktree(host, repo, { unchanged: options.unchanged ?? [] });
-      const operation = yield* unfinishedOperation(repo);
-      const commits = yield* namedCommits(repo.refs);
-      yield* recheckGitWorktreePin(pin);
-      return {
-        headCommit: snapshot.headCommit,
-        commits,
-        ...(operation === undefined ? {} : { operation }),
-        changed: snapshot.changed.map(displayGitPath),
-        untracked: snapshot.untracked.map(displayGitPath),
-        ignored: snapshot.ignored.map(displayGitPath),
-        nestedRepositories: snapshot.nestedRepositories.map(displayGitPath),
-        submodules: snapshot.submodules.map(({ path, state }) => ({ path: displayGitPath(path), state })),
-        submoduleMetadata: snapshot.submoduleMetadata.map(displayGitPath),
-        identity: new Bun.CryptoHasher("sha256")
-          .update(JSON.stringify([snapshot.identity, operation, commits]))
-          .digest("hex"),
-      };
-    }),
-  );
+  Effect.scoped(Effect.flatMap(pinnedGit(host, pin), (repo) => inspectOpenedWorktree(host, repo, options)));

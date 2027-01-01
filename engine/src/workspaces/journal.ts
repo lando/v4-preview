@@ -134,7 +134,10 @@ export const confirmStep = (
                   cpus: updated.claim.cpus,
                   memoryBytes: updated.claim.memoryBytes,
                   ...(completed.activation.enforcement === "advisory"
-                    ? { enforcement: "advisory", enforcementReason: "provider-unsupported" }
+                    ? {
+                        enforcement: "advisory",
+                        enforcementReason: completed.activation.enforcementReason ?? "provider-unsupported",
+                      }
                     : { enforcement: "per-container" }),
                 },
               }

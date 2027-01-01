@@ -41,6 +41,7 @@ import {
   callDepth,
   containsContextPath,
   containsLoad,
+  invalidAssignmentMapNameAt,
   invalidImportRefPath,
   templateExpression,
 } from "./load-expression-shape.ts";
@@ -115,6 +116,8 @@ export const resolveLandofileLoadExpressions = (
       ): unknown => {
         if (path.length === 1 && path[0] === "variants") return value;
         if (includeEntryPath(path) && Predicate.isObject(value) && Object.hasOwn(value, "when")) return value;
+        // An invalid map name has no value site. Validate the surviving key after composition.
+        if (invalidAssignmentMapNameAt(path)) return value;
         if (typeof key === "string" && containsExpressionOpener(key)) {
           const parsed = parseLandofileValueEither(key, {
             filePath: options.source.sourcePath,

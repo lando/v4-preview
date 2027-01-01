@@ -477,10 +477,9 @@ const eventStepIssues = (scope: TargetScope, entry: ProjectEventStep): readonly 
 };
 
 /**
- * Lint findings for event steps and tooling tasks whose literal target a run would refuse. Planning
- * accepts all of them: only the step or task that names the target fails, so one typo can't stop
- * the app. With a `plan`, its services are the ones a run accepts. Without one, services that
- * plugins add are unknown, so a missing service is only a warning.
+ * Lint findings for event steps and tooling tasks whose literal target a run would refuse.
+ * Planning-time refusals are validated separately. With a `plan`, its services are the ones a run
+ * accepts. Without one, services that plugins add are unknown, so a missing service is only a warning.
  */
 export const targetIssues = (
   resolution: ResolvedLandofile,

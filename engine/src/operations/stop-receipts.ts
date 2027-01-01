@@ -2,7 +2,8 @@ import type { ContainerBringDownReceipt } from "@lando/sdk/schema";
 
 /**
  * Merge per-container stop receipts in action order, one per container. A receipt that found no
- * container yields to one that names a container of the same service.
+ * container yields to one that names a container of the same service. A writer can restart
+ * between planned stop and retained sync verification, so keep the first actual action.
  */
 export const mergeContainerReceipts = (
   ...sources: ReadonlyArray<readonly ContainerBringDownReceipt[] | undefined>
@@ -13,11 +14,18 @@ export const mergeContainerReceipts = (
     if (source === undefined) continue;
     present = true;
     for (const receipt of source) {
-      const duplicate =
+      const index =
         receipt.containerId === undefined
-          ? out.some((earlier) => earlier.service === receipt.service)
-          : out.some((earlier) => earlier.containerId === receipt.containerId);
-      if (!duplicate) out.push(receipt);
+          ? out.findIndex((earlier) => earlier.service === receipt.service)
+          : out.findIndex((earlier) => earlier.containerId === receipt.containerId);
+      const earlier = out[index];
+      if (earlier === undefined) out.push(receipt);
+      else if (
+        receipt.containerId !== undefined &&
+        (earlier.action === "absent" || earlier.action === "already-stopped") &&
+        (receipt.action === "stopped" || receipt.action === "removed")
+      )
+        out[index] = receipt;
     }
   }
   if (!present) return undefined;

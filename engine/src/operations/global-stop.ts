@@ -29,6 +29,7 @@ import { unavailableRouterReason } from "../subsystems/proxy/api.ts";
 import * as DeferredCertificateAuthority from "../subsystems/proxy/deferred-certificate-authority.ts";
 import { RouterServiceRegistry, layerSelected } from "../subsystems/proxy/registry.ts";
 import { canonicalMissingAppRoot } from "./app-mutation-lock.ts";
+import type { AdmittedGlobalStart } from "./global-activation.ts";
 import { withGlobalLifecycleEvents } from "./global-common";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 
@@ -77,8 +78,9 @@ export type GlobalStopServices =
 const stopGlobal = Effect.fn("GlobalStop.stop")(
   function* (
     options: GlobalStopOptions,
-    intent: "stop" | "halt",
+    restart?: AdmittedGlobalStart,
   ): Effect.fn.Return<GlobalStopResult, GlobalStopError, GlobalStopServices> {
+    const intent = restart === undefined ? "stop" : "halt";
     const loaded = yield* resolveGlobalTeardown();
     if (loaded.evidence.kind === "absent") {
       if (intent === "stop" && !options.services?.length) {
@@ -131,6 +133,7 @@ const stopGlobal = Effect.fn("GlobalStop.stop")(
           ),
       },
       Effect.gen(function* () {
+        if (restart !== undefined) yield* restart.verifyAdmission;
         const receipt: Effect.Success<
           ReturnType<typeof executeGlobalTeardown | typeof executeGlobalStopSelection>
         > & { readonly routes?: RouteWithdrawal["kind"] } =
@@ -217,6 +220,6 @@ const stopGlobal = Effect.fn("GlobalStop.stop")(
     }),
 );
 
-export const globalStop = (options: GlobalStopOptions = {}) => stopGlobal(options, "stop");
+export const globalStop = (options: GlobalStopOptions = {}) => stopGlobal(options);
 
-export const haltGlobalRuntime = () => stopGlobal({}, "halt");
+export const haltGlobalRuntime = (restart: AdmittedGlobalStart) => stopGlobal({}, restart);

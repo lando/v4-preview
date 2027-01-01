@@ -177,6 +177,38 @@ const boundaries: readonly (readonly [BatchCheckpoint, number, "unchanged" | "co
   ["after-mutation", 3, "converted"],
   ["committed", -1, "converted"],
 ];
+
+test("managed recovery commits the same extension restoration shown in preview", () =>
+  withFixture(async ({ root, run, journalRoot }) => {
+    const options = { restorePhpExtensions: true };
+    const preview = await Effect.runPromise(run(options));
+    if (preview.mode !== "preview") throw new Error("expected preview");
+    const converted = Object.fromEntries(
+      preview.targets.map((target) => [basename(target.path), target.content]),
+    );
+    expect(Bun.YAML.parse(converted[".lando.yml"] ?? "")).toMatchObject({
+      services: { appserver: { extensions: expect.arrayContaining(["soap"]) } },
+    });
+
+    const interrupted = await failure(
+      run({
+        ...options,
+        write: true,
+        transactionCheckpoint: (point, index) =>
+          point === "after-mutation" && index === 0 ? Effect.fail("interrupted") : Effect.void,
+      }),
+    );
+    expect(interrupted).toMatchObject({ _tag: "Failure", failure: { _tag: "ConfigTranslateError" } });
+    const batches = makeManagedFileBatches({ journalRoot, privateFileAccess: ownerOnlyFileAccess });
+    const lateLayer = Bun.file(join(root, ".lando.user.yml"));
+    await Bun.write(lateLayer, "services: {appserver: {image: custom}}\n");
+    const conflict = await failure(Effect.scoped(batches.recover(root)));
+    expect(conflict).toMatchObject({ _tag: "Failure", failure: { conflicting: [".lando.user.yml"] } });
+    await lateLayer.delete();
+    await Effect.runPromise(Effect.scoped(batches.recover(root)));
+    expect(await snapshot(root)).toEqual(converted);
+  }));
+
 test.each(boundaries)("settles an interrupted write at %s/%i as %s", (point, index, outcome) =>
   withFixture(async ({ root, run, journalRoot }) => {
     // Given

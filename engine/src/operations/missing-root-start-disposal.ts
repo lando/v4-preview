@@ -18,7 +18,12 @@ import { type PendingStart, digest, pendingStartTransitions } from "./accelerate
 import { acquireFileSyncEngine } from "./file-sync-acquire.ts";
 
 export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMissingRootStartDisposal")(
-  function* (app: AppRef, record: PendingStart, options: { readonly volumes: boolean }) {
+  function* (
+    app: AppRef,
+    record: PendingStart,
+    /** `removable` deletes the targets where Lando can, and otherwise keeps them and returns their journal as `kept`. */
+    options: { readonly volumes: boolean | "removable" },
+  ) {
     const failure = (message: string) =>
       new FileSyncStopError({
         engineId: record.engineId,
@@ -41,11 +46,14 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     const provider = yield* registry.select(ProviderId.make(record.providerId));
     if (provider.id !== record.providerId)
       return yield* Effect.fail(failure("The recorded provider does not match."));
-    if (
-      options.volumes &&
-      record.targets.length > 0 &&
-      provider.capabilities.fileSyncTargets === "prepared-volume"
-    )
+    const prepared = record.targets.length > 0 && provider.capabilities.fileSyncTargets === "prepared-volume";
+    const undeletable =
+      prepared &&
+      (provider.prepareRecordedFileSyncDisposal === undefined ||
+        (options.volumes === "removable" &&
+          provider.inspectRecordedFileSyncDisposal !== undefined &&
+          !(yield* provider.inspectRecordedFileSyncDisposal(recordedApp, record.targets, false)).supported));
+    if (options.volumes === true && undeletable)
       return yield* Effect.fail(
         new FileSyncStopError({
           engineId: record.engineId,
@@ -76,8 +84,46 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
           failure("An engine-listed session does not match the recorded app and session identity."),
         );
     }
-    const volumes = options.volumes ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
-    const targets = (options.volumes ? record.targets : []).map((target) => ({
+    const removesTargets = options.volumes !== false && !undeletable;
+    if (removesTargets && prepared) {
+      // The journal records one target per planned session, including sessions that never started.
+      const names = record.targets.map(({ service, mountKey }) => `${service}/${mountKey}`);
+      if (
+        new Set(names).size !== names.length ||
+        new Set(record.targets.map(({ volumeName }) => volumeName)).size !== names.length ||
+        names.length !== record.sessions.length ||
+        record.sessions.some(({ name }, index) => name !== names[index])
+      )
+        return yield* Effect.fail(failure("The journal's sync targets do not uniquely match its sessions."));
+    }
+    const disposePrepared =
+      removesTargets && prepared && provider.prepareRecordedFileSyncDisposal !== undefined
+        ? yield* provider.prepareRecordedFileSyncDisposal({
+            app: recordedApp,
+            targets: record.targets.map(({ service, mountKey, volumeName }) => ({
+              service,
+              mountKey,
+              volumeName,
+            })),
+          })
+        : undefined;
+    // A stop while the folder existed may already have flushed and paused this
+    // app. Direct session termination is then forbidden. Resume its app disposal
+    // without ever trying to flush into the missing folder.
+    const lifecycle = prepared ? engine.appLifecycle : undefined;
+    const phase = yield* lifecycle?.disposalPhase(recordedApp) ?? Effect.succeed(undefined);
+    const disposing = phase === "drained" || phase === "disposing";
+    // Keep paused sessions restartable with the retained copies and journal.
+    const terminate =
+      disposing && lifecycle !== undefined
+        ? removesTargets
+          ? lifecycle.dispose(recordedApp)
+          : Effect.void
+        : Effect.forEach(sessions, (session) => engine.terminateSession(session.ref), { discard: true });
+    const genericTargets = removesTargets && !prepared ? record.targets : [];
+    const volumes =
+      genericTargets.length > 0 ? yield* provider.listVolumes({ app: AppId.make(record.appId) }) : [];
+    const targets = genericTargets.map((target) => ({
       target,
       volume: volumes.find((volume) => volume.identity?.nativeName === target.volumeName),
     }));
@@ -108,14 +154,21 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
     );
     return {
       app: recordedApp,
-      terminate: Effect.forEach(sessions, (session) => engine.terminateSession(session.ref), {
-        discard: true,
-      }),
+      kept: options.volumes === "removable" && undeletable ? record : undefined,
+      terminate,
       // Owned and orphan cleanup run first and may already have deleted a listed target, so
       // re-observe every target and skip only explicit absence; removeVolume still pins the
       // generation, and a target that reappeared after preflight keeps the journal.
-      removeTargets: options.volumes
+      removeTargets: removesTargets
         ? Effect.gen(function* () {
+            if (disposePrepared !== undefined) {
+              const data = yield* disposePrepared;
+              if (disposing && lifecycle !== undefined) yield* lifecycle.completeDisposal(recordedApp);
+              // Keep the journal available for retry until the engine settles.
+              if (disposing || phase === "completed")
+                yield* lifecycle?.forgetDisposal?.(recordedApp) ?? Effect.void;
+              return { volumesRemoved: { data, cache: 0 }, skipped: [] };
+            }
             let data = 0;
             const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
             for (const { target, volume } of targets) {
@@ -162,7 +215,7 @@ export const prepareMissingRootStartDisposal = Effect.fn("AppOperation.prepareMi
           })
         : Effect.succeed({ volumesRemoved: noVolumesRemoved, skipped: [] }),
       complete:
-        !options.volumes && record.targets.length > 0
+        !removesTargets && record.targets.length > 0
           ? Effect.void
           : bucket
               .transition({

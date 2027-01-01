@@ -429,6 +429,8 @@ If Lando can't verify the image, check that the original image still has the sna
 
 Lando labels snapshot images so it can find them if the process dies before it saves the catalog entry. `lando doctor` reports uncatalogued images after a one-hour grace period. Inspect them with `lando snapshots:gc` first; **`lando snapshots:gc --prune` deletes eligible images**. GC never starts or repairs a runtime. It skips stopped runtimes during discovery; if a runtime stops after the removal recheck, the provider is reported as failed and that deletion is not counted as removed.
 
+A clean orphan report doesn't tell you whether you can restore a saved snapshot. For example, an older record can protect an image even when Lando can't verify the original engine.
+
 Doctor's filesystem-only `legacy-snapshot-catalogs` check lists the count and paths of catalogs written by older development builds. Those snapshots are no longer listed or restorable, but the catalogs still protect their referenced provider images from `lando snapshots:gc`. An unreadable legacy catalog blocks GC rather than risking those images. **Deleting a legacy catalog directory releases that protection so GC can reclaim its images.** Keep the directory if you still need those images. After deleting it, run `lando snapshots:gc` to review eligible images and `lando doctor` to check the remaining catalogs.
 
 Before `db:import`, `db:reset`, or `db:restore` changes your data, Lando takes an automatic recovery snapshot. After a successful operation, Lando keeps the newest 3 recovery snapshots per database automatically, including the one just taken. Failed operations leave every recovery snapshot in place and report the snapshot ID you can restore. Retention stays within this app folder and database; another Git worktree's snapshots stay put.
@@ -447,6 +449,14 @@ lando db:snapshots:prune --recovery --keep-latest 0 --yes
 Prune and purge keep the catalog entry for a snapshot image until its provider deletes the image or verifies it's gone. If an older managed Podman snapshot has no recorded fingerprint, Lando must find the exact image to establish which engine saved it. Otherwise the snapshot stays listed.
 
 If automatic retention warns that cleanup failed, your database operation still succeeded; older recovery snapshots may remain until a later successful operation retries cleanup. With `--format=json`, that warning is in `warnings` with code `LANDO_RECOVERY_SNAPSHOT_RETENTION_FAILED` and the database service under `context.service`.
+
+### Forget one managed snapshot record
+
+**Keep the record if you still need the backup.** Forgetting it removes your restore entry and releases its protection from `lando snapshots:gc --prune`. The image may still exist. Lando doesn't start an engine, check the image, or delete it when you forget a record.
+
+From the owning app folder, find the snapshot's `id` and `store.store` in `lando db:snapshots --format=json`. Run `lando snapshots:forget ID --store STORE --dry-run` with those exact values. Check the app, store, ID and image digest. To proceed, repeat the command without `--dry-run` and confirm. Run `lando db:snapshots --format=json` again to verify the entry is gone.
+
+This works only for a standalone managed Podman snapshot. A checkpoint reference or pending cleanup blocks it. You can't forget a whole catalog this way.
 
 ## Restore points before version upgrades
 
@@ -504,6 +514,7 @@ lando db:reset --yes
 <Guide>
   <Scenario id="inspect-orphaned-snapshots" render>
     <Step name="report">
+      <Verify command="lando snapshots:forget missing --store database --dry-run --format=json" expectExit={1} expect={{ stdout: { regex: "No matching managed native snapshot record" } }} />
       <Run command="lando snapshots:gc --format=json" />
       <Verify command="lando snapshots:gc --format=json" expect={{ stdout: { regex: "totalCount" } }} />
     </Step>

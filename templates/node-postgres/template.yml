@@ -4,5 +4,11 @@ description: Create a minimal Node.js HTTP server with a PostgreSQL service.
 version: 0.1.0
 lando:
   recipe: node-postgres
+rules:
+  - match: package.json.tmpl
+    replace: true
+  - match: server.js
+    replace: true
 steps:
   - lando: true
+  - files: {}

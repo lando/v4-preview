@@ -69,8 +69,8 @@ for (const name of ["LandofileAuthoringFragment", "LandofileAuthoringFragmentWir
           nodes.push(...Object.values(node));
         } else if (Array.isArray(node)) nodes.push(...node);
       }
-      // Then the map excludes exactly the runtime-reserved property name.
-      if (field === "environment") {
+      // Assignment maps also require a nonempty name.
+      if (field === "environment" || field === "labels") {
         expect(constraints).toContainEqual({ pattern: "^[\\s\\S]" });
         expect(constraints).toContainEqual({ pattern: "^(?!__proto__(?![\\s\\S]))" });
       } else {

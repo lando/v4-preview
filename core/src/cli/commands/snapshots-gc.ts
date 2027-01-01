@@ -1,5 +1,7 @@
+import type { SnapshotForgetResult } from "@lando/engine/operations/snapshot-forget";
+import { quoteProjectText } from "@lando/sdk/renderer";
 import type { SnapshotGcReport } from "@lando/sdk/services";
-import { type UiListItem, uiVerdict } from "@lando/sdk/ui";
+import { uiVerdict } from "@lando/sdk/ui";
 import { ByteSize } from "effect";
 import { type RenderContext, renderUiResult } from "../renderer-boundary";
 
@@ -26,25 +28,12 @@ export const snapshotPruneQuestion = (report: SnapshotGcReport) => {
   };
 };
 
-const providerNotes = (report: SnapshotGcReport): string => {
-  const named = (status: "unavailable" | "failed") =>
-    report.providers.filter((provider) => provider.status === status).map((provider) => provider.provider);
-  const unavailable = named("unavailable");
-  const failed = report.providers.filter((provider) => provider.status === "failed");
-  return [
-    ...(unavailable.length === 0 ? [] : [` Skipped unavailable providers: ${unavailable.join(", ")}.`]),
-    ...failed.map(
-      (provider) => ` Could not check ${provider.provider}: ${provider.error ?? "unknown error"}.`,
-    ),
-  ].join("");
-};
-
 export const renderSnapshotGcReport = (report: SnapshotGcReport, ctx?: RenderContext): string => {
   const unavailable = report.providers
     .filter((provider) => provider.status === "unavailable")
     .map((provider) => provider.provider);
   const failed = report.providers.filter((provider) => provider.status === "failed");
-  const uiNotes: UiListItem[] = [
+  const uiNotes = [
     ...(unavailable.length === 0
       ? []
       : [{ text: `Skipped unavailable providers: ${unavailable.join(", ")}.`, tone: "warn" as const }]),
@@ -55,9 +44,12 @@ export const renderSnapshotGcReport = (report: SnapshotGcReport, ctx?: RenderCon
   ];
   const tone =
     failed.length > 0 ? "error" : unavailable.length > 0 ? "warn" : report.totalCount === 0 ? "info" : "ok";
-  const title =
-    report.totalCount === 0
-      ? "No orphaned snapshots"
+  const partial = report.prune && report.removedCount < report.totalCount;
+  const emptyTitle = uiNotes.length > 0 ? "Snapshot image check incomplete" : "No orphaned snapshots";
+  const title = partial
+    ? "Snapshot image removal incomplete"
+    : report.totalCount === 0
+      ? emptyTitle
       : report.prune
         ? "Orphaned snapshots removed"
         : "Orphaned snapshots found";
@@ -70,7 +62,9 @@ export const renderSnapshotGcReport = (report: SnapshotGcReport, ctx?: RenderCon
             kv: [
               {
                 label: report.prune ? "Removed" : "Orphaned",
-                value: `${report.prune ? report.removedCount : report.totalCount} (${snapshotBytes(report.totalBytes)})`,
+                value: partial
+                  ? `${report.removedCount} of ${report.totalCount}`
+                  : `${report.prune ? report.removedCount : report.totalCount} (${snapshotBytes(report.totalBytes)})`,
               },
             ],
           }
@@ -80,11 +74,37 @@ export const renderSnapshotGcReport = (report: SnapshotGcReport, ctx?: RenderCon
     }),
     ctx,
     () => {
-      const notes = providerNotes(report);
-      if (report.totalCount === 0) return `No orphaned snapshots found.${notes}`;
+      const notes = uiNotes.map(({ text }) => ` ${text}`).join("");
+      if (report.totalCount === 0) return notes ? `${emptyTitle}.${notes}` : "No orphaned snapshots found.";
+      if (partial)
+        return `Removed ${report.removedCount} of ${report.totalCount} orphaned snapshot images.${notes}`;
       if (report.prune)
         return `Removed ${report.removedCount} orphaned snapshots (${snapshotBytes(report.totalBytes)}).${notes}`;
       return `${report.totalCount} orphaned snapshots (${snapshotBytes(report.totalBytes)}). Run lando snapshots:gc --prune to remove them.${notes}`;
     },
+  );
+};
+
+export const snapshotForgetDescription = (result: SnapshotForgetResult) => {
+  const record = `snapshot record ${quoteProjectText(result.id)} in store ${quoteProjectText(result.store)} for ${quoteProjectText(result.app)} (owner ${result.ownerKey})`;
+  const action = result.forgotten
+    ? `Forgot ${record}.`
+    : `Forgetting ${record} removes it from the restore list.`;
+  return [
+    action,
+    `The managed image ${quoteProjectText(result.digest)} may remain. Lando does not check or delete it. Without this record's protection, snapshots:gc --prune may delete it.`,
+  ];
+};
+
+export const renderSnapshotForget = (result: SnapshotForgetResult, ctx?: RenderContext) => {
+  const lines = snapshotForgetDescription(result);
+  return renderUiResult(
+    uiVerdict({
+      title: result.forgotten ? "Snapshot record forgotten" : "Preview only",
+      tone: "warn",
+      notes: lines,
+    }),
+    ctx,
+    () => `${result.forgotten ? "" : "Preview only. No record changed. "}${lines.join(" ")}`,
   );
 };

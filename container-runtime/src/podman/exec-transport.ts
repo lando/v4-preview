@@ -299,9 +299,6 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
   session: ExecSession,
   execId: string,
   responseStarted: Promise<void>,
-  completedExit: Ref.Ref<ExecExit | undefined>,
-  completionAbort: AbortController,
-  lastOutputAt: Ref.Ref<number>,
 ): Effect.fn.Return<ExecExit, ExecError> {
   // A not-yet-started Podman exec also reports Running=false, ExitCode=0.
   // Begin inspecting only after /start has returned its response headers.
@@ -363,9 +360,18 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
     );
   }
   if ("error" in outcome) return yield* Effect.fail(outcome.error);
-  yield* Ref.set(completedExit, outcome);
-  // Podman can report the exit before its final attached output frame
-  // reaches the named pipe. Close only after the attached stream is idle.
+  return outcome;
+});
+
+const drainExecOutput = Effect.fnUntraced(function* (
+  session: ExecSession,
+  execId: string,
+  lastOutputAt: Ref.Ref<number>,
+  completionAbort: AbortController,
+): Effect.fn.Return<void, ExecError> {
+  // The final frame can reach the named pipe after exit. Silence while the command
+  // was running must not count toward the post-exit drain window.
+  const exitedAt = yield* Clock.currentTimeMillis;
   yield* runProbe(
     {
       id: "podman-exec-output-drain",
@@ -378,7 +384,7 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const last = yield* Ref.get(lastOutputAt);
-      return now - last >= 500;
+      return now - Math.max(exitedAt, last) >= 500;
     }),
   ).pipe(
     mapFailures((cause) =>
@@ -390,7 +396,6 @@ const waitForExecCompletion = Effect.fnUntraced(function* (
     ),
   );
   completionAbort.abort();
-  return outcome;
 });
 
 export const interruptOnSignal = (signal: AbortSignal | undefined): Effect.Effect<void> =>
@@ -539,13 +544,9 @@ export const execStream = (
                       Clock.currentTimeMillis.pipe(Effect.flatMap((now) => Ref.set(lastOutputAt, now))),
                     ),
                     Stream.interruptWhen(
-                      waitForExecCompletion(
-                        session,
-                        execId,
-                        responseStarted,
-                        completedExit,
-                        completionAbort,
-                        lastOutputAt,
+                      waitForExecCompletion(session, execId, responseStarted).pipe(
+                        Effect.tap((exit) => Ref.set(completedExit, exit)),
+                        Effect.tap(() => drainExecOutput(session, execId, lastOutputAt, completionAbort)),
                       ),
                     ),
                     Stream.catch((error) =>
@@ -585,14 +586,7 @@ export const execStream = (
                       exit !== undefined
                         ? Effect.succeed(exit)
                         : session.api.execAttachNeedsInspectCompletion === true
-                          ? waitForExecCompletion(
-                              session,
-                              execId,
-                              responseStarted,
-                              completedExit,
-                              completionAbort,
-                              lastOutputAt,
-                            )
+                          ? waitForExecCompletion(session, execId, responseStarted)
                           : inspectExec(session, execId),
                     ),
                     Effect.tap((exit) =>

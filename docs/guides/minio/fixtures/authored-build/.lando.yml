@@ -1,0 +1,8 @@
+name: minio-build
+services:
+  object-store:
+    type: minio
+    appMount: false
+    build:
+      context: .
+      dockerfile: Containerfile.minio

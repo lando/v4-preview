@@ -6,6 +6,8 @@
 export interface EventCommandRefusal {
   readonly message: string;
   readonly remediation: string;
+  /** A literal Landofile command with this refusal makes the app unplannable. */
+  readonly rejectDuringPlanning?: true;
 }
 
 /** What the host's built-in commands say about running from an event step. */

@@ -47,6 +47,8 @@ describe("CI selection", () => {
     [".github/workflows/ci.yml", "providers"],
     [".github/actions/setup-ci/action.yml", "providers"],
     ["scripts/test-ownership.ts", "providers"],
+    ["scripts/check-php-extensions-build.ts", "providers"],
+    ["scripts/php-build-check.ts", "providers"],
     ["scripts/test-selections.ts", "providers"],
     ["scripts/run-test-selection.ts", "providers"],
     ["plugins/sql/src/sqlite.ts", "providers"],
@@ -86,6 +88,7 @@ describe("CI selection", () => {
     ["plugins/proxy-traefik/test/live-traefik-fixture.ts", "providers"],
     ["plugins/proxy-traefik/test/router-certificate-fixtures.json", "providers"],
     ["plugins/file-sync-mutagen/src/mutagen-process-client.ts", "providers"],
+    ["plugins/file-sync-mutagen/mutagen-versions.json", "providers"],
     ["plugins/file-sync-mutagen/test/process-client-live.integration.test.ts", "providers"],
     ["plugins/file-sync-mutagen/src/windows-app-client.ts", "runtime"],
     ["plugins/proxy-traefik/src/doctor.ts", "runtime"],
@@ -135,6 +138,9 @@ describe("CI selection", () => {
     "container-runtime/src/podman/exec-transport.ts",
     "plugins/provider-lando/src/setup.ts",
     "plugins/ca-mkcert/src/root.ts",
+    "plugins/file-sync-mutagen/src/docker-cli-pin.json",
+    "plugins/file-sync-mutagen/docker-cli-versions.json",
+    "plugins/file-sync-mutagen/mutagen-versions.json",
     "core/container-helper/main.go",
     "engine/src/operations/uninstall.ts",
     "engine/src/subsystems/host-proxy/run-directory.ts",
@@ -568,7 +574,11 @@ describe("CI selection", () => {
         "process-signal-tests-darwin",
         "perf-budget-linux-x64",
       ];
-      const providers = [...runtime, "provider-integration-linux-x64-runner"];
+      const providers = [
+        ...runtime,
+        "provider-integration-linux-x64-runner",
+        "php-extension-builds-linux-x64",
+      ];
       // Linux arm64 guide scenarios run for architecture-sensitive changes or in the merge queue.
       const linuxArm64Guides = ["container-helper-arm64", "guide-scenarios-linux-arm64"];
       const windowsApp = [
@@ -699,7 +709,9 @@ describe("CI selection", () => {
                 name: Schema.optional(Schema.String),
                 run: Schema.optional(Schema.String),
                 if: Schema.optional(Schema.String),
-                "timeout-minutes": Schema.optional(Schema.Number),
+                "timeout-minutes": Schema.optional(
+                  Schema.Union([Schema.Number, Schema.String.check(Schema.isPattern(/^\$\{\{.+\}\}$/u))]),
+                ),
               }),
             ),
           }),
@@ -773,6 +785,7 @@ describe("platform build path selection", () => {
     "engine/src/install/swap-file.ts",
     "engine/src/install/windows-file.ts",
     "engine/src/runtime/libc.ts",
+    "engine/src/runtime/windows-program-lookup.ts",
     "engine/src/scratch-app/backup-exclusion.ts",
     "git/src/bundle.ts",
     "git/src/git-file-states.ts",

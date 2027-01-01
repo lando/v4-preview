@@ -1,12 +1,13 @@
 import { canonicalJson, sha256Hex } from "@lando/sdk/digest";
 import { GlobalAppError } from "@lando/sdk/errors";
-import { StateStore } from "@lando/sdk/services";
+import { RuntimeProviderRegistry, StateStore } from "@lando/sdk/services";
 import { Effect } from "effect";
 
+import { installAndLoadGlobalPlan } from "./catalog.ts";
 import { readGlobalPolicy } from "./enablement.ts";
 
 /** Verify saved intent directly: a nested command can save policy before generation fails. */
-export const captureGlobalStartupAdmission = Effect.fn("GlobalApp.captureStartupAdmission")(function* () {
+const captureGlobalStartupAdmission = Effect.fn("GlobalApp.captureStartupAdmission")(function* () {
   const store = yield* StateStore;
   const expected = sha256Hex(canonicalJson(yield* readGlobalPolicy()));
   return Effect.gen(function* () {
@@ -21,4 +22,15 @@ export const captureGlobalStartupAdmission = Effect.fn("GlobalApp.captureStartup
         }),
       );
   }).pipe(Effect.provideService(StateStore, store));
+});
+
+// Cold ensure and explicit activation share the policy snapshot that belongs to the
+// installed plan. In particular, restart must not take a new snapshot after stop hooks.
+export const loadGlobalActivation = Effect.fn("GlobalApp.loadActivation")(function* (
+  services?: readonly string[],
+) {
+  const loaded = yield* installAndLoadGlobalPlan(services === undefined ? {} : { services });
+  const verifyAdmission = yield* captureGlobalStartupAdmission();
+  const selectProvider = Effect.flatMap(RuntimeProviderRegistry, (registry) => registry.select(loaded.plan));
+  return { loaded, verifyAdmission, selectProvider };
 });

@@ -28,6 +28,7 @@ import { PHP_SECURITY_SUPPORT_THROUGH, SUPPORTED_PHP_VERSIONS } from "./default-
 import { landoErrorPageFiles } from "./http-errors.ts";
 import { phpBaselineBuildStep } from "./php-baseline.ts";
 import { PHP_COMPOSER_CACHE } from "./php-composer-cache.ts";
+import { phpExtensionListFile } from "./php-composer-extension-hint.ts";
 import { phpComposerPackagesBuildStep, resolvePhpComposerPackages } from "./php-composer-packages.ts";
 import { phpExtensionsBuildStep, resolvePhpExtensions } from "./php-extensions.ts";
 import { PHP_COMPOSER_STEP_ID, phpPrerequisiteBuildSteps, resolvePhpComposer } from "./php-prerequisites.ts";
@@ -81,6 +82,7 @@ const applyPhpFeature = (ctx: ServiceFeatureContext): void => {
     ctx.addStorage({ store, target, readOnly }, { owner: "each-writer" });
     // The Composer launcher gives each writer its own directory below this root.
     if (service.environment?.COMPOSER_CACHE_DIR === undefined) ctx.addEnv("COMPOSER_CACHE_DIR", target);
+    addInlineFileMounts(ctx, [phpExtensionListFile(version)]);
   }
   if (stock) {
     ctx.addBuildStep(phpBaselineBuildStep());

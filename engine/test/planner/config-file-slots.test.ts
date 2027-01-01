@@ -71,6 +71,18 @@ test("an edited php.ini replaces the container and keeps the image", async () =>
   expect((await planned({ type: "php:8.3" })).buildKey).toBe(before.buildKey);
 });
 
+test.each([{}, { image: "example/nginx:custom" }])(
+  "an edited nginx snippet replaces the container and keeps the image %j",
+  async (image) => {
+    const service = { type: "nginx", ...image, configFiles: { server: "server.conf" } };
+    const before = await planned(service);
+    await writeFile(join(root, "server.conf"), 'location = /ready { return 200 "ready"; }\n');
+    const after = await planned(service);
+    expect(after.buildKey).toBe(before.buildKey);
+    expect(after.container).not.toBe(before.container);
+  },
+);
+
 test("loads between the image's ini files and the files Lando and ini: write", async () => {
   const { targets } = await planned({
     type: "php:8.3",

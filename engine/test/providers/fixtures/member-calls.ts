@@ -76,7 +76,14 @@ export const memberCalls = {
   listArtifacts: (p) => p.listArtifacts({ labels: {} }),
   inspectAppliedFileSync: (p) => required(p.inspectAppliedFileSync)(plan),
   prepareFileSyncTargets: (p) => required(p.prepareFileSyncTargets)(plan),
-  quiesceRetainedFileSync: (p) => required(p.quiesceRetainedFileSync)(plan),
+  inspectRecordedFileSyncDisposal: (p) =>
+    required(p.inspectRecordedFileSyncDisposal)({ kind: "user", id: plan.id, root: plan.root }, [], false),
+  prepareRecordedFileSyncDisposal: (p) =>
+    required(p.prepareRecordedFileSyncDisposal)({
+      app: { kind: "user", id: plan.id, root: plan.root },
+      targets: [],
+    }),
+  quiesceRetainedFileSync: (p) => required(p.quiesceRetainedFileSync)({ plan, containers: "stop" }),
   disposeFileSyncTargets: (p) => required(p.disposeFileSyncTargets)(plan),
   previewApply: (p) => required(p.previewApply)(plan, { reconcile: false }),
   apply: (p) => p.apply(plan, { reconcile: true }),

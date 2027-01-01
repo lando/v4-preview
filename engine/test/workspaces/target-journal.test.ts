@@ -142,7 +142,19 @@ test.each(["checkout", "activate"] as const)(
     ),
 );
 
-test("a completed activation persists a dotted service and reports it after rereading the journal", () =>
+test.each([
+  ["per-container", { enforcement: "per-container" }, { enforcement: "per-container" }],
+  [
+    "advisory without a reason",
+    { enforcement: "advisory" },
+    { enforcement: "advisory", enforcementReason: "provider-unsupported" },
+  ],
+  [
+    "advisory with not-applied",
+    { enforcement: "advisory", enforcementReason: "not-applied" },
+    { enforcement: "advisory", enforcementReason: "not-applied" },
+  ],
+] as const)("rereads the persisted %s claim and dotted service", (_, claim, expected) =>
   check(
     Effect.gen(function* () {
       const h = yield* fixture();
@@ -154,7 +166,7 @@ test("a completed activation persists a dotted service and reports it after rere
             activated = true;
             return {
               step: "activate",
-              activation: { enforcement: "per-container", trust: "none-required", services: ["8.3"] },
+              activation: { ...claim, trust: "none-required", services: ["8.3"] },
             } as const;
           }),
         observe: () =>
@@ -174,10 +186,11 @@ test("a completed activation persists a dotted service and reports it after rere
       yield* target.mutate({ intent, digest: intentDigest(intent), origin: h.origin });
 
       expect(yield* target.status({ ...base, origin: h.origin })).toMatchObject({
-        workspace: { state: "running", services: ["8.3"] },
+        workspace: { state: "running", services: ["8.3"], claim: expected },
       });
     }),
-  ));
+  ),
+);
 
 test("a superseded create checkpoint does not constrain later workspace evidence", () =>
   check(

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import {
   LandofileAuthoringShape,
+  LandofileShape,
   getEditorJsonSchema,
   validationIssuesFromSchemaIssue,
 } from "@lando/sdk/schema";
@@ -366,3 +367,21 @@ test.each(["{{ docs }}", "${HOME}/site", "$INIT", "{{{{ literal", ["{{ docs }}",
     expect(Result.getOrUndefined(authoring)).toEqual(input);
   },
 );
+
+test.each([
+  [{ environment: { "": "value" } }, false],
+  [{ environment: { ["__proto__"]: "value" } }, false],
+  [{ labels: { "": "value" } }, false],
+  [{ labels: { ["__proto__"]: "value" } }, false],
+  [{ build: { args: { "": "value" } } }, false],
+  [{ build: { args: { ["__proto__"]: "value" } } }, false],
+  [{ build: { args: { "A=B": "value" } } }, false],
+  [{ environment: { A: "" }, labels: { bare: null }, build: { args: ["A=B=C", "EMPTY="] } }, true],
+  [{ environment: ["A="], labels: ["bare"], build: { args: { A: "B=C", EMPTY: "" } } }, true],
+] as const)("editor and effective load agree on assignment map names in %j", (service, accepted) => {
+  const input = { name: "assignment-maps", services: { web: { image: "alpine", ...service } } };
+  const strict = { onExcessProperty: "error", errors: "all" } as const;
+  expect(Result.isSuccess(Schema.decodeUnknownResult(editorAuthoring)(input, strict))).toBe(accepted);
+  expect(Result.isSuccess(Schema.decodeUnknownResult(LandofileAuthoringShape)(input, strict))).toBe(accepted);
+  expect(Result.isSuccess(Schema.decodeUnknownResult(LandofileShape)(input, strict))).toBe(accepted);
+});

@@ -20,6 +20,37 @@ const reads = (...path: readonly (string | number)[]) =>
 
 export const cases: readonly GuideCase[] = [
   {
+    id: "authored-assignment-diagnostics",
+    reason: "Locate an invalid override entry and treat text from the environment as data.",
+    tags: ["lint"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const app = "name: shop\nservices:\n  web:\n    image: alpine\n    ";
+        yield* Effect.promise(() => Bun.write(file, `${app}environment: !override [BARE]\n`));
+        const entry = yield* context.runCli("lando app:config:lint --format=json");
+        expect(JSON.parse(entry.stdout).result.violations).toMatchObject([
+          {
+            path: ["services", "web", "environment", 0],
+            reason: "environment.bare-entry",
+            line: 5,
+            column: 29,
+            scopes: ["fragment", "effective"],
+          },
+        ]);
+        yield* Effect.promise(() => Bun.write(file, `${app}init: "{{ env.LANDO_INIT_DATA }}"\n`));
+        const data = yield* context.runCli("lando app:config:lint --format=json", {
+          env: { LANDO_INIT_DATA: "{{ app.name }}" },
+        });
+        const { violations } = JSON.parse(data.stdout).result;
+        expect(violations).toMatchObject([
+          { path: ["services", "web", "init"], message: expect.stringContaining("Expected true, false") },
+        ]);
+        expect(violations[0].suggestion).toBeUndefined();
+      }),
+  },
+  {
     id: "disabled-task-input",
     reason: "A disabled task refuses the step whatever its input, so lint and refresh report only that.",
     tags: ["lint"],

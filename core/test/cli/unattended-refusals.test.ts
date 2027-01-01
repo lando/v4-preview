@@ -8,6 +8,7 @@ import { ConfirmationPrompt } from "@lando/engine/operations/confirmation-prompt
 import { globalStart } from "@lando/engine/operations/global-start";
 import { startApp } from "@lando/engine/operations/start";
 import { makePluginTrustStore } from "@lando/engine/plugins/trust-store";
+import { WorkspaceListResultSchema } from "@lando/engine/workspaces/local";
 import type { CommandConfirmationError } from "@lando/sdk/errors";
 import { AbsolutePath, AppId, ProviderId } from "@lando/sdk/schema";
 import {
@@ -19,17 +20,19 @@ import {
   PluginTrustStore,
   ProcessRunner,
   RemoteSource,
+  RuntimeCwd,
   RuntimeProvider,
   RuntimeProviderRegistry,
 } from "@lando/sdk/services";
 import { TestRuntimeProvider, makeTestRuntimeProviderRegistry } from "@lando/sdk/test";
-import { DateTime, Effect, Exit, Layer, Scope } from "effect";
+import { DateTime, Effect, Exit, Layer, Schema, Scope } from "effect";
 import { compiledCommandInputFromArgv } from "../../src/cli/command-input.ts";
 import { appConfigMigrateOptionsFromInput } from "../../src/cli/command-specs/app-config.ts";
 import { confirmationFacts } from "../../src/cli/destructive-policy.ts";
 import { CliInvocation } from "../../src/runtime/invocation-context.ts";
 import { makeTestInteractionService } from "../../src/testing/interaction.ts";
 import { builtInSpec, loadedBuiltIns } from "../_support/built-in-specs.ts";
+import { runFixtureGit } from "../_support/git-repository.ts";
 import * as TestLandofile from "../_support/landofile-layer.ts";
 import { appConfigMigrateWithOwnerOnlyFileAccess } from "../_support/private-file-access.ts";
 import { processRunnerFor } from "../_support/process-runner.ts";
@@ -41,6 +44,7 @@ import {
   checkpointLabel,
   linkedPath,
   prepareRecoveryRefusals,
+  standaloneId,
 } from "./fixtures/recovery-refusals.ts";
 import { makePoweroffFixture } from "./poweroff-support.ts";
 
@@ -233,6 +237,32 @@ const configMigrate = async (): Promise<Prepared> => {
   };
 };
 
+const workspaceRemove = async (): Promise<Prepared> => {
+  const root = await realpath(await mkdtemp(join(directory, "workspace-")));
+  await runFixtureGit(root, ["init", "--quiet", "--initial-branch=main"]);
+  await Bun.write(
+    join(root, ".lando.yml"),
+    // The applied plan has to name the provider that reports the app, as it does for real.
+    "name: shop\nprovider: test\nrouter:\n  enabled: false\nservices:\n  web:\n    type: compose\n    image: alpine\n",
+  );
+  await runFixtureGit(root, ["add", ".lando.yml"]);
+  await runFixtureGit(root, ["commit", "--quiet", "--no-gpg-sign", "-m", "Add app"]);
+  const project = { ...app, root, host: { ...app.host, cwd: root } };
+  const inProject = (id: string, input: unknown) =>
+    atApp(project, specRun(id, input).pipe(Effect.provideService(RuntimeCwd, root))) as Runnable;
+  const command = (id: string, argv: readonly string[]) =>
+    inProject(id, compiledCommandInputFromArgv(id, argv));
+  await Effect.runPromise(command("apps:workspace:create", ["spike", "--cpus=0.125", "--memory=256MiB"]));
+  return {
+    run: (input) => inProject("apps:workspace:remove", input),
+    // Looking at a workspace records when that was, and the commit it saw.
+    state: async () =>
+      Schema.decodeUnknownSync(WorkspaceListResultSchema)(
+        await Effect.runPromise(command("apps:workspace:list", [])),
+      ).workspaces.map(({ observedAt: _at, headCommit: _head, ...workspace }) => workspace),
+  };
+};
+
 const commands: Readonly<
   Record<
     string,
@@ -331,6 +361,15 @@ const commands: Readonly<
     steps: ["Stop running Lando apps.", "Delete scratch app try and its data."],
     prepare: poweroff,
   },
+  "apps:workspace:remove": {
+    argv: ["spike"],
+    steps: [
+      "Stop workspace spike.",
+      "Bring the commits of workspace spike into this project.",
+      "Delete the folder of workspace spike.",
+    ],
+    prepare: workspaceRemove,
+  },
   "meta:global:destroy": {
     argv: ["--purge"],
     steps: [
@@ -346,6 +385,14 @@ const commands: Readonly<
     prepare: () => inApp("meta:global:rebuild"),
   },
   "meta:plugin:remove": { argv: ["@acme/plugin-demo"], steps: [/./u], prepare: pluginRemove },
+  "meta:snapshots:forget": {
+    argv: [standaloneId, "--store", "files"],
+    steps: [/./u],
+    prepare: async () => {
+      await recovery.prepareStandalone();
+      return checkpoint("meta:snapshots:forget");
+    },
+  },
   "meta:snapshots:gc": { argv: ["--prune"], steps: [/./u], prepare: snapshotsGc },
 };
 
@@ -460,3 +507,34 @@ test("app:rebuild with named services lists each one and the services they depen
   });
   expect(after).toEqual(before);
 });
+
+test.each(["--dry-run", "--yes"])(
+  "meta:snapshots:forget %s targets only the selected record",
+  async (flag) => {
+    const { result, asked, before, after } = await invoke("meta:snapshots:forget", {
+      argv: [flag, "--format=json"],
+      answer: false,
+    });
+    const { owner, store, digest } = recovery.standalone;
+    expect(asked).toEqual([]);
+    expect(result).toMatchObject({
+      _tag: "Success",
+      success: {
+        id: standaloneId,
+        store: store.store,
+        ownerKey: owner.ownerKey,
+        digest,
+        forgotten: flag === "--yes",
+        imageStatus: "unknown",
+      },
+    });
+    if (flag === "--dry-run") expect(after).toEqual(before);
+    else {
+      const remaining = await recovery.checkpointState();
+      expect(remaining.snapshots.some((entry) => entry.id === standaloneId)).toBe(false);
+      expect(remaining.checkpoints.checkpoints.map(({ id }) => id)).toEqual([checkpointId]);
+      expect(remaining.snapshots.map(({ checkpointRefs }) => checkpointRefs)).toEqual([[checkpointId]]);
+    }
+  },
+  30_000,
+);

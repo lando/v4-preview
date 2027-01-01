@@ -3,7 +3,11 @@ import type { EventEmitter } from "node:events";
 import { resolve } from "node:path";
 
 import { valueAfter } from "./_acceptance-harness.ts";
-import { evaluateWorkflowPerformanceReport } from "./workflow-performance-report.ts";
+import {
+  type WorkflowPerformanceFailure,
+  decodeWorkflowPerformanceReport,
+  evaluateWorkflowPerformanceReport,
+} from "./workflow-performance-report.ts";
 import { runWorkflowPerformance } from "./workflow-performance-runner.ts";
 
 type CliOptions = {
@@ -89,7 +93,36 @@ const parseOptions = (args: readonly string[]): CliOptions => {
   };
 };
 
+const describeFailure = (failure: WorkflowPerformanceFailure): string => {
+  const message = `${failure.sample} failed at ${failure.step} with exit code ${failure.exitCode}`;
+  const error = failure.commandFailure;
+  if (error === undefined) return message;
+  const identity = [error._tag, error.cause, error.reason, error.status, error.smokeOperation];
+  return `${message} (${identity.filter((field) => field !== undefined).join(" / ")})`;
+};
+
+// The automation issue quotes the final enforcement step, long after the original annotations.
+// Repeat one failure per lane there. Never print a decode error containing untrusted report data.
+const summarizeFailures = async (path: string) => {
+  try {
+    const report = decodeWorkflowPerformanceReport(await Bun.file(path).json());
+    const evaluation = evaluateWorkflowPerformanceReport(report);
+    if (evaluation.exitCode !== 0 && evaluation.failures.length === 0)
+      process.stdout.write(`${evaluation.reason} (report status ${report.status ?? "completed"})\n`);
+    const seen = new Set<string>();
+    for (const failure of evaluation.failures) {
+      if (seen.has(failure.lane)) continue;
+      seen.add(failure.lane);
+      process.stdout.write(`${describeFailure(failure)}\n`);
+    }
+  } catch {
+    process.stderr.write("Workflow performance report unavailable or invalid.\n");
+    process.exitCode = 1;
+  }
+};
+
 const main = async (args: readonly string[]): Promise<void> => {
+  if (args[0] === "--summarize-failures") return summarizeFailures(required(args, "--summarize-failures"));
   const options = parseOptions(args);
   const controller = new AbortController();
   const interrupt = () => controller.abort();
@@ -105,7 +138,7 @@ const main = async (args: readonly string[]): Promise<void> => {
   if (process.env.GITHUB_ACTIONS === "true") {
     for (const failure of evaluation.failures)
       process.stdout.write(
-        `::error title=workflow-performance ${failure.lane}::${failure.sample} failed at ${failure.step} with exit code ${String(failure.exitCode)}\n`,
+        `::error title=workflow-performance ${failure.lane}::${describeFailure(failure)}\n`,
       );
     if (evaluation.exitCode !== 0 && evaluation.failures.length === 0)
       process.stdout.write(

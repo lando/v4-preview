@@ -13,7 +13,9 @@ For a CLI command, SSH peer, or agent tool on the Workspaces controller in [`eng
 
 - Retry with the stored request ID and machine. Never mint a new request to learn what happened.
 - `pendingRequests` on a client list row names every request still `unknown` or `unfinished` as `{ requestId, method }`, oldest first. It includes fenced-off `unknown` requests and is `[]` when none exist; the client derives it on each list.
-- Status without a request ID, and an `inspect` action, address the latest unsettled request, not an earlier one. Keep a removal's ID to reach an unfinished removal after a later stop also lost its reply.
+- The client defaults to the latest unsettled request. Local `workspace:status` prefers an unfinished removal that the target still owns, even if a later stop is waiting. Use `--request` to inspect a specific request.
+- When the workspace folder is missing or replaced, list and status point to `lando workspace:remove <name>`. Listing leaves both records untouched. An interrupted removal may have moved the folder itself, so its recovery instructions take priority.
+- If commits cannot be brought home, removal can suggest moving the entire stopped workspace aside. Keep that directory until you have recovered your work. Stash positions change on a push, so a command that deletes by position can discard a different stash by the time someone runs it.
 - A create receipt can omit `workspace`; keep the name, drop the request from `pendingRequests`, and leave state `pending` until status reports a snapshot. Do not infer `running` from the receipt.
 - Status omits `headCommit` when it cannot read the workspace repository, such as during an unfinished create or removal. Treat that as unreadable, not moved or gone.
 - A failed `hello` proves `undelivered` only when the client can rule out every other send. On a retry it says nothing about the earlier attempt. After an explicit forget during dispatch, a failed `hello` leaves delivery `unknown` unless stronger evidence, such as an `unfinished` checkpoint, exists. A late reply never brings a forgotten workspace back.
@@ -26,9 +28,9 @@ A receipt's `next` array lists alternatives. Show them as choices and let the ca
 | --- | --- |
 | `inspect` | Changes nothing on the target, such as `workspace:status`. The client saves what it observes. |
 | `resume` | Sends the same stored request to the same machine. `flags.request` carries the request ID. |
-| `supersede` | Sends a new request, such as a stop. Once accepted, the earlier request answers `stale` instead of resuming. |
+| `supersede` | Sends a new request, such as a stop or a start. Once accepted, the earlier request answers `stale` instead of resuming. |
 
-Show only the actions the receipt lists, and do not invent one. The controller drops `resume` for a create or start under a revoked offer. A stop or remove can still resume there. Accepting a superseding stop does not release the claim until the target proves the app stopped.
+Show only the actions the receipt lists, and do not invent one. A `create` or `start` checkpoint on a `partial` workspace that has a checkout also lists a superseding `start` that finishes it while its offer is active. The controller drops `resume` for a create or start under a revoked offer, and the superseding `start` with it; a stop or remove can still resume there, and a superseding `stop` stays while the claim is held. Accepting a superseding stop does not release the claim until the target proves the app stopped.
 
 The client saves an explicit `revoked` denial for the target installation and frozen offer generation, whatever the machine alias; do not infer revocation from a missing `resume`. The client may narrow the target's choices but cannot add to them, and may suggest its own actions only when the target has no record of the request and lists none. An empty list on a checkpoint stays empty.
 

@@ -124,14 +124,14 @@ test.each([
     });
     attempted = false;
     expect(yield* host.target.status({ ...intent, origin: host.origin })).toMatchObject({
-      workspace: { state: "creating", claim: { cpus: 2 } },
+      workspace: { state: "partial", claim: { cpus: 2 } },
       pending: { delivery: "unfinished", completed },
     });
   }).pipe(Effect.scoped, Effect.runPromise),
 );
 
 test.each(["observation", "settlement"] as const)(
-  "an admitted quiescent stop retains the receipt when storage fails during %s",
+  "a repeated stop retains the receipt when storage fails during %s",
   (stage) =>
     Effect.gen(function* () {
       const storage = new StateStoreError({
@@ -173,13 +173,13 @@ test.each(["observation", "settlement"] as const)(
       expect(outcome.workspaceReceipt).toMatchObject({
         requestId: intent.requestId,
         delivery: "unfinished",
-        completed: [],
+        completed: ["stop"],
         next: [{ kind: "inspect" }],
       });
       fault = undefined;
       expect(yield* host.target.status({ ...intent, origin: host.origin })).toMatchObject({
-        workspace: { state: "stopping" },
-        pending: { delivery: "unfinished", completed: [] },
+        workspace: { state: "partial" },
+        pending: { delivery: "unfinished", completed: ["stop"] },
       });
     }).pipe(Effect.scoped, Effect.runPromise),
 );

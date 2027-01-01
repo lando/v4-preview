@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node
 import { tmpdir } from "node:os";
 import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { npmIsUsable } from "./fixtures/npm.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../..");
 const mirrorScriptUrl = pathToFileURL(resolve(repoRoot, "scripts/mirror-schema-artifacts.ts"));
@@ -18,23 +19,6 @@ interface NpmPackResult {
 }
 
 const loadSchemaMirror = async (): Promise<SchemaMirrorModule> => import(mirrorScriptUrl.href);
-
-/**
- * The pack test shells out to whatever `npm` is first on PATH. A missing or
- * broken npm is a host prerequisite failure, not a Lando defect, so probe it
- * and skip rather than fail (CI images ship a working npm and still run it).
- */
-const npmIsUsable = (): boolean => {
-  try {
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    const probe = Bun.spawnSync([npm, "--version"], { stdout: "pipe", stderr: "pipe" });
-    // --workspace needs npm 7+; older or broken npm is the host failure this skips.
-    const major = Number.parseInt(probe.stdout.toString().trim().split(".")[0] ?? "", 10);
-    return probe.exitCode === 0 && major >= 7;
-  } catch {
-    return false;
-  }
-};
 
 const generateSchemaArtifacts = (): void => {
   const generated = Bun.spawnSync([process.execPath, generatorPath], {

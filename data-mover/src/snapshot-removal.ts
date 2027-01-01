@@ -10,17 +10,24 @@ import {
 } from "@lando/sdk/schema";
 import type { RuntimeProviderShape } from "@lando/sdk/services";
 import { Context, DateTime, Effect, Schema } from "effect";
+import { nativeEvidence } from "./checkpoint-native.ts";
 import { liveCheckpointRefs } from "./checkpoint-store.ts";
 import { recoveryJournal } from "./recovery-journal.ts";
+import { verifyRecoveryIntent } from "./recovery-native.ts";
 import { archiveEvidence } from "./recovery-owner.ts";
 import {
+  ExpectedSnapshotSidecar,
   type SnapshotPersistence,
   SnapshotSidecar,
+  checkpointReceipt,
   findSnapshotInfo,
+  hasCheckpointReceipt,
   listSnapshotInfos,
   openSnapshot,
+  pendingNativeRemoval,
   removeEmptySnapshotDirectories,
   removeSnapshotArchive,
+  unboundCheckpointMember,
 } from "./snapshot-catalog.ts";
 import { type SnapshotLocks, withSnapshotLocks } from "./snapshot-lock.ts";
 import { snapshotArchivePath, stateFailure } from "./snapshot-paths.ts";
@@ -120,23 +127,55 @@ export function removeCatalogSnapshot(
   handle: SnapshotHandle,
   policy?: Prune,
 ) {
-  const remove = withSnapshotLocks(persistence.stateStore, [handle], () =>
+  const remove = withSnapshotLocks(persistence.stateStore, [handle], (locks) =>
     Effect.gen(function* () {
       const info = yield* findSnapshotInfo(persistence, handle);
+      const expected = yield* ExpectedSnapshotSidecar;
+      if (expected === null || (expected !== undefined && !sameSidecar(info, expected)))
+        return yield* Effect.fail(stateFailure("verify-sidecar", info.id));
       const { pins, holds } = yield* recoveryJournal(persistence, handle.ownerKey);
       const refs = yield* liveCheckpointRefs(persistence, info, pins);
       const bucket = yield* openSnapshot(persistence, handle);
       const held = holds(handle);
+      if (policy?.prune && (held || (yield* pendingNativeRemoval(persistence, info)))) return false;
+      const archive = yield* snapshotArchivePath(persistence.paths, info);
+      const receipt = yield* hasCheckpointReceipt(persistence, info);
+      let cleanup = info;
+      if (!held && info.nativeRemovalProof && !receipt) {
+        // Only an independently prepared owner purge can follow a released GC hold.
+        if (
+          !info.native ||
+          !persistence.providerRegistry ||
+          refs.length > 0 ||
+          (yield* PreparedSnapshotOwner) !== info.native.provider
+        )
+          return yield* Effect.fail(stateFailure("verify-sidecar", info.id));
+        const confirmedNative = yield* verifyRecoveryIntent(persistence, persistence.providerRegistry, info);
+        const check = Effect.gen(function* () {
+          const journal = yield* recoveryJournal(persistence, handle.ownerKey);
+          if (journal.holds(handle) || (yield* liveCheckpointRefs(persistence, info, journal.pins)).length)
+            return yield* Effect.fail(stateFailure("verify-sidecar", info.id));
+        });
+        yield* removeLockedSnapshot(persistence, locks, {
+          info,
+          confirmedNative,
+          check,
+          archives: new Map(),
+        });
+        return true;
+      }
       if (held || refs.length > 0) {
         // Retiring one of several checkpoints prunes only its stale pin, not the shared archive.
-        if (refs.length > 0 && refs.length !== info.checkpointRefs?.length)
+        if (!held && !receipt && refs.length > 0 && refs.length !== info.checkpointRefs?.length)
           yield* bucket
-            .mutate(() =>
-              Effect.succeed({
-                _tag: "Set",
-                value: { ...info, checkpointRefs: refs },
-                result: undefined,
-              }),
+            .mutate((current) =>
+              current !== null && sameSidecar(current, info)
+                ? Effect.succeed({
+                    _tag: "Set",
+                    value: { ...info, checkpointRefs: refs },
+                    result: undefined,
+                  } as const)
+                : Effect.fail(stateFailure("verify-sidecar", info.id)),
             )
             .pipe(mapFailures((cause) => stateFailure("checkpoint-unpin", cause)));
         if (policy?.prune) return false;
@@ -152,8 +191,7 @@ export function removeCatalogSnapshot(
           }),
         );
       }
-      const archive = yield* snapshotArchivePath(persistence.paths, info);
-      if (info.native !== undefined) {
+      if (info.native !== undefined && !receipt) {
         let native = info.native;
         const recordingId = native.provider;
         const failure = (cause: unknown) =>
@@ -181,19 +219,81 @@ export function removeCatalogSnapshot(
           }
           const observed = yield* recording.inspectVolumeSnapshot(native).pipe(mapFailures(failure));
           if (observed.status !== "present")
-            return yield* Effect.fail(failure("The original snapshot engine could not be established."));
+            return yield* new DataTransferError({
+              operation: "removeVolumeSnapshot",
+              message: `Snapshot ${info.id} is missing on this engine. Its original engine is unknown.`,
+              remediation:
+                "Keep the record if you need the data. If you no longer need a standalone snapshot, review `lando snapshots:forget ID --store STORE --dry-run` in its app folder. Forgetting releases image protection.",
+            });
           native = { ...native, engine: observed.engine };
           // A retry after an interrupted DELETE can prove absence only on this engine.
-          yield* bucket
-            .set({ ...info, native })
-            .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
+          cleanup = { ...info, native };
+          yield* bucket.set(cleanup).pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
         }
-        yield* Effect.scoped(
-          recording.removeVolumeSnapshot(native, runtimeReady ? { startRuntime: false } : undefined),
+        const remove = Effect.suspend(() =>
+          Effect.scoped(
+            recording.removeVolumeSnapshot(native, runtimeReady ? { startRuntime: false } : undefined),
+          ),
         ).pipe(mapFailures(failure));
+        if (unboundCheckpointMember(info)) {
+          // Preflight and deletion can select different adapters. Require unique positive
+          // evidence from the deleting adapter under the member lock, even for direct removal.
+          const proof = yield* checkpointReceipt(persistence, info);
+          const observed = yield* nativeEvidence(info, native, () =>
+            Effect.succeed({
+              provider: recording,
+              prepare: runtimeReady ? Effect.void : (recording.ensureReady ?? Effect.void),
+            }),
+          ).pipe(mapFailures(failure));
+          if (observed?.status !== "present")
+            return yield* Effect.fail(
+              failure("No unique matching unbound snapshot on the recording provider."),
+            );
+          // A listing may take time. Recheck the sidecar and do not start a different runtime after the probe.
+          const current = yield* findSnapshotInfo(persistence, handle);
+          if (!sameSidecar(current, info)) return yield* Effect.fail(stateFailure("verify-sidecar", info.id));
+          runtimeReady = true;
+          if (observed.engine !== undefined) {
+            // A stale pin without a journal can come from an abandoned capture. Bind
+            // its inspection just like preflight, but never switch a pending deletion.
+            if (expected !== undefined || (yield* pendingNativeRemoval(persistence, info)))
+              return yield* Effect.fail(failure("The recording provider changed during retirement."));
+            native = { ...native, engine: observed.engine };
+            yield* bucket
+              .mutate((current) =>
+                current !== null && sameSidecar(current, info)
+                  ? Effect.succeed({ _tag: "Set", value: { ...info, native }, result: undefined } as const)
+                  : Effect.fail(stateFailure("verify-sidecar", info.id)),
+              )
+              .pipe(mapFailures((cause) => stateFailure("bind-snapshot", cause)));
+            cleanup = { ...info, native };
+            yield* remove;
+          } else {
+            const confirmed = { ...info, nativeRemovalProof: proof };
+            const save = bucket
+              .mutate((current) =>
+                current !== null && sameSidecar(current, info)
+                  ? Effect.succeed({ _tag: "Set", value: confirmed, result: undefined } as const)
+                  : Effect.fail(stateFailure("verify-sidecar", info.id)),
+              )
+              .pipe(mapFailures((cause) => stateFailure("confirm-removal", cause)));
+            yield* Effect.uninterruptibleMask((restore) => restore(remove).pipe(Effect.andThen(save)));
+            cleanup = confirmed;
+          }
+        } else yield* remove;
       }
-      yield* removeSnapshotArchive(archive);
-      yield* bucket.remove.pipe(mapFailures((cause) => stateFailure("remove-sidecar", cause)));
+      if (info.native) {
+        yield* bucket
+          .mutate((current) =>
+            current !== null && sameSidecar(current, cleanup)
+              ? Effect.succeed({ _tag: "Remove", result: undefined } as const)
+              : Effect.fail(stateFailure("verify-sidecar", info.id)),
+          )
+          .pipe(mapFailures((cause) => stateFailure("remove-sidecar", cause)));
+      } else {
+        yield* removeSnapshotArchive(archive);
+        yield* bucket.remove.pipe(mapFailures((cause) => stateFailure("remove-sidecar", cause)));
+      }
       yield* removeEmptySnapshotDirectories(persistence, info);
       return true;
     }),

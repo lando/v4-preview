@@ -11,7 +11,7 @@ One command adds a `git worktree` so you can run a feature branch alongside your
 
 **Run only code you trust in a linked worktree.** Linked worktrees share the main checkout's Git repository, including its configuration and hooks. A container with write access to those files can change what Git does when you later run it in the main checkout.
 
-Use a standalone clone if you need separate Git metadata. Neither a worktree nor a clone is a security sandbox.
+Use a standalone clone if you need separate Git metadata. Each clone has its own stash list. In linked worktrees, adding a stash from any checkout renumbers the entries for all of them. Check the contents before dropping a stash, even if you copied its position a moment ago. Neither a worktree nor a clone is a security sandbox.
 
 You need Lando 4 with a ready provider and Git on your `PATH`. The default provider is `lando` (managed Podman).
 
@@ -66,6 +66,8 @@ These flags change what `worktree:create` sets up:
 Lando checks the commit it will check out before adding a branch or folder. If the branch already exists and you omit `--from-ref`, that's the branch's tip, not necessarily your current commit. Choose a commit with a Landofile at the root and without a tracked `.lando.local.yml` or `.lando.local.ts`. An uncommitted Landofile in `shop` won't travel with the branch.
 
 If the destination is already a linked worktree, Lando won't adopt it automatically. [Check the folder and adopt it explicitly](#adopt-a-worktree-you-already-added). Other nonempty folders and paths inside `.git` fail with `AppWorktreeError`.
+
+Lando refuses to create a worktree from a repository cloned with `--shared` or `--reference`, because that repository reads objects from another repository. Run `git repack -a -d` there, or add the worktree with Git and [adopt it](#adopt-a-worktree-you-already-added).
 
 ### Inspect the generated worktree settings
 
@@ -172,6 +174,8 @@ For `--seed-data`, keep the main app running, then run this from `shop`:
 ```sh
 lando worktree:create feature --seed-data --start
 ```
+
+If a source database is stopped, Lando leaves the worktree [staged](#retry-an-interrupted-create) before building the target. Run `lando start` in the main checkout and repeat the same `worktree:create` command. Lando checks the databases again after the build, before writing data.
 
 Lando fills the worktree's fresh data stores before anything else in the worktree writes to them. Both apps must use the same provider. Lando copies a running database with a logical dump, the way [`db:seed --from-path`](./db-import-export.mdx#seed-a-fresh-database) does. The database families must match: MySQL can't seed MariaDB, for example. SQL Server and SQLite don't support `--seed-data`.
 
@@ -290,6 +294,9 @@ Lando checks the worktree before it touches anything. The command stops with `Ap
 - Commits that aren't merged into the main checkout's current commit.
 - Files Git ignores, such as a `.env` or an uploads folder. Git doesn't have them, so deleting the folder deletes the only copy.
 - A submodule that has been checked out, which can hold its own unpushed commits.
+- A repository cloned with `--shared` or `--reference`. Run `git repack -a -d` there, or pass `--force` to remove the checkout anyway.
+- An unfinished merge, rebase, cherry-pick, revert, or bisect.
+- A file behind a checkout filter other than Git LFS, such as git-crypt. Lando does not run that filter: check the files with `git status`, then pass `--force`.
 
 The one file Lando removes without asking is the `.lando.local.yml` it wrote, as long as it's untracked and you haven't changed it. If you edited it, it counts like any other ignored file.
 
@@ -309,7 +316,7 @@ Look at what the steps left in the folder and commit, move, or delete it. Then r
 lando worktree:destroy feature --remove-git-worktree
 ```
 
-Lando checks the folder once more after the app is gone, right before it removes the folder. If another program added or changed a file in between, the command stops with `AppWorktreeError` and keeps the folder and every file in it. This refusal comes late: the app is already torn down, along with whatever `--volumes` or `--purge` deleted. Keep or commit the new files and run the command again.
+Lando moves the folder aside and checks it once more after the app is gone. If another program added or changed a file in between, the command moves the folder back, stops with `AppWorktreeError`, and keeps every file in it. After that check passes, Lando removes the worktree record and the folder. If the folder cannot be moved back, the error names where the files are. This refusal comes late: the app is already torn down, along with whatever `--volumes` or `--purge` deleted. Keep or commit the new files and run the command again.
 
 Your confirmation covers only the checkout you reviewed. If someone replaces the folder or registers a new worktree at the same path, Lando stops rather than deleting the replacement, even with `--force`. Check `lando worktree:list` before you try again.
 
@@ -325,7 +332,7 @@ Each flag removes one more thing:
 
 With `--format=json`, check `result.outcome` for the app and `result.removedGitWorktree` for the folder. If you never started the app, the outcome can be `unchanged` even when Git removed the folder. `dataVolumesRemoved` tells you whether Lando removed at least one data volume, and `snapshotsRemoved` counts the snapshots it deleted. Check `skipped` for resources Lando left in place and why.
 
-`--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
+`--force` doesn't answer the confirmation prompt. Only `--yes` does. It doesn't get past the other refusals either. A worktree you locked with `git worktree lock`, one whose Git record is stale with no removal folder to restore, and one that contains another worktree are refused with or without `--force`. Unlock, repair, or move them with Git first. If an interrupted removal left the checkout in its hidden removal folder and Git still lists the worktree, retrying `worktree:destroy --remove-git-worktree` restores the folder before confirmation and continues; otherwise the error names the folder holding the files. The name is the one you gave `worktree:create`, the app name, or the worktree's exact path. A partial name never matches.
 
 `worktree:destroy` never works on the main checkout, with or without `--force`. To tear down the main app, run `lando destroy` in it. It also won't remove the folder you're standing in, which is why you run it from another checkout.
 
@@ -361,6 +368,20 @@ Lando keeps the newest image it built for each service for up to seven days. For
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"app\":\\s*\"shop-feature\"" } }} />
       <Verify command="lando app:config --format=json" expect={{ stdout: { regex: "\"DB_NAME\":\\s*\"\\{\\{ services\\.database\\.creds\\.database \\}\\}\"" } }} />
     </Step>
+    <Hidden reason="A shared clone refuses worktree creation, and a worktree added with Git can be adopted">
+      <Step name="shared-clone-adoption">
+        <Run command={`lando app:config:set tooling.shared-clone '{"service":":host","cmds":["git init -b main","git config user.name Guide","git config user.email guide@example.invalid","git add .","git commit -m Initial","git clone --shared . ../shared-clone"]}' --type json`} />
+        <Run command={`lando app:config:set tooling.shared-worktree '{"service":":host","cmds":["git worktree add ../shared-adopted -b shared-adopted"]}' --type json`} />
+        <Run command="lando app:trust --format=json" />
+        <Run command="lando shared-clone" />
+        <Run command="lando app:config --format=json" enter="../shared-clone" />
+        <Run command="lando app:trust --format=json" />
+        <Verify command="lando --format=json worktree:create shared" expectExit={1} expect={{ stdout: { regex: "\"reason\":\\s*\"unsupported-layout\"" } }} />
+        <Run command="lando shared-worktree" />
+        <Run command="lando --format=json worktree:create shared-adopted --adopt --path ../shared-adopted" />
+        <Run command="lando --format=json worktree:list" enter="../shop-feature" />
+      </Step>
+    </Hidden>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />
@@ -381,6 +402,19 @@ Lando keeps the newest image it built for each service for up to seven days. For
         <Verify file="shop-feature-named/.lando.yml" expect={{ regex: "^name: shop\\n" }} />
       </Step>
     </Hidden>
+    <Step name="cleanup">
+      <Cleanup />
+      <Run command="lando destroy -y" />
+    </Step>
+  </Scenario>
+
+  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace override disables the host proxy and reports why, including for a checkout used to export a patch.">
+    <Step name="scaffold">
+      <UseFixture name="shop-workspace" />
+    </Step>
+    <Step name="confirm-host-proxy-state">
+      <Verify command="lando info --format=json --jq '.result.hostProxy'" expect={{ stdout: "{\"runLando\":{\"availability\":\"unavailable\",\"reason\":\"The app is a workspace; host-proxy runLando is disabled.\"}}\n" }} />
+    </Step>
     <Step name="cleanup">
       <Cleanup />
       <Run command="lando destroy -y" />

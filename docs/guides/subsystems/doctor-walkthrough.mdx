@@ -513,8 +513,9 @@ If the report says Lando cannot remove a provider's file-sync copies of a delete
 app yet, run `lando apps:gc --prune` without `--volumes`. Lando cleans up everything
 else selected by your flags and keeps data volumes, file-sync copies, and their
 ownership journals. Those copies keep appearing in doctor. Requesting `--volumes`
-for that root fails before deletion and tells you to rerun without it. This includes
-prepared file-sync targets on the bundled Windows provider.
+for that root fails before deletion and tells you to rerun without it. On Windows, the managed
+provider checks [which copies belong to the deleted project](../cli/everyday-commands.mdx#clean-up-after-deleting-an-app-folder)
+before removing them.
 
 For roots whose copies can be removed, **`--volumes` deletes data volumes and file-sync copies of app files, which may
 hold the only surviving copy.** Drop that flag to keep them. When you're ready

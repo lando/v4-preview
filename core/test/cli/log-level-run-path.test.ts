@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { appPlanCachePath } from "@lando/engine/cache/paths";
 import { displayVersion } from "@lando/engine/version";
 import { CommandResultEnvelope } from "@lando/sdk/schema";
 import { Schema } from "effect";
@@ -50,11 +51,14 @@ const isolationEnv = (): Record<string, string | undefined> => {
   return env;
 };
 
-const runSourceCli = async (args: ReadonlyArray<string>): Promise<RunResult> => {
+const runSourceCli = async (
+  args: ReadonlyArray<string>,
+  options: { readonly cwd?: string; readonly env?: Record<string, string | undefined> } = {},
+): Promise<RunResult> => {
   const proc = Bun.spawn({
     cmd: [process.execPath, cliEntry, ...args],
-    cwd: repoRoot,
-    env: isolationEnv(),
+    cwd: options.cwd ?? repoRoot,
+    env: { ...isolationEnv(), ...options.env },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -107,6 +111,42 @@ describe("log-level run-path wiring", () => {
     expect(envelope.ok).toBe(false);
     expect(envelope.error?._tag).toBe("LogLevelSelectionError");
   }, 60_000);
+
+  test.each([
+    { name: "LANDO_LOG_LEVEL", args: ["missing-tool"], level: "debug", logged: true },
+    { name: "--debug after the command", args: ["missing-tool", "--debug"], level: undefined, logged: true },
+    {
+      name: "--log-level before the command",
+      args: ["--log-level=debug", "missing-tool"],
+      level: undefined,
+      logged: true,
+    },
+    { name: "no log level", args: ["missing-tool"], level: undefined, logged: false },
+  ])(
+    "routing logs at the level from $name",
+    async ({ args, level, logged }) => {
+      // Given an app whose plan cache file cannot be written, which routing logs at debug
+      const root = await realpath(await mkdtemp(join(tmpdir(), "lando-log-level-routing-")));
+      try {
+        const cache = join(root, "cache");
+        await writeFile(
+          join(root, ".lando.yml"),
+          "name: routed\nservices:\n  web:\n    type: lando\n    image: alpine\n",
+        );
+        await mkdir(join(appPlanCachePath(cache, "routed", root), "occupied"), { recursive: true });
+        // When an unknown name makes routing plan the app, and no command runs to plan it again
+        const { stderr } = await runSourceCli(args, {
+          cwd: root,
+          env: { LANDO_USER_CACHE_ROOT: cache, LANDO_LOG_LEVEL: level },
+        });
+        // Then the message shows exactly when debug logging was asked for
+        expect(stderr.includes("app plan could not be cached")).toBe(logged);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 
   test("forwards --debug through bun passthrough", async () => {
     // Given lando bun invoking a script that reports whether --debug survived.

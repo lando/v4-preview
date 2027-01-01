@@ -16,6 +16,8 @@ import type { UpdateChannel } from "@lando/sdk/schema";
 import { ProcessRunner, Telemetry } from "@lando/sdk/services";
 import * as StateStoreLayer from "@lando/state-store/service";
 import { Cause, Effect, Exit } from "effect";
+import { buildUpdateManifest } from "../../../scripts/build-update-manifest.ts";
+import { CI_PLATFORMS, releaseBinaryFileName } from "../../../scripts/ci-platforms.ts";
 import { updateOptionsFromInput, updateSpec } from "../../src/cli/command-specs/meta-basic.ts";
 import { compiledCommandInputFromArgv } from "../../src/cli/run.ts";
 
@@ -407,6 +409,27 @@ describe("update signed manifest", () => {
     );
 
     expect(tag).toBe("UpdateSignatureVerificationError");
+  });
+
+  test("a generated dev manifest offers the next numbered build", async () => {
+    for (const platform of CI_PLATFORMS) {
+      await writeFile(join(updateStateRoot, releaseBinaryFileName(platform)), "fixture binary");
+    }
+    const manifest = await buildUpdateManifest({
+      version: "v4.0.0-dev.8",
+      released: "2026-06-17T00:00:00Z",
+      distDir: updateStateRoot,
+    });
+    const result = await Effect.runPromise(
+      runUpdate({
+        channel: "dev",
+        currentVersion: "4.0.0-dev.7",
+        dryRun: true,
+        fetchManifestBytes: fetcherForManifest(manifest),
+        verifyManifestSignature: verifierFor(),
+      }),
+    );
+    expect(result).toMatchObject({ coreUpdateAvailable: true, toVersion: "4.0.0-dev.8", updatedCore: false });
   });
 
   test("minimum blocks auto-update and carries manual remediation", async () => {

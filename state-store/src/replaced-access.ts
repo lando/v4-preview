@@ -118,3 +118,51 @@ export const applyFileAccess = async (
   const mode = await adoptFileGroup(handle, access.gid, access.mode);
   if (((await handle.stat()).mode & 0o777) !== mode) await handle.chmod(mode);
 };
+
+type AccessSource = { readonly fd: number; readonly mode: bigint; readonly gid: number };
+
+/**
+ * Make the empty folder open as `child` pass on what `parent` passes on to new files. False when that
+ * can't be read or set, or `child` passes on more, so the caller creates the files in `parent` instead.
+ */
+export const inheritAccess = async (parent: AccessSource, child: FileHandle): Promise<boolean> => {
+  try {
+    const info = await child.stat();
+    const setgid = (parent.mode & 0o2000n) !== 0n;
+    if (!setgid && (info.mode & 0o2000) !== 0) return false;
+    // Even without the bit: some mounts, and macOS, give new files the parent's group.
+    if (info.gid !== parent.gid) await child.chown(info.uid, parent.gid);
+    if (setgid) await child.chmod((info.mode & 0o777) | 0o2000);
+    const { dlopen, ptr } = await import("bun:ffi");
+    if (platform() === "darwin") {
+      const { acl_get_fd } = dlopen("/usr/lib/libSystem.B.dylib", {
+        acl_get_fd: { args: ["i32"], returns: "ptr" },
+      }).symbols;
+      return acl_get_fd(parent.fd) === null && acl_get_fd(child.fd) === null;
+    }
+    const lib = dlopen("libc.so.6", {
+      flistxattr: { args: ["i32", "ptr", "u64"], returns: "i64" },
+      fgetxattr: { args: ["i32", "ptr", "ptr", "u64"], returns: "i64" },
+      fsetxattr: { args: ["i32", "ptr", "ptr", "u64", "i32"], returns: "i32" },
+    }).symbols;
+    const buffer = Buffer.alloc(65_536);
+    const attributes = (fd: number): readonly string[] => {
+      const size = Number(lib.flistxattr(fd, ptr(buffer), BigInt(buffer.length)));
+      if (size < 0) throw new Error("The folder's extended attributes could not be listed.");
+      return buffer.subarray(0, size).toString("latin1").split("\0");
+    };
+    const names = attributes(parent.fd);
+    if (attributes(child.fd).some((name) => name === "system.posix_acl_default" && !names.includes(name)))
+      return false;
+    for (const name of names) {
+      if (name.startsWith("system.") && !/^system\.posix_acl_(?:access|default)$/u.test(name)) return false;
+      if (name !== "system.posix_acl_default" && name !== "security.selinux") continue;
+      const key = Buffer.from(`${name}\0`);
+      const size = Number(lib.fgetxattr(parent.fd, ptr(key), ptr(buffer), BigInt(buffer.length)));
+      if (size < 0 || lib.fsetxattr(child.fd, ptr(key), ptr(buffer), BigInt(size), 0) !== 0) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
