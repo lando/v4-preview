@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   causeRemediation,
+  failureOutcomeFromCause,
   mapDefectCause,
   mapFailures,
   mergeFailure,
@@ -31,7 +32,9 @@ import {
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Cause, DateTime, Effect, Option, Result } from "effect";
+import { hasAdmissionFailure, isAdmissionError } from "../execution/admission.ts";
 import { leavesContainers, retireAppRecords } from "../lifecycle/app-records.ts";
+import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { routeOwnerFromPlan, routeOwnerFromRoot, routeOwnerFromScratch } from "../lifecycle/route-owner.ts";
 import { withdrawOwnerRoutes } from "../lifecycle/route-withdrawal.ts";
 import { canonicalMissingAppRoot } from "../operations/app-mutation-lock.ts";
@@ -47,6 +50,7 @@ import { removeAppBuildOutput } from "../services/build-transcript-cleanup.ts";
 import { publishCommandWarnings } from "../services/command-warnings.ts";
 import { InlineScratchInvocation } from "../services/event-command-executor.ts";
 import { registerPlanRedaction } from "../services/plan-redaction.ts";
+import type { EventRuntimeError } from "../tooling/event-errors.ts";
 import { decodeScratchExtension } from "./identity.ts";
 import { cleanupScratchInventory, cleanupScratchOwnedState } from "./owned-cleanup.ts";
 import { ScratchRegistry } from "./registry.ts";
@@ -57,6 +61,7 @@ export interface ScratchReapInput {
   readonly id: string;
   readonly instanceRoot: AbsolutePath;
   readonly keepVolumes?: boolean;
+  readonly skipHooks?: boolean;
   readonly plan?: AppPlan;
   readonly materializationOnly?: boolean;
   readonly reason?: PreScratchDestroyEvent["reason"];
@@ -84,7 +89,10 @@ const runScratchTeardownEvent = Effect.fnUntraced(function* (
   const executable = event._tag === "post-stop" ? yield* skipEphemeralSteps(plan, event._tag, event) : plan;
   const run = runAppEvent(executable, event._tag, event);
   yield* (inline ? run.pipe(Effect.provideService(InlineScratchInvocation, plan)) : run).pipe(
-    Effect.catch((error) => warnAppEventFailure(plan, event._tag, error)),
+    settleOrdinaryFailure,
+    Effect.flatMap((outcome) =>
+      Result.isFailure(outcome) ? warnAppEventFailure(plan, event._tag, outcome.failure) : Effect.void,
+    ),
   );
 });
 
@@ -183,9 +191,11 @@ export const makeScratchReaper = Effect.gen(function* () {
       if (reason === "gc")
         yield* events.publish(PreScratchGcEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
       yield* events.publish(PreScratchDestroyEvent.make({ ...payload, timestamp: DateTime.nowUnsafe() }));
-      let hookFailures: Cause.Cause<never> = Cause.empty;
+      let skipHooks = input.skipHooks;
+      let hookFailures: Cause.Cause<EventRuntimeError> = Cause.empty;
       const inline = entry?.source.kind === "config";
       const runHook = (event: ScratchTeardownEvent) => {
+        if (skipHooks) return Effect.void;
         if (eventPlan === undefined || !hasActiveStep(eventPlan, event._tag)) return Effect.void;
         const run = runScratchTeardownEvent(eventPlan, event, inline);
         const bounded =
@@ -215,7 +225,17 @@ export const makeScratchReaper = Effect.gen(function* () {
         return bounded.pipe(
           Effect.catchCause((cause) =>
             Effect.sync(() => {
-              const failure = mapDefectCause(cause, () => `Scratch app ${input.id}: ${event._tag} crashed.`);
+              skipHooks = hasAdmissionFailure(cause);
+              const primary = failureOutcomeFromCause(cause);
+              const failure = mapDefectCause(cause, (defect, role) =>
+                role === undefined &&
+                primary.kind === "typed" &&
+                primary.source === "elected" &&
+                primary.error === defect &&
+                isAdmissionError(defect)
+                  ? defect
+                  : `Scratch app ${input.id}: ${event._tag} crashed.`,
+              );
               hookFailures =
                 hookFailures.reasons.length === 0 ? failure : mergeFailure(hookFailures, failure, "cleanup");
             }),
@@ -412,7 +432,7 @@ export const makeScratchReaper = Effect.gen(function* () {
       return reap;
     },
     mapFailures((cause) =>
-      cause instanceof ScratchAppError
+      isAdmissionError(cause) || cause instanceof ScratchAppError
         ? cause
         : new ScratchAppError({
             operation: "destroy",

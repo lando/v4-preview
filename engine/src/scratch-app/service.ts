@@ -13,9 +13,7 @@ import { causeRemediation, mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
 import {
   AppPlacementError,
-  type DebuggerHostUnavailableError,
   type LandofileVersionConstraintError,
-  type RouteUrlBindingError,
   ScratchAppError,
   type ScratchAppNotFoundError,
   ScratchSourceUnresolvedError,
@@ -76,6 +74,7 @@ import {
 } from "@lando/sdk/services";
 import { Context, DateTime, Effect, Layer, Option, Predicate, Schema, type Scope } from "effect";
 import { routerEnabled } from "../config/router-config.ts";
+import { isAdmissionError } from "../execution/admission.ts";
 import { globalCreateProviderId } from "../global-app/placement.ts";
 import { loadScratchLandofileFile, makeEngineUserAppResolution } from "../landofile/app-resolution.ts";
 import { routeOwnerFromPlan } from "../lifecycle/route-owner.ts";
@@ -824,7 +823,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             Effect.provideService(StateStore, stateStore),
             Effect.provideService(PathsService, configuredPaths),
             mapFailures((cause) =>
-              scratchAppError("start", `Unable to start scratch app ${scratchId}.`, cause),
+              isAdmissionError(cause)
+                ? cause
+                : scratchAppError("start", `Unable to start scratch app ${scratchId}.`, cause),
             ),
           );
         const builtPlan = yield* Option.match(buildOrchestrator, {
@@ -833,7 +834,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
             withBuildProvider(orchestrator.build(certifiedPlan), provider).pipe(
               Effect.map((built) => built.plan),
               mapFailures((cause) =>
-                scratchAppError("start", `Unable to build scratch app ${scratchId}.`, cause),
+                isAdmissionError(cause)
+                  ? cause
+                  : scratchAppError("start", `Unable to build scratch app ${scratchId}.`, cause),
               ),
             ),
         });
@@ -881,7 +884,9 @@ const makeScratchRuntime = Effect.fnUntraced(function* (
   const runScratchStartStep = (plan: AppPlan, event: PreStartEvent | PostStartEvent, inline: boolean) => {
     const run = runAppEvent(plan, event._tag, event);
     return (inline ? run.pipe(Effect.provideService(InlineScratchInvocation, plan)) : run).pipe(
-      mapFailures((cause) => scratchAppError("start", cause.message, cause, cause.remediation)),
+      mapFailures((cause) =>
+        isAdmissionError(cause) ? cause : scratchAppError("start", cause.message, cause, cause.remediation),
+      ),
     );
   };
 
@@ -1538,12 +1543,7 @@ export const acquireScratchAppWithPlan = Effect.fn("ScratchAppService.acquireScr
   input: ScratchAcquireInput,
 ): Effect.fn.Return<
   { readonly handle: ScratchHandle; readonly plan: AppPlan },
-  | ScratchSourceUnresolvedError
-  | RouteUrlBindingError
-  | ScratchAppError
-  | AppPlacementError
-  | DebuggerHostUnavailableError
-  | LandofileVersionConstraintError,
+  ScratchAcquireError,
   ScratchAppService | StateStore | Scope.Scope
 > {
   const service = yield* ScratchAppService;
