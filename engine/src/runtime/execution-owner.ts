@@ -1,4 +1,6 @@
+import { annotateFailureRole, mergeFailure } from "@lando/sdk/command-result";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
+import type { ExecutionEvent } from "@lando/sdk/events";
 import {
   type ExecutionObservation,
   type ExecutionObservationSnapshot,
@@ -6,8 +8,9 @@ import {
   ExecutionPolicy,
   type ExecutionSessionOptions,
 } from "@lando/sdk/execution";
-import { RuntimeCwd } from "@lando/sdk/services";
-import { Cause, Context, DateTime, Effect, Exit, Fiber, Schema, Scope, type Tracer } from "effect";
+import { REDACTED } from "@lando/sdk/secrets";
+import { EventService, RuntimeCwd } from "@lando/sdk/services";
+import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Schema, Scope, type Tracer } from "effect";
 import { ExecutionAdmission, makeHostDecision, makeServiceDecision } from "../execution/admission.ts";
 import { pinExecutionRoots } from "../execution/roots.ts";
 import { provideRuntime, runtimeServiceContext } from "./observability.ts";
@@ -43,6 +46,7 @@ const snapshotPolicy = (options: typeof ExecutionSessionOptions.Type) => {
   const { policy } = options;
   return {
     executionRoots: pinExecutionRoots(options),
+    hasLabel: options.label !== undefined,
     grants: {
       operations: [...policy.operations],
       mutableEnvironments: policy.mutableEnvironments.map((target) => ({ ...target })),
@@ -85,10 +89,61 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
       remediation: "Acquire the retained runtime and its owner inside the same sequential scope.",
     });
   const { workspace, revalidate, sourceDirectory } = yield* executionRoots;
-  // The worker scope registers after the retained services, so reverse-order release drains it first.
-  const workers = yield* Scope.fork(owner, "parallel");
+  const id = crypto.randomUUID();
+  const events = Context.getOrUndefined(runtime, EventService);
+  // Even live subscribers receive only a closed projection. Free-form labels,
+  // names and source identities are caller text, so never forward them verbatim.
+  // Bound cooperative publication during masked cleanup. Delivery is observational.
+  const emit = (event: ExecutionEvent) =>
+    events === undefined
+      ? Effect.void
+      : Effect.suspend(() => events.publish(event)).pipe(
+          Effect.interruptible,
+          Effect.timeoutOption("1 second"),
+          Effect.ignoreCause,
+        );
+  const session = { sessionId: id, scope: "execution" } as const;
+  let incomplete = false;
+  // One finalizer brackets the worker drain and runs before the retained services release.
+  const workers = yield* Scope.make("parallel");
   const isOpen = () => owner.state._tag !== "Closed" && workers.state._tag !== "Closed";
   const ensureOpen = Effect.suspend(() => (isOpen() ? Effect.void : Effect.fail(closed())));
+  yield* Effect.uninterruptible(
+    Effect.gen(function* () {
+      const published = yield* Deferred.make<void>();
+      let opening = false;
+      yield* Scope.addFinalizerExit(owner, (exit) =>
+        Effect.gen(function* () {
+          // An already closed scope runs a newly added finalizer inline.
+          if (!opening) return;
+          yield* Deferred.await(published);
+          yield* emit({ ...session, _tag: "execution-session-closing", timestamp: yield* DateTime.now });
+          const drain = yield* Effect.exit(Scope.close(workers, exit));
+          yield* emit({
+            ...session,
+            _tag: "execution-session-closed",
+            timestamp: yield* DateTime.now,
+            cleanup: incomplete || Exit.isFailure(drain) ? "incomplete" : "complete",
+          });
+          return yield* drain;
+        }),
+      );
+      if (!isOpen()) return yield* closed();
+      opening = true;
+      yield* DateTime.now.pipe(
+        Effect.flatMap((timestamp) =>
+          emit({
+            ...session,
+            _tag: "execution-session-opened",
+            timestamp,
+            ...(snapshot.hasLabel ? { label: REDACTED } : {}),
+            policy: { operations: [...grants.operations] },
+          }),
+        ),
+        Effect.ensuring(Deferred.succeed(published, undefined)),
+      );
+    }),
+  );
   yield* ensureOpen;
   const invokeHandler = Effect.fnUntraced(function* (input: Input) {
     const scope = yield* Effect.scope;
@@ -119,7 +174,6 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
       Effect.provideService(ExecutionAdmission, decision),
     );
   });
-  const id = crypto.randomUUID();
   const slots: ExecutionObservation[] = [];
   let oldest = 0;
   let droppedRecords = 0;
@@ -172,24 +226,39 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
                   metadata: safeMetadata,
                   startedAt: yield* DateTime.now,
                 };
-                const invocation = Effect.scoped(provideRuntime(invokeHandler(input), runtime));
-                return yield* admitted(invocation).pipe(
-                  Effect.onExit((exit) =>
-                    DateTime.now.pipe(
-                      Effect.flatMap((finishedAt) =>
-                        append({
-                          ...correlation,
-                          finishedAt,
-                          outcome: Exit.isSuccess(exit)
-                            ? "succeeded"
-                            : Cause.hasInterruptsOnly(exit.cause)
-                              ? "cancelled"
-                              : "failed",
-                        }),
-                      ),
-                    ),
-                  ),
+                const operation = (timestamp: DateTime.Utc) => ({
+                  ...session,
+                  operationId: correlation.operationId,
+                  metadata: { name: REDACTED, ...(source === undefined ? {} : { source: REDACTED }) },
+                  timestamp: DateTime.makeUnsafe(DateTime.toEpochMillis(timestamp)),
+                });
+                yield* emit({
+                  ...operation(correlation.startedAt),
+                  _tag: "execution-operation-started",
+                });
+                const scope = yield* Scope.make();
+                const result = yield* Effect.exit(
+                  admitted(Scope.provide(provideRuntime(invokeHandler(input), runtime), scope)),
                 );
+                // Track release separately so a finalizer defect cannot replace the primary cause.
+                const cleanup = yield* Effect.exit(Scope.close(scope, result));
+                if (Exit.isFailure(cleanup)) incomplete = true;
+                const finishedAt = yield* DateTime.now;
+                const outcome =
+                  Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause)
+                    ? "cancelled"
+                    : Exit.isFailure(result) || Exit.isFailure(cleanup)
+                      ? "failed"
+                      : "succeeded";
+                yield* append({ ...correlation, finishedAt, outcome });
+                yield* emit({ ...operation(finishedAt), _tag: "execution-operation-finished", outcome });
+                if (Exit.isFailure(cleanup))
+                  return yield* Effect.failCause(
+                    Exit.isFailure(result)
+                      ? mergeFailure(result.cause, cleanup.cause, "cleanup")
+                      : annotateFailureRole(cleanup.cause, "cleanup"),
+                  );
+                return yield* result;
               }),
             );
           });
