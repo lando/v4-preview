@@ -24,8 +24,13 @@ interface HostReview extends Omit<ReviewedNpmEvidence, "packument"> {
   readonly signal: AbortSignal;
 }
 
-// A synchronous, single-response boundary for inert records. No transport fallback.
-type Receive = (url: string, maxBytes: number) => { readonly status: number; readonly bytes: Uint8Array };
+// The injected receiver claims exactly one route immediately before supplying its synthetic stream.
+// Never fall back to an ambient transport.
+type Receive = (
+  url: string,
+  maxBytes: number,
+  claim: (destination: string) => boolean,
+) => Effect.Effect<{ readonly status: number; readonly bytes: Uint8Array }, unknown>;
 
 const refused = () =>
   new TemplateSourceError({
@@ -56,30 +61,63 @@ export const bindReviewedNpmIntake = (
       return yield* refused();
     used = true;
     const { locator } = yield* reviewedNpmSelection(document, ref);
+    const active = () => scope.state._tag !== "Closed" && review.signal?.aborted === false;
+    const configured = () =>
+      config.registryFor(locator.name) === review.registry &&
+      config.credentialFor(review.metadataUrl, review.registry) === undefined &&
+      config.credentialFor(review.tarball, review.registry) === undefined;
     if (
       review.ref !== ref ||
       !document.isWellFormed() ||
       sha256Hex(document) !== review.indexDigest ||
       review.metadataUrl === review.tarball ||
       !matchesReviewedNpmRoutes(locator.name, review) ||
-      config.registryFor(locator.name) !== review.registry ||
-      config.credentialFor(review.metadataUrl, review.registry) !== undefined ||
-      config.credentialFor(review.tarball, review.registry) !== undefined
+      !active() ||
+      !configured()
     )
       return yield* refused();
 
-    const active = () => scope.state._tag !== "Closed" && review.signal?.aborted === false;
-    const read = (url: string, limit: number) =>
-      Effect.try({
-        try: () => {
-          if (!active()) throw refused();
-          const { status, bytes } = receive(url, limit);
-          if (!active() || status !== 200 || !(bytes instanceof Uint8Array) || bytes.byteLength > limit)
-            throw refused();
-          return new Uint8Array(bytes);
-        },
+    const revoked = Effect.callback<never, TemplateSourceError>((resume) => {
+      const cancel = () => resume(Effect.fail(refused()));
+      if (review.signal.aborted) return cancel();
+      review.signal.addEventListener("abort", cancel, { once: true });
+      return Effect.sync(() => review.signal.removeEventListener("abort", cancel));
+    });
+
+    const read = Effect.fnUntraced(function* (url: string, limit: number) {
+      if (!active() || owner !== (yield* CliInvocation) || scope !== (yield* Effect.scope))
+        return yield* refused();
+      let open = true;
+      let claimed = false;
+      const claim = (destination: string) => {
+        if (!open) return false;
+        open = false;
+        claimed = destination === url && configured() && active();
+        return claimed;
+      };
+      const { status, bytes } = yield* Effect.try({
+        try: () => receive(url, limit, claim),
         catch: refused,
-      });
+      }).pipe(
+        Effect.flatten,
+        Effect.raceFirst(revoked),
+        Effect.ensuring(
+          Effect.sync(() => {
+            open = false;
+          }),
+        ),
+        mapFailures(refused),
+      );
+      if (
+        !claimed ||
+        !active() ||
+        status !== 200 ||
+        !(bytes instanceof Uint8Array) ||
+        bytes.byteLength > limit
+      )
+        return yield* refused();
+      return new Uint8Array(bytes);
+    });
     const packument = yield* read(review.metadataUrl, reviewedNpmLimits.metadata);
     const { registry, metadataUrl, tarball } = review;
     const evidence = { registry, metadataUrl, tarball, packument };
