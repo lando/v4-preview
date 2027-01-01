@@ -50,7 +50,10 @@ type VolumeLocation = Pick<VolumeLocator, "coordinationKey" | "nativeName">;
 export const sameVolumeLocation = (left: VolumeLocation, right: VolumeLocation): boolean =>
   left.coordinationKey === right.coordinationKey && left.nativeName === right.nativeName;
 
-const sameIdentity = (left: VolumeIdentity | undefined, right: VolumeIdentity | undefined): boolean =>
+export const sameVolumeIdentity = (
+  left: VolumeIdentity | undefined,
+  right: VolumeIdentity | undefined,
+): boolean =>
   left === undefined
     ? right === undefined
     : right !== undefined &&
@@ -377,7 +380,7 @@ export const verifyLocatedVolumes = (
         .pipe(
           Effect.flatMap((current) =>
             sameVolumeLocation(current, volume.locator) &&
-            (sameIdentity(current.identity, volume.locator.identity) ||
+            (sameVolumeIdentity(current.identity, volume.locator.identity) ||
               (current.presence === "absent" && allowedAbsent?.(volume) === true))
               ? Effect.void
               : Effect.fail(volumeChanged(provider.id, volume, current)),
