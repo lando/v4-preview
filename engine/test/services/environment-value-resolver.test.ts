@@ -2,13 +2,19 @@ import { expect, test } from "bun:test";
 import { RedactionService, makeRedactionOwner, makeRedactionService } from "@lando/redaction/service";
 import { ExecutionPolicyError, ExecutionSessionClosedError, SecretNotFoundError } from "@lando/sdk/errors";
 import {
+  AbsolutePath,
   type BoundText,
   type Environment,
   PortablePath,
   ServiceName,
   encodeUriComponent,
 } from "@lando/sdk/schema";
-import { EnvironmentValueResolver, SecretStore, type SecretStoreShape } from "@lando/sdk/services";
+import {
+  EnvironmentValueResolver,
+  HostEnvironment,
+  SecretStore,
+  type SecretStoreShape,
+} from "@lando/sdk/services";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect, Layer, Redacted, Result } from "effect";
 import { ExecutionAdmission } from "../../src/execution/admission.ts";
@@ -347,5 +353,55 @@ test.each(["aggregate", "preview"] as const)(
     );
     expect(h.calls).toEqual(["MISSING"]);
     expect(Result.getOrThrow(Result.flip(result))).toBe(denied);
+  },
+);
+
+test.each(["file", "environment"] as const)(
+  "admission refuses a host %s before resolving any secret in the batch",
+  async (kind) => {
+    const h = harness();
+    const plan = makeAppPlanFixture();
+    let reads = 0;
+    const host = {
+      get FIXTURE() {
+        reads++;
+        return "synthetic";
+      },
+    };
+    const grants = [
+      { kind: "value" as const, value: { _tag: "SecretRef" as const, reference: "TOKEN" } },
+      kind === "file" ? { kind, path: AbsolutePath.make("/fixture/unused") } : { kind, variable: "FIXTURE" },
+    ].map((source, index) => ({
+      source,
+      name: `fixture${index}`,
+      mode: 0o400,
+      uid: 0,
+      gid: 0,
+      id: `fixture${index}`,
+      target: PortablePath.make(`/run/secrets/fixture${index}`),
+    }));
+    const service = { name: ServiceName.make("web"), secretFiles: grants, buildSecrets: grants };
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const session = yield* (yield* EnvironmentValueResolver).openSession();
+          const admission = { authorizeSecret: () => Effect.void };
+          const runtime = yield* session
+            .resolveSecretFiles(plan, service)
+            .pipe(Effect.provideService(ExecutionAdmission, admission), Effect.result);
+          const build = yield* session
+            .resolveBuildSecrets(plan, service)
+            .pipe(Effect.provideService(ExecutionAdmission, admission), Effect.result);
+          expect(h.calls).toEqual([]);
+          expect(reads).toBe(0);
+          expect(Result.getOrThrow(Result.flip(runtime))).toBeInstanceOf(ExecutionPolicyError);
+          expect(Result.getOrThrow(Result.flip(build))).toBeInstanceOf(ExecutionPolicyError);
+          if (kind === "environment") {
+            expect(yield* session.resolveSecretFiles(plan, service)).toHaveLength(2);
+            expect(reads).toBe(1);
+          }
+        }).pipe(Effect.provide(h.layer), Effect.provideService(HostEnvironment, host)),
+      ),
+    );
   },
 );

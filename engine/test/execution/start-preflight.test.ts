@@ -246,6 +246,8 @@ const secretFile = (name: string, source: SecretFileSource) => ({
 
 test.each([
   ["allowed", undefined],
+  ["runtime-host", undefined],
+  ["build-host", undefined],
   ["absent", undefined],
   ["ref", runtimeReference],
   ["bound", boundReference],
@@ -285,16 +287,27 @@ test.each([
     },
     secretFiles: [
       secretFile("value", valueSource(fileReference)),
-      secretFile("file-source", { kind: "file", path: AbsolutePath.make(join(root, "absent-fixture")) }),
-      secretFile("env-source", { kind: "environment", variable: "FIXTURE_ENV_SOURCE" }),
+      ...(mode === "runtime-host" || mode === "absent"
+        ? [
+            secretFile("file-source", {
+              kind: "file",
+              path: AbsolutePath.make(join(root, "absent-fixture")),
+            }),
+            secretFile("env-source", { kind: "environment", variable: "FIXTURE_ENV_SOURCE" }),
+          ]
+        : []),
     ],
     buildSecrets: [
       buildSecret("value", valueSource(mode === "pull-only" ? pullOnlyReference : buildReference)),
-      buildSecret("file-source", {
-        kind: "file",
-        path: AbsolutePath.make(join(root, "absent-build-fixture")),
-      }),
-      buildSecret("env-source", { kind: "environment", variable: "FIXTURE_BUILD_ENV_SOURCE" }),
+      ...(mode === "build-host" || mode === "absent" || mode === "pull-only"
+        ? [
+            buildSecret("file-source", {
+              kind: "file",
+              path: AbsolutePath.make(join(root, "absent-build-fixture")),
+            }),
+            buildSecret("env-source", { kind: "environment", variable: "FIXTURE_BUILD_ENV_SOURCE" }),
+          ]
+        : []),
     ],
   });
   const plan = makeExecutableAppPlanFixture({
@@ -343,6 +356,11 @@ test.each([
         : undefined,
   );
   const cause = Exit.isFailure(exit) ? exit.cause : Cause.empty;
+  if (mode === "runtime-host" || mode === "build-host") {
+    expect(effects).toEqual([]);
+    expect(Cause.findErrorOption(cause)).toMatchObject({ value: { _tag: "ExecutionPolicyError" } });
+    return;
+  }
   if (deny !== undefined && mode !== "selected" && mode !== "pull-only" && mode !== "idle-job") {
     const underLock = mode === "recheck" || mode === "replan" || mode === "new-service";
     expect({ effects, lastDecision: decisions.at(-1), failure: Cause.findErrorOption(cause) }).toEqual({

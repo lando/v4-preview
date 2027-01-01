@@ -3,7 +3,7 @@ import { hostPathIsAbsolute } from "@lando/paths/host-directory";
 import type { App } from "@lando/sdk/app";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
-import type { ServicePlan } from "@lando/sdk/schema";
+import type { SecretFileSource, ServicePlan } from "@lando/sdk/schema";
 import type { ExecTarget, RuntimeProviderShape, ToolingEngine } from "@lando/sdk/services";
 import { Cause, Context, Effect } from "effect";
 
@@ -89,6 +89,18 @@ export const ExecutionAdmission = Context.Reference<InvocationAdmission | undefi
   "@lando/engine/ExecutionAdmission",
   { defaultValue: () => undefined },
 );
+
+// An explicit store reference cannot authorize a host path or variable name.
+export const checkSecretSources = Effect.fnUntraced(function* (
+  grants: readonly { readonly source: SecretFileSource }[] | undefined,
+) {
+  if (grants === undefined || (yield* ExecutionAdmission) === undefined) return;
+  if (grants.some(({ source }) => source.kind !== "value"))
+    return yield* new ExecutionPolicyError({
+      message: "This invocation cannot read secrets from host files or environment variables.",
+      remediation: "Use a permitted secret store reference.",
+    });
+});
 
 /** Only an absent invocation retains legacy dispatch. A secret-only decision cannot grant host work. */
 export const authorizeHost: HostDecision = Effect.fnUntraced(function* (kind, cwd) {

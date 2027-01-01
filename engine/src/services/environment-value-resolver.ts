@@ -21,7 +21,7 @@ import {
   SecretStore,
 } from "@lando/sdk/services";
 import { Cache, Effect, Layer, Redacted } from "effect";
-import { ExecutionAdmission } from "../execution/admission.ts";
+import { ExecutionAdmission, checkSecretSources } from "../execution/admission.ts";
 import { readHostSecret, secretFileTooLarge } from "./secret-file-content.ts";
 
 const OUTPUT_BUDGET = 1_048_576;
@@ -78,7 +78,10 @@ export const layer = Layer.effect(
           { name, source }: Pick<SecretFilePlan, "name" | "source">,
         ) {
           // Never remembered: an event step can write the file after a relaunch checked that it is there.
-          if (source.kind !== "value") return yield* readHostSecret(plan, { name }, source);
+          if (source.kind !== "value") {
+            yield* checkSecretSources([{ source }]);
+            return yield* readHostSecret(plan, { name }, source);
+          }
           const text = yield* source.value._tag === "SecretRef"
             ? resolveReference(source.value.reference)
             : renderBoundText(source.value);
@@ -138,6 +141,7 @@ export const layer = Layer.effect(
             return resolved;
           }),
           resolveSecretFiles: Effect.fnUntraced(function* (plan, service) {
+            yield* checkSecretSources(service.secretFiles);
             const files: ResolvedSecretFile[] = [];
             for (const file of service.secretFiles ?? []) {
               const content = yield* deliveredSecret(plan, file);
@@ -147,6 +151,7 @@ export const layer = Layer.effect(
             return files;
           }),
           resolveBuildSecrets: Effect.fnUntraced(function* (plan, service) {
+            yield* checkSecretSources(service.buildSecrets);
             const secrets: ResolvedBuildSecret[] = [];
             for (const secret of service.buildSecrets ?? []) {
               const content = yield* deliveredSecret(plan, secret);

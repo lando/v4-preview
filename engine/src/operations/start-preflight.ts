@@ -1,7 +1,7 @@
 import { oneShotJobConsumers } from "@lando/container-runtime/podman/service-change";
 import type { AppPlan, SecretFileSource, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { ExecutionAdmission } from "../execution/admission.ts";
+import { ExecutionAdmission, checkSecretSources } from "../execution/admission.ts";
 import { preflightEnvironment } from "../execution/environment-preflight.ts";
 import { preflightEventHost } from "../execution/tooling-preflight.ts";
 import { referencesIn } from "../project-approval/environment-exposure.ts";
@@ -43,6 +43,7 @@ export const preflightStart = Effect.fnUntraced(function* (
   const checkSecretValueReferences = Effect.fnUntraced(function* (
     grants: readonly { readonly source: SecretFileSource }[] = [],
   ) {
+    yield* checkSecretSources(grants);
     for (const { source } of grants) {
       if (source.kind !== "value") continue;
       for (const { reference } of referencesIn(source.value)) yield* admission.authorizeSecret(reference);
