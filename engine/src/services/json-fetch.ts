@@ -65,33 +65,32 @@ const collectBytes = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
   return out;
 };
 
-const readBodyBytes = (
+const readBodyBytes = Effect.fnUntraced(function* (
   stream: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>,
   maxBytes: number | undefined,
-): Effect.Effect<Uint8Array, HttpClientError.HttpClientError | RangeError> =>
-  Effect.gen(function* () {
-    if (maxBytes === undefined) {
-      const chunks = yield* Stream.runCollect(stream);
-      return collectBytes(Array.from(chunks));
+): Effect.fn.Return<Uint8Array, HttpClientError.HttpClientError | RangeError> {
+  if (maxBytes === undefined) {
+    const chunks = yield* Stream.runCollect(stream);
+    return collectBytes(Array.from(chunks));
+  }
+  // An owned buffer bounds retention even for tiny views of large backing allocations.
+  let bytes = new Uint8Array(0);
+  let used = 0;
+  yield* Stream.runForEach(stream, (chunk) => {
+    if (chunk.byteLength > maxBytes - used)
+      return Effect.fail(new RangeError(`HTTP response body exceeds the ${maxBytes}-byte limit`));
+    const next = used + chunk.byteLength;
+    if (next > bytes.length) {
+      const grown = new Uint8Array(Math.min(maxBytes, Math.max(4096, next, bytes.length * 2)));
+      grown.set(bytes);
+      bytes = grown;
     }
-    // An owned buffer bounds retention even for tiny views of large backing allocations.
-    let bytes = new Uint8Array(0);
-    let used = 0;
-    yield* Stream.runForEach(stream, (chunk) => {
-      if (chunk.byteLength > maxBytes - used)
-        return Effect.fail(new RangeError(`HTTP response body exceeds the ${maxBytes}-byte limit`));
-      const next = used + chunk.byteLength;
-      if (next > bytes.length) {
-        const grown = new Uint8Array(Math.min(maxBytes, Math.max(4096, next, bytes.length * 2)));
-        grown.set(bytes);
-        bytes = grown;
-      }
-      bytes.set(chunk, used);
-      used = next;
-      return Effect.void;
-    });
-    return bytes.subarray(0, used);
+    bytes.set(chunk, used);
+    used = next;
+    return Effect.void;
   });
+  return bytes.subarray(0, used);
+});
 
 const headersRecord = (headers: HttpJsonOptions["headers"]): Record<string, string> | undefined =>
   headers === undefined || headers.length === 0
@@ -213,10 +212,7 @@ export const httpJsonFetchEffect = Effect.fn("HttpClient.jsonFetch")(function* (
     if (Exit.isSuccess(exit)) return exit.value;
     const error = soleFailError(exit);
     const observation =
-      error !== undefined &&
-      HttpClientError.isHttpClientError(error) &&
-      online &&
-      attempt < maxAttempts
+      error !== undefined && HttpClientError.isHttpClientError(error) && online && attempt < maxAttempts
         ? retryObservationForError(error, failedAt, retryAfterSpentMs)
         : undefined;
     return observation === undefined

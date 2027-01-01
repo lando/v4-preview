@@ -280,4 +280,25 @@ describe("httpJsonFetch retry and Retry-After", () => {
     expect(result.status).toBe(429);
     expect(result.retryAfterMs).toBe(25_000);
   });
+
+  test("never retries maxBytes overflow even when OnlineAcquisition is true", async () => {
+    const transport = scriptedClient([
+      { kind: "ok", body: "12345" },
+      { kind: "ok", body: "ok" },
+    ]);
+
+    const exit = await Effect.runPromise(
+      Effect.exit(httpJsonFetchEffect(URL_, { maxBytes: 3 })).pipe(
+        Effect.provideService(OnlineAcquisition, true),
+        Effect.provide(transport.layer),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      expect(Cause.squash(exit.cause)).toBeInstanceOf(RangeError);
+    }
+    expect(transport.calls()).toBe(1);
+  });
 });
