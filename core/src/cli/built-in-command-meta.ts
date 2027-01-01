@@ -1261,6 +1261,34 @@ const RAW_BUILT_IN_COMMAND_META = [
     },
   },
   {
+    id: "apps:workspace:export",
+    embeddingExempt: {
+      reason: "Workspace export publishes a patch to a local file chosen by the caller.",
+      remediation: "Run workspace export directly from the project folder using the native CLI.",
+    },
+    namespace: "apps",
+    summary: "Export tracked changes from a stopped local workspace on Linux.",
+    bootstrap: "minimal",
+    appIndependent: true,
+    topLevelAlias: true,
+    hidden: true,
+    args: {
+      workspace: Args.string({
+        description: "Workspace name in this project or workspace ID.",
+        required: true,
+      }),
+    },
+    flags: {
+      output: Flags.string({
+        description: "New patch file on a Linux filesystem that supports anonymous temporary files.",
+        required: true,
+      }),
+      "max-size": Flags.string({
+        description: "Maximum patch size in MiB. Default 8MiB, max 32MiB.",
+      }),
+    },
+  },
+  {
     id: "apps:workspace:fetch",
     namespace: "apps",
     summary: "Bring a workspace's commits into this project without changing its branches or files.",

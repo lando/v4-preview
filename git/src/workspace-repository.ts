@@ -349,11 +349,27 @@ export const findWorkspaceRepository = (host: InertGitHost, { path, token }: Wor
     }),
   );
 
-const isPinned = (info: BigIntStats | undefined, { rootIdentity }: GitWorktreePin) => {
+const matchesDirectory = (info: BigIntStats | undefined, identity: GitWorktreePin["rootIdentity"]) => {
   if (info?.isDirectory() !== true) return false;
   const { inode, birthtime } = pinIdentity(info);
-  return inode === rootIdentity.inode && birthtime === rootIdentity.birthtime;
+  return inode === identity.inode && birthtime === identity.birthtime;
 };
+
+const isPinned = (info: BigIntStats | undefined, pin: GitWorktreePin) =>
+  matchesDirectory(info, pin.rootIdentity);
+
+/** A read-only observation. Never look for a creation token through a replacement folder or .git link. */
+export const inspectWorkspaceFolder = Effect.fnUntraced(function* (pin: GitWorktreePin, token: string) {
+  const info = yield* gitFs(() => optionalStat(pin.root), "Could not check the workspace folder.");
+  if (info === undefined) return "missing" as const;
+  if (!isPinned(info, pin)) return "replaced" as const;
+  const git = yield* gitFs(
+    () => optionalStat(join(pin.root, ".git")),
+    "Could not check the workspace's .git folder.",
+  );
+  if (!matchesDirectory(git, pin.gitDirIdentity)) return "replaced" as const;
+  return (yield* recordsToken(pin.root, token)) ? ("present" as const) : ("unverified" as const);
+});
 
 /**
  * What a removal finds at a workspace's path. The folder is the workspace when it is the pinned one and records

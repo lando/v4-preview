@@ -177,6 +177,7 @@ End-to-end tutorials that exercise several capabilities at once.
 | Template | Issue | Feature | Guide Path | Status |
 |---|---|---|---|---|
 | `drupal-module` | #2512 | Create a Drupal module | [`templates/drupal-module/README.mdx`](../../templates/drupal-module/README.mdx) | Shipped |
+| `full-stack` | #2512 | Create a Node.js monorepo with web and API workspaces | [`templates/full-stack/README.mdx`](../../templates/full-stack/README.mdx) | Shipped |
 | `ghost-theme` | - | Create a Ghost theme | [`templates/ghost-theme/README.mdx`](../../templates/ghost-theme/README.mdx) | Shipped |
 | `hugo` | #2512 | Create a Hugo site and add the Hugo recipe | [`templates/hugo/README.mdx`](../../templates/hugo/README.mdx) | Shipped |
 | `mailpit` | #2512 | Catch your app's mail with Mailpit | [`templates/mailpit/README.mdx`](../../templates/mailpit/README.mdx) | Shipped |

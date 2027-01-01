@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
   type CreateWorkspaceOptions,
   type ProjectLocation,
@@ -9,8 +10,15 @@ import {
   whereAmI,
 } from "@lando/engine/workspaces/local";
 import { CommandInputValidationError } from "@lando/sdk/errors";
-import { WorkspaceFetch, WorkspaceReceipt, WorkspaceRemoveResult, WorkspaceStatus } from "@lando/sdk/schema";
+import {
+  WorkspaceExport,
+  WorkspaceFetch,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
+} from "@lando/sdk/schema";
 import { RuntimeCwd } from "@lando/sdk/services";
+import { uiDocument, uiText } from "@lando/sdk/ui";
 import { Effect, Result } from "effect";
 import { builtInMeta } from "../built-in-command-meta";
 import {
@@ -78,7 +86,10 @@ export const workspaceListSpec: LandoCommandSpec<WorkspaceListResult> = {
     uiDocumentResult(buildWorkspaceListDocument(result), () => renderPlainWorkspaceListResult(result)),
 };
 
-const workspaceFromInput = Effect.fnUntraced(function* (method: "fetch" | "status", input: unknown) {
+const workspaceFromInput = Effect.fnUntraced(function* (
+  method: "export" | "fetch" | "status",
+  input: unknown,
+) {
   const workspace = stringFlag(specArgsOf(input), "workspace");
   if (workspace === undefined || workspace.trim().length === 0) {
     return yield* new CommandInputValidationError({
@@ -156,6 +167,65 @@ export const workspaceFetchSpec: LandoCommandSpec<WorkspaceFetch> = {
 
 const createId = "apps:workspace:create";
 const MiB = 1024 ** 2;
+
+const exportId = "apps:workspace:export";
+const parseExportSize = (raw: string) => {
+  const match = /^(\d+)MiB$/u.exec(raw);
+  const size = Number(match?.[1]);
+  return size > 0 && size <= 32 ? size * MiB : undefined;
+};
+
+export const workspaceExportOptionsFromInput = Effect.fnUntraced(function* (input: unknown) {
+  const workspace = yield* workspaceFromInput("export", input);
+  const flags = specFlagsOf(input);
+  const output = stringFlag(flags, "output");
+  if (output === undefined || output.trim() === "" || output === "-" || output.includes("\0"))
+    return yield* new CommandInputValidationError({
+      target: exportId,
+      field: "output",
+      kind: "flag",
+      reason: output === undefined || output.trim() === "" ? "required" : "invalid",
+      message: "--output must name a new patch file.",
+      remediation: "Pass a file path such as --output ~/workspace.patch.",
+    });
+  const rawSize = stringFlag(flags, "max-size");
+  const maxBytes = rawSize === undefined ? 8 * MiB : parseExportSize(rawSize);
+  if (maxBytes === undefined)
+    return yield* new CommandInputValidationError({
+      target: exportId,
+      field: "max-size",
+      kind: "flag",
+      reason: "invalid",
+      message: "--max-size must be a positive whole number of MiB, up to 32MiB.",
+      remediation: "Pass a size such as --max-size 8MiB.",
+    });
+  return { workspace, output, maxBytes };
+});
+
+export const workspaceExportSpec: LandoCommandSpec<WorkspaceExport> = {
+  ...builtInMeta(exportId),
+  resultSchema: WorkspaceExport,
+  run: Effect.fnUntraced(function* (input: unknown) {
+    const { workspace, output, maxBytes } = yield* workspaceExportOptionsFromInput(input);
+    const cwd = yield* RuntimeCwd;
+    const location = yield* whereAmI(cwd);
+    return yield* (yield* openLocalWorkspaces(location)).export(workspace, {
+      output: resolve(cwd, output),
+      maxBytes,
+    });
+  }),
+  render: ({ path, bytes, omitted }) => {
+    const saved = `Saved workspace patch to ${JSON.stringify(path)} (${bytes} bytes).`;
+    const skipped = omitted.map(({ path, reason }) => `Omitted ${JSON.stringify(path)} (${reason}).`);
+    return uiDocumentResult(
+      uiDocument({
+        title: "Workspace export",
+        blocks: [uiText(saved), ...skipped.map((line) => uiText(line))],
+      }),
+      () => [saved, ...skipped].join("\n"),
+    );
+  },
+};
 
 const parseWorkspaceCpus = (raw: string): number | undefined => {
   if (!/^\d+(?:\.\d{1,3})?$/u.test(raw)) return undefined;

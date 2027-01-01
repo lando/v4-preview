@@ -13,10 +13,12 @@ Run this from the directory where you want the new project folder:
 lando create mean my-mean-app --yes
 ```
 
-The starter writes project files and a Landofile configured for Node LTS and MongoDB. Redis is off by default. To use Node 22 with Redis:
+By default, the app and npm package take their name from the folder. The starter
+uses Node LTS and MongoDB. To name the app and package `store-api`, keep the
+folder `my-mean-app`, and use Node 22 with Redis, run this instead:
 
 ```sh
-lando create mean my-mean-app --yes --answer=node=22 --answer=redis=true
+lando create mean my-mean-app --name store-api --yes --answer=node=22 --answer=redis=true
 ```
 
 Add `--dry-run` to either command to preview the files without creating the folder.

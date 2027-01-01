@@ -1,7 +1,13 @@
 import { expect } from "bun:test";
 import { exists, mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { WorkspaceFetch, WorkspaceReceipt, WorkspaceRemoveResult, WorkspaceStatus } from "@lando/sdk/schema";
+import {
+  WorkspaceExport,
+  WorkspaceFetch,
+  WorkspaceReceipt,
+  WorkspaceRemoveResult,
+  WorkspaceStatus,
+} from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
 import type { GuideCase } from "../../../scripts/guides/guide-case.ts";
 import { git, gitEnv, lando, repository, succeed, write } from "./git-worktrees-case-support.ts";
@@ -247,10 +253,12 @@ export const workspaceStartRedirected: GuideCase["run"] = (context) =>
     });
     const { error } = yield* workspaceRefuse(context, folder, ["workspace:start", "spike"]);
     expect(error).toMatchObject({
-      _tag: "GitRepositoryError",
+      _tag: "WorkspaceSourceError",
       reason: "git-redirected",
-      context: { receipt: { workspace: { state: "stopped", directory: folder } } },
+      remediation: expect.stringContaining("lando workspace:remove spike"),
     });
+    const status = yield* workspaceStatus(context, shop, "spike");
+    expect(status.workspace).toMatchObject({ state: "stopped", directory: folder });
   });
 
 const fetchableWorkspace = Effect.fnUntraced(function* (context: Context) {
@@ -264,6 +272,26 @@ const fetchableWorkspace = Effect.fnUntraced(function* (context: Context) {
   if (folder === undefined) throw new Error("Workspace checkout was not published.");
   return { shop, folder };
 });
+
+export const workspaceExportPatch: GuideCase["run"] = (context) =>
+  Effect.gen(function* () {
+    const { shop, folder } = yield* fetchableWorkspace(context);
+    const args = ["workspace:export", "spike", "--output", "spike.patch"];
+    expect((yield* workspaceRefuse(context, shop, args)).error.reason).toBe("not-stopped");
+    yield* workspaceReceipt(context, shop, ["workspace:stop", "spike"]);
+    yield* write(join(folder, "cart.txt"), "fixed\n");
+    git(context, folder, "add", "cart.txt");
+    yield* write(join(folder, "notes.txt"), "not tracked\n");
+    yield* write(join(shop, ".gitignore"), "spike.patch\n");
+    const receipt = Schema.decodeUnknownSync(WorkspaceExport)(yield* workspaceSucceed(context, shop, args));
+    expect(receipt).toMatchObject({
+      baseCommit: git(context, shop, "rev-parse", "HEAD"),
+      complete: false,
+      omitted: [{ path: "notes.txt", reason: "untracked" }],
+    });
+    git(context, shop, "apply", "--check", "spike.patch");
+    expect((yield* workspaceRefuse(context, shop, args)).error.reason).toBe("output-exists");
+  });
 
 export const workspaceFetchCommits: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
@@ -395,7 +423,13 @@ export const workspaceRemoveWithoutFolder: GuideCase["run"] = (context) =>
   Effect.gen(function* () {
     const { shop, folder } = yield* fetchableWorkspace(context);
     yield* Effect.promise(() => rm(folder, { recursive: true }));
+    const missing = yield* workspaceStatus(context, shop, "spike");
+    expect(missing.workspace?.reason).toContain("folder is missing");
+    expect(missing.workspace?.reason).toContain("lando workspace:remove spike");
     yield* write(join(folder, "theirs.txt"), "\n");
+    const replaced = yield* workspaceList(context, shop);
+    expect(replaced.workspaces[0]?.reason).toContain("folder is replaced");
+    expect(replaced.workspaces[0]?.reason).toContain("lando workspace:remove spike");
     const run = yield* lando(context, shop, ["workspace:remove", "spike", "--yes"]);
     expect(run.exitCode, run.stdout + run.stderr).toBe(0);
     expect(JSON.parse(run.stdout)).toMatchObject({
