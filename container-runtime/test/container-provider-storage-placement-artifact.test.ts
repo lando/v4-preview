@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { AbsolutePath, ServiceName, appliedPlanRecord } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
-import { withAppStorageActivation } from "../src/provider-assembly.ts";
+import { withAppStorageActivation, withAppStorageMutation } from "../src/provider-assembly.ts";
 import {
   endpoint,
   firstUuid,
   fixture,
   markerName,
+  otherUuid,
   plan,
   providerId,
 } from "./support/container-provider-storage-placement-fixture.ts";
@@ -146,4 +147,83 @@ test("#4139 a provider reselected during activation cannot delete at a replaceme
 
   expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
   expect(native.writes).toEqual([]);
+});
+
+const eventImage = { ref: "docker.io/library/alpine:3.20", policy: "always" } as const;
+
+test.each([
+  { holding: "a matching plan and foreign inventory", receipt: true, group: "foreign", marker: true },
+  { holding: "a matching plan and unbound inventory", receipt: true, group: "unbound", marker: true },
+  { holding: "foreign inventory without a plan", receipt: false, group: "foreign", marker: true },
+  { holding: "no marker or records", receipt: false, group: "none", marker: false },
+] as const)("event image preparation refuses $holding before writing", async ({ receipt, group, marker }) => {
+  const native = fixture(marker ? firstUuid : undefined);
+  const { operations } = native.assemble();
+  if (receipt) {
+    const engineIdentity = await Effect.runPromise(fixture(firstUuid).podmanStorage.read());
+    if (engineIdentity === undefined) throw new Error("Fixture needs a recorded storage marker");
+    native.seedPlan({ ...appliedPlanRecord(plan), engineIdentity });
+  }
+  if (group !== "none") {
+    const engine =
+      group === "foreign" ? await Effect.runPromise(fixture(otherUuid).podmanStorage.read()) : undefined;
+    if (group === "foreign" && engine === undefined)
+      throw new Error("Fixture needs a foreign storage marker");
+    await Effect.runPromise(native.inventoryFor(engine).prepare(plan));
+  }
+
+  const pull = operations.pullArtifact(eventImage);
+  const result = await Effect.runPromise(
+    Effect.result(withAppStorageMutation(operations, plan, pull) ?? pull),
+  );
+
+  expect(native.writes).toEqual([]);
+  expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
+});
+
+test.each(["matching plan", "inventory only", "marker only", "replaced during the step"] as const)(
+  "event image preparation on a store with %s",
+  async (holding) => {
+    const native = fixture(firstUuid);
+    const { operations } = native.assemble();
+    const engineIdentity = await Effect.runPromise(fixture(firstUuid).podmanStorage.read());
+    if (engineIdentity === undefined) throw new Error("Fixture needs a storage marker");
+    if (holding === "matching plan") native.seedPlan({ ...appliedPlanRecord(plan), engineIdentity });
+    if (holding === "inventory only")
+      await Effect.runPromise(native.inventoryFor(engineIdentity).prepare(plan));
+
+    const pull = Effect.gen(function* () {
+      if (holding === "replaced during the step") native.switchStore();
+      return yield* native.assemble().operations.pullArtifact(eventImage);
+    });
+    const result = await Effect.runPromise(
+      Effect.result(withAppStorageMutation(operations, plan, pull) ?? pull),
+    );
+
+    if (holding === "replaced during the step") {
+      expect(native.writes).toEqual([]);
+      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
+    } else {
+      expect(native.requests[0]).toBe(`GET /volumes/${markerName}`);
+      expect(result).toMatchObject({ _tag: "Success", success: { ref: eventImage.ref } });
+    }
+  },
+);
+
+test("an event cannot replace the enclosing activation's storage proof with a new marker", async () => {
+  const native = fixture(firstUuid);
+  const initial = native.assemble().operations;
+
+  const event = Effect.gen(function* () {
+    native.switchStore();
+    const reselected = { ...native.assemble().operations };
+    const prepare = reselected
+      .findArtifact({ ref: eventImage.ref })
+      .pipe(Effect.andThen(reselected.pullArtifact(eventImage)));
+    return yield* withAppStorageMutation(reselected, plan, prepare) ?? prepare;
+  });
+  const result = await Effect.runPromise(Effect.result(withAppStorageActivation(initial, plan, event)));
+
+  expect(native.requests.filter((request) => request.includes("/images/"))).toEqual([]);
+  expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
 });

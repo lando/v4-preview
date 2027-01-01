@@ -60,11 +60,19 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
         if (method === "GET" && path === `/volumes/${markerName}`)
           return uuid === undefined ? { status: 404, body: "" } : { status: 200, body: marker(uuid) };
         if (method !== "GET") writes.push(path);
+        if (method === "POST" && path.startsWith("/libpod/images/pull?")) {
+          hasImage = true;
+          return { status: 200, body: "" };
+        }
         if (method === "POST" && path.startsWith("/build?")) {
           hasImage = true;
           return { status: 500, body: JSON.stringify({ message: "fixture build failed after tagging" }) };
         }
-        if (method === "GET" && path.startsWith("/images/") && hasImage)
+        if (
+          method === "GET" &&
+          (path.startsWith("/images/") || path.startsWith("/libpod/images/")) &&
+          hasImage
+        )
           return { status: 200, body: JSON.stringify({ Id: "sha256:fixture" }) };
         if (method === "DELETE" && path.startsWith("/images/") && hasImage) {
           hasImage = false;

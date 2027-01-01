@@ -58,29 +58,41 @@ export const hasExactVolumeTeardown = (provider: object): boolean =>
   "exactVolumeTeardown" in provider && provider.exactVolumeTeardown === true;
 
 const appStorageActivation = Symbol("container-runtime.appStorageActivation");
-type AppStorageActivation = <A, E, R>(
+type AppStorageScope = <A, E, R>(
   plan: AppPlanBase,
   body: Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E | ProviderError, R>;
 
-class StorageActivation {
-  constructor(readonly wrap: AppStorageActivation) {}
+class AppStorageScopes {
+  constructor(
+    readonly activate: AppStorageScope,
+    readonly mutate?: AppStorageScope,
+  ) {}
 }
 
 /** Enumerable so provider wrappers retain the capability without a public SDK member. */
-export const appStorageActivationMember = (wrap: AppStorageActivation): object => ({
-  [appStorageActivation]: new StorageActivation(wrap),
+export const appStorageActivationMember = (activate: AppStorageScope, mutate?: AppStorageScope): object => ({
+  [appStorageActivation]: new AppStorageScopes(activate, mutate),
 });
+
+const appStorageScope = (provider: object) => {
+  const scope = appStorageActivation in provider ? provider[appStorageActivation] : undefined;
+  return scope instanceof AppStorageScopes ? scope : undefined;
+};
 
 /** Runs an already admitted fresh activation on one proven store, if the provider needs it. */
 export const withAppStorageActivation = <A, E, R>(
   provider: object,
   plan: AppPlanBase,
   body: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E | ProviderError, R> => {
-  const activation = appStorageActivation in provider ? provider[appStorageActivation] : undefined;
-  return activation instanceof StorageActivation ? activation.wrap(plan, body) : body;
-};
+): Effect.Effect<A, E | ProviderError, R> => appStorageScope(provider)?.activate(plan, body) ?? body;
+
+/** Admits an app mutation on an existing store without creating its marker. */
+export const withAppStorageMutation = <A, E, R>(
+  provider: object,
+  plan: AppPlanBase,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | ProviderError, R> | undefined => appStorageScope(provider)?.mutate?.(plan, body);
 
 import { type ProviderDataPlaneOptions, makeProviderDataPlane } from "./data-plane.ts";
 import type { LifecycleDialect } from "./dialect.ts";

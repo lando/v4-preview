@@ -338,6 +338,10 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     const previous = yield* appliedPlans.resolveMutationPlan(target.app);
     return yield* planState.verifyStorage({ ...target, previous });
   });
+  const onAppMutation = <A, E, R>(
+    target: Parameters<typeof verifyAppMutation>[0],
+    effect: Effect.Effect<A, E, R>,
+  ) => verifyAppMutation(target).pipe(Effect.flatMap((engine) => onStorage(engine, effect)));
   const onSelectedStorage = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     storage === undefined
       ? effect
@@ -390,8 +394,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     ...(storage === undefined
       ? {}
       : {
-          onAppMutation: (target, effect) =>
-            verifyAppMutation(target).pipe(Effect.flatMap((engine) => onStorage(engine, effect))),
+          onAppMutation,
           onAppMutationStream: (target, stream) =>
             Stream.unwrap(
               verifyAppMutation(target).pipe(
@@ -478,11 +481,13 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     ...resolvedOps,
     ...(storage === undefined
       ? {}
-      : appStorageActivationMember((plan, body) =>
-          validateVolumes(plan, "apply").pipe(
-            Effect.andThen(planState.verifyActivationStorage(plan)),
-            Effect.flatMap((identity) => onStorage(identity, body)),
-          ),
+      : appStorageActivationMember(
+          (plan, body) =>
+            validateVolumes(plan, "apply").pipe(
+              Effect.andThen(planState.verifyActivationStorage(plan)),
+              Effect.flatMap((identity) => onStorage(identity, body)),
+            ),
+          (plan, body) => onAppMutation({ app: plan.id, plan }, body),
         )),
     ...(api === undefined
       ? {}

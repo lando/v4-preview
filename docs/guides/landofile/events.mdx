@@ -464,6 +464,8 @@ The temporary container gets the service's [secret files](../config/secret-files
 
 One case is stricter about the image. In a worktree [seeded from a checkpoint](../tooling/git-worktrees.mdx#seed-the-worktrees-database), a database service must open its data with the exact image the checkpoint was taken on. That holds for an ephemeral step on that service too, even when the step runs before the database has ever started. If the service's image is a different one, the step fails instead of opening the seeded data.
 
+On Podman, including the default `lando` provider, Lando checks the app's storage before pulling or building the image for an ephemeral step and again before creating the container. If Lando can't verify the original store, the step fails. [Check the storage marker](../setup/provider-selection.mdx#act-on-what-the-marker-check-found) before retrying.
+
 `ephemeral: true` works in any event, including `pre-<task>` and `post-<task>` steps. Lando refuses it with `service: ":host"` and in `post-destroy`, where the services and their storage are gone. `lando destroy` runs `post-stop` after it removes the app, so it skips an ephemeral `post-stop` step with a `LANDO_EVENT_STEP_SKIPPED` warning; `lando stop`, `lando restart`, and `lando rebuild` run it. The `lando`, Docker, and Podman providers all run these containers; a provider that cannot fails `lando start` with a `CapabilityError` that names `ephemeralServiceRun`.
 
 ## Handle a failed step
