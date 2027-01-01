@@ -143,13 +143,20 @@ export const setCandidates = (
   return !candidates.length && refusal ? Result.fail(refusal) : Result.succeed(candidates);
 };
 
+export type WritePathPolicy = (
+  path: ValidationIssuePath,
+  /** When supplied, the admission path may contain private keys; cite this path instead. */
+  safeIssuePath?: ValidationIssuePath,
+) => LandofileWriteValidationError | undefined;
+
 export const writePathRefusal = (
   paths: readonly ValidationIssuePath[],
   input: {
     readonly key: string;
     readonly file: string;
-    readonly checkPath?: (path: ValidationIssuePath) => LandofileWriteValidationError | undefined;
+    readonly checkPath?: WritePathPolicy;
   },
+  safeIssuePath?: ValidationIssuePath,
 ) => {
   for (const path of paths) {
     const index = path.indexOf("<<");
@@ -159,11 +166,11 @@ export const writePathRefusal = (
       return writeValidationErrorFromIssues({
         file: input.file,
         path: input.key,
-        issues: [{ reason: "tag-or-merge-key", path: path.slice(0, index + 1), message }],
+        issues: [{ reason: "tag-or-merge-key", path: safeIssuePath ?? path.slice(0, index + 1), message }],
         remediation: message,
       });
     }
-    const refusal = input.checkPath?.(path);
+    const refusal = input.checkPath?.(path, safeIssuePath);
     if (refusal) return refusal;
   }
   return undefined;

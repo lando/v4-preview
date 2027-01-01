@@ -327,11 +327,21 @@ const metaConfigSet = Effect.fnUntraced(function* (
     runSetVerb({
       ...installationDocument(path, attempt),
       key,
-      checkPath: (target) => {
+      checkPath: (target, safeIssuePath) => {
         const [root] = target;
         if (root === "hostEvents") return hostEventsWriteError(key, path);
         const unknown = unknownConfigKey(target);
         if (unknown === undefined) return undefined;
+        if (safeIssuePath !== undefined) {
+          const message = "The change would introduce an unsupported config.yml key.";
+          return new LandofileWriteValidationError({
+            message,
+            file: path,
+            path: key,
+            issues: [validationIssue(safeIssuePath, message)],
+            remediation: "Run `lando config describe` to list the valid keys.",
+          });
+        }
         if (typeof root !== "string" || !isAppOnlyConfigKey(root))
           return unknownKeyError("set", { path: target, unknown }, path);
         return new LandofileWriteValidationError({

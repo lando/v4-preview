@@ -1,5 +1,4 @@
 import { mapFailures } from "@lando/sdk/command-result";
-import type { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { emitLandofileYamlEither, isPlainRecord } from "@lando/sdk/landofile";
 import {
   type ValidationIssue,
@@ -31,7 +30,7 @@ import type { UnsupportedEdit } from "./unsupported-edit.ts";
 import { type variantTarget, variantUnsetPath } from "./variant-target.ts";
 import { replacementSuggestion } from "./write-advice.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "./write-core";
-import { setCandidates, writeIntent, writePathRefusal } from "./write-intent";
+import { type WritePathPolicy, setCandidates, writeIntent, writePathRefusal } from "./write-intent";
 import {
   type DecodeAttempt,
   failureRemediation,
@@ -39,7 +38,6 @@ import {
   mergeAttemptIssues,
   redactDecodeAttempts,
   redactSerializationFailure,
-  redactWriteRefusal,
 } from "./write-issues.ts";
 import { locateYamlEdit, readEditDocument } from "./yaml-locate";
 import { canExcludeYamlSelection } from "./yaml-reference.ts";
@@ -51,8 +49,6 @@ export {
   noEditorError,
 } from "./document.ts";
 export { runEditVerb } from "./edit.ts";
-
-type WritePathPolicy = (path: ValidationIssuePath) => LandofileWriteValidationError | undefined;
 
 interface WriteSelection<D, A> {
   readonly key: string;
@@ -126,11 +122,8 @@ export const runSetVerb = Effect.fnUntraced(function* <
           continue;
         }
       }
-      const pathRefusal = writePathRefusal(paths, input);
-      if (pathRefusal)
-        return yield* Effect.fail(
-          input.redactValue ? redactWriteRefusal(pathRefusal, issueTarget) : pathRefusal,
-        );
+      const pathRefusal = writePathRefusal(paths, input, input.redactValue ? path : undefined);
+      if (pathRefusal) return yield* Effect.fail(pathRefusal);
       const text = changed
         ? yield* prepareConfigEdit({
             ...input,

@@ -418,6 +418,12 @@ const guarded = header + 'hostEvents:\n  pre-start:\n    - cmd: *word\n      ser
 yield* Effect.promise(() => Bun.write(file,guarded));
 const refused = yield* context.runCli("lando config set serviceDefaults.labels.shared world --format=json");
 expect(JSON.parse(refused.stdout).error.issues[0].path[0]).toBe("hostEvents");
+expect(yield* Effect.promise(() => file.text())).toBe(guarded);
+yield* Effect.promise(() => Bun.write(join(context.testDir, "label.txt"), "canaryword\n"));
+const fromFile = yield* context.runCli("lando config set serviceDefaults.labels.shared --value-file label.txt --format=json");
+expect(fromFile.exitCode, fromFile.stdout + fromFile.stderr).toBe(refused.exitCode);
+expect(JSON.parse(fromFile.stdout).error).toEqual(JSON.parse(refused.stdout).error);
+expect(fromFile.stdout + fromFile.stderr).not.toContain("canaryword");
 expect(yield* Effect.promise(() => file.text())).toBe(guarded);`} />
     </Step>
     <Step name="append-to-empty-list">

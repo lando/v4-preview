@@ -589,6 +589,32 @@ describe("meta config writer lock", () => {
 });
 
 describe("meta config hostEvents hand-edit", () => {
+  test.each(["policycanary", "services"])(
+    "a file-sourced mapping does not disclose the propagated %s key",
+    async (field) => {
+      const source = "serviceDefaults:\n  labels: &base {}\n<<: *base\n";
+      await seed(source);
+      const options = {
+        subcommand: "set",
+        key: "serviceDefaults.labels",
+        configPath: configPath(),
+        type: "json",
+        value: JSON.stringify({ [field]: "valuecanary" }),
+      } as const;
+      const positional = await run(Effect.result(config(options)));
+      const result = await run(Effect.result(config({ ...options, redactValue: true })));
+
+      expect(positional).toMatchObject({ _tag: "Failure", failure: { issues: [{ path: [field] }] } });
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { issues: [{ path: ["serviceDefaults", "labels"] }] },
+      });
+      expect(JSON.stringify(result)).not.toContain(field);
+      expect(JSON.stringify(result)).not.toContain("valuecanary");
+      expect(await readConfig()).toBe(source);
+    },
+  );
+
   test.each(["set", "unset"] as const)(
     "%s permits an unrelated write when existing hostEvents are invalid",
     async (subcommand) => {

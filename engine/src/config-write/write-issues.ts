@@ -30,13 +30,6 @@ const redactCandidateIssue = ({ kind }: ValidationIssue, path: ValidationIssuePa
     ? { path, message: "The resulting config rejected the value." }
     : { path, kind, message: redactedIssueMessages[kind] };
 
-export const redactWriteRefusal = (error: LandofileWriteValidationError, target: WriteIssueTarget) =>
-  writeValidationErrorFromIssues({
-    file: target.file,
-    path: target.key,
-    issues: error.issues.map((issue) => redactCandidateIssue(issue, target.path)),
-  });
-
 export const redactSerializationFailure = <E>(error: E, target: WriteIssueTarget) => {
   if (
     !(error instanceof LandofileWriteValidationError) ||

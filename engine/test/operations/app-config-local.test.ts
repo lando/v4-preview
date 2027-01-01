@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, expectTypeOf, test } from "bun:test";
+import { ok } from "node:assert/strict";
 import { mkdtemp, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -128,6 +129,40 @@ test("a file-sourced set omits merge impacts with no safe ancestor", async () =>
     }),
   );
   expect(result).toMatchObject({ changed: true, affectedPaths: ["x-base"] });
+});
+
+test("a file-sourced write keeps merge-key guidance when the change propagates", async () => {
+  const canonical = Bun.file(join(root, ".lando.yml"));
+  const source = "name: canonical\nx-base: &base\n  keep: old\nx-copy:\n  <<: *base\n  other: two\n";
+  await Bun.write(canonical, source);
+  const options = {
+    cwd: root,
+    key: "x-base",
+    type: "json",
+    value: '{"keep":"old","<<":"policycanary"}',
+  } as const;
+  const positional = await run(Effect.result(appConfigSet(options)));
+  const result = await run(Effect.result(appConfigSet({ ...options, redactValue: true })));
+
+  ok(positional._tag === "Failure" && positional.failure._tag === "LandofileWriteValidationError");
+  expect(positional.failure).toMatchObject({
+    issues: [{ reason: "tag-or-merge-key", path: ["x-copy", "<<"] }],
+  });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      issues: [
+        {
+          reason: "tag-or-merge-key",
+          path: ["x-base"],
+          message: positional.failure.issues[0]?.message,
+        },
+      ],
+      remediation: positional.failure.remediation,
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain("policycanary");
+  expect(await canonical.text()).toBe(source);
 });
 
 test.each([
