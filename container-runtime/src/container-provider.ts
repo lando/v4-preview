@@ -487,7 +487,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
               Effect.andThen(planState.verifyActivationStorage(plan)),
               Effect.flatMap((identity) => onStorage(identity, body)),
             ),
-          (plan, body) => onAppMutation({ app: plan.id, plan }, body),
+          (plan, body) => beforeArtifactWrite(onAppMutation({ app: plan.id, plan }, body)),
         )),
     ...(api === undefined
       ? {}

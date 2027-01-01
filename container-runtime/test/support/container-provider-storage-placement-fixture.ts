@@ -1,3 +1,4 @@
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppliedAppPlan, type EngineIdentity, ProviderId } from "@lando/sdk/schema";
 import { makeAppPlanFixture } from "@lando/sdk/test";
 import { makePluginStateStore } from "@lando/state-store/plugin";
@@ -6,7 +7,10 @@ import { makeTestStateStore } from "@lando/state-store/testing";
 import { Effect, Schema } from "effect";
 import { makeAppliedPlanStore } from "../../src/applied-state.ts";
 import { buildProviderCapabilities } from "../../src/capabilities.ts";
-import { assembleContainerRuntimeProvider } from "../../src/container-provider.ts";
+import {
+  type ContainerProviderLifecycleHooks,
+  assembleContainerRuntimeProvider,
+} from "../../src/container-provider.ts";
 import { libpodPullDialect, libpodWaitDialect } from "../../src/dialect.ts";
 import type { EngineHttpApi } from "../../src/engine-api.ts";
 import { networkOwnershipLabels } from "../../src/native-ownership.ts";
@@ -38,6 +42,7 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
   let hasImage = initialImage;
   let applied: AppliedAppPlan | undefined;
   let switchAtNetworkInspect = false;
+  let runtimeRunning = true;
   const access = { enforce: async () => undefined, verify: async () => undefined };
   const memory = makeTestStateStore().service;
   const stateStore =
@@ -143,15 +148,33 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
     },
   };
   return {
-    assemble: (persisted = false, containerRequest?: EngineHttpApi["request"]) => {
+    assemble: (
+      persisted = false,
+      containerRequest?: EngineHttpApi["request"],
+      lifecycle?: ContainerProviderLifecycleHooks,
+    ) => {
       const client = {
-        request: (input: Parameters<typeof api.request>[0]) =>
-          containerRequest !== undefined && input.path.startsWith("/containers/")
-            ? containerRequest(input)
-            : api.request(input),
-      };
+        request: (input) =>
+          Effect.suspend(() => {
+            if (!runtimeRunning) {
+              requests.push(`${input.method} ${input.path}`);
+              return Effect.fail(
+                new ProviderUnavailableError({
+                  providerId,
+                  operation: "engine.request",
+                  message: "Runtime socket is not listening.",
+                  remediation: "Launch the runtime.",
+                }),
+              );
+            }
+            return containerRequest !== undefined && input.path.startsWith("/containers/")
+              ? containerRequest(input)
+              : api.request(input);
+          }),
+      } satisfies EngineHttpApi;
       return assembleContainerRuntimeProvider({
         ...options,
+        ...(lifecycle === undefined ? {} : { lifecycle }),
         api: client,
         podmanStorage: makePodmanStorageIdentity(client, endpoint, ctx),
         ...(persisted
@@ -171,6 +194,12 @@ export const fixture = (initialUuid: string | undefined, initialImage = false, s
     seedPlan: (record: AppliedAppPlan) => {
       applied = record;
     },
+    stopRuntime: () => {
+      runtimeRunning = false;
+    },
+    startRuntime: Effect.sync(() => {
+      runtimeRunning = true;
+    }),
     inventoryFor,
     networks,
     requests,

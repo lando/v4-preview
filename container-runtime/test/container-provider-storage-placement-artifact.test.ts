@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, ServiceName, appliedPlanRecord } from "@lando/sdk/schema";
 import { makeAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
 import { Effect } from "effect";
@@ -150,6 +151,45 @@ test("#4139 a provider reselected during activation cannot delete at a replaceme
 });
 
 const eventImage = { ref: "docker.io/library/alpine:3.20", policy: "always" } as const;
+
+test.each(["cold", "already prepared", "missing marker", "failed launch"] as const)(
+  "ephemeral event image preparation on a managed runtime: %s",
+  async (state) => {
+    const native = fixture(state === "missing marker" ? undefined : firstUuid, true);
+    const engineIdentity = await Effect.runPromise(fixture(firstUuid).podmanStorage.read());
+    if (engineIdentity === undefined) throw new Error("Fixture needs a recorded storage marker");
+    native.seedPlan({ ...appliedPlanRecord(plan), engineIdentity });
+    if (state !== "already prepared") native.stopRuntime();
+    const launchFailure = new ProviderUnavailableError({
+      providerId,
+      operation: "ensureReady",
+      message: "Fixture could not launch the runtime.",
+      remediation: "Repair the fixture runtime.",
+    });
+    const ready = state === "failed launch" ? Effect.fail(launchFailure) : native.startRuntime;
+    const { operations } = native.assemble(false, undefined, {
+      beforeArtifactWrite: (effect) => ready.pipe(Effect.andThen(effect)),
+    });
+    const pull = operations.pullArtifact(eventImage);
+    const event = withAppStorageMutation(operations, plan, pull);
+    if (event === undefined) throw new Error("The assembled provider must offer a storage mutation scope");
+
+    const result = await Effect.runPromise(Effect.result(event));
+
+    if (state === "failed launch") {
+      expect(result._tag === "Failure" ? result.failure : undefined).toBe(launchFailure);
+      expect(native.requests).toEqual([]);
+      expect(native.writes).toEqual([]);
+    } else if (state === "missing marker") {
+      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "storage-identity" } });
+      expect(native.writes).toEqual([]);
+    } else {
+      expect(result).toMatchObject({ _tag: "Success", success: { ref: eventImage.ref } });
+      expect(native.requests[0]).toBe(`GET /volumes/${markerName}`);
+      expect(native.writes.map((path) => path.split("?")[0])).toEqual(["/libpod/images/pull"]);
+    }
+  },
+);
 
 test.each([
   { holding: "a matching plan and foreign inventory", receipt: true, group: "foreign", marker: true },
