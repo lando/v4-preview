@@ -164,9 +164,9 @@ export const makeDataRootResources = (
           mapFailures(() => malformed(ctx, LIST_OPERATION, "Engine returned malformed volume data.")),
         );
         for (const row of body.Volumes ?? []) {
-          if (yield* isReservedVolume(reservation, row.Name)) continue;
           const dataRoot = row.Labels?.[LANDO_DATA_ROOT_LABEL];
           if (dataRoot === undefined || dataRoot.length === 0) continue;
+          if (yield* isReservedVolume(reservation, row.Name)) continue;
           resources.push({
             kind: "volume",
             id: row.Name,

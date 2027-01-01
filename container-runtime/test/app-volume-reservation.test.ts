@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { AppId, PortablePath } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { makeProviderDataPlane } from "../src/data-plane.ts";
+import { dockerEngineIdentity } from "../src/engine-identity.ts";
+import { guardDockerStorage } from "../src/provider-storage-placement.ts";
 import { standaloneSecretsRedactor } from "../src/redact.ts";
 import { locateVolume, observeMountedVolume } from "../src/volume-observation.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
@@ -10,31 +12,59 @@ import { fakeStorageUuid, storageMarker, storageMarkerName } from "./support/fak
 const ref = { app: AppId.make("reserved-test"), store: storageMarkerName };
 const redactor = standaloneSecretsRedactor({});
 
-test("locating the authored Podman marker never dispatches a named witness", async () => {
-  const mounts: string[] = [];
+test("offline metadata returns unknown presence without inspecting or mounting the marker-named volume", async () => {
   const provider = {
     providerId: "docker",
     endpointNamespace: "/test/engine",
     api: {
-      info: Effect.succeed({ BuildahVersion: "1.40.0" }),
-      request: () => Effect.succeed({ status: 200, body: JSON.stringify(storageMarker(fakeStorageUuid)) }),
+      request: ({ path }: { readonly path: string }) =>
+        path === "/info" ? Effect.succeed({ status: 503, body: "" }) : Effect.die("Unexpected volume probe"),
     },
-    runVolumeWitness: (name: string) =>
-      Effect.sync(() => {
-        mounts.push(name);
-        return { exitCode: 0, stdout: "null", stderr: "" };
-      }),
+    runVolumeWitness: () => Effect.die("Unexpected volume witness"),
   };
-  const result = await Effect.runPromise(locateVolume(provider, ref).pipe(Effect.result));
-  expect(mounts).toEqual([]);
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
-  const metadata = await Effect.runPromise(
+  const result = await Effect.runPromise(
     locateVolume(provider, ref, { metadataOnly: true }).pipe(Effect.result),
   );
-  expect(metadata).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
+  expect(result).toMatchObject({ _tag: "Success", success: { nativeName: ref.store } });
+  if (result._tag === "Success") expect(result.success.presence).toBeUndefined();
 });
 
-test.each(["Podman", "Docker"] as const)(
+test.each(["unclassified client", "retained Docker client"] as const)(
+  "locating the authored Podman marker never dispatches a named witness: %s",
+  async (client) => {
+    const mounts: string[] = [];
+    let switched = client === "unclassified client";
+    const raw = {
+      info: Effect.sync(() => (switched ? { BuildahVersion: "1.40.0" } : { ID: "selected-docker" })),
+      request: () => Effect.succeed({ status: 200, body: JSON.stringify(storageMarker(fakeStorageUuid)) }),
+    };
+    const providerId = "docker";
+    const endpointNamespace = "/test/engine";
+    const selection = dockerEngineIdentity(await Effect.runPromise(raw.info), endpointNamespace);
+    if (client === "retained Docker client" && selection === undefined)
+      throw new Error("Expected a selected Docker engine");
+    const provider = {
+      providerId,
+      endpointNamespace,
+      api: selection === undefined ? raw : guardDockerStorage(raw, { providerId, identity: selection }),
+      runVolumeWitness: (name: string) =>
+        Effect.sync(() => {
+          mounts.push(name);
+          return { exitCode: 0, stdout: "null", stderr: "" };
+        }),
+    };
+    switched = true;
+    const result = await Effect.runPromise(locateVolume(provider, ref).pipe(Effect.result));
+    expect(mounts).toEqual([]);
+    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
+    const metadata = await Effect.runPromise(
+      locateVolume(provider, ref, { metadataOnly: true }).pipe(Effect.result),
+    );
+    expect(metadata).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
+  },
+);
+
+test.each(["Podman", "Docker", "unclassified"] as const)(
   "volume discovery and exact removal distinguish the Podman marker from an owned Docker volume: %s",
   async (daemon) => {
     const engine = new FakeEngine();
@@ -55,7 +85,13 @@ test.each(["Podman", "Docker"] as const)(
       endpointNamespace: "/test/engine",
       api: {
         ...engine.api,
-        info: Effect.succeed(daemon === "Docker" ? { ID: "fixture-docker" } : { BuildahVersion: "1.40" }),
+        info: Effect.succeed(
+          daemon === "Docker"
+            ? { ID: "fixture-docker" }
+            : daemon === "Podman"
+              ? { BuildahVersion: "1.40" }
+              : {},
+        ),
         request: (input) =>
           input.method === "GET" && input.path === `/volumes/${storageMarkerName}`
             ? Effect.succeed({ status: 200, body: JSON.stringify(volume) })
@@ -64,16 +100,20 @@ test.each(["Podman", "Docker"] as const)(
       capabilities: { volumeSnapshot: "none" },
       redactor,
     });
-    const listed = await Effect.runPromise(port.listVolumes({ app: ref.app }));
+    const listed = await Effect.runPromise(port.listVolumes({ app: ref.app }).pipe(Effect.result));
     const removed = await Effect.runPromise(port.removeVolume(ref, fakeStorageUuid).pipe(Effect.result));
     if (daemon === "Podman") {
-      expect(listed).toEqual([]);
+      expect(listed).toMatchObject({ _tag: "Success", success: [] });
       expect(removed).toMatchObject({ _tag: "Failure", failure: { _tag: "VolumeOperationError" } });
       expect(engine.assets.volumes.get(storageMarkerName)).toEqual(volume);
-    } else {
-      expect(listed.map(({ ref }) => ref.store)).toEqual([storageMarkerName]);
+    } else if (daemon === "Docker") {
+      expect(listed).toMatchObject({ _tag: "Success", success: [{ ref }] });
       expect(removed).toMatchObject({ _tag: "Success", success: { outcome: "removed" } });
       expect(engine.assets.volumes.has(storageMarkerName)).toBe(false);
+    } else {
+      expect(listed).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
+      expect(removed).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderUnavailableError" } });
+      expect(engine.assets.volumes.get(storageMarkerName)).toEqual(volume);
     }
   },
 );

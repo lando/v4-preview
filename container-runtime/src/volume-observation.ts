@@ -137,23 +137,28 @@ export const locateVolume = Effect.fn("RuntimeProvider.locateVolume")(
       ...(resolution.identity === undefined ? {} : { identity: resolution.identity }),
     });
   },
-  (effect, provider, ref, options?) =>
-    requireAppVolume(provider, "locateVolume", ref.store).pipe(
-      Effect.andThen(
-        Effect.catchTag(effect, "SchemaError", (cause) =>
-          Effect.fail(volumeObservationFailure(provider.providerId, "locateVolume", { cause })),
-        ).pipe(
-          Effect.catch((error) =>
-            options?.metadataOnly && provider.endpointNamespace !== undefined
-              ? Effect.succeed<VolumeLocator>({
-                  coordinationKey: JSON.stringify([`endpoint:${provider.endpointNamespace}`, ref.store]),
-                  nativeName: ref.store,
-                })
-              : Effect.fail(error),
+  (effect, provider, ref, options?) => {
+    const offline = (error: ProviderError) =>
+      options?.metadataOnly && provider.endpointNamespace !== undefined
+        ? Effect.succeed<VolumeLocator>({
+            coordinationKey: JSON.stringify([`endpoint:${provider.endpointNamespace}`, ref.store]),
+            nativeName: ref.store,
+          })
+        : Effect.fail(error);
+    return requireAppVolume(provider, "locateVolume", ref.store).pipe(
+      Effect.matchEffect({
+        onFailure: (error) =>
+          error._tag === "ProviderUnavailableError" ? offline(error) : Effect.fail(error),
+        onSuccess: () =>
+          effect.pipe(
+            Effect.catchTag("SchemaError", (cause) =>
+              Effect.fail(volumeObservationFailure(provider.providerId, "locateVolume", { cause })),
+            ),
+            Effect.catch(offline),
           ),
-        ),
-      ),
-    ),
+      }),
+    );
+  },
 );
 
 export const volumeInfo = (target: MountedVolumeTarget, volume: NativeVolume): VolumeInfo => {

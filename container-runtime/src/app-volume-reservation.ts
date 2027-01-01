@@ -1,8 +1,8 @@
-import { type ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
+import { ProviderUnavailableError, VolumeOperationError } from "@lando/sdk/errors";
 import type { AppPlanBase } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
 import type { DataPlaneApiClient } from "./data-plane.ts";
-import { dockerEngineIdentity } from "./engine-identity.ts";
+import { dockerEngineIdentity, isPodmanCompat } from "./engine-identity.ts";
 import { PODMAN_STORAGE_IDENTITY_VOLUME } from "./podman/storage-identity.ts";
 
 export interface VolumeReservationRuntime {
@@ -12,9 +12,14 @@ export interface VolumeReservationRuntime {
   readonly podman?: boolean;
 }
 
-export const isReservedVolume = (runtime: VolumeReservationRuntime, name: string) => {
-  if (name !== PODMAN_STORAGE_IDENTITY_VOLUME) return Effect.succeed(false);
-  if (runtime.podman === true) return Effect.succeed(true);
+export const VOLUME_RESERVATION_OPERATION = "volume-reservation";
+
+export const isReservedVolume = Effect.fnUntraced(function* (
+  runtime: VolumeReservationRuntime,
+  name: string,
+) {
+  if (name !== PODMAN_STORAGE_IDENTITY_VOLUME) return false;
+  if (runtime.podman === true) return true;
   // Only this name needs daemon classification. Never infer Docker from an absent or invalid marker.
   const { info, request } = runtime.api;
   const inspect =
@@ -26,15 +31,21 @@ export const isReservedVolume = (runtime: VolumeReservationRuntime, name: string
           : Effect.succeed(undefined),
       ),
     );
-  return inspect === undefined
-    ? Effect.succeed(true)
-    : inspect.pipe(
-        Effect.result,
-        Effect.map((result) =>
-          Result.isFailure(result) ? true : dockerEngineIdentity(result.success, "") === undefined,
-        ),
-      );
-};
+  if (inspect !== undefined) {
+    const observed = yield* Effect.result(inspect);
+    if (Result.isSuccess(observed)) {
+      if (isPodmanCompat(observed.success)) return true;
+      if (dockerEngineIdentity(observed.success, "") !== undefined) return false;
+    }
+  }
+  return yield* new ProviderUnavailableError({
+    providerId: runtime.providerId,
+    operation: VOLUME_RESERVATION_OPERATION,
+    message: `Lando could not determine whether volume "${name}" is reserved for Podman storage identity.`,
+    remediation: "Check the container engine connection with `lando doctor`, then retry.",
+    details: { store: name },
+  });
+});
 
 export const requireAppVolume = (runtime: VolumeReservationRuntime, operation: string, name: string) =>
   isReservedVolume(runtime, name).pipe(

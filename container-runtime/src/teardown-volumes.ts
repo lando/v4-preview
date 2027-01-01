@@ -10,8 +10,8 @@ import {
 import { type ProviderError, StateStore, VolumeReceipts } from "@lando/sdk/services";
 import { isNewerVersionStoreError } from "@lando/state-store";
 import { withPhysicalVolumeLocks } from "@lando/state-store/volume-lock";
-import { Context, Effect, Option, Schema } from "effect";
-import { isReservedVolume } from "./app-volume-reservation.ts";
+import { Context, Effect, Option, Result, Schema } from "effect";
+import { VOLUME_RESERVATION_OPERATION, isReservedVolume } from "./app-volume-reservation.ts";
 import type { DataPlaneApiClient } from "./data-plane.ts";
 import type { EngineHttpRequest, EngineHttpResponse, ProviderErrorContext } from "./engine-api.ts";
 import { volumeInUseMessage, volumeInUseRemediation } from "./ephemeral-data-helpers.ts";
@@ -75,13 +75,15 @@ export const snapshotVolumeDeletion = Effect.fnUntraced(function* (
   deletion: VolumeDeletion,
   listedLabels?: Readonly<Record<string, string>>,
 ) {
-  if (
-    yield* isReservedVolume(
-      { ...runtime, api: runtime.api ?? runtime, providerId: runtime.ctx.providerId },
-      deletion.name,
-    )
-  )
-    return { kind: "reserved" } as const;
+  const reservation = yield* isReservedVolume(
+    { ...runtime, api: runtime.api ?? runtime, providerId: runtime.ctx.providerId },
+    deletion.name,
+  ).pipe(Effect.result);
+  if (Result.isFailure(reservation)) {
+    if (!deletion.shared) return yield* reservation.failure;
+    return { kind: "skipped", skip: skippedCacheRemoval(deletion, reservation.failure) } as const;
+  }
+  if (reservation.success) return { kind: "reserved" } as const;
   const labels = listedLabels ?? (yield* inspect(runtime, deletion.name));
   if (labels === undefined) return { kind: "absent" } as const;
   const generation = labels[VOLUME_INSTANCE_LABEL];
@@ -183,7 +185,10 @@ export const protectedSkip = (error: ProviderError) => {
 };
 
 export const skippedCacheRemoval = (volume: VolumeDeletion, error?: ProviderError | StateStoreError) => {
-  if (error?._tag === "VolumeOperationError") {
+  if (
+    error?._tag === "VolumeOperationError" ||
+    (error?._tag === "ProviderUnavailableError" && error.operation === VOLUME_RESERVATION_OPERATION)
+  ) {
     // Human destroy summaries print only the reason and supply the final period.
     const reason = isNewerVersionStoreError(error.cause) ? error.remediation : error.message;
     return { ...protectedSkip(error), ...skippedVolume(volume, reason.replace(/\.$/u, "")) };

@@ -2125,12 +2125,12 @@ export const makeProviderDataPlane = (input: ProviderDataPlaneOptions) => {
           return Effect.forEach(
             volumes,
             Effect.fnUntraced(function* (volume) {
-              if (yield* isReservedVolume(options, volume.Name)) return undefined;
               const { Labels, CreatedAt, ...fields } = volume;
               const entry = Labels === null || Labels === undefined ? fields : { ...fields, Labels };
               const info =
                 volumeInfoFromEngineVolume(entry, filter) ?? legacyVolumeInfoFromEngineVolume(entry, filter);
               if (info === undefined) return undefined;
+              if (yield* isReservedVolume(options, volume.Name)) return undefined;
               const createdAt =
                 typeof CreatedAt === "string" ? Option.getOrUndefined(DateTime.make(CreatedAt)) : undefined;
               const exact = filter.app !== undefined && filter.store !== undefined;
