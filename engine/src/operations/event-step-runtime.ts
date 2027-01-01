@@ -23,6 +23,7 @@ import {
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Clock, type Context, Effect, Option, Result } from "effect";
+import { type AdmissionError, isAdmissionError } from "../execution/admission.ts";
 import { resolveConnectionClientTask } from "../planner/connection-client-task.ts";
 import { effectiveToolingForPlan, toolingSourcePathForPlan } from "../planner/effective-tooling.ts";
 import { invocationAuthorityForPlan } from "../planner/invocation-authority.ts";
@@ -131,8 +132,8 @@ const stepFailure = (
   options: EventRuntimeOptions,
   leaf: ToolingStepLeaf | ResolvedToolingStepLeaf,
   error: unknown,
-): LandofileEventStepFailedError | HostApprovalRequiredError => {
-  if (error instanceof HostApprovalRequiredError) return error;
+): LandofileEventStepFailedError | HostApprovalRequiredError | AdmissionError => {
+  if (isAdmissionError(error) || error instanceof HostApprovalRequiredError) return error;
   return eventStepFailure(
     {
       event: options.event,

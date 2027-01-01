@@ -302,7 +302,9 @@ describe("bringUp start-failure log tail", () => {
     const raw = await Effect.runPromise(
       bringUp(plan, { api, ctx, startFailureRemediation: () => "Repair the provider." }).pipe(Effect.flip),
     );
-    const error = expectServiceStartError(redactProviderError(raw, createRedactor("secrets")));
+    const error = expectServiceStartError(
+      redactProviderError(expectServiceStartError(raw), createRedactor("secrets")),
+    );
     expect(error.service).toBe("web");
     expect(error.details).toMatchObject({ dependencyExit: { restartCount: 2, exitCode: 1 } });
     expect(error.logTail).toMatchObject({ service: "db", truncated: true, exitCode: 1 });
@@ -522,7 +524,9 @@ describe("bringUp start-failure log tail", () => {
       });
 
       const redactor = createRedactor("secrets", { values: ["Login"] });
-      const error = expectServiceStartError(redactProviderError(await flipBringUp(plan, api), redactor));
+      const error = expectServiceStartError(
+        redactProviderError(expectServiceStartError(await flipBringUp(plan, api)), redactor),
+      );
 
       expect(error.details).toMatchObject({
         startFailure: { status: "exited", exitCode: 42, ...startFailure },
@@ -734,7 +738,7 @@ describe("bringUp start-failure log tail", () => {
     });
 
     const error = expectServiceStartError(
-      redactProviderError(await flipBringUp(plan, api), createRedactor("secrets")),
+      redactProviderError(expectServiceStartError(await flipBringUp(plan, api)), createRedactor("secrets")),
     );
 
     expect(error).toMatchObject({

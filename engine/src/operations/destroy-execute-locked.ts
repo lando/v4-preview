@@ -15,6 +15,7 @@ import {
 } from "@lando/sdk/schema";
 import { EventService, FileSystem, RouterService, RuntimeProviderRegistry } from "@lando/sdk/services";
 import { DateTime, Effect, Exit } from "effect";
+import { hasAdmissionFailure } from "../execution/admission.ts";
 import {
   type AppRecordRetirementScope,
   leavesContainers,
@@ -460,8 +461,13 @@ export const executeLockedTeardown = Effect.fnUntraced(function* (plan: Teardown
     teardownEvents === undefined ? Effect.succeed(undefined) : runPostStop(teardownEvents),
   );
   if (Exit.hasInterrupts(postStop)) yield* postStop;
+  // Plugins still receive completion, but a refused post-stop forbids further authored steps.
+  const completionPlan =
+    Exit.isFailure(postStop) && hasAdmissionFailure(postStop.cause)
+      ? { refs: plan.refs, evidence, authored: undefined }
+      : { ...plan, evidence };
   const postDestroy = Exit.isSuccess(buildOutput)
-    ? yield* Effect.exit(publishDestroyCompletion({ ...plan, evidence }, result))
+    ? yield* Effect.exit(publishDestroyCompletion(completionPlan, result))
     : Exit.succeed(undefined);
   yield* runAllAndMergeFailures<DestroyAppError, never>([
     Exit.asVoid(postStop),

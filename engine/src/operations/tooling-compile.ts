@@ -7,7 +7,6 @@ import {
   normalizeToolingTask,
 } from "@lando/landofile/tooling-normalize";
 import { planRedactionValues } from "@lando/redaction/plan-values";
-
 import { mapFailures } from "@lando/sdk/command-result";
 import {
   type AppPlacementError,
@@ -38,6 +37,7 @@ import {
   type ToolingInvocation,
 } from "@lando/sdk/services";
 import { Effect, Option, Result, Schema, type Scope } from "effect";
+import type { AdmissionError } from "../execution/admission.ts";
 import { launcherServicesForPlan } from "../planner/effective-tooling.ts";
 import { isLauncherMarker } from "../planner/launchers.ts";
 import { missingProjectApproval } from "../project-approval/authorize.ts";
@@ -296,6 +296,7 @@ export const compileToolingInvocations = Effect.fnUntraced(function* (
 });
 
 export type ToolingExecutionError =
+  | AdmissionError
   | HostApprovalRequiredError
   | AppPlacementError
   | ProviderSelectionError

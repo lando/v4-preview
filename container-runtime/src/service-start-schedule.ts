@@ -7,7 +7,12 @@ import {
   raceJoined,
   unscopedFailureReason,
 } from "@lando/sdk/command-result";
-import { ServiceExecError, type ServiceStartError } from "@lando/sdk/errors";
+import {
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  ServiceExecError,
+  type ServiceStartError,
+} from "@lando/sdk/errors";
 import {
   type AppPlanBase,
   type DependencyPlan,
@@ -68,7 +73,7 @@ export type UnscheduledDependency =
   | { readonly _tag: "Stopped" }
   | { readonly _tag: "Unplanned" };
 
-export interface ScheduledStart {
+export interface ScheduledStart<E = never> {
   readonly changed: boolean;
   /** The service did not start because `admit` reported a failed required gate. */
   readonly gateBlocked?: true;
@@ -78,7 +83,7 @@ export interface ScheduledStart {
     readonly dependency: ServiceName;
     readonly error: ServiceStartError;
   };
-  readonly continuationCause?: Cause.Cause<ProviderError>;
+  readonly continuationCause?: Cause.Cause<E | ProviderError>;
 }
 
 /**
@@ -145,7 +150,7 @@ export interface ServiceStartHandlers<E, R> {
   readonly startService: (
     service: ServicePlan,
     admit: Effect.Effect<StartAdmission, E | ProviderError, R>,
-  ) => Effect.Effect<ScheduledStart, E | ProviderError, R>;
+  ) => Effect.Effect<ScheduledStart<E>, E | ProviderError, R>;
   /** Runs one healthcheck attempt at its declared execution target. */
   readonly execHealthcheck: (
     service: ServicePlan,
@@ -534,11 +539,15 @@ export const runServiceStartSchedule = Effect.fn("RuntimeProvider.startSchedule"
         // A gate failure is the dependency's, never this service's own start failure.
         const started = optionalOnlyServices.has(value.service.name)
           ? start.pipe(
-              Effect.catchCause((cause) =>
-                unscopedFailureReason(cause)?._tag === "Fail" && !admissionFailures.has(node.id)
+              Effect.catchCause((cause) => {
+                const reason = unscopedFailureReason(cause);
+                return reason?._tag === "Fail" &&
+                  !admissionFailures.has(node.id) &&
+                  !(reason.error instanceof ExecutionPolicyError) &&
+                  !(reason.error instanceof ExecutionSessionClosedError)
                   ? Effect.succeed(undefined)
-                  : Effect.failCause(cause),
-              ),
+                  : Effect.failCause(cause);
+              }),
             )
           : start;
         return started.pipe(

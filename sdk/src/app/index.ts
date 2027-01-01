@@ -30,6 +30,8 @@ import type {
   ConfigWriteConflictError,
   DebuggerHostUnavailableError,
   EventError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
   FileSyncDriftError,
   FileSyncStartError,
   FileSyncStopError,
@@ -359,6 +361,8 @@ export interface StopAppOptions {
 }
 
 export type StopAppError =
+  | ExecutionPolicyError
+  | ExecutionSessionClosedError
   | AppPlacementError
   | ProxyApplyError
   | ProxyError
@@ -523,6 +527,8 @@ export interface ExecAppOptions {
 }
 
 export type ExecAppError =
+  | ExecutionPolicyError
+  | ExecutionSessionClosedError
   | AppPlacementError
   | UserLandofileError
   | AppPlannerError
@@ -771,6 +777,8 @@ export interface App {
 
 /** Resolution union for `runtime.scratch`. */
 export type ScratchAcquireError =
+  | ExecutionPolicyError
+  | ExecutionSessionClosedError
   | RouteUrlBindingError
   | DebuggerHostUnavailableError
   | ScratchAppError
