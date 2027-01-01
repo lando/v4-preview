@@ -95,6 +95,7 @@ test("private shell nonzero errors preserve the exit and canonically redacted st
     ).pipe(Effect.provide(shellLayer), Effect.provideService(RedactionService, redaction), Effect.flip),
   );
   // Then
+  if (!(error instanceof ShellExecError)) throw error;
   expect(error.exitCode).toBe(23);
   expect(error.stderr).toBe("[redacted]");
   expect(JSON.stringify(error)).not.toContain(secret);
@@ -113,6 +114,7 @@ test("private shell spawn failure does not fabricate a process exit", async () =
     );
     // Then
     expect(error).toBeInstanceOf(ShellExecError);
+    if (!(error instanceof ShellExecError)) throw error;
     expect(error.exitCode).toBeUndefined();
     expect(error.cause).toBeUndefined();
   } finally {
@@ -191,7 +193,10 @@ test.each(["process", "command", "script"] as const)("private %s suppresses obse
     const shellRun = Effect.flatMap(ShellRunner, (runner) =>
       mode === "command" ? runner.run(command, { capture: true }) : runner.runScript(path, { capture: true }),
     ).pipe(Effect.provide(shellLayer));
-    const execute: Effect.Effect<ProcessResult, ProcessExecError | ProcessTimeoutError | ShellExecError> =
+    const execute: Effect.Effect<
+      ProcessResult,
+      ProcessExecError | ProcessTimeoutError | Effect.Error<typeof shellRun>
+    > =
       mode === "process"
         ? processRun('process.stdout.write("private"); process.stderr.write("diagnostic");')
         : shellRun;
@@ -247,6 +252,7 @@ test.each(["command", "script"] as const)("rejects private binary %s overflow", 
     );
     // Then
     expect(error).toBeInstanceOf(ShellExecError);
+    if (!(error instanceof ShellExecError)) throw error;
     expect(error.exitCode).toBeUndefined();
     expect(error.stdout).toBeUndefined();
     expect(error.stderr).toBeUndefined();

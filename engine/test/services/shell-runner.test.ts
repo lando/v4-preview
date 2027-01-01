@@ -145,6 +145,7 @@ describe("BunShellRunner.layer", () => {
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(ShellExecError);
+        if (!(failure.value instanceof ShellExecError)) throw failure.value;
         expect(failure.value.command).toBe("echo &&");
       }
     }
@@ -171,6 +172,7 @@ describe("BunShellRunner.layer", () => {
             "Column 22: Bun Shell needs an explicit source descriptor in >&2.",
           );
           expect(failure.value.remediation).toBe("Write 1>&2.");
+          if (!(failure.value instanceof ShellExecError)) throw failure.value;
           expect(failure.value.exitCode).toBeUndefined();
         }
       }
@@ -226,6 +228,7 @@ describe("BunShellRunner.layer", () => {
       expect(failure._tag).toBe("Some");
       if (failure._tag === "Some") {
         expect(failure.value).toBeInstanceOf(ShellExecError);
+        if (!(failure.value instanceof ShellExecError)) throw failure.value;
         expect(failure.value.exitCode).toBe(7);
         expect(failure.value.stdout).toBe("nope");
       }
@@ -250,6 +253,7 @@ describe("BunShellRunner.layer", () => {
         expect(failure._tag).toBe("Some");
         if (failure._tag === "Some") {
           expect(failure.value).toBeInstanceOf(ShellExecError);
+          if (!(failure.value instanceof ShellExecError)) throw failure.value;
           expect(failure.value.message).not.toContain("topsecret");
           expect(failure.value.command).not.toContain("topsecret");
           expect(failure.value.cwd).not.toContain("topsecret");

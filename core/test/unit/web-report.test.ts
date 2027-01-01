@@ -138,7 +138,7 @@ test.skipIf(process.platform === "win32")(
       ),
     );
     expect(opened).toBeInstanceOf(WebReportError);
-    expect(opened.refusal).toMatchObject({ reason: "redirected", path: directory });
+    expect(opened).toMatchObject({ refusal: { reason: "redirected", path: directory } });
     expect(launches).toEqual([]);
     expect(await readFile(join(moved, "web-reports", basename(report.path)), "utf8")).toStartWith("original");
   },
@@ -277,7 +277,7 @@ test.skipIf(process.platform === "win32")(
     ];
     for (const error of errors) {
       expect(error).toBeInstanceOf(WebReportError);
-      expect(error.refusal).toMatchObject({ reason: "world-writable", path: site.root, mode: "0777" });
+      expect(error).toMatchObject({ refusal: { reason: "world-writable", path: site.root, mode: "0777" } });
     }
     expect(launches).toEqual([]);
     expect(await readdir(dirname(report.path))).toEqual([basename(report.path)]);

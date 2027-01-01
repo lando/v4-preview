@@ -16,6 +16,7 @@ import type {
 import { EnvironmentValueResolver, EventService, ShellRunner } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
 import { reservedToolingNameOwner } from "../commands/reserved-tokens.ts";
+import { requireUnmanagedShell } from "../execution/shell-receiver.ts";
 import type { ApprovalGrant } from "../project-approval/authorize.ts";
 import { reviewedInput } from "../project-approval/exposure.ts";
 import { requirePlanGrants } from "../project-approval/plan-exposure.ts";
@@ -72,6 +73,7 @@ const prepareHostScript = Effect.fnUntraced(function* (
   appRoot: string,
   options: BunShellScriptOptions,
 ) {
+  yield* requireUnmanagedShell(options.cwd ?? appRoot);
   const prepared = yield* prepareBunShellScript(script, options);
   const scriptPath = yield* resolveScriptPath(script.path, [appRoot]);
   yield* validateHostShellScript(script.id, scriptPath, prepared.redactionTokens);

@@ -302,7 +302,7 @@ export interface ApplyOptions {
   readonly executeReadinessAttempt?: (
     serviceName: ServiceName,
     probe: HealthcheckPlan,
-  ) => Effect.Effect<ProcessResult, ProviderError>;
+  ) => Effect.Effect<ProcessResult, ProviderError | ExecutionPolicyError | ExecutionSessionClosedError>;
   /**
    * Continue a green `service_healthy` edge before actually starting or replacing its consumer.
    * Never called for kept consumers, non-green gates, or dependencies outside this apply

@@ -10,6 +10,7 @@ import type {
 } from "@lando/sdk/schema";
 import { type ApplyOptions, type BuiltPlan, EnvironmentValueResolver } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { isAdmissionError } from "../execution/admission.ts";
 import { applyActivation } from "../lifecycle/activation-apply.ts";
 import { settleOrdinaryFailure } from "../lifecycle/failure-compensation.ts";
 import { rejoinAppliedRouterAppNetworks } from "../lifecycle/router-networks.ts";
@@ -177,6 +178,7 @@ export const applyGlobalServiceGroups = Effect.fn("GlobalServices.applyGroups")(
             for (const name of applied.credentialUnready ?? []) credentialUnready.add(name);
           }),
         );
+        if (Result.isFailure(result) && isAdmissionError(result.failure)) return yield* result.failure;
         return { names, result };
       }),
     { concurrency: 1 },

@@ -1,9 +1,11 @@
 import type { HealthcheckTargetUnsupportedError, ServiceNotReadyError } from "@lando/sdk/errors";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect, Result } from "effect";
+import { isAdmissionError } from "../execution/admission.ts";
 import { publishGlobalRoutes, routerBackingServices } from "../global-app/routing.ts";
 import { globalServiceGroupError, serviceGroups } from "../operations/global-service-groups.ts";
 import { inspectAppliedService, waitForServiceReadiness } from "../operations/service-readiness.ts";
+import { settleOrdinaryFailure } from "./failure-compensation.ts";
 import type { GlobalGroups } from "./startup-completion.ts";
 
 export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(function* <E>(
@@ -12,19 +14,20 @@ export const completeGlobalGroups = Effect.fn("StartupCompletion.globalGroups")(
   const { provider, outcome, signal } = request;
   const groups = yield* Effect.forEach(
     serviceGroups(outcome.services),
-    (services) =>
-      Effect.map(
-        Effect.result(
-          waitForServiceReadiness({
-            provider,
-            plan: outcome.builtPlan,
-            services: services.map((service) => service.name),
-            credentialUnready: outcome.credentialUnready,
-            ...(signal === undefined ? {} : { signal }),
-          }),
-        ),
-        (result) => ({ services, result }),
-      ),
+    Effect.fnUntraced(function* (services) {
+      const result = yield* settleOrdinaryFailure(
+        waitForServiceReadiness({
+          provider,
+          plan: outcome.builtPlan,
+          services: services.map((service) => service.name),
+          credentialUnready: outcome.credentialUnready,
+          ...(signal === undefined ? {} : { signal }),
+        }),
+      );
+      if (Result.isSuccess(result)) return { services, result };
+      if (isAdmissionError(result.failure)) return yield* result.failure;
+      return { services, result: Result.fail(result.failure) };
+    }),
     { concurrency: "unbounded" },
   );
   const failures: {
