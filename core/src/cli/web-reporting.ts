@@ -5,7 +5,7 @@ import {
   rootPrivacyRefusalIsEligible,
 } from "@lando/engine/host/root-privacy-repair";
 import type { InfoObservations } from "@lando/engine/operations/info";
-import { canOpenHost } from "@lando/engine/services/host-opener";
+import { canOpenHost, requireUnmanagedHostOpen } from "@lando/engine/services/host-opener";
 import { RedactionService } from "@lando/redaction/service";
 import type { RendererIO } from "@lando/renderer/io";
 import { writeDiagnosticLine } from "@lando/renderer/output";
@@ -131,12 +131,21 @@ const warnOperationFailure = (fallback: string) =>
     yield* warnFailure(fallback, cause, env, adviceContext);
   });
 
+const willOpen = Effect.gen(function* () {
+  const { env, io } = yield* CliInvocation;
+  return io.isTTY && io.stdoutIsTTY && canOpenHost({ platform: process.platform, env });
+});
+
+// Refuse known desktop work before staging a report or running the command.
+// Presentation warnings are reserved for ordinary report failures.
+const preflight = Effect.flatMap(willOpen, (open) => (open ? requireUnmanagedHostOpen : Effect.void));
+
 const present = Effect.fnUntraced(
   function* (report: WebReport) {
-    const { env, io } = yield* CliInvocation;
+    const { env } = yield* CliInvocation;
     const redactor = yield* (yield* RedactionService).forProfile("secrets", { hostEnv: env });
     yield* writeDiagnosticLine(`Web report: ${escapeDiagnosticText(redactor.redactString(report.path))}`);
-    if (io.isTTY && io.stdoutIsTTY && canOpenHost({ platform: process.platform, env })) {
+    if (yield* willOpen) {
       yield* report.open.pipe(
         Effect.interruptible,
         Effect.timeout("5 seconds"),
@@ -211,7 +220,7 @@ export const reportStart = <E, R>(operation: Effect.Effect<StartAppResult, E, R>
       );
     }),
   );
-  return { operation: run, finish: settlement.finish };
+  return { operation: Effect.andThen(preflight, run), finish: settlement.finish };
 };
 
 export const reportInfo = <E, R>(operation: Effect.Effect<InfoObservations, E, R>, selected: boolean) => {
@@ -234,5 +243,5 @@ export const reportInfo = <E, R>(operation: Effect.Effect<InfoObservations, E, R
       if (!Cause.hasInterruptsOnly(exit.cause)) yield* publish(unavailable);
     }).pipe(Effect.catchCause(warnOperationFailure("Could not save the web report."))),
   ).pipe(Effect.map(({ result }) => result));
-  return { operation: run, finish: settlement.finish };
+  return { operation: Effect.andThen(preflight, run), finish: settlement.finish };
 };

@@ -2,6 +2,7 @@ import type { ServiceNotReadyError } from "@lando/sdk/errors";
 import { effectiveReadiness } from "@lando/sdk/schema";
 import type { ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Clock, DateTime, Duration, Effect } from "effect";
+import { admissionAwareResult } from "../lifecycle/failure-compensation.ts";
 import type { HealthcheckRunner } from "../subsystems/healthcheck/runner-factory.ts";
 import { reconcileReadinessState } from "./connection-state.ts";
 import {
@@ -58,6 +59,9 @@ export const waitForService = Effect.fn("ServiceReadiness.waitForService")(funct
       ? undefined
       : Effect.gen(function* () {
           const result = yield* runner.run(healthcheck, target.plan.id, target.service, target.plan).pipe(
+            // Check the entire cause before translating an ordinary probe failure.
+            admissionAwareResult,
+            Effect.flatMap(Effect.fromResult),
             Effect.catchTag("HealthcheckTimeoutError", (error) =>
               failHealthcheck({
                 reason: "healthcheck-timeout",

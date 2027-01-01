@@ -24,6 +24,7 @@ import {
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option } from "effect";
+import { admittedShell } from "../execution/shell-receiver.ts";
 import { UnobservedProcessExit } from "../operations/exec-stream-drain.ts";
 import { bunShellDialectIssues, bunShellScriptIssue, describeBunShellIssue } from "./bun-shell-dialect.ts";
 import {
@@ -34,6 +35,8 @@ import { runHostShellRepl } from "./host-shell-repl.ts";
 import { type RunnerRedactionCarrier, runnerEnvRedaction } from "./runner-redaction.ts";
 import { streamBunCommand, streamBunScript } from "./shell-script-stream.ts";
 import { environmentForRedaction } from "./tooling-input-environment.ts";
+
+export { requireUnmanagedShell } from "../execution/shell-receiver.ts";
 
 export type ShellRedactionCarrier = RunnerRedactionCarrier;
 
@@ -302,7 +305,7 @@ export const makeShellRunnerService = (
     }),
     interactive: (spec) => runHostShellRepl({ ...spec, io: spec.io ?? makeReplIO() }, privateFileAccess),
   });
-  return service;
+  return admittedShell(service);
 };
 
 export const layer = (makeReplIO: () => ShellReplIO): Layer.Layer<ShellRunner, never, ProcessRunner> =>

@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import { ProcessRunner, type ProcessSpawnOptions, ShellRunner } from "@lando/sdk/services";
 import { Effect, Layer, Stream } from "effect";
+import { ExecutionAdmission } from "../../src/execution/admission.ts";
 import * as BunShellRunner from "../../src/services/shell-runner.ts";
 
 test("the streamed shell fails without embedding the command or a fabricated exit when the child status is absent", async () => {
@@ -83,3 +85,80 @@ test.each([true, false])(
     }
   },
 );
+
+test("the built-in shell checks the current owner before every call, including capture", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lando-admitted-shell-"));
+  try {
+    const canonical = await realpath(root);
+    const requested = join(canonical, "alias");
+    const calls: ProcessSpawnOptions[] = [];
+    const runner = ProcessRunner.of({
+      run: (options) => {
+        calls.push(options);
+        return Effect.succeed({ exitCode: 0, stdout: "fixture", stderr: "" });
+      },
+      stream: () => Stream.die("unexpected stream"),
+      streamWithExit: () => Stream.die("unexpected stream"),
+    });
+    const layer = BunShellRunner.layer(() => {
+      throw new Error("unexpected REPL");
+    }).pipe(Layer.provide(Layer.succeed(ProcessRunner, runner)));
+    const closed = new ExecutionSessionClosedError({
+      message: "Closed.",
+      remediation: "Open a new session.",
+    });
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const shell = yield* ShellRunner;
+        const checked: string[] = [];
+        const admission = {
+          authorizeSecret: () => Effect.die("unexpected secret"),
+          authorizeHost: (kind: string, path: string) => {
+            if (kind !== "host-shell" || path !== requested)
+              return Effect.fail(
+                new ExecutionPolicyError({ message: "Denied.", remediation: "Check permissions." }),
+              );
+            checked.push(path);
+            return Effect.succeed(canonical);
+          },
+        };
+        const options = { cwd: requested, capture: true };
+        for (const dispatch of [shell.exec, shell.run]) {
+          const call = dispatch("probe", options);
+          const refused = yield* call.pipe(
+            Effect.provideService(ExecutionAdmission, { authorizeSecret: admission.authorizeSecret }),
+            Effect.flip,
+          );
+          expect(refused).toBeInstanceOf(ExecutionPolicyError);
+          const stopped = yield* call.pipe(
+            Effect.provideService(ExecutionAdmission, {
+              ...admission,
+              authorizeHost: () => Effect.fail(closed),
+            }),
+            Effect.flip,
+          );
+          expect(stopped).toBe(closed);
+          const missing = yield* dispatch("probe").pipe(
+            Effect.provideService(ExecutionAdmission, admission),
+            Effect.flip,
+          );
+          expect(missing).toBeInstanceOf(ExecutionPolicyError);
+          const result = yield* call.pipe(Effect.provideService(ExecutionAdmission, admission));
+          expect(result.stdout).toBe("fixture");
+        }
+        expect(checked).toEqual([requested, requested]);
+        const script = yield* shell
+          .runScript("never-read", options)
+          .pipe(Effect.provideService(ExecutionAdmission, admission), Effect.flip);
+        expect(script).toBeInstanceOf(ExecutionPolicyError);
+        const interactive = yield* shell
+          .interactive({ cwd: requested, resolveSecret: () => Effect.die("unexpected secret") })
+          .pipe(Effect.provideService(ExecutionAdmission, admission), Effect.flip);
+        expect(interactive).toBeInstanceOf(ExecutionPolicyError);
+        expect(calls.map((call) => call.cwd)).toEqual([canonical, canonical]);
+      }).pipe(Effect.provide(layer)),
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
