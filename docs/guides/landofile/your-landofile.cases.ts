@@ -1107,4 +1107,62 @@ variants:
         expect(yield* stored).toEqual({ name: "hourly", every: "0 * * * *", run: "echo hourly" });
       }),
   },
+  {
+    id: "set-from-file",
+    reason: "Both app set forms apply a private batch from a file or stdin, or leave the original intact.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const settings = join(context.testDir, "settings.yml");
+        const input =
+          'services.web.environment.MODE: test\nservices.web.environment.DEBUG: "true"\nservices.web.init: true\n';
+        yield* Effect.promise(() => Bun.write(file, valuesLandofile));
+        yield* Effect.promise(() => Bun.write(settings, input));
+        const read = Effect.promise(() => Bun.file(file).text());
+        const set = "app:config set --from-file settings.yml";
+        const receipt = {
+          changed: true,
+          key: "[redacted]",
+          value: "[redacted]",
+          affectedPaths: ["entry[0]", "entry[1]", "entry[2]"],
+        };
+        const preview = yield* json(context, 0, `${set} --dry-run`);
+        expect(preview.result).toMatchObject({ ...receipt, dryRun: true });
+        expect(yield* read).toBe(valuesLandofile);
+        const saved = yield* json(context, 0, set);
+        expect(saved.result).toMatchObject({ ...receipt, dryRun: false });
+        expect((yield* json(context, 0, "app:config get services.web.environment.MODE")).result.value).toBe(
+          "test",
+        );
+        expect((yield* json(context, 0, "app:config get services.web.environment.DEBUG")).result.value).toBe(
+          "true",
+        );
+        expect((yield* json(context, 0, "app:config get services.web.init")).result.value).toBe(true);
+        expect((yield* json(context, 0, set)).result).toMatchObject({ changed: false, affectedPaths: [] });
+        const before = yield* read;
+        yield* Effect.promise(() =>
+          Bun.write(settings, "x-private-selector: canary\nservices.web.init: [canary]\n"),
+        );
+        for (const option of ["", " --dry-run"]) {
+          const failure = yield* json(context, 1, set + option);
+          expect(failure.error._tag).toBe("LandofileWriteValidationError");
+          expect(JSON.stringify(failure)).not.toMatch(/canary|private-selector/);
+          expect(yield* read).toBe(before);
+        }
+        const child = yield* context.startCli("lando app:config:set --from-file - --local --format=json", {
+          stdin: "pipe",
+        });
+        yield* child.write('{"x-private-selector":"canary","x-empty":null}\n');
+        yield* child.closeInput;
+        const result = yield* child.result;
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(result.stdout + result.stderr).not.toMatch(/canary|private-selector/);
+        expect(JSON.parse(result.stdout).result.affectedPaths).toEqual(["entry[0]", "entry[1]"]);
+        const local = yield* Effect.promise(() => Bun.file(join(context.testDir, ".lando.local.yml")).text());
+        expect(Bun.YAML.parse(local)).toEqual({ "x-private-selector": "canary", "x-empty": null });
+        expect(yield* read).toBe(before);
+      }),
+  },
 ];

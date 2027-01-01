@@ -55,14 +55,18 @@ export const resolveConfigWriteOptions = <
   input: unknown,
   options: T,
   target: { readonly command: string; readonly label: string },
-) =>
-  resolveConfigSetValue(options, {
+) => {
+  const flags = specFlagsOf(input);
+  return resolveConfigSetValue(options, {
     ...target,
-    valueFile: stringFlag(specFlagsOf(input), "value-file"),
+    valueFile: stringFlag(flags, "value-file"),
+    fromFile: stringFlag(flags, "from-file"),
+    type: stringFlag(flags, "type"),
     subcommand: options.subcommand ?? "view",
     key: options.key,
     path: options.path,
   });
+};
 
 export const configSelectorConflict = (
   target: string,
@@ -118,7 +122,7 @@ export const validateConfigInput = (
       target,
       kind: "flag",
       field,
-      reason: field === "value-file" ? "unsupported" : "conflict",
+      reason: field === "value-file" || field === "from-file" ? "unsupported" : "conflict",
       message: `The ${subcommand} subcommand does not take --${field}.`,
       remediation: `Remove --${field}. It applies only to: ${supported.join(", ")}.`,
     });
