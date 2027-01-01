@@ -83,8 +83,12 @@ describe("meta config set (S4)", () => {
     // When
     const result = await run(config({ subcommand: "set", key, value, configPath: configPath() }));
     // Then
-    expect(result.value).toEqual(expected);
-    expect((await run(config({ subcommand: "validate", configPath: configPath() }))).valid).toBe(true);
+    expect(result).toMatchObject({ key, changed: true, affectedPaths: [key.split(".")[0]] });
+    expect(result).not.toHaveProperty("value");
+    const stored = await run(config({ subcommand: "get", source: "raw", key, configPath: configPath() }));
+    expect(stored.subcommand === "get" ? stored.value : undefined).toEqual(expected);
+    const validation = await run(config({ subcommand: "validate", configPath: configPath() }));
+    expect(validation.subcommand === "validate" && validation.valid).toBe(true);
   });
 
   test("writes a scalar to config.yml", async () => {
@@ -156,12 +160,12 @@ describe("meta config set (S4)", () => {
     expect(result).toMatchObject({
       subcommand: "set",
       key: "serviceDefaults.environment",
-      value: "[redacted]",
       configPath: configPath(),
       changed,
       dryRun,
       affectedPaths: changed ? ["serviceDefaults.environment"] : [],
     });
+    expect(result).not.toHaveProperty("value");
     expect(Bun.YAML.parse(await readConfig())).toEqual({ serviceDefaults: { environment: { TEAM: saved } } });
   });
 
@@ -199,7 +203,7 @@ describe("meta config set (S4)", () => {
       }),
     );
     const result = await run(config({ subcommand: "validate", configPath: configPath() }));
-    expect(result.valid).toBe(true);
+    expect(result.subcommand === "validate" && result.valid).toBe(true);
     expect(await readConfig()).toContain("- a.com");
   });
 
@@ -301,7 +305,7 @@ describe("meta config validate", () => {
   test("valid config returns valid:true", async () => {
     await seed("defaultRenderer: json\n");
     const result = await run(config({ subcommand: "validate", configPath: configPath() }));
-    expect(result.valid).toBe(true);
+    expect(result.subcommand === "validate" && result.valid).toBe(true);
   });
 
   test("invalid config fails with issues", async () => {

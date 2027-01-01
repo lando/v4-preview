@@ -1,18 +1,11 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
-import { encodeLandofileSourceValue } from "@lando/sdk/landofile";
-import {
-  LandofileSourceValue,
-  type ValidationIssue,
-  formatValidationIssuePath,
-  validationIssue,
-} from "@lando/sdk/schema";
-import { Effect, Schema } from "effect";
+import { type ValidationIssue, formatValidationIssuePath, validationIssue } from "@lando/sdk/schema";
+import { Effect } from "effect";
 import { appConfigTarget } from "../config-write/app-config-file.ts";
 import { changedLocations } from "../config-write/definition-edit.ts";
 import { landofileSyntax } from "../config-write/document.ts";
 import type { EditorRunner } from "../config-write/editor.ts";
 import { editConfig, mutateConfig } from "../config-write/mutation.ts";
-import { authoredMasking } from "../config-write/selector.ts";
 import { variantTarget } from "../config-write/variant-target.ts";
 import { runEditVerb, runSetVerb, runUnsetVerb } from "../config-write/verbs.ts";
 import { type ValueType, writeValidationErrorFromIssues } from "../config-write/write-core.ts";
@@ -34,6 +27,7 @@ interface AppConfigKeyOptions {
 
 export interface AppConfigSetOptions extends AppConfigKeyOptions {
   readonly value?: string;
+  /** The input came from a file or stdin and must not be echoed in diagnostics. */
   readonly redactValue?: boolean;
   readonly type?: ValueType;
 }
@@ -123,18 +117,13 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         type,
         redactValue,
         dryRun,
-        masking: authoredMasking,
       });
     }),
   );
   yield* warnMutationFindings(root, store.file, { ...outcome, redactValue });
-  const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
-    encodeLandofileSourceValue(outcome.value),
-  ).pipe(Effect.orDie);
   return {
     subcommand: "set" as const,
     key: outcome.key,
-    value,
     filePath: store.file,
     affectedPaths: outcome.affectedPaths,
     changed: outcome.changed,

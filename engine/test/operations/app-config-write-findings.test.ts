@@ -90,7 +90,8 @@ test("a saved file-sourced service type is not disclosed by lint findings", asyn
       }),
     ),
   );
-  expect(value).toMatchObject({ changed: true, value: "[redacted]" });
+  expect(value).toMatchObject({ changed: true });
+  expect(value).not.toHaveProperty("value");
   expect(warnings).toMatchObject([{ code: LINT_CODE, context: { severity: "error" } }]);
   expect(JSON.stringify(warnings)).not.toContain("quiet-canary");
   expect(Bun.YAML.parse(await file().text())).toHaveProperty("services.app.type", "quiet-canary");
@@ -146,7 +147,7 @@ test.each([
   },
 );
 
-test("masked impact paths do not broaden which lint warnings a saved edit reports", async () => {
+test.each([false, true])("safe paths keep lint warnings scoped (file=%s)", async (redactValue) => {
   await Bun.write(
     file(),
     `name: findings\nx-ini: &defaults\n  memory_limit: 128M\nservices:\n${php}    ini:\n      <<: *defaults\n      upload_max_filesize: 256M\n`,
@@ -158,7 +159,7 @@ test("masked impact paths do not broaden which lint warnings a saved edit report
         key: "x-ini",
         value: "{memory_limit: 256M}",
         type: "yaml",
-        redactValue: true,
+        redactValue,
       }),
     ),
   );

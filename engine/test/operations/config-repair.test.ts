@@ -123,8 +123,9 @@ test.each(
   const { result, warnings } = await run({ ...options, redactValue: true });
   expect(result).toMatchObject({
     _tag: "Success",
-    success: { value: "[redacted]", changed: mode !== "no-op", dryRun },
+    success: { changed: mode !== "no-op", dryRun },
   });
+  if (Result.isSuccess(result)) expect(result.success).not.toHaveProperty("value");
   expect(positional.warnings).toMatchObject([
     {
       code: "LANDO_CONFIG_PREEXISTING_ISSUES",

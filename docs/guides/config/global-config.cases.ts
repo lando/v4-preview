@@ -139,7 +139,7 @@ export const cases: readonly GuideCase[] = [
   {
     id: "set-value-file",
     reason:
-      "--value-file stores a file or piped stdin as a config.yml value, masks it in the confirmation, and is refused off the set commands",
+      "--value-file stores a file or piped stdin as a config.yml value, keeps it out of the confirmation, and is refused when empty or off the set commands",
     tags: ["config", "cli"],
     layer: "scenario",
     run: (context) =>
@@ -160,11 +160,13 @@ export const cases: readonly GuideCase[] = [
 
         const set = "config set notify.commands --type yaml --value-file commands.yml";
         const preview = yield* run(0, `${set} --dry-run`);
-        expect(preview.result).toMatchObject({ changed: true, dryRun: true, value: "[redacted]" });
+        expect(preview.result).toMatchObject({ changed: true, dryRun: true, key: "notify.commands" });
+        expect(preview.result).not.toHaveProperty("value");
         expect(yield* Effect.promise(() => readFile(join(conf, "config.yml"), "utf8"))).toBe("{}\n");
         for (const changed of [true, false]) {
           const confirmed = yield* run(0, set);
-          expect(confirmed.result).toMatchObject({ changed, value: "[redacted]" });
+          expect(confirmed.result).toMatchObject({ changed, key: "notify.commands" });
+          expect(confirmed.result).not.toHaveProperty("value");
           expect(JSON.stringify(confirmed)).not.toContain("app:stop");
         }
         expect(yield* commands).toEqual(["app:start", "app:stop"]);
@@ -181,13 +183,28 @@ export const cases: readonly GuideCase[] = [
         yield* Effect.promise(() => writeFile(join(context.testDir, "max.txt"), "1000\n"));
         for (const command of ["global:config set", "global:config:set"]) {
           const global = yield* run(0, `${command} ${max} --value-file max.txt --dry-run`);
-          expect(global.result).toMatchObject({ dryRun: true, value: "[redacted]" });
+          expect(global.result).toMatchObject({ dryRun: true, key: max });
+          expect(global.result).not.toHaveProperty("value");
         }
+        const positional = yield* run(0, `global:config set ${max} 1000 --dry-run`);
+        expect(positional.result).toMatchObject({ dryRun: true, key: max });
+        expect(positional.result).not.toHaveProperty("value");
 
+        // An argument that repeats the stored list is a no-op, confirmed the same way.
+        const argument = yield* run(0, "config set notify.commands '[app:start, app:stop]' --type yaml");
+        expect(argument.result).toMatchObject({ changed: false, key: "notify.commands" });
+        expect(argument.result).not.toHaveProperty("value");
+
+        // Nothing but a byte-order mark and one newline is a producer that failed.
+        yield* Effect.promise(() => writeFile(join(context.testDir, "empty.yml"), "\uFEFF\r\n"));
+        const written = yield* Effect.promise(() => readFile(join(conf, "config.yml"), "utf8"));
         for (const [command, reason] of [
           ["config set notify.commands '[app:start]' --value-file commands.yml", "conflict"],
           ["config set notify.commands", "required"],
           ["config set notify.commands --value-file absent.yml", "missing"],
+          ["config set notify.commands --type yaml --value-file empty.yml", "empty-content"],
+          [`global:config set ${max} --value-file empty.yml`, "empty-content"],
+          [`global:config:set ${max} --value-file empty.yml`, "empty-content"],
           ["config get notify.commands --value-file commands.yml", "unsupported"],
           ["config unset notify.commands --value-file -", "unsupported"],
           [`global:config set ${max} 1000 --value-file max.txt`, "conflict"],
@@ -201,7 +218,7 @@ export const cases: readonly GuideCase[] = [
             reason,
           });
         }
-        expect(yield* commands).toEqual(["app:start", "app:stop"]);
+        expect(yield* Effect.promise(() => readFile(join(conf, "config.yml"), "utf8"))).toBe(written);
 
         // A real child reads the pipe and sees EOF as soon as the value is written.
         const child = yield* context.startCli(
@@ -212,7 +229,7 @@ export const cases: readonly GuideCase[] = [
         yield* child.closeInput;
         const piped = yield* child.result;
         expect(piped.exitCode, piped.stdout + piped.stderr).toBe(0);
-        expect(JSON.parse(piped.stdout).result.value).toBe("[redacted]");
+        expect(JSON.parse(piped.stdout).result).not.toHaveProperty("value");
         const stored = yield* context.runCli("lando config get telemetry.enabled --format=json");
         expect(JSON.parse(stored.stdout).result.value).toBe(false);
         const unset = yield* context.runCli("lando config unset telemetry.enabled --format=json");

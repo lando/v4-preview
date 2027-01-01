@@ -91,7 +91,7 @@ test.each([
     dryRun: true,
     redactValue: false,
     fields: "",
-    paths: ["x-base", "x-copy.canaryfield", "x-copy.secondcanary"],
+    paths: ["x-base", "x-copy"],
   },
 ] as const)(
   "a $mode reports propagated paths at the permitted detail",
@@ -110,6 +110,7 @@ test.each([
       }),
     );
     expect(result).toMatchObject({ changed: paths.length !== 0, affectedPaths: paths });
+    expect(result).not.toHaveProperty("value");
     if (dryRun || paths.length === 0) expect(await canonical.text()).toBe(source);
     else expect(Bun.YAML.parse(await canonical.text())).toHaveProperty("x-base.canaryfield", "innocent");
   },

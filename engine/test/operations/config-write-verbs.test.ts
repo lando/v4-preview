@@ -152,17 +152,18 @@ describe("config write verbs", () => {
     [Schema.String, "{a: 1}", "{a: 1}"],
   ])("infers the first valid interpretation for %s and %s", async (schema, raw, expected) => {
     // Given
-    const { io } = fixture();
+    const { io, writes } = fixture();
     const decodeValue = (tree: unknown) =>
       Schema.decodeUnknownResult(Schema.Struct({ value: schema }))(tree).pipe(
         Result.mapError(validationIssuesFromCause),
       );
     // When
     const result = await Effect.runPromise(
-      runSetVerb({ ...io, decode: decodeValue, key: "value", raw, dryRun: true }),
+      runSetVerb({ ...io, decode: decodeValue, key: "value", raw, dryRun: false }),
     );
     // Then
-    expect(result.value).toEqual(expected);
+    expect(result).toMatchObject({ key: "value", changed: true, affectedPaths: ["value"] });
+    expect(writes.map(({ text }) => Bun.YAML.parse(text))).toMatchObject([{ value: expected }]);
   });
 
   test("keeps explicit string parsing authoritative on a number field", async () => {
@@ -520,7 +521,8 @@ describe("config write verbs", () => {
     );
     // Then
     expect(Result.isSuccess(result)).toBe(succeeds);
-    if (Result.isSuccess(result)) expect(result.success.value).toBe(90);
+    if (Result.isSuccess(result))
+      expect(result.success).toMatchObject({ changed: true, affectedPaths: ["port"] });
   });
 
   test("set emits canonical YAML when writing a typed value", async () => {
@@ -531,7 +533,8 @@ describe("config write verbs", () => {
       runSetVerb({ ...io, key: "port", raw: "90", type: "number", dryRun: false }),
     );
     // Then
-    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: false, affectedPaths: ["port"] });
+    expect(result).toMatchObject({ key: "port", changed: true, dryRun: false, affectedPaths: ["port"] });
+    expect(result).not.toHaveProperty("value");
     expect(writes).toEqual([{ file, text: "name: app\nport: 90\n" }]);
     expect(calls).toEqual(["read", "write"]);
   });
@@ -544,7 +547,8 @@ describe("config write verbs", () => {
       runSetVerb({ ...io, key: "port", raw: "90", type: "number", dryRun: true }),
     );
     // Then
-    expect(result).toEqual({ key: "port", value: 90, changed: true, dryRun: true, affectedPaths: ["port"] });
+    expect(result).toMatchObject({ key: "port", changed: true, dryRun: true, affectedPaths: ["port"] });
+    expect(result).not.toHaveProperty("value");
     expect(writes).toEqual([]);
   });
 

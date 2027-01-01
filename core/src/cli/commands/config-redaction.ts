@@ -75,24 +75,17 @@ export const configRedactionTokens = (result: unknown): readonly string[] => {
   if (typeof result !== "object" || result === null) return [];
   const path =
     "key" in result && typeof result.key === "string" ? parseValidationIssuePath(result.key) : undefined;
-  const paths = [path];
-  if ("affectedPaths" in result && Array.isArray(result.affectedPaths))
-    for (const selector of result.affectedPaths)
-      if (typeof selector === "string" && selector !== ("key" in result ? result.key : undefined))
-        paths.push(parseValidationIssuePath(selector));
   return [
     ...collectDocument("config" in result ? result.config : undefined),
     ...collectDocument("raw" in result ? result.raw : undefined),
-    ...paths.flatMap((path) =>
-      collectConfigValues(
-        "value" in result ? result.value : undefined,
-        path,
-        path?.some(
-          (part, index) =>
-            typeof part === "string" &&
-            isSecretStructuralName(part) &&
-            !(index === path.length - 1 && "value" in result && isTokenCountField(part, result.value)),
-        ),
+    ...collectConfigValues(
+      "value" in result ? result.value : undefined,
+      path,
+      path?.some(
+        (part, index) =>
+          typeof part === "string" &&
+          isSecretStructuralName(part) &&
+          !(index === path.length - 1 && "value" in result && isTokenCountField(part, result.value)),
       ),
     ),
   ];
@@ -155,6 +148,7 @@ export const maskNamedField = <A>(name: string, value: A): A => readMasked({ [na
  * anywhere on the path or inside the value masks what it names, so this can hide a definition the CLI would show.
  */
 export const maskSelectionByName = <A extends object>(result: A): A => {
+  if (!("value" in result) && !("layers" in result)) return result;
   const path = "key" in result ? result.key : "path" in result ? result.path : undefined;
   if (typeof path !== "string") return result;
   const segments = parseConfigSelector(path) ?? [];

@@ -103,7 +103,6 @@ export const AppConfigResultSchema = Schema.Union([
     subcommand: Schema.Literal("set"),
     affectedPaths: ConfigAffectedPaths,
     key: Schema.String,
-    value: SelectedValue,
     changed: Schema.Boolean,
     effective: Schema.optionalKey(AppConfigSetEffective),
   }),

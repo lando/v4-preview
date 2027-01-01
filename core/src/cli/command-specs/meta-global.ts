@@ -155,14 +155,12 @@ export const metaGlobalConfigDescribeSpec: LandoCommandSpec<
 
 const makeGlobalConfigVerbSpec = (
   subcommand: "set" | "unset" | "edit" | "validate",
-): LandoCommandSpec<GlobalConfigResult> =>
-  withMaskedSelection<GlobalConfigResult>({
-    ...builtInMeta(`meta:global:config:${subcommand}`),
-    resultSchema: GlobalConfigResultSchema,
-    redactionTokens: configRedactionTokens,
-    run: (input) => runGlobalConfigInput(input, subcommand),
-    render: (result) => presentGlobalConfigResult(result),
-  });
+): LandoCommandSpec<GlobalConfigResult> => ({
+  ...builtInMeta(`meta:global:config:${subcommand}`),
+  resultSchema: GlobalConfigResultSchema,
+  run: (input) => runGlobalConfigInput(input, subcommand),
+  render: (result) => presentGlobalConfigResult(result),
+});
 
 export const metaGlobalConfigSetSpec = makeGlobalConfigVerbSpec("set");
 export const metaGlobalConfigUnsetSpec = makeGlobalConfigVerbSpec("unset");

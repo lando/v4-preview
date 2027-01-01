@@ -85,7 +85,7 @@ export const validateWrite = Effect.fnUntraced(function* <
     readonly original: Revision;
     readonly candidate: Revision;
     readonly paths: readonly ValidationIssuePath[];
-    readonly redactDiagnostics?: ReplacementDiagnostics;
+    readonly redactDiagnostics?: ReplacementDiagnostics | undefined;
   },
   baseline?: readonly ValidationIssue[],
 ) {

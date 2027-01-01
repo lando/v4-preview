@@ -73,7 +73,7 @@ export interface ConfigOptions {
   readonly subcommand?: Exclude<(typeof CONFIG_SUBCOMMANDS)[number], "describe">;
   readonly key?: string;
   readonly value?: string;
-  /** Keep the value out of write results and diagnostics. */
+  /** The input came from a file or stdin and must not be echoed in diagnostics. */
   readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly format?: "json" | "yaml" | "table";
@@ -144,9 +144,12 @@ const ConfigReadResultSchema = Schema.Union([
   Schema.Struct({ ...ConfigViewFields, raw: RawConfig, config: Schema.optionalKey(Schema.Never) }),
 ]);
 const ConfigMutationResultSchema = Schema.Struct({
-  ...ConfigValueResultSchema.fields,
   subcommand: Schema.Literals(["set", "unset"]),
-  value: Schema.optionalKey(Schema.Unknown.annotate(selectedValue)),
+  key: Schema.String,
+  format: ConfigValueResultSchema.fields.format,
+  changed: Schema.Boolean,
+  dryRun: Schema.Boolean,
+  configPath: Schema.String,
   affectedPaths: ConfigAffectedPaths,
 });
 export const ConfigResultSchema = Schema.Union([
@@ -356,13 +359,11 @@ const metaConfigSet = Effect.fnUntraced(function* (
       type: options.type,
       redactValue: options.redactValue,
       dryRun,
-      masking: configMasking,
     }),
   );
   return {
     subcommand: "set",
     key,
-    value: outcome.value,
     changed: outcome.changed,
     affectedPaths: outcome.affectedPaths,
     dryRun: outcome.dryRun,
@@ -541,6 +542,7 @@ export const config = Effect.fn("AppOperation.config")(function* (
       const source = merged.originAt(["telemetry", "enabled"]).layer.layer === "env" ? "env" : "config";
       return {
         ...written,
+        value: false,
         telemetry: { enabled: typeof enabled === "boolean" ? enabled : false, source },
         subcommand: "telemetry",
       };

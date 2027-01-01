@@ -102,15 +102,14 @@ export const presentConfigResult = (result: ConfigResult): ConfigPresentation =>
     file: result.configPath ?? "",
     subcommand: result.subcommand,
     key: result.key,
-    value: result.value,
     changed: result.changed,
     affectedPaths: "affectedPaths" in result ? result.affectedPaths : undefined,
     dryRun: result.dryRun,
-    merged: result.merged,
+    merged: "merged" in result ? result.merged : undefined,
     editSavedLabel: "config",
   });
   if (writeResult !== undefined) return writeResult;
-  if (result.telemetry !== undefined) {
+  if ("telemetry" in result && result.telemetry !== undefined) {
     const target = {
       telemetry: result.telemetry,
       ...(result.changed === undefined ? {} : { changed: result.changed }),
@@ -136,7 +135,7 @@ export const presentConfigResult = (result: ConfigResult): ConfigPresentation =>
       () => formatTable(target),
     );
   }
-  const target = result.value !== undefined ? result.value : (result.raw ?? result.config ?? {});
+  const target = "value" in result && result.value !== undefined ? result.value : {};
   return presentConfigView("Lando config", target, "resolved");
 };
 

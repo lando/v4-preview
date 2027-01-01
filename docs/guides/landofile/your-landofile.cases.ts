@@ -499,12 +499,8 @@ export const cases: readonly GuideCase[] = [
         const shadowed = { ...user, kind: "shadowed" };
         const preview = "app:config:set services.web.environment.API_TOKEN local-private --local --dry-run";
         const masked = yield* json(context, 0, preview);
-        expect(masked.result).toMatchObject({
-          changed: true,
-          dryRun: true,
-          value: "[redacted]",
-          effective: shadowed,
-        });
+        expect(masked.result).toMatchObject({ changed: true, dryRun: true, effective: shadowed });
+        expect(masked.result).not.toHaveProperty("value");
         const text = yield* context.runCli(`lando ${preview} --renderer=plain`);
         expect(text.exitCode, text.stderr).toBe(0);
         expect(text.stdout).toContain(".lando.user.yml");
@@ -852,7 +848,10 @@ variants:
         ] as const) {
           const written = yield* context.runCli(`lando app:config set recipe.options.${input} --format=json`);
           expect(written.exitCode, written.stdout).toBe(0);
-          expect(JSON.parse(written.stdout).result.value).toBe(value);
+          expect(JSON.parse(written.stdout).result).not.toHaveProperty("value");
+          const [option] = input.split(" ");
+          const stored = Bun.YAML.parse(yield* Effect.promise(() => Bun.file(file).text()));
+          expect(stored).toHaveProperty(`recipe.options.${option}`, value);
         }
         const read = yield* context.runCli("lando app:config get services.browser.image --format=json");
         expect(read.exitCode, read.stdout).toBe(0);
@@ -934,7 +933,7 @@ variants:
   {
     id: "set-value-file",
     reason:
-      "--value-file stores a file's content as the value on every app set form, masks it in the confirmation, and refuses bad input without writing or echoing it.",
+      "--value-file stores a file's content as the value on every app set form, keeps it out of the confirmation, and refuses bad or empty input without writing or echoing it.",
     tags: ["landofile"],
     layer: "scenario",
     run: (context) =>
@@ -953,11 +952,13 @@ variants:
         yield* write("schedule.yml", "\uFEFFname: nightly\nevery: 0 2 * * *\nrun: echo nightly\n");
         const set = `app:config:set '${job}' --type yaml --value-file schedule.yml`;
         const preview = yield* json(context, 0, `${set} --dry-run`);
-        expect(preview.result).toMatchObject({ changed: true, dryRun: true, value: "[redacted]" });
+        expect(preview.result).toMatchObject({ changed: true, dryRun: true, key: job });
+        expect(preview.result).not.toHaveProperty("value");
         expect(yield* read(".lando.yml")).toBe(valuesLandofile);
         for (const changed of [true, false]) {
           const confirmed = yield* json(context, 0, set);
-          expect(confirmed.result).toMatchObject({ changed, value: "[redacted]" });
+          expect(confirmed.result).toMatchObject({ changed, key: job });
+          expect(confirmed.result).not.toHaveProperty("value");
           expect(JSON.stringify(confirmed)).not.toContain("nightly");
         }
         expect(yield* get(job)).toEqual({ name: "nightly", every: "0 2 * * *", run: "echo nightly" });
@@ -971,8 +972,8 @@ variants:
         for (const command of [setNote, `${setNote} --dry-run`]) {
           const text = yield* context.runCli(command, { cwd: path("notes") });
           expect(text.exitCode, text.stderr).toBe(0);
-          expect(text.stdout).toContain("[redacted]");
-          expect(text.stdout + text.stderr).not.toContain("friday");
+          expect(text.stdout).toContain(note);
+          expect(text.stdout + text.stderr).not.toMatch(/friday|\[redacted\]/u);
         }
         expect(yield* get(note)).toBe("ship on friday\n");
 
@@ -998,7 +999,8 @@ variants:
 
         yield* write("local.txt", "this checkout\n");
         const local = yield* json(context, 0, `app:config set ${note} --local --value-file local.txt`);
-        expect(local.result).toMatchObject({ changed: true, value: "[redacted]" });
+        expect(local.result).toMatchObject({ changed: true });
+        expect(local.result).not.toHaveProperty("value");
         expect(Bun.YAML.parse(yield* read(".lando.local.yml"))).toHaveProperty(note, "this checkout");
 
         // The file's content is refused by the same rules as an argument, without being repeated.
@@ -1015,6 +1017,8 @@ variants:
         yield* write("large.txt", "a".repeat(1_048_577));
         yield* write("nul.txt", new Uint8Array([0x61, 0x00, 0x62]));
         yield* write("binary.txt", new Uint8Array([0xff, 0xfe, 0xfd]));
+        // Nothing but a byte-order mark and one newline is a producer that failed.
+        yield* write("empty.txt", "\uFEFF\r\n");
         for (const [command, field, reason] of [
           [`app:config set ${note} friday --value-file local.txt`, "value-file", "conflict"],
           [`app:config:set ${note}`, "value-file", "required"],
@@ -1025,6 +1029,8 @@ variants:
           [`app:config set ${note} --value-file binary.txt`, "value-file", "invalid-utf8"],
           [`app:config get ${note} --value-file local.txt`, "value-file", "unsupported"],
           [`app:config set ${note} --value-file=`, "value-file", "empty"],
+          [`app:config set ${note} --value-file empty.txt`, "value-file", "empty-content"],
+          [`app:config:set ${note} --value-file empty.txt`, "value-file", "empty-content"],
           [`app:config set ${note} --value-file notes`, "value-file", "directory"],
         ] as const) {
           const { error } = yield* json(context, 2, command);
@@ -1032,7 +1038,14 @@ variants:
         }
         const dedicated = yield* json(context, 2, `app:config:unset ${note} --value-file -`);
         expect(dedicated.error).toMatchObject({ _tag: "UnknownCliFlagError", flag: "--value-file" });
+
         expect(yield* read(".lando.yml")).toBe(before);
+
+        // An empty string is still a value when it is the argument.
+        const emptied = yield* json(context, 0, `app:config set ${note} '' --type string`);
+        expect(emptied.result).toMatchObject({ changed: true, key: note });
+        expect(emptied.result).not.toHaveProperty("value");
+        expect(Bun.YAML.parse(yield* read(".lando.yml"))).toHaveProperty(note, "");
 
         // A key the file adds reaches a merge consumer, which is reported as the whole setting.
         const merged = "name: merged\nx-base: &base\n  keep: one\nx-copy:\n  <<: *base\n  extra: two\n";
@@ -1049,14 +1062,11 @@ variants:
             });
             expect(result.exitCode, result.stdout + result.stderr).toBe(0);
             expect(result.stdout + result.stderr).not.toContain("canaryfield");
-            if (format === "json")
-              expect(JSON.parse(result.stdout).result).toMatchObject({
-                changed: true,
-                dryRun,
-                value: "[redacted]",
-                affectedPaths: ["x-base", "x-copy"],
-              });
-            else expect(result.stdout).toContain("x-copy");
+            if (format === "json") {
+              const receipt = JSON.parse(result.stdout).result;
+              expect(receipt).toMatchObject({ changed: true, dryRun, affectedPaths: ["x-base", "x-copy"] });
+              expect(receipt).not.toHaveProperty("value");
+            } else expect(result.stdout).toContain("x-copy");
             if (dryRun) expect(yield* read("merged/.lando.yml")).toBe(merged);
           }
           const copy = yield* json(context, 0, "app:config get x-copy", { cwd });
@@ -1067,7 +1077,7 @@ variants:
   {
     id: "set-value-file-stdin",
     reason:
-      "--value-file - stores multiline YAML piped to a real CLI child that sees EOF at once, and refuses invalid stdin without writing or echoing it.",
+      "--value-file - stores multiline YAML piped to a real CLI child that sees EOF at once, and refuses invalid or empty stdin without writing or echoing it.",
     tags: ["landofile"],
     layer: "scenario",
     run: (context) =>
@@ -1088,17 +1098,31 @@ variants:
         const weekly = { name: "weekly", every: "0 3 * * 0", run: "echo weekly" };
         const set = yield* pipe("-", "name: weekly\nevery: 0 3 * * 0\nrun: echo weekly\n");
         expect(set.exitCode, set.stdout + set.stderr).toBe(0);
-        expect(JSON.parse(set.stdout).result).toMatchObject({ changed: true, value: "[redacted]" });
+        const receipt = JSON.parse(set.stdout).result;
+        expect(receipt).toMatchObject({ changed: true, key: job });
+        expect(receipt).not.toHaveProperty("value");
         expect(set.stdout + set.stderr).not.toContain("weekly");
         expect(yield* stored).toEqual(weekly);
         const lint = yield* json(context, 0, "app:config:lint");
         expect(lint.result.valid, JSON.stringify(lint)).toBe(true);
 
+        // A producer that closes the pipe without writing leaves the file byte for byte.
+        const file = Bun.file(join(context.testDir, ".lando.yml"));
+        const saved = yield* Effect.promise(() => file.text());
+        const empty = yield* pipe("-", "");
+        expect(empty.exitCode, empty.stdout + empty.stderr).toBe(2);
+        expect(JSON.parse(empty.stdout).error).toMatchObject({
+          _tag: "CommandInputValidationError",
+          field: "value-file",
+          reason: "empty-content",
+        });
+        expect(yield* Effect.promise(() => file.text())).toBe(saved);
+
         const refused = yield* pipe("-", "name: canary-stdin\nrun: !reset now\n");
         expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
         expect(JSON.parse(refused.stdout).error._tag).toBe("LandofileWriteValidationError");
         expect(refused.stdout + refused.stderr).not.toContain("canary");
-        expect(yield* stored).toEqual(weekly);
+        expect(yield* Effect.promise(() => file.text())).toBe(saved);
 
         // A path that names stdin reads the same pipe. Windows has no such path.
         if (process.platform === "win32") return;
