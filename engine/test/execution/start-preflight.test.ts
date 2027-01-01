@@ -6,6 +6,7 @@ import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { makeLandoPaths } from "@lando/paths";
 import type { StartAppOptions } from "@lando/sdk/app";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
+import { ExecutionSessionOptions } from "@lando/sdk/execution";
 import {
   AbsolutePath,
   type AppPlan,
@@ -18,7 +19,7 @@ import {
 } from "@lando/sdk/schema";
 import { PathsService, ProcessRunner, ShellRunner } from "@lando/sdk/services";
 import { makeExecutableAppPlanFixture, makeServicePlanFixture } from "@lando/sdk/test";
-import { Cause, Context, Effect, Exit, Layer, Option, Stream } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { appOperations } from "../../src/app/operations.ts";
@@ -29,6 +30,7 @@ import { withEventsPlan, withProjectEvents } from "../../src/planner/effective-e
 import { attachEffectiveTooling } from "../../src/planner/effective-tooling.ts";
 import { attachInvocationAuthority } from "../../src/planner/invocation-authority.ts";
 import { ProjectApprovals } from "../../src/project-approval/authorize.ts";
+import { retainExecutionOwner } from "../../src/runtime/execution-owner.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import { compileTestLandofile } from "../compiled-landofile.ts";
 import { plan as basePlan, makeHarness, web } from "../operations/start-progress-topology-support.ts";
@@ -82,7 +84,19 @@ const makeStartFixture = (plan: AppPlan) => {
       interactive: () => block("shell"),
     }),
   );
+  const capture = Effect.fnUntraced(function* (document: unknown, captured: AppPlan) {
+    const landofile = yield* compileTestLandofile(document, plan.root);
+    const target = plannedAppTarget(captured, landofile, {
+      capabilities: captured === plan ? "live" : "available",
+      purpose: "create",
+    });
+    const context = yield* Layer.build(runtimeLayer);
+    const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map(context.mapUnsafe));
+    const lifecycle = yield* makeAppLifecycle(yield* Effect.scope);
+    return makeAppHandle(target, runtime, appOperations, lifecycle);
+  });
   return {
+    capture,
     effects,
     firstProviderSelection,
     block,
@@ -95,15 +109,7 @@ const makeStartFixture = (plan: AppPlan) => {
       Effect.runPromiseExit(
         Effect.scoped(
           Effect.gen(function* () {
-            const landofile = yield* compileTestLandofile(document, plan.root);
-            const target = plannedAppTarget(captured, landofile, {
-              capabilities: captured === plan ? "live" : "available",
-              purpose: "create",
-            });
-            const context = yield* Layer.build(runtimeLayer);
-            const runtime = Context.makeUnsafe<AppHandleRuntimeServices>(new Map(context.mapUnsafe));
-            const lifecycle = yield* makeAppLifecycle(yield* Effect.scope);
-            const start = makeAppHandle(target, runtime, appOperations, lifecycle).start(options);
+            const start = (yield* capture(document, captured)).start(options);
             return yield* admission === undefined
               ? start
               : start.pipe(Effect.provideService(ExecutionAdmission, admission));
@@ -392,3 +398,98 @@ test.each([
     expect(decisions).toEqual([]);
   }
 });
+
+test.each([
+  ["host hook", undefined, "Host execution"],
+  ["environment", undefined, "secret reference"],
+  ["file", undefined, "secret reference"],
+  ["build", undefined, "secret reference"],
+  ["absolute bind", "absolute", "mount"],
+  ["replanned bind", "absolute", "mount"],
+  ["unverified bind", "absolute", "mount"],
+  ["app-relative bind", "app", "mount"],
+  ["parent-relative bind", "parent", "mount"],
+  ["legacy bind", "absolute", undefined],
+  ["allowed", undefined, undefined],
+] as const)(
+  "issuing owner preflights captured start before provider selection (%s)",
+  async (mode, bind, reason) => {
+    const root = startRoot();
+    const events: LandofileEvents = { "post-start": [{ service: ":host", cmd: "fixture-hook" }] };
+    const service = makeServicePlanFixture({
+      ...web,
+      // A source grant alone does not authorize a host bind.
+      mounts:
+        bind !== undefined
+          ? [
+              {
+                type: "bind",
+                source: bind === "parent" ? startRoot() : root,
+                ...(bind === "absolute" ? {} : { relativeTo: "app" as const }),
+                target: PortablePath.make("/fixture"),
+                readOnly: true,
+                realization: "passthrough",
+                origin: "authored",
+              },
+            ]
+          : [],
+      environment: { INPUT: ref(runtimeReference) },
+      secretFiles: [secretFile("runtime", valueSource(fileReference))],
+      artifact: { kind: "build", context: root, specInline: "FROM scratch" },
+      buildSecrets: [buildSecret("build", valueSource(buildReference))],
+    });
+    const plan = withProjectEvents(
+      makeExecutableAppPlanFixture({
+        ...basePlan,
+        root,
+        identity: { appRoot: root, ownerKey: appIdentityKey("owner", root), dataName: basePlan.name },
+        services: { [service.name]: service },
+      }),
+      events,
+    );
+    const grants = { environment: runtimeReference, file: fileReference, build: buildReference };
+    const options = Schema.decodeUnknownSync(ExecutionSessionOptions)({
+      workspaceRoot: root,
+      policy: {
+        operations: ["lifecycle", "service", "hooks", ...(mode === "host hook" ? [] : ["host-shell"])],
+        sourceRoots: [root],
+        ...(mode === "unverified bind" ? { allowAbsoluteMounts: true, mountRoots: [root] } : {}),
+        mutableEnvironments: [{ kind: "borrowed", appId: plan.id }],
+        secretReferences: Object.entries(grants)
+          .filter(([name]) => name !== mode)
+          .map(([, reference]) => reference),
+      },
+    });
+    const captured =
+      mode === "replanned bind"
+        ? { ...plan, services: { [service.name]: { ...service, mounts: [] } } }
+        : plan;
+    const fixture = makeStartFixture(plan);
+    const exit = await Effect.runPromiseExit(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const handle = yield* fixture.capture({ name: plan.name, events }, captured);
+          if (mode === "legacy bind") return yield* handle.start();
+          const owner = yield* retainExecutionOwner(options, () => handle.start());
+          return yield* owner.invoke({ name: "start" }, undefined);
+        }),
+      ),
+    );
+    if (!Exit.isFailure(exit)) throw Error("fixture must stop before provider work");
+    if (reason === undefined) {
+      // The fake registry deliberately stops here. No environment is bound.
+      expect(exit.cause.reasons.filter(Cause.isDieReason).map((r) => r.defect)).toEqual([
+        fixture.firstProviderSelection,
+      ]);
+      expect(fixture.effects).toEqual(["lock paths", "placement", "placement", "provider"]);
+    } else {
+      expect(fixture.effects).toEqual(mode === "replanned bind" ? ["lock paths"] : []);
+      expect(Cause.findErrorOption(exit.cause)).toMatchObject({
+        value: {
+          _tag: "ExecutionPolicyError",
+          message: expect.stringContaining(reason),
+        },
+      });
+    }
+  },
+);

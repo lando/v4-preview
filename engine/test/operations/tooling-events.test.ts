@@ -6,6 +6,7 @@ import { authoredInvocationSites } from "@lando/landofile/compiled-sites";
 import { loadAuthoredDocuments } from "@lando/landofile/root-compile";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
+import { ExecutionSessionOptions } from "@lando/sdk/execution";
 import {
   AbsolutePath,
   AppId,
@@ -45,7 +46,7 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Cause, Context, Effect, Exit, Layer, Option, Schema, Stream } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Schema, Stream } from "effect";
 import { type AppHandleRuntimeServices, makeAppHandle } from "../../src/app/handle.ts";
 import { makeAppLifecycle } from "../../src/app/lifecycle.ts";
 import { appOperations } from "../../src/app/operations.ts";
@@ -67,6 +68,7 @@ import {
   ProjectApprovalPrompt,
   projectApprovalLayer,
 } from "../../src/project-approval/authorize.ts";
+import { retainExecutionOwner } from "../../src/runtime/execution-owner.ts";
 import * as EnvironmentResolver from "../../src/services/environment-value-resolver.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
@@ -1432,3 +1434,71 @@ test.each(["allowed", "no hooks", "nested", "ephemeral"] as const)(
     }
   },
 );
+
+test("issuing owner checks captured tooling inputs and hooks before the unbound service", async () => {
+  const root = fixtureRoot();
+  const reads: string[] = [];
+  const prompts: string[] = [];
+  const h = harness({
+    root,
+    inertProcess: true,
+    tooling: { build: { service: "web", cmd: "fixture-body" } },
+    events: { "post-build": [{ service: ":host", cmd: "fixture-hook" }] },
+    approval: promptedApproval(prompts),
+    secretStore: countingStore(reads),
+  });
+  const reference = "FIXTURE_INPUT";
+  await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const handle = yield* h.captured;
+        const run = handle.tooling("build", { env: { INPUT: { _tag: "SecretRef", reference } } });
+        const options = (grantSecret: boolean, grantShell: boolean) =>
+          Schema.decodeUnknownSync(ExecutionSessionOptions)({
+            workspaceRoot: root,
+            policy: {
+              operations: ["tooling", "service", "hooks", ...(grantShell ? ["host-shell"] : [])],
+              sourceRoots: [root],
+              mutableEnvironments: [{ kind: "borrowed", appId: handle.id }],
+              secretReferences: grantSecret ? [reference] : [],
+            },
+          });
+        for (const [secret, shell, reason] of [
+          [false, true, "secret reference"],
+          [true, false, "Host execution"],
+          [true, true, "No service environment"],
+        ] as const) {
+          const owner = yield* retainExecutionOwner(options(secret, shell), () => run);
+          const failure = yield* Effect.flip(owner.invoke({ name: "tooling" }, undefined));
+          expect(failure).toMatchObject({
+            _tag: "ExecutionPolicyError",
+            message: expect.stringContaining(reason),
+          });
+        }
+        // Resume a child in the test scope with the original inherited decision.
+        // No invocation identity is copied or manually provided.
+        for (const afterClose of [false, true]) {
+          const resume = yield* Deferred.make<void>();
+          const capture = Effect.gen(function* () {
+            const owner = yield* retainExecutionOwner(options(true, true), () =>
+              Effect.forkIn(Deferred.await(resume).pipe(Effect.andThen(run), Effect.flip), scope),
+            );
+            return yield* owner.invoke({ name: "capture" }, undefined);
+          });
+          const late = yield* afterClose ? Effect.scoped(capture) : capture;
+          yield* Deferred.succeed(resume, undefined);
+          expect((yield* Fiber.join(late))._tag).toBe("ExecutionSessionClosedError");
+        }
+      }),
+    ),
+  );
+  expect({
+    reads,
+    prompts,
+    selections: h.selections,
+    inspections: h.inspections,
+    commands: h.executed,
+    shells: h.shellCalls,
+  }).toEqual({ reads: [], prompts: [], selections: [], inspections: [], commands: [], shells: [] });
+});

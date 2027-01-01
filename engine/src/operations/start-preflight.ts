@@ -1,4 +1,5 @@
 import { oneShotJobConsumers } from "@lando/container-runtime/podman/service-change";
+import { ExecutionPolicyError } from "@lando/sdk/errors";
 import type { AppPlan, SecretFileSource, ServiceName } from "@lando/sdk/schema";
 import { Effect } from "effect";
 import { ExecutionAdmission, checkSecretSources } from "../execution/admission.ts";
@@ -55,6 +56,13 @@ export const preflightStart = Effect.fnUntraced(function* (
       const consumers = oneShotJobConsumers(service);
       if (consumers.length > 0 && !consumers.some((name) => Object.hasOwn(selected.services, name))) continue;
     }
+    // Even "../shared" is marked app-relative. Until invocation admission can
+    // verify bind custody through provider handoff, no host bind is supported.
+    if (service.mounts.some((mount) => mount.type === "bind"))
+      return yield* new ExecutionPolicyError({
+        message: "This invocation cannot verify a host bind mount for app start.",
+        remediation: "Remove host bind mounts before starting the app in this invocation.",
+      });
     yield* preflightEnvironment(service.environment);
     yield* checkSecretValueReferences(service.secretFiles);
   }
