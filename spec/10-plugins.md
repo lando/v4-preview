@@ -11,7 +11,7 @@ A plugin is a Bun-loadable package whose manifest declares its public contributi
 
 ### 9.1 Plugin identity
 
-A plugin has a `package.json` with `name` and `version`, a manifest with `api: 4`, and optionally the `lando-plugin` package keyword for registry discovery. The manifest lives in `package.json#lando`, `plugin.yaml`, `plugin.yml`, `plugin.json`, `plugin.ts`, or `plugin.js`.
+A plugin has a `package.json` with `name` and `version`, a manifest with `api: 4`, and optionally the `lando-plugin` package keyword for registry discovery. The manifest lives in `package.json#landoPlugin`, `plugin.yaml`, `plugin.yml`, `plugin.json`, `plugin.ts`, or `plugin.js`.
 
 `meta:plugin:add` accepts npm registry specs (including scoped names) and the Git locators of §23.3. A `file:` URL MUST name a Git repository; arbitrary directories and direct tarball installs are not supported. Authoring links (§9.10) are separate. Plugins bundled into the compiled binary are loaded without acquisition.
 
