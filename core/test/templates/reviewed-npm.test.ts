@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { httpJsonFetchEffect } from "@lando/engine/services/json-fetch";
 import { templateRunnableDigest } from "@lando/engine/templates/consent-policy";
+import { layerWith } from "@lando/http-client/live";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
 import { sha256Hex } from "@lando/sdk/digest";
+import { OnlineAcquisition } from "@lando/sdk/services";
 import { withTestSources } from "@lando/source-acquisition/testing";
 import { Effect, Result, Scope } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
@@ -322,6 +325,15 @@ test("separates a missing directory from a missing manifest in the selected dire
   expect(await reject("empty")).toMatchObject({ _tag: "TemplateManifestError" });
 });
 
+type Receiver = Parameters<typeof bindReviewedNpmIntake>[4];
+const recordReceiver =
+  (record: (url: string, limit: number) => { status: number; bytes: Uint8Array }): Receiver =>
+  (url, limit, claim) =>
+    Effect.sync(() => {
+      if (!claim(url)) throw new Error("Unexpected synthetic route refusal");
+      return record(url, limit);
+    });
+
 const routeFixture = async () => {
   const { entry, bytes } = await fixture();
   const document = indexDocument(entry);
@@ -338,7 +350,6 @@ const routeFixture = async () => {
     registry,
     metadataUrl,
     tarball,
-
     signal: new AbortController().signal,
   };
   const owner = {
@@ -348,12 +359,23 @@ const routeFixture = async () => {
     setExitCode: () => undefined,
   };
   const calls: Array<[string, number]> = [];
-  const receive = (url: string, maxBytes: number) => {
+  const record = (url: string, maxBytes: number) => {
     calls.push([url, maxBytes]);
     return { status: 200, bytes: url === metadataUrl ? encoder.encode(metadata) : bytes };
   };
   const config = parseNpmRegistryConfig(`@fixture:registry=${registry}`, {}, "/synthetic/npmrc");
-  return { authority, bytes, document, row, metadata, owner, calls, receive, config };
+  return {
+    authority,
+    bytes,
+    document,
+    row,
+    metadata,
+    owner,
+    calls,
+    record,
+    receive: recordReceiver(record),
+    config,
+  };
 };
 
 test("consumes a bounded reviewed route pair once and retains independently verified files", async () => {
@@ -473,14 +495,14 @@ test("stops after metadata when cancelled, redirected, oversized, ambiguous, or 
           yield* Effect.scope,
           route.config,
           { ...authority, signal: abort.signal },
-          (url, maxBytes) => {
+          recordReceiver((url, maxBytes) => {
             calls.push(url);
             if (cancel) abort.abort();
             return {
               status,
               bytes: body === undefined ? new Uint8Array(maxBytes + 1) : encoder.encode(body),
             };
-          },
+          }),
         );
         expect(yield* Effect.flip(intake(route.document, ref))).toMatchObject({
           _tag: "TemplateSourceError",
@@ -503,13 +525,13 @@ test.each(["changed", "oversized", "redirected"] as const)(
           yield* Effect.scope,
           route.config,
           route.authority,
-          (url, limit) => {
-            const response = route.receive(url, limit);
+          recordReceiver((url, limit) => {
+            const response = route.record(url, limit);
             if (url !== route.authority.tarball) return response;
             if (failure === "oversized") return { status: 200, bytes: new Uint8Array(limit + 1) };
             if (failure === "redirected") return { ...response, status: 307 };
             return response;
-          },
+          }),
         );
         for (let attempt = 0; attempt < 2; attempt++) {
           expect(yield* Effect.flip(intake(route.document, ref))).toMatchObject({
@@ -519,5 +541,214 @@ test.each(["changed", "oversized", "redirected"] as const)(
       }).pipe(Effect.scoped, Effect.provideService(CliInvocation, route.owner)),
     );
     expect(route.calls.map(([url]) => url)).toEqual([route.authority.metadataUrl, route.authority.tarball]);
+  },
+);
+
+// Exercise the byte receiver with inert responses only. There is no default HTTP client.
+const syntheticReceiver =
+  (respond: (url: string, limit: number) => Response, beforeDispatch: () => void = () => {}): Receiver =>
+  (url, maxBytes, claim) => {
+    const forbidden = async (): Promise<never> => {
+      throw new Error("Unexpected transport");
+    };
+    const client = layerWith({
+      env: {},
+      systemCaPems: () => [],
+      singleHop: true,
+      direct: forbidden,
+      lookup: forbidden,
+      fetch: Object.assign(
+        async (input: Parameters<typeof fetch>[0], init?: BunFetchRequestInit) => {
+          const destination = String(input);
+          const headers = new Headers(init?.headers);
+          if (
+            init?.method !== "GET" ||
+            init.redirect !== "manual" ||
+            headers.has("authorization") ||
+            headers.has("cookie") ||
+            headers.has("proxy-authorization")
+          )
+            return forbidden();
+          beforeDispatch();
+          if (!claim(destination)) return forbidden();
+          return respond(destination, maxBytes);
+        },
+        {
+          preconnect: () => {
+            throw new Error("Unexpected preconnect");
+          },
+        },
+      ),
+    });
+    return httpJsonFetchEffect(url, { maxBytes, redirect: "error" }).pipe(
+      Effect.provideService(OnlineAcquisition, false),
+      Effect.provide(client),
+    );
+  };
+
+const streamIntake = (route: Awaited<ReturnType<typeof routeFixture>>, receive: Receiver) =>
+  Effect.gen(function* () {
+    const intake = bindReviewedNpmIntake(
+      route.owner,
+      yield* Effect.scope,
+      route.config,
+      route.authority,
+      receive,
+    );
+    return yield* intake(route.document, ref);
+  }).pipe(
+    Effect.scoped,
+    Effect.provideService(CliInvocation, route.owner),
+    Effect.provideService(OnlineAcquisition, true),
+  );
+
+test("retains original metadata and archive bytes across reused streamed views", async () => {
+  const route = await routeFixture();
+  const scratch = new Uint8Array(64);
+  const receive = syntheticReceiver((url, limit) => {
+    const { bytes } = route.record(url, limit);
+    let offset = 0;
+    return new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            const chunk = bytes.subarray(offset, offset + scratch.length);
+            scratch.set(chunk);
+            offset += chunk.length;
+            controller.enqueue(scratch.subarray(0, chunk.length));
+            if (offset === bytes.length) controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    );
+  });
+  const acquired = await Effect.runPromise(streamIntake(route, receive));
+  scratch.fill(0);
+  route.bytes.fill(0);
+  expect(route.calls.map(([url]) => url)).toEqual([route.authority.metadataUrl, route.authority.tarball]);
+  expect(await Effect.runPromise(Effect.forEach(acquired.files, (file) => file.read))).toEqual(
+    ["a\n", "z\n"].map((value) => new TextEncoder().encode(value)),
+  );
+});
+
+test.each(["metadata", "archive"] as const)(
+  "cancels an oversized %s stream at the first excess chunk",
+  async (phase) => {
+    const route = await routeFixture();
+    let pulls = 0;
+    let cancelled = false;
+    const receive = syntheticReceiver((url, limit) => {
+      if (phase === "archive" && url === route.authority.metadataUrl) return new Response(route.metadata);
+      return new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              pulls++;
+              controller.enqueue(new Uint8Array(pulls === 1 ? limit : 1));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        { headers: { "content-length": "1" } },
+      );
+    });
+    expect(await Effect.runPromise(Effect.flip(streamIntake(route, receive)))).toMatchObject({
+      _tag: "TemplateSourceError",
+    });
+    expect(pulls).toBe(2);
+    expect(cancelled).toBe(true);
+  },
+);
+
+test.each(["revoked", "registry changed", "credential appeared", "redirect", "retry"] as const)(
+  "prevents synthetic archive fallback when %s",
+  async (reason) => {
+    const route = await routeFixture();
+    const abort = new AbortController();
+    route.authority.signal = abort.signal;
+    let attempts = 0;
+    const receive = syntheticReceiver(
+      (url, limit) => {
+        const { bytes } = route.record(url, limit);
+        if (url === route.authority.metadataUrl) return new Response(bytes);
+        return new Response(null, {
+          status: reason === "retry" ? 429 : 302,
+          headers: { location: "https://other.example.test/" },
+        });
+      },
+      () => {
+        if (++attempts === 2) {
+          if (reason === "revoked") abort.abort();
+          if (reason === "credential appeared")
+            Object.assign(route.config, {
+              credentialFor: () => ({ kind: "bearer", token: "", authorization: "" }),
+            });
+          if (reason === "registry changed")
+            Object.assign(route.config, { registryFor: () => "https://other.example.test/" });
+        }
+      },
+    );
+    expect(await Effect.runPromise(Effect.flip(streamIntake(route, receive)))).toMatchObject({
+      _tag: "TemplateSourceError",
+    });
+    expect(attempts).toBe(2);
+    expect(route.calls.length).toBe(reason === "retry" || reason === "redirect" ? 2 : 1);
+  },
+);
+
+test("revoking a route during a stalled body cancels the stream without archive dispatch", async () => {
+  const route = await routeFixture();
+  const abort = new AbortController();
+  route.authority.signal = abort.signal;
+  let cancelled = false;
+  let pulls = 0;
+  const receive = syntheticReceiver((url, limit) => {
+    route.record(url, limit);
+    return new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (++pulls === 1) controller.enqueue(new Uint8Array([123]));
+            else abort.abort();
+          },
+          cancel() {
+            cancelled = true;
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    );
+  });
+  expect(await Effect.runPromise(Effect.flip(streamIntake(route, receive)))).toMatchObject({
+    _tag: "TemplateSourceError",
+  });
+  expect(pulls).toBe(2);
+  expect(cancelled).toBe(true);
+  expect(route.calls.map(([url]) => url)).toEqual([route.authority.metadataUrl]);
+});
+
+test.each(["missing", "wrong", "receiver error"] as const)(
+  "refuses invalid route claims and sanitizes failures (%s)",
+  async (reason) => {
+    const route = await routeFixture();
+    const claims: boolean[] = [];
+    let late: (() => boolean) | undefined;
+    const receive: Receiver = (url, limit, claim) => {
+      late = () => claim(url);
+      if (reason === "receiver error") throw new Error("synthetic marker");
+      if (reason === "wrong") {
+        claims.push(claim(route.authority.tarball), claim(url));
+      }
+      return Effect.succeed(route.record(url, limit));
+    };
+    const error = await Effect.runPromise(Effect.flip(streamIntake(route, receive)));
+    expect(error).toMatchObject({ _tag: "TemplateSourceError" });
+    expect(error.message).not.toContain("synthetic marker");
+    expect(claims).toEqual(reason === "wrong" ? [false, false] : []);
+    expect(late?.()).toBe(false);
   },
 );
