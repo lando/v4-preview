@@ -1076,32 +1076,37 @@ variants:
   },
   {
     id: "set-document-size-limit",
-    reason:
-      "A valid value file that would grow a Landofile beyond its limit fails without changing the file.",
+    reason: "Oversized config edits leave the Landofile unchanged and retain verified replacement advice.",
     tags: ["landofile"],
     layer: "scenario",
     run: (context) =>
       Effect.gen(function* () {
         const file = join(context.testDir, ".lando.yml");
-        const body = "name: capped\nx-limit: prior\n#\n";
-        const original = `${body.slice(0, -1)}${"g".repeat(1_048_576 - body.length)}\n`;
-        const value = "canary";
-        yield* Effect.promise(() => Bun.write(file, original));
+        const value = "canary-value";
         yield* Effect.promise(() => Bun.write(join(context.testDir, "value.txt"), value));
 
-        const { error } = yield* json(
-          context,
-          1,
-          "app:config set x-limit --type string --value-file value.txt",
-        );
+        for (const { key, before, canReplace } of [
+          { key: "x-limit", before: "previousval", canReplace: false },
+          { key: "x-limit.a", before: "{a: g, b: h}", canReplace: false },
+          { key: "x-limit.a", before: "{a: a-much-longer-original-value, b: h}", canReplace: true },
+        ]) {
+          const original = `${`name: capped\nx-limit: ${before}\n#`.padEnd(1_048_575, "p")}\n`;
+          yield* Effect.promise(() => Bun.write(file, original));
 
-        expect(error).toMatchObject({
-          _tag: "LandofileWriteValidationError",
-          issues: [{ path: [], reason: "document-too-large" }],
-        });
-        expect(JSON.stringify(error)).not.toContain(value);
-        expect(JSON.stringify(error)).not.toContain("1048577");
-        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(original);
+          const { error } = yield* json(
+            context,
+            1,
+            `app:config set ${key} --type string --value-file value.txt`,
+          );
+
+          expect(error._tag).toBe("LandofileWriteValidationError");
+          if (canReplace) expect(error.issues[0].suggestion).toMatch(/\bset ['"]?x-limit['"]? "<value>"/);
+          else expect(error.issues).toMatchObject([{ path: [], reason: "document-too-large" }]);
+          const diagnostics = JSON.stringify([error.remediation, error.issues]);
+          expect(diagnostics).not.toContain(value);
+          expect(diagnostics).not.toMatch(/\b(?!1048576\b)\d{7}\b/);
+          expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(original);
+        }
       }),
   },
   {

@@ -576,7 +576,7 @@ lando app:config set services.web.environment.NOTE '' --type string
 
 The value can be at most 1 MiB of UTF-8 text with no NUL bytes. Pass the argument or `--value-file`, not both, and name the key first. Lando fails with `CommandInputValidationError` and exit code 2 when you break one of these rules or when the file is missing or unreadable. In `--format=json`, `error.reason` says which.
 
-The resulting Landofile also has to fit within 1 MiB, including its existing settings, comments, and YAML formatting. A value that fits the input limit can still make the Landofile too large. That fails with `LandofileWriteValidationError` and the issue reason `document-too-large`. Use a smaller value or remove unused content from the Landofile, then retry.
+The resulting Landofile also has to fit within 1 MiB, including its existing settings, comments, and YAML formatting. A value that fits the input limit can still make the Landofile too large. Expanding an inline YAML collection to edit one of its entries can also hit this limit. Lando reports `LandofileWriteValidationError` with the issue reason `document-too-large`. Follow any replacement suggestion, or make room in the Landofile and retry.
 
 Only `set` takes the flag. Another verb of `lando app:config`, `lando config`, or `lando global:config`, such as `lando app:config get` or `lando config unset`, fails the same way with the reason `unsupported`. A colon-form command other than `set`, such as `lando app:config:unset`, has no such flag and fails with `UnknownCliFlagError`. None of them reads the file or stdin.
 

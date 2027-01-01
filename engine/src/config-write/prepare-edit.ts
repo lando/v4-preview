@@ -3,7 +3,7 @@ import { type ValidationIssuePath, validationIssue } from "@lando/sdk/schema";
 import { Effect, Result } from "effect";
 import { type DocumentSyntax, resolveDocumentEffect } from "./document";
 import { appendedListPath, getAtPath } from "./dot-path";
-import type { UnsupportedEdit } from "./unsupported-edit";
+import { type UnsupportedEdit, documentTooLarge } from "./unsupported-edit";
 import { type ConfigWriteAdvice, editConfigInstruction, replacementSuggestion } from "./write-advice.ts";
 import { writeValidationErrorFromIssues } from "./write-core";
 import { type YamlEdit, spliceYamlEdit } from "./yaml-edit";
@@ -66,10 +66,11 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     return yield* fail(suggestion, suggestion);
   }
   // The nearest ancestor below the root whose whole replacement passes the same splice and verifier.
-  // The splice itself refuses a document-wide scanner problem and a replaced subtree that defines an anchor.
+  // A document-wide size refusal can still have a smaller ancestor replacement.
   let replaceable: ValidationIssuePath | undefined;
+  const start = refusal.reason === "document-too-large" ? edit.path.length : refusal.path.length;
   for (
-    let length = Math.min(refusal.path.length, edit.path.length);
+    let length = Math.min(start, edit.path.length);
     length > 0 && Result.isSuccess(document);
     length -= 1
   ) {
@@ -86,14 +87,16 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     }
   }
   const suggestion = replaceable === undefined ? undefined : replacementSuggestion(input, replaceable);
-  if (suggestion === undefined && Result.isSuccess(document) && Result.isSuccess(spliced)) {
-    const { maxBytes } = document.success.limits;
-    if (Buffer.byteLength(spliced.success, "utf8") > maxBytes)
-      return yield* fail(undefined, "Reduce the size of the resulting config file, then retry.", {
-        reason: "document-too-large",
-        message: `The resulting config file exceeds the ${maxBytes}-byte document limit.`,
-        path: [],
-      });
-  }
-  return yield* fail(suggestion, `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`);
+  const issue =
+    suggestion === undefined &&
+    Result.isSuccess(document) &&
+    Result.isSuccess(spliced) &&
+    Buffer.byteLength(spliced.success, "utf8") > document.success.limits.maxBytes
+      ? documentTooLarge(document.success.limits.maxBytes)
+      : refusal;
+  const remediation =
+    suggestion === undefined && issue.reason === "document-too-large"
+      ? "Make room in the config file, then retry."
+      : `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`;
+  return yield* fail(suggestion, remediation, issue);
 });

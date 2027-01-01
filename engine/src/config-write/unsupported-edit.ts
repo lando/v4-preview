@@ -26,6 +26,12 @@ export interface UnsupportedEdit {
   readonly definitionPath?: ValidationIssuePath;
 }
 
+export const documentTooLarge = (limit: number): UnsupportedEdit => ({
+  reason: "document-too-large",
+  path: [],
+  message: `The YAML used for this edit exceeds the ${limit}-byte document limit.`,
+});
+
 export const unsupported = (
   reason: UnsupportedEditReason,
   message: string,
