@@ -159,7 +159,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           text,
           shouldWrite: changed && !input.dryRun && !preview,
           ...evaluated,
-          indexedWarningSelectors: input.redactValue,
+          indexedWarningSelectors: input.redactValue && input.schema === "LandofileShape",
           warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
         });
         return Result.succeed({

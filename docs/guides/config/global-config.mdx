@@ -781,6 +781,8 @@ lando config edit
 
 For example, if `router.httpPort`, `defaultProvidre`, and `tracing.otlp.headers` are all invalid, unset or fix one of them, then use the warnings to repair the others. Comments in the file stay put. `lando app:config set` / `unset` and `lando global:config set` / `unset` use the same write rule for their Landofiles.
 
+For `hostEvents`, use `lando config edit` because `set` and `unset` can't change that key. If a bad value comes from a YAML alias or merge (`<<`), fix the definition the warning names. You get the same repair advice when you use `--value-file`.
+
 Problems in another config layer never block the write: fixing `config.yml` while `LANDO_ROUTER_HTTP_PORT=99999` is still exported succeeds. Once the candidate file is valid, the command reports the other source and its fix with `LANDO_CONFIG_OTHER_SOURCE_INVALID`. In JSON, validation details are in that warning's `issues` array. Unset the variable or edit the drop-in it names, then rerun `lando config validate`.
 
   <Scenario id="renamed-service-default" render={false} reason="Check the structured repair for a removed config.yml key">
