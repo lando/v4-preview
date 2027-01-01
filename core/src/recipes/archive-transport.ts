@@ -14,7 +14,7 @@ import { DownloadPersistError, isErrnoCode } from "@lando/sdk/errors";
 import type { DownloadResult } from "@lando/sdk/schema";
 import { Downloader } from "@lando/sdk/services";
 import type { ArchiveTransport } from "@lando/source-acquisition";
-import { Context, Effect, Layer } from "effect";
+import { Cause, Context, Effect, Exit, Layer } from "effect";
 
 export interface AuthenticatedArchiveTransport extends ArchiveTransport {
   readonly fetch: (
@@ -39,11 +39,14 @@ const receiptFailure = () =>
     remediation: "Retry the download and check that the temporary directory is writable and private.",
   });
 
-const sameEntry = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino;
+const sameEntry = (a: BigIntStats, b: BigIntStats) =>
+  a.ino !== 0n && a.dev === b.dev && a.ino === b.ino && !b.isSymbolicLink();
 
 const createStage = async () => {
   const directory = await mkdtemp(join(tmpdir(), "lando-archive-fetch-"));
   const initial = await lstat(directory, { bigint: true });
+  // Without a usable initial identity even recursive cleanup would be unsafe.
+  if (!initial.isDirectory() || initial.isSymbolicLink() || initial.ino === 0n) throw receiptFailure();
   const ownsDirectory = async () => {
     const current = await lstat(directory, { bigint: true }).catch((error: unknown) => {
       if (isErrnoCode(error, "ENOENT")) return undefined;
@@ -116,8 +119,9 @@ export const makeArchiveTransport = (
   retainedDownloader?: typeof Downloader.Service,
   requestContext: Context.Context<never> = Context.empty(),
 ): AuthenticatedArchiveTransport => ({
-  fetch: (url, options) =>
-    Effect.runPromise(
+  fetch: async (url, options) => {
+    const signal = options?.signal;
+    const exit = await Effect.runPromiseExit(
       Effect.scoped(
         Effect.gen(function* () {
           const filename = downloadFilename(url);
@@ -139,10 +143,11 @@ export const makeArchiveTransport = (
           });
           // Wait for the handle to close before releasing the directory, including on cancellation.
           return yield* Effect.uninterruptible(
-            Effect.tryPromise({
-              try: () => captureArchive(stage, filename, url, result, options?.signal),
-              catch: receiptFailure,
-            }),
+            Effect.tryPromise(() => captureArchive(stage, filename, url, result, signal)).pipe(
+              Effect.catch(({ cause }) =>
+                signal?.aborted && cause === signal.reason ? Effect.interrupt : Effect.fail(receiptFailure()),
+              ),
+            ),
           );
         }).pipe(
           Effect.provide(
@@ -155,8 +160,12 @@ export const makeArchiveTransport = (
           Effect.provide(requestContext),
         ),
       ),
-      options?.signal === undefined ? undefined : { signal: options.signal },
-    ),
+      signal === undefined ? undefined : { signal },
+    );
+    if (Exit.isSuccess(exit)) return exit.value;
+    if (Cause.hasInterruptsOnly(exit.cause)) signal?.throwIfAborted();
+    throw Cause.squash(exit.cause);
+  },
 });
 
 export const defaultArchiveTransport = makeArchiveTransport();

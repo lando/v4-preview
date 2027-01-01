@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import * as fs from "node:fs/promises";
+import { link, mkdir, mkdtemp, realpath, rename, rm, rmdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -381,9 +382,64 @@ describe("resolveTarballRecipeSource", () => {
         controller.abort();
         return result;
       });
-      await expect(archive.fetch(url, { signal: controller.signal })).rejects.toThrow();
+      const failure = await archive
+        .fetch(url, { signal: controller.signal })
+        .catch((error: unknown) => error);
+      expect(controller.signal.aborted).toBe(true);
+      expect(failure).toBe(controller.signal.reason);
       expectCleanup();
     });
+
+    test("preserves the caller's abort reason during a multi-chunk capture and releases the stage", async () => {
+      const controller = new AbortController();
+      const { signal } = controller;
+      const check = signal.throwIfAborted.bind(signal);
+      const { archive, expectCleanup } = await handoff(async (result) => {
+        let checks = 0;
+        signal.throwIfAborted = () => {
+          if (++checks === 3) controller.abort();
+          check();
+        };
+        return result;
+      }, "x".repeat(65537));
+      const failure = await archive.fetch(url, { signal }).catch((error: unknown) => error);
+      expectCleanup();
+      expect(signal.aborted).toBe(true);
+      expect(failure).toBe(signal.reason);
+    });
+
+    for (const condition of ["zero inode", "junction", "junction after download"] as const) {
+      test(`refuses and leaves the stage untouched on observing a ${condition}`, async () => {
+        const hops: string[] = [];
+        const archive = await downloaderArchiveTransport(() => new Response(body), hops);
+        const original = fs.lstat;
+        let stage: string | undefined;
+        try {
+          using _stats = spyOn(fs, "lstat").mockImplementation((async (path, options) => {
+            const entry = await original(path, options);
+            if (
+              typeof path === "string" &&
+              path.startsWith(join(tmpdir(), "lando-archive-fetch-")) &&
+              entry.isDirectory() &&
+              (condition !== "junction after download" || hops.length > 0)
+            ) {
+              stage = path;
+              if (condition === "zero inode") entry.ino = 0n;
+              else entry.isSymbolicLink = () => true;
+            }
+            return entry;
+          }) as typeof fs.lstat);
+          await expect(archive.fetch(url)).rejects.toBeInstanceOf(DownloadPersistError);
+          expect(hops).toEqual(condition === "junction after download" ? [url] : []);
+          expect(stage !== undefined && existsSync(stage)).toBe(true);
+        } finally {
+          if (stage && existsSync(stage)) {
+            await rm(join(stage, "recipe.tgz"), { force: true });
+            await rmdir(stage);
+          }
+        }
+      });
+    }
 
     test("refuses a redirect to plain http before requesting it and publishes nothing", async () => {
       await withTempRoot(async (dir) => {
