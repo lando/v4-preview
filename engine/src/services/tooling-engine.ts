@@ -16,10 +16,11 @@ import {
   collectExecStream,
   execContainerEndedWarning,
 } from "@lando/sdk/services";
-import { Effect, Layer, type Scope, type Stream } from "effect";
+import { Effect, Layer, type Scope, Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
-import type { AdmissionError } from "../execution/admission.ts";
+import { type AdmissionError, authorizeService, requireUnmanagedService } from "../execution/admission.ts";
+import { activeEventStep } from "../operations/event-invocation.ts";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
 import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
@@ -121,20 +122,35 @@ type OpenCommand = (
 const runCommands = Effect.fnUntraced(function* (
   invocation: ToolingInvocation,
   plan: AppPlanBase,
-  provider: Pick<RuntimeProviderShape, "id">,
+  provider: RuntimeProviderShape,
   open: OpenCommand,
 ) {
   if (invocation.commands.length === 0) {
     return yield* Effect.fail(noCommandsError(invocation.tool));
   }
   const service = yield* resolveService(invocation, plan);
+  const target = {
+    app: plan.id,
+    service: service.name,
+    plan,
+    ...(invocation.user === undefined ? {} : { user: invocation.user }),
+  };
+  const intent = {
+    kind: "tooling" as const,
+    tool: invocation.tool,
+    hook: (yield* activeEventStep) !== undefined,
+    provider,
+    target,
+    service,
+  };
+  const admission = yield* authorizeService(intent);
   const host = yield* HostExecutionDefaults;
   const hostEnv = host?.env ?? process.env;
   const cwd = resolveContainerCwd(service, invocation.cwd, yield* resolveScopedInvocationCwd());
   const session = yield* (yield* EnvironmentValueResolver).openSession();
   const typedEnv = withAgentContextEnv(invocation.env, hostEnv, {
     lowerThanEnv: service.environment,
-    allowlist: invocation.agentEnvAllowlist ?? [],
+    allowlist: admission === undefined ? (invocation.agentEnvAllowlist ?? []) : [],
   });
   const env = typedEnv === undefined ? undefined : yield* session.resolveEnvironment(typedEnv);
   const sink = yield* Effect.serviceOption(StreamFrameSink);
@@ -144,15 +160,9 @@ const runCommands = Effect.fnUntraced(function* (
   let stderr = "";
   for (const command of invocation.commands) {
     if (invocation.signal?.aborted) return yield* Effect.interrupt;
-    const target = {
-      app: plan.id,
-      service: service.name,
-      plan,
-      ...(invocation.user === undefined ? {} : { user: invocation.user }),
-    };
-    const result = yield* collectExecStream(
+    const dispatch = () =>
       open(
-        target,
+        { ...target },
         execSpec({
           hostEnv,
           command,
@@ -166,7 +176,11 @@ const runCommands = Effect.fnUntraced(function* (
           serviceEnv: service.environment,
         }),
         session,
-      ),
+      );
+    const result = yield* collectExecStream(
+      admission === undefined
+        ? dispatch()
+        : Stream.unwrap(authorizeService(intent, admission).pipe(Effect.map(dispatch))),
       sink,
       { signal: invocation.signal, failure: () => execExitUnobserved(provider.id, service.name) },
     );
@@ -197,27 +211,27 @@ const providerExecRun = Effect.fn("ToolingEngine.run")(
  * The command, working directory, user, and environment are the ones exec would use; `plan` must
  * carry the service's built artifact.
  */
-export const runEphemeralToolingInvocation = Effect.fn("ToolingEngine.runEphemeral")(
-  (
-    invocation: ToolingInvocation,
-    plan: AppPlanBase,
-    provider: RuntimeProviderShape,
-    runEphemeralService: NonNullable<RuntimeProviderShape["runEphemeralService"]>,
-    onVolumeCreated?: EphemeralServiceTarget["onVolumeCreated"],
-  ) =>
-    runCommands(invocation, plan, provider, (target, spec, session) =>
-      runEphemeralService.call(
-        provider,
-        {
-          ...target,
-          resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
-          resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
-          ...(onVolumeCreated === undefined ? {} : { onVolumeCreated }),
-        },
-        spec,
-      ),
+export const runEphemeralToolingInvocation = Effect.fn("ToolingEngine.runEphemeral")(function* (
+  invocation: ToolingInvocation,
+  plan: AppPlanBase,
+  provider: RuntimeProviderShape,
+  runEphemeralService: NonNullable<RuntimeProviderShape["runEphemeralService"]>,
+  onVolumeCreated?: EphemeralServiceTarget["onVolumeCreated"],
+) {
+  yield* requireUnmanagedService;
+  return yield* runCommands(invocation, plan, provider, (target, spec, session) =>
+    runEphemeralService.call(
+      provider,
+      {
+        ...target,
+        resolveServiceEnvironment: (service) => session.resolveEnvironment(service.environment),
+        resolveSecretFiles: (service) => session.resolveSecretFiles(plan, service),
+        ...(onVolumeCreated === undefined ? {} : { onVolumeCreated }),
+      },
+      spec,
     ),
-);
+  );
+});
 
 export const layer = Layer.effect(
   ToolingEngine,

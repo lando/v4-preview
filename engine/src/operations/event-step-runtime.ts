@@ -221,6 +221,7 @@ const runInvocation = Effect.fnUntraced(function* (
     invocationOptions.compiled ??
     (yield* compileToolingInvocations({
       admitted: yield* admitToolingTask({
+        plan: options.plan,
         name: tool,
         task,
         source: { path: toolingSourcePathForPlan(options.plan, tool), task: tool },
