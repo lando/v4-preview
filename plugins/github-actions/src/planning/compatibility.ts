@@ -1,4 +1,20 @@
 /** Data only: the report schema and help must not load the workflow parser. */
+export const jobLimits = {
+  graph: { jobs: 256, needs: 256, idLength: 256 },
+  expansion: {
+    legs: 256,
+    work: 65536,
+    matrixInput: { valueNodes: 10000, valueBytes: 262144, valueDepth: 20 },
+    matrixEntries: 256,
+    keyLength: 256,
+    stringLength: 16384,
+    maxParallel: 256,
+    localSlots: 4,
+    timeoutMinutes: 360,
+  },
+  outputs: { names: 256, nameLength: 256, valueLength: 16384, totalLength: 262144 },
+} as const;
+
 export const unsupportedFeatures = [
   {
     feature: "concurrency",
