@@ -80,5 +80,5 @@ export const eventReach = (plan: AppPlan, events: readonly LandofileEventName[])
     planUsesEphemeralSteps(
       Object.fromEntries(Object.entries(plan.events ?? {}).filter(([event]) => seen.has(event))),
     );
-  return { fired, seen, usesPlan };
+  return { fired, seen, usesPlan, creates };
 };

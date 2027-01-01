@@ -29,6 +29,7 @@ import { type EnvironmentValueResolver, EventService, Renderer } from "@lando/sd
 import type { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import type { Context, Scope } from "effect";
 import { Effect, Stream } from "effect";
+import { authorizeService } from "../execution/admission.ts";
 import type { ResolvedAppTarget } from "../landofile/app-resolution.ts";
 import type { StartManagedScope } from "../operations/start-file-sync.ts";
 import { requestedStopServices } from "../operations/stop-selection.ts";
@@ -141,7 +142,8 @@ export const makeAppHandle = (
       lifecycle.serialize(ops.destroyApp(options, target, lifecycle.closeCurrent).pipe(provide)),
     info: Effect.fn("App.info")((options?: InfoAppOptions) => ops.infoApp(options, target).pipe(provide)),
     exec: (options: ExecAppOptions) =>
-      ops.execApp(options, target).pipe(
+      authorizeService({ kind: "handle", handle, target }).pipe(
+        Effect.andThen(() => ops.execApp(options, target)),
         Effect.tap((result) =>
           !result.stderr
             ? Effect.void
@@ -227,5 +229,6 @@ export const makeAppHandle = (
         ),
     },
   } satisfies Omit<App, symbol>;
-  return implementation as typeof implementation & App;
+  const handle: App = implementation as typeof implementation & App;
+  return handle;
 };

@@ -21,6 +21,7 @@ import {
   SecretStore,
 } from "@lando/sdk/services";
 import { Cache, Effect, Layer, Redacted } from "effect";
+import { ExecutionAdmission } from "../execution/admission.ts";
 import { readHostSecret, secretFileTooLarge } from "./secret-file-content.ts";
 
 const OUTPUT_BUDGET = 1_048_576;
@@ -46,12 +47,18 @@ export const layer = Layer.effect(
             ),
         });
         yield* Effect.addFinalizer(() => Cache.invalidateAll(references));
+        const resolveReference = Effect.fnUntraced(function* (reference: string) {
+          // Sessions cache resolved values, while admission belongs to the current invocation.
+          const admission = yield* ExecutionAdmission;
+          if (admission !== undefined) yield* admission.authorizeSecret(reference);
+          return yield* Cache.get(references, reference);
+        });
         const renderBoundText = Effect.fnUntraced(function* (value: BoundText) {
           const parts: string[] = [];
           for (const part of value.parts) {
             if (typeof part === "string") parts.push(part);
             else {
-              const raw = yield* Cache.get(references, part.reference);
+              const raw = yield* resolveReference(part.reference);
               switch (part.encoding) {
                 case "raw":
                   parts.push(raw);
@@ -73,7 +80,7 @@ export const layer = Layer.effect(
           // Never remembered: an event step can write the file after a relaunch checked that it is there.
           if (source.kind !== "value") return yield* readHostSecret(plan, { name }, source);
           const text = yield* source.value._tag === "SecretRef"
-            ? Cache.get(references, source.value.reference)
+            ? resolveReference(source.value.reference)
             : renderBoundText(source.value);
           return new TextEncoder().encode(text);
         });
@@ -97,7 +104,7 @@ export const layer = Layer.effect(
               } else {
                 switch (value._tag) {
                   case "SecretRef":
-                    text = yield* Cache.get(references, value.reference);
+                    text = yield* resolveReference(value.reference);
                     break;
                   case "BoundText":
                     text = yield* renderBoundText(value);

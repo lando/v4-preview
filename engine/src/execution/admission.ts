@@ -1,6 +1,10 @@
+import type { ResolvedAppTarget } from "@lando/landofile/app-resolution";
 import { hostPathIsAbsolute } from "@lando/paths/host-directory";
+import type { App } from "@lando/sdk/app";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import type { ExecutionPolicy } from "@lando/sdk/execution";
+import type { ServicePlan } from "@lando/sdk/schema";
+import type { ExecTarget, RuntimeProviderShape, ToolingEngine } from "@lando/sdk/services";
 import { Cause, Context, Effect } from "effect";
 
 export type AdmissionError = ExecutionPolicyError | ExecutionSessionClosedError;
@@ -17,6 +21,7 @@ export const hasAdmissionFailure = (cause: Cause.Cause<unknown>) =>
   );
 
 type HostKind = Extract<ExecutionPolicy["operations"][number], "host-argv" | "host-shell">;
+type HostPreflight = (kind: HostKind) => Effect.Effect<void, AdmissionError>;
 type HostDecision = (kind: HostKind, cwd: string) => Effect.Effect<string, AdmissionError>;
 
 const denied = () =>
@@ -25,30 +30,57 @@ const denied = () =>
     remediation: "Grant the requested host operation and an authorized source directory.",
   });
 
-/** Snapshot operation grants, but consult the owner's live scope and pinned directory
- * check on every use. The caller must already have resolved cwd against its own root. */
+/** Snapshot operation grants and consult the owner's live scope at preflight and dispatch.
+ * Dispatch also checks the pinned directory. Its caller resolves cwd against its own root. */
 export const makeHostDecision = (
   operations: ExecutionPolicy["operations"],
   ensureOpen: Effect.Effect<void, ExecutionSessionClosedError>,
   sourceDirectory: (cwd: string) => Effect.Effect<string, ExecutionPolicyError>,
-): HostDecision => {
+): { readonly preflightHost: HostPreflight; readonly authorizeHost: HostDecision } => {
   const grants = new Set(operations.filter((kind) => kind === "host-argv" || kind === "host-shell"));
-  return Effect.fnUntraced(function* (kind, cwd) {
+  const preflightHost: HostPreflight = Effect.fnUntraced(function* (kind) {
     yield* ensureOpen;
-    if (!grants.has(kind) || !hostPathIsAbsolute(cwd)) return yield* denied();
+    if (!grants.has(kind)) return yield* denied();
+  });
+  const authorizeHost: HostDecision = Effect.fnUntraced(function* (kind, cwd) {
+    yield* preflightHost(kind);
+    if (!hostPathIsAbsolute(cwd)) return yield* denied();
     const canonical = yield* sourceDirectory(cwd);
     yield* ensureOpen;
     if (!hostPathIsAbsolute(canonical)) return yield* denied();
     return canonical;
   });
+  return { preflightHost, authorizeHost };
 };
+
+/** Each check sees the actual objects reaching that receiver. IDs alone cannot establish ownership. */
+type ServiceIntent =
+  | { readonly kind: "handle"; readonly handle: App; readonly target: ResolvedAppTarget }
+  | { readonly kind: "app"; readonly target: ResolvedAppTarget }
+  | {
+      readonly kind: "tooling";
+      readonly tool: string;
+      readonly hook: boolean;
+      readonly provider?: RuntimeProviderShape;
+      readonly engine?: ToolingEngine["Service"];
+      readonly target: ExecTarget;
+      readonly service: ServicePlan;
+    }
+  | {
+      readonly kind: "dispatch";
+      readonly provider: RuntimeProviderShape;
+      readonly target: ExecTarget;
+      readonly service: ServicePlan;
+    };
 
 /**
  * Private invocation state, never a retained service. A receiver needs the caller's
  * live decision, not a snapshot of grants taken when the app was opened.
- * No session installs this until admission is implemented at the receivers.
+ * Private handlers only. There is no public session installation.
  */
 interface InvocationAdmission {
+  readonly authorizeService?: (intent: ServiceIntent) => Effect.Effect<void, AdmissionError>;
+  readonly preflightHost?: HostPreflight;
   readonly authorizeHost?: HostDecision;
   readonly authorizeSecret: (reference: string) => Effect.Effect<void, AdmissionError>;
 }
@@ -65,3 +97,68 @@ export const authorizeHost: HostDecision = Effect.fnUntraced(function* (kind, cw
   if (!admission.authorizeHost) return yield* denied();
   return yield* admission.authorizeHost(kind, cwd);
 });
+
+/** Decide only the operation kind. Dispatch still authorizes its own source directory. */
+export const preflightHost: HostPreflight = Effect.fnUntraced(function* (kind) {
+  const admission = yield* ExecutionAdmission;
+  if (admission === undefined) return;
+  if (!admission.preflightHost) return yield* denied();
+  yield* admission.preflightHost(kind);
+});
+
+const serviceDenied = () =>
+  new ExecutionPolicyError({
+    message: "No service environment is bound to this invocation.",
+    remediation: "Use a verified environment binding.",
+  });
+
+/** An issuer must independently verify the exact bound environment and live caller.
+ * Neither an operation grant nor a matching mutable target proves ownership. */
+export const makeServiceDecision = (
+  policy: Pick<ExecutionPolicy, "operations" | "mutableEnvironments">,
+  live: Effect.Effect<void, ExecutionSessionClosedError>,
+  verify?: (intent: ServiceIntent) => "owned" | "borrowed" | undefined,
+) => {
+  const permitted = policy.operations.includes("service");
+  const tooling = policy.operations.includes("tooling");
+  const hooks = policy.operations.includes("hooks");
+  const owned = policy.mutableEnvironments.some((target) => target.kind === "owned");
+  const borrowed = new Set(
+    policy.mutableEnvironments.flatMap((target) => (target.kind === "borrowed" ? [target.appId] : [])),
+  );
+  return Effect.fnUntraced(function* (intent: ServiceIntent) {
+    yield* live;
+    if (!permitted || !verify) return yield* serviceDenied();
+    const plan = intent.target.plan;
+    if (!plan) return yield* serviceDenied();
+    if (intent.kind === "tooling" && (!tooling || !owned || (intent.hook && !hooks)))
+      return yield* serviceDenied();
+    if (
+      (intent.kind === "dispatch" || intent.kind === "tooling") &&
+      (intent.target.app !== plan.id ||
+        intent.service.name !== intent.target.service ||
+        plan.services[intent.target.service] !== intent.service)
+    )
+      return yield* serviceDenied();
+    const binding = verify(intent);
+    if (binding === "owned" && owned) return;
+    if (intent.kind !== "tooling" && binding === "borrowed" && borrowed.has(plan.id)) return;
+    return yield* serviceDenied();
+  });
+};
+
+/** Check before preparation and repeat with the same invocation at stream subscription. */
+export const authorizeService = Effect.fnUntraced(function* (
+  intent: ServiceIntent | undefined,
+  expected?: InvocationAdmission,
+) {
+  const admission = yield* ExecutionAdmission;
+  if (expected !== undefined && admission !== expected) return yield* serviceDenied();
+  if (admission === undefined) return;
+  if (intent === undefined || !admission.authorizeService) return yield* serviceDenied();
+  yield* admission.authorizeService(intent);
+  return admission;
+});
+
+/** This work has no supported binding in a managed invocation. */
+export const requireUnmanagedService = Effect.asVoid(authorizeService(undefined));
