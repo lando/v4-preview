@@ -1075,6 +1075,36 @@ variants:
       }),
   },
   {
+    id: "set-document-size-limit",
+    reason:
+      "A valid value file that would grow a Landofile beyond its limit fails without changing the file.",
+    tags: ["landofile"],
+    layer: "scenario",
+    run: (context) =>
+      Effect.gen(function* () {
+        const file = join(context.testDir, ".lando.yml");
+        const body = "name: capped\nx-limit: prior\n#\n";
+        const original = `${body.slice(0, -1)}${"g".repeat(1_048_576 - body.length)}\n`;
+        const value = "canary";
+        yield* Effect.promise(() => Bun.write(file, original));
+        yield* Effect.promise(() => Bun.write(join(context.testDir, "value.txt"), value));
+
+        const { error } = yield* json(
+          context,
+          1,
+          "app:config set x-limit --type string --value-file value.txt",
+        );
+
+        expect(error).toMatchObject({
+          _tag: "LandofileWriteValidationError",
+          issues: [{ path: [], reason: "document-too-large" }],
+        });
+        expect(JSON.stringify(error)).not.toContain(value);
+        expect(JSON.stringify(error)).not.toContain("1048577");
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(original);
+      }),
+  },
+  {
     id: "set-value-file-stdin",
     reason:
       "--value-file - stores multiline YAML piped to a real CLI child that sees EOF at once, and refuses invalid or empty stdin without writing or echoing it.",

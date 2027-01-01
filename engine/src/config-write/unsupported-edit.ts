@@ -14,6 +14,7 @@ export type UnsupportedEditReason =
   | "sparse-index"
   | "anchor-in-subtree"
   | "unrepresentable-value"
+  | "document-too-large"
   | "round-trip-mismatch";
 
 export interface UnsupportedEdit {

@@ -37,12 +37,12 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
         message: "The edited serialization does not round-trip to the intended authored tree.",
         path: edit.path,
       };
-  const fail = (suggestion: string | undefined, remediation: string) =>
+  const fail = (suggestion: string | undefined, remediation: string, issue = refusal) =>
     Effect.fail(
       writeValidationErrorFromIssues({
         file: input.file,
         path: input.key,
-        issues: [{ ...validationIssue(refusal.path, refusal.message, suggestion), reason: refusal.reason }],
+        issues: [{ ...validationIssue(issue.path, issue.message, suggestion), reason: issue.reason }],
         remediation: `${remediation} The file was left unchanged.`,
       }),
     );
@@ -86,5 +86,14 @@ export const prepareConfigEdit = Effect.fnUntraced(function* <E, R>(
     }
   }
   const suggestion = replaceable === undefined ? undefined : replacementSuggestion(input, replaceable);
+  if (suggestion === undefined && Result.isSuccess(document) && Result.isSuccess(spliced)) {
+    const { maxBytes } = document.success.limits;
+    if (Buffer.byteLength(spliced.success, "utf8") > maxBytes)
+      return yield* fail(undefined, "Reduce the size of the resulting config file, then retry.", {
+        reason: "document-too-large",
+        message: `The resulting config file exceeds the ${maxBytes}-byte document limit.`,
+        path: [],
+      });
+  }
   return yield* fail(suggestion, `${suggestion === undefined ? "" : `${suggestion} `}${fallback}.`);
 });
