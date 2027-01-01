@@ -90,13 +90,9 @@ export const partitionWriteIssues = (
       blocking.push(issue);
     } else if (indexedSelectors) {
       const { displayPath: _displayPath, suggestion, ...indexed } = issue;
-      // Even the baseline selector can name the supplied value on a no-op.
-      const advice =
-        previous.displayPath === undefined &&
-        issue.displayPath === undefined &&
-        previous.suggestion === suggestion
-          ? previous.suggestion
-          : undefined;
+      // Validators produce advice before adding named selectors. Omit selectors even on no-ops
+      // so the warning formatter can only synthesize fallback advice from indexed paths.
+      const advice = previous.suggestion === suggestion ? previous.suggestion : undefined;
       remaining.push(advice === undefined ? indexed : { ...indexed, suggestion: advice });
     } else {
       remaining.push(issue);

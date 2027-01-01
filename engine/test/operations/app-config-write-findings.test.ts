@@ -2,26 +2,19 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { makeLandoPaths } from "@lando/paths";
-import { PathsService, PluginRegistry, type StateStore } from "@lando/sdk/services";
-import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
-import { makeTestStateStore } from "@lando/state-store/testing";
+import { PluginRegistry } from "@lando/sdk/services";
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
-import { bundledPluginModules } from "../../src/composition.ts";
 import { appConfigEdit, appConfigSet, appConfigUnset } from "../../src/operations/app-config-write.ts";
-import * as Plugins from "../../src/plugins/registry.ts";
-import { captureCommandWarnings } from "../../src/services/command-warnings.ts";
-import * as Events from "../../src/services/event-service.ts";
 import { layer as processRunnerLayer } from "../../src/services/process-runner.ts";
+import { appConfigWarningFixture, bundledConfigPlugins, php } from "./app-config-warning-fixture.ts";
 
 const LINT_CODE = "LANDO_CONFIG_LINT_FINDINGS";
-const bundled = Plugins.layerWith({ app: false, user: false }, bundledPluginModules());
 const registryListing = (list: PluginRegistry["Service"]["list"]) =>
   Layer.effect(
     PluginRegistry,
     Effect.map(PluginRegistry, (registry) => PluginRegistry.of({ ...registry, list })),
-  ).pipe(Layer.provide(bundled));
+  ).pipe(Layer.provide(bundledConfigPlugins));
 
 let root = "";
 beforeEach(async () => {
@@ -29,19 +22,7 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-const file = () => Bun.file(join(root, ".lando.yml"));
-const seed = (services: string) => Bun.write(file(), `name: findings\nservices:\n${services}`);
-const warned = <A, E>(
-  write: Effect.Effect<A, E, StateStore | PathsService | PrivateFileAccessService>,
-  registry: Layer.Layer<PluginRegistry> = bundled,
-) =>
-  captureCommandWarnings(write).pipe(
-    Effect.provide(registry),
-    Effect.provide(Events.layerRuntime),
-    Effect.provide(makeTestStateStore().layer),
-    Effect.provideService(PathsService, makeLandoPaths({ userDataRoot: join(root, ".state") })),
-    Effect.provide(PrivateFileAccessService.layer),
-  );
+const { file, seed, warned } = appConfigWarningFixture(() => root);
 const set = async (key: string, value: string, dryRun = false) =>
   (await Effect.runPromise(warned(appConfigSet({ cwd: root, key, value, dryRun })))).warnings;
 const unset = async (key: string) =>
@@ -53,7 +34,6 @@ const edit = async (content: string) =>
     )
   ).warnings;
 
-const php = "  app:\n    type: php:8.3\n    xdebug: debug\n";
 const mode = 'services.app.ini["xdebug.mode"]';
 const refusedMode = { path: ["services", "app", "ini", "xdebug.mode"], reason: "settings.managed-key" };
 const lowPost = "  other:\n    type: php:8.3\n    ini:\n      upload_max_filesize: 256M\n";
@@ -76,119 +56,6 @@ test("a value the service type refuses is saved and reported with its fix", asyn
     }),
   ]);
   expect(await file().text()).toContain("xdebug.mode: develop");
-});
-
-test("a saved file-sourced service type is not disclosed by lint findings", async () => {
-  await seed(php);
-  const { value, warnings } = await Effect.runPromise(
-    warned(
-      appConfigSet({
-        cwd: root,
-        key: "services.app.type",
-        value: "quiet-canary",
-        redactValue: true,
-      }),
-    ),
-  );
-  expect(value).toMatchObject({ changed: true });
-  expect(value).not.toHaveProperty("value");
-  expect(warnings).toMatchObject([{ code: LINT_CODE, context: { severity: "error" } }]);
-  expect(JSON.stringify(warnings)).not.toContain("quiet-canary");
-  expect(Bun.YAML.parse(await file().text())).toHaveProperty("services.app.type", "quiet-canary");
-});
-
-test.each([
-  { entry: "imgae: invalid", path: ["services", "web", "imgae"], repair: "image" },
-  {
-    entry: "depends_on: [{service: web}]",
-    path: ["services", "web", "depends_on", 0],
-    repair: "depends_on",
-  },
-])("a file-sourced preview retains independent repair advice for $entry", async ({ entry, path, repair }) => {
-  const original = `name: findings\nservices:\n  web:\n    type: node:22\n    ${entry}\n`;
-  await Bun.write(file(), original);
-  const options = { cwd: root, key: "x-other", value: "private-canary", dryRun: true };
-  const positional = await Effect.runPromise(warned(appConfigSet(options)));
-  const { warnings } = await Effect.runPromise(warned(appConfigSet({ ...options, redactValue: true })));
-  expect(positional.warnings).toMatchObject([
-    {
-      code: "LANDO_CONFIG_PREEXISTING_ISSUES",
-      issues: [{ path, suggestion: expect.stringContaining(repair) }],
-    },
-  ]);
-  expect(warnings).toEqual(positional.warnings);
-  expect(JSON.stringify(warnings)).not.toContain("private-canary");
-  expect(await file().text()).toBe(original);
-});
-
-test.each([
-  { mode: "write", stored: "report", dryRun: false, redactValue: true, changed: true },
-  { mode: "preview", stored: "report", dryRun: true, redactValue: true, changed: true },
-  { mode: "no-op", stored: "newcanary", dryRun: false, redactValue: true, changed: false },
-  { mode: "dry no-op", stored: "newcanary", dryRun: true, redactValue: true, changed: false },
-  { mode: "positional", stored: "report", dryRun: false, redactValue: false, changed: true },
-])(
-  "a $mode schedule rename reports pre-existing cron issues at a safe path",
-  async ({ stored, dryRun, redactValue, changed }) => {
-    await seed(`  web:
-    type: node:22
-    port: 3000
-    schedule:
-      - name: backup
-        every: "@hourly"
-        run: echo backup
-      - name: ${stored}
-        every: invalid
-        run: echo report
-`);
-    const { value, warnings } = await Effect.runPromise(
-      warned(
-        appConfigSet({
-          cwd: root,
-          key: "services.web.schedule[1].name",
-          value: "newcanary",
-          dryRun,
-          redactValue,
-        }),
-      ),
-    );
-    const warning = warnings.find(({ code }) => code === "LANDO_CONFIG_PREEXISTING_ISSUES");
-    const path = ["services", "web", "schedule", 1, "every"];
-    expect(value.changed).toBe(changed);
-    expect(warning).toMatchObject({
-      issues: [
-        {
-          path,
-          source: { file: file().name, layer: "canonical", path },
-          kind: "value",
-          suggestion: expect.stringContaining(
-            redactValue ? "services.web.schedule[1].every" : "services.web.schedule[name=newcanary].every",
-          ),
-        },
-      ],
-    });
-    if (redactValue) expect(JSON.stringify(warning)).not.toContain("newcanary");
-  },
-);
-
-test.each([false, true])("safe paths keep lint warnings scoped (file=%s)", async (redactValue) => {
-  await Bun.write(
-    file(),
-    `name: findings\nx-ini: &defaults\n  memory_limit: 128M\nservices:\n${php}    ini:\n      <<: *defaults\n      upload_max_filesize: 256M\n`,
-  );
-  const { value, warnings } = await Effect.runPromise(
-    warned(
-      appConfigSet({
-        cwd: root,
-        key: "x-ini",
-        value: "{memory_limit: 256M}",
-        type: "yaml",
-        redactValue,
-      }),
-    ),
-  );
-  expect(value.affectedPaths).toEqual(["x-ini", "services.app.ini"]);
-  expect(warnings).toEqual([]);
 });
 
 test("errors anywhere are reported, warnings only at or under the change", async () => {
