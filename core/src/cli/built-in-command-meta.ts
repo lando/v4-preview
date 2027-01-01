@@ -206,11 +206,19 @@ const configSelector = {
 };
 const configVerbs = {
   set: {
-    args: { ...configKey, value: Args.string({ description: "Value to set.", required: true }) },
+    args: {
+      ...configKey,
+      value: Args.string({ description: "Value to set; omit when using --value-file.", required: false }),
+    },
     flags: {
       type: Flags.string({
         description: "Value type for set; inferred from the config schema when omitted.",
         options: CONFIG_VALUE_TYPES,
+      }),
+      "value-file": Flags.string({
+        description:
+          "Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory.",
+        allowEmpty: true,
       }),
       ...configDryRun,
     },
@@ -284,7 +292,7 @@ const configUmbrella = (verbs: ConfigVerbs) => ({
         : "Key selector for get/set/unset/describe.",
       required: false,
     }),
-    value: Args.string({ description: "Value for set.", required: false }),
+    value: Args.string({ description: "Value for set; omit when using --value-file.", required: false }),
   },
   flags: Object.fromEntries(Object.values(verbs).flatMap((verb) => Object.entries(verb.flags ?? {}))),
 });

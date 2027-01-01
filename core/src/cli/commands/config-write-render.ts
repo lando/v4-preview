@@ -1,6 +1,7 @@
 import { AppConfigSetEffective, AppConfigUnsetEffective } from "@lando/engine/operations/app-config-result";
 import { isPlainRecord } from "@lando/sdk/landofile";
 import { escapeDiagnosticText } from "@lando/sdk/renderer";
+import { REDACTED } from "@lando/sdk/secrets";
 import { type UiDiffEntry, type UiKvItem, uiCallout, uiVerdict } from "@lando/sdk/ui";
 import { Schema } from "effect";
 import type { ResultDocument } from "../diagnostic-report";
@@ -8,6 +9,7 @@ import { type UiDocumentResult, uiDocumentResult } from "../renderer-boundary";
 import { resultPanel, resultValue } from "./config-text";
 
 const displayValue = (value: unknown): string => {
+  if (value === REDACTED) return REDACTED;
   const kind =
     value === null
       ? "null"

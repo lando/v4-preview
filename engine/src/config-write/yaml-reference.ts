@@ -11,6 +11,36 @@ import { Result } from "effect";
 import type { UnsupportedEdit } from "./unsupported-edit";
 import { editConfigInstruction } from "./write-advice.ts";
 
+const hasReferences = (node: YamlNode): boolean => {
+  if (node.anchor) return true;
+  switch (node.kind) {
+    case "alias":
+      return true;
+    case "mapping":
+      return node.entries.some(({ value }) => hasReferences(value));
+    case "sequence":
+      return node.items.some(({ value }) => hasReferences(value));
+    case "tagged":
+      return node.payload !== undefined && hasReferences(node.payload);
+    case "scalar":
+      return false;
+    default:
+      return node satisfies never;
+  }
+};
+
+/** Prove the selection is authored here and removing it will not leave a copy through an alias or merge. */
+export const canExcludeYamlSelection = (doc: YamlDocument, path: ValidationIssuePath): boolean => {
+  let node: YamlNode = doc.root;
+  for (const key of path) {
+    if (node.anchor) return false;
+    const child = yamlChild(node, key);
+    if (child === undefined) return false;
+    node = child.value;
+  }
+  return !hasReferences(node);
+};
+
 // Follow only authored children enclosing the definition's offset, never the expanded alias tree.
 const definitionPath = (
   node: YamlNode,

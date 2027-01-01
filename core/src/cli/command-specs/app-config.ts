@@ -49,7 +49,12 @@ import type { LandoCommandSpec } from "../spec/command-spec";
 import { isMachineResultFormat } from "../spec/format-capabilities";
 import { booleanFlag, commandResultFormat, specFlagsOf, stringFlag } from "../spec/input-coercion";
 import { isUnattendedRun } from "../unattended-run";
-import { configSelectorConflict, configWriteOptionsFromInput, validateConfigInput } from "./shared";
+import {
+  configSelectorConflict,
+  configWriteOptionsFromInput,
+  resolveConfigWriteOptions,
+  validateConfigInput,
+} from "./shared";
 
 export const appConfigOptionsFromInput = (
   input: unknown,
@@ -108,11 +113,17 @@ export const appConfigOptionsFromInput = (
   }
 };
 
+const runAppConfigInput = (input: unknown, subcommand?: AppConfigSubcommand) =>
+  resolveConfigWriteOptions(input, appConfigOptionsFromInput(input, subcommand), {
+    command: subcommand === undefined ? "app:config" : `app:config:${subcommand}`,
+    label: "app:config",
+  }).pipe(Effect.flatMap(runAppConfig));
+
 export const appConfigSpec: LandoCommandSpec<AppConfigResult> = withMaskedSelection<AppConfigResult>({
   ...builtInMeta("app:config"),
   resultSchema: AppConfigResultSchema,
   validateInput: (input) => validateConfigInput("app:config", input),
-  run: (input) => runAppConfig(appConfigOptionsFromInput(input)),
+  run: runAppConfigInput,
   documentOutput: {
     format: "yaml",
     reason:
@@ -284,7 +295,7 @@ const makeAppConfigVerbSpec = (
     ...builtInMeta(`app:config:${subcommand}`),
     resultSchema: AppConfigResultSchema,
     redactionTokens: appConfigRedactionTokens,
-    run: (input) => runAppConfig(appConfigOptionsFromInput(input, subcommand)),
+    run: (input) => runAppConfigInput(input, subcommand),
     render: (result, input) =>
       presentAppConfigResult(result, appConfigOptionsFromInput(input).format ?? "table", false),
   });

@@ -56,6 +56,8 @@ export interface GlobalConfigOptions {
   readonly subcommand?: (typeof GLOBAL_CONFIG_SUBCOMMANDS)[number];
   readonly key?: string;
   readonly value?: string;
+  /** The value came from a file or stdin and must be masked in confirmations and failures. */
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
   readonly format?: "json" | "table";
   readonly path?: string;
@@ -100,7 +102,8 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
         message: "`lando global:config set` requires a <key.path> and a <value>.",
         file: filePath,
         issues: [validationIssue([], "Missing key path or value.")],
-        remediation: "Usage: `lando global:config set <key.path> <value> [--type ...]`.",
+        remediation:
+          "Usage: `lando global:config set <key.path> <value> [--type ...]`, or --value-file <path> instead of <value>.",
       }),
     );
   }
@@ -114,6 +117,7 @@ export const globalConfigSet = Effect.fn("GlobalConfig.set")(function* (
         key,
         raw,
         type: options.type,
+        redactValue: options.redactValue,
         dryRun,
         masking: authoredMasking,
       }),
