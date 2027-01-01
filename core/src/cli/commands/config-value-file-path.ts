@@ -3,6 +3,7 @@ import { open, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { CommandInputValidationError, errnoCode, isErrnoCode } from "@lando/sdk/errors";
 import {
+  type ConfigFileInput,
   READ_LIMIT,
   decodeValueBytes,
   inputError,
@@ -28,28 +29,28 @@ const stdinIdentity = (): FileIdentity | undefined => {
 const isStdin = (stats: FileIdentity, stdin: FileIdentity | undefined): boolean =>
   stdin !== undefined && stats.dev === stdin.dev && stats.ino === stdin.ino;
 
-const directoryError = (command: string, file: string): CommandInputValidationError =>
+const directoryError = (input: ConfigFileInput, file: string): CommandInputValidationError =>
   inputError(
-    command,
+    input,
     "directory",
-    `The value file ${file} is a directory.`,
-    "Pass a file containing the value, or - to read stdin.",
+    `The input file ${file} is a directory.`,
+    "Pass a file path, or - to read stdin.",
   );
 
-const openError = (command: string, file: string, cause: unknown): CommandInputValidationError => {
+const openError = (input: ConfigFileInput, file: string, cause: unknown): CommandInputValidationError => {
   switch (errnoCode(cause)) {
     case "ENOENT":
     case "ENOTDIR":
       return inputError(
-        command,
+        input,
         "missing",
-        `The value file ${file} does not exist.`,
-        "Check the --value-file path, then retry.",
+        `The input file ${file} does not exist.`,
+        `Check the --${input.flag} path, then retry.`,
       );
     case "EISDIR":
-      return directoryError(command, file);
+      return directoryError(input, file);
     default:
-      return unreadableError(command, file);
+      return unreadableError(input, file);
   }
 };
 
@@ -97,11 +98,11 @@ type FileValue = { readonly stdin: true } | { readonly value: string };
 
 /** Classify stdin aliases before opening, then validate the actual opened file. */
 export const readFileValue = async (
-  path: { readonly file: string; readonly command: string },
+  input: ConfigFileInput & { readonly file: string },
   signal: AbortSignal,
   source: ValueFileSource = valueFileSource,
 ): Promise<FileValue> => {
-  const { command, file } = path;
+  const { file } = input;
   signal.throwIfAborted();
   try {
     const stdin = stdinIdentity();
@@ -109,7 +110,7 @@ export const readFileValue = async (
     if (isStdin(listed, stdin)) return { stdin: true };
 
     const read = async (blocking: boolean): Promise<FileValue> => {
-      if (listed.isDirectory()) throw directoryError(command, file);
+      if (listed.isDirectory()) throw directoryError(input, file);
       signal.throwIfAborted();
       // A FIFO must wait for its writer, including process substitution.
       // Other devices open nonblocking so merely opening cannot stall.
@@ -124,7 +125,7 @@ export const readFileValue = async (
       try {
         const stats = await raceAbort(handle.stat({ bigint: true }), signal);
         if (isStdin(stats, stdin)) return { stdin: true };
-        if (stats.isDirectory()) throw directoryError(command, file);
+        if (stats.isDirectory()) throw directoryError(input, file);
         if (blocking || !stats.isFIFO()) {
           const buffer = Buffer.alloc(READ_LIMIT);
           let total = 0;
@@ -144,13 +145,13 @@ export const readFileValue = async (
             }
           }
           signal.throwIfAborted();
-          if (total === READ_LIMIT) throw tooLargeError(command, file);
-          return { value: decodeValueBytes(buffer.subarray(0, total), command, file) };
+          if (total === READ_LIMIT) throw tooLargeError(input, file);
+          return { value: decodeValueBytes(buffer.subarray(0, total), input, file) };
         }
       } catch (cause) {
         signal.throwIfAborted();
         if (cause instanceof CommandInputValidationError) throw cause;
-        throw unreadableError(command, file);
+        throw unreadableError(input, file);
       } finally {
         const closing = handle.close().catch(() => undefined);
         // A close can queue behind an abandoned read; do not wait on abort.
@@ -165,6 +166,6 @@ export const readFileValue = async (
   } catch (cause) {
     signal.throwIfAborted();
     if (cause instanceof CommandInputValidationError) throw cause;
-    throw openError(command, file, cause);
+    throw openError(input, file, cause);
   }
 };
