@@ -172,4 +172,29 @@ At known-intent preflight and before any resolver cache or value access, verify 
 
 Keep production registration and the public facade disabled until joint review and acceptance through the authoritative receivers. Retain all public library and SDK-only proofs (§13.1). #1738 starts only after all its prerequisites, including #1735 and #1737, are resolved and merged. Broader remote contracts, durable storage, general credential APIs and plugin credential views (#1518, #1519) remain 4.1+ work.
 
+#### 22.12.2 Proposed decision on private custody evidence
+
+**Pending review.** This proposal grants no implementation permission. §22.12.1 still covers only private session credentials and the fixed minimal bootstrap probe. Keep every issue and native dependency open where pending. Any exception requires an explicit maintainer decision reconciling the affected start gates in this specification and the issues before work begins.
+
+**The conflict.** #1735 requires a public session import owned by #1741. #1741 waits on #1737, #1739 and #1740. The latter two depend on #1738, which waits for #1735 and #1737. #1737 needs otherwise permitted container work to prove that a denied hook or secret stops borrowed tooling and start. Rejecting every unbound App cannot establish that distinction.
+
+**First decision requested, conditional on a trusted issuer.** Consider one engine-private exec proof under #1735/#1737. First identify where each retained runtime acquires a fresh opaque identity and how the App constructor and retained owner independently capture that origin. Core opens the runtime and `buildAppHandle` captures services. Engine `makeAppHandle` receives those services and a lifecycle. Neither service equality, shared scope, a brand nor matching IDs proves issuance. An engine fixture constructing both sides cannot supply the missing proof. If no existing trusted path can carry this identity, stop before implementation for a separate review of the minimum internal composition boundary.
+
+Only if that gate is satisfied and the proof explicitly approved, use the real owner, handle and receivers with trusted synthetic fixtures. Keep the minimal probe host-only. No production wiring, new export, tier promotion, real credentials, live I/O, lifecycle mutation, public borrow or scratch acquisition.
+
+- Bind the exact issued handle, target, root, lifecycle, captured desired or applied plan and any captured hooks without rediscovery. Derive the verifier from that association. Reject caller witnesses, global lookups and injected passing decisions. For this probe alone, bind one call to its live session and invocation. Invalidate it on any enclosing closure. Never retain admission on the App, transfer ownership or release the App.
+- Require the operation and exact mutable-target grants independently. Recheck the service, provider, derived target and live call after suspension and at stream subscription. Observe one authorized dispatch and exit with overrides, tracing and redaction intact. Only downstream I/O may simulate success.
+- Vary one fact at a time, including identical IDs across runtimes, a second handle, changed snapshot or provider, missing grants, closed scopes and delayed subscription. Require typed refusal, zero forbidden preparation, dispatch or disclosure, and no fallback to ordinary unadmitted behavior.
+
+**Further decisions, each separate.** Require exact reviewed and merged evidence for each private prerequisite, including positive counts and negative cases. Preserve every other dependency. No decision starts the next stage or closes an issue.
+
+| Proposed review point | Evidence required |
+| --- | --- |
+| Private tooling and explicit start | After verified exec, prove worker and lifecycle claims against synthetic state before locks, preparation and dispatch. Keep owned and borrowed checks distinct. Pair each permitted final receiver with known hook, secret and bind refusals before side effects. A selection stop proves no start. |
+| Private #1738 work | Review both #1735 and #1737 edges after these pairs and all other private criteria pass jointly, including §22.12.1, bounded event loss and drain, child narrowing, roots, transitive preflight, dynamic rechecks and exact-ID artifact grants. Reserve public imports for #1741 and storage proof for #1740. Keep unverifiable mounts and unsupported restrictions denied. |
+| #1739 and #1740 | After real #1738 acceptance and merge, review each outstanding #1737 edge separately. Require same-runtime borrow across invocations, stopped errors, no replan, automatic mutation or hook replay, and foreground scratch with drain, once-only release and recovery (§22.3). Synthetic grant records cannot prove storage, path safety, ACLs, publication races, retention or fresh-runtime access (§22.8). |
+| #1741 and public #1735 | After both implementations land, require joint acceptance through every authoritative receiver before registration or facade exposure. Separately review the #1737 edge for public implementation and require actual core imports, SDK-only plugin use and tier refusals before closing the corresponding issues. |
+
+All original tests and receipts remain mandatory, including cancellation, primary and cleanup causes, ordinary unadmitted behavior and §13.1 process, terminal, native, live, guide and performance proofs through #1742 and #1743. No change to release scope or the 4.1+ remote credential store.
+
 ---
