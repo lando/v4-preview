@@ -16,20 +16,38 @@ import { Schema } from "effect";
 import type * as HttpClientError from "effect/http/HttpClientError";
 
 import { type DownloadSource, fetchFailure } from "./downloader-failure.ts";
+import { retryAfterMsFor } from "./downloader-retry-after.ts";
 import { withoutFetchVerboseHint } from "./fetch-message.ts";
 import { CaPemLoadError, NetworkTrustResolutionError } from "./network-trust.ts";
 import { transportReason } from "./transport-failure.ts";
 
 export type { DownloadError };
 
-export const statusError = (status: number, source: DownloadSource): DownloadFetchError | undefined =>
-  status >= 200 && status < 300 ? undefined : fetchFailure(source, { reason: "http-status", status });
+/**
+ * Failure for a returned non-2xx response. `headers` and `nowMs` let a
+ * `429`/`503` carry its parsed `Retry-After` wait on the error.
+ */
+export const statusError = (
+  status: number,
+  source: DownloadSource,
+  headers: Readonly<Record<string, string>>,
+  nowMs: number,
+): DownloadFetchError | undefined => {
+  if (status >= 200 && status < 300) return undefined;
+  const retryAfterMs = retryAfterMsFor(status, headers, nowMs);
+  return fetchFailure(source, {
+    reason: "http-status",
+    status,
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  });
+};
 
 /** Convert Effect `HttpClientError` → `DownloadFetchError`, keeping cause/remediation. */
 export const mapHttpClientError = (
   error: HttpClientError.HttpClientError,
   source: DownloadSource,
   redactor: Redactor,
+  nowMs: number,
 ): DownloadFetchError => {
   const reason = error.reason;
   const cause = "cause" in reason ? reason.cause : undefined;
@@ -49,6 +67,10 @@ export const mapHttpClientError = (
         : status !== undefined
           ? { reason: "http-status" as const }
           : transportReason(cause);
+  // Only an http-status failure honors or names the hint; a trust or redirect
+  // cause on the same response must not carry a wait.
+  const retryAfterMs =
+    classified.reason === "http-status" ? retryAfterMsFor(status, error.response?.headers, nowMs) : undefined;
   const remediation =
     cause !== null &&
     typeof cause === "object" &&
@@ -74,6 +96,7 @@ export const mapHttpClientError = (
     ...classified,
     ...(remediation === undefined ? {} : { remediation }),
     ...(status === undefined ? {} : { status }),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
     ...(trust === undefined ? {} : { trustCause: trust.kind, remediation: trust.remediation }),
     // Unusable trust settings stop the request before any TLS handshake, so name the setting.
     ...(trust !== undefined &&
@@ -130,7 +153,7 @@ export const mapVerifiedError = (error: VerifiedStreamError, origin: string): Do
 export const failureDetailForError = (error: DownloadError): string => {
   switch (error._tag) {
     case "DownloadFetchError":
-      return `fetch-failed reason=${error.reason ?? "transport"}${error.status === undefined ? "" : ` status=${error.status}`}`;
+      return `fetch-failed reason=${error.reason ?? "transport"}${error.status === undefined ? "" : ` status=${error.status}`}${error.retryAfterMs === undefined ? "" : ` retry-after-ms=${error.retryAfterMs}`}`;
     case "DownloadChecksumError":
       return "checksum-mismatch";
     case "DownloadSizeMismatchError":

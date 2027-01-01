@@ -786,6 +786,13 @@ or nesting beyond 32 levels are omitted whole rather than partly serialized.
 Plain error reports show scalar fields and scalar arrays after their existing
 diagnostic details; use the envelope for nested objects.
 
+When an HTTP 429 or 503 response with a valid `Retry-After` header causes a
+command to fail, `error.retryAfterMs` holds the wait the server asked for in
+milliseconds. Lando carries this field on download, recipe, plugin, template,
+and include errors and also hoists it from a wrapped tagged `error.cause` (for
+example `ProviderUnavailableError` or `UpdateNetworkError`), so a script or
+agent can check `error.retryAfterMs` directly instead of parsing `error.message`.
+
 When host filesystem I/O causes a transfer to fail, `error._tag` is `DataTransferError` and
 `error.cause._tag` is `FileIoError`. The normalized cause supplies these fields:
 

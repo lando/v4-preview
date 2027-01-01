@@ -46,6 +46,12 @@ export class TemplateSourceError extends Schema.TaggedError<TemplateSourceError>
       description: "Why the reviewed template index could not be fetched; absent for other failures.",
     }),
   ),
+  retryAfterMs: Schema.optionalKey(
+    Schema.Number.annotate({
+      description:
+        "Server-requested Retry-After wait in milliseconds from a 429/503 response; absent when no valid hint was sent.",
+    }),
+  ),
 }) {}
 
 export class TemplateConflictError extends Schema.TaggedError<TemplateConflictError>()(
