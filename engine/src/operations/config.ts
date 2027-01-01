@@ -280,7 +280,12 @@ const hostEventsWriteError = (key: string, file: string): LandofileWriteValidati
 
 export const configMasking: ConfigMasking = { policy: structuralRedaction(GlobalConfigView) };
 
-/** Sensitive values the global config's `hostEvents` steps give their commands, registered and carried on the result. */
+/**
+ * Sensitive values the global config's `hostEvents` steps give their commands, registered and
+ * carried on the result as `eventCommandRedactionTokens`, apart from `redactionTokens`: that
+ * field marks a complete token set a masked selection already collected from the document, so
+ * carrying this partial set there would displace the name-based tokens a view or get still needs.
+ */
 const hostEventRedactionTokens = (
   document: unknown,
   env: Readonly<Record<string, string | undefined>>,
@@ -504,9 +509,9 @@ export const describeConfig = Effect.fn("AppOperation.configDescribe")(function*
 export const config = Effect.fn("AppOperation.config")(function* (
   inputOptions: ConfigOptions = {},
 ): Effect.fn.Return<
-  | (typeof ConfigMutationResultSchema.Type & { readonly redactionTokens?: readonly string[] })
-  | (typeof ConfigValueResultSchema.Type & { readonly redactionTokens?: readonly string[] })
-  | (typeof ConfigReadResultSchema.Type & { readonly redactionTokens?: readonly string[] }),
+  | (typeof ConfigMutationResultSchema.Type & { readonly eventCommandRedactionTokens?: readonly string[] })
+  | (typeof ConfigValueResultSchema.Type & { readonly eventCommandRedactionTokens?: readonly string[] })
+  | (typeof ConfigReadResultSchema.Type & { readonly eventCommandRedactionTokens?: readonly string[] }),
   | ConfigError
   | ConfigWriteConflictError
   | LandoCommandError
@@ -587,10 +592,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
     const raw = yield* inputs.sources.user
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
       : Effect.succeed({});
-    const redactionTokens = yield* hostEventRedactionTokens(raw, inputs.env, options.cwd);
+    const eventCommandRedactionTokens = yield* hostEventRedactionTokens(raw, inputs.env, options.cwd);
     return key === undefined
-      ? { raw, format, redactionTokens }
-      : { ...(yield* select(raw, key, configMasking)), redactionTokens };
+      ? { raw, format, eventCommandRedactionTokens }
+      : { ...(yield* select(raw, key, configMasking)), eventCommandRedactionTokens };
   }
   const path = parseValidationIssuePath(key ?? "") ?? [];
   const unknown = unknownConfigKey(path);
@@ -611,10 +616,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
     ),
   );
 
-  const redactionTokens = yield* hostEventRedactionTokens(merged, inputs.env, options.cwd);
+  const eventCommandRedactionTokens = yield* hostEventRedactionTokens(merged, inputs.env, options.cwd);
   return key === undefined
-    ? { config: merged, format, redactionTokens }
-    : { ...(yield* select(merged, key, configMasking)), redactionTokens };
+    ? { config: merged, format, eventCommandRedactionTokens }
+    : { ...(yield* select(merged, key, configMasking)), eventCommandRedactionTokens };
 });
 
 /** Every `meta:config` subcommand, including the schema-only `describe`. */

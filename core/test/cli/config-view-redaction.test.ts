@@ -269,6 +269,38 @@ test("a host without an output boundary gets config text and panels masked", () 
   expect(panel).not.toContain(canary);
 });
 
+test("event-command tokens join name-based tokens instead of displacing them", () => {
+  // A get from the operation carries only the host-event set; the selected value's
+  // secret-named fields still collect by name.
+  expect(
+    configRedactionTokens({
+      subcommand: "get",
+      key: "plugin",
+      value: { clientSecret: "selected-secret-canary", note: "visible-note" },
+      eventCommandRedactionTokens: ["host-event-canary"],
+    }),
+  ).toEqual(["host-event-canary", "selected-secret-canary"]);
+  expect(
+    configRedactionTokens({
+      subcommand: "get",
+      key: "plugin.clientSecret",
+      value: "selected-secret-canary",
+      eventCommandRedactionTokens: [],
+    }),
+  ).toEqual(["selected-secret-canary"]);
+  // A masked selection's attached set is complete: definitions it kept stay readable,
+  // and the event-command set still joins beside it.
+  expect(
+    configRedactionTokens({
+      subcommand: "get",
+      key: "plugin",
+      value: { apiToken: { description: "visible definition text" } },
+      redactionTokens: [],
+      eventCommandRedactionTokens: ["host-event-canary"],
+    }),
+  ).toEqual(["host-event-canary"]);
+});
+
 test("a count of tokens stays readable in a config view and collects no value", () => {
   const environment = { MAX_TOKENS: "128000", ACCESS_TOKEN: "128001" };
   expect(configRedactionTokens({ config: { services: { web: { environment } } } })).toEqual(["128001"]);

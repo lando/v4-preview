@@ -81,6 +81,9 @@ test("meta:config and app:config mask sensitive values in global hostEvents step
   await writeFile(
     join(f.root, "conf", "config.yml"),
     [
+      "serviceDefaults:",
+      "  environment:",
+      "    API_TOKEN: secret-named-canary",
       "hostEvents:",
       "  post-start:",
       "    - lando: notify:send",
@@ -93,11 +96,16 @@ test("meta:config and app:config mask sensitive values in global hostEvents step
   for (const argv of [
     ["config", "--source=raw", "--format=json"],
     ["config", "get", "hostEvents", "--source=raw", "--format=json"],
+    // A get masks secret-named fields in the selected value and the host-event
+    // value alike; neither set displaces the other.
+    ["config", "get", "serviceDefaults", "--source=raw", "--format=json"],
+    ["config", "get", "serviceDefaults.environment.API_TOKEN", "--source=raw", "--format=json"],
   ]) {
     const { code, stdout, stderr } = await f.invoke(argv);
     const output = stdout === "" ? stderr : stdout;
     expect(code, output).toBe(0);
     expect(output).not.toContain("host-event-canary");
+    expect(output).not.toContain("secret-named-canary");
   }
   // The resolved app view refuses the invalid host step, and its error must not echo the value.
   const app = await f.invoke(["app:config", "--format=json"]);

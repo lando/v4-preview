@@ -188,6 +188,36 @@ test("app:* steps consult recorded declarations and secret-named flags, not only
   );
 });
 
+test("a secret-named raw flag followed by another flag does not swallow that flag", async () => {
+  const tokens = await Effect.runPromise(
+    collectSensitiveEventCommandTokens({
+      steps: [
+        { lando: "unknown:cmd", raw: ["--api-token", "--client-secret", "second-flag-canary"] },
+        { lando: "unknown:cmd", raw: ["--api-token=", "--client-secret=equals-canary"] },
+        { lando: "unknown:cmd", raw: ["--api-token", "--verbose", "--client-secret", "after-switch"] },
+        {
+          lando: "unknown:cmd",
+          raw: ["--api-token", "first-value-canary", "--client-secret", "next-canary"],
+        },
+        { lando: "unknown:cmd", raw: ["--api-token=--client-secret", "--client-secret", "still-parsed"] },
+        { lando: "unknown:cmd", raw: ["--api-token", 123456] },
+      ],
+    }),
+  );
+  expect([...tokens].sort()).toEqual(
+    [
+      "--client-secret",
+      "123456",
+      "after-switch",
+      "equals-canary",
+      "first-value-canary",
+      "next-canary",
+      "second-flag-canary",
+      "still-parsed",
+    ].sort(),
+  );
+});
+
 test("collects long numeric sensitive values and drops short ones and booleans", async () => {
   const tokens = await Effect.runPromise(
     collectSensitiveEventCommandTokens({

@@ -207,9 +207,16 @@ const rawSecretNamedTokens = (raw: readonly unknown[]): string[] => {
     const name = token.slice(2, equals < 0 ? undefined : equals);
     if (!(isSecretStructuralName(name) && isSecretInputName(name))) continue;
     const value = equals < 0 ? raw[index + 1] : token.slice(equals + 1);
-    if (typeof value === "string" && value.length > 0 && !(equals < 0 && value.startsWith("-")))
+    // Without a declaration the flag may be a switch: a following flag-like entry is not its
+    // value, so it stays in play as a flag of its own instead of being skipped over.
+    if (typeof value === "string" && value.length > 0 && !(equals < 0 && value.startsWith("-"))) {
       tokens.push(value);
-    if (equals < 0) index++;
+      if (equals < 0) index++;
+    } else if (typeof value === "number" && Number.isFinite(value)) {
+      // Authored YAML can write a numeric PIN without quotes; it prints as its decimal text.
+      tokens.push(String(value));
+      index++;
+    }
   }
   return tokens;
 };
