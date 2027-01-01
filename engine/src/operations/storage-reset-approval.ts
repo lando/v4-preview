@@ -8,12 +8,15 @@ import { type AppPlanBase, type ServiceName, StorageResetRequest, planDataId } f
 import { RuntimeProviderRegistry, type RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
 import { type ResolvedAppTarget, resolveDesiredAppTarget } from "../landofile/app-resolution.ts";
+import { ensureAppPlacementState } from "../providers/app-placement.ts";
 import { prepareProvider } from "../providers/prepared.ts";
+import { readJournal } from "./accelerated-start-journal.ts";
+import { activationStorageRecords } from "./app-activation-storage.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { reconcileAppDataIdentity } from "./data-identity-reconcile.ts";
 import { validateRequested } from "./service-selection.ts";
-import { observeStorageEngine, owningEngine } from "./storage-prune-target.ts";
-import type { StorageResetProof } from "./storage-reset.ts";
+import { observeStorageEngine } from "./storage-prune-target.ts";
+import { requireFreshResetApp } from "./storage-reset.ts";
 import { invalidRequest, selectionChanged } from "./storage-reset-refusals.ts";
 import {
   type PlannedStorageReset,
@@ -33,18 +36,46 @@ const select = <P extends AppPlanBase>(
     ),
   );
 
+export const engineRefusal = (provider: Pick<RuntimeProviderShape, "id">) =>
+  new ProviderUnavailableError({
+    providerId: provider.id,
+    operation: "storage-reset",
+    message: "The connected storage engine could not be verified for this reset.",
+    remediation: "Restore the original engine and review the reset again.",
+  });
+
 export const requireResetEngine = Effect.fnUntraced(function* (
   provider: Parameters<typeof observeStorageEngine>[0],
   expected?: string,
 ) {
   const engine = yield* observeStorageEngine(provider);
   if (engine !== undefined && (expected === undefined || expected === engine.key)) return engine;
-  return yield* new ProviderUnavailableError({
-    providerId: provider.id,
-    operation: "storage-reset",
-    message: "The connected storage engine could not be verified for this reset.",
-    remediation: "Restore the original engine and review the reset again.",
+  return yield* engineRefusal(provider);
+});
+
+export const canInitializeStorage = (provider: Parameters<typeof observeStorageEngine>[0]) =>
+  provider.readEngineIdentity !== undefined && provider.engineIdentity === undefined;
+
+export const resetReviewChanged = (plan: AppPlanBase, selection: StorageResetSelection) =>
+  selectionChanged(plan, {
+    stores: selection.reset.map(({ store }) => store.name).sort(),
+    holders: selection.holders,
   });
+
+/** Absence-only review cannot authorize a store that's since acquired an identity. */
+export const requireUnidentifiedResetEngine = Effect.fnUntraced(function* ({
+  plan,
+  selection,
+  provider,
+  hasReview,
+}: {
+  readonly plan: AppPlanBase;
+  readonly selection: StorageResetSelection;
+  readonly provider: RuntimeProviderShape;
+  readonly hasReview: boolean;
+}) {
+  if ((yield* observeStorageEngine(provider)) !== undefined)
+    return yield* hasReview ? resetReviewChanged(plan, selection) : engineRefusal(provider);
 });
 
 /** What the preview saw of one reset volume; a legacy volume without a generation never matches the proof. */
@@ -105,13 +136,37 @@ export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(fun
   const receipt = yield* withAppMutationLock(
     appLockTarget(plan),
     Effect.gen(function* () {
-      const provider = yield* prepareProvider(yield* (yield* RuntimeProviderRegistry).select(plan));
-      const { key: engine } = yield* requireResetEngine(provider);
+      const registry = yield* RuntimeProviderRegistry;
+      const provider = yield* prepareProvider(yield* registry.select(plan));
+      const observed = yield* observeStorageEngine(provider);
+      if (observed === undefined && !canInitializeStorage(provider)) return yield* engineRefusal(provider);
       const volumes = yield* Effect.forEach(selection.reset, ({ store }) =>
         volumeReceipt(plan, provider, store),
       );
-      yield* requireResetEngine(provider, engine);
-      return { engine, volumes };
+      if (observed === undefined) {
+        if (volumes.some(({ previous }) => previous.kind !== "absent")) return yield* engineRefusal(provider);
+        const recorded = yield* registry.readAppliedPlanStrict(plan);
+        const placement = yield* ensureAppPlacementState(reconciled.app, plan.provider);
+        const { pending } = yield* readJournal(reconciled.app);
+        const inventory = yield* activationStorageRecords(plan, provider, false);
+        if (
+          recorded !== undefined ||
+          placement.plan !== undefined ||
+          placement.superseded.length > 0 ||
+          (pending !== null && pending.phase !== "completed") ||
+          inventory.length > 0
+        )
+          return yield* engineRefusal(provider);
+        yield* requireFreshResetApp(
+          plan,
+          selection.reset.map(({ store }) => store.name),
+          provider,
+        );
+        yield* requireUnidentifiedResetEngine({ plan, selection, provider, hasReview: false });
+        return { engine: null, unidentifiedAt: provider.runtimeIdentity, volumes };
+      }
+      yield* requireResetEngine(provider, observed.key);
+      return { engine: observed.key, unidentifiedAt: undefined, volumes };
     }),
   );
   return { app: plan.name, target: reconciled, ...selection, ...receipt };
@@ -119,67 +174,8 @@ export const previewSelectedStorageReset = Effect.fn("StorageReset.preview")(fun
 
 export type ReviewedStorageReset = Pick<
   Effect.Success<ReturnType<typeof previewSelectedStorageReset>>,
-  "target" | "reset" | "holders" | "startScope" | "volumes" | "engine"
+  "target" | "reset" | "holders" | "startScope" | "volumes" | "engine" | "unidentifiedAt"
 >;
-
-/** Reject a different store before preflight can reclaim its stale helpers. */
-export const admitResetEngine = Effect.fnUntraced(function* ({
-  plan,
-  selection,
-  provider,
-  reviewed,
-}: {
-  readonly plan: AppPlanBase;
-  readonly selection: StorageResetSelection;
-  readonly provider: RuntimeProviderShape;
-  readonly reviewed: ReviewedStorageReset | undefined;
-}) {
-  const engine = yield* requireResetEngine(provider);
-  if (reviewed !== undefined && reviewed.engine !== engine.key)
-    return yield* selectionChanged(plan, {
-      stores: selection.reset.map(({ store }) => store.name).sort(),
-      holders: selection.holders,
-    });
-  return { selection, engine };
-});
-
-/**
- * Refuses when a volume the reviewer confirmed was replaced, created, or removed while the prompt
- * was open. Runs on the locked proof, before any holder stops.
- */
-export const requireReviewedVolumes = Effect.fnUntraced(function* (
-  plan: AppPlanBase,
-  selection: StorageResetSelection,
-  {
-    reviewed,
-    proven,
-    provider,
-  }: {
-    readonly reviewed: ReviewedStorageReset;
-    readonly proven: StorageResetProof;
-    readonly provider: RuntimeProviderShape;
-  },
-) {
-  const unchanged =
-    (yield* owningEngine(provider)) === reviewed.engine &&
-    proven.length === reviewed.volumes.length &&
-    proven.every(({ store, previous }) => {
-      const seen = reviewed.volumes.find((volume) => volume.store === store)?.previous;
-      switch (previous.kind) {
-        case "absent":
-          return seen?.kind === "absent";
-        case "present":
-          return seen?.kind === "present" && seen.generation === previous.generation;
-        default:
-          return previous satisfies never;
-      }
-    });
-  if (!unchanged)
-    return yield* selectionChanged(plan, {
-      stores: selection.reset.map(({ store }) => store.name).sort(),
-      holders: selection.holders,
-    });
-});
 
 const disclosedMounts = (entries: StorageResetSelection["reset"]): ReadonlyArray<string> =>
   entries

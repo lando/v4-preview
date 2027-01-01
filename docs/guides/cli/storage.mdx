@@ -278,6 +278,8 @@ Before asking for confirmation, Lando lists the volumes it will delete, the serv
 
 The prompt warns that there is no snapshot and shows the export command for each database volume. If Lando can't ask, which includes every run with `--format=json`, it refuses with `CommandConfirmationError` and deletes nothing. Use `-y` only when you intend to skip confirmation.
 
+You can reset a service before the app's first start. If the app has no records or containers and the selected volumes don't exist, Lando starts the services on fresh volumes. The result shows `previous: absent` and `fresh: created`. On Podman, only the start can create a missing [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker). Reviewing the reset doesn't create one, and `-y` can't bypass the checks on existing data.
+
 With `--format=json`, read `envelope.result.storage` from the final `result` frame. A replaced volume has `previous: removed` and `fresh: created` under `reset`. `kept` lists protected or untargeted volumes of the named services; unrelated services' volumes aren't listed.
 
 To try the examples with disposable data, save this as `.lando.yml` in a new app directory, then run `lando start`.
@@ -434,6 +436,13 @@ expect(storage.stores.find((store) => store.databaseFamily === "mysql")?.mounts)
       <Run command="lando app:config:set services.php.type php:8.4" />
       <Run command="lando app:config:set services.php.ini.memory_limit 1G" />
       <Verify command="lando storage:reset -s php --path /usr/local/etc/php/conf.d/zzz-landofile.ini -y --format=json" expectExit={1} expect={{ stdout: { regex: "\"_tag\":\\s*\"ServiceStorageResetError\"[\\s\\S]*is a read-only file Lando writes from the plan[\\s\\S]*\"reason\":\\s*\"target-not-resettable\"" } }} />
+    </Step>
+  </Scenario>
+
+  <Scenario id="reset-before-first-start" timeout={120000} render={false} reason="A confirmed reset of a never-started app starts its services on fresh volumes">
+    <Step name="reset-without-starting">
+      <UseFixture name="storage-reset" />
+      <Verify command="lando storage:reset -s db -y --format=json" expect={{ stdout: { regex: "\"storage\":\\s*\\{\\s*\"reset\":\\s*\\[\\s*\\{\\s*\"store\":\\s*\"[^\"]*db--mysql-data\"(?:(?!\"store\")[\\s\\S])*?\"service\":\\s*\"db\",\\s*\"target\":\\s*\"/var/lib/mysql\"(?:(?!\"store\")[\\s\\S])*?\"previous\":\\s*\"absent\",\\s*\"fresh\":\\s*\"created\"" } }} />
     </Step>
   </Scenario>
 

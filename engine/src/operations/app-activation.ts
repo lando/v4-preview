@@ -83,13 +83,14 @@ import { type PreparedStartOverlays, prepareStartOverlays, projectStartOverlays 
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { publishLocalOverrideWarnings } from "./start-warnings.ts";
 import { preflightStopApp } from "./stop-internal.ts";
-import { type StorageResetProof, preflightStorageReset } from "./storage-reset.ts";
 import {
-  type ReviewedStorageReset,
+  type AdmittedStorageReset,
   admitResetEngine,
-  planReviewedStorageReset,
-  requireReviewedVolumes,
-} from "./storage-reset-approval.ts";
+  proveStorageReset,
+  resetCoordinationProvider,
+  withFreshResetActivation,
+} from "./storage-reset-admission.ts";
+import { type ReviewedStorageReset, planReviewedStorageReset } from "./storage-reset-approval.ts";
 import { selectionRequired } from "./storage-reset-refusals.ts";
 import type { StorageResetSelection } from "./storage-reset-selection.ts";
 import {
@@ -139,12 +140,6 @@ export interface AdmittedApp extends AdmittedBase {
   readonly scope: "app";
   readonly overlays: PreparedStartOverlays;
   readonly preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
-}
-/** What an admitted reset selects and what its proof established. */
-export interface AdmittedStorageReset {
-  readonly selection: StorageResetSelection;
-  readonly proven: StorageResetProof;
-  readonly engine: string;
 }
 export interface AdmittedServices extends AdmittedBase {
   readonly scope: "services";
@@ -424,10 +419,19 @@ function activate<A, E, R, TE, TR>(
               : [placement.plan, ...placement.superseded, ...(userApp ? priorPlacement : [])],
           );
           yield* verifyPlacement;
+          const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
+          const freshStorage =
+            !hasAppliedState && recorded === undefined && pending === null && inventory.length === 0;
           const resetAdmission =
             resetSelection === undefined
               ? undefined
-              : yield* admitResetEngine({ plan, selection: resetSelection, provider, reviewed });
+              : yield* admitResetEngine({
+                  plan,
+                  selection: resetSelection,
+                  provider,
+                  reviewed,
+                  freshStorage,
+                });
           const activatePrepared = Effect.fnUntraced(function* () {
             let folderWarnings: readonly LandoCommandWarning[] = [];
             if (placement.plan === undefined) {
@@ -519,7 +523,6 @@ function activate<A, E, R, TE, TR>(
             });
             // Rotation and retirement can replace the original too. Hold their volumes before capture.
             const { offlineChecks, dataUpgrades, unverified } = assessment;
-            const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
             // Offline checks can stop volume users, and retirement can remove old containers.
             // Both happen before the regular relaunch preflight sees the post-retirement state.
             if (
@@ -600,25 +603,12 @@ function activate<A, E, R, TE, TR>(
                 }
                 // Proof and holder evidence read the state a resume left, under this coordination's
                 // exclusive volume locks, and refuse before an init event or any stop.
-                const admittedReset =
-                  resetAdmission === undefined
-                    ? undefined
-                    : {
-                        selection: resetAdmission.selection,
-                        engine: resetAdmission.engine.key,
-                        proven: (yield* preflightStorageReset({
-                          plan,
-                          applied: appliedPlan,
-                          selection: resetAdmission.selection,
-                          provider,
-                        })).proof,
-                      };
-                if (admittedReset !== undefined && reviewed !== undefined)
-                  yield* requireReviewedVolumes(plan, admittedReset.selection, {
-                    reviewed,
-                    proven: admittedReset.proven,
-                    provider,
-                  });
+                const admittedReset = yield* proveStorageReset({
+                  plan,
+                  applied: appliedPlan,
+                  provider,
+                  reset: resetAdmission,
+                });
                 yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
                 const initialize =
                   resumed === undefined
@@ -680,17 +670,13 @@ function activate<A, E, R, TE, TR>(
                     call[1](scoped ? selected : { ...base, scope: "app", overlays, preparedTargets }),
                   ),
                 );
-                if (
-                  !hasAppliedState &&
-                  recorded === undefined &&
-                  pending === null &&
-                  inventory.length === 0
-                ) {
+                if (freshStorage) {
                   return yield* withAppStorageActivation(provider, selectedPlan, execute);
                 }
                 return yield* execute;
               }),
             );
+            const reset = { plan, provider, reset: resetAdmission };
             return yield* withLaunchVolumeCoordination({
               plan,
               // A reset store's ownership is the reset proof's job: coordination binds it and the
@@ -704,7 +690,7 @@ function activate<A, E, R, TE, TR>(
                   ? [placement.plan]
                   : []),
               ],
-              provider,
+              provider: resetCoordinationProvider(reset),
               stateStore,
               // Nothing below may open a volume whose restore was cut short.
               body: () =>
@@ -717,30 +703,32 @@ function activate<A, E, R, TE, TR>(
                       discarded: discardedStores,
                     }),
                   ),
-                  Effect.andThen(
-                    finishInterruptedRestores({
-                      provider,
-                      stateStore,
-                      plans: [
-                        plan,
-                        ...(placement.plan === undefined ? [] : [placement.plan]),
-                        ...placement.superseded,
-                      ],
-                      discarded: discardedStores,
-                      returning,
-                      // These stop their services themselves, unless an offline version check comes first.
-                      leaveToRelaunch:
-                        (request.operation !== "start" || resetSelection !== undefined) &&
-                        offlineChecks.length === 0,
-                    }),
+                  Effect.andThen(() =>
+                    withFreshResetActivation(
+                      { ...reset, selectedPlan },
+                      finishInterruptedRestores({
+                        provider,
+                        stateStore,
+                        plans: [
+                          plan,
+                          ...(placement.plan === undefined ? [] : [placement.plan]),
+                          ...placement.superseded,
+                        ],
+                        discarded: discardedStores,
+                        returning,
+                        // These stop their services themselves, unless an offline version check comes first.
+                        leaveToRelaunch:
+                          (request.operation !== "start" || resetSelection !== undefined) &&
+                          offlineChecks.length === 0,
+                      }).pipe(Effect.andThen(launch)),
+                    ),
                   ),
-                  Effect.andThen(launch()),
                 ),
             }).pipe(withIdCollisionAdvice(target, provider), withAuthoredServices);
           });
           return yield* withRecordedActivationStorage(
             holding,
-            withTeardownStorage(resetAdmission?.engine.proof, activatePrepared()),
+            withTeardownStorage(resetAdmission?.engine?.proof, activatePrepared()),
           );
         }),
       ),

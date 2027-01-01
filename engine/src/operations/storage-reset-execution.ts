@@ -11,9 +11,9 @@ import type { EventServiceShape, RuntimeProviderShape } from "@lando/sdk/service
 import { DateTime, Effect } from "effect";
 import { StartAfterStop } from "../lifecycle/interrupted-restores.ts";
 import { withHeldVolumesRemoved } from "../lifecycle/volume-removal.ts";
-import type { AdmittedStorageReset } from "./app-activation.ts";
 import { bringDownSelectedServices } from "./bring-down-services.ts";
 import { preflightStorageReset } from "./storage-reset.ts";
+import type { AdmittedStorageReset } from "./storage-reset-admission.ts";
 import { requireResetEngine } from "./storage-reset-approval.ts";
 import {
   recordStorageCreated,
