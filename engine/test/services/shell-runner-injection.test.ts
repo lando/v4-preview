@@ -193,7 +193,7 @@ test.each(["closed", "changed", "allowed"] as const)(
             if (event._tag === "pre-shell-exec" && mode === "closed") yield* Scope.close(scope, Exit.void);
           }),
       });
-      const authorizeHost = makeHostDecision(
+      const { authorizeHost } = makeHostDecision(
         ["host-shell"],
         Effect.suspend(() => (scope.state._tag === "Closed" ? Effect.fail(closed) : Effect.void)),
         (path) => Effect.succeed(mode === "changed" && trace.length > 0 ? join(cwd, "changed") : path),

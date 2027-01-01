@@ -190,7 +190,9 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
   options: ExecAppRuntimeOptions,
   appTarget?: ResolvedAppTarget,
 ): Effect.fn.Return<ExecAppResult, ExecAppError, ExecAppServices> {
-  yield* authorizeService(appTarget?.plan === undefined ? undefined : { kind: "app", target: appTarget });
+  const admission = yield* authorizeService(
+    appTarget?.plan === undefined ? undefined : { kind: "app", target: appTarget },
+  );
   yield* preflightEnvironment(options.env);
   const landofileService = yield* LandofileService;
   const registry = yield* RuntimeProviderRegistry;
@@ -254,12 +256,16 @@ export const execApp = Effect.fn("AppOperation.exec")(function* (
     plan,
     ...(identity.user === undefined ? {} : { user: identity.user }),
   };
-  const hostEnv = (yield* HostExecutionDefaults)?.env ?? process.env;
-  const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.document.agentEnv, hostEnv);
-  const env = withAgentContextEnv(options.env, hostEnv, {
-    allowlist,
-    lowerThanEnv: service.environment,
-  });
+  // Installation-wide agent forwarding cannot grant host values to a managed invocation.
+  let env = options.env;
+  if (admission === undefined) {
+    const hostEnv = (yield* HostExecutionDefaults)?.env ?? process.env;
+    const allowlist = yield* resolveAgentEnvForwardAllowlist(landofile.document.agentEnv, hostEnv);
+    env = withAgentContextEnv(env, hostEnv, {
+      allowlist,
+      lowerThanEnv: service.environment,
+    });
+  }
   const commandEnv =
     Object.keys(identity.environment).length === 0 ? env : { ...identity.environment, ...(env ?? {}) };
   const sink = yield* Effect.serviceOption(StreamFrameSink);

@@ -61,10 +61,10 @@ A no-selector `runtime.app()` resolves the project at the runtime's construction
 working directory. The handle stays bound to that root even if the host later
 changes its process working directory.
 
-Reusing an `App` handle keeps the project selection. Each call to `app.exec()`
-still needs permission to run against the selected service. If the host refuses
-the call, handle the failure before reading an exit code. A command that ran
-and returned a nonzero exit code is a different outcome.
+Reusing an `App` handle keeps the project selection. If your host restricts
+service execution, a successful `app.exec()` call doesn't guarantee permission
+for the next call. Handle a refusal before reading an exit code. A command
+that ran and returned a nonzero exit code is a different outcome.
 
 To read logs from selected services, pass `services` to `app.logs()`, for
 example `app.logs({ services: [ServiceName.make("web")] })`. Import `ServiceName`

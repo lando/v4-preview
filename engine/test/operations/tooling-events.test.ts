@@ -70,6 +70,7 @@ import {
 import * as EnvironmentResolver from "../../src/services/environment-value-resolver.ts";
 import { EventCommandExecutor } from "../../src/services/event-command-executor.ts";
 import * as LandoEventService from "../../src/services/event-service.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import * as BunProcessRunner from "../../src/services/process-runner.ts";
 import { containerHolding, outputRegisteredTestProvider } from "../../src/testing/output-provider.ts";
 import { approvedToolingFixture } from "../_support/project-tooling-approval.ts";
@@ -121,6 +122,7 @@ const fixtureRoot = () => {
 const harness = (input: {
   readonly root?: string;
   readonly inertProcess?: boolean;
+  readonly execEnvironments?: Array<CommandSpec["env"]>;
   readonly denyHooks?: boolean;
   readonly secretStore?: SecretStoreShape;
   readonly tooling: Readonly<Record<string, ToolingTaskShape>>;
@@ -194,8 +196,10 @@ const harness = (input: {
   };
   const provider = {
     ...TestRuntimeProvider,
-    execStream: (_target: ExecTarget, spec: CommandSpec) =>
-      Stream.make({ exitCode: record(executedLabel(spec.command, "exec")) }),
+    execStream: (_target: ExecTarget, spec: CommandSpec) => {
+      input.execEnvironments?.push(spec.env);
+      return Stream.make({ exitCode: record(executedLabel(spec.command, "exec")) });
+    },
     readContainerSecrets: () =>
       Effect.sync(() => {
         inspections.push("container secrets");
@@ -227,7 +231,9 @@ const harness = (input: {
       return "owned";
     },
   );
-  const config = Schema.decodeUnknownSync(GlobalConfig)({});
+  const config = Schema.decodeUnknownSync(GlobalConfig)(
+    input.execEnvironments ? { agentEnv: { allow: ["FIXTURE_MARKER"] } } : {},
+  );
   const eventRuntime =
     input.omitEventRuntime === true
       ? Layer.empty
@@ -1136,13 +1142,16 @@ test.each(["tooling", "exec"] as const)(
   async (receiver) => {
     const prompts: string[] = [];
     const storeReads: string[] = [];
+    const execEnvironments: Array<CommandSpec["env"]> = [];
     const h = harness({
+      execEnvironments,
       inertProcess: true,
       tooling: { build: { service: "web", cmd: "fixture-body" } },
       approval: promptedApproval(prompts),
       secretStore: countingStore(storeReads),
     });
     const env: Environment = {
+      EXPLICIT: "supplied",
       FIRST: { _tag: "BoundText", parts: ["fixture:", { reference: "FIXTURE_FIRST", encoding: "raw" }] },
       SECOND: { _tag: "SecretRef", reference: "FIXTURE_SECOND" },
     };
@@ -1215,6 +1224,10 @@ test.each(["tooling", "exec"] as const)(
           expect(h.selections.length).toBeGreaterThan(0);
           expect(h.executed).toHaveLength(1);
           expect(storeReads).toEqual(["FIXTURE_FIRST", "FIXTURE_SECOND"]);
+          if (receiver === "exec") {
+            expect(execEnvironments[0]?.EXPLICIT).toBe("supplied");
+            expect(execEnvironments[0]?.FIXTURE_MARKER).toBeUndefined();
+          }
           const warm = counts();
 
           for (const [refused, stopAt] of [
@@ -1257,8 +1270,15 @@ test.each(["tooling", "exec"] as const)(
 
           yield* run;
           expect(h.executed).toHaveLength(2);
+          if (receiver === "exec") expect(execEnvironments[1]?.FIXTURE_MARKER).toBe("synthetic");
           expect(storeReads.length).toBeGreaterThan(warm.storeReads);
-        }),
+        }).pipe(
+          Effect.provideService(HostExecutionDefaults, {
+            cwd: h.plan.root,
+            env: { FIXTURE_MARKER: "synthetic" },
+            platform: "linux",
+          }),
+        ),
       ),
     );
   },
