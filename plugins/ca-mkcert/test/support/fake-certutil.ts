@@ -1,5 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { readFile, readlink } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import type { ProcessResult, ProcessRunner, ProcessSpawnOptions } from "@lando/sdk/services";
 import { type Context, Effect, Stream } from "effect";
 
@@ -14,7 +14,12 @@ export interface NssEntry {
 
 export interface FakeCertutil {
   readonly service: Context.Service.Shape<typeof ProcessRunner>;
+  /** Every certutil run, with `-d` naming the directory that really holds the database. */
   readonly calls: () => ReadonlyArray<{ readonly cmd: string; readonly args: ReadonlyArray<string> }>;
+  /** The directories certutil was pointed at. */
+  readonly opened: () => ReadonlyArray<string>;
+  /** Each `pkcs11.txt` NSS read, whose `library=` lines it loads into the certutil process. */
+  readonly moduleConfigs: () => ReadonlyArray<string>;
   readonly entries: (dir: string) => ReadonlyArray<NssEntry> | undefined;
 }
 
@@ -43,9 +48,16 @@ export const makeFakeCertutil = (
 ): FakeCertutil => {
   const state = new Map(Object.entries(databases).map(([dir, entries]) => [dir, [...entries]]));
   const calls: Array<{ readonly cmd: string; readonly args: ReadonlyArray<string> }> = [];
+  const opened: string[] = [];
+  const moduleConfigs: string[] = [];
 
-  const answer = async ({ args, env }: ProcessSpawnOptions): Promise<ProcessResult> => {
-    const dir = (args[args.indexOf("-d") + 1] ?? "").replace(/^sql:/u, "");
+  const answer = async ({ cmd, args, env }: ProcessSpawnOptions): Promise<ProcessResult> => {
+    const given = (args[args.indexOf("-d") + 1] ?? "").replace(/^sql:/u, "");
+    opened.push(given);
+    const config = await readFile(join(given, "pkcs11.txt"), "utf8").catch(() => undefined);
+    if (config !== undefined) moduleConfigs.push(config);
+    const dir = await readlink(join(given, "cert9.db")).then(dirname, () => given);
+    calls.push({ cmd, args: args.map((arg) => (arg === `sql:${given}` ? `sql:${dir}` : arg)) });
     const entries = state.get(dir);
     if (entries === undefined) return { exitCode: 255, stdout: "", stderr: BAD_DATABASE };
     const nickname = args.includes("-n") ? args[args.indexOf("-n") + 1] : undefined;
@@ -74,13 +86,14 @@ export const makeFakeCertutil = (
           return options.fallback?.run(input) ?? Effect.die(new Error(`unexpected run: ${input.cmd}`));
         }
         if (input.timeoutMs === undefined) return Effect.die(new Error("certutil ran without a timeout"));
-        calls.push({ cmd: input.cmd, args: [...input.args] });
         return Effect.promise(() => answer(input));
       },
       stream: () => Stream.die(new Error("unused")),
       streamWithExit: () => Stream.die(new Error("unused")),
     },
     calls: () => [...calls],
+    opened: () => [...opened],
+    moduleConfigs: () => [...moduleConfigs],
     entries: (dir) => state.get(dir),
   };
 };

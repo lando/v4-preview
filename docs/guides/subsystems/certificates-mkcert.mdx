@@ -212,7 +212,7 @@ That installs mkcert and still creates the local CA, but doesn't add it to any t
 Browsers and command-line tools don't all read the same list of trusted certificates. `lando setup` updates each trust store it manages and ends with one line per store, naming the store and the file it checked when there is one, and saying whether that store now includes the local CA and whether this run changed it:
 
 - **System trust store.** The macOS System keychain, your Windows user's certificate store, or your Linux distribution's CA bundle. Browsers on macOS and Windows and most command-line tools read it. Adding the CA is one of the host changes setup lists before it changes anything, so it asks once with the others, `--yes` approves it, and `lando setup --dry-run` shows the exact commands. When the store already includes the CA, setup plans nothing for it, so running it again doesn't ask for your password.
-- **Browser certificate databases on Linux.** Linux browsers don't read the system trust store. Each keeps its own NSS certificate database, and setup adds the CA to every database it finds. [Trust the CA in Linux browsers](#trust-the-ca-in-linux-browsers) lists the browsers it covers.
+- **Browser certificate databases on Linux.** Linux browsers don't read the system trust store. Each keeps its own NSS certificate database, and setup adds the CA to each database that lacks it. [Trust the CA in Linux browsers](#trust-the-ca-in-linux-browsers) lists the browsers it covers.
 - **Homebrew CA bundle.** Homebrew's `openssl` and the formulae built on it, including `curl` on Linux, read `$(brew --prefix)/etc/ca-certificates/cert.pem` instead of the system store. Homebrew builds that bundle from the system store when it installs `ca-certificates`, so a bundle built before you ran `lando setup` lacks the CA and Homebrew `curl` fails with `curl: (60)`. When setup finds Homebrew through `HOMEBREW_PREFIX` or the `brew` on your `PATH`, it rebuilds a bundle that lacks the CA with `brew postinstall ca-certificates`, running as you. Later rebuilds, such as after `brew upgrade ca-certificates`, keep the CA on their own.
 - **Windows certificate store under WSL.** Edge, Chrome, and Firefox on Windows read the Windows store. When setup can verify the CA is missing and a Windows desktop is open, it offers to add the CA to your Windows user store. Approve the Security Warning to finish the import. Without a desktop, setup leaves the store untrusted and doctor prints the command. See [Trust the CA in a Windows browser](../install/wsl.mdx#trust-the-ca-in-a-windows-browser).
 
@@ -226,11 +226,11 @@ Setup adds the CA to the system store with fixed commands it runs through its on
 
 If the CA changes between planning and that step, setup changes nothing, reports the system store as untrusted, and asks you to run `lando setup` again.
 
-With `--format=json`, `result.trustStores` lists every store with its `state` (`trusted`, `untrusted`, or `unknown` when Lando couldn't inspect it) and `changed`, which is true only when Lando saw the store lacking the CA before this run and including it after. After a trust-installing run, each store not confirmed to be trusted also appears under `warnings` with code `LANDO_CA_TRUST_INCOMPLETE`.
+With `--format=json`, `result.trustStores` lists every store with its `state` (`trusted`, `untrusted`, or `unknown` when Lando couldn't inspect it) and `changed`, which is true only when this run saw the store lacking the CA and then including it. After a trust-installing run, each store not confirmed to be trusted also appears under `warnings` with code `LANDO_CA_TRUST_INCOMPLETE`.
 
 ### Trust the CA in Linux browsers
 
-You don't import the CA into a Linux browser yourself. `lando setup` looks for these browsers and adds the CA to each certificate database it finds:
+You don't import the CA into a Linux browser yourself. `lando setup` looks for these browsers and adds the CA to each certificate database that lacks it:
 
 | Browser | Install types setup checks |
 | --- | --- |

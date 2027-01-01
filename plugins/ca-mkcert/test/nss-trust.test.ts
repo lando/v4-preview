@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -433,7 +434,7 @@ describe("NSS database discovery", () => {
   });
 
   test.skipIf(process.platform === "win32")(
-    "Firefox rejects symlinked profiles.ini, Profile Groups SQLite, and cert9.db outside scope",
+    "Firefox rejects symlinked profiles.ini, Profile Groups SQLite, cert9.db, and key4.db outside scope",
     async () => {
       const outside = await mkdtemp(join(tmpdir(), "lando-nss-file-escape-"));
       try {
@@ -456,6 +457,12 @@ describe("NSS database discovery", () => {
         await mkdir(badCertDir, { recursive: true });
         await symlink(join(outside, "cert9.db"), join(badCertDir, "cert9.db"));
 
+        // So is one whose key4.db, which certutil also writes, is.
+        const badKeyDir = join(firefoxDir(), "p4.symkey");
+        await writeCert9(badKeyDir);
+        await writeFile(join(outside, "key4.db"), "");
+        await symlink(join(outside, "key4.db"), join(badKeyDir, "key4.db"));
+
         await writeFile(
           join(firefoxDir(), "profiles.ini"),
           [
@@ -468,6 +475,10 @@ describe("NSS database discovery", () => {
             "IsRelative=1",
             "Path=p3.symcert",
             "StoreID=linked",
+            "[Profile2]",
+            "Name=symkey",
+            "IsRelative=1",
+            "Path=p4.symkey",
           ].join("\n"),
         );
 
@@ -902,6 +913,26 @@ describe("NSS trust", () => {
     expect(certutil.entries(dir)?.map(({ trust, trustRecord }) => ({ trust, trustRecord }))).toEqual([
       { trust: "C,,", trustRecord: "nss" },
     ]);
+  });
+
+  test("certutil never loads the PKCS #11 modules a sandboxed browser configured", async () => {
+    const dir = join(home, "snap/brave/current/.pki/nssdb");
+    await writeCert9(dir);
+    await writeFile(
+      join(dir, "pkcs11.txt"),
+      "library=/home/me/snap/brave/current/planted.so\nname=planted\n",
+    );
+    await writeFile(join(home, "rootCA.pem"), rootA);
+    const certutil = makeFakeCertutil({ [dir]: [] });
+    const trust = nss(certutil, await onPath("certutil"));
+
+    const after = await Effect.runPromise(
+      trust.install(home, rootA, await Effect.runPromise(trust.inspect(rootA))),
+    );
+
+    expect(after.map(({ status }) => status.state)).toEqual(["trusted"]);
+    expect(certutil.moduleConfigs()).toEqual([]);
+    expect(certutil.opened().filter((opened) => existsSync(opened))).toEqual([]);
   });
 
   test("a failed write leaves the database untrusted with certutil's error", async () => {

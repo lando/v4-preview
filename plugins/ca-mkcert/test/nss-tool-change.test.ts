@@ -100,7 +100,8 @@ test.each([0, 42])("setup handles NSS package exit %d before inspecting or writi
       const result = await Effect.runPromise(setup);
       expect(result.trustStores.find(({ id }) => id === "nss")).toMatchObject({
         state: "trusted",
-        changed: false,
+        detail: "Restart Chrome or your Chromium-based browser to use it.",
+        changed: true,
       });
       expect(certutil.entries(nssdb)).toEqual([expect.objectContaining({ pem: rootA, trust: "C,," })]);
     } else {

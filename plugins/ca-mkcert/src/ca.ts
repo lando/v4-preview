@@ -196,9 +196,9 @@ export const makeMkcertCertificateAuthority = (
         yield* hostChanges.apply(INSTALL_NSS_CERTUTIL);
         nss = yield* stores.inspectNss(root);
       }
-      return {
-        trustStores: markChanges(before.rows, yield* stores.repair(caroot, root, { ...before, nss })),
-      };
+      const after = yield* stores.repair(caroot, root, { ...before, nss });
+      // Databases setup could only read once it installed certutil were inspected after `before`.
+      return { trustStores: markChanges([...before.rows, ...nss.map(({ status }) => status)], after) };
     }),
     root: currentRoot.pipe(
       Effect.map(({ root }) => root),

@@ -245,15 +245,17 @@ const resolveCert9Dir = async (
   dir: string,
   allowed: (real: string) => boolean,
 ): Promise<string | undefined> => {
-  const [realDir, realCert9] = await Promise.all([
+  const [realDir, realCert9, realKey4] = await Promise.all([
     realpath(dir).catch(() => undefined),
     realpath(join(dir, "cert9.db")).catch(() => undefined),
+    realpath(join(dir, "key4.db")).catch(() => undefined),
   ]);
   if (
     realDir === undefined ||
     realCert9 === undefined ||
     !allowed(realDir) ||
     !allowed(realCert9) ||
+    (realKey4 !== undefined && !allowed(realKey4)) ||
     !(await isFile(realCert9))
   ) {
     return undefined;
