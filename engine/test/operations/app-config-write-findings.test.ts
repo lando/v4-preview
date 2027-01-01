@@ -98,6 +98,30 @@ test("a saved file-sourced service type is not disclosed by lint findings", asyn
 });
 
 test.each([
+  { entry: "imgae: invalid", path: ["services", "web", "imgae"], repair: "image" },
+  {
+    entry: "depends_on: [{service: web}]",
+    path: ["services", "web", "depends_on", 0],
+    repair: "depends_on",
+  },
+])("a file-sourced preview retains independent repair advice for $entry", async ({ entry, path, repair }) => {
+  const original = `name: findings\nservices:\n  web:\n    type: node:22\n    ${entry}\n`;
+  await Bun.write(file(), original);
+  const options = { cwd: root, key: "x-other", value: "private-canary", dryRun: true };
+  const positional = await Effect.runPromise(warned(appConfigSet(options)));
+  const { warnings } = await Effect.runPromise(warned(appConfigSet({ ...options, redactValue: true })));
+  expect(positional.warnings).toMatchObject([
+    {
+      code: "LANDO_CONFIG_PREEXISTING_ISSUES",
+      issues: [{ path, suggestion: expect.stringContaining(repair) }],
+    },
+  ]);
+  expect(warnings).toEqual(positional.warnings);
+  expect(JSON.stringify(warnings)).not.toContain("private-canary");
+  expect(await file().text()).toBe(original);
+});
+
+test.each([
   { mode: "write", stored: "report", dryRun: false, redactValue: true, changed: true },
   { mode: "preview", stored: "report", dryRun: true, redactValue: true, changed: true },
   { mode: "no-op", stored: "newcanary", dryRun: false, redactValue: true, changed: false },

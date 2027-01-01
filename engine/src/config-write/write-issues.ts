@@ -72,18 +72,37 @@ const issueIdentity = ({ path, message, source }: ValidationIssue): string =>
     source !== undefined && "variable" in source ? source.variable : undefined,
   ]);
 
-/** New issues, plus existing ones under the edited path; an edit that addresses nothing has no path. */
-export const blockingIssues = (
+/** New issues and issues under an edit block it; only matched, unrelated issues can become warnings. */
+export const partitionWriteIssues = (
   issues: readonly ValidationIssue[],
   baseline: readonly ValidationIssue[],
-  paths: readonly ValidationIssuePath[],
-): readonly ValidationIssue[] => {
-  const existing = new Set(baseline.map(issueIdentity));
-  return issues.filter(
-    (issue) =>
-      !existing.has(issueIdentity(issue)) ||
-      paths.some((path) => path.every((segment, index) => issue.path[index] === segment)),
-  );
+  {
+    paths,
+    indexedSelectors,
+  }: { readonly paths: readonly ValidationIssuePath[]; readonly indexedSelectors: boolean },
+) => {
+  const existing = new Map(baseline.map((issue) => [issueIdentity(issue), issue]));
+  const blocking: ValidationIssue[] = [];
+  const remaining: ValidationIssue[] = [];
+  for (const issue of issues) {
+    const previous = existing.get(issueIdentity(issue));
+    if (!previous || paths.some((path) => path.every((segment, index) => issue.path[index] === segment))) {
+      blocking.push(issue);
+    } else if (indexedSelectors) {
+      const { displayPath: _displayPath, suggestion, ...indexed } = issue;
+      // Even the baseline selector can name the supplied value on a no-op.
+      const advice =
+        previous.displayPath === undefined &&
+        issue.displayPath === undefined &&
+        previous.suggestion === suggestion
+          ? previous.suggestion
+          : undefined;
+      remaining.push(advice === undefined ? indexed : { ...indexed, suggestion: advice });
+    } else {
+      remaining.push(issue);
+    }
+  }
+  return { blocking, remaining };
 };
 
 // Parsing the value differently cannot fix an invalid key name.

@@ -19,7 +19,7 @@ import {
 import { republishCommandWarnings } from "../services/republish-command-warnings.ts";
 import type { ConfigSchemaName } from "./key-schema.ts";
 import type { ConfigWriteAdvice } from "./write-advice.ts";
-import { blockingIssues, originalIssueSelector } from "./write-issues";
+import { originalIssueSelector, partitionWriteIssues } from "./write-issues";
 
 export interface DocumentSyntax<E, R> {
   readonly policy: YamlReadPolicy;
@@ -86,6 +86,7 @@ export const validateWrite = Effect.fnUntraced(function* <
     readonly candidate: Revision;
     readonly paths: readonly ValidationIssuePath[];
     readonly redactDiagnostics?: ReplacementDiagnostics | undefined;
+    readonly indexedWarningSelectors?: boolean;
   },
   baseline?: readonly ValidationIssue[],
 ) {
@@ -100,20 +101,24 @@ export const validateWrite = Effect.fnUntraced(function* <
   };
   const evaluated = yield* evaluate(change.candidate, "candidate");
   const decoded = evaluated.value;
-  const remainingIssues = Result.isFailure(decoded) ? decoded.failure : [];
+  const issues = Result.isFailure(decoded) ? decoded.failure : [];
   let existing = baseline;
   if (Result.isFailure(decoded) && existing === undefined) {
     const { value } = yield* evaluate(change.original, "baseline");
     existing = Result.isFailure(value) ? value.failure : [];
   }
-  const blocking = blockingIssues(remainingIssues, existing ?? [], change.paths);
+  const { blocking, remaining } = partitionWriteIssues(issues, existing ?? [], {
+    paths: change.paths,
+    indexedSelectors: change.indexedWarningSelectors === true,
+  });
   const stored = (issue: ValidationIssue) =>
     originalIssueSelector(issue, change.original.tree, document.file);
   return {
     decoded,
-    remainingIssues: document.dryRun ? remainingIssues.map(stored) : remainingIssues,
+    remainingIssues: document.dryRun ? remaining.map(stored) : remaining,
     baseline: existing,
     blocking: blocking.map(stored),
+    indexedWarningSelectors: change.indexedWarningSelectors,
     warnings: evaluated.warnings,
     omitted: evaluated.omitted,
   };

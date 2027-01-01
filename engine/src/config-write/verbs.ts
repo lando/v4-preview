@@ -117,6 +117,7 @@ export const runSetVerb = Effect.fnUntraced(function* <
           candidate: { text, tree: candidate.next },
           paths: [path, ...paths],
           redactDiagnostics: reporting.redactDiagnostics,
+          indexedWarningSelectors: reporting.indexedWarningSelectors,
         },
         baseline,
       );
@@ -127,7 +128,6 @@ export const runSetVerb = Effect.fnUntraced(function* <
           text,
           shouldWrite: changed && !input.dryRun && !preview,
           ...evaluated,
-          indexedWarningSelectors: reporting.indexedWarningSelectors,
           warnings: [...evaluated.warnings, ...(selection?.warnings ?? [])],
         });
         return Result.succeed({
