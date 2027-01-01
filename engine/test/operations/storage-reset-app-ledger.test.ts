@@ -223,7 +223,7 @@ test("a later generation change after one delete advises only inspection and ord
                         },
                         { reconcile: false },
                       ),
-                    );
+                    ).pipe(Effect.orDie);
                   })
                 : Effect.void,
             ),

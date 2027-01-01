@@ -23,6 +23,7 @@ import {
   type ServicePlan,
 } from "@lando/sdk/schema";
 import { Cause, DateTime, Effect, Layer, Schema, Stream } from "effect";
+import type { AdmissionError } from "../../src/execution/admission.ts";
 import { readCredentialConvergenceFailures } from "../../src/lifecycle/credential-convergence-failures.ts";
 import { routeOwnerFromPlan } from "../../src/lifecycle/route-owner.ts";
 import { rebuildApp } from "../../src/operations/rebuild.ts";
@@ -361,7 +362,7 @@ test.each(["changed", "verified", "recovered", "retried", "build-failed"] as con
       apply: (wave, options) =>
         Effect.gen(function* () {
           later = Object.hasOwn(wave.services, worker.name);
-          const result = yield* runServiceStartSchedule(wave, {
+          const result = yield* runServiceStartSchedule<AdmissionError, never>(wave, {
             ...(options.completionPlan === undefined ? {} : { activationPlan: options.completionPlan }),
             observeUnscheduledDependency: () => Effect.succeed({ _tag: "Running" as const, service: db }),
             execHealthcheck: () =>
@@ -373,7 +374,7 @@ test.each(["changed", "verified", "recovered", "retried", "build-failed"] as con
             startService: (service, admit) =>
               Effect.gen(function* (): Effect.fn.Return<
                 ScheduledStart,
-                import("@lando/sdk/services").ProviderError
+                import("@lando/sdk/services").ProviderError | AdmissionError
               > {
                 const admission = yield* admit;
                 if (admission._tag === "Blocked") return { changed: false, gateBlocked: true };

@@ -52,6 +52,7 @@ import {
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { DateTime, Effect, Layer, Schema, Stream } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
+import type { AdmissionError } from "../../src/execution/admission.ts";
 import { startApp } from "../../src/operations/start.ts";
 import { applyTreeId } from "../../src/operations/start-progress.ts";
 import * as EnvironmentValueResolverLayer from "../../src/services/environment-value-resolver.ts";
@@ -168,7 +169,7 @@ export const makeHarness = (
     readonly onApply?: (
       plan: AppPlan,
       options?: ApplyOptions,
-    ) => void | number | Effect.Effect<void, import("@lando/sdk/services").ProviderError>;
+    ) => void | number | Effect.Effect<void, ProviderError | AdmissionError>;
     readonly onStop?: (observed: ServiceRuntimeInfo) => void;
     readonly inspect?: RuntimeProviderShape["inspect"];
     readonly exec?: RuntimeProviderShape["exec"];

@@ -4,12 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { listBundledTemplates } from "@lando/scaffold/bundled-templates";
+import { EventError } from "@lando/sdk/errors";
+import { EventService, type LandoEvent } from "@lando/sdk/services";
 import { BUNDLED_TELEMETRY_TEMPLATE_IDS } from "@lando/telemetry/inventory";
 import * as TelemetryLayer from "@lando/telemetry/service";
 import { type TelemetryRecord, TelemetrySinks } from "@lando/telemetry/service";
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect";
 import { runCli } from "../../src/cli/index";
 import { observeTemplatePublication } from "../../src/cli/templates/lifecycle";
+import { makeTestEventService } from "../../src/testing/test-runtime-events";
 
 const captureSink = () => {
   const records: TelemetryRecord[] = [];
@@ -41,6 +44,7 @@ const withCliTelemetryFixture = async (
     ) => Promise<{ readonly exit: number; readonly io: ReturnType<typeof createBufferedRendererIO> }>;
     readonly run: (enabled: boolean, ...argv: string[]) => Promise<void>;
   }) => Promise<void>,
+  events?: typeof EventService.Service,
 ) => {
   const root = await mkdtemp(join(tmpdir(), "lando-template-telemetry-"));
   const conf = join(root, "conf");
@@ -65,6 +69,7 @@ const withCliTelemetryFixture = async (
         rootUrl: new URL("../../bin/lando.ts", import.meta.url).href,
         context: {
           cwd: root,
+          ...(events ? { serviceLayers: [Layer.succeed(EventService, events)] } : {}),
           env: {
             PATH: process.env.PATH,
             LANDO_PROVIDER: "no-such-provider",
@@ -113,6 +118,57 @@ test("read-only template commands and local policy refusal emit no completion te
     await expect(lstat(join(root, "refused-result"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(records).toEqual([]);
   });
+});
+
+test("a run veto skips publication telemetry and a post-run failure preserves committed output", async () => {
+  const recorded: LandoEvent[] = [];
+  const service = makeTestEventService(recorded);
+  let veto = true;
+  await withCliTelemetryFixture(
+    async ({ root, records, invoke, run }) => {
+      const blocked = await invoke(true, "create", "./fixture", "blocked");
+      expect(blocked.exit).toBe(1);
+      expect(JSON.parse(blocked.io.stdout()).error).toMatchObject({
+        _tag: "EventError",
+        event: "pre-template-run",
+      });
+      await expect(lstat(join(root, "blocked"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(records).toEqual([]);
+      veto = false;
+      await run(true, "create", "./fixture", "committed");
+      expect(await readFile(join(root, "committed", "private-seed.txt"), "utf8")).toBe(
+        "synthetic fixture content",
+      );
+      expect(records).toEqual([
+        {
+          event: "template-completion",
+          data: { sourceKind: "local", stepKinds: ["files"], outcome: "success" },
+        },
+      ]);
+      expect(
+        recorded.filter((event) => event._tag === "post-template-run").map((event) => event.outcome),
+      ).toEqual(["failure", "success"]);
+    },
+    {
+      ...service,
+      publish: (event) => {
+        const delivered = service.publish(event);
+        if (event._tag !== "post-template-run" && !(veto && event._tag === "pre-template-run"))
+          return delivered;
+        return delivered.pipe(
+          Effect.andThen(
+            Effect.fail(
+              new EventError({
+                event: event._tag,
+                message: "Fixture rejection.",
+                remediation: "Disable the fixture subscriber.",
+              }),
+            ),
+          ),
+        );
+      },
+    },
+  );
 });
 
 test("native create sends only coarse completion data through the opted-in transport", async () => {

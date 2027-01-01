@@ -1,3 +1,4 @@
+import type { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import { PortablePath, ProviderId, type VolumeSnapshotRef } from "@lando/sdk/schema";
 import type { HostChangeApplyError, ProviderError, RuntimeProviderShape } from "@lando/sdk/services";
 import { Effect, type Scope, Stream } from "effect";
@@ -23,7 +24,11 @@ const snapshot: VolumeSnapshotRef = {
 const destination = PortablePath.make("/data");
 type Invoke = (
   provider: RuntimeProviderShape,
-) => Effect.Effect<unknown, ProviderError | HostChangeApplyError, Scope.Scope>;
+) => Effect.Effect<
+  unknown,
+  ProviderError | HostChangeApplyError | ExecutionPolicyError | ExecutionSessionClosedError,
+  Scope.Scope
+>;
 
 export const memberCalls = {
   isAvailable: (p) => p.isAvailable,

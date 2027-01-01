@@ -1,8 +1,9 @@
 import { matrixItems } from "@lando/landofile/matrix-items";
-import { mapFailures } from "@lando/sdk/command-result";
+import { mapFailures, mergeFailure } from "@lando/sdk/command-result";
 import type { ToolingStepConditionError } from "@lando/sdk/errors";
 import type { ExpressionContext } from "@lando/sdk/expressions";
 import { Cause, Effect, Exit } from "effect";
+import { hasAdmissionFailure } from "../execution/admission.ts";
 import { isEventBoundaryError, isInvocationRefusal } from "./event-errors.ts";
 
 import type {
@@ -167,16 +168,15 @@ export const runToolingStepProgramWith = <E, A>(
       const bodyExit = yield* Effect.exit(
         restore(Effect.forEach(program.nodes, (node) => executeNode(node, context), { discard: true })),
       );
-      let deferredFailure:
-        | Exit.Exit<void, E | ToolingStepConditionError | ToolingStepExpressionError>
-        | undefined;
+      let failure = Exit.isFailure(bodyExit) ? bodyExit.cause : undefined;
       for (const finalizer of deferred.reverse()) {
+        // A defer is authored work and requires admission just like a body step.
+        if (failure && hasAdmissionFailure(failure)) break;
         const exit = yield* Effect.exit(finalizer);
-        if (deferredFailure === undefined && Exit.isFailure(exit)) deferredFailure = exit;
+        if (Exit.isSuccess(exit)) continue;
+        if (!failure) failure = exit.cause;
+        else if (hasAdmissionFailure(exit.cause)) failure = mergeFailure(failure, exit.cause, "cleanup");
       }
-      if (Exit.isFailure(bodyExit)) return yield* Effect.failCause(bodyExit.cause);
-      if (deferredFailure !== undefined && Exit.isFailure(deferredFailure)) {
-        return yield* Effect.failCause(deferredFailure.cause);
-      }
+      if (failure) return yield* Effect.failCause(failure);
     }),
   );

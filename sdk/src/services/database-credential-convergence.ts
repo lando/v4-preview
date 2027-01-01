@@ -1,4 +1,5 @@
 import { Context, type Effect, type Redacted, Schema } from "effect";
+import type { ExecutionPolicyError, ExecutionSessionClosedError } from "../errors/index.ts";
 import {
   type AppPlacementError,
   type AppliedStateVersionError,
@@ -60,6 +61,8 @@ export interface DatabaseCredentialConvergenceRequest {
 }
 
 export type DatabaseCredentialConvergenceError =
+  | ExecutionPolicyError
+  | ExecutionSessionClosedError
   | AppPlacementError
   | AppliedStateVersionError
   | ProviderUnavailableError

@@ -1,4 +1,9 @@
-import type { AppliedStateVersionError, ProviderUnavailableError } from "@lando/sdk/errors";
+import type {
+  AppliedStateVersionError,
+  ExecutionPolicyError,
+  ExecutionSessionClosedError,
+  ProviderUnavailableError,
+} from "@lando/sdk/errors";
 import type { LogFileAccess } from "@lando/sdk/log-follow";
 import type { PluginStateStore } from "@lando/sdk/plugins";
 import type {
@@ -625,7 +630,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     apply: Effect.fn("RuntimeProvider.apply")(function* (
       plan: AppPlanBase,
       applyOptions: ApplyOptions,
-    ): Effect.fn.Return<ApplyResult, ProviderError> {
+    ): Effect.fn.Return<ApplyResult, ProviderError | ExecutionPolicyError | ExecutionSessionClosedError> {
       yield* validateVolumes(plan, "apply");
       const seed = yield* seedBarrierFor(plan, ctx.providerId);
       yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);

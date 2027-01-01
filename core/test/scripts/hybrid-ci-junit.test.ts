@@ -59,6 +59,14 @@ test("compares a multiset of identities independent of order and timings", () =>
   expect(summary(entry + other)).not.toEqual(summary(entry + entry));
 });
 
+test("rejects a selected file with zero cases even when another file passes", () => {
+  const empty = '<testsuite name="empty.test.ts" file="empty.test.ts" tests="0" failures="0" skipped="0"/>';
+  const mixed = report(entry).replace("</testsuites>", `${empty}</testsuites>`);
+  expect(() => summarizeUnitReport(mixed, [...files, "empty.test.ts"])).toThrow(
+    "Incomplete or unsuccessful Bun unit report",
+  );
+});
+
 test("rejects incomplete or failed evidence with a fixed diagnostic", () => {
   const good = report(entry);
   for (const xml of [

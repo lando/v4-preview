@@ -19,6 +19,7 @@ import {
 import { Effect, Layer, type Scope, type Stream } from "effect";
 import { withAgentContextEnv } from "../config/agent-env.ts";
 import { withTerminalEnv } from "../config/terminal-env.ts";
+import type { AdmissionError } from "../execution/admission.ts";
 import { execExitUnobserved } from "../operations/exec-stream-drain.ts";
 import { resolveContainerCwd } from "../subsystems/host-proxy/cwd-remap.ts";
 import { serviceNames, unknownServiceError } from "../tooling/service-target.ts";
@@ -115,7 +116,7 @@ type OpenCommand = (
   target: ExecTarget & { readonly plan: AppPlanBase },
   spec: CommandSpec,
   session: EnvironmentValueResolverSession,
-) => Stream.Stream<ExecChunk, ProviderError, Scope.Scope>;
+) => Stream.Stream<ExecChunk, ProviderError | AdmissionError, Scope.Scope>;
 
 const runCommands = Effect.fnUntraced(function* (
   invocation: ToolingInvocation,

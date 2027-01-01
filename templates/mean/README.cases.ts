@@ -15,20 +15,21 @@ const resolvedServices = (context: ScenarioContext) =>
 
 const compareRecipe = (context: ScenarioContext, redis: boolean) =>
   Effect.gen(function* () {
-    const appName = "mean-parity";
-    const existing = join(context.testDir, "recipe", appName);
+    const folder = "mean-parity";
+    const appName = redis ? "store-api" : folder;
+    const existing = join(context.testDir, "recipe", folder);
     const parent = join(context.testDir, "template");
-    const candidate = join(parent, appName);
-    const answers = redis ? ["--answer=node=22", "--answer=redis=true"] : [];
+    const candidate = join(parent, folder);
+    const options = redis ? ["--name", appName, "--answer=node=22", "--answer=redis=true"] : [];
     const run = (...args: string[]) =>
       context
         .runCli(["lando", ...args], { env: { LANDO_PROVIDER: "disabled" } })
         .pipe(Effect.map(({ exitCode, stdout, stderr }) => expect(exitCode, stdout + stderr).toBe(0)));
 
     yield* Effect.promise(() => mkdir(parent));
-    yield* run("init", existing, "--recipe", "mean", "--yes", ...answers);
+    yield* run("init", existing, "--recipe", "mean", "--yes", ...options);
     const services = yield* resolvedServices(context);
-    yield* run("create", "mean", candidate, "--yes", ...answers);
+    yield* run("create", "mean", candidate, "--yes", ...options);
     yield* Effect.promise(async () => {
       const legacyLandofile = await readFile(join(existing, ".lando.yml"));
       expect(await readFile(join(candidate, ".lando.yml"))).toEqual(legacyLandofile);
@@ -60,7 +61,9 @@ const compareRecipe = (context: ScenarioContext, redis: boolean) =>
         "server.js",
         "welcome.html",
       ]);
-      expect(JSON.parse(await readFile(join(candidate, "package.json"), "utf8"))).toEqual({
+      const manifest = await readFile(join(candidate, "package.json"));
+      expect(manifest).toEqual(await readFile(join(existing, "package.json")));
+      expect(JSON.parse(manifest.toString())).toEqual({
         name: appName,
         private: true,
         scripts: { start: "node server.js" },
@@ -84,7 +87,7 @@ export const cases: readonly GuideCase[] = [
   },
   {
     id: "recipe-parity-with-redis",
-    reason: "Compare the starter's Node 22 and Redis configuration with direct recipe initialization",
+    reason: "Check that create and init agree on an explicit app name with Node 22 and Redis",
     tags: ["template", "mean"],
     layer: "scenario",
     run: (context) => compareRecipe(context, true),
@@ -168,13 +171,23 @@ createServer((_request, response) => response.end("Authored API")).listen(3000, 
           expect(await readFile(join(authored, "package.json"), "utf8")).toBe(manifest);
           expect(await readFile(join(authored, "src/api.js"), "utf8")).toBe(entrypoint);
         });
-        yield* run("init", authored, "--recipe", "mean", "--yes", "--answer=node=22", "--answer=redis=true");
+        yield* run(
+          "init",
+          authored,
+          "--recipe",
+          "mean",
+          "--name",
+          "store-api",
+          "--yes",
+          "--answer=node=22",
+          "--answer=redis=true",
+        );
         yield* Effect.promise(async () => {
           expect((await readdir(authored)).sort()).toEqual([".lando.yml", "package.json", "src"]);
           expect(await readFile(join(authored, "package.json"), "utf8")).toBe(manifest);
           expect(await readFile(join(authored, "src/api.js"), "utf8")).toBe(entrypoint);
           expect(Bun.YAML.parse(await readFile(join(authored, ".lando.yml"), "utf8"))).toMatchObject({
-            name: "authored",
+            name: "store-api",
             recipe: { id: "mean", options: { node: "22", redis: true } },
           });
         });

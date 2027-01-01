@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ExecutionPolicyError } from "@lando/sdk/errors";
 import {
   AGENT_SOCKET_CONTAINER_DIR,
   AbsolutePath,
@@ -491,6 +492,25 @@ describe("an unsettled fact", () => {
       { service: seeded, image: "localhost/lando-build-store-podman-web-new:latest" },
     ]);
     expect((await preview(plan, same, { open })).web?.change.action).toBe("undecided");
+  });
+
+  test("preview stops on a refused secret file before inspecting its contents", async () => {
+    const plan = appWith([withToken]);
+    const { api } = engineFor(plan, [{ service: withToken, held: "earlier" }]);
+    const denied = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
+    const result = await Effect.runPromise(
+      Effect.flip(
+        previewBringUp(
+          plan,
+          { ...fixtureHelperOptions, api, ctx, reconcile: false },
+          {
+            afterStop: true,
+            resolveSecretFiles: () => Effect.fail(denied),
+          },
+        ),
+      ),
+    );
+    expect(result).toBe(denied);
   });
 
   test("a secret file no one can read is named", async () => {
