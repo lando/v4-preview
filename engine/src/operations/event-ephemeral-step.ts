@@ -26,6 +26,7 @@ import {
 } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Effect, Option } from "effect";
+import { requireUnmanagedService } from "../execution/admission.ts";
 import { userAppRef } from "../landofile/app-resolution.ts";
 import { HostMountPoints, prepareHostMountPoints } from "../lifecycle/host-mount-points.ts";
 import { resolveCertsDir } from "../lifecycle/service-certificate-paths.ts";
@@ -299,6 +300,7 @@ const executeInvocations = Effect.fnUntraced(function* (
  * at the first non-zero exit like exec does. Nothing starts the service or its peers.
  */
 export const runEphemeralEventInvocations = Effect.fnUntraced(function* (input: EphemeralEventStep) {
+  yield* requireUnmanagedService;
   const registry = yield* Effect.serviceOption(RuntimeProviderRegistry);
   if (Option.isNone(registry))
     return yield* Effect.fail(
