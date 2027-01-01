@@ -1048,10 +1048,14 @@ test.each(
   }
 });
 
-test.each([false, true])(
-  "a marker-less Podman root only retires if still empty at execution (resource appears: %s)",
-  async (appears) => {
-    let present = false;
+test.each([
+  { dialect: "podman", appears: undefined, reason: undefined },
+  { dialect: "podman", appears: "new-data", reason: "unreadable" },
+  { dialect: "docker", appears: "lando-storage-identity-v1", reason: "request-failed" },
+] as const)(
+  "$dialect with unverifiable identity only retires if still empty at execution (volume appears: $appears)",
+  async ({ dialect, appears, reason }) => {
+    let present: string | undefined;
     const actions: string[] = [];
     const prepared = await Effect.runPromise(
       preflightRecordedPurge(
@@ -1060,31 +1064,46 @@ test.each([false, true])(
         { list: () => Effect.succeed({ plans: [], unreadable: [] }), remove: () => Effect.void },
         {
           api: {
-            info: Effect.die("Native Podman proof does not use /info"),
+            info:
+              dialect === "podman"
+                ? Effect.die("Native Podman proof does not use /info")
+                : Effect.fail(
+                    new ProviderUnavailableError({
+                      ...ctx,
+                      operation: "info",
+                      message: "Engine info unavailable.",
+                    }),
+                  ),
             request: ({ method, path }) =>
               Effect.sync(() => {
                 if (method !== "GET") actions.push(`${method} ${path}`);
                 if (path === "/volumes/lando-storage-identity-v1") return { status: 404, body: "" };
-                if (path.startsWith("/volumes?"))
+                if (path.startsWith("/volumes?")) {
+                  expect(path).toBe(
+                    `/volumes?filters=${encodeURIComponent(JSON.stringify({ label: [`${LANDO_DATA_ROOT_LABEL}=${options.dataRoot}`] }))}`,
+                  );
                   return {
                     status: 200,
-                    body: present ? '{"Volumes":[{"Name":"new-data"}]}' : '{"Volumes":null}',
+                    body: JSON.stringify({
+                      Volumes: present === undefined ? null : [{ Name: present, Labels: rootLabels }],
+                    }),
                   };
+                }
                 return { status: 200, body: "[]" };
               }),
           },
           endpoint: options.endpoint,
-          dialect: "podman",
+          dialect,
         },
       ),
     );
     if (prepared.kind !== "reachable") throw new Error("Expected reachable engine");
     present = appears;
     const result = await Effect.runPromise(prepared.sweep());
-    expect(result.retained).toHaveLength(appears ? 1 : 0);
+    expect(result.retained).toHaveLength(appears === undefined ? 0 : 1);
     expect(result.removed).toEqual([]);
     expect(result.proofFailure).toEqual(
-      appears ? { provider: "docker", probe: "identity", reason: "unreadable" } : undefined,
+      reason === undefined ? undefined : { provider: "docker", probe: "identity", reason },
     );
     expect(actions).toEqual([]);
   },

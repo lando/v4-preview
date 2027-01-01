@@ -84,16 +84,13 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
     }
     return response;
   });
-  const { list, listCandidates, countOutsideScope, inspect, owns, shared, coherent } = makePurgeCandidates(
-    ownership,
-    ctx.providerId,
-    {
+  const { list, listCandidates, hasScopeEvidence, countOutsideScope, inspect, owns, shared, coherent } =
+    makePurgeCandidates(ownership, ctx.providerId, {
       read,
       invalid,
       reserveMarker:
         options.storage?.identity === undefined || isPodmanStorageIdentity(options.storage.identity),
-    },
-  );
+    });
   const imagePurge = makeDataRootPurgeImages(api, ctx, {
     buildStore: options.buildStore,
     read,
@@ -118,7 +115,7 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
 
   const scopeIsEmpty = Effect.gen(function* () {
     for (const kind of purgeKinds) {
-      if ((yield* listCandidates(kind)).size > 0) return false;
+      if (yield* hasScopeEvidence(kind)) return false;
     }
     return !(yield* imagePurge.hasCandidates);
   }).pipe(Effect.catch(() => Effect.succeed(false)));

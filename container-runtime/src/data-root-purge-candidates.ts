@@ -76,26 +76,35 @@ export const makePurgeCandidates = (
   for (const receipt of receipts)
     receiptRefs[receipt.kind].add(receipt.kind === "volume" ? receipt.nativeName : receipt.nativeId);
   const owns = (resource: DataRootResource) => decideDataRootOwnership(resource, ownership) === "owned";
-  const isReserved = (name: string) => engine.reserveMarker && name === PODMAN_STORAGE_IDENTITY_VOLUME;
-  const list = Effect.fnUntraced(function* (kind: Kind, filter: Readonly<Record<string, readonly string[]>>) {
+  type Filters = Readonly<Record<string, readonly string[]>>;
+  const eligible = (kind: Kind, ref: string) =>
+    kind !== "volume" || !engine.reserveMarker || ref !== PODMAN_STORAGE_IDENTITY_VOLUME;
+  const readRefs = Effect.fnUntraced(function* (kind: Kind, filter: Filters) {
     const filters = encodeURIComponent(JSON.stringify(filter));
     const response = yield* read({ method: "GET", path: `${lists[kind]}filters=${filters}` });
     if (kind === "volume") {
       const body = yield* Schema.decodeUnknownEffect(Volumes)(response.body).pipe(
         mapFailures(() => invalid("Invalid volume list.")),
       );
-      return [...new Set((body.Volumes ?? []).map(({ Name }) => Name))].filter((name) => !isReserved(name));
+      return [...new Set((body.Volumes ?? []).map(({ Name }) => Name))];
     }
     const body = yield* Schema.decodeUnknownEffect(Ids)(response.body).pipe(
       mapFailures(() => invalid(`Invalid ${kind} list.`)),
     );
     return [...new Set(body.map(({ Id }) => Id))];
   });
+  const list = (kind: Kind, filter: Filters) =>
+    readRefs(kind, filter).pipe(Effect.map((refs) => refs.filter((ref) => eligible(kind, ref))));
+  const listScoped = (kind: Kind) => readRefs(kind, { label: [`${LANDO_DATA_ROOT_LABEL}=${dataRoot}`] });
+  // An unverified engine can report an in-scope name that is ineligible for deletion.
+  const hasScopeEvidence = (kind: Kind) =>
+    receiptRefs[kind].size > 0
+      ? Effect.succeed(true)
+      : listScoped(kind).pipe(Effect.map((refs) => refs.length > 0));
   const listCandidates = (kind: Kind) =>
-    list(kind, { label: [`${LANDO_DATA_ROOT_LABEL}=${dataRoot}`] }).pipe(
+    listScoped(kind).pipe(
       Effect.map(
-        (selected) =>
-          new Set([...selected, ...receiptRefs[kind]].filter((ref) => kind !== "volume" || !isReserved(ref))),
+        (selected) => new Set([...selected, ...receiptRefs[kind]].filter((ref) => eligible(kind, ref))),
       ),
     );
   const countOutsideScope = Effect.fnUntraced(function* (kind: Kind, candidates: ReadonlySet<string>) {
@@ -154,5 +163,5 @@ export const makePurgeCandidates = (
         return resource.kind satisfies never;
     }
   };
-  return { list, listCandidates, countOutsideScope, inspect, owns, shared, coherent };
+  return { list, listCandidates, hasScopeEvidence, countOutsideScope, inspect, owns, shared, coherent };
 };
