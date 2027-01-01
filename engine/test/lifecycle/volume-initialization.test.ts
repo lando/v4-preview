@@ -245,7 +245,7 @@ test.each([
   [1, "nativeName"],
   [2, "coordinationKey"],
   [2, "nativeName"],
-] as const)("refuses a contradictory locator on lookup %s field %s", async (lookup, field) => {
+] as const)("refuses a contradictory locator on lookup %d field %s", async (lookup, field) => {
   const stateStore = makeTestStateStore();
   let reads = 0;
   const provider = {
