@@ -18,6 +18,7 @@ import {
   isSessionReference,
   issueSessionCredentials,
 } from "../execution/session-credentials.ts";
+import { commitExecutionEvent } from "../services/event-delivery.ts";
 import { provideRuntime, runtimeServiceContext } from "./observability.ts";
 
 const closed = () =>
@@ -98,17 +99,23 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
   const id = crypto.randomUUID();
   const credentials = yield* issueSessionCredentials(id, seeds);
   const events = Context.getOrUndefined(runtime, EventService);
-  // Even live subscribers receive only a closed projection. Free-form labels,
-  // names and source identities are caller text, so never forward them verbatim.
-  // Bound cooperative publication during masked cleanup. Delivery is observational.
+  // Losing an event is distinct from rejecting offers to individual full queues.
+  let unavailableEvents = 0;
+  let rejectedDeliveries = 0;
+  let cleanupOutcome: "complete" | "incomplete" | undefined;
   const emit = (event: ExecutionEvent) =>
-    events === undefined
-      ? Effect.void
-      : Effect.suspend(() => events.publish(event)).pipe(
-          Effect.interruptible,
-          Effect.timeoutOption("1 second"),
-          Effect.ignoreCause,
-        );
+    Effect.sync(() => {
+      if (event._tag === "execution-session-closed") cleanupOutcome = event.cleanup;
+      // Never invoke an injected publisher, observer or redactor on the drain path.
+      try {
+        const rejected = commitExecutionEvent(events, event);
+        if (rejected === undefined) unavailableEvents++;
+        else rejectedDeliveries += rejected;
+      } catch {
+        // An observational failure cannot replace the operation or its cleanup.
+        unavailableEvents++;
+      }
+    });
   const session = { sessionId: id, scope: "execution" } as const;
   let incomplete = false;
   // One finalizer brackets the worker drain and runs before the retained services release.
@@ -206,6 +213,8 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
   return {
     id,
     credentials: credentials.grants,
+    // Only aggregate delivery and cleanup evidence survives closure.
+    delivery: Effect.sync(() => ({ unavailableEvents, rejectedDeliveries, cleanup: cleanupOutcome })),
     observations: Effect.suspend(() => {
       if (!isOpen()) return Effect.fail(closed());
       // Keep the open check and detached copy in the same synchronous turn.
