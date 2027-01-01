@@ -36,6 +36,9 @@ export interface LinuxUninstallNssTargets {
 type PathApi = Pick<typeof posix, "isAbsolute" | "join" | "sep">;
 type PathSegments = ReadonlyArray<string>;
 
+/** Root-owned: uninstall names it, but setup never writes it. */
+export const SYSTEM_NSS_DATABASE = "/etc/pki/nssdb";
+
 const SAFE_STORE_ID = /^[A-Za-z0-9._-]+$/u;
 const SQLITE_READONLY_FLAGS = constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW;
 
@@ -471,7 +474,7 @@ export const linuxUninstallNssTargets = async (
     items.filter((item): item is string => item !== undefined);
 
   return {
-    databases: [...keep(nativeDbs), ...keep(sandboxDbs), "/etc/pki/nssdb"],
+    databases: [...keep(nativeDbs), ...keep(sandboxDbs), SYSTEM_NSS_DATABASE],
     geckoRoots: keep(geckoDirs),
   };
 };

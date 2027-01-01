@@ -30,8 +30,8 @@ const SHA1 = "6BDF0095A4C98D80C015A3E24146B22DFF0DBBCA";
 const SHA256 =
   "D4:AB:14:F1:74:9F:27:BC:35:6B:71:25:D2:82:A1:DA:64:33:09:56:77:54:8F:3C:F9:05:3E:C4:42:FA:C7:40";
 
-/** A Snap or Flatpak browser's own directory must never reach certutil: NSS loads the modules it configures. */
-const sandboxedRemoval = (db: string): string =>
+/** certutil never opens the browser's own directory: NSS loads the modules its `pkcs11.txt` names. */
+const removal = (db: string): string =>
   `\`db=$(mktemp -d) && ln -s ${quote(`${db}/cert9.db`)} ${quote(`${db}/key4.db`)} "$db" && certutil -D -d "sql:$db" -n '${NICKNAME}'; rm -r "$db"\``;
 
 describe("mkcert CAROOT resolution", () => {
@@ -121,8 +121,8 @@ describe("local CA uninstall step", () => {
     );
     expect(step.detail).not.toContain("/etc/pki/ca-trust/source/anchors");
     expect(step.detail).not.toContain("ca-certificates/lando-local-ca.crt");
-    expect(step.detail).toContain(`\`certutil -D -d sql:${home}/.pki/nssdb -n '${NICKNAME}'\``);
-    expect(step.detail).toContain(`\`certutil -D -d sql:${firefox}/abc.default -n '${NICKNAME}'\``);
+    expect(step.detail).toContain(removal(`${home}/.pki/nssdb`));
+    expect(step.detail).toContain(removal(`${firefox}/abc.default`));
     expect(step.detail).not.toContain("no-db");
     expect(step.detail).toContain(`\`${prefix}/bin/brew postinstall ca-certificates\``);
     expect(step.detail).not.toContain("certutil.exe");
@@ -161,12 +161,8 @@ describe("local CA uninstall step", () => {
       env: { CAROOT: caroot, HOME: home, PATH: "" },
       ...realHomeAccess(home),
     });
-    expect(step.detail).toContain(
-      `\`certutil -D -d ${quote(`sql:${posix.join(home, ".mozilla", "firefox", "abc.default")}`)} -n '${NICKNAME}'\``,
-    );
-    expect(step.detail).toContain(
-      `\`certutil -D -d ${quote(`sql:${posix.join(home, ".config", "mozilla", "firefox", "xyz.default")}`)} -n '${NICKNAME}'\``,
-    );
+    expect(step.detail).toContain(removal(posix.join(home, ".mozilla", "firefox", "abc.default")));
+    expect(step.detail).toContain(removal(posix.join(home, ".config", "mozilla", "firefox", "xyz.default")));
   });
 
   test("linux uses custom in-scope XDG_CONFIG_HOME, falls back on non-posix values, and skips out-of-scope XDG roots", async () => {
@@ -179,7 +175,7 @@ describe("local CA uninstall step", () => {
       exists: (path) => path === `${inScopeProfile}/cert9.db`,
       listDirs: (path) => (path === inScopeRoot ? ["xyz.default"] : []),
     });
-    expect(inScopeStep.detail).toContain(`\`certutil -D -d sql:${inScopeProfile} -n '${NICKNAME}'\``);
+    expect(inScopeStep.detail).toContain(removal(inScopeProfile));
 
     const defaultRoot = `${home}/.config/mozilla/firefox`;
     const defaultProfile = `${defaultRoot}/fallback.default`;
@@ -189,7 +185,7 @@ describe("local CA uninstall step", () => {
         exists: (path) => path === `${defaultProfile}/cert9.db`,
         listDirs: (path) => (path === defaultRoot ? ["fallback.default"] : []),
       });
-      expect(fallbackStep.detail).toContain(`\`certutil -D -d sql:${defaultProfile} -n '${NICKNAME}'\``);
+      expect(fallbackStep.detail).toContain(removal(defaultProfile));
     }
 
     for (const badXdg of ["/etc/xdg", "/tmp/outside", `${home}/.var/app/org.example.Other/config`]) {
@@ -222,9 +218,7 @@ describe("local CA uninstall step", () => {
     const access = realHomeAccess(home);
     const linked = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" }, ...access });
     expect(linked.detail?.match(/certutil -D/gu)).toHaveLength(1);
-    expect(linked.detail).toContain(
-      `\`certutil -D -d ${quote(`sql:${posix.join(home, ".mozilla", "firefox", "abc.default")}`)} -n '${NICKNAME}'\``,
-    );
+    expect(linked.detail).toContain(removal(posix.join(home, ".mozilla", "firefox", "abc.default")));
 
     // XDG root linking to ~/snap emits only the Snap path once, not the XDG alias.
     const snapRoot = join(home, "snap", "firefox", "common", ".mozilla", "firefox");
@@ -254,7 +248,7 @@ describe("local CA uninstall step", () => {
         ...realHomeAccess(realHome),
       });
       expect(step.detail).toContain(
-        `\`certutil -D -d ${quote(`sql:${posix.join(realHome, ".config", "mozilla", "firefox", "xyz.default")}`)} -n '${NICKNAME}'\``,
+        removal(posix.join(realHome, ".config", "mozilla", "firefox", "xyz.default")),
       );
     },
   );
@@ -357,7 +351,7 @@ describe("local CA uninstall step", () => {
       `${fpFfLegacyRoot}/f1.default`,
       `${fpFfXdgRoot}/f2.default`,
     ]) {
-      expect(step.detail).toContain(sandboxedRemoval(db));
+      expect(step.detail).toContain(removal(db));
     }
   });
 
@@ -376,9 +370,8 @@ describe("local CA uninstall step", () => {
       ...GECKO_FORKS,
     ];
     const discovered: string[] = [];
-    const removals: string[] = [];
-    const nativeRemoval = (db: string) => `\`certutil -D -d ${quote(`sql:${db}`)} -n '${NICKNAME}'\``;
-    const addPair = async (root: string, removal: (db: string) => string) => {
+    const unregistered: string[] = [];
+    const addPair = async (root: string) => {
       const registered = join(root, "registered.default");
       const extra = join(root, "orphan.default");
       await mkdir(registered, { recursive: true });
@@ -390,16 +383,16 @@ describe("local CA uninstall step", () => {
         "[Profile0]\nName=registered\nIsRelative=1\nPath=registered.default\n",
       );
       discovered.push(registered);
-      removals.push(removal(registered), removal(extra));
+      unregistered.push(extra);
     };
     for (const browser of browsers) {
-      await addPair(join(home, browser.legacy), nativeRemoval);
+      await addPair(join(home, browser.legacy));
       if (browser.xdg !== undefined) {
-        await addPair(join(xdgConfig, browser.xdg), nativeRemoval);
+        await addPair(join(xdgConfig, browser.xdg));
       }
-      await addPair(join(home, browser.flatpakLegacy), sandboxedRemoval);
+      await addPair(join(home, browser.flatpakLegacy));
       if (browser.flatpakXdg !== undefined) {
-        await addPair(join(home, browser.flatpakXdg), sandboxedRemoval);
+        await addPair(join(home, browser.flatpakXdg));
       }
     }
     const env = { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: xdgConfig, PATH: "" };
@@ -410,7 +403,7 @@ describe("local CA uninstall step", () => {
     expect(new Set(found.map(({ browser }) => browser))).toEqual(new Set(browsers.map(({ name }) => name)));
     const step = await plan("linux", { env, ...realHomeAccess(home) });
     expect(step.status).toBe("manual");
-    for (const removal of removals) expect(step.detail).toContain(removal);
+    for (const db of [...discovered, ...unregistered]) expect(step.detail).toContain(removal(db));
   });
 
   test.each(CHROMIUM_SANDBOXES)(
@@ -425,7 +418,7 @@ describe("local CA uninstall step", () => {
         exists: (path) => present.has(path),
       });
       for (const db of databases) {
-        expect(step.detail).toContain(sandboxedRemoval(db));
+        expect(step.detail).toContain(removal(db));
       }
     },
   );
@@ -437,7 +430,7 @@ describe("local CA uninstall step", () => {
     await mkdir(xdg, { recursive: true });
     await writeFile(join(xdg, "cert9.db"), "");
     const step = await plan("linux", { env: { CAROOT: caroot, HOME: home, PATH: "" } });
-    expect(step.detail).toContain(`\`certutil -D -d sql:${xdg} -n '${NICKNAME}'\``);
+    expect(step.detail).toContain(removal(xdg));
   });
 
   test("wsl adds the Windows store removal", async () => {

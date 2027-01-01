@@ -30,7 +30,7 @@ import { Effect } from "effect";
 
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
-import { discoverNssDatabases, linuxUninstallNssTargets } from "./nss-databases.ts";
+import { SYSTEM_NSS_DATABASE, discoverNssDatabases, linuxUninstallNssTargets } from "./nss-databases.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
@@ -101,13 +101,12 @@ const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<s
   return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
 };
 
-/** Remove `nickname` from one database without loading modules a sandboxed browser wrote beside it. */
-const nssRemoval = (dir: string, home: string | undefined, nickname: string): string => {
-  const sandboxed =
-    home !== undefined && ["snap", ".var"].some((name) => dir.startsWith(`${posix.join(home, name)}/`));
-  if (!sandboxed) {
-    return `${dir.startsWith("/etc/") ? "sudo " : ""}certutil -D -d ${quote(`sql:${dir}`)} -n '${nickname}'`;
-  }
+/**
+ * Remove `nickname` from one database. A user's database is opened through a directory that links only
+ * its own files, because NSS loads the modules a sandboxed browser can name in the `pkcs11.txt` beside it.
+ */
+const nssRemoval = (dir: string, nickname: string): string => {
+  if (dir === SYSTEM_NSS_DATABASE) return `sudo certutil -D -d sql:${dir} -n '${nickname}'`;
   const files = ["cert9.db", "key4.db"].map((file) => quote(posix.join(dir, file))).join(" ");
   return `db=$(mktemp -d) && ln -s ${files} "$db" && certutil -D -d "sql:$db" -n '${nickname}'; rm -r "$db"`;
 };
@@ -188,7 +187,7 @@ const manualDetail = Effect.fnUntraced(function* (host: Host, caroot: string, pe
     ]),
   );
   const dirs = yield* Effect.promise(() => dedupeNssDirs([...scanned, ...written.map(({ dir }) => dir)]));
-  const nss = dirs.map((dir) => run(nssRemoval(dir, host.access.env.HOME, ca.nickname)));
+  const nss = dirs.map((dir) => run(nssRemoval(dir, ca.nickname)));
   const brew = (yield* Effect.promise(() => locateBundles(host.access.env, host.platform))).map(
     ({ prefix }) => run(`${quote(posix.join(prefix, "bin", "brew"))} postinstall ca-certificates`),
   );
