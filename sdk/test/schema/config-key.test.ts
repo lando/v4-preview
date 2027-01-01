@@ -195,18 +195,6 @@ describe("config key schema navigation", () => {
     expect(Result.getOrThrow(result).sort()).toEqual([...expected]);
   });
 
-  test.each([
-    [{ const: "false" }, ["false"]],
-    [{ type: "string", enum: ["trigger", "true"] }, ["true"]],
-    [{ type: "string", pattern: "^trigger$" }, []],
-    [{ allOf: [{ type: "string", pattern: "^true$" }, { minLength: 5 }] }, []],
-    [{ type: "string", maxLength: 4 }, ["true"]],
-  ] as const)("projects only overlapping boolean spellings for %j", (text, expected) => {
-    const document = { properties: { key: { anyOf: [{ type: "boolean" }, text] } } };
-    const result = describeJsonSchemaPath(document, ["key"], (_, _kinds, spellings) => spellings);
-    expect(Result.getOrThrow(result)).toEqual([...expected]);
-  });
-
   test.each([{ default: false }, { allOf: [{ default: false }] }])(
     "reads defaults from annotations %j",
     (annotation) => {

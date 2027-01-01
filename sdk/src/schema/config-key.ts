@@ -69,10 +69,9 @@ type ConfigKeyLookupFailure = {
 type DescribeProjection<A> = (
   description: ConfigKeyDescription,
   kinds: ReturnType<typeof schemaSummary>["kinds"],
-  ambiguousBooleans: ReturnType<typeof schemaSummary>["ambiguousBooleans"],
 ) => A;
 
-/** The projection sees kinds and ambiguous boolean spellings at the selected key, not its children. */
+/** The projection sees kinds discovered at the selected key, not at its children or by validating values. */
 export function describeJsonSchemaPath<A>(
   document: JsonSchema.JsonSchema,
   path: ValidationIssuePath,
@@ -114,7 +113,7 @@ export function describeJsonSchemaPath<A>(
       ...(childDescription === undefined ? {} : { description: childDescription }),
     };
   });
-  const summary = schemaSummary(document, node, project !== undefined);
+  const summary = schemaSummary(document, node);
   const described: ConfigKeyDescription = {
     key,
     summary: summary.text,
@@ -125,7 +124,5 @@ export function describeJsonSchemaPath<A>(
     ...(keys.length === 0 ? {} : { keys }),
     schema: projectKeySchema(document, withDescription(conjoin(parts), description)),
   };
-  return Result.succeed(
-    project === undefined ? described : project(described, summary.kinds, summary.ambiguousBooleans),
-  );
+  return Result.succeed(project === undefined ? described : project(described, summary.kinds));
 }

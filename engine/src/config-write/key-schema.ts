@@ -1,4 +1,9 @@
 import { ConfigKeyNotFoundError } from "@lando/sdk/errors";
+import { landofilePolicyPath } from "@lando/sdk/landofile";
+import {
+  isServiceDotenvValuePath,
+  isServiceEnvironmentValuePath,
+} from "@lando/sdk/landofile/execution-sites";
 import {
   ConfigKeyDescription,
   type ValidationIssuePath,
@@ -35,15 +40,43 @@ const documentFor = (name: InspectionSchema) => {
   return document;
 };
 
+// A string alternative can select modes or versions instead of representing literal data.
+const isLiteralDataEntry = (authored: ValidationIssuePath): boolean => {
+  const path = landofilePolicyPath(authored);
+  if (typeof path.at(-1) !== "string") return false;
+  const [root, name, field, slot, child] = path;
+  if (root === "toolingDefaults") return path.length === 3 && name === "env";
+  if (typeof name !== "string") return false;
+  switch (root) {
+    case "services":
+      return (
+        isServiceEnvironmentValuePath(path) ||
+        isServiceDotenvValuePath(path) ||
+        (path.length === 4 && (field === "labels" || field === "ini"))
+      );
+    case "tooling":
+      return (
+        (path.length === 4 && field === "env") ||
+        (path.length === 6 &&
+          child === "env" &&
+          ((field === "cmds" && typeof slot === "number") || (field === "vars" && typeof slot === "string")))
+      );
+    case "events":
+      return path.length === 5 && typeof field === "number" && slot === "env";
+    default:
+      return false;
+  }
+};
+
 const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) => {
   const authored = name === "LandofileShape" && (path.length === 0 || path[0] === "variants");
   return describeJsonSchemaPath(
     documentFor(authored ? "LandofileAuthoringShape" : name),
     path,
-    (description, kinds, ambiguousBooleans) => ({
+    (description, kinds) => ({
       description,
       takesCollection: kinds.has("array") || kinds.has("object"),
-      ambiguousBooleans,
+      takesLiteralBooleanText: kinds.has("string") && kinds.has("boolean") && isLiteralDataEntry(path),
     }),
   );
 };
@@ -79,14 +112,11 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
     key === undefined || key === "" ? [] : yield* Effect.fromResult(parseConfigPath(key, document.label));
   const description = descriptionFor(document.schema, path);
   if (Result.isSuccess(description)) {
-    const { description: described, takesCollection, ambiguousBooleans } = description.success;
+    const { description: described, takesCollection, takesLiteralBooleanText } = description.success;
     const selected = selectedEntryKeys(described, key, path);
     if (path.length === 0 || (kind === "installation" && path[0] === "hostEvents")) return selected;
     const guidance: string[] = [];
-    if (ambiguousBooleans.length > 0) {
-      const spellings = ambiguousBooleans.map((spelling) => `\`${spelling}\``).join(" or ");
-      guidance.push(`To keep ${spellings} as text, use \`--type string\`.`);
-    }
+    if (takesLiteralBooleanText) guidance.push("To keep `true` or `false` as text, use `--type string`.");
     if (takesCollection)
       guidance.push("For multiline YAML, pass `--value-file <path> --type yaml` (`-` reads stdin).");
     if (guidance.length === 0) return selected;

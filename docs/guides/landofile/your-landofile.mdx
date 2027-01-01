@@ -512,7 +512,7 @@ lando app:config describe 'services.web.environment["x.dotted"]'
 
 The first line says what the key takes, for example `` `services.web.port` takes an integer from 1 to 65535. ``, followed by its description and any default. Describing a mapping such as `services.web` also lists its keys.
 
-The description also names a `set` flag when one helps. If the key accepts `true` and `false` both as booleans and as text, as an environment variable does, it points you to `--type string` to keep them as text. If the key takes a list or mapping, such as `services.web.schedule`, it points you to [`--value-file`](#read-a-value-from-a-file-or-stdin) with `--type yaml` for multiline YAML. `--format=json` carries the hint in `result.description`.
+The description also names a `set` flag when one helps. For literal data such as an environment variable or a label, it points you to `--type string`, which keeps `true` or `false` as text in the file. You won't see that hint on a setting whose text picks a mode or a version: `xdebug` takes a boolean or a mode such as `debug`, not the text `"false"`. If the key takes a list or mapping, such as `services.web.schedule`, it points you to [`--value-file`](#read-a-value-from-a-file-or-stdin) with `--type yaml` for multiline YAML. `--format=json` carries the hint in `result.description`.
 
 When `set` rejects a value, its remediation names the same accepted type. When the key's name is the problem, such as `services.web.environment["A=B"]`, the remediation says what a name there can be and leaves the value out of it. In JSON, that issue's `kind` is `key-name`.
 
@@ -578,7 +578,9 @@ The value can be at most 1 MiB of UTF-8 text with no NUL bytes. Pass the argumen
 
 Only `set` takes the flag. Another verb of `lando app:config`, `lando config`, or `lando global:config`, such as `lando app:config get` or `lando config unset`, fails the same way with the reason `unsupported`. A colon-form command other than `set`, such as `lando app:config:unset`, has no such flag and fails with `UnknownCliFlagError`. None of them reads the file or stdin.
 
-`--value-file -` reads stdin from where it stands, so it skips anything an earlier command already consumed. `--value-file <path>` reads a regular file from its first byte, even when that same file is also redirected to stdin. A path that names stdin itself, such as `/dev/stdin` fed by a pipe, reads stdin like `-` does. Lando won't wait on a terminal for the value: when stdin is a terminal, the command fails with `CommandStdioError`. Pipe or redirect the value instead.
+`--value-file <path>` reads a regular file from the start, even if you also redirect that file to stdin. `--value-file -` reads only what's left on stdin. A path to the same pipe, such as `/dev/stdin`, works like `-`.
+
+If `-` or a path to stdin would read from a terminal, Lando returns `CommandStdioError` instead of waiting for input. Pipe or redirect the value, or name a regular file.
 
 `--local` works with either source. `lando app:config:set`, `lando config set`, `lando global:config set`, and `lando global:config:set` take `--value-file` too.
 

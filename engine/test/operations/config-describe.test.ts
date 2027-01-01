@@ -94,14 +94,30 @@ test("an entry selected by a field describes an item of its list, named as selec
 });
 
 test.each([
-  ["xhprof", []],
-  ["composer", ["false"]],
-  ["environment.NOTE", ["true", "false"]],
-] as const)("describes only the ambiguous boolean spellings for %s", async (key, spellings) => {
-  const result = await Effect.runPromise(describeConfigKey("app", `services.web.${key}`));
-  const guidance = result.description?.split("\n").find((line) => line.includes("--type string")) ?? "";
-  expect([...guidance.matchAll(/`(true|false)`/g)].map((match) => match[1])).toEqual([...spellings]);
-  expect(guidance.includes("--type string")).toBe(spellings.length > 0);
+  ["services.web.environment.NOTE", true],
+  ["services.web.labels.NOTE", true],
+  ['services.web.ini["display_errors"]', true],
+  ["services.web.dotenv.values.DEBUG", true],
+  ["toolingDefaults.env.NOTE", true],
+  ["tooling.task.env.NOTE", true],
+  ["tooling.task.cmds[0].env.NOTE", true],
+  ["tooling.task.vars.token.env.NOTE", true],
+  ["events.post-start[0].env.NOTE", true],
+  ["variants[0].config.services.web.environment.NOTE", true],
+  ["variants[0].config.events.post-start[0].env.NOTE", true],
+  ["services.web.environment[0]", false],
+  ["services.web.build.args.KEY", false],
+  ["services.web.xhprof", false],
+  ["services.web.xdebug", false],
+  ["services.web.dbClient", false],
+  ["services.web.composer", false],
+  ["services.web.read_only", false],
+  ["services.web.privileged", false],
+] as const)("only teaches --type string for literal-data entries: %s", async (key, textHint) => {
+  const result = await Effect.runPromise(describeConfigKey("app", key));
+  const description = result.description ?? "";
+  expect(description.includes("--type string")).toBe(textHint);
+  if (key === "services.web.composer") expect(description).toContain("--value-file <path> --type yaml");
 });
 
 test.each([
