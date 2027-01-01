@@ -8,6 +8,8 @@ export interface NssEntry {
   /** `SSL,S/MIME,JAR/XPI` trust attributes. */
   readonly trust: string;
   readonly pem: string;
+  /** The trust record `-A` wrote: NSS 3.114+ writes `pkcs11`, which older NSS cannot read, unless told otherwise. */
+  readonly trustRecord?: "nss" | "pkcs11";
 }
 
 export interface FakeCertutil {
@@ -42,7 +44,7 @@ export const makeFakeCertutil = (
   const state = new Map(Object.entries(databases).map(([dir, entries]) => [dir, [...entries]]));
   const calls: Array<{ readonly cmd: string; readonly args: ReadonlyArray<string> }> = [];
 
-  const answer = async ({ args }: ProcessSpawnOptions): Promise<ProcessResult> => {
+  const answer = async ({ args, env }: ProcessSpawnOptions): Promise<ProcessResult> => {
     const dir = (args[args.indexOf("-d") + 1] ?? "").replace(/^sql:/u, "");
     const entries = state.get(dir);
     if (entries === undefined) return { exitCode: 255, stdout: "", stderr: BAD_DATABASE };
@@ -50,7 +52,12 @@ export const makeFakeCertutil = (
     if (args[0] === "-A") {
       if (options.addError !== undefined) return { exitCode: 255, stdout: "", stderr: options.addError };
       const pem = await readFile(args[args.indexOf("-i") + 1] ?? "", "utf8");
-      entries.push({ nickname: nickname ?? "", trust: args[args.indexOf("-t") + 1] ?? "", pem });
+      entries.push({
+        nickname: nickname ?? "",
+        trust: args[args.indexOf("-t") + 1] ?? "",
+        pem,
+        trustRecord: env?.NSS_TRUST_TYPE === "NSS" ? "nss" : "pkcs11",
+      });
       return { exitCode: 0, stdout: "", stderr: "" };
     }
     if (nickname === undefined) return { exitCode: 0, stdout: listing(entries), stderr: "" };

@@ -22,6 +22,7 @@ import {
   makeLocalCaHostMaintainer,
   quote,
 } from "../src/uninstall-trust.ts";
+import { CHROMIUM_SANDBOXES, GECKO_FORKS } from "./support/nss-browser-paths.ts";
 
 // rootA's serial is 0x1000: mkcert names its entries after the decimal form.
 const NICKNAME = "mkcert development CA 4096";
@@ -360,58 +361,40 @@ describe("local CA uninstall step", () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
     const home = join(dir, "home");
     const xdgConfig = join(home, "xdg-config");
-    const forks = [
+    const browsers = [
       {
         name: "Firefox",
-        legacy: [".mozilla", "firefox"] as const,
-        xdg: ["mozilla", "firefox"] as const,
-        flatpakId: "org.mozilla.firefox",
+        legacy: ".mozilla/firefox",
+        xdg: "mozilla/firefox",
+        flatpakLegacy: ".var/app/org.mozilla.firefox/.mozilla/firefox",
+        flatpakXdg: ".var/app/org.mozilla.firefox/config/mozilla/firefox",
       },
-      { name: "Zen", legacy: [".zen"] as const, xdg: ["zen"] as const, flatpakId: "app.zen_browser.zen" },
-      {
-        name: "LibreWolf",
-        legacy: [".librewolf"] as const,
-        xdg: ["librewolf", "librewolf"] as const,
-        flatpakId: "io.gitlab.librewolf-community",
-      },
-      {
-        name: "Floorp",
-        legacy: [".floorp"] as const,
-        xdg: ["floorp"] as const,
-        flatpakId: "one.ablaze.floorp",
-      },
-      {
-        name: "Waterfox",
-        legacy: [".waterfox"] as const,
-        xdg: undefined,
-        flatpakId: "net.waterfox.waterfox",
-      },
+      ...GECKO_FORKS,
     ];
     const discovered: string[] = [];
     const unregistered: string[] = [];
-    const addPair = async (root: string, registeredName: string, orphanName: string, iniName: string) => {
-      const registered = join(root, registeredName);
-      const extra = join(root, orphanName);
+    const addPair = async (root: string) => {
+      const registered = join(root, "registered.default");
+      const extra = join(root, "orphan.default");
       await mkdir(registered, { recursive: true });
       await mkdir(extra, { recursive: true });
       await writeFile(join(registered, "cert9.db"), "");
       await writeFile(join(extra, "cert9.db"), "");
       await writeFile(
         join(root, "profiles.ini"),
-        `[Profile0]\nName=${iniName}\nIsRelative=1\nPath=${registeredName}\n`,
+        "[Profile0]\nName=registered\nIsRelative=1\nPath=registered.default\n",
       );
-      discovered.push(posix.join(root, registeredName));
-      unregistered.push(posix.join(root, orphanName));
+      discovered.push(registered);
+      unregistered.push(extra);
     };
-    for (const fork of forks) {
-      await addPair(join(home, ...fork.legacy), "r.default", "orphan.default", "registered");
-      if (fork.xdg !== undefined) {
-        await addPair(join(xdgConfig, ...fork.xdg), "x.default", "orphan.default", "xdg");
+    for (const browser of browsers) {
+      await addPair(join(home, browser.legacy));
+      if (browser.xdg !== undefined) {
+        await addPair(join(xdgConfig, browser.xdg));
       }
-      const flatpak = join(home, ".var", "app", fork.flatpakId);
-      await addPair(join(flatpak, ...fork.legacy), "f.default", "orphan.default", "flatpak");
-      if (fork.xdg !== undefined) {
-        await addPair(join(flatpak, "config", ...fork.xdg), "fx.default", "orphan.default", "flatpak-xdg");
+      await addPair(join(home, browser.flatpakLegacy));
+      if (browser.flatpakXdg !== undefined) {
+        await addPair(join(home, browser.flatpakXdg));
       }
     }
     const env = { CAROOT: caroot, HOME: home, XDG_CONFIG_HOME: xdgConfig, PATH: "" };
@@ -419,18 +402,30 @@ describe("local CA uninstall step", () => {
     const normalize = (dir: string) => posix.join(dir, ".");
     const foundDirs = found.map(({ dir }) => normalize(dir)).sort();
     expect(foundDirs).toEqual(discovered.map(normalize).sort());
-    for (const extra of unregistered) {
-      expect(foundDirs).not.toContain(normalize(extra));
-    }
-    expect(new Set(found.map(({ browser }) => browser))).toEqual(
-      new Set(["Firefox", "Zen", "LibreWolf", "Floorp", "Waterfox"]),
-    );
+    expect(new Set(found.map(({ browser }) => browser))).toEqual(new Set(browsers.map(({ name }) => name)));
     const step = await plan("linux", { env, ...realHomeAccess(home) });
     expect(step.status).toBe("manual");
     for (const db of [...discovered, ...unregistered]) {
       expect(step.detail).toContain(`\`certutil -D -d ${quote(`sql:${db}`)} -n '${NICKNAME}'\``);
     }
   });
+
+  test.each(CHROMIUM_SANDBOXES)(
+    "linux uninstall lists both $name databases when both exist",
+    async (entry) => {
+      await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+      const home = "/home/u";
+      const databases = [entry.legacy, entry.fallback].map((location) => posix.join(home, location));
+      const present = new Set(databases.map((db) => `${db}/cert9.db`));
+      const step = await plan("linux", {
+        env: { CAROOT: caroot, HOME: home, PATH: "" },
+        exists: (path) => present.has(path),
+      });
+      for (const db of databases) {
+        expect(step.detail).toContain(`\`certutil -D -d sql:${db} -n '${NICKNAME}'\``);
+      }
+    },
+  );
 
   test("linux also names the browser databases Lando's setup writes, such as Chromium's XDG database", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);

@@ -212,9 +212,9 @@ That installs mkcert and still creates the local CA, but doesn't add it to any t
 Browsers and command-line tools don't all read the same list of trusted certificates. `lando setup` updates each trust store it manages and ends with one line per store, naming the store and the file it checked when there is one, and saying whether that store now includes the local CA and whether this run changed it:
 
 - **System trust store.** The macOS System keychain, your Windows user's certificate store, or your Linux distribution's CA bundle. Browsers on macOS and Windows and most command-line tools read it. Adding the CA is one of the host changes setup lists before it changes anything, so it asks once with the others, `--yes` approves it, and `lando setup --dry-run` shows the exact commands. When the store already includes the CA, setup plans nothing for it, so running it again doesn't ask for your password.
-- **Browser certificate databases on Linux.** Chrome and Chromium read their own NSS database at `~/.pki/nssdb` (or `${XDG_DATA_HOME:-~/.local/share}/pki/nssdb` on newer Chromium). Firefox, Zen, LibreWolf, Floorp, and Waterfox each read one per profile from their profile directory. Lando checks the usual home folder (`~/.mozilla/firefox`, `~/.zen`, `~/.librewolf`, `~/.floorp`, `~/.waterfox`) and, when the browser has one, the XDG config folder (`${XDG_CONFIG_HOME:-~/.config}/mozilla/firefox`, `.../zen`, `.../librewolf/librewolf`, `.../floorp`; Waterfox has no XDG folder), including profiles created with the profile switcher. Lando also checks Snap (Firefox, Chromium) and Flatpak (Firefox, Zen, LibreWolf, Floorp, Waterfox, Chromium, Google Chrome) installations. Brave, Opera, and Vivaldi snaps need the CA imported in the browser from `~/.local/share/mkcert/rootCA.pem` (the `rootCA.pem` in the directory `mkcert -CAROOT` reports); setup does not write those databases. If a database exists but NSS's `certutil` is missing, setup offers to install the package on supported distributions. If you approve, setup checks the databases again and adds the CA where it's missing, then tells you to restart the browser. If setup can't install the package automatically, as on NixOS or ostree systems, install NSS's `certutil` using your distribution's package instructions and rerun setup. A browser you haven't opened yet has no database; open it once, then run setup. Setup never overrides a CA you've distrusted in the browser's certificate settings.
+- **Browser certificate databases on Linux.** Linux browsers don't read the system trust store. Each keeps its own NSS certificate database, and setup adds the CA to every database it finds. [Trust the CA in Linux browsers](#trust-the-ca-in-linux-browsers) lists the browsers it covers.
 - **Homebrew CA bundle.** Homebrew's `openssl` and the formulae built on it, including `curl` on Linux, read `$(brew --prefix)/etc/ca-certificates/cert.pem` instead of the system store. Homebrew builds that bundle from the system store when it installs `ca-certificates`, so a bundle built before you ran `lando setup` lacks the CA and Homebrew `curl` fails with `curl: (60)`. When setup finds Homebrew through `HOMEBREW_PREFIX` or the `brew` on your `PATH`, it rebuilds a bundle that lacks the CA with `brew postinstall ca-certificates`, running as you. Later rebuilds, such as after `brew upgrade ca-certificates`, keep the CA on their own.
-- **Windows certificate store under WSL.** Edge and Chrome on Windows read the Windows store. When setup can verify the CA is missing and a Windows desktop is open, it offers to add the CA to your Windows user store. Approve the Security Warning to finish the import. Without a desktop, setup leaves the store untrusted and doctor prints the command. See [Trust the CA in a Windows browser](../install/wsl.mdx#trust-the-ca-in-a-windows-browser).
+- **Windows certificate store under WSL.** Edge, Chrome, and Firefox on Windows read the Windows store. When setup can verify the CA is missing and a Windows desktop is open, it offers to add the CA to your Windows user store. Approve the Security Warning to finish the import. Without a desktop, setup leaves the store untrusted and doctor prints the command. See [Trust the CA in a Windows browser](../install/wsl.mdx#trust-the-ca-in-a-windows-browser).
 
 Setup warns when a store still doesn't trust the CA, for example if you decline the Windows Security Warning or a Homebrew rebuild fails. An approved package install that fails stops setup. Fix the package manager error it reports and rerun `lando setup`.
 
@@ -227,6 +227,27 @@ Setup adds the CA to the system store with fixed commands it runs through its on
 If the CA changes between planning and that step, setup changes nothing, reports the system store as untrusted, and asks you to run `lando setup` again.
 
 With `--format=json`, `result.trustStores` lists every store with its `state` (`trusted`, `untrusted`, or `unknown` when Lando couldn't inspect it) and `changed`, which is true only when Lando saw the store lacking the CA before this run and including it after. After a trust-installing run, each store not confirmed to be trusted also appears under `warnings` with code `LANDO_CA_TRUST_INCOMPLETE`.
+
+### Trust the CA in Linux browsers
+
+You don't import the CA into a Linux browser yourself. `lando setup` looks for these browsers and adds the CA to each certificate database it finds:
+
+| Browser | Install types setup checks |
+| --- | --- |
+| Firefox | package, Snap, Flatpak |
+| Zen, LibreWolf, Floorp, Waterfox | package, Flatpak |
+| Chromium, Brave, Opera, Vivaldi | package, Snap, Flatpak |
+| Google Chrome, Microsoft Edge, ungoogled-chromium | package, Flatpak |
+
+Chromium-based browsers installed as ordinary packages share one database per user: `~/.pki/nssdb`, or `${XDG_DATA_HOME:-~/.local/share}/pki/nssdb` on newer versions. A Snap or Flatpak browser keeps its own. Firefox, Zen, LibreWolf, Floorp, and Waterfox keep one database per profile, including profiles you create with the profile switcher.
+
+Setup's closing lines name each database and its path, so you can see which browsers and profiles it reached.
+
+If a browser still warns after setup, check these:
+
+- **You haven't opened the browser yet.** A browser creates its database the first time it runs, so there is nothing for setup to update. Open the browser once, then run `lando setup` again.
+- **NSS's `certutil` isn't installed.** Setup needs it to write a database. When a database exists and `certutil` is missing, setup offers to install the package on supported distributions. If you approve, setup checks the databases again, adds the CA where it's missing, and tells you to restart the browser. Where setup can't install the package, as on NixOS or ostree systems, install NSS's `certutil` with your distribution's own instructions and rerun setup.
+- **You distrusted the CA in the browser.** Setup never overrides a CA you've distrusted in the browser's certificate settings. Change that setting in the browser if you want the CA trusted again.
 
 ## Verify
 

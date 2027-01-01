@@ -14,7 +14,7 @@ const { rootA } = TEST_CERTIFICATES;
 const SHA1 = new X509Certificate(rootA).fingerprint.replaceAll(":", "");
 const STORE = {
   id: "windows",
-  name: "Windows certificate store (Edge, Chrome)",
+  name: "Windows certificate store (Edge, Chrome, Firefox)",
   location: "CurrentUser\\Root",
 };
 

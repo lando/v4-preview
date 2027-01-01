@@ -648,7 +648,10 @@ describe("certificate-authority check findings", () => {
                 description: `Homebrew CA bundle at ${BREW_PATH} does not trust the local CA: The bundle does not include the local CA. Run \`lando setup\` without \`--skip-install-ca\`.`,
                 command: "lando setup",
               }
-            : { kind: "manual", description: "NSS database does not trust the local CA. Install certutil." },
+            : {
+                kind: "manual",
+                description: "NSS database could not be checked for the local CA. Install certutil.",
+              },
         ),
     );
   });
@@ -663,10 +666,10 @@ describe("certificate-authority check findings", () => {
 
     expect(certs?.context.certsReason).toBe("untrusted");
     expect(certs?.context.certsTrusted).toBe("false");
-    expect(certs?.solutions.map(({ description }) => description.split(" does not trust")[0])).toEqual([
+    expect(certs?.solutions.map(({ description }) => description)).toEqual([
       expect.stringContaining("Browsers will warn"),
-      `Homebrew CA bundle at ${BREW_PATH}`,
-      "NSS database",
+      expect.stringContaining(`Homebrew CA bundle at ${BREW_PATH} does not trust the local CA`),
+      expect.stringContaining("NSS database could not be checked for the local CA"),
     ]);
   });
 

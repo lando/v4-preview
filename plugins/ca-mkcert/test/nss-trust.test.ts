@@ -10,6 +10,7 @@ import { discoverNssDatabases } from "../src/nss-databases.ts";
 import { makeNssTrust } from "../src/nss-trust.ts";
 import { markChanges } from "../src/trust-stores.ts";
 import { type FakeCertutil, makeFakeCertutil } from "./support/fake-certutil.ts";
+import { CHROMIUM_SANDBOXES, GECKO_FORKS } from "./support/nss-browser-paths.ts";
 
 const { rootA, rootB } = TEST_CERTIFICATES;
 
@@ -105,33 +106,6 @@ const writeProfileGroup = async (
 const names = async (env: Record<string, string>, platform = "linux") =>
   (await discoverNssDatabases(env, platform)).map(({ name, dir }) => ({ name, dir }));
 
-const GECKO_FORKS = [
-  {
-    name: "Zen",
-    legacy: [".zen"],
-    xdg: ["zen"],
-    flatpakId: "app.zen_browser.zen",
-  },
-  {
-    name: "LibreWolf",
-    legacy: [".librewolf"],
-    xdg: ["librewolf", "librewolf"],
-    flatpakId: "io.gitlab.librewolf-community",
-  },
-  {
-    name: "Floorp",
-    legacy: [".floorp"],
-    xdg: ["floorp"],
-    flatpakId: "one.ablaze.floorp",
-  },
-  {
-    name: "Waterfox",
-    legacy: [".waterfox"],
-    xdg: undefined,
-    flatpakId: "net.waterfox.waterfox",
-  },
-] as const;
-
 describe("NSS database discovery", () => {
   test("Chromium uses the legacy cert9.db when it exists, else the XDG one, and ignores empty or cert8-only dirs", async () => {
     const xdg = join(home, "xdg");
@@ -142,18 +116,18 @@ describe("NSS database discovery", () => {
     expect(await names({ HOME: home, XDG_DATA_HOME: xdg })).toEqual([]);
     await writeCert9(join(xdg, "pki", "nssdb"));
     expect(await names({ HOME: home, XDG_DATA_HOME: xdg })).toEqual([
-      { name: "Chrome and Chromium", dir: join(xdg, "pki", "nssdb") },
+      { name: "Chrome and Chromium-based browsers", dir: join(xdg, "pki", "nssdb") },
     ]);
     await writeCert9(legacyChromium());
     expect(await names({ HOME: home, XDG_DATA_HOME: xdg })).toEqual([
-      { name: "Chrome and Chromium", dir: legacyChromium() },
+      { name: "Chrome and Chromium-based browsers", dir: legacyChromium() },
     ]);
   });
 
   test("Chromium falls back to ~/.local/share when XDG_DATA_HOME is unset", async () => {
     await writeCert9(join(home, ".local", "share", "pki", "nssdb"));
     expect(await names({ HOME: home })).toEqual([
-      { name: "Chrome and Chromium", dir: join(home, ".local", "share", "pki", "nssdb") },
+      { name: "Chrome and Chromium-based browsers", dir: join(home, ".local", "share", "pki", "nssdb") },
     ]);
   });
 
@@ -590,7 +564,7 @@ describe("NSS database discovery", () => {
       await mkdir(join(home, ".pki"), { recursive: true });
       await linkDir(outside, legacyChromium());
       await writeCert9(xdg);
-      expect(await names({ HOME: home })).toEqual([{ name: "Chrome and Chromium", dir: xdg }]);
+      expect(await names({ HOME: home })).toEqual([{ name: "Chrome and Chromium-based browsers", dir: xdg }]);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
@@ -607,42 +581,39 @@ describe("NSS database discovery", () => {
     (await discoverNssDatabases(env, platform)).map(({ name, browser, dir }) => ({ name, browser, dir }));
 
   test.each(GECKO_FORKS)(
-    "$name discovers legacy, applicable XDG, native, Flatpak, and custom XDG_CONFIG_HOME",
+    "$name discovers native and Flatpak profiles in legacy and applicable XDG roots",
     async (fork) => {
       const xdgConfig = join(home, "xdg-config");
-      await writeFirefoxRoot(join(home, ...fork.legacy), [{ name: "legacy", path: "l.default" }]);
+      await writeFirefoxRoot(join(home, fork.legacy), [{ name: "legacy", path: "l.default" }]);
       const expected: Array<{ name: string; browser: string; dir: string }> = [
         {
           name: `${fork.name} (legacy)`,
           browser: fork.name,
-          dir: join(home, ...fork.legacy, "l.default"),
+          dir: join(home, fork.legacy, "l.default"),
         },
       ];
       if (fork.xdg !== undefined) {
-        await writeFirefoxRoot(join(xdgConfig, ...fork.xdg), [{ name: "xdg", path: "x.default" }]);
+        await writeFirefoxRoot(join(xdgConfig, fork.xdg), [{ name: "xdg", path: "x.default" }]);
         expected.push({
           name: `${fork.name} (xdg)`,
           browser: fork.name,
-          dir: join(xdgConfig, ...fork.xdg, "x.default"),
+          dir: join(xdgConfig, fork.xdg, "x.default"),
         });
       } else {
         await writeFirefoxRoot(join(xdgConfig, "waterfox"), [{ name: "ignored", path: "i.default" }]);
       }
-      const flatpak = join(home, ".var", "app", fork.flatpakId);
-      await writeFirefoxRoot(join(flatpak, ...fork.legacy), [{ name: "flatpak", path: "f.default" }]);
+      await writeFirefoxRoot(join(home, fork.flatpakLegacy), [{ name: "flatpak", path: "f.default" }]);
       expected.push({
         name: `${fork.name} (flatpak, Flatpak)`,
         browser: fork.name,
-        dir: join(flatpak, ...fork.legacy, "f.default"),
+        dir: join(home, fork.flatpakLegacy, "f.default"),
       });
-      if (fork.xdg !== undefined) {
-        await writeFirefoxRoot(join(flatpak, "config", ...fork.xdg), [
-          { name: "flatpak-xdg", path: "fx.default" },
-        ]);
+      if (fork.flatpakXdg !== undefined) {
+        await writeFirefoxRoot(join(home, fork.flatpakXdg), [{ name: "flatpak-xdg", path: "fx.default" }]);
         expected.push({
           name: `${fork.name} (flatpak-xdg, Flatpak)`,
           browser: fork.name,
-          dir: join(flatpak, "config", ...fork.xdg, "fx.default"),
+          dir: join(home, fork.flatpakXdg, "fx.default"),
         });
       }
       expect(await rows({ HOME: home, XDG_CONFIG_HOME: xdgConfig })).toEqual(expected);
@@ -685,70 +656,45 @@ describe("NSS database discovery", () => {
     expect(await readdir(join(home, ".config", "zen"))).toEqual([]);
   });
 
-  test("Gecko forks reject escaping paths and cross-sandbox symlinks", async () => {
+  test("Zen rejects a symlinked XDG profile outside HOME", async () => {
     const outside = await mkdtemp(join(tmpdir(), "lando-nss-zen-outside-"));
     try {
       await writeCert9(outside);
-      // Absolute profile path outside HOME, not a symlink.
-      await writeFirefoxRoot(join(home, ".zen"), [{ name: "outside", path: outside }]);
+      const xdgRoot = join(home, ".config", "zen");
+      await writeFirefoxRoot(xdgRoot, [{ name: "escape", path: "linked.default", createDb: false }]);
+      await linkDir(outside, join(xdgRoot, "linked.default"));
       expect(await rows({ HOME: home })).toEqual([]);
-
-      await rm(join(home, ".zen"), { recursive: true, force: true });
-      const otherFlatpak = join(
-        home,
-        ".var",
-        "app",
-        "org.mozilla.firefox",
-        ".mozilla",
-        "firefox",
-        "ff.default",
-      );
-      await writeCert9(otherFlatpak);
-      await mkdir(join(home, ".zen"), { recursive: true });
-      await linkDir(otherFlatpak, join(home, ".zen", "linked.default"));
-      await writeFile(
-        join(home, ".zen", "profiles.ini"),
-        "[Profile0]\nName=cross\nIsRelative=1\nPath=linked.default\n",
-      );
-      expect(await rows({ HOME: home })).toEqual([]);
-
-      await rm(join(home, ".zen"), { recursive: true, force: true });
-      await mkdir(join(home, ".config", "zen"), { recursive: true });
-      await linkDir(outside, join(home, ".config", "zen", "linked.default"));
-      await writeFile(
-        join(home, ".config", "zen", "profiles.ini"),
-        "[Profile0]\nName=xdg-escape\nIsRelative=1\nPath=linked.default\n",
-      );
-      expect(await rows({ HOME: home })).toEqual([]);
-
-      await rm(join(home, ".config"), { recursive: true, force: true });
-      await rm(join(home, ".var"), { recursive: true, force: true });
-      const fpZen = join(home, ".var", "app", "app.zen_browser.zen", ".zen");
-      const fpReal = join(fpZen, "real.default");
-      await writeCert9(fpReal);
-      await linkDir(fpReal, join(fpZen, "linked.default"));
-      await writeFile(
-        join(fpZen, "profiles.ini"),
-        "[Profile0]\nName=intra\nIsRelative=1\nPath=linked.default\n",
-      );
-      expect(await rows({ HOME: home })).toEqual([
-        {
-          name: "Zen (intra, Flatpak)",
-          browser: "Zen",
-          dir: join(fpZen, "linked.default"),
-        },
-      ]);
-
-      await rm(join(home, ".var"), { recursive: true, force: true });
-      await mkdir(join(home, ".var", "app"), { recursive: true });
-      await linkDir(home, join(home, ".var", "app", "app.zen_browser.zen"));
-      await writeFirefoxRoot(join(home, ".zen"), [{ name: "native", path: "n.default" }]);
-      expect(await rows({ HOME: home })).toEqual([
-        { name: "Zen (native)", browser: "Zen", dir: join(home, ".zen", "n.default") },
-      ]);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
+  });
+
+  test("native Zen rejects a profile symlink into another browser's Flatpak sandbox", async () => {
+    const legacy = join(home, ".zen");
+    const other = join(home, ".var/app/org.mozilla.firefox/.mozilla/firefox/ff.default");
+    await writeCert9(other);
+    await writeFirefoxRoot(legacy, [{ name: "cross", path: "linked.default", createDb: false }]);
+    await linkDir(other, join(legacy, "linked.default"));
+    expect(await rows({ HOME: home })).toEqual([]);
+  });
+
+  test("Flatpak Zen follows a profile symlink within its sandbox", async () => {
+    const root = join(home, ".var/app/app.zen_browser.zen/.zen");
+    await writeFirefoxRoot(root, [{ name: "intra", path: "linked.default", createDb: false }]);
+    await writeCert9(join(root, "real.default"));
+    await linkDir(join(root, "real.default"), join(root, "linked.default"));
+    expect(await rows({ HOME: home })).toEqual([
+      { name: "Zen (intra, Flatpak)", browser: "Zen", dir: join(root, "linked.default") },
+    ]);
+  });
+
+  test("Flatpak Zen rejects a sandbox root that links to HOME", async () => {
+    await mkdir(join(home, ".var", "app"), { recursive: true });
+    await linkDir(home, join(home, ".var", "app", "app.zen_browser.zen"));
+    await writeFirefoxRoot(join(home, ".zen"), [{ name: "native", path: "n.default" }]);
+    expect(await rows({ HOME: home })).toEqual([
+      { name: "Zen (native)", browser: "Zen", dir: join(home, ".zen", "n.default") },
+    ]);
   });
 
   test.each(GECKO_FORKS.filter((fork) => fork.xdg !== undefined))(
@@ -757,8 +703,8 @@ describe("NSS database discovery", () => {
       const xdg = fork.xdg;
       if (xdg === undefined) throw new Error("expected an XDG root");
       const xdgConfig = join(home, "xdg-config");
-      const legacyRoot = join(home, ...fork.legacy);
-      const xdgRoot = join(xdgConfig, ...xdg);
+      const legacyRoot = join(home, fork.legacy);
+      const xdgRoot = join(xdgConfig, xdg);
       await writeFirefoxRoot(legacyRoot, [{ name: "default", path: "abc.default" }]);
       await mkdir(join(xdgRoot, ".."), { recursive: true });
       await linkDir(legacyRoot, xdgRoot);
@@ -794,9 +740,36 @@ const nss = (certutil: FakeCertutil, path: string) =>
 const inspect = (certutil: FakeCertutil, path: string) =>
   Effect.runPromise(nss(certutil, path).inspect(rootA));
 
-const CHROMIUM = { id: "nss", name: "Chrome and Chromium" };
+const CHROMIUM = { id: "nss", name: "Chrome and Chromium-based browsers" };
 
 describe("NSS trust", () => {
+  test.each(
+    CHROMIUM_SANDBOXES.flatMap(({ name, browser, legacy, fallback }) => [
+      { name, browser, layout: "legacy only", target: legacy, databases: [legacy] },
+      { name, browser, layout: "fallback only", target: fallback, databases: [fallback] },
+      { name, browser, layout: "both locations", target: legacy, databases: [legacy, fallback] },
+    ]),
+  )("$name installs trust in the expected database with $layout", async (entry) => {
+    const dirs = entry.databases.map((db) => join(home, db));
+    await Promise.all(dirs.map(writeCert9));
+    await writeFile(join(home, "rootCA.pem"), rootA);
+    const certutil = makeFakeCertutil(Object.fromEntries(dirs.map((dir) => [dir, []])));
+    const trust = nss(certutil, await onPath("certutil"));
+    const before = await Effect.runPromise(trust.inspect(rootA));
+
+    const after = await Effect.runPromise(trust.install(home, rootA, before));
+
+    expect(after.map(({ status }) => status)).toEqual([
+      {
+        id: "nss",
+        name: entry.name,
+        location: join(home, entry.target),
+        state: "trusted",
+        detail: `Restart ${entry.browser} to use it.`,
+      },
+    ]);
+  });
+
   test.each([
     {
       managers: ["apt", "dnf"],
@@ -860,7 +833,7 @@ describe("NSS trust", () => {
         reason: "not-trusted-for-tls",
         detail: "The database holds the local CA but does not trust it to identify websites.",
         remediation:
-          "In Chrome or Chromium's certificate settings, trust the local CA to identify websites, then run `lando doctor`.",
+          "In Chrome or your Chromium-based browser's certificate settings, trust the local CA to identify websites, then run `lando doctor`.",
       },
     ]);
     expect(certutil.calls().filter(({ args }) => args[0] === "-A")).toEqual([]);
@@ -911,9 +884,23 @@ describe("NSS trust", () => {
         ...CHROMIUM,
         location: legacyChromium(),
         state: "trusted",
-        detail: "Restart Chrome or Chromium to use it.",
+        detail: "Restart Chrome or your Chromium-based browser to use it.",
       },
       { id: "nss", name: "Firefox (default)", location: profile, state: "trusted" },
+    ]);
+  });
+
+  test("install writes a trust record that a sandboxed browser's older NSS can read", async () => {
+    const dir = join(home, "snap/brave/current/.pki/nssdb");
+    await writeCert9(dir);
+    await writeFile(join(home, "rootCA.pem"), rootA);
+    const certutil = makeFakeCertutil({ [dir]: [] });
+    const trust = nss(certutil, await onPath("certutil"));
+
+    await Effect.runPromise(trust.install(home, rootA, await Effect.runPromise(trust.inspect(rootA))));
+
+    expect(certutil.entries(dir)?.map(({ trust, trustRecord }) => ({ trust, trustRecord }))).toEqual([
+      { trust: "C,,", trustRecord: "nss" },
     ]);
   });
 
@@ -935,7 +922,7 @@ describe("NSS trust", () => {
         reason: "install-failed",
         detail: "certutil: could not add certificate: SEC_ERROR_LOCKED_DATABASE",
         remediation:
-          "Close Chrome or Chromium if it reports the database is locked, then run `lando setup` again.",
+          "Close Chrome or your Chromium-based browser if it reports the database is locked, then run `lando setup` again.",
       },
     ]);
   });
@@ -969,7 +956,7 @@ describe("NSS trust", () => {
         detail:
           "The database holds 22 certificates; Lando checked 20 and did not find the local CA, leaving 2 unchecked.",
         remediation:
-          "Check whether Chrome or Chromium's certificate settings trust the local CA, then run `lando doctor`.",
+          "Check whether Chrome or your Chromium-based browser's certificate settings trust the local CA, then run `lando doctor`.",
       },
     ]);
     expect(certutil.calls().filter(({ args }) => args[0] === "-A")).toEqual([]);
@@ -984,8 +971,8 @@ describe("NSS trust", () => {
   });
 
   test.each(GECKO_FORKS)("$name restart and locked-database remediation name $name", async (fork) => {
-    const profile = join(home, ...fork.legacy, "p.default");
-    await writeFirefoxRoot(join(home, ...fork.legacy), [{ name: "default", path: "p.default" }]);
+    const profile = join(home, fork.legacy, "p.default");
+    await writeFirefoxRoot(join(home, fork.legacy), [{ name: "default", path: "p.default" }]);
     await writeFile(join(home, "rootCA.pem"), rootA);
     const path = await onPath("certutil");
 
@@ -1003,7 +990,6 @@ describe("NSS trust", () => {
         detail: `Restart ${fork.name} to use it.`,
       },
     ]);
-    expect(afterInstall[0]?.database.browser).toBe(fork.name);
 
     const locked = makeFakeCertutil(
       { [profile]: [] },

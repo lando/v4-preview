@@ -97,7 +97,7 @@ const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<s
     );
   }
   const targets = await linuxUninstallNssTargets(home, access.env);
-  const candidates = [...targets.databases, ...targets.firefoxRoots.flatMap(profiles)];
+  const candidates = [...targets.databases, ...targets.geckoRoots.flatMap(profiles)];
   return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
 };
 

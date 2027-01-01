@@ -18,6 +18,7 @@ import {
   type HostChangeProposal,
 } from "@lando/sdk/services";
 import { DateTime, Effect, Option, Result } from "effect";
+import { trustStoreSentence } from "../trust-store-sentence";
 import { inputBooleanFlag } from "./setup-inputs";
 import { recordAbsentHostIntegration } from "./setup-service-steps";
 import type { SetupReadinessRecorder } from "./setup-steps";
@@ -30,30 +31,24 @@ export interface CaSetupHostChanges {
 
 const SKIP_CA_TRUST_EVIDENCE = "Certificate authority trust installation skipped by --skip-install-ca.";
 
-const sentence = (text: string): string => (/[.!?]$/u.test(text) ? text : `${text}.`);
-
 type TrustWarning = Extract<LandoCommandWarning, { code: "LANDO_CA_TRUST_INCOMPLETE" }>;
 
-/** One warning per store a trust-installing run left without the local CA. */
-const trustIncompleteWarning = (store: TrustStoreChange): TrustWarning => {
-  const where = store.location === undefined ? "" : ` at ${store.location}`;
-  const why = store.detail === undefined ? "" : `: ${store.detail}`;
-  return {
-    code: "LANDO_CA_TRUST_INCOMPLETE",
-    message: sentence(`${store.name}${where} does not trust the local CA${why}`),
-    ...(store.remediation === undefined ? {} : { remediation: store.remediation }),
-    context: {
-      store: store.id,
-      ...(store.location === undefined
-        ? {}
-        : ({ location: store.location } satisfies Partial<TrustWarning["context"]>)),
-      state: store.state,
-      ...(store.reason === undefined
-        ? {}
-        : ({ reason: store.reason } satisfies Partial<TrustWarning["context"]>)),
-    },
-  };
-};
+/** One warning per store a trust-installing run did not confirm as trusted. */
+const trustIncompleteWarning = (store: TrustStoreChange): TrustWarning => ({
+  code: "LANDO_CA_TRUST_INCOMPLETE",
+  message: trustStoreSentence(store),
+  ...(store.remediation === undefined ? {} : { remediation: store.remediation }),
+  context: {
+    store: store.id,
+    ...(store.location === undefined
+      ? {}
+      : ({ location: store.location } satisfies Partial<TrustWarning["context"]>)),
+    state: store.state,
+    ...(store.reason === undefined
+      ? {}
+      : ({ reason: store.reason } satisfies Partial<TrustWarning["context"]>)),
+  },
+});
 
 const trustSummary = (stores: ReadonlyArray<TrustStoreChange>): string =>
   stores

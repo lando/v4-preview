@@ -44,7 +44,7 @@ const exists = (path: string): Promise<boolean> =>
 
 const STORE = {
   id: "windows",
-  name: "Windows certificate store (Edge, Chrome)",
+  name: "Windows certificate store (Edge, Chrome, Firefox)",
   location: "CurrentUser\\Root",
 };
 

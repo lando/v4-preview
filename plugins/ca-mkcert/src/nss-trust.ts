@@ -1,11 +1,11 @@
 /**
- * Linux browser trust: the NSS databases Chrome, Chromium, Firefox, and the Gecko browsers that
- * share Firefox's per-profile layout (Zen, LibreWolf, Floorp, Waterfox) read instead of the system
- * store. Lando inspects each database with NSS's `certutil`, matching the root by fingerprint so a
- * manual import under any nickname counts, and adds the root to databases that lack it under the
- * nickname `mkcert -install` uses, so `mkcert -uninstall` still removes it. A root that is present
- * but not trusted for TLS was distrusted on purpose and is never overridden. Every run is as the
- * invoking user; nothing is elevated and no database is created.
+ * Linux browser trust: the NSS databases Chromium-based browsers, Firefox, and its Gecko forks
+ * read instead of the system store. Lando inspects each database with NSS's `certutil`, matching
+ * the root by fingerprint so a manual import under any nickname counts. Lando uses mkcert's
+ * nickname when adding the root, but `mkcert -uninstall` removes it only from databases mkcert
+ * knows. `lando uninstall` lists the `certutil -D` command for every database it detects. A root
+ * present without TLS trust is left alone. Every run is as the invoking user; nothing is elevated
+ * and no database is created.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -27,6 +27,12 @@ import { INSTALL_TRUST_REMEDIATION, PROBE_TIMEOUT_MS } from "./system-trust.ts";
 
 /** Each candidate costs one certutil run; a database full of cached intermediates must stay cheap. */
 const MAX_CANDIDATES = 20;
+
+/**
+ * NSS 3.114 changed how a database stores trust, and older NSS ignores the new record. Snap and
+ * Flatpak browsers ship older NSS than many hosts' certutil, and every NSS reads the old record.
+ */
+const LEGACY_TRUST_RECORD = { NSS_TRUST_TYPE: "NSS" };
 
 interface TrustEntry {
   readonly nickname: string;
@@ -84,7 +90,9 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
     });
 
   const certutil = (binary: string, args: ReadonlyArray<string>) =>
-    processRunner.run({ cmd: binary, args, stdin: "", timeoutMs: PROBE_TIMEOUT_MS }).pipe(Effect.result);
+    processRunner
+      .run({ cmd: binary, args, env: LEGACY_TRUST_RECORD, stdin: "", timeoutMs: PROBE_TIMEOUT_MS })
+      .pipe(Effect.result);
 
   /** Run certutil; a spawn failure becomes a failed result so callers handle one shape. */
   const run = (binary: string, args: ReadonlyArray<string>) =>
