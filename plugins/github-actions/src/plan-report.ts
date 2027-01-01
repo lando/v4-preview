@@ -133,7 +133,7 @@ export const projectFinding = (finding: Finding): FeatureFinding => ({
   feature: finding.feature,
   scope: finding.scope,
   source: sourceLocation(finding.source),
-  assessment: "unsupported",
+  assessment: finding.assessment,
   remediation: finding.remediation,
 });
 export const projectAnalysisFailure = (error: PlanningError | LanguageError): AnalysisDiagnostic => ({
