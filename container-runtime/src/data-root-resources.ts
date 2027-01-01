@@ -6,6 +6,7 @@ import {
   LANDO_DATA_ROOT_LABEL,
 } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { isReservedVolume } from "./app-volume-reservation.ts";
 import { removeRuntimeContainer } from "./container-removal.ts";
 import {
   type EngineHttpApi,
@@ -19,7 +20,6 @@ import { encodeEngineFilters } from "./engine-json.ts";
 import { APP_LABEL, SERVICE_LABEL } from "./labels.ts";
 import { decodeNativeObservation } from "./native-ownership.ts";
 import { type StopGrace, stopGraceFromInspectBody } from "./podman/inspect-stop.ts";
-import { PODMAN_STORAGE_IDENTITY_VOLUME } from "./podman/storage-identity.ts";
 import { withinStopDeadline } from "./stop-container.ts";
 
 export type EngineDataRootResource =
@@ -81,7 +81,12 @@ const unavailable = (ctx: ProviderErrorContext, operation: string) =>
     remediation: ctx.remediation,
   });
 
-export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: ProviderErrorContext) => {
+export const makeDataRootResources = (
+  api: Pick<EngineHttpApi, "request">,
+  ctx: ProviderErrorContext,
+  podman = false,
+) => {
+  const reservation = { api, providerId: ctx.providerId, podman };
   const send = (
     input: EngineHttpRequest,
   ): Effect.Effect<EngineHttpResponse, ProviderUnavailableError | ProviderInternalError> =>
@@ -159,7 +164,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
           mapFailures(() => malformed(ctx, LIST_OPERATION, "Engine returned malformed volume data.")),
         );
         for (const row of body.Volumes ?? []) {
-          if (row.Name === PODMAN_STORAGE_IDENTITY_VOLUME) continue;
+          if (yield* isReservedVolume(reservation, row.Name)) continue;
           const dataRoot = row.Labels?.[LANDO_DATA_ROOT_LABEL];
           if (dataRoot === undefined || dataRoot.length === 0) continue;
           resources.push({
@@ -214,7 +219,7 @@ export const makeDataRootResources = (api: Pick<EngineHttpApi, "request">, ctx: 
   ): Effect.Effect<DataRootResourceRemoval, ProviderUnavailableError | ProviderInternalError> =>
     Effect.gen(function* () {
       if (api.request === undefined) return yield* Effect.fail(unavailable(ctx, REMOVE_OPERATION));
-      if (resource.kind === "volume" && resource.id === PODMAN_STORAGE_IDENTITY_VOLUME) return "changed";
+      if (resource.kind === "volume" && (yield* isReservedVolume(reservation, resource.id))) return "changed";
       const inspected = yield* inspect(resource);
       if (typeof inspected === "string") return inspected;
       if (!(yield* stillOrphaned)) return "changed";

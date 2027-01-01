@@ -2,6 +2,7 @@ import { mapFailures } from "@lando/sdk/command-result";
 import { ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
 import { DoctorResourceNameQuery } from "@lando/sdk/schema";
 import { Effect, Schema } from "effect";
+import { isReservedVolume } from "./app-volume-reservation.ts";
 import {
   type EngineHttpApi,
   type EngineHttpRequest,
@@ -20,6 +21,7 @@ export const inspectEngineResourceNames = Effect.fn("RuntimeProvider.inspectReso
   api: EngineHttpApi,
   query: DoctorResourceNameQuery,
   ctx: ProviderErrorContext,
+  podman = false,
 ) {
   const errorFields = { ...ctx, operation: "inspectResourceNames" };
   const checked = yield* Schema.decodeUnknownEffect(DoctorResourceNameQuery)(query).pipe(
@@ -77,5 +79,13 @@ export const inspectEngineResourceNames = Effect.fn("RuntimeProvider.inspectReso
     )
     .flatMap((resource) => resource.names)
     .filter((name) => checked.namePrefix === undefined || name.startsWith(checked.namePrefix));
-  return [...new Set(names)].sort().slice(0, checked.limit);
+  const visible =
+    checked.kind === "volume"
+      ? yield* Effect.filter(names, (name) =>
+          isReservedVolume({ api, providerId: ctx.providerId, podman }, name).pipe(
+            Effect.map((reserved) => !reserved),
+          ),
+        )
+      : names;
+  return [...new Set(visible)].sort().slice(0, checked.limit);
 });

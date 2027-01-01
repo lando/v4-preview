@@ -67,6 +67,7 @@ export const makePurgeCandidates = (
   engine: {
     readonly read: CandidateRead;
     readonly invalid: (message: string) => ReturnType<typeof missingRequest>;
+    readonly reserveMarker: boolean;
   },
 ) => {
   const { read, invalid } = engine;
@@ -75,6 +76,7 @@ export const makePurgeCandidates = (
   for (const receipt of receipts)
     receiptRefs[receipt.kind].add(receipt.kind === "volume" ? receipt.nativeName : receipt.nativeId);
   const owns = (resource: DataRootResource) => decideDataRootOwnership(resource, ownership) === "owned";
+  const isReserved = (name: string) => engine.reserveMarker && name === PODMAN_STORAGE_IDENTITY_VOLUME;
   const list = Effect.fnUntraced(function* (kind: Kind, filter: Readonly<Record<string, readonly string[]>>) {
     const filters = encodeURIComponent(JSON.stringify(filter));
     const response = yield* read({ method: "GET", path: `${lists[kind]}filters=${filters}` });
@@ -82,9 +84,7 @@ export const makePurgeCandidates = (
       const body = yield* Schema.decodeUnknownEffect(Volumes)(response.body).pipe(
         mapFailures(() => invalid("Invalid volume list.")),
       );
-      return [...new Set((body.Volumes ?? []).map(({ Name }) => Name))].filter(
-        (name) => name !== PODMAN_STORAGE_IDENTITY_VOLUME,
-      );
+      return [...new Set((body.Volumes ?? []).map(({ Name }) => Name))].filter((name) => !isReserved(name));
     }
     const body = yield* Schema.decodeUnknownEffect(Ids)(response.body).pipe(
       mapFailures(() => invalid(`Invalid ${kind} list.`)),
@@ -95,11 +95,7 @@ export const makePurgeCandidates = (
     list(kind, { label: [`${LANDO_DATA_ROOT_LABEL}=${dataRoot}`] }).pipe(
       Effect.map(
         (selected) =>
-          new Set(
-            [...selected, ...receiptRefs[kind]].filter(
-              (ref) => kind !== "volume" || ref !== PODMAN_STORAGE_IDENTITY_VOLUME,
-            ),
-          ),
+          new Set([...selected, ...receiptRefs[kind]].filter((ref) => kind !== "volume" || !isReserved(ref))),
       ),
     );
   const countOutsideScope = Effect.fnUntraced(function* (kind: Kind, candidates: ReadonlySet<string>) {

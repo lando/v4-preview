@@ -118,6 +118,7 @@ export const planVolumeDeletions = Effect.fnUntraced(function* (
         }
         break;
       case "absent":
+      case "reserved":
         break;
     }
   }

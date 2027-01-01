@@ -315,6 +315,8 @@ Restore the original connection to keep using that copy. If the old engine is go
 
 Lando recognizes a Podman engine by its storage, not its address. This covers the managed `lando` runtime, the `podman` provider, and the `docker` provider when it connects to Podman. The marker is an empty volume named `lando-storage-identity-v1` whose labels carry a random id, shared by every Lando installation that uses the store.
 
+If you set `store:` in your Landofile, choose a different name. Lando reserves `lando-storage-identity-v1` on Podman even when the marker is missing or invalid. On a verified Docker Engine, the same name is an ordinary volume name and the usual ownership checks apply, including during purge.
+
 During a fresh start, Lando creates the marker if the store has none. A fresh start is the first authorized activation of something Lando has no earlier record of on that provider, such as the first `lando start` of an app, a `lando restart` or `lando rebuild` that launches it for the first time, a new scratch app, or the first start of the global app. For a user app this happens before `pre-start` hooks and builds run, so the marker can exist even if that start then fails. Inspection and cleanup commands never create it.
 
 You can rename the host or the Podman machine, or reach the same store through another socket path, `DOCKER_HOST` value, or Docker context, and Lando still recognizes your apps. A reset or reinstalled store is a different engine, even at the same socket with the same host name, storage path, and images. Stopping the managed runtime doesn't change its identity. Lando reads the marker once the runtime is up, and `lando stop` on an idle runtime finishes without starting it.

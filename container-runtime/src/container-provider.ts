@@ -30,6 +30,7 @@ import type {
   ServiceSelector,
 } from "@lando/sdk/services";
 import { Effect, type Scope, Stream } from "effect";
+import { requireAppVolumePlan } from "./app-volume-reservation.ts";
 import type { AppliedPlanCacheOptions } from "./applied-plan-cache.ts";
 import type { ProviderDataPlaneOptions } from "./data-plane.ts";
 import { type EngineDataRootResource, makeDataRootResources } from "./data-root-resources.ts";
@@ -203,6 +204,13 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const { appliedState, ctx, dialect, lifecycle, platform, providerId } = options;
   const storage = makeProviderStoragePlacement(options);
   const api = options.api === undefined ? undefined : (storage?.guardApi(options.api) ?? options.api);
+  const reservation = {
+    providerId,
+    api: options.api ?? {},
+    podman: storage !== undefined || (dialect.lifecycle ?? libpodLifecycleDialect).engine === "libpod",
+  };
+  const validateVolumes = (plan: AppPlanBase, operation: string) =>
+    requireAppVolumePlan(reservation, operation, plan);
   const onStorage = <A, E, R>(engine: EngineIdentity | undefined, effect: Effect.Effect<A, E, R>) =>
     engine === undefined || storage === undefined ? effect : storage.bind(engine, effect);
   const apiOptions = api === undefined ? {} : { api };
@@ -229,6 +237,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
 
   const client = {
     providerId,
+    podman: reservation.podman,
     redactor: redactorFor(ctx),
     ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
   };
@@ -331,7 +340,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
   const beforeArtifactWrite =
     lifecycle?.beforeArtifactWrite ?? (<A, E, R>(effect: Effect.Effect<A, E, R>) => effect);
   const unavailable = (operation: string) => notImplementedError(ctx.providerId, operation);
-  const dataRootResources = makeDataRootResources(api ?? {}, ctx);
+  const dataRootResources = makeDataRootResources(api ?? {}, ctx, reservation.podman);
   const narrowDataRootResources = (
     resources: ReadonlyArray<EngineDataRootResource>,
   ): ReadonlyArray<DataRootResource> =>
@@ -463,16 +472,17 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
     ...(storage === undefined
       ? {}
       : appStorageActivationMember((plan, body) =>
-          planState
-            .verifyActivationStorage(plan)
-            .pipe(Effect.flatMap((identity) => onStorage(identity, body))),
+          validateVolumes(plan, "apply").pipe(
+            Effect.andThen(planState.verifyActivationStorage(plan)),
+            Effect.flatMap((identity) => onStorage(identity, body)),
+          ),
         )),
     ...(api === undefined
       ? {}
       : {
           inspectResourceNames: Effect.fn("RuntimeProvider.inspectResourceNames")(
             (query: Parameters<NonNullable<RuntimeProviderShape["inspectResourceNames"]>>[0]) =>
-              inspectEngineResourceNames(api, query, ctx),
+              inspectEngineResourceNames(api, query, ctx, reservation.podman),
           ),
         }),
     buildArtifact: Effect.fn("RuntimeProvider.buildArtifact")(
@@ -533,6 +543,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       witness: Parameters<NonNullable<RuntimeProviderShape["adoptDataRoot"]>>[1],
     ): Effect.fn.Return<void, ProviderError> {
       if (plan.identity?.dataRoot === undefined) return;
+      yield* validateVolumes(plan, "adoptDataRoot");
       const previous = yield* appliedPlans.resolveMutationPlan(plan.id);
       if (previous === undefined || previous.identity?.dataRoot !== undefined) return;
       const engine = yield* planState.verifyStorage({ app: plan.id, plan, previous });
@@ -588,6 +599,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       { reconcile, ...preview }: PreviewApplyOptions,
     ) {
       const physicalPlan = yield* transformPlan(plan);
+      yield* validateVolumes(physicalPlan, "previewApply");
       const recorded = yield* appliedPlans.resolvePlan(plan.id);
       const applied = recorded === undefined ? undefined : yield* transformPlan(recorded);
       return yield* previewBringUp(
@@ -614,6 +626,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       plan: AppPlanBase,
       applyOptions: ApplyOptions,
     ): Effect.fn.Return<ApplyResult, ProviderError> {
+      yield* validateVolumes(plan, "apply");
       const seed = yield* seedBarrierFor(plan, ctx.providerId);
       yield* validateHealthcheckExecution(plan, applyOptions.executeReadinessAttempt);
       yield* validateServiceCreates(plan, dialect.lifecycle ?? libpodLifecycleDialect);
@@ -635,6 +648,8 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
           const previousPhysicalPlan = previous === undefined ? undefined : yield* transformPlan(previous);
           const completion = applyOptions.completionPlan ?? applyOptions.recordedPlan;
           const completionPlan = completion === undefined ? physicalPlan : yield* transformPlan(completion);
+          if (physicalPlan !== plan) yield* validateVolumes(physicalPlan, "apply");
+          if (completionPlan !== physicalPlan) yield* validateVolumes(completionPlan, "apply");
           const supplied = [
             plan,
             ...[applyOptions.completionPlan, applyOptions.recordedPlan].flatMap((candidate) =>
@@ -705,12 +720,17 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
         Effect.gen(function* () {
           const dataPlane = planState.dataPlane;
           if (dataPlane === undefined) return yield* Effect.fail(unavailable("runEphemeralService"));
+          yield* validateVolumes(target.plan, "runEphemeralService");
           if (lifecycle?.prepareApplyPlan !== undefined) yield* lifecycle.prepareApplyPlan(target.plan);
           const engine = storage === undefined ? undefined : yield* verifyAppMutation(target);
           const { spec, create } = yield* onStorage(
             engine,
             prepareEphemeralServiceRun(
-              yield* transformPlan(target.plan),
+              yield* transformPlan(target.plan).pipe(
+                Effect.tap((plan) =>
+                  plan === target.plan ? Effect.void : validateVolumes(plan, "runEphemeralService"),
+                ),
+              ),
               { service: target.service, ...(target.user === undefined ? {} : { user: target.user }) },
               command,
               {

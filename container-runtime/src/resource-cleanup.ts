@@ -40,6 +40,7 @@ export const makeOwnedResourcesCleanup = (input: {
   ) => Effect.Effect<void, ProviderUnavailableError | AppliedStateVersionError>;
   readonly store: ReturnType<typeof makeResourceOwnershipStore>;
   readonly api?: NonNullable<TeardownVolumeRuntime["api"]>;
+  readonly podman?: boolean;
   readonly ctx: ProviderErrorContext;
   readonly endpointNamespace?: string;
   readonly userDataRoot?: string | undefined;

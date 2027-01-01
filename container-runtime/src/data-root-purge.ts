@@ -1,4 +1,4 @@
-import { engineEndpointDisplay } from "@lando/sdk/engine-placement";
+import { engineEndpointDisplay, isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import type { EngineIdentity } from "@lando/sdk/schema";
 import { Cause, Effect, Result } from "effect";
 import { removeRuntimeContainer } from "./container-removal.ts";
@@ -87,7 +87,12 @@ export const preflightDataRootPurge = Effect.fn("DataRootPurge.preflight")(funct
   const { list, listCandidates, countOutsideScope, inspect, owns, shared, coherent } = makePurgeCandidates(
     ownership,
     ctx.providerId,
-    { read, invalid },
+    {
+      read,
+      invalid,
+      reserveMarker:
+        options.storage?.identity === undefined || isPodmanStorageIdentity(options.storage.identity),
+    },
   );
   const imagePurge = makeDataRootPurgeImages(api, ctx, {
     buildStore: options.buildStore,

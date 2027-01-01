@@ -17,6 +17,7 @@ import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
 import { volumeSelectorValue } from "../src/podman/volume-prune.ts";
 import { VOLUME_OWNER_LABEL, VOLUME_SELECTOR_LABEL } from "../src/volume-ownership.ts";
 import { networkPlan } from "./authored-network-fixture.ts";
+import { storageMarkerName } from "./support/fake-engine-assets.ts";
 
 const stores: AppPlan["stores"] = [
   { name: "app-data", kind: "data", scope: "app" },
@@ -117,12 +118,13 @@ test("bring-down reports a class with nothing present as zero even when its flag
   expect(recorded.requests.some((request) => request.startsWith("DELETE"))).toBe(false);
 });
 
-test("selector cleanup removes unplanned app data but not an unplanned shared cache (#2550)", async () => {
+test("#2550 Podman cleanup removes unplanned app data but not a shared cache or the storage marker", async () => {
   const recorded = apiFor({
     labels: true,
     extra: [
       { name: "old-data", scope: "app", kind: "data" },
       { name: "old-cache", scope: "global", kind: "cache" },
+      { name: storageMarkerName, scope: "app", kind: "data" },
     ],
   });
   const result = await Effect.runPromise(
@@ -139,6 +141,7 @@ test("selector cleanup removes unplanned app data but not an unplanned shared ca
   expect(result.volumesRemoved).toEqual({ data: 2, cache: 1 });
   expect(recorded.requests).toContain("DELETE /volumes/old-data");
   expect(recorded.requests).not.toContain("DELETE /volumes/old-cache");
+  expect(recorded.requests.some((request) => request.endsWith(`/volumes/${storageMarkerName}`))).toBe(false);
 });
 
 // Caches created before class ownership carry their first app's coherent ownership pair.

@@ -57,6 +57,8 @@ const fixture = ({
   reachable = true,
   legacy = false,
   reserved = false,
+  reservedProvider = "podman",
+  installationRoot = dataRoot,
   bridgeName = bridge,
 } = {}) => {
   const containers = new Map<string, Readonly<Record<string, string>>>([
@@ -91,7 +93,15 @@ const fixture = ({
   if (reserved)
     volumes.set("lando-storage-identity-v1", {
       ...volumes.get("db"),
+      [LANDO_DATA_ROOT_LABEL]: installationRoot,
+      "dev.lando.provider": reservedProvider,
       "dev.lando.store": "lando-storage-identity-v1",
+      "dev.lando.volume-selector": volumeSelectorValue({
+        providerId: reservedProvider,
+        appId: "web",
+        ownerKey: appIdentityKey("owner", appRoot),
+        volumeClass: "data",
+      }),
     });
   if (legacy) {
     const { [LANDO_DATA_ROOT_LABEL]: _root, ...labels } = appLabels;
@@ -332,6 +342,60 @@ const withInventory = async (run: (opts: typeof options, pluginRoot: string) => 
     await rm(root, { recursive: true, force: true });
   }
 };
+
+test.each(["Docker", "Podman compatibility", "native Podman"] as const)(
+  "purge counts and removes the owned marker-named volume only on true Docker: %s",
+  (engine) =>
+    withInventory(async (opts, pluginRoot) => {
+      const liveDocker = engine === "Docker";
+      const { api, actions } = fixture({
+        reserved: true,
+        installationRoot: opts.dataRoot,
+        reservedProvider: liveDocker ? "docker" : "podman",
+      });
+      const store = makeAppliedPlanStore({ providerId: "docker", layout: "per-app" });
+      const waived =
+        engine === "Podman compatibility"
+          ? dockerEngineIdentity({ ID: "previous-engine" }, opts.endpoint)
+          : undefined;
+      if (waived !== undefined) {
+        const access = { enforce: async () => undefined, verify: async () => undefined };
+        const state = makePluginStateStore(
+          makeStateStore({ privateFileAccess: access }),
+          AbsolutePath.make(pluginRoot),
+          access,
+        );
+        const recorded = { ...plan, engineIdentity: waived };
+        await Effect.runPromise(store.persistAppliedPlan(state, recorded));
+      }
+      const prepared = await Effect.runPromise(
+        preflightRecordedPurge(
+          ctx,
+          { ...opts, ...(waived === undefined ? {} : { forgetEngines: [engineIdentityId(waived)] }) },
+          { list: store.listAppliedPlans, remove: store.removeAppliedPlan },
+          {
+            api: {
+              ...api,
+              info: Effect.succeed(
+                engine === "Docker" ? { ID: "verified-docker" } : { BuildahVersion: "1.40.0" },
+              ),
+            },
+            endpoint: opts.endpoint,
+            dialect: engine === "native Podman" ? "podman" : "docker",
+          },
+        ),
+      );
+      if (prepared.kind !== "reachable") throw new Error("Expected reachable engine");
+      const result = await Effect.runPromise(prepared.sweep());
+      expect(prepared.counts.volume).toBe(liveDocker ? 1 : 0);
+      expect(result).toMatchObject({
+        removed: liveDocker ? ["volume lando-storage-identity-v1", ...tags.map((tag) => `image ${tag}`)] : [],
+        failed: [],
+      });
+      expect(actions.includes("volumes:lando-storage-identity-v1")).toBe(liveDocker);
+      if (waived !== undefined) expect(result.forgotten).toHaveLength(1);
+    }),
+);
 
 const expectInventoryRefusal = async (dataRoot: string) => {
   const api: EngineHttpApi = {

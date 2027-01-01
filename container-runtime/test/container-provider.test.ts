@@ -25,7 +25,12 @@ import {
   assembleContainerRuntimeProvider,
   makeAppliedPlanServiceList,
 } from "../src/container-provider.ts";
-import { libpodLifecycleDialect, libpodPullDialect, libpodWaitDialect } from "../src/dialect.ts";
+import {
+  dockerLifecycleDialect,
+  libpodLifecycleDialect,
+  libpodPullDialect,
+  libpodWaitDialect,
+} from "../src/dialect.ts";
 import type { EngineHttpApi, EngineHttpRequest, ProviderErrorContext } from "../src/engine-api.ts";
 import { networkOwnershipLabels } from "../src/native-ownership.ts";
 import { podmanVolumeCreationLabels } from "../src/podman/bring-up.ts";
@@ -33,6 +38,7 @@ import { makePodmanStorageIdentity } from "../src/podman/storage-identity.ts";
 import { noPlanErrorFactory, withAppStorageActivation } from "../src/provider-assembly.ts";
 import { fixtureHelperOptions } from "./support/exec-supervision.ts";
 import { FakeEngine } from "./support/fake-engine.ts";
+import { storageMarkerName } from "./support/fake-engine-assets.ts";
 
 const providerId = ProviderId.make("test-provider");
 const ctx: ProviderErrorContext = {
@@ -111,6 +117,7 @@ const assemble = (
     readonly events?: unknown[];
     readonly containerHelper?: true;
     readonly virginPodman?: true;
+    readonly dockerCompat?: true;
   } = {},
 ) => {
   const events = overrides.events ?? [];
@@ -134,6 +141,7 @@ const assemble = (
           resolveContainerHelper: fixtureHelperOptions.resolveContainerHelper,
         }),
     dialect: {
+      ...(overrides.dockerCompat === true ? { lifecycle: dockerLifecycleDialect } : {}),
       pull: libpodPullDialect,
       wait: libpodWaitDialect,
       volumeCreationLabels: podmanVolumeCreationLabels,
@@ -165,6 +173,70 @@ const assemble = (
     ...(overrides.serviceOverrides === undefined ? {} : { serviceOverrides: overrides.serviceOverrides }),
   });
 };
+
+test.each([
+  ["activation", true],
+  ["apply", true],
+  ["ephemeral service", true],
+  ["apply", false],
+] as const)(
+  "Podman refuses authored marker storage before initializing it: %s (compatibility=%s)",
+  async (operation, dockerCompat) => {
+    const service = ServiceName.make("web");
+    const plan = {
+      ...makePlan("reserved-app", service),
+      services: {
+        [service]: makeServicePlanFixture({
+          name: service,
+          provider: providerId,
+          mounts:
+            operation === "apply"
+              ? []
+              : [
+                  {
+                    type: "volume",
+                    store: storageMarkerName,
+                    target: PortablePath.make("/data"),
+                    readOnly: true,
+                  },
+                ],
+        }),
+      },
+      ...(operation === "apply"
+        ? { stores: [{ name: storageMarkerName, scope: "app", kind: "data" }] as const }
+        : {}),
+    };
+    const engine = new FakeEngine();
+    engine.assets.storageIdentity = undefined;
+    const { operations } = assemble(
+      { request: (input) => engine.request(input).pipe(Effect.orDie) },
+      { virginPodman: true, ...(dockerCompat ? { dockerCompat: true } : {}) },
+    );
+    const action = () => {
+      switch (operation) {
+        case "activation":
+          return withAppStorageActivation(operations, plan, Effect.void);
+        case "apply":
+          return operations.apply(plan, { reconcile: false }).pipe(Effect.asVoid);
+        case "ephemeral service":
+          return Effect.scoped(
+            Stream.runDrain(
+              operations.runEphemeralService({ app: plan.id, service, plan }, { command: ["true"] }),
+            ),
+          );
+        default:
+          return operation satisfies never;
+      }
+    };
+    const result = await Effect.runPromise(action().pipe(Effect.result));
+    expect(result).toMatchObject({
+      _tag: "Failure",
+      failure: { _tag: "VolumeOperationError", store: storageMarkerName },
+    });
+    expect(engine.httpRequests.filter(({ method }) => method !== "GET")).toEqual([]);
+    expect(engine.assets.storageIdentity).toBeUndefined();
+  },
+);
 
 describe("assembleContainerRuntimeProvider", () => {
   test("wires inspectResourceNames when an engine API is present and omits it when absent", async () => {

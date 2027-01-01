@@ -3,7 +3,7 @@ import { VolumeOperationError } from "@lando/sdk/errors";
 import { AbsolutePath, type AppId, type PortablePath, VolumeIdentity } from "@lando/sdk/schema";
 import type { ExecResult, ProviderError } from "@lando/sdk/services";
 import { Effect, Schema } from "effect";
-import type { DataPlaneApiClient } from "./data-plane.ts";
+import { type VolumeReservationRuntime, requireAppVolume } from "./app-volume-reservation.ts";
 import { dockerEngineIdentity, isPodmanCompat } from "./engine-identity.ts";
 import { VOLUME_INSTANCE_LABEL, VOLUME_OWNER_LABEL } from "./labels.ts";
 import { makePodmanStorageIdentity } from "./podman/storage-identity.ts";
@@ -28,9 +28,7 @@ export interface VolumeAdoptionTarget extends MountedVolumeTarget {
   readonly ownerRoot: AbsolutePath;
 }
 
-export interface VolumeObservationProvider {
-  readonly providerId: string;
-  readonly api: DataPlaneApiClient;
+export interface VolumeObservationProvider extends VolumeReservationRuntime {
   readonly endpointNamespace?: string;
   readonly runWitness?: (
     target: MountedVolumeTarget,
@@ -129,6 +127,7 @@ const supportsWitness = (volume: NativeVolume) =>
 
 export const resolveNativeVolumeIdentity = Effect.fn("RuntimeProvider.resolveNativeVolumeIdentity")(
   function* (provider: VolumeObservationProvider, volume: NativeVolume, witnessTarget?: WitnessTarget) {
+    yield* requireAppVolume(provider, "observeVolume", volume.Name);
     const generation = volume.Labels?.[VOLUME_INSTANCE_LABEL];
     const ownerRoot = volume.Labels?.[VOLUME_OWNER_LABEL];
     if (generation !== undefined && ownerRoot !== undefined) {

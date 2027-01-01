@@ -22,6 +22,7 @@ import {
   type ServiceRuntimeInfo,
 } from "@lando/sdk/services";
 import { Effect, Option } from "effect";
+import { priorAppVolumes } from "./app-volume-reservation.ts";
 import { type AppliedPlanCacheOptions, makeAppliedPlanCache } from "./applied-plan-cache.ts";
 import { adoptLegacyDataRoot, judgeLegacyDataRoot } from "./data-root-adoption.ts";
 import { refuseOtherAppsResources } from "./foreign-owner.ts";
@@ -131,6 +132,11 @@ const makeOwnership = (
   storeFor: ReturnType<typeof makeOwnershipStore>,
 ) => {
   const store = storeFor();
+  const reservation = {
+    providerId: options.ctx.providerId,
+    api: options.api ?? {},
+    podman: options.podman === true,
+  };
   const receiptsAt = (root: AppPlanBase["root"], engine?: EngineIdentity) =>
     storeFor(engine)
       .loadOwned(root)
@@ -147,7 +153,7 @@ const makeOwnership = (
   ) {
     const api = options.api;
     if (api?.request === undefined) return;
-    yield* adoptLegacyDataRoot(plan, previous, {
+    yield* adoptLegacyDataRoot(plan, yield* priorAppVolumes(reservation, previous), {
       request: api.request,
       store: storeFor(engine),
       volumeWitness: (name) =>
@@ -174,7 +180,10 @@ const makeOwnership = (
     const recorded = yield* receiptsFor(plan, engine);
     const request = options.api?.request;
     if (request === undefined) return recorded;
-    const adoption = yield* judgeLegacyDataRoot(plan, previous, { request, store: storeFor(engine) });
+    const adoption = yield* judgeLegacyDataRoot(plan, yield* priorAppVolumes(reservation, previous), {
+      request,
+      store: storeFor(engine),
+    });
     // Only a launch can compare a volume with the generation Lando initialized.
     const adopted = adoption?.batch.receipts.filter(({ kind }) => kind !== "volume") ?? [];
     return [...recorded, ...adopted];
@@ -227,7 +236,7 @@ const makeOwnership = (
       }
       const engine = yield* store.prepare(
         plan,
-        previous,
+        yield* priorAppVolumes(reservation, previous),
         storage === undefined
           ? undefined
           : (inventory) => storage.forApply(previousRecord, inventory?.groups ?? [], supplied),
@@ -275,6 +284,7 @@ const makeProviderBringDown =
       const containerRuntime = {
         adoptionReceipts: yield* ownership.receiptsFor(plan, request.engine),
         ctx: options.ctx,
+        ...(options.podman === undefined ? {} : { podman: options.podman }),
         ...(recordedPlan === undefined ? {} : { recordedPlan }),
         ...(runtime.api === undefined ? {} : { api: runtime.api }),
         ...(runtime.dialect === undefined ? {} : { dialect: runtime.dialect }),
@@ -444,6 +454,7 @@ const makeProviderResources = (
               ),
       store: store(engine),
       ctx: options.ctx,
+      ...(options.podman === undefined ? {} : { podman: options.podman }),
       ...(options.endpointNamespace === undefined ? {} : { endpointNamespace: options.endpointNamespace }),
       ...(options.api === undefined ? {} : { api: options.api }),
     });
@@ -468,6 +479,7 @@ const makeProviderResources = (
       : {
           dataPlane: makeProviderDataPlane({
             providerId: options.ctx.providerId,
+            ...(options.podman === undefined ? {} : { podman: options.podman }),
             ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
             api: options.api,
             capabilities: options.capabilities,
