@@ -1379,7 +1379,13 @@ fixture("a copy at the destination cannot authorize clearing the stranded origin
   expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
 });
 
-for (const conflict of ["unmarked", "copy", "two folders", "changed pointer"] as const) {
+for (const conflict of [
+  "unmarked",
+  "copy",
+  "copied registration",
+  "two folders",
+  "changed pointer",
+] as const) {
   fixture(`does not restore a build folder with uncertain ownership: ${conflict}`, async (ctx) => {
     const { root, host, run, parent } = ctx;
     const { path, input } = await prepareRemoval(ctx);
@@ -1390,6 +1396,12 @@ for (const conflict of ["unmarked", "copy", "two folders", "changed pointer"] as
       const parked = join(parent, "original");
       await rename(build, parked);
       await fs.cp(parked, build, { recursive: true });
+    }
+    if (conflict === "copied registration") {
+      const admin = join(root, ".git", "worktrees", "target");
+      const parked = join(parent, "original-registration");
+      await rename(admin, parked);
+      await fs.cp(parked, admin, { recursive: true });
     }
     if (conflict === "two folders") await mkdir(removalFolder(path, root));
     if (conflict === "changed pointer") await writeFile(join(build, ".git"), "gitdir: /elsewhere\n");

@@ -1,5 +1,5 @@
 import { readdir, realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { mapFailures } from "@lando/sdk/command-result";
 import { isErrnoCode } from "@lando/sdk/errno";
 import { AppWorktreeError } from "@lando/sdk/errors";
@@ -488,7 +488,9 @@ const matchesBuild = Effect.fnUntraced(function* (tree: GitWorktree, commonDir: 
   if (!samePath(dirname(admin), join(commonDir, "worktrees")) || !(yield* canonical(admin))) return false;
   const backlink = yield* readSmallText(join(admin, "gitdir"));
   if (!backlink || !samePath(resolve(admin, backlink), join(tree.path, ".git"))) return false;
-  const files = yield* incarnationFiles({ ...tree, path: build }, admin);
+  // The marker includes the admin path from Git's --absolute-git-dir. On Windows
+  // resolve() uses backslashes, while Git spells the same path with slashes.
+  const files = yield* incarnationFiles({ ...tree, path: build }, admin.replaceAll(sep, "/"));
   if (!files) return false;
   const marker = join(admin, removalMarker(tree, files));
   const proof = yield* gitFs(() => optionalStat(marker), "Could not check the worktree removal record.");
