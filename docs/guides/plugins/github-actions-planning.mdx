@@ -625,6 +625,11 @@ and `continueOnError`. A field that depends on runtime facts is
 `{ "status": "runtime", "depends": [...], "references": [...] }`, and the leg
 stays in the report.
 
+The planner counts up to 256 job combinations across the workflow before
+applying matrix exclusions. For example, two axes with 17 values each produce
+289 combinations. If you see `matrix-limit`, reduce the number of values on
+an axis. Adding more `exclude` rules won't reduce that count.
+
 Only the `github` facts the event supplies are known: `event_name`, the ref
 fields when you pass a ref, `base_ref`, `event.action`, `event.inputs`,
 `event.schedule`, and the payload you pass. Outside pull requests, `head_ref`

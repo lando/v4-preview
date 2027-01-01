@@ -4,8 +4,51 @@ import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/in
 import type { LanguageSource } from "../language/errors.ts";
 import type { ParsedWorkflowLanguage } from "../language/parse.ts";
 import { tokenSource } from "../language/template.ts";
-import { type FeatureId, unsupportedFeatures } from "./compatibility.ts";
+import { type FeatureId, jobLimits, unsupportedFeatures } from "./compatibility.ts";
+import { validateJobGraph } from "./graph.ts";
+import { classifyCondition, expandJob } from "./job-evaluation.ts";
 import { jobMapping } from "./job-fields.ts";
+
+// Register fields together when they must be evaluated in one pass. Static intent and
+// scheduling share the evaluators. Only scheduling consumes external output facts.
+export const jobRegistry = {
+  graph: { fields: ["jobs.needs"], evaluate: validateJobGraph, limits: jobLimits.graph },
+  condition: { fields: ["jobs.if"], evaluate: classifyCondition },
+  expansion: {
+    fields: [
+      "strategy.matrix",
+      "strategy.max-parallel",
+      "strategy.fail-fast",
+      "jobs.name",
+      "jobs.runs-on",
+      "jobs.timeout-minutes",
+      "jobs.continue-on-error",
+    ],
+    evaluate: expandJob,
+    limits: jobLimits.expansion,
+  },
+  outputs: {
+    fields: ["jobs.outputs"],
+    withinLimits: (outputs: Readonly<Record<string, string>>) => {
+      const limits = jobLimits.outputs;
+      const entries = Object.entries(outputs);
+      if (entries.length > limits.names) return false;
+      let total = 0;
+      for (const [key, value] of entries) {
+        if (key.length > limits.nameLength || typeof value !== "string" || value.length > limits.valueLength)
+          return false;
+        total += value.length;
+      }
+      return total <= limits.totalLength;
+    },
+    evaluate: (outputs: TemplateToken | undefined) =>
+      ({
+        outputNames:
+          outputs !== undefined && isMapping(outputs) ? [...outputs].map((pair) => pair.key.toString()) : [],
+        outputResolution: outputs === undefined ? "absent" : "external-job-facts-required",
+      }) as const,
+  },
+} as const;
 
 export type FeatureScope = "workflow" | "job" | "step";
 export interface FeatureSubject {
