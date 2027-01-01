@@ -541,13 +541,13 @@
       "schemes?:ReadonlyArray<string>"
     ],
     "ServiceReadiness": [
-      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError|HostApprovalRequiredError>"
+      "wait:(options:{ readonly provider:RuntimeProviderShape;readonly plan:AppPlanBase;readonly services:ReadonlyArray<ServiceName>;}) => Effect.Effect<void,ServiceNotReadyError|HealthcheckTargetUnsupportedError|HostApprovalRequiredError|ExecutionPolicyError|ExecutionSessionClosedError>"
     ],
     "ShellRunner": [
-      "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",
-      "interactive:(spec:ShellInteractiveSpec) => Effect.Effect<ShellInteractiveResult,ShellExecError>",
-      "run:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError>",
-      "runScript:(path:string,options?:ShellScriptOptions) => Effect.Effect<ProcessResult,ShellExecError>"
+      "exec:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>",
+      "interactive:(spec:ShellInteractiveSpec) => Effect.Effect<ShellInteractiveResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>",
+      "run:(command:string,options?:ShellCommandOptions) => Effect.Effect<ProcessResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>",
+      "runScript:(path:string,options?:ShellScriptOptions) => Effect.Effect<ProcessResult,ShellExecError|ExecutionPolicyError|ExecutionSessionClosedError>"
     ],
     "SshService": [
       "getAgentSocket:(appId:AppId) => Effect.Effect<SshAgentSocket,SshError>",

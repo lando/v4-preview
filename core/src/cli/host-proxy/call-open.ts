@@ -44,7 +44,7 @@ export const hostProxyOpenResponse = Effect.fn("HostProxy.openResponse")(functio
     code:
       failure._tag === "HostProxyOpenUrlSchemeError"
         ? ("scheme-not-allowed" as const)
-        : failure._tag === "HostProxyOpenPathError"
+        : failure._tag === "HostProxyOpenPathError" || failure._tag === "ExecutionPolicyError"
           ? ("command-not-allowed" as const)
           : ("internal" as const),
     message: redactor.redactString(failure.message),

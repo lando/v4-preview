@@ -3,11 +3,11 @@ import { type Stats, constants } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { openHostTarget } from "@lando/engine/services/host-opener";
+import { openHostTarget, requireUnmanagedHostOpen } from "@lando/engine/services/host-opener";
 import { ensurePrivateDirectoryChain, freezePrivateWritePath } from "@lando/paths/private-write";
 import { mapFailures } from "@lando/sdk/command-result";
 import { sha256Hex } from "@lando/sdk/digest";
-import { isErrnoCode } from "@lando/sdk/errors";
+import { ExecutionPolicyError, isErrnoCode } from "@lando/sdk/errors";
 import { PathsService, type ProcessRunner } from "@lando/sdk/services";
 import { writeFileAtomicScoped } from "@lando/state-store/atomic";
 import {
@@ -32,7 +32,11 @@ export class WebReportError extends Schema.TaggedError<WebReportError>()("WebRep
 
 type WebReport = {
   readonly path: string;
-  readonly open: Effect.Effect<void, WebReportError, ProcessRunner | PrivateFileAccessService>;
+  readonly open: Effect.Effect<
+    void,
+    WebReportError | ExecutionPolicyError,
+    ProcessRunner | PrivateFileAccessService
+  >;
   readonly replace: (html: string) => Effect.Effect<void, WebReportError, PrivateFileAccessService>;
 };
 
@@ -255,17 +259,21 @@ export const createWebReport = Effect.fn("WebReport.create")(function* (
   return {
     path,
     replace: (body) => publish(body, false),
-    open: PrivateFileAccessService.use((access) =>
-      Effect.tryPromise({ try: () => checkReport(access), catch: storageErrorFrom }),
-    ).pipe(
+    open: requireUnmanagedHostOpen.pipe(
+      Effect.andThen(
+        PrivateFileAccessService.use((access) =>
+          Effect.tryPromise({ try: () => checkReport(access), catch: storageErrorFrom }),
+        ),
+      ),
       Effect.andThen(
         openHostTarget(pathToFileURL(path).href).pipe(
-          mapFailures(
-            (error) =>
-              new WebReportError({
-                message: "Could not open the private web report.",
-                remediation: error.remediation,
-              }),
+          mapFailures((error) =>
+            error instanceof ExecutionPolicyError
+              ? error
+              : new WebReportError({
+                  message: "Could not open the private web report.",
+                  remediation: error.remediation,
+                }),
           ),
         ),
       ),
