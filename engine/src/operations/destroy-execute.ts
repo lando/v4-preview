@@ -13,6 +13,7 @@ import { executeLockedTeardown } from "./destroy-execute-locked.ts";
 import { prepareDestroyFileSync } from "./destroy-file-sync.ts";
 import { type TeardownPlan, planUserTeardown, uniqueDestroyRefs } from "./destroy-plan.ts";
 import { missingDestroyRoots, recordedDestroyRoots, withDestroyRoots } from "./destroy-resolution.ts";
+import { forgetScopedAppliedTeardown } from "./forget-applied-record.ts";
 import type { RootRecovery } from "./missing-root-recovery.ts";
 import { type RetirementReceipt, prepareSupersededRealizations } from "./superseded-realizations.ts";
 
@@ -38,7 +39,13 @@ export const executeTeardown = Effect.fn("AppOperation.executeTeardown")(functio
       cachePolicy: cachePolicyForTeardown(plan.options),
       body: () => executeLockedTeardown(plan),
     });
-  });
+  }).pipe(
+    Effect.flatMap(({ result, retainManagedScope }) =>
+      plan.managedOwner !== undefined && !retainManagedScope
+        ? Effect.as(plan.managedOwner.close, result)
+        : Effect.succeed(result),
+    ),
+  );
   const refs =
     plan.refs.length === 0 ? [{ kind: "user" as const, id: plan.name, root: plan.root }] : plan.refs;
   return yield* [...refs]
@@ -49,7 +56,10 @@ export const executeTeardown = Effect.fn("AppOperation.executeTeardown")(functio
 export const runTeardown = Effect.fnUntraced(function* <E, R>(
   resolution: TeardownResolution,
   options: DestroyAppOptions,
-  request: Parameters<typeof planUserTeardown<E, R>>[2] & { readonly recovery?: RootRecovery },
+  request: Parameters<typeof planUserTeardown<E, R>>[2] & {
+    readonly recovery?: RootRecovery;
+    readonly managedOwner?: TeardownPlan["managedOwner"];
+  },
 ) {
   const root = resolution.kind === "applied" ? resolution.target.root : resolution.root;
   const id =
@@ -64,8 +74,17 @@ export const runTeardown = Effect.fnUntraced(function* <E, R>(
     { id: id ?? root, root, kind: resolution.kind === "applied" ? resolution.target.app.kind : "user" },
     Effect.gen(function* () {
       let retire: Effect.Effect<RetirementReceipt | undefined, DestroyAppError> | undefined;
-      if (resolution.kind === "applied" && request.byRoot === undefined)
-        yield* validateResolvedAppTarget(resolution.target);
+      if (resolution.kind === "applied") {
+        if (request.byRoot === undefined) yield* validateResolvedAppTarget(resolution.target);
+        if (request.recovery === undefined) {
+          const forgotten = yield* forgetScopedAppliedTeardown(
+            resolution.target,
+            options,
+            request.managedOwner,
+          );
+          if (forgotten !== undefined) return forgotten;
+        }
+      }
       if (resolution.kind === "applied" && resolution.target.app.kind === "user") {
         const desired = resolution.target;
         const placement = yield* resolveAppPlacement(
@@ -82,7 +101,7 @@ export const runTeardown = Effect.fnUntraced(function* <E, R>(
             id: placement.plan?.id ?? placement.superseded[0]?.id ?? target.app.id,
           });
           const provider = yield* registry.select(placement.plan ?? placement.superseded[0] ?? target.plan);
-          yield* prepareDestroyFileSync(target, provider);
+          yield* prepareDestroyFileSync(target, provider, placement.plan);
           retire = yield* prepareSupersededRealizations(target, placement.superseded, {
             provider,
             volumes: options.volumes === true,
@@ -93,9 +112,10 @@ export const runTeardown = Effect.fnUntraced(function* <E, R>(
       }
       const plan = yield* planUserTeardown(resolution, options, request);
       // Backup identities belong in the event bracket, never in the evidence for engine teardown.
-      const { recovery } = request;
+      const { recovery, managedOwner } = request;
       return yield* executeTeardown({
         ...plan,
+        ...(managedOwner === undefined ? {} : { managedOwner }),
         ...(retire === undefined ? {} : { retire }),
         ...(recovery === undefined
           ? {}

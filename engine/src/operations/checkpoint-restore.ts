@@ -10,6 +10,7 @@ import {
 } from "@lando/sdk/schema";
 import { DataMover, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { Effect, Exit } from "effect";
+import { requireOwningEngine } from "../providers/app-placement.ts";
 import { type DatabaseCapture, captureCheckpoint, prepareCheckpointCapture } from "./checkpoint-capture.ts";
 import { type CheckpointTarget, desiredCheckpointPlan, withCheckpointVolumes } from "./checkpoint-context.ts";
 import { assertQuietCheckpointVolumes } from "./checkpoint-observation.ts";
@@ -59,6 +60,8 @@ export const restoreCheckpoint = Effect.fn("AppCheckpoint.restoreMembers")(funct
   const mover = yield* DataMover;
   return yield* withCheckpointVolumes(target, { stores, inventory }, (locked) =>
     Effect.gen(function* () {
+      if (approved === undefined) yield* requireOwningEngine(provider, "user", [plan]);
+      else yield* requireApprovedRestore(approved, checkpoint.id, target, stores);
       const admitted = yield* Effect.forEach(selection, ({ member, store }) =>
         Effect.gen(function* () {
           const snapshot = snapshots.get(member.handle);

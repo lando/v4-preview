@@ -4,6 +4,7 @@ import { FakeEngineContractError } from "./fake-engine-state.ts";
 
 export type Operation =
   | "engine.info"
+  | "storage.identity"
   | "container.create"
   | "container.start"
   | "container.wait"
@@ -78,6 +79,9 @@ export const route = (input: DataPlaneHttpRequest) => {
       break;
     case "POST volumes create":
       operation = "volume.create";
+      break;
+    case "GET volumes lando-storage-identity-v1":
+      operation = "storage.identity";
       break;
     case "GET volumes ":
       operation = "volume.list";

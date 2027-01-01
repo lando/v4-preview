@@ -59,6 +59,7 @@ const noOp: BringDownOutcome = { kind: "stopped", containers: [], shutdownObserv
 
 const provider = (adoptDataRoot?: RuntimeProviderShape["adoptDataRoot"]): RuntimeProviderShape => ({
   ...TestRuntimeProvider,
+  id: ownership.providerId,
   ...(adoptDataRoot === undefined ? {} : { adoptDataRoot }),
   bringDown: () => Effect.succeed(noOp),
 });

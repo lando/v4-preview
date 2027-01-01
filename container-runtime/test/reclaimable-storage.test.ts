@@ -389,6 +389,24 @@ test("snapshot-labeled images are excluded from inventory and refused at removal
   ).toBe(false);
 });
 
+test("reserved storage identity metadata cannot be removed as an anonymous volume", async () => {
+  const marker = "lando-storage-identity-v1";
+  const { api, volumes } = makeEngine({
+    volumes: [
+      { Name: marker, Anonymous: true },
+      { Name: "anonymous", Anonymous: true },
+    ],
+  });
+  const outcomes = await Effect.runPromise(
+    removePodmanReclaimableStorage(api, ctx, [
+      { kind: "anonymous-volume", id: marker, name: marker },
+      { kind: "anonymous-volume", id: "anonymous", name: "anonymous" },
+    ]),
+  );
+  expect(outcomes.map(({ outcome }) => outcome)).toEqual(["changed", "removed"]);
+  expect([...volumes.keys()]).toEqual([marker]);
+});
+
 test("a batch removal returns the volume outcome and the failed image outcome", async () => {
   const engine = makeEngine({
     volumes: [{ Name: "anon", Anonymous: true }],

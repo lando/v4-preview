@@ -10,12 +10,7 @@ import {
   isDownRunStatus,
   isIdleRunStatus,
 } from "@lando/sdk/schema";
-import {
-  EventService,
-  RuntimeProviderRegistry,
-  type RuntimeProviderShape,
-  type ServiceRuntimeInfo,
-} from "@lando/sdk/services";
+import { EventService, type RuntimeProviderShape, type ServiceRuntimeInfo } from "@lando/sdk/services";
 import { DateTime, Effect } from "effect";
 
 import { routerEnabled } from "../config/router-config.ts";
@@ -139,8 +134,10 @@ export const prepareSelectedStopReconciliation = Effect.fnUntraced(function* (
     Object.keys(plan.services).filter((name) => !absentServices.has(name) && !selected.has(name)),
   );
   const fileSync = yield* preflightSelectedStopFileSync(plan, app, selected, absentServices, provider);
+  const checkStorage = fileSync.storage?.check ?? Effect.void;
   const keptRunning = new Set([...remaining].filter((name) => up.has(name)));
   const reconcile = Effect.gen(function* () {
+    yield* checkStorage;
     if (routerEnabled(plan) && plan.routes.some((route) => selected.has(String(route.service)))) {
       yield* republishRetainedRoutes(
         plan.routes.filter((route) => keptRunning.has(String(route.service))),
@@ -157,25 +154,30 @@ export const prepareSelectedStopReconciliation = Effect.fnUntraced(function* (
     yield* retireUnusedGpgAgentWorker(remainingPlan, app, { forward: true }, "stop");
     yield* retireUnusedHostProxyWorker(remainingPlan, app, provider.capabilities, "stop");
   });
-  return { up, keptRunning, reconcile };
+  return { up, keptRunning, checkStorage, reconcile };
 });
 
 /**
  * Stop only the validated selected services' containers and keep them, leftovers first because a
  * recorded service never depends on one. Sibling containers, named volumes, networking, and applied
- * state stay. `applied` says whether the target has an applied record.
+ * state stay. The caller resolved the owning provider and observed its status before validation.
  */
 export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(function* (
   services: ReadonlyArray<ServiceName>,
   target: ResolvedAppTarget,
-  applied: boolean,
+  {
+    applied,
+    provider,
+    runtimeState,
+  }: {
+    readonly applied: boolean;
+    readonly provider: RuntimeProviderShape;
+    readonly runtimeState: NonNullable<StopAppResult["runtimeState"]>;
+  },
 ) {
   const events = yield* EventService;
   const { plan, app: ref } = target;
   const selected = new Set(services.map(String));
-  const registry = yield* RuntimeProviderRegistry;
-  const provider = yield* registry.select(plan);
-  const runtimeState = (yield* provider.getStatus).state;
   const unchanged: StopAppResult = {
     app: plan.name,
     outcome: "unchanged",
@@ -227,6 +229,7 @@ export const stopSelectedAppServices = Effect.fn("AppOperation.stopSelection")(f
         timestamp: DateTime.nowUnsafe(),
       }),
     );
+    yield* stop.checkStorage;
     for (const container of live) {
       const { shutdownObservations, ...receipt } = yield* provider.bringDownObserved(container, "stop");
       observationSources.push(shutdownObservations);

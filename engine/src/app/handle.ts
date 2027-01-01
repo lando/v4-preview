@@ -72,7 +72,7 @@ export const makeAppHandle = (
             onStopped: lifecycle.replaceCurrent(scope),
             resume: {
               scope: resumeScope,
-              beforeStart: current === undefined ? lifecycle.replaceCurrent(resumeScope) : Effect.void,
+              beforeStart: current === undefined ? lifecycle.activate(resumeScope) : Effect.void,
             },
           }),
         );
@@ -94,14 +94,26 @@ export const makeAppHandle = (
       }
       if (options?.detached === true) {
         return yield* ops
-          .startApp(options, target, undefined, { beforeStart: lifecycle.closeCurrent })
+          .startApp(options, target, undefined, { beforeStart: lifecycle.closeManaged })
           .pipe(provide);
       }
-      return yield* withStagedScope(lifecycle, (scope) =>
-        ops
-          .startApp(options, target, { scope }, { beforeStart: lifecycle.replaceCurrent(scope) })
-          .pipe(provide),
-      );
+      return yield* withStagedScope(lifecycle, (scope) => {
+        const activate = lifecycle.activate(scope);
+        return ops
+          .startApp(
+            options,
+            target,
+            {
+              scope,
+              resume: {
+                scope: current ?? scope,
+                beforeStart: current === undefined ? activate : Effect.void,
+              },
+            },
+            { beforeStart: options?.reconcile === true ? lifecycle.replaceCurrent(scope) : activate },
+          )
+          .pipe(provide);
+      });
     }, lifecycle.serialize),
     // A selected stop leaves the managed scope open: running siblings still hold its workers and sessions.
     stop: (options?: StopAppOptions) =>
@@ -110,7 +122,7 @@ export const makeAppHandle = (
           .stopApp(
             options,
             target,
-            requestedStopServices(options) === undefined ? lifecycle.closeCurrent : undefined,
+            requestedStopServices(options) === undefined ? lifecycle.closeManaged : undefined,
           )
           .pipe(provide),
       ),
@@ -130,7 +142,7 @@ export const makeAppHandle = (
           Effect.gen(function* () {
             const current = yield* lifecycle.current;
             const staged = current ?? (yield* lifecycle.stageFresh);
-            if (current === undefined) yield* lifecycle.replaceCurrent(staged);
+            if (current === undefined) yield* lifecycle.activate(staged);
             return staged;
           }),
         );
@@ -139,7 +151,7 @@ export const makeAppHandle = (
       return yield* withReplacement((managed) => ops.rebuildApp(options, target, managed).pipe(provide));
     }, lifecycle.serialize),
     destroy: (options?: DestroyAppOptions) =>
-      lifecycle.serialize(ops.destroyApp(options, target, lifecycle.closeCurrent).pipe(provide)),
+      lifecycle.serialize(ops.destroyApp(options, target, lifecycle.destroyScope).pipe(provide)),
     info: Effect.fn("App.info")((options?: InfoAppOptions) => ops.infoApp(options, target).pipe(provide)),
     exec: (options: ExecAppOptions) =>
       authorizeService({ kind: "handle", handle, target }).pipe(
@@ -207,7 +219,7 @@ export const makeAppHandle = (
           return yield* ops.resetAppStorage(options, target, { scope: current }).pipe(provide);
         return yield* withStagedScope(lifecycle, (scope) =>
           Effect.gen(function* () {
-            const beforeStart = yield* Effect.cached(lifecycle.replaceCurrent(scope));
+            const beforeStart = yield* Effect.cached(lifecycle.activate(scope));
             return yield* ops
               .resetAppStorage(options, target, { scope, resume: { scope, beforeStart } }, { beforeStart })
               .pipe(provide);

@@ -120,9 +120,10 @@ export const withCheckpointTarget = Effect.fn("AppCheckpoint.withTarget")(functi
     });
   const resolved = yield* appliedStateTarget(plan);
   const selected = yield* registry.select(plan);
-  yield* requireOwningEngine(selected, resolved.app.kind, [plan]);
+  yield* requireOwningEngine(selected, resolved.app.kind, [plan], "before-preparation");
   yield* requireOrdinarySuspensionPlan(plan);
   const provider = yield* prepareProvider(selected);
+  yield* requireOwningEngine(provider, resolved.app.kind, [plan]);
   if (verifySeed !== undefined) yield* verifySeed(plan, provider);
   yield* requireOrdinarySuspensionRuntime({ plan, provider });
   return yield* withResolvedCwd(

@@ -233,10 +233,9 @@ export const globalTeardownHarness = async (
       }),
   };
   const fileSystem = await Effect.runPromise(FileSystem.pipe(Effect.provide(BunFileSystem.layer)));
-  const router = RouterService.of({
-    ...makeTestRouterService(),
-    stop: Effect.die("Global lifecycle must not stop the shared router"),
-    removeRoutes: Effect.fnUntraced(function* (owner) {
+  const routerAt = (routeRoot: AbsolutePath) => {
+    const removeRoutes = Effect.fnUntraced(function* (owner: AppRouteOwner) {
+      routeRoots.push(routeRoot);
       calls.push("removeRoutes");
       routeOwners.push(owner);
       if (input.routeFailure)
@@ -247,8 +246,15 @@ export const globalTeardownHarness = async (
             remediation: "Repair the test router and retry.",
           }),
         );
-    }),
-  });
+    });
+    return RouterService.of({
+      ...makeTestRouterService(),
+      stop: Effect.die("Global lifecycle must not stop the shared router"),
+      removeRoutes,
+      removeRouteFiles: removeRoutes,
+    });
+  };
+  const router = routerAt(root);
   const routerLayer = Layer.effect(
     RouterService,
     Effect.gen(function* () {
@@ -264,13 +270,7 @@ export const globalTeardownHarness = async (
         ),
       )).root;
       builtRoots.push(capturedRoot);
-      return RouterService.of({
-        ...router,
-        removeRoutes: (owner) => {
-          routeRoots.push(capturedRoot);
-          return router.removeRoutes(owner);
-        },
-      });
+      return routerAt(capturedRoot);
     }),
   );
   const layer = Layer.mergeAll(
@@ -342,13 +342,7 @@ export const globalTeardownHarness = async (
         },
       }),
     ),
-    Layer.succeed(RouterService, {
-      ...router,
-      removeRoutes: (owner) => {
-        routeRoots.push(root);
-        return router.removeRoutes(owner);
-      },
-    }),
+    Layer.succeed(RouterService, router),
     Layer.succeed(
       EventService,
       EventService.of({

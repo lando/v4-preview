@@ -30,7 +30,7 @@ test.each(["destroy", "observed"] as const)(
         platform: "linux",
         env: {},
         dockerApi: {
-          info: Effect.succeed({}),
+          info: Effect.succeed({ ID: "fixture-docker" }),
           request: (input) => {
             calls.push(input);
             if (input.path.startsWith("/containers/json?"))

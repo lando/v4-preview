@@ -1,4 +1,6 @@
 import { afterEach, expect, onTestFinished, spyOn, test } from "bun:test";
+import { join } from "node:path";
+import { sqliteSnapshotStore } from "@lando/data-mover/snapshot-paths";
 import { makeTestDataMover } from "@lando/data-mover/testing";
 import { makeLandoPaths } from "@lando/paths";
 import { ServiceNotFoundError, appliedStateVersionError } from "@lando/sdk/errors";
@@ -7,9 +9,12 @@ import {
   AppId,
   type AppPlan,
   NamedLandofile,
+  PortablePath,
   ProviderId,
   ServiceName,
+  SnapshotInfo,
   appliedPlanRecord,
+  planAppIdentity,
 } from "@lando/sdk/schema";
 import {
   CommandConfirmation,
@@ -31,14 +36,26 @@ import {
 } from "@lando/sdk/test";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
-import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
+import { DateTime, Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect";
 import { runDbCommand } from "../src/command-runtime.ts";
 import { cleanupSqlTestDeps, makeSqlTestDeps } from "./support/fakes.ts";
 
 afterEach(cleanupSqlTestDeps);
 
-test.each(["readiness", "protected receipt", "foreign engine"] as const)(
-  "SQLite command authorizes runtime work through %s",
+const scenarios = [
+  "readiness",
+  "protected receipt",
+  "foreign engine",
+  "idle foreign engine",
+  "idle export",
+  "idle foreign export",
+  "idle catalog list",
+  "idle prune preview",
+  "idle prune apply",
+] as const;
+
+test.each(scenarios)(
+  "SQLite command authorizes runtime work through %s without using an unverified storage engine",
   async (scenario) => {
     const f = makeSqlTestDeps({ password: "secret" });
     const service = ServiceName.make("database");
@@ -65,14 +82,45 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
           provider: providerId,
           sqlite: { path: "db.sqlite" },
           artifact: { kind: "ref", ref: "php:8.3" },
+          mounts: [
+            {
+              type: "bind",
+              source: AbsolutePath.make(f.root),
+              target: PortablePath.make("/app"),
+              readOnly: false,
+              role: "app",
+              realization: "accelerated",
+            },
+          ],
         }),
       },
     });
-    const engine = (host: string) => ({ fingerprint: host, endpoint: `unix:///${host}/podman.sock` });
+    const engine = (marker: "a" | "b") => ({
+      fingerprint: `podman-storage-v1:${marker.repeat(64)}`,
+      endpoint: "unix:///managed/podman.sock",
+    });
+    const idle = scenario.startsWith("idle ");
+    const foreign =
+      scenario === "foreign engine" ||
+      scenario === "idle foreign engine" ||
+      scenario === "idle foreign export";
+    const exportInput = { action: "export", file: join(f.root, "export.sql") } as const;
+    let prepared = false;
     const recorded =
-      scenario === "foreign engine"
-        ? appliedPlanRecord({ ...planned, engineIdentity: engine("first") })
+      idle || foreign
+        ? appliedPlanRecord({ ...planned, engineIdentity: engine("a") })
         : appliedPlanRecord(planned);
+    const owner = planAppIdentity(recorded);
+    const snapshot = SnapshotInfo.make({
+      id: "catalogued",
+      owner,
+      store: { app: planned.id, store: sqliteSnapshotStore("db.sqlite") },
+      sizeBytes: 12,
+      digest: "sha256:test",
+      createdAt: DateTime.makeUnsafe("2026-09-11T00:00:00Z"),
+      metadata: { family: "sqlite", service, path: "db.sqlite", version: "3.53.4", recoveryReason: "manual" },
+    });
+    const catalog = new Map([[snapshot.id, snapshot]]);
     const suspended = new ServiceNotFoundError({
       providerId,
       operation: "suspend",
@@ -83,16 +131,27 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
     const observed: string[] = [];
     const baseProvider = {
       ...makeTestRuntimeProvider(),
-      ...(scenario === "foreign engine" ? { engineIdentity: engine("second") } : {}),
+      ...(idle || foreign
+        ? {
+            engineIdentity: engine("a"),
+            readEngineIdentity: Effect.sync(() =>
+              !idle || prepared ? engine(foreign ? "b" : "a") : undefined,
+            ),
+            getStatus: Effect.succeed({ state: "idle" as const }),
+            ensureReady: Effect.sync(() => {
+              prepared = true;
+            }),
+          }
+        : {}),
       inspect: () =>
         Effect.succeed({
           app: planned.id,
           service,
           providerId,
-          status: "running" as const,
           publications: { status: "unknown" as const },
-          containerId: "exact",
-          imageIdentity: "image",
+          ...(scenario === "idle export"
+            ? { status: "absent" as const }
+            : { status: "running" as const, containerId: "exact", imageIdentity: "image" }),
         }),
       suspend: () => Effect.fail(suspended),
       resume: () => Effect.void,
@@ -132,7 +191,7 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       Layer.succeed(ServiceReadiness, {
         // Without services it only asks whether a wait is allowed.
         wait: (options) =>
-          options.services.length === 0
+          options.services.length === 0 || foreign
             ? Effect.void
             : Deferred.succeed(entered, options).pipe(Effect.andThen(Deferred.await(release))),
       }),
@@ -151,7 +210,11 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
         load: () => Effect.die("unused"),
       }),
       Layer.succeed(RuntimeProviderRegistry, registry),
-      Layer.succeed(DataMover, makeTestDataMover().service),
+      Layer.succeed(DataMover, {
+        ...makeTestDataMover().service,
+        listSnapshots: () => Effect.sync(() => [...catalog.values()]),
+        removeSnapshot: ({ id }) => Effect.sync(() => void catalog.delete(id)),
+      }),
       Layer.succeed(EnvironmentValueResolver, f.deps.environmentResolver),
       Layer.succeed(CommandConfirmation, { require: () => Effect.void }),
       Layer.succeed(EventService, {
@@ -169,22 +232,59 @@ test.each(["readiness", "protected receipt", "foreign engine"] as const)(
       Layer.succeed(PrivateFileAccessService, f.deps.privateFileAccess),
     );
 
-    if (scenario === "foreign engine") {
+    if (foreign) {
       const refused = await Effect.runPromise(
-        runDbCommand({ action: "reset" }).pipe(
-          Effect.provide(services),
-          Effect.result,
-          Effect.timeout("2 seconds"),
-        ),
+        runDbCommand(
+          scenario === "idle foreign export" ? exportInput : { action: idle ? "snapshot" : "reset" },
+        ).pipe(Effect.provide(services), Effect.result, Effect.timeout("2 seconds")),
       );
       expect(refused).toMatchObject({
         _tag: "Failure",
         failure: {
           _tag: "AppPlacementError",
-          message: expect.stringContaining("unix:///first/podman.sock"),
           remediation: expect.stringContaining("lando destroy --provider=test --keep-data --yes"),
         },
       });
+      expect(prepared).toBe(idle);
+      expect(observed).toEqual([]);
+      return;
+    }
+    if (scenario === "idle export") {
+      const refused = await Effect.runPromise(
+        runDbCommand(exportInput).pipe(Effect.provide(services), Effect.result),
+      );
+      expect(refused).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "SqlRecoveryUnavailableError", remediation: expect.stringContaining("lando start") },
+      });
+      expect(prepared).toBe(true);
+      expect(await Bun.file(exportInput.file).exists()).toBe(false);
+      return;
+    }
+    if (
+      scenario === "idle catalog list" ||
+      scenario === "idle prune preview" ||
+      scenario === "idle prune apply"
+    ) {
+      const preview = scenario === "idle prune preview";
+      const result = await Effect.runPromise(
+        runDbCommand(
+          scenario === "idle catalog list"
+            ? { action: "snapshots" }
+            : { action: "prune", preview, keepLatest: 0 },
+        ).pipe(Effect.provide(services)),
+      );
+      expect(result).toMatchObject(
+        scenario === "idle catalog list"
+          ? { snapshots: [{ id: "catalogued" }] }
+          : {
+              pruneCandidates: ["catalogued"],
+              prunedSnapshotIds: preview ? [] : ["catalogued"],
+              retentionApplied: !preview,
+            },
+      );
+      expect([...catalog.keys()]).toEqual(scenario === "idle prune apply" ? [] : ["catalogued"]);
+      expect(prepared).toBe(false);
       expect(observed).toEqual([]);
       return;
     }

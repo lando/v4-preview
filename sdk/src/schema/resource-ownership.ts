@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { EngineIdentity } from "./engine-identity.ts";
 import { StorageScope } from "./mounts.ts";
 import { AbsolutePath, AppId, ProviderId, ServiceName } from "./primitives.ts";
 import { VolumeRemovalCounts } from "./volume-removal.ts";
@@ -29,6 +30,12 @@ export const ResourceOwnershipMember = Schema.Struct({
   dataRoot: Schema.optionalKey(
     AbsolutePath.annotate({
       description: "Data root that verified adoption of this native resource; absent on intent rows.",
+    }),
+  ),
+  engineFingerprint: Schema.optionalKey(
+    EngineIdentity.fields.fingerprint.annotate({
+      description:
+        "Storage engine fingerprint of an adoption receipt; absent on unbound receipts and intent rows.",
     }),
   ),
   nativeId: Schema.optionalKey(

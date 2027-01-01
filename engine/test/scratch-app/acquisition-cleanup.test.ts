@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { makeLandoPaths, privateMountsContainerDir, privateMountsOwnerDir } from "@lando/paths";
-import { failureOutcomeFromCause } from "@lando/sdk/command-result";
+import { failureOutcomeFromCause, orDieWithRole } from "@lando/sdk/command-result";
 import {
   EventError,
   ExecutionPolicyError,
+  ExecutionSessionClosedError,
   LandofileValidationError,
   ProviderUnavailableError,
   ScratchAppError,
@@ -13,6 +14,7 @@ import {
 import { planAppIdentity } from "@lando/sdk/schema";
 import { type ScratchAcquireInput, ScratchAppService } from "@lando/sdk/services";
 import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { compensateFailure } from "../../src/lifecycle/failure-compensation.ts";
 import { withStartupFixture } from "./startup-fixture.ts";
 
 const acquire = (keepOnFailure = false) =>
@@ -214,13 +216,45 @@ test("failed scratch acquisition removes private mounts published during start",
   );
 });
 
-test("a denied apply preserves its error and reaps the instance even with keepOnFailure", async () => {
-  const denial = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
-  await withStartupFixture({ apply: () => Effect.fail(denial) }, async ({ layer, entries }) => {
-    const result = await Effect.runPromise(
-      acquire(true).pipe(Effect.scoped, Effect.flip, Effect.provide(layer)),
+test.each(["plain", "release defect", "typed cleanup"] as const)(
+  "a denied apply (%s) preserves its errors and reaps the instance even with keepOnFailure",
+  async (mode) => {
+    const denial = new ExecutionPolicyError({ message: "Denied.", remediation: "Check policy." });
+    const release = new Error("Apply release failed.");
+    const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Open a session." });
+    const fail = Effect.fail(denial);
+    const apply = {
+      plain: fail,
+      "release defect": Effect.scoped(
+        Effect.acquireRelease(Effect.void, () => Effect.fail(release).pipe(orDieWithRole("cleanup"))).pipe(
+          Effect.andThen(fail),
+        ),
+      ),
+      "typed cleanup": compensateFailure(fail, Effect.fail(closed), "cleanup"),
+    }[mode];
+    await withStartupFixture(
+      { apply: () => apply },
+      async ({ layer, entries, events, root, readMarker, destroyed }) => {
+        const exit = await Effect.runPromiseExit(acquire(true).pipe(Effect.scoped, Effect.provide(layer)));
+        if (Exit.isSuccess(exit)) throw new TypeError("Expected apply denial");
+        expect(await Effect.runPromise(readMarker)).toBeDefined();
+        expect(entries.size).toBe(0);
+        expect(destroyed).toHaveLength(1);
+        const [id] = destroyed;
+        if (id === undefined) throw new TypeError("Expected scratch cleanup");
+        expect(events.find((event) => event._tag === "pre-scratch-start")).toMatchObject({ app: { id } });
+        expect(existsSync(join(root, "scratch", id))).toBe(false);
+        expect(events.find((event) => event._tag === "post-scratch-destroy")).toMatchObject({
+          reason: "acquire-failure",
+          app: { id },
+        });
+        const outcome = failureOutcomeFromCause(exit.cause);
+        expect(outcome.error).toBe(denial);
+        expect(outcome.additionalErrors.map(({ role }) => role)).toEqual(mode === "plain" ? [] : ["cleanup"]);
+        if (mode !== "plain")
+          expect(outcome.additionalErrors[0]?.error).toBe(mode === "release defect" ? release : closed);
+      },
+      { strictStorage: true },
     );
-    expect(result).toBe(denial);
-    expect(entries.size).toBe(0);
-  });
-});
+  },
+);

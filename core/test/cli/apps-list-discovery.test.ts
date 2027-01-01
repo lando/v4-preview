@@ -67,8 +67,31 @@ import { makeLandoRuntime } from "../../src/runtime/layer.ts";
 import { makeTestDownloader } from "../../src/testing/downloader.ts";
 import { makeTestManagedFileStore } from "../../src/testing/managed-file.ts";
 import { ownerOnlyFileAccess } from "../_support/private-file-access.ts";
+import { podmanMarker, podmanMarkerPath } from "./destroy-snapshot-fixture.ts";
 
 const socketTmp = process.platform === "win32" ? tmpdir() : "/tmp";
+const dockerInfo = { ID: "docker-daemon-id", ServerVersion: "27.0.0" } as const;
+const emptyDockerResponses = new Map<string, unknown>([
+  ["/info", dockerInfo],
+  ["/version", { Version: dockerInfo.ServerVersion }],
+  ["/containers/json", []],
+  ["/volumes", { Volumes: [] }],
+]);
+
+const emptyDockerServer = () =>
+  createServer((request, response) => {
+    const path = request.url?.split("?")[0]?.replace(/^\/v[\d.]+(?=\/)/u, "");
+    if (path === "/_ping") {
+      response.writeHead(200, { "content-type": "text/plain" }).end("OK");
+      return;
+    }
+    const body = path === undefined ? undefined : emptyDockerResponses.get(path);
+    if (body === undefined) {
+      response.writeHead(404).end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+  });
 
 const config = Schema.decodeUnknownSync(GlobalConfig)({ telemetry: { enabled: false } });
 
@@ -1319,6 +1342,10 @@ describe("apps:list host-wide discovery", () => {
           );
           return;
         }
+        if (request.url?.endsWith(podmanMarkerPath)) {
+          response.end(JSON.stringify(podmanMarker));
+          return;
+        }
         if (request.url?.includes("/volumes")) {
           response.end(
             JSON.stringify({
@@ -1370,7 +1397,7 @@ describe("apps:list host-wide discovery", () => {
           response.end(JSON.stringify({ Volumes: [] }));
           return;
         }
-        response.end(JSON.stringify({ ServerVersion: "27.0.0" }));
+        response.end(JSON.stringify(dockerInfo));
       });
 
       await Promise.all([
@@ -1824,36 +1851,7 @@ describe("apps:list inventory contract & regression coverage", () => {
         );
 
         const socketPath = join(canonicalRoot, "engine.sock");
-        const server = createServer((request, response) => {
-          const url = request.url ?? "";
-          if (url.includes("/_ping")) {
-            response.writeHead(200, { "content-type": "text/plain" });
-            response.end("OK");
-            return;
-          }
-          response.writeHead(200, { "content-type": "application/json" });
-          if (url.includes("/libpod/info")) {
-            response.end(JSON.stringify({ host: {}, version: { Version: "5.4.0" } }));
-            return;
-          }
-          if (url.includes("/info")) {
-            response.end(JSON.stringify({ ServerVersion: "27.0.0" }));
-            return;
-          }
-          if (url.includes("/version")) {
-            response.end(JSON.stringify({ Version: "27.0.0" }));
-            return;
-          }
-          if (url.includes("/containers/json")) {
-            response.end("[]");
-            return;
-          }
-          if (url.includes("/volumes")) {
-            response.end(JSON.stringify({ Volumes: [] }));
-            return;
-          }
-          response.end("{}");
-        });
+        const server = emptyDockerServer();
         await new Promise<void>((resolve, reject) => {
           server.listen(socketPath, () => resolve());
           server.on("error", reject);
@@ -1865,7 +1863,7 @@ describe("apps:list inventory contract & regression coverage", () => {
             HOME: canonicalRoot,
             XDG_RUNTIME_DIR: join(canonicalRoot, "xdg-run"),
             DOCKER_HOST: `unix://${socketPath}`,
-            LANDO_TEST_PODMAN_SOCKET: socketPath,
+            LANDO_TEST_PODMAN_SOCKET: join(canonicalRoot, "absent-podman.sock"),
           };
           const invocation = { ...processInvocationContext(), env };
           const runtimeLayer = makeLandoRuntime({
@@ -1953,36 +1951,7 @@ describe("apps:list inventory contract & regression coverage", () => {
         );
 
         const socketPath = join(canonicalRoot, "engine.sock");
-        const server = createServer((request, response) => {
-          const url = request.url ?? "";
-          if (url.includes("/_ping")) {
-            response.writeHead(200, { "content-type": "text/plain" });
-            response.end("OK");
-            return;
-          }
-          response.writeHead(200, { "content-type": "application/json" });
-          if (url.includes("/libpod/info")) {
-            response.end(JSON.stringify({ host: {}, version: { Version: "5.4.0" } }));
-            return;
-          }
-          if (url.includes("/info")) {
-            response.end(JSON.stringify({ ServerVersion: "27.0.0" }));
-            return;
-          }
-          if (url.includes("/version")) {
-            response.end(JSON.stringify({ Version: "27.0.0" }));
-            return;
-          }
-          if (url.includes("/containers/json")) {
-            response.end("[]");
-            return;
-          }
-          if (url.includes("/volumes")) {
-            response.end(JSON.stringify({ Volumes: [] }));
-            return;
-          }
-          response.end("{}");
-        });
+        const server = emptyDockerServer();
         await new Promise<void>((resolve, reject) => {
           server.listen(socketPath, () => resolve());
           server.on("error", reject);
@@ -1994,7 +1963,7 @@ describe("apps:list inventory contract & regression coverage", () => {
             HOME: canonicalRoot,
             XDG_RUNTIME_DIR: join(canonicalRoot, "xdg-run"),
             DOCKER_HOST: `unix://${socketPath}`,
-            LANDO_TEST_PODMAN_SOCKET: socketPath,
+            LANDO_TEST_PODMAN_SOCKET: join(canonicalRoot, "absent-podman.sock"),
           };
           const invocation = { ...processInvocationContext(), env };
           const runtimeLayer = makeLandoRuntime({
@@ -2170,36 +2139,7 @@ describe("apps:list inventory contract & regression coverage", () => {
         );
 
         const socketPath = join(canonicalRoot, "engine.sock");
-        const server = createServer((request, response) => {
-          const url = request.url ?? "";
-          if (url.includes("/_ping")) {
-            response.writeHead(200, { "content-type": "text/plain" });
-            response.end("OK");
-            return;
-          }
-          response.writeHead(200, { "content-type": "application/json" });
-          if (url.includes("/libpod/info")) {
-            response.end(JSON.stringify({ host: {}, version: { Version: "5.4.0" } }));
-            return;
-          }
-          if (url.includes("/info")) {
-            response.end(JSON.stringify({ ServerVersion: "27.0.0" }));
-            return;
-          }
-          if (url.includes("/version")) {
-            response.end(JSON.stringify({ Version: "27.0.0" }));
-            return;
-          }
-          if (url.includes("/containers/json")) {
-            response.end("[]");
-            return;
-          }
-          if (url.includes("/volumes")) {
-            response.end(JSON.stringify({ Volumes: [] }));
-            return;
-          }
-          response.end("{}");
-        });
+        const server = emptyDockerServer();
         await new Promise<void>((resolve, reject) => {
           server.listen(socketPath, () => resolve());
           server.on("error", reject);
@@ -2211,7 +2151,7 @@ describe("apps:list inventory contract & regression coverage", () => {
             HOME: canonicalRoot,
             XDG_RUNTIME_DIR: join(canonicalRoot, "xdg-run"),
             DOCKER_HOST: `unix://${socketPath}`,
-            LANDO_TEST_PODMAN_SOCKET: socketPath,
+            LANDO_TEST_PODMAN_SOCKET: join(canonicalRoot, "absent-podman.sock"),
           };
           const invocation = { ...processInvocationContext(), env };
           const runtimeLayer = makeLandoRuntime({

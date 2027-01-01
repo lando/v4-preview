@@ -4,6 +4,7 @@ import { RedactionService } from "@lando/redaction/service";
 import { Effect, Option } from "effect";
 import { changeWorkerClaim } from "../detached-worker/claim.ts";
 import { workerSessionLifetime } from "../detached-worker/lifecycle.ts";
+import { isWorkerSessionRetained } from "../detached-worker/retention.ts";
 import { isOwnerOnlyRecordFile } from "../detached-worker/state-file.ts";
 import type { DetachedHostProxyWorkerOptions } from "./detached-worker.ts";
 import { resetHostProxyRunDirectory, verifyHostProxyContainerDirectory } from "./run-directory.ts";
@@ -41,10 +42,8 @@ export const reuseHostProxyWorker = Effect.fnUntraced(function* (
     (options.reusePolicy !== "adopt" && record.configDigest !== configDigest)
   )
     return undefined;
-  const privateRecord = yield* isOwnerOnlyRecordFile(
-    workerStatePath(options.app, options.paths),
-    options.privateFileAccess,
-  );
+  const recordPath = workerStatePath(options.app, options.paths);
+  const privateRecord = yield* isOwnerOnlyRecordFile(recordPath, options.privateFileAccess);
   if (!privateRecord || !(yield* Effect.promise(() => Bun.file(record.shimPath).exists()))) return undefined;
   if (record.transport === "unix-socket" && record.url === undefined) {
     const privateSocket = yield* Effect.tryPromise(async () => {
@@ -57,14 +56,17 @@ export const reuseHostProxyWorker = Effect.fnUntraced(function* (
   }
   if ((yield* probeWorker(record, { requireSessionIdentity: true })) !== "live") return undefined;
   if (!(yield* configureWorker(record, options.plan))) return undefined;
-  const lifetime = workerSessionLifetime(() =>
-    Effect.runPromise(
+  // The caller holds the claim: a borrow after retention must not inherit the earlier owner's close.
+  const retained = yield* isWorkerSessionRetained(recordPath, record);
+  const lifetime = workerSessionLifetime(() => {
+    if (retained) return Promise.resolve();
+    return Effect.runPromise(
       withWorkerRecordLock(
         options.app,
         options.paths,
         Effect.fnUntraced(function* (claim) {
           const current = yield* readWorkerRecord(options.app, options.paths);
-          if (current?.sessionId !== record.sessionId) return;
+          if (current?.sessionId !== record.sessionId || current.pid !== record.pid) return;
           // Closing a session leaves its containers running; they keep the container-facing directory.
           const removeRunDir = Effect.promise(() =>
             resetHostProxyRunDirectory(dirname(claim.path), options.privateFileAccess),
@@ -77,8 +79,8 @@ export const reuseHostProxyWorker = Effect.fnUntraced(function* (
         }),
         options.privateFileAccess,
       ),
-    ),
-  );
+    );
+  });
   return {
     appId: record.appId,
     sessionId: record.sessionId,

@@ -110,14 +110,26 @@ to see it. [When a source is missing](../cli/service-logs.mdx#when-a-source-is-m
 covers what is skipped and what fails.
 
 `app.start()` keeps start-state resources (such as file-sync sessions) alive on a
-managed scope between calls; `app.stop()`, `app.restart()`, `app.destroy()`, and
-runtime-scope close each tear that scope down exactly once. A failed or
-interrupted `app.start()` keeps the current managed scope while the runtime
-scope remains open. It also leaves containers and published routes in place.
-Call `app.start()` again to converge, or `app.stop()` / `app.destroy()` to
-shut down or remove the app. Use
-`app.start({ detached: true })` when you want the started resources to outlive the
-runtime scope, matching the CLI's detached semantics.
+managed scope between calls. A whole-app `app.stop()` or `app.destroy()`,
+`app.restart()`, and runtime-scope close each tear that scope down exactly once.
+A failed or interrupted `app.start()` keeps the current managed scope while the
+runtime scope remains open. It also leaves containers and published routes in
+place. Call `app.start()` again to converge, or `app.stop()` / `app.destroy()`
+to shut down or remove the app.
+
+If `app.destroy({ providerId })`
+[forgets records](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider)
+for a container that may still be running on another store, the handle holds
+the scope it had instead of closing it. Removing resources on the connected
+store, even on a retry, doesn't prove that container stopped. A plain
+`app.start()` after that, with neither `reconcile` nor `detached`, gets a scope
+of its own, and an `app.destroy()` that verifies removal closes only that new
+scope. The held scope ends when you stop or restart the whole app, start it
+with `reconcile: true` or `detached: true`, run a whole-app `app.rebuild()`
+that gets past stopping the app, or close the runtime.
+
+Use `app.start({ detached: true })` when you want the started resources to
+outlive the runtime scope, matching the CLI's detached semantics.
 
 The library's `app.destroy()` keeps named data volumes by default. The CLI's
 `lando destroy` deletes them unless you pass `--keep-data`.

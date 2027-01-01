@@ -106,9 +106,12 @@ export const switchGlobalProviderForSetup = Effect.fn("Setup.switchGlobalProvide
   const registry = yield* RuntimeProviderRegistry;
   const root = plan.identity?.appRoot ?? plan.root;
   const ownership = yield* registry.resourceOwnership?.(plan.provider, root) ?? Effect.succeed(undefined);
-  const cleanup = yield* prepareOwnedResourceCleanupFrom(ownership === undefined ? [] : [ownership], root, {
-    volumes: false,
-  });
+  const cleanup = yield* prepareOwnedResourceCleanupFrom(
+    ownership === undefined ? [] : [ownership],
+    root,
+    { volumes: false },
+    { owner: { kind: "global", id: plan.id } },
+  );
   yield* provider.bringDown(
     { app: plan.id, plan },
     { containers: "remove", volumes: false, removeState: true },

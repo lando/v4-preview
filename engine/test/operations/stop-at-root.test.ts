@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import { loadLandofileFile } from "@lando/landofile/service";
 import { makeLandoPaths } from "@lando/paths";
 import { LandofileValidationError } from "@lando/sdk/errors";
@@ -15,6 +16,7 @@ import {
   type AppliedAppPlan,
   type BringDownOutcome,
   type ContainerDisposition,
+  type EngineIdentity,
   FileSyncSessionRef,
   PortablePath,
   ProviderId,
@@ -76,6 +78,7 @@ import * as BunFileSystem from "../../src/services/file-system.ts";
 import { makeTestStateStore } from "../../src/testing/state-store.ts";
 import { withAcceleratedBind } from "../accelerated-plan.ts";
 import { testEnvironmentResolverLayer } from "../environment-values.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { emptySnapshotsLayer } from "./data-mover-support.ts";
 import { web } from "./destroy-progress-topology-support.ts";
 
@@ -147,6 +150,8 @@ const makeHarness = (input: {
   readonly ownership?: ReadonlyArray<ResourceOwnership>;
   readonly volumes?: readonly VolumeInfo[];
   readonly shutdownObservation?: ServiceShutdownObservation;
+  readonly idle?: boolean;
+  readonly storageMarker?: EngineIdentity;
 }) => {
   const destroyCalls: AppPlanBase[] = [];
   const calls: string[] = [];
@@ -165,8 +170,14 @@ const makeHarness = (input: {
     id: "lando",
     getStatus: Effect.sync(() => {
       statusReads.push("lando");
-      return { state: "running" as const };
+      return { state: input.idle ? ("idle" as const) : ("running" as const) };
     }),
+    ...(input.idle
+      ? {
+          readEngineIdentity: Effect.sync(() => input.storageMarker),
+          ensureReady: Effect.die("stop must not launch the runtime"),
+        }
+      : {}),
     list: (_filter: ListFilter) => Effect.succeed([]),
     listVolumes: () => Effect.sync(() => [...volumes.values()]),
     bringDown: (target: { readonly app: string; readonly plan?: AppPlanBase }, options: BringDownOptions) =>
@@ -625,6 +636,7 @@ describe("stopAppAtRoot", () => {
 
   test.each([
     { kind: "applied", writers: ["stop"], services: ["web"] },
+    { kind: "idle-applied", writers: [], services: [] },
     { kind: "orphans", writers: ["stopObservedService:web", "cleanupAppWorkers"], services: ["web"] },
     { kind: "owned", writers: [], services: [] },
     { kind: "absent", writers: [], services: [] },
@@ -636,7 +648,13 @@ describe("stopAppAtRoot", () => {
     "checks identity before stopping a missing-root unfinished start and keeps its data ($kind)",
     async ({ kind, writers, services }) => {
       await withTempRoot(async (root) => {
+        const idle = kind === "idle-applied";
         const plan = acceleratedPlanAt(root);
+        const identity = idle ? podmanStorage("unix:///run/podman.sock").identity : undefined;
+        const appliedPlan = appliedPlanRecord({
+          ...plan,
+          ...(identity === undefined ? {} : { engineIdentity: identity }),
+        });
         const app = {
           kind: "user" as const,
           id:
@@ -653,7 +671,7 @@ describe("stopAppAtRoot", () => {
           provider: kind === "foreign-provider" ? otherProviderId : plan.provider,
           fileSync: plan.fileSync.map((entry) => ({ ...entry, session: { ...entry.session, app } })),
         };
-        const applied = kind === "applied" || kind === "foreign-app" || kind === "foreign-provider";
+        const applied = idle || kind === "applied" || kind === "foreign-app" || kind === "foreign-provider";
         const observation =
           kind === "applied" || kind === "orphans"
             ? ({
@@ -682,7 +700,9 @@ describe("stopAppAtRoot", () => {
         }));
         const harness = makeHarness({
           volumes,
-          ...(applied ? { appliedPlan: appliedPlanRecord(plan) } : {}),
+          idle,
+          ...(identity === undefined ? {} : { storageMarker: identity }),
+          ...(applied ? { appliedPlan } : {}),
           ...(observation === undefined ? {} : { shutdownObservation: observation }),
           ...(kind === "orphans" ? { orphans: [{ ...orphanGroup(root, ["web"], app.id), volumes }] } : {}),
           ...(kind === "owned" ? { ownership: [{ ...ownershipAt(root), appIds: [app.id] }] } : {}),
@@ -740,8 +760,12 @@ describe("stopAppAtRoot", () => {
             acquire: () => Effect.succeed(engine),
           }),
         );
+        const begin = beginOrResumeAcceleratedStart(startPlan, app);
         await Effect.runPromise(
-          beginOrResumeAcceleratedStart(startPlan, app).pipe(
+          (identity === undefined
+            ? begin
+            : withTeardownStorage({ providerId: startPlan.provider, identity }, begin)
+          ).pipe(
             Effect.flatMap((pending) =>
               pending.advance("record-sessions").pipe(Effect.andThen(pending.advance("record-apply-intent"))),
             ),
@@ -751,6 +775,7 @@ describe("stopAppAtRoot", () => {
         await rm(root, { recursive: true, force: true });
         const before = await Effect.runPromise(readJournal(app).pipe(Effect.provide(layer)));
         expect(before.pending?.targets.map((target) => target.volumeName)).toEqual(targetNames);
+        if (idle) expect(before.pending?.engineIdentity).toEqual(identity);
 
         const poweroff = kind === "poweroff-unavailable-engine";
         const stopped = await Effect.runPromise(
@@ -781,7 +806,12 @@ describe("stopAppAtRoot", () => {
         if (stopped._tag === "Failure") throw stopped.failure;
         const result = stopped.success;
 
-        expect(result).toMatchObject({ app: String(app.id), outcome: "stopped", servicesStopped: services });
+        expect(result).toMatchObject({
+          app: String(app.id),
+          outcome: idle ? "unchanged" : "stopped",
+          servicesStopped: services,
+          ...(idle ? { runtimeState: "idle" } : {}),
+        });
         expect(result.shutdownObservations).toEqual(observation === undefined ? undefined : [observation]);
         expect(harness.calls).toEqual([
           "verifyJournal",
@@ -790,7 +820,8 @@ describe("stopAppAtRoot", () => {
           `withdrawOwnerRoutes:${app.id}`,
           "terminate:web-app-mount",
         ]);
-        expect(harness.destroyCalls).toEqual(kind === "applied" ? [appliedPlanRecord(plan)] : []);
+        expect(harness.destroyCalls).toEqual(kind === "applied" ? [appliedPlan] : []);
+        if (idle) expect(harness.statusReads).toEqual(["lando"]);
         if (kind === "absent") expect(harness.statusReads).toEqual([]);
         for (const directory of workerDirs)
           await expect(stat(join(directory, "credentials"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -798,9 +829,7 @@ describe("stopAppAtRoot", () => {
         expect(after.pending).toEqual(before.pending);
         expect(await Effect.runPromise(harness.listVolumes())).toEqual(volumes);
         expect(harness.removedVolumes).toEqual([]);
-        expect(await Effect.runPromise(harness.readAppliedPlan())).toEqual(
-          kind === "applied" ? appliedPlanRecord(plan) : undefined,
-        );
+        expect(await Effect.runPromise(harness.readAppliedPlan())).toEqual(applied ? appliedPlan : undefined);
       });
     },
   );

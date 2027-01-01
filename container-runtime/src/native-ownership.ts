@@ -26,6 +26,8 @@ import { serviceContainerOwnershipProblem } from "./service-container-ownership.
 export { ownsSharedCrossAppNetwork } from "./data-root-labels.ts";
 export {
   type AdoptionReceipt,
+  adoptionReceiptHints,
+  adoptionReceiptsForEngine,
   adoptionReceiptsFromSummary,
   dataRootRefusal,
   decideDataRootOwnership,

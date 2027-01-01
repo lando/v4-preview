@@ -1,4 +1,7 @@
-import { LANDO_DATA_ROOT_LABEL, type ResourceOwnership } from "@lando/sdk/schema";
+import { isPodmanStorageIdentity, readCurrentEngine } from "@lando/sdk/engine-placement";
+import { type EngineIdentity, LANDO_DATA_ROOT_LABEL, type ResourceOwnership } from "@lando/sdk/schema";
+import type { RuntimeProviderShape } from "@lando/sdk/services";
+import { Effect } from "effect";
 
 type NativeKind = "container" | "network" | "volume";
 
@@ -26,9 +29,8 @@ export type DataRootOwnershipContext = {
   readonly receipts: readonly AdoptionReceipt[];
 };
 
-export const adoptionReceiptsFromSummary = (
-  summary: ResourceOwnership | undefined,
-): readonly AdoptionReceipt[] => {
+/** Discovery only. These receipts do not establish ownership on a connected engine. */
+export const adoptionReceiptHints = (summary: ResourceOwnership | undefined): readonly AdoptionReceipt[] => {
   if (summary === undefined) return [];
   return (summary.members ?? []).flatMap((member): readonly AdoptionReceipt[] => {
     if (member.dataRoot === undefined) return [];
@@ -50,6 +52,36 @@ export const adoptionReceiptsFromSummary = (
     }
   });
 };
+
+type ReceiptProvider = Pick<RuntimeProviderShape, "id" | "engineIdentity" | "readEngineIdentity">;
+
+/** Scope a summary to the observed storage, never to an endpoint. Docker still accepts unbound receipts. */
+export const adoptionReceiptsForEngine = (
+  summary: ResourceOwnership,
+  observation: { readonly current: EngineIdentity | undefined; readonly requiresMarker: boolean },
+): readonly AdoptionReceipt[] => {
+  const { current, requiresMarker } = observation;
+  // An observed marker needs a reader; a cached marker alone proves neither Podman nor Docker ownership.
+  if (requiresMarker !== isPodmanStorageIdentity(current)) return [];
+  return adoptionReceiptHints({
+    ...summary,
+    members: (summary.members ?? []).filter(({ engineFingerprint }) =>
+      engineFingerprint === undefined ? !requiresMarker : engineFingerprint === current?.fingerprint,
+    ),
+  });
+};
+
+export const adoptionReceiptsFromSummary = Effect.fnUntraced(function* (
+  summary: ResourceOwnership | undefined,
+  provider: ReceiptProvider,
+) {
+  if (summary?.providerId !== provider.id || !summary.members?.some(({ dataRoot }) => dataRoot !== undefined))
+    return [];
+  return adoptionReceiptsForEngine(summary, {
+    current: yield* readCurrentEngine(provider),
+    requiresMarker: provider.readEngineIdentity !== undefined,
+  });
+});
 
 export const decideDataRootOwnership = (
   resource: DataRootResource,

@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { appMutationLockKey } from "@lando/engine/operations/app-mutation-lock";
 import { ProviderUnavailableError } from "@lando/sdk/errors";
 import { AbsolutePath, appIdentityKey } from "@lando/sdk/schema";
+import { RuntimeProviderRegistry } from "@lando/sdk/services";
 import { Effect } from "effect";
 import { globalDestroy } from "../../src/operations/global-destroy.ts";
 import { globalStop } from "../../src/operations/global-stop.ts";
 import { globalPlanAt, globalTeardownHarness } from "../../src/testing/global-teardown.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { ownedGlobalOrphan } from "./owned-global-orphan.ts";
 
 const withDataRoot = async (use: (dataRoot: string) => Promise<void>) => {
@@ -42,8 +44,9 @@ test.each(["stop", "destroy"] as const)("global %s handles an idle applied owner
     await mkdir(root);
     let calls: ReadonlyArray<string> = [];
     let statusReads = 0;
+    const marker = podmanStorage("unix:///managed/podman.sock").identity;
     const harness = await globalTeardownHarness(dataRoot, {
-      plan: globalPlanAt(root),
+      plan: { ...globalPlanAt(root), engineIdentity: marker },
       status: Effect.sync(() => {
         statusReads++;
         return {
@@ -55,14 +58,31 @@ test.each(["stop", "destroy"] as const)("global %s handles an idle applied owner
       }),
     });
     calls = harness.calls;
-    const result =
-      command === "stop"
-        ? await Effect.runPromise(globalStop().pipe(Effect.provide(harness.layer)))
-        : await Effect.runPromise(globalDestroy({}).pipe(Effect.provide(harness.layer)));
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const registry = yield* RuntimeProviderRegistry;
+        const withManagedProvider = Effect.provideService(RuntimeProviderRegistry, {
+          ...registry,
+          select: (target) =>
+            registry.select(target).pipe(
+              Effect.map((provider) => ({
+                ...provider,
+                readEngineIdentity: Effect.sync(() => (calls.includes("ensureReady") ? marker : undefined)),
+              })),
+            ),
+        });
+        return yield* command === "stop"
+          ? globalStop().pipe(withManagedProvider)
+          : globalDestroy({}).pipe(withManagedProvider);
+      }).pipe(Effect.provide(harness.layer)),
+    );
     expect(result.outcome).toBe(command === "stop" ? "unchanged" : "destroyed");
     expect(calls.filter((call) => call === "ensureReady")).toHaveLength(command === "stop" ? 0 : 1);
     expect(calls.filter((call) => call === "bringDown")).toHaveLength(command === "stop" ? 0 : 1);
-    if (command === "stop") expect(statusReads).toBe(1);
+    if (command === "stop") {
+      expect(statusReads).toBe(1);
+      expect(calls).toContain("removeRoutes");
+    }
   });
 });
 

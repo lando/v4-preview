@@ -17,6 +17,7 @@ import {
 } from "../src/interrupted-publication.ts";
 import { serviceContainerName } from "../src/plan.ts";
 import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
+import { storageMarker } from "./support/fake-engine-assets.ts";
 import { nativeEngineProvider, switchableEngine } from "./support/seeded-engine.ts";
 import { generation, helperLabels } from "./support/stale-helper-engine.ts";
 
@@ -46,7 +47,7 @@ const client = () => {
   return { ...original, provider };
 };
 
-const recovery = async (instance = generation) => {
+const recovery = async (instance = generation, binding: "bound" | "unbound" = "bound") => {
   const original = client();
   const { engine, provider } = original;
   const stateStore = makeTestStateStore().service;
@@ -61,7 +62,7 @@ const recovery = async (instance = generation) => {
       nativeName: target.store,
       generation,
       operation: "restore-native",
-      engine: fakeEngineIdentity,
+      ...(binding === "bound" && { engine: fakeEngineIdentity }),
     }),
   );
   const record = () => Effect.runPromise(readVolumePublication(stateStore, key));
@@ -98,13 +99,19 @@ test.each([
   "helper removal",
   "redirected helper",
   "missing live proof",
+  "missing marker",
+  "invalid marker",
+  "unbound journal",
 ] as const)("recovery keeps the native journal across an engine switch: %s", async (when) => {
   const { engine, key, finish, record, before, change, foreign, changed } = await recovery(
     when === "generation change" ? "another" : generation,
+    when === "unbound journal" ? "unbound" : "bound",
   );
   const redirected = when === "redirected helper" ? client() : undefined;
   redirected?.change();
   if (when === "absence") engine.assets.volumes.delete(target.store);
+  if (when === "missing marker") engine.assets.storageIdentity = undefined;
+  if (when === "invalid marker") engine.assets.storageIdentity = storageMarker("invalid");
   if (when === "absence" || when === "generation change") engine.observers.set("volume.inspect", change);
   if (when === "missing witness image") {
     const { ref, digest } = volumeWitnessImage;
@@ -125,7 +132,9 @@ test.each([
       : {}),
     ...(redirected && { run: redirected.provider.run }),
   });
-  if (!redirected && when !== "missing live proof") expect(changed()).toBe(true);
+  if (when === "missing marker" || when === "invalid marker" || when === "unbound journal") {
+    expect(engine.requests.every(({ method }) => method === "GET")).toBe(true);
+  } else if (!redirected && when !== "missing live proof") expect(changed()).toBe(true);
   expect(result).toMatchObject({ kind: "refused", reason: "engine-unverified" });
   expect(await record()).toEqual(before);
   expect([...foreign, ...(redirected?.foreign ?? [])]).toEqual([]);
@@ -149,7 +158,7 @@ test.each([
       ? "Run `lando setup` to restart the Lando runtime, then try again. If setup can't stop the stuck runtime, restart your computer first."
       : "Run `lando doctor` to check the runtime socket.",
   });
-  const outage = () => engine.fail("engine.info", down);
+  const outage = () => engine.fail("storage.identity", down);
   if (when === "before observation") outage();
   if (when === "after absence") {
     engine.assets.volumes.delete(target.store);

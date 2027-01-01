@@ -294,7 +294,14 @@ export interface StartAppOptions {
   /**
    * App-handle start mode. Defaults to `false`. When omitted or `false`, the
    * handle keeps the started resources alive in a managed scope and tears them
-   * down on `stop`/`restart`/`destroy` or runtime-scope close. When `true`, the
+   * down on whole-app `stop`/`restart`/`destroy` or runtime-scope close. A
+   * `destroy` that forgets records for possible running containers holds that
+   * scope instead of closing it, even if a retry verifies removal on the
+   * connected store. A plain start admitted after the hold (neither
+   * `reconcile` nor `detached`) owns a new scope, and a verified `destroy`
+   * closes only that one. Whole-app `stop`/`restart`, a `reconcile` or
+   * `detached` start, a whole-app rebuild once it has halted the app, or
+   * runtime-scope close still ends a held scope. When `true`, the
    * handle starts provider resources without registering a handle-owned stop
    * finalizer (matching CLI detached-start semantics). Ignored by the
    * `@lando/core/cli` `startApp` operation, which never manages a scope.

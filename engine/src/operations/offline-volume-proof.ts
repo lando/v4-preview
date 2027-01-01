@@ -34,7 +34,7 @@ export const proveAbsentContainerVolume = Effect.fnUntraced(function* (
     return { kind: "unproven", containerState: "absent", reason: "the database store is not in the plan" };
   const receipts =
     expected.presence === "present" && expected.identity?.origin === "created"
-      ? yield* planAdoptionReceipts(volumePlan, storePlan, expected, provider.id).pipe(
+      ? yield* planAdoptionReceipts(volumePlan, storePlan, expected, provider).pipe(
           Effect.catch(() => Effect.succeed([])),
         )
       : [];

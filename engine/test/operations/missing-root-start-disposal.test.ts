@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { activePodmanStorageIdentity } from "@lando/container-runtime/provider-assembly";
 import { makeLandoPaths } from "@lando/paths";
 import { NoProviderInstalledError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { AbsolutePath, type VolumeInfo } from "@lando/sdk/schema";
+import { AbsolutePath, type SnapshotInfo, type VolumeInfo } from "@lando/sdk/schema";
 import {
   DataMover,
   FileSystem,
@@ -30,9 +31,10 @@ import { destroyAppAtRoot } from "../../src/operations/destroy.ts";
 import { scanMissingAppRoots } from "../../src/operations/missing-app-roots.ts";
 import { stopApp } from "../../src/operations/stop.ts";
 import * as BunFileSystem from "../../src/services/file-system.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 import { acceleratedPlan, app, recoveryHarness, target } from "./accelerated-start-recovery-support.ts";
 import { emptySnapshots, ownedNativeSnapshot } from "./data-mover-support.ts";
-import { makeHarness } from "./start-progress-topology-support.ts";
+import { byTag, makeHarness } from "./start-progress-topology-support.ts";
 
 test.each([
   false,
@@ -43,6 +45,8 @@ test.each([
   "session-mismatch",
   "prepared-volume",
   "prepared-remove",
+  "prepared-marker",
+  "prepared-marker-drift",
   "prepared-drained",
   "prepared-drained-keep",
   "prepared-drained-failure",
@@ -52,10 +56,27 @@ test.each([
   "prepared-removal-fails",
   "changed",
 ] as const)("missing-root journal preserves or removes verified targets: volumes=%s", async (volumes) => {
+  const marked = volumes === "prepared-marker" || volumes === "prepared-marker-drift";
+  const original = podmanStorage("unix:///test.sock").identity;
+  let connected = original;
   const harness = await Effect.runPromise(
     recoveryHarness({
       ...(volumes === "unavailable" ? { engineOverrides: { isAvailable: Effect.succeed(false) } } : {}),
       ...(volumes === "session-mismatch" ? { extraSession: true } : {}),
+      ...(marked
+        ? {
+            harnessOptions: {
+              resolveAppliedPlan: () => Effect.succeed({ ...acceleratedPlan, engineIdentity: original }),
+              ...(volumes === "prepared-marker-drift"
+                ? {
+                    destroyEffect: Effect.sync(() => {
+                      connected = podmanStorage(original.endpoint, true).identity;
+                    }),
+                  }
+                : {}),
+            },
+          }
+        : {}),
     }),
   );
   const calls: string[] = [];
@@ -90,6 +111,7 @@ test.each([
     Effect.gen(function* () {
       expect(calls).toEqual(["ready"]);
       expect(harness.calls).toEqual([]);
+      if (marked) expect(yield* activePodmanStorageIdentity(acceleratedPlan.provider)).toEqual(original);
       expect(input).toEqual({
         app,
         targets: [{ service: "web", mountKey: "app-mount", volumeName: volume.ref.store }],
@@ -97,6 +119,7 @@ test.each([
       calls.push("prepare-target");
       if (volumes === "prepared-preflight-fails") return yield* Effect.fail(providerFailure);
       return Effect.gen(function* () {
+        if (marked) expect(yield* activePodmanStorageIdentity(acceleratedPlan.provider)).toEqual(original);
         expect(harness.calls).toContain(drained ? "dispose" : "terminate:old");
         expect(harness.calls).not.toContain("complete");
         calls.push("dispose-prepared");
@@ -108,8 +131,10 @@ test.each([
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const bucket = yield* openJournal(app);
-      const record = yield* bucket.get;
-      if (record === null) return yield* Effect.die("Missing journal fixture");
+      const stored = yield* bucket.get;
+      if (stored === null) return yield* Effect.die("Missing journal fixture");
+      const record = marked ? { ...stored, engineIdentity: original } : stored;
+      if (marked) yield* bucket.set(record);
       if (drained) {
         yield* stopApp({}, target);
         expect(harness.calls).toContain("drain");
@@ -158,6 +183,7 @@ test.each([
                 ensureReady: Effect.sync(() => {
                   calls.push("ready");
                 }),
+                ...(marked ? { readEngineIdentity: Effect.sync(() => connected) } : {}),
                 ...(prepared && volumes !== "prepared-volume" ? { prepareRecordedFileSyncDisposal } : {}),
                 listVolumes: () =>
                   Effect.sync(() => {
@@ -195,11 +221,16 @@ test.each([
         calls.length = 0;
       }
       const receipt = yield* destroy.pipe(Effect.result);
-      return { journal: yield* bucket.get, receipt };
+      return { journal: yield* bucket.get, receipt, record };
     }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
   );
-  const { journal, receipt } = result;
-  if (volumes === "prepared-preflight-fails" || volumes === "prepared-removal-fails") {
+  const { journal, receipt, record } = result;
+  if (volumes === "prepared-marker-drift") {
+    expect(receipt).toMatchObject({ _tag: "Failure", failure: { _tag: "FileSyncStopError" } });
+    expect(journal).toEqual(record);
+    expect(harness.calls).toEqual(["terminate:old", "destroy:true"]);
+    expect(calls).toEqual(["ready", "prepare-target"]);
+  } else if (volumes === "prepared-preflight-fails" || volumes === "prepared-removal-fails") {
     expect(receipt).toMatchObject({ _tag: "Failure", failure: providerFailure });
     expect(journal).not.toBeNull();
     if (volumes === "prepared-preflight-fails") {
@@ -260,11 +291,59 @@ test.each([
   }
 });
 
+test("snapshot-only destroy refuses an unbound legacy snapshot without removing it", async () => {
+  const verified = ownedNativeSnapshot(app).snapshot;
+  const snapshot: SnapshotInfo = {
+    ...verified,
+    id: "legacy",
+    native: {
+      provider: "lando",
+      id: "legacy",
+      digest: verified.digest,
+      sizeBytes: verified.sizeBytes,
+      format: "native",
+    },
+  };
+  let removed = false;
+  const harness = makeHarness({
+    resolveAppliedPlan: () => Effect.succeed(undefined),
+    providerOverrides: {
+      inspectVolumeSnapshot: () => Effect.die("An unbound legacy snapshot must not be inspected."),
+    },
+  });
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem;
+      return yield* destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
+        Effect.result,
+        Effect.provideService(FileSystem, {
+          ...fs,
+          exists: (path) => (path === app.root ? Effect.succeed(false) : fs.exists(path)),
+        }),
+        Effect.provideService(DataMover, {
+          ...emptySnapshots,
+          listSnapshots: () => Effect.succeed([snapshot]),
+          removeSnapshot: () =>
+            Effect.sync(() => {
+              removed = true;
+            }),
+        }),
+      );
+    }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "DataTransferError" },
+  });
+  expect(removed).toBe(false);
+  expect(byTag(harness.events, "pre-destroy")).toEqual([]);
+  expect(byTag(harness.events, "post-destroy")).toEqual([]);
+});
+
 test("snapshot-only destroy prepares its idle owner before removing native snapshots", async () => {
   let preparations = 0;
   let removed = false;
-  let present = false;
-  const { snapshot, inspectVolumeSnapshot } = ownedNativeSnapshot(app, () => present && preparations === 1);
+  const { snapshot, inspectVolumeSnapshot } = ownedNativeSnapshot(app, () => preparations === 1);
   const harness = makeHarness({
     resolveAppliedPlan: () => Effect.succeed(undefined),
     providerOverrides: {
@@ -280,7 +359,7 @@ test("snapshot-only destroy prepares its idle owner before removing native snaps
   const result = await Effect.runPromise(
     Effect.gen(function* () {
       const fs = yield* FileSystem;
-      const purge = destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
+      return yield* destroyAppAtRoot(app.root, { purgeSnapshots: true }).pipe(
         Effect.provideService(FileSystem, {
           ...fs,
           exists: (path) => (path === app.root ? Effect.succeed(false) : fs.exists(path)),
@@ -295,13 +374,6 @@ test("snapshot-only destroy prepares its idle owner before removing native snaps
             }),
         }),
       );
-      expect(yield* purge.pipe(Effect.result)).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "DataTransferError" },
-      });
-      expect(removed).toBe(false);
-      present = true;
-      return yield* purge;
     }).pipe(Effect.provide(Layer.merge(harness.layer, BunFileSystem.layer))),
   );
   expect(result.snapshotsRemoved).toBe(1);

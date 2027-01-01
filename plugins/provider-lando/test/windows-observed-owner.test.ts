@@ -10,7 +10,7 @@ import {
   appliedPlanRecord,
 } from "@lando/sdk/schema";
 import { Effect } from "effect";
-import { makeRuntimeProvider } from "./provider-fixture.ts";
+import { makeRuntimeProvider, podmanMarkerResponseFor } from "./provider-fixture.ts";
 
 const configured = "D:\\a\\_temp/lando-data";
 const canonical = win32.resolve(configured);
@@ -44,8 +44,11 @@ test.each([
       podmanApi: {
         ping: Effect.void,
         info: Effect.succeed({}),
-        request: ({ method, path }) =>
+        request: (request) =>
           Effect.sync(() => {
+            const marker = podmanMarkerResponseFor(request);
+            if (marker !== undefined) return marker;
+            const { method, path } = request;
             if (method === "GET") {
               expect(path).toBe("/containers/job-id/json");
               return {

@@ -66,6 +66,19 @@ export const deferredRouter = Effect.fnUntraced(function* (
         Effect.flatMap((router) => router.applyRoutes(routes, app)),
       ),
     removeRoutes: (app) => Effect.flatMap(resolve, (router) => router.removeRoutes(app)),
+    removeRouteFiles: (app) =>
+      Effect.flatMap(
+        resolve,
+        (router) =>
+          router.removeRouteFiles?.(app) ??
+          Effect.fail(
+            new ProxyError({
+              proxyId: identity.id,
+              message: "The router cannot remove persisted route files without reloading.",
+              remediation: "Install a version of the router that supports host-only withdrawal, then retry.",
+            }),
+          ),
+      ),
     reconcileAppNetworks: Effect.flatMap(
       resolve,
       (router) => router.reconcileAppNetworks ?? Effect.succeed(undefined),

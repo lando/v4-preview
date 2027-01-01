@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { makeProviderDataPlane } from "@lando/container-runtime/data-plane";
-import { podmanEngineIdentity } from "@lando/container-runtime/engine-identity";
 import { identityRedactor } from "@lando/sdk/command-result";
 import { AbsolutePath, AppId, type VolumeIdentity, type VolumeRef } from "@lando/sdk/schema";
 import { RuntimeProviderRegistry } from "@lando/sdk/services";
@@ -15,11 +14,11 @@ import { withPlanVolumeCoordination } from "../../src/lifecycle/volume-coordinat
 import { removeExactVolumes, withHeldVolumesRemoved } from "../../src/lifecycle/volume-removal.ts";
 import { releaseCandidate } from "../../src/operations/storage-prune-recheck.ts";
 import * as Events from "../../src/services/event-service.ts";
+import { podmanStorage } from "../support/podman-storage.ts";
 
 const endpoint = "/engine.sock";
 const info = { host: { hostname: "original" }, store: { graphRoot: "/storage" } };
-const engine = podmanEngineIdentity(info, endpoint);
-if (!engine) throw new TypeError("Expected a Podman identity.");
+const { identity: engine, path: markerPath } = podmanStorage(endpoint);
 const ref = { app: AppId.make("app"), store: "alpha", scope: "app" } as const satisfies VolumeRef;
 const identity: VolumeIdentity = {
   coordinationKey: JSON.stringify([`endpoint:${endpoint}`, ref.store]),
@@ -60,13 +59,15 @@ const fixture = async (
     capabilities: { volumeSnapshot: "native" },
     redactor: identityRedactor,
     api: {
-      info: Effect.sync(() => {
-        lookups++;
-        if (scenario === "unknown") return {};
-        return foreign ? { ...info, host: { hostname: "other" } } : info;
-      }),
+      info: Effect.succeed(info),
       request: ({ method, path }) =>
         Effect.sync(() => {
+          if (path === markerPath) {
+            lookups++;
+            return scenario === "unknown"
+              ? { status: 404, body: "" }
+              : podmanStorage(endpoint, foreign).response;
+          }
           if (path !== `/volumes/${ref.store}`) throw new TypeError(`Unexpected request: ${method} ${path}`);
           if (!present) {
             if (scenario === "not-found") foreign = true;
@@ -187,7 +188,12 @@ test("ordinary volume removal needs no snapshot engine inspection", async () => 
 
 test("prune settles a candidate that disappeared before its locked recheck", async () => {
   const app = await fixture("absent");
-  const provider = { ...TestRuntimeProvider, id: "lando", locateVolume: app.provider.locateVolume };
+  const provider = {
+    ...TestRuntimeProvider,
+    id: "lando",
+    readEngineIdentity: Effect.succeed(engine),
+    locateVolume: app.provider.locateVolume,
+  };
   const result = await Effect.runPromise(
     withPlanVolumeCoordination({
       plan,
@@ -198,7 +204,7 @@ test("prune settles a candidate that disappeared before its locked recheck", asy
           { plan, provider, superseded: [] },
           {
             store: { name: ref.store, kind: "data", scope: ref.scope },
-            identity: { ...identity, engine: provider.id, containers: [] },
+            identity: { ...identity, engine: `${provider.id}@${engine.fingerprint}`, containers: [] },
           },
           new Map(),
         ),

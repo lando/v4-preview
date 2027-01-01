@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeAppliedPlanStore } from "@lando/container-runtime/applied-state";
 import { VOLUME_INSTANCE_LABEL } from "@lando/container-runtime/labels";
+import { makePodmanStorageIdentity } from "@lando/container-runtime/podman/storage-identity";
 import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { volumeOwnershipLabels } from "@lando/container-runtime/volume-ownership";
 import { type App, openLandoRuntime } from "@lando/core";
@@ -57,6 +58,7 @@ services:
 const READS: ReadonlySet<string> = new Set([
   "isAvailable",
   "getStatus",
+  "readEngineIdentity",
   "list",
   "inspect",
   "locateVolume",
@@ -325,14 +327,20 @@ const startedApp = async (version: "current" | "before-data-roots" = "current") 
     });
   await Effect.runPromise(
     Effect.gen(function* () {
+      const paths = makeLandoPaths({ platform: "linux", env: {}, ...roots });
+      const engineIdentity = yield* makePodmanStorageIdentity(engineApi(), paths.providerSocketPath, {
+        providerId: "lando",
+      }).read();
+      if (engineIdentity === undefined) throw new TypeError("The seeded engine has no storage marker.");
       const state = makePluginStateStore(
         yield* StateStore,
-        AbsolutePath.make(
-          makeLandoPaths({ platform: "linux", env: {}, ...roots }).pluginStateDir(plugin.name),
-        ),
+        AbsolutePath.make(paths.pluginStateDir(plugin.name)),
         ownerOnlyFileAccess,
       );
-      yield* makeAppliedPlanStore({ providerId: "lando", layout: "per-app" }).persistAppliedPlan(state, plan);
+      yield* makeAppliedPlanStore({ providerId: "lando", layout: "per-app" }).persistAppliedPlan(
+        state,
+        appliedPlanRecord({ ...plan, engineIdentity }),
+      );
     }).pipe(Effect.provide(layerAt(roots, { writer: "test" }))),
   );
 };

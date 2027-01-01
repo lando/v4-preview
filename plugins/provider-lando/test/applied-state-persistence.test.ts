@@ -8,6 +8,7 @@ import { makeLandoPaths } from "@lando/paths";
 import { Effect, Schema } from "effect";
 import { makeRuntimeProvider, plugin } from "../src/index.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
+import { podmanMarkerResponseFor } from "./provider-fixture.ts";
 
 const makePluginStateStore = (
   store: Parameters<typeof makePluginStateStoreWithAccess>[0],
@@ -111,7 +112,7 @@ const withStateDir = async <T>(run: (dir: string) => Promise<T>): Promise<T> => 
 };
 
 describe("provider-lando applied state persistence", () => {
-  test("purge proceeds when a stopped managed machine still has applied plans", () =>
+  test("purge leaves applied plans without verifiable storage identity on a stopped managed machine", () =>
     withStateDir(async (dataRoot) => {
       const pluginRoot = makeLandoPaths({ userDataRoot: dataRoot }).pluginStateDir(plugin.name);
       const state = makePluginStateStore(makeStateStore(), AbsolutePath.make(pluginRoot));
@@ -125,15 +126,10 @@ describe("provider-lando applied state persistence", () => {
         { hostEnv: {} },
       );
       const prepared = await prepare(dataRoot, join(dataRoot, "cache"));
-      expect(prepared.apps).toEqual([]);
-      await prepared.cleanup();
-      expect(prepared.engines?.()).toMatchObject([
-        {
-          provider: "lando",
-          scope: "data-root",
-          inspection: { status: "skipped" },
-        },
-      ]);
+      await expect(prepared.cleanup()).rejects.toThrow("names no engine");
+      expect<AppliedAppPlan | undefined>(
+        await Effect.runPromise(loadAppliedPlanStrict(state, plan.id)),
+      ).toEqual(plan);
     }));
   for (const damage of ["corrupt", "migration", "decode"] as const) {
     for (const operation of ["apply", "reconcile", "stop", "restart", "destroy-supplied"] as const) {
@@ -181,6 +177,8 @@ describe("provider-lando applied state persistence", () => {
                 ping: Effect.void,
                 request: (input) =>
                   Effect.sync(() => {
+                    const marker = podmanMarkerResponseFor(input);
+                    if (marker !== undefined) return marker;
                     requests.push(input.path);
                     return { status: 204, body: "" };
                   }),

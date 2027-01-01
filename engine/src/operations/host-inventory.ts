@@ -1,5 +1,5 @@
 import { PROVIDER_LABEL } from "@lando/container-runtime/labels";
-import { type AdoptionReceipt, adoptionReceiptsFromSummary } from "@lando/container-runtime/native-ownership";
+import { type AdoptionReceipt, adoptionReceiptHints } from "@lando/container-runtime/native-ownership";
 import {
   type AbsolutePath,
   type AppPlanBase,
@@ -279,7 +279,7 @@ export const observeHostInventory = Effect.fnUntraced(function* (
                     return Effect.succeed(undefined);
                   }),
                 );
-                if (summary !== undefined) receipts.push(...adoptionReceiptsFromSummary(summary));
+                if (summary !== undefined) receipts.push(...adoptionReceiptHints(summary));
               }
               return {
                 snapshot: scopeRuntimeSnapshot(snapshot, dataRoot, receipts),

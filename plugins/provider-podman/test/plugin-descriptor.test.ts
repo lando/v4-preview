@@ -49,6 +49,7 @@ describe("@lando/provider-podman plugin descriptor", () => {
       }),
     );
     // When
+    paths.length = 0;
     const names = await Effect.runPromise(
       provider.inspectResourceNames?.({ kind: "container", limit: 4 }) ?? Effect.die("Missing inspector"),
     );

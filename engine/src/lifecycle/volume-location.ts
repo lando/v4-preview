@@ -237,7 +237,7 @@ export const planAdoptionReceipts = Effect.fnUntraced(function* (
   plan: AppPlanBase,
   store: Pick<DataStorePlan, "name" | "scope" | "kind">,
   locator: VolumeLocator,
-  providerId: string,
+  provider: Pick<RuntimeProviderShape, "id" | "engineIdentity" | "readEngineIdentity">,
 ) {
   if (
     locator.presence !== "present" ||
@@ -252,7 +252,7 @@ export const planAdoptionReceipts = Effect.fnUntraced(function* (
     mapFailures(
       (cause) =>
         new VolumeOperationError({
-          providerId,
+          providerId: provider.id,
           operation: "coordinateVolume",
           store: store.name,
           message: cause.message,
@@ -260,23 +260,23 @@ export const planAdoptionReceipts = Effect.fnUntraced(function* (
         }),
     ),
   );
-  return adoptionReceiptsFromSummary(ownership);
+  return yield* adoptionReceiptsFromSummary(ownership, provider);
 });
 
 const refuseForeignVolume = Effect.fnUntraced(function* (
   plan: AppPlanBase,
-  provider: Pick<RuntimeProviderShape, "id">,
+  provider: Pick<RuntimeProviderShape, "id" | "engineIdentity" | "readEngineIdentity">,
   store: DataStorePlan,
   locator: VolumeLocator,
 ) {
-  const receipts = yield* planAdoptionReceipts(plan, store, locator, provider.id);
+  const receipts = yield* planAdoptionReceipts(plan, store, locator, provider);
   const mismatch = ownerRootMismatch(plan, provider.id, store, { locator, receipts });
   if (mismatch !== undefined) return yield* mismatch;
 });
 
 const locatePlanVolumes = (
   plan: AppPlanBase,
-  provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
+  provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "engineIdentity" | "readEngineIdentity">,
   includeCaches: boolean,
   ownershipTolerantStores: ReadonlySet<string>,
 ): Effect.Effect<ReadonlyArray<LocatedPlanVolume>, ProviderError> =>
@@ -312,7 +312,7 @@ export const locateCoordinatedVolumes = (
     /** Stores whose ownership mismatch the caller's own proof refuses after coordination. */
     readonly ownershipTolerantStores?: ReadonlySet<string> | undefined;
   },
-  provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
+  provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "engineIdentity" | "readEngineIdentity">,
 ): Effect.Effect<ReadonlyArray<LocatedPlanVolume>, ProviderError> =>
   Effect.forEach([input.plan, ...(input.additionalPlans ?? [])], (plan) =>
     locatePlanVolumes(
@@ -330,7 +330,7 @@ export const locateCoordinatedVolumes = (
  */
 export const judgeVolumeOwners = Effect.fnUntraced(function* (
   plans: ReadonlyArray<AppPlanBase>,
-  provider: Pick<RuntimeProviderShape, "id" | "locateVolume">,
+  provider: Pick<RuntimeProviderShape, "id" | "locateVolume" | "engineIdentity" | "readEngineIdentity">,
   /** The app's record names no data root, so a launch adopts its volumes first. */
   adopts: boolean,
 ) {

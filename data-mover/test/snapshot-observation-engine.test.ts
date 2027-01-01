@@ -4,11 +4,9 @@ import {
   makeProviderDataPlane,
   volumeWitnessImage,
 } from "@lando/container-runtime/data-plane";
-import { seededEngine } from "@lando/container-runtime/testing/seeded-engine";
+import { seededEngine, switchableEngine } from "@lando/container-runtime/testing/seeded-engine";
 import { identityRedactor } from "@lando/sdk/command-result";
-import { snapshotHandle } from "@lando/sdk/schema";
 import { makeExecutableAppPlanFixture } from "@lando/sdk/test";
-import { recordInterruptedPublication } from "@lando/state-store/testing";
 import { readVolumePublication } from "@lando/state-store/volume-publication";
 import { Effect, Exit } from "effect";
 import { runScoped, store, withCatalog } from "./catalog-fixture.ts";
@@ -21,13 +19,10 @@ const managed = (ownerRoot: string) => {
   engine.containers.behavior = {
     stdout: new TextEncoder().encode(JSON.stringify({ version: 1, ownerRoot, generation })),
   };
-  let hostname = "original";
-  const change = () => {
-    hostname = "replacement";
-  };
+  const { change, changed, info } = switchableEngine(engine);
   const foreign: string[] = [];
   engine.observers.set("container.create", () => {
-    if (hostname === "replacement") foreign.push("create");
+    if (changed()) foreign.push("create");
   });
   let switchOnPull = false;
   const plane = makeProviderDataPlane({
@@ -35,14 +30,11 @@ const managed = (ownerRoot: string) => {
     endpointNamespace: "/managed.sock",
     capabilities: { volumeSnapshot: "native" },
     redactor: identityRedactor,
-    api: {
-      ...engine.api,
-      info: Effect.sync(() => ({ host: { hostname }, store: { graphRoot: "/storage" } })),
-    },
+    api: { ...engine.api, info },
     pullHelperImage: (ref) =>
       Effect.sync(() => {
         if (ref === volumeWitnessImage.ref) {
-          if (hostname === "replacement") foreign.push("acquire witness");
+          if (changed()) foreign.push("acquire witness");
           if (switchOnPull) change();
           return volumeWitnessImage;
         }
@@ -71,9 +63,6 @@ test.each([
   "initial list",
   "witness acquisition",
   "lock locator",
-  "legacy lock locator",
-  "legacy image inspection",
-  "legacy after first witness",
   "publication locator",
   "redirected publication locator",
   "redirected label-only locator",
@@ -103,25 +92,7 @@ test.each([
       }),
     );
     const handle = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }));
-    if (when.startsWith("legacy")) {
-      const info = await runScoped(mover.resolveSnapshot(handle.id, {}));
-      if (!info.native?.engine) throw new Error("Expected a bound native capture");
-      const { engine: binding, ...legacy } = info.native;
-      await f.put({ ...info, native: legacy });
-      if (when === "legacy lock locator") {
-        const { coordinationKey: key } = await runScoped(
-          provider.locateVolume(store, { metadataOnly: true }),
-        );
-        await runScoped(
-          recordInterruptedPublication(f.stateStore, { key, nativeName: store.store, engine: binding }),
-        );
-      }
-    }
     restoring = true;
-    // Without a predecessor, a legacy image gets its first engine proof during inspection,
-    // now after lock lookup and before the first witness.
-    if (when === "legacy image inspection") engine.observers.set("image.inspect", change);
-    if (when === "legacy after first witness") engine.observers.set("container.delete", change);
     engine.observers.set("container.attach", () => {
       staged = true;
     });
@@ -157,15 +128,14 @@ test.each([
   }),
 );
 
-test("the publication of a legacy image keeps the engine proven by inspection", () =>
+test("an interrupted native publication keeps the bound engine after the store is replaced", () =>
   withCatalog(async (f) => {
     const { provider, change } = managed(f.owner.appRoot);
     const mover = f.mover(f.provider(provider));
     const handle = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }));
     const info = await runScoped(mover.resolveSnapshot(handle.id, {}));
     if (!info.native?.engine) throw new Error("Expected a bound native capture");
-    const { engine, ...legacy } = info.native;
-    await f.put({ ...info, native: legacy });
+    const { engine } = info.native;
     const { coordinationKey } = await runScoped(provider.locateVolume(store));
 
     const exit = await Effect.runPromiseExit(
@@ -180,31 +150,23 @@ test("the publication of a legacy image keeps the engine proven by inspection", 
     });
   }));
 
-test("a missing legacy image cannot authorize an adopted target witness", () =>
+test("even a matching legacy image cannot authorize an adopted target witness", () =>
   withCatalog(async (f) => {
     const { engine, provider } = managed(f.owner.appRoot);
-    const info = {
-      ...f.info(),
-      digest: `sha256:${"a".repeat(64)}`,
-      sourceVolumeGeneration: generation,
-    };
-    await f.put({
-      ...info,
-      native: {
-        provider: "lando",
-        id: info.id,
-        format: "native",
-        digest: info.digest,
-        sizeBytes: info.sizeBytes,
-      },
-    });
+    const mover = f.mover(f.provider(provider));
+    const handle = await runScoped(mover.snapshot(store, { volumeSnapshot: "native" }));
+    const info = await runScoped(mover.resolveSnapshot(handle.id, {}));
+    if (!info.native?.engine) throw new Error("Expected a bound native capture");
+    const { engine: _recorded, ...native } = info.native;
+    const legacy = { ...info, native };
+    await f.put(legacy);
+    const prior = engine.requests.length;
 
-    const result = await runScoped(
-      f.mover(f.provider(provider)).restore(snapshotHandle(info), store).pipe(Effect.result),
-    );
+    const result = await runScoped(mover.restore(handle, store).pipe(Effect.result));
 
-    expect(engine.containers.history).toHaveLength(0);
-    expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "DataTransferError" } });
+    expect(engine.requests.slice(prior)).toEqual([]);
+    expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "restoreVolume" } });
+    expect(await runScoped(mover.resolveSnapshot(handle.id, {}))).toEqual(legacy);
   }));
 
 test.each(["created source", "adopted source", "witness acquisition"])(

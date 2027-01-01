@@ -365,7 +365,7 @@ const convergeAppLaunch = Effect.fnUntraced(function* (admitted: AdmittedApp, ru
     applied: admitted.placement.plan,
     receipts: (
       registry.resourceOwnership?.(runtimePlan.provider, runtimePlan.root) ?? Effect.succeed(undefined)
-    ).pipe(Effect.map(adoptionReceiptsFromSummary)),
+    ).pipe(Effect.flatMap((summary) => adoptionReceiptsFromSummary(summary, provider))),
     app: target.app,
     events,
     observations,

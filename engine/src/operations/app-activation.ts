@@ -1,4 +1,6 @@
+import { withAppStorageActivation, withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import type { StartAppOptions, StartAppResult, StorageResetRequest } from "@lando/sdk/app";
+import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { PendingStartScopeError, type ServiceStorageResetError } from "@lando/sdk/errors";
 import { MessageInfoEvent } from "@lando/sdk/events";
 import type {
@@ -32,7 +34,8 @@ import { routeUrlRouterError } from "../lifecycle/route-url-bindings.ts";
 import { prepareServiceCertificates } from "../lifecycle/service-certificates.ts";
 import { withLaunchVolumeCoordination } from "../lifecycle/volume-coordination.ts";
 import { assertParkedServicesSupported } from "../planner/resource-capabilities.ts";
-import { ensureAppPlacementState, requireOwningEngine } from "../providers/app-placement.ts";
+import { ensureAppPlacementState } from "../providers/app-placement.ts";
+import { matchesAppPlanIdentity } from "../providers/app-plan-identity.ts";
 import { type PreparedRuntimeProvider, prepareProvider } from "../providers/prepared.ts";
 import { withArtifactOutcomes } from "../services/build-artifact-outcomes.ts";
 import { registerBuildRedaction } from "../services/build-redaction.ts";
@@ -42,6 +45,12 @@ import { withOperationImages } from "../services/operation-images.ts";
 import { acquireDatabaseImages, retryDatabaseImages } from "../services/source-artifact.ts";
 import { resolvePendingAcceleratedStart } from "./accelerated-start-journal.ts";
 import { recordedStartCommand } from "./accelerated-start-record.ts";
+import {
+  activationStorageRecords,
+  checkActivationStorage,
+  pendingStartStorageRecord,
+  withRecordedActivationStorage,
+} from "./app-activation-storage.ts";
 import { refuseTakenAppId, withIdCollisionAdvice } from "./app-id-collision.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { requireAcquiredCheckpointImages } from "./checkpoint-seed-image.ts";
@@ -75,12 +84,14 @@ import { preflightStart, selectStartPlan } from "./start-preflight.ts";
 import { launchAdmittedSelectedStart } from "./start-selected.ts";
 import { publishLocalOverrideWarnings } from "./start-warnings.ts";
 import { preflightStopApp } from "./stop-internal.ts";
-import { type StorageResetProof, preflightStorageReset } from "./storage-reset.ts";
 import {
-  type ReviewedStorageReset,
-  planReviewedStorageReset,
-  requireReviewedVolumes,
-} from "./storage-reset-approval.ts";
+  type AdmittedStorageReset,
+  admitResetEngine,
+  proveStorageReset,
+  resetCoordinationProvider,
+  withFreshResetActivation,
+} from "./storage-reset-admission.ts";
+import { type ReviewedStorageReset, planReviewedStorageReset } from "./storage-reset-approval.ts";
 import { selectionRequired } from "./storage-reset-refusals.ts";
 import type { StorageResetSelection } from "./storage-reset-selection.ts";
 import {
@@ -130,11 +141,6 @@ export interface AdmittedApp extends AdmittedBase {
   readonly scope: "app";
   readonly overlays: PreparedStartOverlays;
   readonly preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
-}
-/** What an admitted reset selects and what its proof established. */
-export interface AdmittedStorageReset {
-  readonly selection: StorageResetSelection;
-  readonly proven: StorageResetProof;
 }
 export interface AdmittedServices extends AdmittedBase {
   readonly scope: "services";
@@ -329,10 +335,32 @@ function activate<A, E, R, TE, TR>(
             selectedProvider.capabilities,
             [...parked, ...(pending?.record.parkedServices ?? [])].map(String),
           );
-          yield* requireOwningEngine(selectedProvider, target.app.kind, [
+          const { kind } = target.app;
+          const userApp = kind === "user";
+          const strictPrior =
+            userApp && previouslyAppliedPlan && matchesAppPlanIdentity(previouslyAppliedPlan, target.app)
+              ? previouslyAppliedPlan
+              : undefined;
+          const inventory = userApp
+            ? yield* activationStorageRecords(
+                plan,
+                selectedProvider,
+                previouslyAppliedPlan !== undefined &&
+                  strictPrior === undefined &&
+                  placement.plan === undefined,
+              )
+            : [];
+          const priorPlacement = [
+            pending === null ? undefined : pendingStartStorageRecord(pending),
             placement.plan,
             ...placement.superseded,
-          ]);
+            strictPrior,
+            ...inventory,
+          ];
+          const holding = userApp
+            ? priorPlacement.find((record) => isPodmanStorageIdentity(record?.engineIdentity))
+            : undefined;
+          yield* checkActivationStorage(selectedProvider, kind, priorPlacement, "before-preparation");
           const returning = scoped ? new Set(services) : "all";
           const discardedStores = new Set(resetSelection?.reset.map((entry) => entry.store.name) ?? []);
           const prepare = yield* Effect.cached(prepareProvider(selectedProvider));
@@ -349,20 +377,28 @@ function activate<A, E, R, TE, TR>(
               discardedStores,
             ).pipe(Effect.provideService(StateStore, stateStore), withAuthoredServices);
           if (pending !== null && !sameAttempt) {
+            if (holding !== undefined) {
+              // Idle admission can defer the marker check, but resuming can already mutate the app.
+              yield* prepare;
+              yield* checkActivationStorage(selectedProvider, kind, priorPlacement);
+            }
             const { signal, managed } = request;
-            resumed = yield* startAppForTarget(
-              {
-                ...(signal === undefined ? {} : { signal }),
-                ...(request.noSnapshot === undefined ? {} : { noSnapshot: request.noSnapshot }),
-                ...(pending.record.parkedServices === undefined
-                  ? pending.record.services === undefined
-                    ? {}
-                    : { services: pending.record.services }
-                  : { services: pending.record.parkedServices, park: true }),
-              },
-              target,
-              managed?.resume ?? managed,
-              { beforeStart: managed?.resume?.beforeStart ?? Effect.void },
+            resumed = yield* withRecordedActivationStorage(
+              holding,
+              startAppForTarget(
+                {
+                  ...(signal === undefined ? {} : { signal }),
+                  ...(request.noSnapshot === undefined ? {} : { noSnapshot: request.noSnapshot }),
+                  ...(pending.record.parkedServices === undefined
+                    ? pending.record.services === undefined
+                      ? {}
+                      : { services: pending.record.services }
+                    : { services: pending.record.parkedServices, park: true }),
+                },
+                target,
+                managed?.resume ?? managed,
+                { beforeStart: managed?.resume?.beforeStart ?? Effect.void },
+              ),
             );
             placement = yield* ensureAppPlacementState(target.app, plan.provider);
             if (!sameSelection) {
@@ -383,291 +419,325 @@ function activate<A, E, R, TE, TR>(
             selectedProvider,
           );
           const provider = yield* prepare;
-          // Our own applied record already proves the id is ours, so a warm start asks the engine nothing.
-          let folderWarnings: readonly LandoCommandWarning[] = [];
-          if (placement.plan === undefined) {
-            yield* refuseTakenAppId(target, provider, recorded);
-            // A folder that applied under another name is not new here, so its data comes along.
-            if (placement.superseded.length === 0) folderWarnings = yield* renamedFolderWarnings(target);
-          }
-          // Before any volume lock: a pull can take minutes, and nothing has stopped yet.
-          const sourceOptions = {
-            refresh: request.operation === "rebuild",
-            stateStore,
-            events: yield* EventService,
-            redactor: (yield* registerBuildRedaction(selectedPlan)).redactor,
-          };
-          const images = yield* acquireDatabaseImages({
-            provider,
-            services: Object.values(selectedPlan.services),
-            options: sourceOptions,
-          });
-          const wholeApp = selectedPlan === plan;
-          plan = withContracts(plan, images.contracts);
-          selectedPlan = wholeApp ? plan : withContracts(selectedPlan, images.contracts);
-          target = withTargetPlan(target, plan);
-          // Retiring a name and rotating file sync can replace containers while keeping their data.
-          const assessment = yield* assess(selectedPlan);
-          if (!scoped)
-            yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
-              withIdCollisionAdvice(target, provider),
-            );
-          const secrets = makeSecretCheck({ provider, app: plan, scope: activationScope });
-          const checkAllSecrets = yield* Effect.cached(
-            request.operation === "start" && startCanWriteFiles(plan, waves)
-              ? secrets.all(selectedPlan, { files: false, images: "none" })
-              : secrets.all(selectedPlan, {
-                  images: request.operation === "rebuild" ? "every" : "projected",
-                }),
+          const verifyPlacement = checkActivationStorage(
+            selectedProvider,
+            kind,
+            resumed === undefined
+              ? priorPlacement
+              : [placement.plan, ...placement.superseded, ...(userApp ? priorPlacement : [])],
           );
-          const beforeStop = yield* Effect.cached(
-            makeBeforeStop({
-              plan: selectedPlan,
-              target,
-              provider,
-              overlays,
-              secrets,
-              checkAll:
-                request.operation !== "restart" ||
-                request.reconcile === true ||
-                placement.superseded.length > 0
-                  ? checkAllSecrets
-                  : undefined,
-            }),
-          );
-          const preflightRelaunch = Effect.gen(function* () {
-            const stop = yield* preflightStopApp(target, { evidence: "applied" });
-            const { appliedFileSync, maybeFileSync } = stop;
-            if (appliedFileSync.status !== "accelerated" || Option.isNone(maybeFileSync))
-              return { stop, recheck: Effect.void };
-            const check = Effect.fnUntraced(function* (sessions: readonly FileSyncSessionInfo[]) {
-              for (const session of sessions) {
-                if (scoped && !Object.hasOwn(selectedPlan.services, session.service)) continue;
-                const failure = fileSyncSessionFailure(appliedFileSync.engineId, session);
-                if (failure !== undefined) return yield* Effect.fail(failure);
-              }
-            });
-            yield* check(stop.sessions);
-            // Image acquisition and builds can outlast the session we just observed.
-            const recheck = Effect.suspend(() => maybeFileSync.value.listSessions({ app: target.app })).pipe(
-              Effect.flatMap(check),
-            );
-            return { stop, recheck };
-          });
-          const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {
-            if (!scoped && placement.superseded.length > 0) {
-              yield* checkAllSecrets;
-              yield* prepareUpgrade;
-            }
-            const retired = yield* retireSupersededRealizations(target, placement.superseded, {
-              provider,
-              selectedServices: scoped,
-            });
-            if (request.operation === "start" && !scoped)
-              yield* rotateChangedFileSync(
-                target,
-                provider,
-                checkAllSecrets.pipe(Effect.andThen(prepareUpgrade)),
-              );
-            return retired;
-          });
-          // Rotation and retirement can replace the original too. Hold their volumes before capture.
-          const { offlineChecks, dataUpgrades, unverified } = assessment;
+          yield* verifyPlacement;
           const hasAppliedState = placement.plan !== undefined || placement.superseded.length > 0;
-          // Offline checks can stop volume users, and retirement can remove old containers.
-          // Both happen before the regular relaunch preflight sees the post-retirement state.
-          if (
-            request.operation !== "start" &&
-            (offlineChecks.length > 0 || placement.superseded.length > 0)
-          ) {
-            yield* refuseUnfinishedRename(target.app, placement.superseded);
-            const { recheck } = yield* preflightRelaunch;
-            if (offlineChecks.length > 0) {
-              yield* beforeStop;
-              yield* recheck;
+          const freshStorage =
+            !hasAppliedState && recorded === undefined && pending === null && inventory.length === 0;
+          const resetAdmission =
+            resetSelection === undefined
+              ? undefined
+              : yield* admitResetEngine({
+                  plan,
+                  selection: resetSelection,
+                  provider,
+                  reviewed,
+                  freshStorage,
+                });
+          const activatePrepared = Effect.fnUntraced(function* () {
+            let folderWarnings: readonly LandoCommandWarning[] = [];
+            if (placement.plan === undefined) {
+              yield* refuseTakenAppId(target, provider, recorded);
+              // A folder that applied under another name is not new here, so its data comes along.
+              if (placement.superseded.length === 0) folderWarnings = yield* renamedFolderWarnings(target);
             }
-          }
-          const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
-          const capture =
-            (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) ||
-            dataUpgrades.length > 0 ||
-            (request.operation !== "start" && unverified.length > 0);
-          const retiredBeforeCapture = capture
-            ? undefined
-            : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
-          const withRestorePoints = withUpgradeRestorePoints({
-            plan: selectedPlan,
-            desiredPlan: plan,
-            provider,
-            upgrades: dataUpgrades,
-            offlineChecks,
-            unverified,
-            stopsFirst: request.operation !== "start",
-            assess,
-            discardedStores,
-            noSnapshot: request.noSnapshot,
-            returning,
-          });
-          const launch = withRestorePoints(
-            Effect.fnUntraced(function* ({
-              prepareUpgrade,
-              judgeAcquired,
-              judgeBuilt,
-              openData,
-              changes,
-              upgrades,
-            }) {
-              const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
-              yield* claimAppDataIdentity(target);
-              // The claim makes the next start look like any other, so the warning cannot wait for this one.
-              yield* publishCommandWarnings(folderWarnings);
-              let recheckFileSync: Effect.Effect<void, FileSyncError> = Effect.void;
-              let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
-              switch (request.operation) {
-                case "start":
-                  preparedTargets = yield* preflightStartAppDrain(
-                    target,
-                    undefined,
-                    scoped ? selectedPlan : undefined,
-                  );
-                  break;
-                case "restart":
-                case "rebuild": {
-                  const { stop, recheck } = yield* preflightRelaunch;
-                  recheckFileSync = recheck;
-                  yield* preflightStartAppDrain(target, stop);
-                  break;
-                }
-                default:
-                  return request satisfies never;
-              }
-              if (!retired) yield* ensureStartTransactionConsistent(target);
-              let appliedPlan: AppliedAppPlan | undefined;
-              if (scoped) {
-                appliedPlan =
-                  request.operation === "start"
-                    ? placement.plan
-                    : yield* preflightSelectedRelaunch(target, selectedPlan, {
-                        operation: request.operation,
-                        provider,
-                      });
-              }
-              // Proof and holder evidence read the state a resume left, under this coordination's
-              // exclusive volume locks, and refuse before an init event or any stop.
-              const admittedReset =
-                resetSelection === undefined
-                  ? undefined
-                  : {
-                      selection: resetSelection,
-                      proven: (yield* preflightStorageReset({
-                        plan,
-                        applied: appliedPlan,
-                        selection: resetSelection,
-                        provider,
-                      })).proof,
-                    };
-              if (admittedReset !== undefined && reviewed !== undefined)
-                yield* requireReviewedVolumes(plan, admittedReset.selection, reviewed, admittedReset.proven);
-              yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
-              if (resumed === undefined) {
-                if (request.operation === "start" && target.app.kind === "user")
-                  yield* publishLocalOverrideWarnings(target.root);
-                yield* runAppInitEvents(plan);
-              }
-              const dataVersionChanges = () => {
-                const rows = [
-                  ...(resumed?.dataVersionChanges ?? []),
-                  ...changes().map(({ service, from, to, restorePoint }) => ({
-                    service,
-                    from,
-                    to,
-                    ...(restorePoint === undefined ? {} : { restorePoint }),
-                  })),
-                ];
-                return rows.length === 0 ? undefined : rows;
-              };
-              const base = {
-                [admitted]: true as const,
+            // Before any volume lock: a pull can take minutes, and nothing has stopped yet.
+            const sourceOptions = {
+              refresh: request.operation === "rebuild",
+              stateStore,
+              events: yield* EventService,
+              redactor: (yield* registerBuildRedaction(selectedPlan)).redactor,
+            };
+            const images = yield* acquireDatabaseImages({
+              provider,
+              services: Object.values(selectedPlan.services),
+              options: sourceOptions,
+            });
+            const wholeApp = selectedPlan === plan;
+            plan = withContracts(plan, images.contracts);
+            selectedPlan = wholeApp ? plan : withContracts(selectedPlan, images.contracts);
+            target = withTargetPlan(target, plan);
+            // Retiring a name and rotating file sync can replace containers while keeping their data.
+            const assessment = yield* assess(selectedPlan);
+            if (!scoped)
+              yield* claimDataIdentityBeforeRetirement(target, placement.superseded, provider).pipe(
+                withIdCollisionAdvice(target, provider),
+              );
+            const secrets = makeSecretCheck({ provider, app: plan, scope: activationScope });
+            const checkAllSecrets = yield* Effect.cached(
+              request.operation === "start" && startCanWriteFiles(plan, waves)
+                ? secrets.all(selectedPlan, { files: false, images: "none" })
+                : secrets.all(selectedPlan, {
+                    images: request.operation === "rebuild" ? "every" : "projected",
+                  }),
+            );
+            const beforeStop = yield* Effect.cached(
+              makeBeforeStop({
+                plan: selectedPlan,
                 target,
                 provider,
-                placement,
-                dataUpgrades: upgrades,
-                prepareUpgrade,
+                overlays,
                 secrets,
-                beforeStop,
-                recheckFileSync,
-                acquireImages: retryDatabaseImages({
+                checkAll:
+                  request.operation !== "restart" ||
+                  request.reconcile === true ||
+                  placement.superseded.length > 0
+                    ? checkAllSecrets
+                    : undefined,
+              }),
+            );
+            const preflightRelaunch = Effect.gen(function* () {
+              const stop = yield* preflightStopApp(target, { evidence: "applied" });
+              const { appliedFileSync, maybeFileSync } = stop;
+              if (appliedFileSync.status !== "accelerated" || Option.isNone(maybeFileSync))
+                return { stop, recheck: Effect.void };
+              const check = Effect.fnUntraced(function* (sessions: readonly FileSyncSessionInfo[]) {
+                for (const session of sessions) {
+                  if (scoped && !Object.hasOwn(selectedPlan.services, session.service)) continue;
+                  const failure = fileSyncSessionFailure(appliedFileSync.engineId, session);
+                  if (failure !== undefined) return yield* Effect.fail(failure);
+                }
+              });
+              yield* check(stop.sessions);
+              // Image acquisition and builds can outlast the session we just observed.
+              const recheck = Effect.suspend(() =>
+                maybeFileSync.value.listSessions({ app: target.app }),
+              ).pipe(Effect.flatMap(check));
+              return { stop, recheck };
+            });
+            const prepareTransitions = Effect.fnUntraced(function* (prepareUpgrade: PrepareUpgrade) {
+              yield* verifyPlacement;
+              if (!scoped && placement.superseded.length > 0) {
+                yield* checkAllSecrets;
+                yield* prepareUpgrade;
+              }
+              const retired = yield* retireSupersededRealizations(target, placement.superseded, {
+                provider,
+                selectedServices: scoped,
+              });
+              if (request.operation === "start" && !scoped)
+                yield* rotateChangedFileSync(
+                  target,
                   provider,
-                  services: images.failed,
-                  options: sourceOptions,
-                }).pipe(Effect.flatMap(judgeAcquired)),
+                  checkAllSecrets.pipe(Effect.andThen(prepareUpgrade)),
+                );
+              return retired;
+            });
+            // Rotation and retirement can replace the original too. Hold their volumes before capture.
+            const { offlineChecks, dataUpgrades, unverified } = assessment;
+            // Offline checks can stop volume users, and retirement can remove old containers.
+            // Both happen before the regular relaunch preflight sees the post-retirement state.
+            if (
+              request.operation !== "start" &&
+              (offlineChecks.length > 0 || placement.superseded.length > 0)
+            ) {
+              yield* refuseUnfinishedRename(target.app, placement.superseded);
+              const { recheck } = yield* preflightRelaunch;
+              if (offlineChecks.length > 0) {
+                yield* beforeStop;
+                yield* recheck;
+              }
+            }
+            const judgedLater = Object.values(selectedPlan.services).some(awaitsImage);
+            const capture =
+              (hasAppliedState && (offlineChecks.length > 0 || judgedLater)) ||
+              dataUpgrades.length > 0 ||
+              (request.operation !== "start" && unverified.length > 0);
+            const retiredBeforeCapture = capture
+              ? undefined
+              : yield* prepareTransitions(Effect.void).pipe(withIdCollisionAdvice(target, provider));
+            const withRestorePoints = withUpgradeRestorePoints({
+              plan: selectedPlan,
+              desiredPlan: plan,
+              provider,
+              upgrades: dataUpgrades,
+              offlineChecks,
+              unverified,
+              stopsFirst: request.operation !== "start",
+              assess,
+              discardedStores,
+              noSnapshot: request.noSnapshot,
+              returning,
+            });
+            const launch = withRestorePoints(
+              Effect.fnUntraced(function* ({
+                prepareUpgrade,
+                judgeAcquired,
                 judgeBuilt,
                 openData,
-                dataVersionChanges,
-                waves,
-                removedByResume: resumed?.servicesRemoved ?? [],
-              };
-              const selected = {
-                ...base,
-                scope: "services" as const,
-                selectedPlan,
-                overlays,
-                appliedPlan,
-                preparedTargets,
-              };
-              if (isStorageResetCall(call)) {
-                if (admittedReset === undefined) return yield* selectionRequired(plan);
-                return yield* call[1]({ ...selected, storageReset: admittedReset });
-              }
-              return yield* call[1](scoped ? selected : { ...base, scope: "app", overlays, preparedTargets });
-            }),
-          );
-          return yield* withLaunchVolumeCoordination({
-            plan,
-            // A reset store's ownership is the reset proof's job: coordination binds it and the
-            // proof refuses a mismatched volume with `unproven-volume` instead of a generic error.
-            ...(discardedStores.size === 0 ? {} : { ownershipTolerantStores: discardedStores }),
-            // Teardown and reset may remove applied containers, so lock their plan's volumes up front.
-            additionalPlans: [
-              ...(capture ? placement.superseded : []),
-              ...((capture || request.operation !== "start" || resetSelection !== undefined) &&
-              placement.plan !== undefined
-                ? [placement.plan]
-                : []),
-            ],
-            provider,
-            stateStore,
-            // Nothing below may open a volume whose restore was cut short.
-            body: () =>
-              verifySeed.pipe(
-                Effect.andThen(
-                  requireAcquiredCheckpointImages({
-                    plan: selectedPlan,
-                    contracts: images.contracts,
-                    stateStore,
-                    discarded: discardedStores,
-                  }),
-                ),
-                Effect.andThen(
-                  finishInterruptedRestores({
+                changes,
+                upgrades,
+              }) {
+                const retired = capture ? yield* prepareTransitions(prepareUpgrade) : retiredBeforeCapture;
+                yield* claimAppDataIdentity(target);
+                // The claim makes the next start look like any other, so the warning cannot wait for this one.
+                yield* publishCommandWarnings(folderWarnings);
+                let recheckFileSync: Effect.Effect<void, FileSyncError> = Effect.void;
+                let preparedTargets: readonly PreparedFileSyncTarget[] | undefined;
+                switch (request.operation) {
+                  case "start":
+                    preparedTargets = yield* preflightStartAppDrain(
+                      target,
+                      undefined,
+                      scoped ? selectedPlan : undefined,
+                    );
+                    break;
+                  case "restart":
+                  case "rebuild": {
+                    const { stop, recheck } = yield* preflightRelaunch;
+                    recheckFileSync = recheck;
+                    yield* preflightStartAppDrain(target, stop);
+                    break;
+                  }
+                  default:
+                    return request satisfies never;
+                }
+                if (!retired) yield* ensureStartTransactionConsistent(target);
+                let appliedPlan: AppliedAppPlan | undefined;
+                if (scoped) {
+                  appliedPlan =
+                    request.operation === "start"
+                      ? placement.plan
+                      : yield* preflightSelectedRelaunch(target, selectedPlan, {
+                          operation: request.operation,
+                          provider,
+                        });
+                }
+                // Proof and holder evidence read the state a resume left, under this coordination's
+                // exclusive volume locks, and refuse before an init event or any stop.
+                const admittedReset = yield* proveStorageReset({
+                  plan,
+                  applied: appliedPlan,
+                  provider,
+                  reset: resetAdmission,
+                });
+                yield* reconcileDotenvFiles(plan, previouslyAppliedPlan);
+                const initialize =
+                  resumed === undefined
+                    ? Effect.gen(function* () {
+                        if (request.operation === "start" && target.app.kind === "user")
+                          yield* publishLocalOverrideWarnings(target.root);
+                        yield* runAppInitEvents(plan);
+                      })
+                    : Effect.void;
+                const dataVersionChanges = () => {
+                  const rows = [
+                    ...(resumed?.dataVersionChanges ?? []),
+                    ...changes().map(({ service, from, to, restorePoint }) => ({
+                      service,
+                      from,
+                      to,
+                      ...(restorePoint === undefined ? {} : { restorePoint }),
+                    })),
+                  ];
+                  return rows.length === 0 ? undefined : rows;
+                };
+                const base = {
+                  [admitted]: true as const,
+                  target,
+                  provider,
+                  placement,
+                  dataUpgrades: upgrades,
+                  prepareUpgrade,
+                  secrets,
+                  beforeStop,
+                  recheckFileSync,
+                  acquireImages: retryDatabaseImages({
                     provider,
-                    stateStore,
-                    plans: [
-                      plan,
-                      ...(placement.plan === undefined ? [] : [placement.plan]),
-                      ...placement.superseded,
-                    ],
-                    discarded: discardedStores,
-                    returning,
-                    // These stop their services themselves, unless an offline version check comes first.
-                    leaveToRelaunch:
-                      (request.operation !== "start" || resetSelection !== undefined) &&
-                      offlineChecks.length === 0,
-                  }),
+                    services: images.failed,
+                    options: sourceOptions,
+                  }).pipe(Effect.flatMap(judgeAcquired)),
+                  judgeBuilt,
+                  openData,
+                  dataVersionChanges,
+                  waves,
+                  removedByResume: resumed?.servicesRemoved ?? [],
+                };
+                const selected = {
+                  ...base,
+                  scope: "services" as const,
+                  selectedPlan,
+                  overlays,
+                  appliedPlan,
+                  preparedTargets,
+                };
+                if (isStorageResetCall(call)) {
+                  if (admittedReset === undefined) return yield* selectionRequired(plan);
+                  return yield* initialize.pipe(
+                    Effect.andThen(() => call[1]({ ...selected, storageReset: admittedReset })),
+                  );
+                }
+                const execute = initialize.pipe(
+                  Effect.andThen(() =>
+                    call[1](scoped ? selected : { ...base, scope: "app", overlays, preparedTargets }),
+                  ),
+                );
+                if (freshStorage) {
+                  return yield* withAppStorageActivation(provider, selectedPlan, execute);
+                }
+                return yield* execute;
+              }),
+            );
+            const reset = { plan, provider, reset: resetAdmission };
+            return yield* withLaunchVolumeCoordination({
+              plan,
+              // A reset store's ownership is the reset proof's job: coordination binds it and the
+              // proof refuses a mismatched volume with `unproven-volume` instead of a generic error.
+              ...(discardedStores.size === 0 ? {} : { ownershipTolerantStores: discardedStores }),
+              // Teardown and reset may remove applied containers, so lock their plan's volumes up front.
+              additionalPlans: [
+                ...(capture ? placement.superseded : []),
+                ...((capture || request.operation !== "start" || resetSelection !== undefined) &&
+                placement.plan !== undefined
+                  ? [placement.plan]
+                  : []),
+              ],
+              provider: resetCoordinationProvider(reset),
+              stateStore,
+              // Nothing below may open a volume whose restore was cut short.
+              body: () =>
+                verifySeed.pipe(
+                  Effect.andThen(
+                    requireAcquiredCheckpointImages({
+                      plan: selectedPlan,
+                      contracts: images.contracts,
+                      stateStore,
+                      discarded: discardedStores,
+                    }),
+                  ),
+                  Effect.andThen(() =>
+                    withFreshResetActivation(
+                      { ...reset, selectedPlan },
+                      finishInterruptedRestores({
+                        provider,
+                        stateStore,
+                        plans: [
+                          plan,
+                          ...(placement.plan === undefined ? [] : [placement.plan]),
+                          ...placement.superseded,
+                        ],
+                        discarded: discardedStores,
+                        returning,
+                        // These stop their services themselves, unless an offline version check comes first.
+                        leaveToRelaunch:
+                          (request.operation !== "start" || resetSelection !== undefined) &&
+                          offlineChecks.length === 0,
+                      }).pipe(Effect.andThen(launch)),
+                    ),
+                  ),
                 ),
-                Effect.andThen(launch()),
-              ),
-          }).pipe(withIdCollisionAdvice(target, provider), withAuthoredServices);
+            }).pipe(withIdCollisionAdvice(target, provider), withAuthoredServices);
+          });
+          return yield* withRecordedActivationStorage(
+            holding,
+            withTeardownStorage(resetAdmission?.engine?.proof, activatePrepared()),
+          );
         }),
       ),
     ),

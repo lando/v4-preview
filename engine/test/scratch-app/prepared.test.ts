@@ -424,7 +424,8 @@ test.each([
           }),
         ).pipe(Effect.scoped, Effect.provide(f.dependencies)),
       );
-      expect(f.applied).toHaveLength(at === "post-start" || at === "registration" ? 1 : 0);
+      const postApply = at === "post-start" || at === "registration";
+      expect(f.applied).toHaveLength(postApply ? 1 : 0);
       if (at === "wrong root" || at === "wrong provenance")
         expect(failureOf(exit)).toMatchObject({ _tag: "ScratchAppError", operation: "materialize" });
       else if (at === "capability")
@@ -446,7 +447,8 @@ test.each([
         });
       else expect(failureOf(exit)).toBe(refusal);
       expect(ready).toBe(!["wrong root", "wrong provenance", "capability", "desired plan"].includes(at));
-      expect(f.destroyed).toHaveLength(ready ? 1 : 0);
+      expect(f.destroyed).toHaveLength(postApply ? 1 : 0);
+      if (!postApply) expect(f.nativeCalls).toEqual([]);
       expect(f.entries.size).toBe(0);
       expect(managed).not.toBe("");
       expect(existsSync(dirname(managed))).toBe(false);
@@ -489,7 +491,8 @@ test.each([
       expect(prepared).toBe(true);
       expect(f.applied).toHaveLength(0);
       expect(failureOf(exit)).toBe(refusal);
-      expect(f.destroyed).toHaveLength(1);
+      expect(f.destroyed).toHaveLength(0);
+      expect(f.nativeCalls).toEqual([]);
       expect(f.entries.size).toBe(0);
       expect(existsSync(dirname(managed))).toBe(false);
       expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("source survives");
@@ -570,7 +573,8 @@ test("config acquisition refuses a replaced managed root without an external wor
         operation: "start",
         cause: { _tag: "ScratchAppError", message: expect.stringContaining("changed") },
       });
-      expect(f.destroyed).toHaveLength(1);
+      expect(f.destroyed).toHaveLength(0);
+      expect(f.nativeCalls).toEqual([]);
       expect(f.entries.size).toBe(0);
       expect(existsSync(dirname(managed))).toBe(false);
       expect(await readFile(join(f.sourceRoot, "keep.txt"), "utf8")).toBe("source survives");
@@ -956,7 +960,7 @@ test.each([
           message: expect.stringContaining("mount"),
         });
         expect(f.applied).toHaveLength(0);
-        expect(f.destroyed).toHaveLength(at === "built plan swap" ? 1 : 0);
+        expect(f.nativeCalls).toEqual([]);
       }
       expect(f.entries.size).toBe(0);
       const scratchDir = join(f.root, "scratch");

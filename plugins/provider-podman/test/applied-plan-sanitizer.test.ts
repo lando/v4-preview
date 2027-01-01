@@ -33,7 +33,7 @@ import { makeStateStore } from "@lando/state-store/service";
 import { Effect } from "effect";
 import { loadAppliedPlanStrict } from "../src/applied-state.ts";
 import { ownerOnlyFileAccess } from "./private-file-access.ts";
-import { makeRuntimeProvider } from "./provider-fixture.ts";
+import { makeRuntimeProvider, podmanMarkerResponseFor } from "./provider-fixture.ts";
 
 const providerId = ProviderId.make("podman");
 const appId = AppId.make("overlay-app");
@@ -160,6 +160,8 @@ const makePodmanApi = (): PodmanApiClient => {
   const running = new Set<string>();
   const request = (input: EngineHttpRequest) =>
     Effect.sync(() => {
+      const marker = podmanMarkerResponseFor(input);
+      if (marker !== undefined) return marker;
       if (input.path.startsWith("/containers/json?")) return { status: 200, body: "[]" };
       if (input.method === "GET" && input.path.includes("/images/") && input.path.endsWith("/json")) {
         return {
@@ -243,7 +245,9 @@ test("an overlaid plan applied through provider-podman is persisted without the 
     expect.objectContaining({ source: "/tmp/container", target: "/run/lando/host-proxy", readOnly: true }),
   );
   expect(overlaid.services[serviceName]?.environment.GNUPGHOME).toBe("/tmp/lando-gnupg");
-  expect<AppliedAppPlan | undefined>(persisted).toEqual(basePlan);
+  const engineIdentity = provider.engineIdentity;
+  if (engineIdentity === undefined) throw new Error("Expected marker-backed placement");
+  expect<AppliedAppPlan | undefined>(persisted).toEqual({ ...basePlan, engineIdentity });
 });
 
 test.each(["per-app", "record", "memory"] as const)(

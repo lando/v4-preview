@@ -417,6 +417,7 @@
       "planHostChanges?:(config:ProxyConfig) => Effect.Effect<ReadonlyArray<HostChangeProposal>,ProxyError>",
       "portSelection?:Effect.Effect<RouterPortSelection|undefined,ProxyError>",
       "reconcileAppNetworks?:Effect.Effect<AppNetworkReconcile|undefined,ProxyError>",
+      "removeRouteFiles?:(owner:AppRouteOwner) => Effect.Effect<void,ProxyError>",
       "removeRoutes:(owner:AppRouteOwner) => Effect.Effect<void,ProxyError>",
       "revalidateStartup:Effect.Effect<void,ProxyError|RouterWatcherError>",
       "routeAuthorities?:(routes:ReadonlyArray<RoutePlan>) => Effect.Effect<ReadonlyArray<ProxyAuthority>,ProxyError>",
@@ -483,6 +484,7 @@
       "quiesceForFileSync?:(target:AppSelector) => Effect.Effect<FileSyncQuiesceResult,ProviderError>",
       "quiesceRetainedFileSync?:(input:{ plan:AppPlanBase;containers:ContainerDisposition;}) => Effect.Effect<RetainedFileSyncQuiescence,ProviderError>",
       "readContainerSecrets:(target:AppSelector,request:ContainerSecretsRequest) => Effect.Effect<ReadonlyArray<ContainerSecrets>,ProviderError>",
+      "readEngineIdentity?:Effect.Effect<EngineIdentity|undefined>",
       "reconcileAppNetworks?:(target:ServiceSelector,apps:ReadonlyArray<AppPlanBase>,aliases:ReadonlyArray<string>) => Effect.Effect<AppNetworkReconcile,ProviderError>",
       "removeArtifact:(request:ArtifactRemovalRequest) => Effect.Effect<ArtifactRemoval,ProviderError>",
       "removeDataRootResource?:(resource:DataRootResource,stillOrphaned:Effect.Effect<boolean>) => Effect.Effect<DataRootResourceRemoval,ProviderError>",
@@ -784,8 +786,11 @@
       "engineIdentityFor",
       "enginePlacementMismatch",
       "explicitDockerApiPrefixFromHost",
+      "isPodmanStorageIdentity",
       "matchesEnginePlacement",
-      "normalizeNamedPipePath"
+      "normalizeNamedPipePath",
+      "observeEnginePlacement",
+      "readCurrentEngine"
     ],
     "./errors": [
       "AmbiguousCertificateAuthoritiesError",

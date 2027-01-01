@@ -1,3 +1,4 @@
+import { withTeardownStorage } from "@lando/container-runtime/provider-assembly";
 import {
   isGlobalScopedVolume,
   teardownVolumeClasses,
@@ -15,6 +16,7 @@ import { commandWarningEvent } from "@lando/sdk/events";
 import type {
   AbsolutePath,
   AppPlanBase,
+  AppRef,
   ContainerBringDownReceipt,
   OwnedResourcesCleanupResult,
   ServiceShutdownObservation,
@@ -37,6 +39,7 @@ import { TeardownProvider } from "../providers/app-placement.ts";
 import { appLockTarget, withAppMutationLock } from "./app-mutation-lock.ts";
 import { cleanupAppWorkers } from "./destroy-provider.ts";
 import { ownedCleanupChanged, prepareOwnedResourceCleanup } from "./owned-resource-teardown.ts";
+import { type OwnedTeardownDisposition, unknownStorageRetirement } from "./ownership-retirement.ts";
 import { withShutdownObservations } from "./shutdown-observations.ts";
 
 /** A damaged or newer-format applied record protects its app's resources from the sweep. */
@@ -60,6 +63,8 @@ export interface OrphanTeardownResult {
   readonly containers: readonly ContainerBringDownReceipt[];
   readonly volumesRemoved: VolumeRemovalCounts;
   readonly ownedChanged: boolean;
+  /** App IDs whose observed containers were torn down, not owners with only volume evidence. */
+  readonly verifiedWorkerApps: readonly string[];
   /** Resources left in place and why; omitted when nothing was skipped. */
   readonly skipped?: OwnedResourcesCleanupResult["skipped"];
   /** Provider-contributed shutdown facts; omitted when no removal supplied observations. */
@@ -147,6 +152,8 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
   readonly groups: ReadonlyArray<AppliedOrphanGroup>;
   readonly options: OrphanTeardownOptions;
   readonly ownedCleanup?: Effect.Effect<OwnedResourcesCleanupResult, ProviderError>;
+  readonly disposition?: OwnedTeardownDisposition;
+  readonly preservesWorkers?: (owner: Pick<AppRef, "id" | "root">) => boolean;
 }): Effect.fn.Return<
   OrphanTeardownResult,
   OrphanTeardownError,
@@ -158,22 +165,30 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
       const registry = yield* RuntimeProviderRegistry;
       // The app's workers may serve another provider, so a scoped destroy retires them by record.
       const scopedProvider = yield* TeardownProvider;
-      const cleanup = input.ownedCleanup ?? (yield* prepareOwnedResourceCleanup(input.root, input.options));
+      const { cleanup, disposition } =
+        input.ownedCleanup === undefined
+          ? yield* prepareOwnedResourceCleanup(input.root, input.options, input.disposition)
+          : { cleanup: input.ownedCleanup, disposition: input.disposition };
       const removeVolumes = input.options.volumes || input.options.purgeCaches;
       const volumeClasses = teardownVolumeClasses(input.options);
       const services: string[] = [];
+      const verifiedWorkerApps = new Set<string>();
       const containers: ContainerBringDownReceipt[] = [];
       const observationSources: Array<readonly ServiceShutdownObservation[] | undefined> = [];
       const volumesRemoved: { data: number; cache: number } = { ...noVolumesRemoved };
       const skipped: Array<NonNullable<OwnedResourcesCleanupResult["skipped"]>[number]> = [];
       for (const group of input.groups) {
+        if (disposition?.recordOnly(group.providerId, group.appId)) continue;
+        const proof = disposition?.storageFor(group.providerId);
         const plan = orphanSelectionPlan(group, input.root);
         const ref = { id: group.appId, root: input.root };
-        let protectedState = false;
+        let retainWorkers = false;
         yield* withAppMutationLock(
           appLockTarget(plan),
           Effect.gen(function* () {
             const provider = yield* registry.select(plan);
+            if (proof !== undefined && provider.readEngineIdentity === undefined)
+              return yield* unknownStorageRetirement(group.providerId);
             for (const service of group.services) {
               const { shutdownObservations, ...receipt } = yield* provider.bringDownObserved(
                 service,
@@ -183,6 +198,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
               containers.push(receipt);
               if (receipt.action === "removed") services.push(String(service.service));
             }
+            if (group.services.length > 0) verifiedWorkerApps.add(group.appId);
             if (!removeVolumes) return;
             const candidates = group.volumes.flatMap((volume) => {
               if (volume.identity === undefined) return [];
@@ -217,14 +233,17 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
               }
             });
           }).pipe(
+            (body) => withTeardownStorage(proof, body),
             Effect.tapError((error) =>
               Effect.sync(() => {
-                protectedState = isProtectedAppliedState(error);
+                retainWorkers =
+                  (error instanceof ProviderUnavailableError && error.operation === "storage-identity") ||
+                  isProtectedAppliedState(error);
               }),
             ),
             Effect.ensuring(
               Effect.suspend(() =>
-                protectedState || scopedProvider !== undefined
+                retainWorkers || scopedProvider !== undefined || input.preservesWorkers?.(ref)
                   ? Effect.void
                   : cleanupAppWorkers(ref, "retire"),
               ),
@@ -250,6 +269,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
         );
       }
       const owned = yield* cleanup;
+      skipped.push(...(owned.skipped ?? []));
       return withShutdownObservations(
         {
           app: String(input.groups[0]?.appId ?? ""),
@@ -257,6 +277,7 @@ export const tearDownOrphans = Effect.fnUntraced(function* (input: {
           containers,
           volumesRemoved: addVolumeRemovalCounts(volumesRemoved, owned.volumesRemoved),
           ownedChanged: ownedCleanupChanged(owned),
+          verifiedWorkerApps: [...verifiedWorkerApps],
           ...(skipped.length === 0 ? {} : { skipped }),
         },
         ...observationSources,

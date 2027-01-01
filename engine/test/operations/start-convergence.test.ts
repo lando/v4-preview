@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { makeAppliedPlanCache } from "@lando/container-runtime/applied-plan-cache";
 import { APP_LABEL, APP_ROOT_LABEL, PROVIDER_LABEL, SERVICE_LABEL } from "@lando/container-runtime/labels";
-import { rememberAppliedPlan } from "@lando/container-runtime/provider-assembly";
-import { ProviderUnavailableError } from "@lando/sdk/errors";
+import { appStorageActivationMember, rememberAppliedPlan } from "@lando/container-runtime/provider-assembly";
+import { EventError, ProviderUnavailableError } from "@lando/sdk/errors";
 import {
   AbsolutePath,
   type AppPlan,
@@ -57,6 +57,65 @@ const target = {
   root: desired.root,
   app: { kind: "user" as const, id: desired.id, root: desired.root },
 };
+
+test.each([
+  { operation: "restart", selected: false, applied: false, starts: true },
+  { operation: "rebuild", selected: false, applied: false, starts: true },
+  { operation: "rebuild", selected: true, applied: false, starts: true },
+  { operation: "restart", selected: true, applied: false, starts: false },
+  { operation: "restart", selected: false, applied: true, starts: true },
+  { operation: "rebuild", selected: false, applied: true, starts: true },
+] as const)(
+  "$operation only prepares storage before init for an admitted first launch (selected=$selected, applied=$applied)",
+  async ({ operation, selected, applied, starts }) => {
+    let marker = applied;
+    let preparations = 0;
+    let initRuns = 0;
+    const harness = makeHarness({
+      plannedApp: desired,
+      ...(applied ? {} : { appliedPlans: [], resolveAppliedPlan: () => Effect.succeed(undefined) }),
+      providerOverrides: {
+        ...appStorageActivationMember((_plan, body) =>
+          Effect.sync(() => {
+            preparations += 1;
+            marker = true;
+          }).pipe(Effect.andThen(body)),
+        ),
+      },
+      onPublish: (event) =>
+        event._tag === "pre-init"
+          ? Effect.suspend(() => {
+              initRuns += 1;
+              return marker
+                ? Effect.void
+                : Effect.fail(
+                    new EventError({
+                      event: "pre-init",
+                      message: "The fixture storage marker has not been prepared.",
+                      remediation: "Prepare storage before the first hook.",
+                    }),
+                  );
+            })
+          : Effect.void,
+    });
+    const options = selected ? { services: [web.name] } : {};
+    const launch =
+      operation === "restart"
+        ? restartApp(options, target).pipe(Effect.map(({ servicesStarted }) => servicesStarted))
+        : rebuildApp(options, target).pipe(Effect.map(({ servicesStarted }) => servicesStarted));
+
+    const result = await Effect.runPromise(launch.pipe(Effect.provide(harness.layer), Effect.result));
+
+    if (starts) {
+      expect(result).toMatchObject({ _tag: "Success", success: [{ name: web.name }] });
+      expect(initRuns).toBe(1);
+    } else {
+      expect(result).toMatchObject({ _tag: "Failure", failure: { operation: "restart" } });
+      expect(initRuns).toBe(0);
+    }
+    expect(preparations).toBe(starts && !applied ? 1 : 0);
+  },
+);
 
 const removalNotices = (harness: ReturnType<typeof makeHarness>) =>
   byTag(harness.events, "message.info").filter((notice) => notice.body.includes("no longer defined"));

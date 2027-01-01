@@ -13,10 +13,18 @@ import {
   volumeSnapshotCaptureCommand,
 } from "../src/volume-archive.ts";
 import { VOLUME_WITNESS_FILE } from "../src/volume-witness-helper.ts";
-import { FakeEngine } from "./support/fake-engine.ts";
+import { FakeEngine, fakeEngineIdentity } from "./support/fake-engine.ts";
 
 const tag = "localhost/lando-volume-snapshot:snap";
 const image = { Id: `sha256:${"a".repeat(64)}`, Size: 4096, RepoTags: [tag] };
+const snapshot = {
+  provider: "fixture",
+  engine: fakeEngineIdentity,
+  id: "snap",
+  digest: image.Id,
+  sizeBytes: image.Size,
+  format: "native",
+} as const;
 
 const passthroughRedactor = {
   redactString: (value: string) => value,
@@ -91,13 +99,7 @@ test("native restore stages and publishes without touching the target witness", 
       Effect.scoped(
         plane.restoreVolume({
           target: { app: AppId.make("app"), store: "actual" },
-          snapshot: {
-            provider: "fixture",
-            id: "snap",
-            digest: image.Id,
-            sizeBytes: 4096,
-            format: "native",
-          },
+          snapshot,
           expectedTargetGeneration: generation,
         }),
       ),
@@ -162,19 +164,20 @@ test("native restore refuses to publish with an unverified data helper", async (
     Effect.scoped(
       plane.restoreVolume({
         target: { app: AppId.make("app"), store: "actual" },
-        snapshot: {
-          provider: "fixture",
-          id: "snap",
-          digest: image.Id,
-          sizeBytes: 4096,
-          format: "native",
-        },
+        snapshot,
         expectedTargetGeneration: generation,
         overwrite: true,
       }),
     ).pipe(Effect.result),
   );
 
-  expect(result).toMatchObject({ _tag: "Failure", failure: { _tag: "ProviderInternalError" } });
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "ProviderInternalError",
+      operation: "restoreVolume",
+      details: { reference: dataHelperImage.ref },
+    },
+  });
   expect(commands).toEqual([]);
 });

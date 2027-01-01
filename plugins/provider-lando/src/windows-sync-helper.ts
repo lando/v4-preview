@@ -72,6 +72,7 @@ export interface WindowsSyncHelperEndpoint {
 }
 
 type Api = Pick<PodmanApiClient, "request">;
+type DisposalApi = Api & { readonly verifyStorage: Effect.Effect<void, ProviderUnavailableError> };
 type JsonRecord = Record<string, unknown>;
 
 const record = (value: unknown): JsonRecord | undefined => (Predicate.isObject(value) ? value : undefined);
@@ -727,7 +728,7 @@ const inspectRemoval = Effect.fnUntraced(function* (
 });
 
 const executeRemoval = Effect.fnUntraced(function* (
-  api: Api,
+  api: DisposalApi,
   stateStore: PluginStateStore,
   spec: WindowsSyncHelperSpec,
   receipt: Receipt,
@@ -736,6 +737,7 @@ const executeRemoval = Effect.fnUntraced(function* (
 ) {
   const { volumeName, containerName, hasVolume, id } = observed;
   if (receipt.phase === "claimed") {
+    yield* api.verifyStorage;
     yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
     return 0;
   }
@@ -751,6 +753,7 @@ const executeRemoval = Effect.fnUntraced(function* (
       return yield* Effect.fail(collision("sync helper"));
   }
   if (!removeVolume) {
+    yield* api.verifyStorage;
     yield* changeReceipt(stateStore, receiptKey(spec), { operation: "reset-helper", helperNonce: nonce() });
     return 0;
   }
@@ -780,13 +783,15 @@ const executeRemoval = Effect.fnUntraced(function* (
       return yield* Effect.fail(collision("sync volume"));
     removedVolumes = report.pruned.some(({ id }) => id === volumeName) ? 1 : 0;
   }
+  // Absence can settle a retry without a guarded native write.
+  yield* api.verifyStorage;
   yield* changeReceipt(stateStore, receiptKey(spec), { operation: "forget" });
   return removedVolumes;
 });
 
 /** Remove only the recorded helper container ID. Named-volume deletion is unsafe through Podman's name-only API. */
 export const removeWindowsSyncHelper = (
-  api: Api,
+  api: DisposalApi,
   stateStore: PluginStateStore,
   spec: WindowsSyncHelperSpec,
   options: { readonly removeVolume?: boolean } = {},
@@ -831,7 +836,7 @@ export const inspectRecordedWindowsSyncBinding = Effect.fnUntraced(function* (
 });
 
 export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
-  api: Api,
+  api: DisposalApi,
   stateStore: PluginStateStore,
   ctx: ProviderErrorContext,
   app: AppRef,
@@ -877,6 +882,7 @@ export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
           ) {
             return yield* Effect.fail(collision("recorded sync helper"));
           }
+          if (mode.phase === "execute") yield* api.verifyStorage;
           return { receipt, hasVolume: false, hasHelper: false, removedVolumes: 0 };
         }
         const { binding } = receipt;
@@ -921,6 +927,7 @@ export const prepareRecordedWindowsSyncDisposal = Effect.fnUntraced(function* (
     ),
   );
   return Effect.gen(function* () {
+    yield* api.verifyStorage;
     yield* Effect.forEach(prepared, ({ target, ...proof }) => check(target, { phase: "verify", ...proof }), {
       discard: true,
     });
