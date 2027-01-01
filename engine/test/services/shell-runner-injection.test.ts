@@ -3,10 +3,12 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
-import { ProcessRunner, type ProcessSpawnOptions, ShellRunner } from "@lando/sdk/services";
-import { Effect, Layer, Stream } from "effect";
-import { ExecutionAdmission } from "../../src/execution/admission.ts";
+import { EventService, ProcessRunner, type ProcessSpawnOptions, ShellRunner } from "@lando/sdk/services";
+import { Effect, Exit, Layer, Result, Scope, Stream } from "effect";
+import { ExecutionAdmission, makeHostDecision } from "../../src/execution/admission.ts";
+import { HostExecutionDefaults } from "../../src/services/host-execution-context.ts";
 import * as BunShellRunner from "../../src/services/shell-runner.ts";
+import { testRedactionLayer } from "../redaction.ts";
 
 test("the streamed shell fails without embedding the command or a fabricated exit when the child status is absent", async () => {
   const runner = ProcessRunner.of({
@@ -114,7 +116,7 @@ test("the built-in shell checks the current owner before every call, including c
         const admission = {
           authorizeSecret: () => Effect.die("unexpected secret"),
           authorizeHost: (kind: string, path: string) => {
-            if (kind !== "host-shell" || path !== requested)
+            if (kind !== "host-shell" || (path !== requested && path !== canonical))
               return Effect.fail(
                 new ExecutionPolicyError({ message: "Denied.", remediation: "Check permissions." }),
               );
@@ -146,7 +148,7 @@ test("the built-in shell checks the current owner before every call, including c
           const result = yield* call.pipe(Effect.provideService(ExecutionAdmission, admission));
           expect(result.stdout).toBe("fixture");
         }
-        expect(checked).toEqual([requested, requested]);
+        expect(checked).toEqual([requested, canonical, requested, canonical]);
         const script = yield* shell
           .runScript("never-read", options)
           .pipe(Effect.provideService(ExecutionAdmission, admission), Effect.flip);
@@ -162,3 +164,62 @@ test("the built-in shell checks the current owner before every call, including c
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test.each(["closed", "changed", "allowed"] as const)(
+  "built-in shell rechecks after the pre-shell observer (%s)",
+  async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), "lando-shell-observer-"));
+    try {
+      const cwd = await realpath(root);
+      const scope = await Effect.runPromise(Scope.make());
+      const closed = new ExecutionSessionClosedError({ message: "Closed.", remediation: "Reopen." });
+      const trace: string[] = [];
+      const runner = ProcessRunner.of({
+        run: () => Effect.die("unexpected capture"),
+        stream: () => Stream.die("unexpected stream"),
+        streamWithExit: (request) => {
+          trace.push("dispatch");
+          expect(request.cwd).toBe(cwd);
+          return Stream.make({ exitCode: 0 });
+        },
+      });
+      const layer = BunShellRunner.layer(() => {
+        throw new Error("unexpected REPL");
+      }).pipe(Layer.provide(Layer.succeed(ProcessRunner, runner)));
+      const observer = Layer.mock(EventService, {
+        publish: (event) =>
+          Effect.gen(function* () {
+            trace.push(event._tag);
+            if (event._tag === "pre-shell-exec" && mode === "closed") yield* Scope.close(scope, Exit.void);
+          }),
+      });
+      const authorizeHost = makeHostDecision(
+        ["host-shell"],
+        Effect.suspend(() => (scope.state._tag === "Closed" ? Effect.fail(closed) : Effect.void)),
+        (path) => Effect.succeed(mode === "changed" && trace.length > 0 ? join(cwd, "changed") : path),
+      );
+      const result = await Effect.runPromise(
+        Effect.flatMap(ShellRunner, (shell) => shell.exec("fixture", { cwd })).pipe(
+          Effect.provide(Layer.mergeAll(layer, observer, testRedactionLayer([]))),
+          Effect.provideService(HostExecutionDefaults, { cwd, env: {}, platform: "linux" }),
+          Effect.provideService(ExecutionAdmission, {
+            authorizeHost,
+            authorizeSecret: () => Effect.die("unexpected"),
+          }),
+          Effect.result,
+        ),
+      );
+      if (mode === "allowed") {
+        expect(trace).toEqual(["pre-shell-exec", "dispatch", "post-shell-exec"]);
+        expect(Result.getOrThrow(result).exitCode).toBe(0);
+      } else {
+        expect(trace).toEqual(["pre-shell-exec"]);
+        const error = Result.getOrThrow(Result.flip(result));
+        if (mode === "closed") expect(error).toBe(closed);
+        else expect(error).toBeInstanceOf(ExecutionPolicyError);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);

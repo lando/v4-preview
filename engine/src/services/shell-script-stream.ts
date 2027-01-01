@@ -14,6 +14,7 @@ import {
 } from "@lando/sdk/services";
 import { Effect, Option, Stream } from "effect";
 import { ExecutionAdmission, authorizeHost, isAdmissionError } from "../execution/admission.ts";
+import { recheckShellDirectory } from "../execution/shell-receiver.ts";
 import { processExitUnobserved } from "../operations/exec-stream-drain.ts";
 import {
   type CapturedHostExecutionContext,
@@ -221,20 +222,15 @@ export const streamBunCommand = Effect.fnUntraced(function* (
     BunProcessRunner.withPreparedProcess(
       input,
       (runner, request) =>
-        options?.capture === true
-          ? runner.run(request)
-          : collectExecStream(runner.streamWithExit(request), execution.sink, {
-              signal: options?.signal,
-              failure: processExitUnobserved,
-            }).pipe(
-              Effect.map(
-                ({ exitCode, stdout, stderr }): ProcessResult => ({
-                  exitCode,
-                  stdout: stdout ?? "",
-                  stderr: stderr ?? "",
-                }),
-              ),
-            ),
+        Effect.gen(function* () {
+          yield* recheckShellDirectory(options?.cwd, request.cwd);
+          if (options?.capture === true) return yield* runner.run(request);
+          const result = yield* collectExecStream(runner.streamWithExit(request), execution.sink, {
+            signal: options?.signal,
+            failure: processExitUnobserved,
+          });
+          return { exitCode: result.exitCode, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+        }),
       { ...execution.context, env: { ...execution.context.env, BUN_BE_BUN: "1" } },
     ),
   );

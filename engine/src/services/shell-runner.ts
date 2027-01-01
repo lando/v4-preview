@@ -24,7 +24,8 @@ import {
 } from "@lando/sdk/services";
 import { type PrivateFileAccess, PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { Context, Effect, Layer, Option } from "effect";
-import { admittedShell } from "../execution/shell-receiver.ts";
+import { type AdmissionError, isAdmissionError } from "../execution/admission.ts";
+import { admittedShell, recheckShellDirectory } from "../execution/shell-receiver.ts";
 import { UnobservedProcessExit } from "../operations/exec-stream-drain.ts";
 import { bunShellDialectIssues, bunShellScriptIssue, describeBunShellIssue } from "./bun-shell-dialect.ts";
 import {
@@ -176,7 +177,7 @@ const execWithEvents = Effect.fn("ShellRunner.exec")(function* <Options extends 
   execute: (
     options: Options | undefined,
     context: CapturedHostExecutionContext,
-  ) => Effect.Effect<ProcessResult, ShellExecError>,
+  ) => Effect.Effect<ProcessResult, ShellExecError | AdmissionError>,
   rejection: Effect.Effect<DialectRejection | undefined>,
 ) {
   const snapshot =
@@ -213,13 +214,17 @@ const execWithEvents = Effect.fn("ShellRunner.exec")(function* <Options extends 
         snapshot?.capture === true,
       ),
     );
-  if (snapshot?.capture !== true)
+  if (snapshot?.capture !== true) {
     yield* publishRedactedShellEvent(redactor, {
       _tag: "pre-shell-exec",
       ...shellEventShape(command, snapshot),
     });
+    yield* recheckShellDirectory(snapshot?.cwd, context.requestedCwd);
+  }
   const result = yield* execute(snapshot, context).pipe(
-    mapFailures((error) => redactShellError(redactor, error, snapshot?.capture === true)),
+    mapFailures((error) =>
+      isAdmissionError(error) ? error : redactShellError(redactor, error, snapshot?.capture === true),
+    ),
   );
   if (snapshot?.capture !== true)
     yield* publishRedactedShellEvent(redactor, {
@@ -251,7 +256,9 @@ export const makeShellRunnerService = (
             const redaction = yield* ShellRedactionTokens;
             const result = yield* streamBunCommand(command, snapshot, { sink, context, redaction }).pipe(
               Effect.provideService(ProcessRunner, runner),
-              mapFailures((cause) => shellError(command, snapshot, cause)),
+              mapFailures((cause) =>
+                isAdmissionError(cause) ? cause : shellError(command, snapshot, cause),
+              ),
             );
             return yield* result.exitCode === 0
               ? Effect.succeed(result)
