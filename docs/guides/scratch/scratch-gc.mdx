@@ -73,7 +73,7 @@ lando scratch:destroy <id>
 
 If Lando has to leave one of its containers in place, the command fails and keeps the scratch app. The error names the container and why it stayed. Fix that, then run the command again.
 
-If `lando scratch:gc --prune` or `lando poweroff` skips a scratch because it belongs to a different engine, reconnect to the recorded engine to destroy it there. Neither command drops another engine's records. Only `lando scratch:destroy <id>` can.
+If `lando scratch:gc --prune` or `lando poweroff` leaves a scratch in place because it belongs to a different engine, reconnect to the recorded engine to destroy it there. Neither command drops another engine's records. Only `lando scratch:destroy <id>` can.
 
 If that engine is gone, what `lando scratch:destroy <id>` does depends on the provider.
 
@@ -81,9 +81,11 @@ On a Docker engine, it cleans up on the current engine and removes the local rec
 
 On Podman (the `lando` and `podman` providers, and `docker` when it connects to Podman), Lando identifies the store by its [storage marker](../setup/provider-selection.mdx#keep-the-podman-storage-marker). If the scratch's record carries a marker and Lando can't read one from the connected store, the command refuses and keeps the scratch. A missing marker doesn't prove a different store. If Lando is connected to the wrong store, reconnect to the original one. If the original store lost its marker, reconnecting doesn't bring it back and the scratch stays.
 
-Otherwise, when the connected store has a different marker, or the record predates the marker, the command drops that record without stopping or removing what it named. Being connected doesn't make a store the scratch's owner. Lando then removes its own state for the scratch: its saved route definition, then the managed instance directory and the entry in `lando scratch:list`. The directory and the entry go last. If an earlier step fails, the scratch stays listed and you can run the command again. A router that is still running [may serve those routes until it reloads](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider). The folder you forked or mounted stays as it is. A forgotten plan can't prove ownership, so it can't authorize the Landofile's [teardown steps](./fork-existing-app.mdx#run-landofile-events-in-a-fork) and they don't run for it.
+If the connected store has a different marker, or the record predates the marker, `scratch:destroy` withdraws the scratch's saved routes before it forgets the record. If that step fails, Lando keeps the record so you can retry. A running router [may serve those routes until it reloads](../setup/provider-selection.mdx#recover-an-app-left-on-another-provider). The managed directory and the entry in `lando scratch:list` go last. The folder you forked or mounted stays as it is.
 
-That record is all the command forgets. If the connected store's own records verify containers or volumes as this scratch's, the same command can still remove them. Pass `--keep-volumes` to keep the volumes.
+Forgetting a record doesn't remove anything from the other store or run the forgotten plan's [teardown steps](./fork-existing-app.mdx#run-landofile-events-in-a-fork). The same command can still remove containers and volumes it verifies as this scratch's on the connected store. Pass `--keep-volumes` to keep the volumes.
+
+For example, suppose the applied plan is gone, but Lando has records for a `web` container here and a `worker` container on another Podman store. `lando scratch:gc --prune` removes `web` if it can verify ownership, lists `worker` in `skipped`, and keeps the scratch directory and registry entry. `lando scratch:destroy <id>` can remove the same verified `web` container and forget the record for `worker`. The warning `LANDO_ENGINE_RECORDS_FORGOTTEN` lists what may remain on the other store.
 
 `LANDO_SCRATCH_RESOURCES_MAY_REMAIN` warns that the scratch named in `context.scratch` may still have resources on the old engine. If you reconnect later, run `lando scratch:gc` to list orphans, then `lando scratch:gc --prune` to remove verified scratch containers and volumes.
 

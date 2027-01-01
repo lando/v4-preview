@@ -310,8 +310,10 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
       plan: selectedPlan ?? plan,
       previous: recordedPlan,
       requireHolding: true,
-      connectedInventoryOnly:
-        request.options.containers === "remove" && request.options.removeState !== false,
+      removal:
+        request.options.containers === "remove" && request.options.removeState !== false
+          ? "planful"
+          : undefined,
     });
     return yield* onStorage(
       engine,
@@ -820,6 +822,7 @@ export const assembleContainerRuntimeProvider = (options: ContainerProviderAssem
             app: observed.app,
             previous: plan,
             root: observed.appRoot,
+            removal: containers === "remove" ? "observed" : undefined,
           });
           const outcome = yield* onStorage(
             engine,

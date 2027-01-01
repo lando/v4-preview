@@ -1,6 +1,6 @@
 import { isPodmanStorageIdentity } from "@lando/sdk/engine-placement";
 import { type ProviderInternalError, ProviderUnavailableError } from "@lando/sdk/errors";
-import { type AppPlanBase, type EngineIdentity, appliedPlanRecord } from "@lando/sdk/schema";
+import { type AppId, type AppPlanBase, type EngineIdentity, appliedPlanRecord } from "@lando/sdk/schema";
 import { Context, Effect, Stream } from "effect";
 import type {
   EngineApiClient,
@@ -149,6 +149,40 @@ export const guardDockerStorage = (api: EngineApiClient, docker: StorageProof): 
   ),
   info: api.info,
 });
+
+export type InventoryRemoval = "planful" | "observed";
+
+export const inventoryStorageClaims = (
+  groups: readonly InventoryGroup[],
+  app: AppId,
+  removal?: {
+    readonly kind: InventoryRemoval;
+    readonly identity: EngineIdentity;
+  },
+) => {
+  const hasResource = (group: InventoryGroup) => group.resources.some((resource) => resource.appId === app);
+  const hasAdoptionReceipt = (group: InventoryGroup) =>
+    group.adoptions?.some((batch) => batch.receipts.some((receipt) => receipt.appId === app));
+  // Leave other groups to inventory cleanup only when this store holds the app itself.
+  // An adoption's previous app ID is a claim to verify, not evidence of a holding.
+  const connected =
+    removal === undefined
+      ? undefined
+      : groups.find(
+          (group) =>
+            group.engine?.fingerprint === removal.identity.fingerprint &&
+            (hasResource(group) || (removal.kind === "observed" && hasAdoptionReceipt(group))),
+        );
+  if (connected !== undefined) return [connected.engine];
+  return groups
+    .filter(
+      (group) =>
+        hasResource(group) ||
+        hasAdoptionReceipt(group) ||
+        group.adoptions?.some((batch) => batch.previousAppId === app),
+    )
+    .map((group) => group.engine);
+};
 
 export const makeProviderStoragePlacement = (input: {
   readonly ctx: ProviderErrorContext;

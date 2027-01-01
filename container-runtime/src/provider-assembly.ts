@@ -28,7 +28,13 @@ import { adoptLegacyDataRoot, judgeLegacyDataRoot } from "./data-root-adoption.t
 import { refuseOtherAppsResources } from "./foreign-owner.ts";
 import { volumeCoordinationKey } from "./native-volume-identity.ts";
 import { removeOrphanedNetworks } from "./orphaned-networks.ts";
-import { type makeProviderStoragePlacement, storageIdentityRefusal } from "./provider-storage-placement.ts";
+import {
+  type InventoryRemoval,
+  activePodmanStorageIdentity,
+  inventoryStorageClaims,
+  type makeProviderStoragePlacement,
+  storageIdentityRefusal,
+} from "./provider-storage-placement.ts";
 import { makeOwnedResourcesCleanup } from "./resource-cleanup.ts";
 import { makeResourceOwnershipStore } from "./resource-ownership.ts";
 import { bringDownObservedContainer } from "./service-lifecycle.ts";
@@ -372,11 +378,11 @@ export const makeProviderPlanState = (options: ProviderPlanStateOptions) => {
     readonly plan?: AppPlanBase | undefined;
     readonly root?: AppPlanBase["root"] | undefined;
     readonly requireHolding?: boolean;
-    readonly connectedInventoryOnly?: boolean;
+    readonly removal?: InventoryRemoval | undefined;
   }) {
     const storage = options.storage;
     if (storage === undefined) return undefined;
-    const { plan, previous, root = plan?.root ?? previous?.root } = input;
+    const { plan, previous, removal, root = plan?.root ?? previous?.root } = input;
     for (const candidate of [previous, plan]) {
       if (
         candidate !== undefined &&
@@ -391,28 +397,20 @@ export const makeProviderPlanState = (options: ProviderPlanStateOptions) => {
     const claims = previous === undefined ? [] : [recordedClaim];
     if (root !== undefined && options.appliedPlanState !== undefined) {
       const inventory = yield* store().load(root);
-      // A destroy backed by the recorded plan and its inventory group leaves other stores to
-      // ownership cleanup, which reports those groups without inspecting their native resources.
-      const confined =
-        input.connectedInventoryOnly === true &&
-        recordedClaim !== undefined &&
-        inventory?.groups.some(
-          (group) =>
-            group.engine?.fingerprint === recordedClaim.fingerprint &&
-            group.resources.some((resource) => resource.appId === input.app),
-        );
-      for (const group of inventory?.groups ?? []) {
-        if (confined && group.engine?.fingerprint !== recordedClaim?.fingerprint) continue;
-        if (
-          group.resources.some((resource) => resource.appId === input.app) ||
-          group.adoptions?.some(
-            (batch) =>
-              batch.previousAppId === input.app ||
-              batch.receipts.some((receipt) => receipt.appId === input.app),
-          )
-        )
-          claims.push(group.engine);
-      }
+      const observedClaim =
+        removal === "observed" && previous === undefined && plan === undefined
+          ? yield* activePodmanStorageIdentity(options.ctx.providerId)
+          : undefined;
+      const removalClaim = removal === "planful" ? recordedClaim : observedClaim;
+      claims.push(
+        ...inventoryStorageClaims(
+          inventory?.groups ?? [],
+          input.app,
+          removal !== undefined && removalClaim !== undefined
+            ? { kind: removal, identity: removalClaim }
+            : undefined,
+        ),
+      );
     }
     if (input.requireHolding === true && claims.length === 0)
       return yield* storageIdentityRefusal(options.ctx.providerId);
