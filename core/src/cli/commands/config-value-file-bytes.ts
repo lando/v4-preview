@@ -42,6 +42,13 @@ export const decodeValueBytes = (bytes: Uint8Array, command: string, source: str
   if (end - start >= 2 && bytes[end - 2] === 0x0d && bytes[end - 1] === 0x0a) end -= 2;
   else if (end > start && (bytes[end - 1] === 0x0a || bytes[end - 1] === 0x0d)) end -= 1;
   const value = bytes.subarray(start, end);
+  if (value.byteLength === 0)
+    throw inputError(
+      command,
+      "empty-content",
+      `The value from ${source} is empty.`,
+      "Check the file or stdin producer. To set an empty string, replace --value-file and its path with '' --type string.",
+    );
   if (value.byteLength > CONFIG_VALUE_FILE_MAX_BYTES) throw tooLargeError(command, source);
   if (value.includes(0))
     throw inputError(

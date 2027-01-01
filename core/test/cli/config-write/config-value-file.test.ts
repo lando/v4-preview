@@ -61,9 +61,9 @@ describe("resolveConfigSetValue", () => {
     ["blank last line", "line\n\n", "line\n"],
     ["CRLF", "line\r\n", "line"],
     ["CR", "line\r", "line"],
-    ["empty", "", ""],
-    ["terminator only", "\r\n", ""],
-    ["BOM only", "\uFEFF", ""],
+    ["space and tab", " \t\n", " \t"],
+    ["second terminator", "\n\n", "\n"],
+    ["second BOM", "\uFEFF\uFEFF\r\n", "\uFEFF"],
     ["one BOM", "\uFEFFfalse\n", "false"],
     ["two BOMs", "\uFEFF\uFEFFfalse\n", "\uFEFFfalse"],
   ])("resolves %s file input relative to the invocation cwd", async (_kind, text, value) => {
@@ -73,6 +73,14 @@ describe("resolveConfigSetValue", () => {
       success: { value, redactValue: true },
     });
   });
+
+  test.each(["", "\n", "\r", "\r\n", "\uFEFF", "\uFEFF\r\n"])(
+    "refuses file input %j that is empty after framing",
+    async (text) => {
+      await writeFile(join(dir, "value.txt"), text);
+      expectInputError(await resolveValue({ valueFile: "value.txt" }), "empty-content");
+    },
+  );
 
   test("reads injected stdin when the path is -", async () => {
     const result = await resolveValue(
@@ -234,9 +242,9 @@ describe("resolveConfigSetValue", () => {
     );
   });
 
-  test("a positional value passes through untouched", async () => {
-    const result = await resolveValue({ value: "false" });
-    expect(result).toMatchObject({ _tag: "Success", success: { value: "false" } });
+  test.each(["false", ""])("positional value %j passes through untouched", async (value) => {
+    const result = await resolveValue({ value });
+    expect(result).toMatchObject({ _tag: "Success", success: { value } });
     if (Result.isSuccess(result)) expect(result.success).not.toHaveProperty("redactValue");
   });
 });

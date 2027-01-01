@@ -49,10 +49,17 @@ test.each([
   ["stdio", "first\nsecond\r\n", "first\nsecond"],
   ["spread", "first\nsecond\r\n", "first\nsecond"],
   ["buffered", "first\nsecond\r\n", "first\nsecond"],
-  ["stdio", "", ""],
 ] as const)("reads a closed pipe through %s host IO", async (io, text, expected) => {
   const result = await readHostValue(io, text);
   expect(result).toMatchObject({ _tag: "Success", success: { value: expected, redactValue: true } });
+});
+
+test("rejects a closed stdin pipe with no value bytes", async () => {
+  const result = await readHostValue("stdio", "");
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: { _tag: "CommandInputValidationError", field: "value-file", reason: "empty-content" },
+  });
 });
 
 const readStdin = (stream: ReadableStream<Uint8Array>) =>

@@ -217,7 +217,7 @@ const configVerbs = {
       }),
       "value-file": Flags.string({
         description:
-          "Read the set value from this file instead of the value argument; - reads stdin. Relative paths resolve against the invocation working directory.",
+          "Read a nonempty set value from this file instead of the value argument; - reads stdin. Relative paths start in the invocation directory.",
         allowEmpty: true,
       }),
       ...configDryRun,
