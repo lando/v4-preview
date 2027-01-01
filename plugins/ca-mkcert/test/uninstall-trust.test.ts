@@ -32,7 +32,7 @@ const SHA256 =
 
 /** certutil never opens the browser's own directory: NSS loads the modules its `pkcs11.txt` names. */
 const removal = (db: string): string =>
-  `\`db=$(mktemp -d) && ln -s ${quote(`${db}/cert9.db`)} ${quote(`${db}/key4.db`)} "$db" && certutil -D -d "sql:$db" -n '${NICKNAME}'; rm -r "$db"\``;
+  `\`(db=$(mktemp -d) && trap 'rm -r "$db"' EXIT && ln -s ${quote(`${db}/cert9.db`)} ${quote(`${db}/key4.db`)} "$db" && certutil -D -d "sql:$db" -n '${NICKNAME}')\``;
 
 describe("mkcert CAROOT resolution", () => {
   test.each<[string, HostPlatform, Record<string, string>, string | undefined]>([
@@ -294,6 +294,30 @@ describe("local CA uninstall step", () => {
     expect(step.detail).not.toContain("snap/chromium");
     expect(step.detail).toContain(join("Profiles", "nested.work"));
   });
+
+  test.skipIf(process.platform === "win32")(
+    "linux uninstall skips a sandboxed database whose files link outside the sandbox",
+    async () => {
+      await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
+      const home = join(dir, "home");
+      const native = join(home, ".pki", "nssdb");
+      const brave = join(home, "snap", "brave", "current", ".pki", "nssdb");
+      const zen = join(home, ".var", "app", "app.zen_browser.zen", ".zen", "orphan.default");
+      for (const db of [native, brave, zen]) await mkdir(db, { recursive: true });
+      for (const file of ["cert9.db", "key4.db"]) await writeFile(join(native, file), "");
+      await symlink(join(native, "cert9.db"), join(brave, "cert9.db"));
+      await writeFile(join(zen, "cert9.db"), "");
+      await symlink(join(home, "absent.db"), join(zen, "key4.db"));
+
+      const step = await plan("linux", {
+        env: { CAROOT: caroot, HOME: home, PATH: "" },
+        ...realHomeAccess(home),
+      });
+
+      expect(step.detail?.match(/certutil -D/gu)).toHaveLength(1);
+      expect(step.detail).toContain(removal(native));
+    },
+  );
 
   test("linux uninstall keeps sudo when ~/.pki/nssdb symlinks to /etc/pki/nssdb", async () => {
     await writeFile(join(caroot, "rootCA.pem"), TEST_CERTIFICATES.rootA);
