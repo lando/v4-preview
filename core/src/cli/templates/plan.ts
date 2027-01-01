@@ -25,6 +25,7 @@ import { contentLines, insertedLines } from "./added-lines";
 import { isAlreadyApplied, outputAdmission, settleOutputs } from "./already-applied";
 import { type ExistingFileReader, emptyExistingFileReader } from "./existing-file";
 import {
+  type AdmittedFile,
   type Output,
   TEMPLATE_LANDOFILE,
   checkOutput,
@@ -182,6 +183,17 @@ export type TemplateSourceFileDigest = Readonly<
   readonly digest: string;
 };
 
+/** Fingerprint the same source bytes the caller consumes, before any rendering. */
+export const readAdmittedFile = Effect.fnUntraced(function* (file: AdmittedFile) {
+  const bytes = yield* file.read;
+  const sourceFile: TemplateSourceFileDigest = {
+    path: file.path,
+    action: file.rendered ? "render" : "copy",
+    digest: sha256Hex(bytes),
+  };
+  return { bytes, sourceFile };
+});
+
 export interface PlanFilesOptions {
   readonly projectRoot: string;
   readonly appName?: string;
@@ -329,12 +341,8 @@ export const planFiles = Effect.fn("Template.planFiles")(function* (
         yield* rejectLoadedConfig(path);
         if (outputs.has(path)) return yield* failConflict(path);
         const occupied = yield* admitOutput(path);
-        const bytes = yield* file.read;
-        sourceFiles.push({
-          path: file.path,
-          action: file.rendered ? "render" : "copy",
-          digest: sha256Hex(bytes),
-        });
+        const { bytes, sourceFile } = yield* readAdmittedFile(file);
+        sourceFiles.push(sourceFile);
         const output = yield* planFileOutput(
           path,
           { path: file.path, bytes },

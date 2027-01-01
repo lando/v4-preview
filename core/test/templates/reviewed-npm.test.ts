@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test";
+import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { templateRunnableDigest } from "@lando/engine/templates/consent-policy";
 import { compileTemplateDeclarations, parseTemplateSource } from "@lando/scaffold/template";
+import { sha256Hex } from "@lando/sdk/digest";
 import { Effect, Result } from "effect";
 import { makeProcessTestDir } from "../../../scripts/test-preload-teardown.ts";
-import { inspectReviewedNpm } from "../../src/cli/templates/reviewed-npm.ts";
+import { acquireReviewedNpm, inspectReviewedNpm } from "../../src/cli/templates/reviewed-npm.ts";
 
 const name = "@fixture/reviewed";
 const version = "1.2.3";
@@ -25,7 +27,7 @@ const runnableDigest = templateRunnableDigest({
   steps: compiled.steps,
 });
 
-const fixture = async (overrides: Record<string, string> = {}) => {
+const fixture = async (overrides: Record<string, string | Uint8Array> = {}) => {
   const bytes = new Uint8Array(
     await (
       await new Bun.Archive(
@@ -63,7 +65,11 @@ const expected = (locator: Awaited<ReturnType<typeof fixture>>["entry"]["locator
   ref,
   locator,
   id,
-  files: ["a.txt", "z.txt"].map((path) => ({ path, action: "copy" })),
+  files: ["a", "z"].map((letter) => ({
+    path: `${letter}.txt`,
+    action: "copy" as const,
+    digest: sha256Hex(`${letter}\n`),
+  })),
   runnableDigest,
 });
 
@@ -74,8 +80,10 @@ test("inspects a reviewed exact npm package entirely from local bytes", async ()
   );
 });
 
-const review = async (document: string, bytes: Uint8Array) => {
+const review = async (document: string, bytes: Uint8Array<ArrayBuffer>) => {
   const cwd = makeProcessTestDir("reviewed-npm-");
+  // Bun maintains its own cache under HOME, independently of Lando's configured roots.
+  const home = makeProcessTestDir("reviewed-npm-home-");
   const indexPath = join(cwd, "index.json");
   const archivePath = join(cwd, "package.tgz");
   await Promise.all([Bun.write(indexPath, document), Bun.write(archivePath, bytes)]);
@@ -83,8 +91,8 @@ const review = async (document: string, bytes: Uint8Array) => {
   const child = Bun.spawn([process.execPath, "run", script, indexPath, ref, archivePath], {
     cwd,
     env: {
-      HOME: cwd,
-      USERPROFILE: cwd,
+      HOME: home,
+      USERPROFILE: home,
       LANDO_USER_CONF_ROOT: join(cwd, "conf"),
       LANDO_USER_CACHE_ROOT: join(cwd, "cache"),
       LANDO_USER_DATA_ROOT: join(cwd, "data"),
@@ -97,6 +105,9 @@ const review = async (document: string, bytes: Uint8Array) => {
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
   ]);
+  expect((await readdir(cwd)).sort()).toEqual(["index.json", "package.tgz"]);
+  expect(await Bun.file(indexPath).bytes()).toEqual(new TextEncoder().encode(document));
+  expect(await Bun.file(archivePath).bytes()).toEqual(bytes);
   return { exitCode, stdout, stderr };
 };
 
@@ -139,40 +150,70 @@ test("rejects a package whose bytes, identity, version or runnable digest differ
 
 test("rejects malformed index data, the wrong entry kind, and an absent subdirectory", async () => {
   const { bytes, entry } = await fixture();
-  for (const document of [
-    "{",
-    indexDocument({ ...entry, kind: "recipe" }),
-    indexDocument({ ...entry, locator: { ...entry.locator, subdir: "missing" } }),
-  ]) {
-    expect((await Effect.runPromiseExit(inspectReviewedNpm(document, ref, bytes)))._tag).toBe("Failure");
-  }
+  const refuse = (document: string) =>
+    Effect.runPromise(Effect.flip(acquireReviewedNpm(document, ref, bytes)));
+  expect(await refuse("{")).toMatchObject({ _tag: "SourceIndexDecodeError" });
+  expect(await refuse(indexDocument({ ...entry, kind: "recipe" }))).toMatchObject({ kind: "index-missing" });
+  expect(
+    await refuse(indexDocument({ ...entry, locator: { ...entry.locator, subdir: "missing" } })),
+  ).toMatchObject({ kind: "index-mismatch" });
 });
 
 test.each([
-  ["unsupported steps", { "package/template.yml": manifest.replace("files: {}", "message: synthetic") }],
-  ["ambiguous output paths", { "package/files/A.txt": "different case\n" }],
-])("rejects %s even when the tarball integrity matches", async (_label, overrides) => {
+  [
+    "unsupported steps",
+    { "package/template.yml": manifest.replace("files: {}", "message: synthetic") },
+    "TemplateManifestError",
+  ],
+  ["oversized manifest", { "package/template.yml": "x".repeat(1024 * 1024 + 1) }, "TemplateManifestError"],
+  ["case aliases", { "package/files/A.txt": "different case\n" }, "TemplateSourceError"],
+  ["colliding rendered output", { "package/files/a.txt.tmpl": "duplicate" }, "TemplateConflictError"],
+] as const)("rejects %s even when the tarball integrity matches", async (_label, overrides, tag) => {
   const { bytes, entry } = await fixture(overrides);
-  expect((await Effect.runPromiseExit(inspectReviewedNpm(indexDocument(entry), ref, bytes)))._tag).toBe(
-    "Failure",
-  );
+  const failure = await Effect.runPromise(Effect.flip(acquireReviewedNpm(indexDocument(entry), ref, bytes)));
+  expect(failure._tag).toBe(tag);
 });
 
 test("captures only the exact reviewed subdirectory and binds file changes to the tarball pin", async () => {
+  const literal = "{{ values.example }}";
+  const binary = Uint8Array.of(0, 255, 17);
   const nested = (content: string) =>
     fixture({
       "package/examples/site/template.yml": manifest,
-      "package/examples/site/files/page.tmpl": content,
+      "package/examples/site/files/deep/page.tmpl": content,
+      "package/examples/site/files/raw.bin": binary,
       "package/examples/site-extra/files/ignored": "sibling",
     });
-  const original = await nested("one");
+  const original = await nested(literal);
   const changed = await nested("two");
   const document = (entry: typeof original.entry) =>
     indexDocument({ ...entry, locator: { ...entry.locator, subdir: "examples/site" } });
   const preview = (entry: typeof original.entry, bytes: Uint8Array) =>
     inspectReviewedNpm(document(entry), ref, bytes);
   const first = await Effect.runPromise(preview(original.entry, original.bytes));
-  expect(first.files).toEqual([{ path: "page", action: "render" }]);
+  const acquired = await Effect.runPromise(acquireReviewedNpm(document(original.entry), ref, original.bytes));
+  const { files, ...identity } = acquired;
+  const archiveByte = original.bytes[0] ?? 0;
+  original.bytes[0] = archiveByte ^ 0xff;
+  const consumed = [];
+  for (const file of files) {
+    const initial = await Effect.runPromise(file.read);
+    const digest = sha256Hex(initial);
+    initial.fill(0);
+    const repeated = await Effect.runPromise(file.read);
+    expect(repeated).toEqual(file.rendered ? new TextEncoder().encode(literal) : binary);
+    consumed.push({ path: file.path, action: file.rendered ? "render" : "copy", digest });
+  }
+  expect({ ...identity, files: consumed }).toEqual(first);
+  expect(first.files).toEqual([
+    { path: "deep/page", action: "render", digest: sha256Hex(literal) },
+    { path: "raw.bin", action: "copy", digest: sha256Hex(binary) },
+  ]);
+  expect(
+    await Effect.runPromise(Effect.flip(acquireReviewedNpm(document(original.entry), ref, original.bytes))),
+  ).toMatchObject({
+    kind: "index-mismatch",
+  });
   expect(first.locator.subdir).toBe("examples/site");
   expect(await Effect.runPromise(Effect.flip(preview(original.entry, changed.bytes)))).toMatchObject({
     kind: "index-mismatch",

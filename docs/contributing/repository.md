@@ -208,7 +208,7 @@ From the checkout root, pass a local candidate index, its qualified template nam
 bun run scripts/check-reviewed-npm.ts ./candidate.json index:starter ./starter.tgz
 ```
 
-The check reads the supplied bytes without contacting a registry or installing anything. It verifies the tarball digest, package name and exact version, then checks the files-only template in the selected directory against the runnable digest. Compare the JSON result's locator, template ID and copy or render actions with the proposed change.
+The check reads the supplied bytes without contacting a registry or installing anything. It verifies the tarball digest, package name and exact version, then checks the files-only template in the selected directory against the runnable digest. Compare the JSON result's locator, template ID and copy or render actions with the proposed change. Each file's `digest` is the SHA-256 of its original bytes inside the verified package. For a file such as `files/page.tmpl`, the report lists the output path `page` and hashes the template text before rendering. Changing only that text changes the file digest even when the runnable manifest stays the same.
 
 If the check reports `index-mismatch`, confirm that you have the original tarball for that release and check the directory and manifest in the candidate. Repacking the same files can change the tarball digest. The check accepts an index up to 1 MiB and a plain or gzip-compressed USTAR archive up to 16 MiB (32 MiB unpacked). Use at most 4,096 regular files and directories under `package/`. Links and extended tar headers fail the check.
 
