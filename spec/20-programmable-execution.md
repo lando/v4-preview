@@ -155,4 +155,21 @@ Exactly five tagged errors are added, each with remediation; existing App (§16.
 
 Conformance is proved by the programmable-execution contract suite in §13.1, using public library and SDK-only plugin consumers. Tests live with the implementation owner.
 
+#### 22.12.1 Accepted Alpha PRD for the 4.0 execution prerequisites
+
+A retained runtime must refuse an expired credential even on a cache hit. The approved scope covers two private prerequisites for #1735 and #1737. Use trusted synthetic fixtures only. No public entry point or release milestone is authorized.
+
+**Session credentials (§22.6, §9.5.1).** Before opening, the engine must bind a fresh private owner identity, in-memory records and immutable exact grants together. Reject unverified `lando-session://<session>/<id>` references at open. Callers cannot choose the identity or extend grants later. Neither a URI nor matching metadata proves ownership. Each record expires independently and can be revoked while its owner and siblings remain live.
+
+At known-intent preflight and before any resolver cache or value access, verify the live invocation, owning scope, exact grant and record lifetime. Recheck after suspension before caching, returning or dispatching. Keep session values out of shared caches and register them with the runtime redactor before exposure. Invalidate on revocation or expiry and discard all records and cached values on close. Never persist session data, forward it to plugins or fall back to another store. Preserve typed admission errors (§22.11), ordinary reference behavior and the separate store requirement for `session-unavailable` (§9.5.1).
+
+- Resolve a permitted reference cold and warm through the actual resolver. Advance a controlled clock to expiry. Separately revoke an unexpired record. In each case a sibling must remain usable.
+- Replay with missing or foreign admission and with captured authority after invocation or owner closure. Assert zero forbidden reads, disclosures and workload calls, including on warm hits. Race revocation against an in-flight lookup and prove it cannot return or repopulate a revoked value.
+
+**Joint bootstrap test (§22.2).** Core tests may use one named engine testing subpath. Run a fixed probe through the private owner in the caller's existing minimal runtime and scope, exclusively with injected synthetic runners. Refuse missing or unverified doubles before dispatch. Return bounded evidence only. Expose no owner, credential, arbitrary callback or registration hook. Preserve package checks and the core-to-engine dependency direction. Verify one bootstrap, one runner acquisition and release, one authorized argv and one shell dispatch, retained overrides and tracing, and missing-tier refusal before materialization. Require zero app, provider, router, global-app, elevation, network or native process work.
+
+**Acceptance order.** Before joint acceptance, demonstrate that owner release never depends on arbitrary event subscribers returning (§22.7). Test a publisher that ignores interruption and one waiting for owner closure. A cooperative timeout alone is insufficient. Bound delivery, account for loss and preserve cancellation, primary failures and cleanup evidence without leaking workers.
+
+Keep production registration and the public facade disabled until joint review and acceptance through the authoritative receivers. Retain all public library and SDK-only proofs (§13.1). #1738 starts only after all its prerequisites, including #1735 and #1737, are resolved and merged. Broader remote contracts, durable storage, general credential APIs and plugin credential views (#1518, #1519) remain 4.1+ work.
+
 ---
