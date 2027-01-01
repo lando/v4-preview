@@ -1,6 +1,5 @@
 import { ProcessRunner } from "@lando/sdk/services";
 import { Effect } from "effect";
-import { removalFolderFor } from "./placement.ts";
 import {
   linkedWorktreeGitDir,
   worktreeGit,
@@ -13,7 +12,12 @@ export { requireWorktreeDestinationPath } from "./worktree-destination.ts";
 export { gitHeadInfo } from "./worktree-head.ts";
 export { verifyWorktreeIncarnation, worktreeIncarnation } from "./worktree-incarnation.ts";
 export { type ManagedWorktreeLocalProof, readWorktreeLocalForRemoval } from "./worktree-removal-files.ts";
-export { gitRemoveWorktree, recoverWorktreeRemoval, requireRemovableWorktree } from "./worktree-remove.ts";
+export {
+  gitRemoveWorktree,
+  recoverWorktreeRemoval,
+  requireRemovableWorktree,
+  worktreeRemovalFolder,
+} from "./worktree-remove.ts";
 export type { GitWorktree } from "./worktree-repository.ts";
 
 export const gitWorktrees = Effect.fnUntraced(function* (root: string) {
@@ -26,10 +30,6 @@ export const gitWorktrees = Effect.fnUntraced(function* (root: string) {
         ),
   );
 });
-
-/** The hidden folder a stranded checkout occupies after an interrupted removal. */
-export const worktreeRemovalFolder = (path: string, checkouts: readonly string[], commonDir: string) =>
-  removalFolderFor(path, checkouts, commonDir);
 
 export const gitLocalIgnored = Effect.fnUntraced(function* (root: string) {
   const runner = yield* ProcessRunner;

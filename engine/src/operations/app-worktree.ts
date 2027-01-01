@@ -61,7 +61,7 @@ const selectWorktree = Effect.fnUntraced(function* (repository: WorktreeReposito
   const recordPaths = repository.trees.map(({ path }) => path);
   for (const tree of repository.trees) {
     const localRoot = tree.prunable
-      ? worktreeRemovalFolder(tree.path, recordPaths, repository.commonDir)
+      ? yield* worktreeRemovalFolder(tree, recordPaths, repository.commonDir)
       : tree.path;
     const local = yield* readLocalWorktree(localRoot).pipe(Effect.catch(() => Effect.succeed(undefined)));
     const storedSlug = local?.["x-lando-worktree"].slug;

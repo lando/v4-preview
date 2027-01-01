@@ -1,8 +1,7 @@
-import { constants } from "node:fs";
-import { open, readdir } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { type Git, gitFs, optionalStat } from "./inert-git.ts";
+import { type Git, gitFs, optionalStat, readSmallText } from "./inert-git.ts";
 import { isLiteralGitRef } from "./ref.ts";
 import type { PinnedGit } from "./worktree-pin.ts";
 import {
@@ -12,27 +11,6 @@ import {
   resolveWorktreeRef,
   worktreeProblem,
 } from "./worktree-repository.ts";
-
-const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-
-const readSmallText = (path: string) =>
-  gitFs(async () => {
-    const info = await optionalStat(path);
-    if (info?.isFile() !== true) return undefined;
-    const handle = await open(path, openFlags);
-    try {
-      const opened = await handle.stat({ bigint: true });
-      if (!opened.isFile() || opened.ino !== info.ino || opened.dev !== info.dev) return undefined;
-      const buffer = Buffer.alloc(1024);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      return buffer
-        .subarray(0, bytesRead)
-        .toString("utf8")
-        .replace(/[\r\n]+$/u, "");
-    } finally {
-      await handle.close();
-    }
-  }, "Could not inspect another worktree's Git operation.");
 
 const worktreeAdminDirs = Effect.fnUntraced(function* (commonDir: string) {
   const directories = [commonDir];

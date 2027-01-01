@@ -1321,3 +1321,99 @@ fixture(
     expect(await exists(hidden)).toBe(false);
   },
 );
+
+const interruptSecondMove = async (
+  host: Parameters<typeof prepareRemoval>[0]["host"],
+  run: Parameters<typeof prepareRemoval>[0]["run"],
+  input: Awaited<ReturnType<typeof prepareRemoval>>["input"],
+  build: string,
+) => {
+  const originalRename = fs.rename;
+  const spy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    await originalRename(from, to);
+    if (basename(String(to)) === basename(build)) throw new Error("interrupted after second move");
+  });
+  try {
+    expect((await run(Effect.exit(gitRemoveWorktree(host, input))))._tag).toBe("Failure");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await exists(build)).toBe(true);
+};
+
+fixture("recovers the same checkout after the second move before unlinking gitdir", async (ctx) => {
+  const { root, host, git, run } = ctx;
+  const { path, input } = await prepareRemoval(ctx);
+  const build = buildFolder(path, root);
+  const admin = await git(path, "rev-parse", "--absolute-git-dir");
+  await writeFile(join(path, "tracked.txt"), "saved\n");
+  await git(path, "stash", "push", "-q");
+  const stash = await git(root, "rev-parse", "refs/stash");
+  const log = await readFile(join(admin, "logs", "HEAD"));
+  await interruptSecondMove(host, run, input, build);
+  await writeFile(join(build, "note"), "keep");
+  expect(await run(recoverWorktreeRemoval(host, { root, path }))).toBe(true);
+  expect(await run(worktreeIncarnation(input.target, join(root, ".git")))).toEqual(input.reviewed);
+  expect(await readFile(join(admin, "logs", "HEAD"))).toEqual(log);
+  expect(await git(path, "rev-parse", "refs/stash")).toBe(stash);
+  expect(await readFile(join(path, "note"), "utf8")).toBe("keep");
+  await expect(run(requireRemovableWorktree(host, input))).rejects.toMatchObject({ reason: "dirty" });
+});
+
+fixture("a copy at the destination cannot authorize clearing the stranded original", async (ctx) => {
+  const { root, host, run } = ctx;
+  const { path, input } = await prepareRemoval(ctx);
+  const build = buildFolder(path, root);
+  await interruptSecondMove(host, run, input, build);
+  await fs.cp(build, path, { recursive: true });
+  await writeFile(join(build, "note"), "only copy");
+  const reviewed = await run(worktreeIncarnation(input.target, join(root, ".git")));
+  for (const force of [false, true]) {
+    const retry = { ...input, reviewed, force };
+    await expect(run(requireRemovableWorktree(host, retry))).rejects.toMatchObject({
+      reason: "worktree-changed",
+    });
+    await expect(run(gitRemoveWorktree(host, retry))).rejects.toMatchObject({ reason: "worktree-changed" });
+  }
+  expect(await readFile(join(build, "note"), "utf8")).toBe("only copy");
+  expect(await readFile(join(path, "tracked.txt"), "utf8")).toBe("original\n");
+});
+
+for (const conflict of ["unmarked", "copy", "two folders", "changed pointer"] as const) {
+  fixture(`does not restore a build folder with uncertain ownership: ${conflict}`, async (ctx) => {
+    const { root, host, run, parent } = ctx;
+    const { path, input } = await prepareRemoval(ctx);
+    const build = buildFolder(path, root);
+    if (conflict === "unmarked") await rename(path, build);
+    else await interruptSecondMove(host, run, input, build);
+    if (conflict === "copy") {
+      const parked = join(parent, "original");
+      await rename(build, parked);
+      await fs.cp(parked, build, { recursive: true });
+    }
+    if (conflict === "two folders") await mkdir(removalFolder(path, root));
+    if (conflict === "changed pointer") await writeFile(join(build, ".git"), "gitdir: /elsewhere\n");
+    await writeFile(join(build, "note"), "keep");
+    await expect(run(recoverWorktreeRemoval(host, { root, path }))).rejects.toMatchObject({
+      reason: "worktree-changed",
+    });
+    expect(await exists(path)).toBe(false);
+    expect(await readFile(join(build, "note"), "utf8")).toBe("keep");
+  });
+}
+
+fixture("an occupied destination keeps both folders without recommending deletion", async (ctx) => {
+  const { root, host, run } = ctx;
+  const { path, input } = await prepareRemoval(ctx);
+  const build = buildFolder(path, root);
+  await interruptSecondMove(host, run, input, build);
+  await mkdir(path);
+  await writeFile(join(path, "note"), "new");
+  await writeFile(join(build, "note"), "original");
+  const exit = await run(Effect.exit(recoverWorktreeRemoval(host, { root, path })));
+  expect(exit._tag).toBe("Failure");
+  const error = failureDetail(exit);
+  expect(error.remediation).not.toMatch(/delete|prune/i);
+  expect(await readFile(join(path, "note"), "utf8")).toBe("new");
+  expect(await readFile(join(build, "note"), "utf8")).toBe("original");
+});
