@@ -760,6 +760,9 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
     feature: "landofile-config-writes",
     guide: "docs/guides/landofile/your-landofile.mdx",
     sources: [
+      "core/src/cli/commands/config-value-file.ts",
+      "core/src/cli/commands/config-value-file-bytes.ts",
+      "core/src/cli/commands/config-value-file-path.ts",
       "engine/src/operations/app-config-effective.ts",
       "engine/src/operations/app-config-write.ts",
       "engine/src/operations/app-config-write-document.ts",

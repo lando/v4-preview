@@ -13,6 +13,7 @@ export class RecipeOptionCheck extends Context.Service<
       name: string,
       value: unknown,
       mode: "answer" | "authored",
+      redactValue?: boolean,
     ) => Effect.Effect<OptionCheck | undefined>;
   }
 >()("@lando/engine/RecipeOptionCheck") {}

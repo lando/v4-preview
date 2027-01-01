@@ -34,6 +34,7 @@ interface AppConfigKeyOptions {
 
 export interface AppConfigSetOptions extends AppConfigKeyOptions {
   readonly value?: string;
+  readonly redactValue?: boolean;
   readonly type?: ValueType;
 }
 
@@ -79,15 +80,18 @@ const warnMutationFindings = (
     readonly changed: boolean;
     readonly dryRun: boolean;
     readonly affectedPaths: readonly string[];
+    readonly changedPaths?: readonly string[] | undefined;
     readonly remainingIssues?: readonly ValidationIssue[] | undefined;
+    readonly redactValue?: boolean | undefined;
   },
 ) =>
   outcome.changed && !outcome.dryRun
     ? warnSavedConfigFindings({
         root,
         file,
-        changedPaths: outcome.affectedPaths,
+        changedPaths: outcome.changedPaths ?? outcome.affectedPaths,
         reported: outcome.remainingIssues ?? [],
+        redactValue: outcome.redactValue,
       })
     : Effect.void;
 
@@ -95,7 +99,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
   const key = options.key ?? options.path;
   if (key === undefined || options.value === undefined)
     return yield* Effect.fail(missingKey("set", options.local));
-  const { value: raw, type } = options;
+  const { value: raw, type, redactValue } = options;
   const root = yield* mutationRoot(options.cwd);
   const target = appConfigTarget(root, options.local ? "local" : "canonical");
   const store = appConfigStore(target, "set");
@@ -106,9 +110,7 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
       const content = yield* document.readText;
       const checkedValue = yield* checkRecipeOptionEdit(
         { appRoot: root, targetFile: target.file, content },
-        key,
-        raw,
-        type,
+        { key, raw, type, redactValue },
       );
       return yield* runSetVerb({
         ...document,
@@ -119,12 +121,13 @@ export const appConfigSet = Effect.fn("AppConfig.set")(function* (options: AppCo
         key,
         raw,
         type,
+        redactValue,
         dryRun,
         masking: authoredMasking,
       });
     }),
   );
-  yield* warnMutationFindings(root, store.file, outcome);
+  yield* warnMutationFindings(root, store.file, { ...outcome, redactValue });
   const value = yield* Schema.decodeUnknownEffect(LandofileSourceValue)(
     encodeLandofileSourceValue(outcome.value),
   ).pipe(Effect.orDie);

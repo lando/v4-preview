@@ -5,6 +5,7 @@ import { CommandInputValidationError } from "@lando/sdk/errors";
 import { Effect, Option } from "effect";
 import { CliInvocation } from "../../runtime/invocation-context";
 import { CONFIG_VALUE_TYPES, CONFIG_VERB_INPUTS, builtInMeta } from "../built-in-command-meta";
+import { resolveConfigSetValue } from "../commands/config-value-file";
 import type { ResultFormat } from "../spec/format-capabilities";
 import {
   booleanFlag,
@@ -42,6 +43,26 @@ export const configWriteOptionsFromInput = <F extends ResultFormat>(
     ...(booleanFlag(flags, "dry-run") ? { dryRun: true } : {}),
   };
 };
+
+export const resolveConfigWriteOptions = <
+  T extends {
+    readonly subcommand?: string | undefined;
+    readonly key?: string | undefined;
+    readonly path?: string | undefined;
+    readonly value?: string | undefined;
+  },
+>(
+  input: unknown,
+  options: T,
+  target: { readonly command: string; readonly label: string },
+) =>
+  resolveConfigSetValue(options, {
+    ...target,
+    valueFile: stringFlag(specFlagsOf(input), "value-file"),
+    subcommand: options.subcommand ?? "view",
+    key: options.key,
+    path: options.path,
+  });
 
 export const configSelectorConflict = (
   target: string,
@@ -93,11 +114,14 @@ export const validateConfigInput = (
     const supported = Object.entries(CONFIG_VERB_INPUTS[target])
       .filter(([, input]) => input.flags?.[field] !== undefined)
       .map(([name]) => (name === "telemetry" ? "telemetry off" : name));
-    return conflict(
+    return new CommandInputValidationError({
+      target,
+      kind: "flag",
       field,
-      `The ${subcommand} subcommand does not take --${field}.`,
-      `Remove --${field}. It applies only to: ${supported.join(", ")}.`,
-    );
+      reason: field === "value-file" ? "unsupported" : "conflict",
+      message: `The ${subcommand} subcommand does not take --${field}.`,
+      remediation: `Remove --${field}. It applies only to: ${supported.join(", ")}.`,
+    });
   }
   const selectorConflict = configSelectorConflict(target, { key: args.key, path: flags.path });
   if (selectorConflict !== undefined) return selectorConflict;
