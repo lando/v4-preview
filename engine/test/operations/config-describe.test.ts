@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
+import { LandofileShape, validationIssuesFromCause } from "@lando/sdk/schema";
 import { Effect, Result, Schema } from "effect";
-import { configKeySummary, describeConfigKey } from "../../src/config-write/key-schema.ts";
+import { describeConfigKey } from "../../src/config-write/key-schema.ts";
+import { landofileSyntax, runSetVerb } from "../../src/config-write/verbs.ts";
 import { ConfigResultSchema, describeConfig } from "../../src/operations/config.ts";
 
 test("describes a host config key without config sources or services", async () => {
@@ -12,6 +14,26 @@ test("describes a host config key without config sources or services", async () 
     summary: "an integer from 1 to 65535",
     schema: { type: "integer", minimum: 1, maximum: 65535 },
   });
+});
+
+test("host list descriptions preserve CLI value-file guidance in the result schema", async () => {
+  const result = await Effect.runPromise(describeConfig({ key: "notify.commands", format: "json" }));
+  expect(Schema.decodeUnknownSync(ConfigResultSchema)(result)).toMatchObject({
+    description: expect.stringMatching(/CLI.*--value-file <path> --type yaml.*`-`/),
+    schema: { type: "array", items: { type: "string" } },
+  });
+  expect(result.description).not.toContain("--type string");
+});
+
+test.each([
+  ["app", "services.web.build.args.KEY"],
+  ["installation", "router.httpPort"],
+  ["installation", "hostEvents"],
+  ["installation", "hostEvents.post-start"],
+  ["global", undefined],
+] as const)("does not teach CLI set flags for %s describe %s", async (kind, key) => {
+  const result = await Effect.runPromise(describeConfigKey(kind, key));
+  expect(result.description ?? "").not.toMatch(/--type|--value-file/);
 });
 
 test.each([undefined, ""])("lists root children for key %j", async (key) => {
@@ -68,11 +90,56 @@ test("an entry selected by a field describes an item of its list, named as selec
     })),
   });
   expect(selected.keys?.map((child) => child.key)).toContain("services.web.schedule[name=report].every");
+  expect(selected.description).toContain("--value-file <path>");
 });
 
-test("set remediation can query summaries without loading config", () => {
-  expect(configKeySummary("GlobalConfig", ["router", "httpPort"])).toBe("an integer from 1 to 65535");
-  expect(configKeySummary("GlobalConfig", ["router", "nope"])).toBeUndefined();
+test("a boolean literal alternative still gets text guidance", async () => {
+  const result = await Effect.runPromise(describeConfigKey("app", "services.web.composer"));
+  expect(result.description).toContain("--type string");
+  expect(result.schema).toMatchObject({
+    anyOf: expect.arrayContaining([{ type: "boolean", enum: [false] }]),
+  });
+});
+
+test.each([
+  { type: "string", raw: "name: private-marker\nevery: '@hourly'\nrun: echo hi", advice: true },
+  { type: undefined, raw: "17", advice: true },
+  { type: "yaml", raw: "true", advice: true },
+  { type: "yaml", raw: "name: report\nevery: '@hourly'\nrun: [[private-marker]]", advice: false },
+] as const)("checks shape for a scalar mismatch, not for a rejected child: %j", async (entry) => {
+  const key = "services.web.schedule[0]";
+  const file = "/app/.lando.yml";
+  const path = ["services", "web", "schedule", 0];
+  const result = await Effect.runPromise(
+    runSetVerb({
+      file,
+      configCommand: "lando app:config",
+      schema: "LandofileShape",
+      syntax: landofileSyntax(file),
+      readText: Effect.succeed("name: app\nservices:\n  web:\n    type: php\n"),
+      writeText: () => Effect.void,
+      decode: (input) =>
+        Schema.decodeUnknownResult(LandofileShape)(input).pipe(
+          Result.mapError((cause) => validationIssuesFromCause(cause, { input })),
+        ),
+      key,
+      raw: entry.raw,
+      type: entry.type,
+      dryRun: true,
+      redactValue: true,
+    }).pipe(Effect.result),
+  );
+  expect(result).toMatchObject({
+    _tag: "Failure",
+    failure: {
+      _tag: "LandofileWriteValidationError",
+      issues: expect.arrayContaining([expect.objectContaining({ path })]),
+    },
+  });
+  if (Result.isFailure(result)) {
+    expect(result.failure.remediation.includes("--type yaml")).toBe(entry.advice);
+    expect(JSON.stringify(result.failure)).not.toContain("private-marker");
+  }
 });
 
 test("host result decoding cannot accept an incomplete describe as a view", () => {

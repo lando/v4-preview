@@ -1,7 +1,7 @@
 import { LandofileWriteValidationError } from "@lando/sdk/errors";
 import { type ValidationIssue, type ValidationIssuePath, formatValidationIssuePath } from "@lando/sdk/schema";
 import { resolveSelector } from "./dot-path.ts";
-import { type ConfigSchemaName, configKeySummary } from "./key-schema.ts";
+import { type ConfigSchemaName, configKeyWriteShape } from "./key-schema.ts";
 import { writeValidationErrorFromIssues } from "./write-core.ts";
 import { authoredTreesEqual } from "./yaml-verify.ts";
 
@@ -147,7 +147,7 @@ export const failureRemediation = (
   // The key's summary explains a value the decoder rejects (any issue with a `kind`). A check past the
   // decoder, such as an unknown command id, says what fits itself; "takes text" would blame the type.
   const schemaRejected = issues.some((issue) => issue.kind !== undefined);
-  const summary = schema === undefined ? undefined : configKeySummary(schema, selector.path);
+  const shape = schema === undefined ? undefined : configKeyWriteShape(schema, selector.path);
   const suggestion = issues.find((issue) => issue.suggestion !== undefined)?.suggestion;
   const display = issues.find(
     ({ displayPath, source }) =>
@@ -157,7 +157,15 @@ export const failureRemediation = (
       source.file === selector.file &&
       authoredTreesEqual(source.path, selector.path),
   )?.displayPath;
-  const takes = summary === undefined ? "" : `\`${display ?? selector.key}\` takes ${summary}. `;
+  const takes = shape === undefined ? "" : `\`${display ?? selector.key}\` takes ${shape.summary}. `;
+  // A collection was already parsed on a "yaml" attempt. Its child paths may be redacted to the target.
+  if (
+    shape?.takesCollection &&
+    attempts.every(({ label }) => label !== "yaml") &&
+    issues.length > 0 &&
+    issues.every(({ kind, path }) => kind === "type" && authoredTreesEqual(path, selector.path))
+  )
+    return `${takes}If you meant to supply a collection, check its structure and parse it with \`--type yaml\`, ${retry}`;
   const fix = suggestion === undefined ? "" : `${suggestion} `;
   const lead = schemaRejected ? takes : fix;
   const typeHint = new Set(identities).size > 1 ? ", or pass `--type` to force how the value is parsed" : "";

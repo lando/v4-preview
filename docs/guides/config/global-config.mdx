@@ -359,12 +359,14 @@ lando config describe router.httpPort
 lando config describe telemetry
 ```
 
-Leave out the key to list every top-level key, or name a mapping such as `router` to list its keys. `--format=json` adds `schema`, the JSON Schema for that key, so a script or agent can check a value before writing it. A key Lando doesn't know fails with `ConfigKeyNotFoundError`, which lists the valid keys at that level and suggests the closest one. `lando app:config describe` and `lando global:config describe` answer the same question for Landofile keys.
+Leave out the key to list every top-level key, or name a mapping such as `router` to list its keys. `--format=json` adds `schema`, the JSON Schema for that key, so a script or agent can check a value before writing it. For a key that takes a list or mapping, such as `notify.commands`, the description also points you to `--value-file` with `--type yaml` for multiline YAML. A key Lando doesn't know fails with `ConfigKeyNotFoundError`, which lists the valid keys at that level and suggests the closest one. `lando app:config describe` and `lando global:config describe` answer the same question for Landofile keys.
 
   <Scenario id="describe-key" render>
     <Step name="describe-port">
       <Run command="lando config describe router.httpPort --format=json" />
       <Verify command="lando config describe router.httpPort --format=json" expect={{ stdout: { regex: "\"summary\":\\s*\"an integer from 1 to 65535\"" } }} />
+      <Verify command="lando config describe notify.commands --jq '.result.description'" expect={{ stdout: { regex: "--value-file[^\\n]*--type yaml" } }} />
+      <Verify command="lando config describe notify.commands --renderer=plain" expect={{ stdout: { regex: "--value-file[^\\n]*--type yaml" } }} />
     </Step>
   </Scenario>
 

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { describeConfigKey } from "@lando/engine/config-write/key-schema";
+import { stripAnsi } from "@lando/renderer/console-layout";
 import { createBufferedRendererIO } from "@lando/renderer/io";
 import { Effect, Layer, Schema } from "effect";
 import { formatBugReport } from "../../src/cli/bug-report.ts";
@@ -16,7 +17,12 @@ test.each([AppConfigResultSchema, GlobalConfigResultSchema])(
   async (schema) => {
     const description = await Effect.runPromise(describeConfigKey("app", "services.web.ports"));
     const result = { subcommand: "describe" as const, ...description };
-    expect(Schema.decodeUnknownSync(schema)(result)).toEqual(result);
+    const decoded = Schema.decodeUnknownSync(schema)(result);
+    expect(decoded).toEqual(result);
+    expect(decoded).toMatchObject({
+      description: expect.stringMatching(/CLI.*--value-file <path> --type yaml.*`-`/),
+      schema: { type: "array" },
+    });
     expect(() => Schema.decodeUnknownSync(schema)({ subcommand: "describe", key: "services" })).toThrow();
   },
 );
@@ -37,6 +43,21 @@ test("global describe requires no global app service", async () => {
     key: "services",
     schema: { type: "object" },
   });
+});
+
+test.each(["plain", "lando"] as const)("renders CLI input hints in the %s renderer", async (mode) => {
+  const description = await Effect.runPromise(describeConfigKey("app", "services.web.environment.NOTE"));
+  const output = stripAnsi(
+    renderConfigKeyDescription(description, "Landofile", {
+      mode,
+      format: "text",
+      columns: 160,
+      isTTY: true,
+      colorMode: "always",
+    }),
+  );
+  expect(output).toContain("--type string");
+  expect(output).toContain("--value-file <path> --type yaml");
 });
 
 test("human descriptions render falsy defaults and aligned full child keys", () => {

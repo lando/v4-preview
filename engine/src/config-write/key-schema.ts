@@ -37,7 +37,15 @@ const documentFor = (name: InspectionSchema) => {
 
 const descriptionFor = (name: ConfigSchemaName, path: ValidationIssuePath) => {
   const authored = name === "LandofileShape" && (path.length === 0 || path[0] === "variants");
-  return describeJsonSchemaPath(documentFor(authored ? "LandofileAuthoringShape" : name), path);
+  return describeJsonSchemaPath(
+    documentFor(authored ? "LandofileAuthoringShape" : name),
+    path,
+    (description, kinds) => ({
+      description,
+      takesCollection: kinds.has("array") || kinds.has("object"),
+      takesBooleanOrText: kinds.has("boolean") && kinds.has("string"),
+    }),
+  );
 };
 
 /**
@@ -70,7 +78,20 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
   const path =
     key === undefined || key === "" ? [] : yield* Effect.fromResult(parseConfigPath(key, document.label));
   const description = descriptionFor(document.schema, path);
-  if (Result.isSuccess(description)) return selectedEntryKeys(description.success, key, path);
+  if (Result.isSuccess(description)) {
+    const { description: described, takesCollection, takesBooleanOrText } = description.success;
+    const selected = selectedEntryKeys(described, key, path);
+    if (path.length === 0 || (kind === "installation" && path[0] === "hostEvents")) return selected;
+    const guidance: string[] = [];
+    if (takesBooleanOrText) guidance.push("To keep `true` or `false` as text, use `--type string`.");
+    if (takesCollection)
+      guidance.push("For multiline YAML, pass `--value-file <path> --type yaml` (`-` reads stdin).");
+    if (guidance.length === 0) return selected;
+    return {
+      ...selected,
+      description: [selected.description, `CLI set: ${guidance.join(" ")}`].filter(Boolean).join("\n\n"),
+    };
+  }
   const { parent, ...failure } =
     (kind === "installation" ? unknownConfigKey(path) : undefined) ?? description.failure;
   const parentKey = formatValidationIssuePath(parent);
@@ -85,9 +106,12 @@ export const describeConfigKey = Effect.fn("Config.describeKey")(function* (
   );
 });
 
-export const configKeySummary = (name: ConfigSchemaName, path: ValidationIssuePath): string | undefined => {
+export const configKeyWriteShape = (name: ConfigSchemaName, path: ValidationIssuePath) => {
   const parsed = descriptionFor(name, path);
-  return Result.isSuccess(parsed) ? parsed.success.summary : undefined;
+  if (Result.isSuccess(parsed)) {
+    const { description, takesCollection } = parsed.success;
+    return { summary: description.summary, takesCollection };
+  }
 };
 
 /** Where `path` leaves the `config.yml` schema, or undefined when it names a real key. */
@@ -104,7 +128,7 @@ export const isAppOnlyConfigKey = (key: string): boolean => {
   return (
     Result.isSuccess(app) &&
     Result.isSuccess(host) &&
-    (app.success.keys ?? []).some((entry) => entry.key === key) &&
-    !(host.success.keys ?? []).some((entry) => entry.key === key)
+    (app.success.description.keys ?? []).some((entry) => entry.key === key) &&
+    !(host.success.description.keys ?? []).some((entry) => entry.key === key)
   );
 };
