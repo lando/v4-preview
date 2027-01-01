@@ -578,7 +578,7 @@ The value can be at most 1 MiB of UTF-8 text with no NUL bytes. Pass the argumen
 
 Only `set` takes the flag. Another verb of `lando app:config`, `lando config`, or `lando global:config`, such as `lando app:config get` or `lando config unset`, fails the same way with the reason `unsupported`. A colon-form command other than `set`, such as `lando app:config:unset`, has no such flag and fails with `UnknownCliFlagError`. None of them reads the file or stdin.
 
-A path that names stdin itself, such as `/dev/stdin`, reads stdin like `-` does. Lando won't wait on a terminal for the value: when stdin is a terminal, the command fails with `CommandStdioError`. Pipe or redirect the value instead.
+`--value-file -` reads stdin from where it stands, so it skips anything an earlier command already consumed. `--value-file <path>` reads a regular file from its first byte, even when that same file is also redirected to stdin. A path that names stdin itself, such as `/dev/stdin` fed by a pipe, reads stdin like `-` does. Lando won't wait on a terminal for the value: when stdin is a terminal, the command fails with `CommandStdioError`. Pipe or redirect the value instead.
 
 `--local` works with either source. `lando app:config:set`, `lando config set`, `lando global:config set`, and `lando global:config:set` take `--value-file` too.
 

@@ -18,7 +18,8 @@ interface FileIdentity {
 const stdinIdentity = (): FileIdentity | undefined => {
   try {
     const stats = fstatSync(0, { bigint: true });
-    return stats.ino === 0n ? undefined : stats;
+    // A named regular file must open independently of the inherited stdin offset.
+    return stats.isFile() || stats.ino === 0n ? undefined : stats;
   } catch (cause) {
     if (errnoCode(cause) === undefined) throw cause;
     return undefined;

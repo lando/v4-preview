@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ValueFileSource, readFileValue } from "../../../src/cli/commands/config-value-file-path.ts";
@@ -16,6 +16,42 @@ afterEach(async () => {
 const posix = process.platform !== "win32";
 const fakeStat = { dev: 0n, ino: 999_999_999n, isFIFO: () => false, isDirectory: () => false };
 const command = "app:config:set";
+
+test.skipIf(!posix).each(["value.txt", "hardlink.txt"])(
+  "reads %s from the start despite an inherited stdin offset on the same inode",
+  async (name) => {
+    const file = join(dir, "value.txt");
+    await writeFile(file, "first\nsecond\n");
+    await link(file, join(dir, "hardlink.txt"));
+    const stdin = await open(file, "r");
+    try {
+      await stdin.read(Buffer.alloc(6), 0, 6, null);
+      const child = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `
+            import { readFileValue } from "./core/src/cli/commands/config-value-file-path.ts";
+            const result = await readFileValue(
+              { file: process.argv.at(-1), command: "app:config:set" },
+              new AbortController().signal,
+            );
+            console.log(JSON.stringify({ result, remaining: await Bun.stdin.text() }));
+          `,
+          join(dir, name),
+        ],
+        { stdin: stdin.fd, stdout: "pipe", stderr: "inherit", timeout: 5_000 },
+      );
+      expect(child.exitCode).toBe(0);
+      expect(JSON.parse(child.stdout.toString())).toEqual({
+        result: { value: "first\nsecond" },
+        remaining: "second\n",
+      });
+    } finally {
+      await stdin.close();
+    }
+  },
+);
 
 test("aborting a device read after EAGAIN discards partial bytes and closes the file", async () => {
   const retrying = Promise.withResolvers<void>();
