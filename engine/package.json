@@ -370,6 +370,7 @@
     "./testing/container-helper": "./src/testing/container-helper.ts",
     "./testing/downloader": "./src/testing/downloader.ts",
     "./testing/environment-value-resolver": "./src/testing/environment-value-resolver.ts",
+    "./testing/execution-bootstrap": "./src/testing/execution-bootstrap.ts",
     "./testing/global-lifecycle": "./src/testing/global-lifecycle.ts",
     "./testing/global-teardown": "./src/testing/global-teardown.ts",
     "./testing/live-provider-socket": "./src/testing/live-provider-socket.ts",

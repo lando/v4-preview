@@ -1,4 +1,4 @@
-import { annotateFailureRole, mergeFailure } from "@lando/sdk/command-result";
+import { annotateFailureRole, mapFailures, mergeFailure } from "@lando/sdk/command-result";
 import { ExecutionPolicyError, ExecutionSessionClosedError } from "@lando/sdk/errors";
 import type { ExecutionEvent } from "@lando/sdk/events";
 import {
@@ -13,6 +13,11 @@ import { EventService, RuntimeCwd } from "@lando/sdk/services";
 import { Cause, Context, DateTime, Deferred, Effect, Exit, Fiber, Schema, Scope, type Tracer } from "effect";
 import { ExecutionAdmission, makeHostDecision, makeServiceDecision } from "../execution/admission.ts";
 import { pinExecutionRoots } from "../execution/roots.ts";
+import {
+  type SessionCredential,
+  isSessionReference,
+  issueSessionCredentials,
+} from "../execution/session-credentials.ts";
 import { provideRuntime, runtimeServiceContext } from "./observability.ts";
 
 const closed = () =>
@@ -63,16 +68,17 @@ const snapshotPolicy = (options: typeof ExecutionSessionOptions.Type) => {
 
 const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
   snapshot: ReturnType<typeof snapshotPolicy>,
+  seeds: readonly SessionCredential[],
   handle: (input: Input) => Effect.Effect<A, E, R>,
 ) {
   yield* requireIndependent();
   const { executionRoots, grants, references, unsupportedLimits, capacity, policyCapacity } = snapshot;
   if (unsupportedLimits) return yield* unsupported();
   // The policy carries exact reference strings, but no live session-store ownership proof.
-  if ([...references].some((reference) => reference.startsWith("lando-session://")))
+  if ([...references].some(isSessionReference))
     return yield* new ExecutionPolicyError({
-      message: "This execution owner cannot verify session-scoped secret references.",
-      remediation: "Omit session-scoped references until their owning store can verify custody.",
+      message: "A policy string cannot establish session credential ownership.",
+      remediation: "Use only references issued by this owner.",
     });
   if (capacity > policyCapacity)
     return yield* new ExecutionPolicyError({
@@ -90,6 +96,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
     });
   const { workspace, revalidate, sourceDirectory } = yield* executionRoots;
   const id = crypto.randomUUID();
+  const credentials = yield* issueSessionCredentials(id, seeds);
   const events = Context.getOrUndefined(runtime, EventService);
   // Even live subscribers receive only a closed projection. Free-form labels,
   // names and source identities are caller text, so never forward them verbatim.
@@ -114,6 +121,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
       let opening = false;
       yield* Scope.addFinalizerExit(owner, (exit) =>
         Effect.gen(function* () {
+          credentials.clear();
           // An already closed scope runs a newly added finalizer inline.
           if (!opening) return;
           yield* Deferred.await(published);
@@ -145,7 +153,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
     }),
   );
   yield* ensureOpen;
-  const invokeHandler = Effect.fnUntraced(function* (input: Input) {
+  const invokeHandler = Effect.fnUntraced(function* (input: Input, used: Set<string>) {
     const scope = yield* Effect.scope;
     const live: Effect.Effect<void, ExecutionSessionClosedError> = Effect.flatMap(
       ExecutionAdmission,
@@ -156,18 +164,25 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
     );
     const authorizeSecret = Effect.fnUntraced(function* (reference: string) {
       yield* live;
+      if (isSessionReference(reference)) return yield* credentials.check([reference]);
       if (!references.has(reference))
         return yield* new ExecutionPolicyError({
           message: "The secret reference is not authorized for this invocation.",
           remediation: "Grant the exact reference before opening the execution owner.",
         });
     });
+    // Values already delivered can travel through preparation before final host dispatch.
+    const recheck = Effect.gen(function* () {
+      yield* live;
+      if (used.size) yield* credentials.check(used);
+    });
     const decision: NonNullable<Context.Service.Shape<typeof ExecutionAdmission>> = Object.freeze({
-      ...makeHostDecision(grants.operations, live, sourceDirectory),
+      ...makeHostDecision(grants.operations, recheck, sourceDirectory),
       authorizeSecret,
       // No environment verifier until retained ownership is established.
       authorizeService: makeServiceDecision(grants, live),
     });
+    credentials.bind(decision, used, live);
     return yield* live.pipe(
       Effect.andThen(() => handle(input)),
       Effect.provideService(RuntimeCwd, workspace),
@@ -190,6 +205,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
     });
   return {
     id,
+    credentials: credentials.grants,
     observations: Effect.suspend(() => {
       if (!isOpen()) return Effect.fail(closed());
       // Keep the open check and detached copy in the same synchronous turn.
@@ -213,6 +229,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
             Effect.catch(() => Effect.fail(metadataDenied())),
           );
           const safeMetadata = { name, ...(source === undefined ? {} : { source }) };
+          const used = new Set<string>();
           const work = Effect.gen(function* () {
             yield* ensureOpen;
             yield* revalidate;
@@ -238,7 +255,7 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
                 });
                 const scope = yield* Scope.make();
                 const result = yield* Effect.exit(
-                  admitted(Scope.provide(provideRuntime(invokeHandler(input), runtime), scope)),
+                  admitted(Scope.provide(provideRuntime(invokeHandler(input, used), runtime), scope)),
                 );
                 // Track release separately so a finalizer defect cannot replace the primary cause.
                 const cleanup = yield* Effect.exit(Scope.close(scope, result));
@@ -263,7 +280,24 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
             );
           });
           const fiber = yield* Effect.forkIn(restore(work), workers);
-          return yield* restore(Fiber.join(fiber)).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
+          const value = yield* restore(Fiber.join(fiber)).pipe(
+            Effect.onInterrupt(() => Fiber.interrupt(fiber)),
+          );
+          // Cleanup and finished delivery can suspend after the operation succeeded.
+          // Withhold a stale result without rewriting its observation or retrying the work.
+          if (used.size) {
+            yield* ensureOpen;
+            yield* credentials.check(used).pipe(
+              mapFailures(
+                () =>
+                  new ExecutionPolicyError({
+                    message: "The operation completed but its result is no longer authorized.",
+                    remediation: "Check the completed operation before considering a retry.",
+                  }),
+              ),
+            );
+          }
+          return value;
         }),
       ),
   };
@@ -273,4 +307,10 @@ const makeExecutionOwner = Effect.fnUntraced(function* <Input, A, E, R>(
 export const retainExecutionOwner = <Input, A, E, R>(
   options: typeof ExecutionSessionOptions.Type,
   handle: (input: Input) => Effect.Effect<A, E, R>,
-) => makeExecutionOwner(snapshotPolicy(options), handle);
+  seeds: readonly SessionCredential[] = [],
+) =>
+  makeExecutionOwner(
+    snapshotPolicy(options),
+    seeds.map(({ value, expiresAt }) => ({ value, expiresAt })),
+    handle,
+  );
