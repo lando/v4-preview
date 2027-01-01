@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RedactionService, makeRedactionService } from "@lando/redaction/service";
 import { PreStartEvent } from "@lando/sdk/events";
-import { override } from "@lando/sdk/landofile";
+import { override, reset } from "@lando/sdk/landofile";
 import { AbsolutePath, AppId } from "@lando/sdk/schema";
 import { EventService } from "@lando/sdk/services";
 import { makeAppPlanFixture } from "@lando/sdk/test";
@@ -296,6 +296,59 @@ test("collects from variant configs and through override wrappers", async () => 
     ]),
   );
   expect([...tokens].sort()).toEqual(["override-canary", "variant-canary", "variant-host-canary"].sort());
+});
+
+test("override-wrapped command and task ids still collect, reset ids do not", async () => {
+  const tokens = await Effect.runPromise(
+    sensitiveEventCommandTokensForDocuments([
+      {
+        tooling: {
+          deploy: {
+            service: ":host",
+            vars: { note: { sh: "echo note", sensitive: true } },
+            cmd: "echo deploy",
+          },
+        },
+        events: {
+          "pre-start": [
+            { lando: override("notify:send"), flags: { pin: "wrapped-lando-canary" } },
+            { task: override("deploy"), vars: { note: "wrapped-task-canary" } },
+            { lando: reset(), flags: { pin: "reset-lando-value" } },
+            { task: reset(), vars: { note: "reset-task-value" } },
+          ],
+        },
+      },
+    ]),
+  );
+  expect([...tokens].sort()).toEqual(["wrapped-lando-canary", "wrapped-task-canary"].sort());
+});
+
+test("numeric raw values next to a sensitive app-task flag collect as decimal text", async () => {
+  const tokens = await Effect.runPromise(
+    sensitiveEventCommandTokensForDocuments([
+      {
+        tooling: {
+          deploy: {
+            service: ":host",
+            flags: {
+              pin: { type: "string", sensitive: true },
+              note: { type: "string" },
+            },
+            cmd: "echo deploy",
+          },
+        },
+        events: {
+          "pre-start": [
+            { lando: "app:deploy", raw: ["--pin", 123456] },
+            { lando: "app:deploy", raw: ["--pin", 1234] },
+            { lando: "app:deploy", raw: ["--pin", true] },
+            { lando: "app:deploy", raw: ["--note", 7654321, "--pin", "after-numeric-canary"] },
+          ],
+        },
+      },
+    ]),
+  );
+  expect([...tokens].sort()).toEqual(["123456", "after-numeric-canary"].sort());
 });
 
 test("script-backed tasks declare sensitive inputs through front matter", async () => {

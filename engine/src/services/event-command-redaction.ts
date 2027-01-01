@@ -47,18 +47,20 @@ const recordOf = (value: unknown): Readonly<Record<string, unknown>> => {
 const commandStepOf = (step: unknown): CommandStepInput | undefined => {
   const record = unwrap(step);
   if (!isPlainRecord(record)) return undefined;
-  if (typeof record.lando === "string" && record.lando.length > 0 && !isTemplated(record.lando))
+  const lando = unwrap(record.lando);
+  if (typeof lando === "string" && lando.length > 0 && !isTemplated(lando))
     return {
-      command: record.lando,
+      command: lando,
       task: false,
       flags: recordOf(record.flags),
       args: recordOf(record.args),
       vars: {},
       raw: Array.isArray(unwrap(record.raw)) ? (unwrap(record.raw) as unknown[]) : [],
     };
-  if (typeof record.task === "string" && record.task.length > 0 && !isTemplated(record.task))
+  const task = unwrap(record.task);
+  if (typeof task === "string" && task.length > 0 && !isTemplated(task))
     return {
-      command: `app:${record.task}`,
+      command: `app:${task}`,
       task: true,
       flags: recordOf(record.flags),
       args: {},
@@ -184,7 +186,16 @@ const toolingTokens = (
         }),
         ...toolingInputRedactionTokens([normalized.input], {
           _tag: "RawArgv",
-          argv: step.raw.filter((token): token is string => typeof token === "string"),
+          // Authored YAML can write a numeric PIN without quotes; it prints as its decimal
+          // text, and dropping it would also misalign the tokens after it. Booleans never
+          // carry a secret string value, so they stay dropped like everywhere else.
+          argv: step.raw.flatMap((token) =>
+            typeof token === "string"
+              ? [token]
+              : typeof token === "number" && Number.isFinite(token)
+                ? [String(token)]
+                : [],
+          ),
         }),
       );
     if (step.task) tokens.push(...taskVarTokens(step, task));
