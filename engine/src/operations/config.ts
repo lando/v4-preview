@@ -593,9 +593,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
       ? readRawConfig(options.configPath, yield* configSourceStack(options.configPath, "invocation"))
       : Effect.succeed({});
     const eventCommandRedactionTokens = yield* hostEventRedactionTokens(raw, inputs.env, options.cwd);
+    const eventTokens = eventCommandRedactionTokens.length === 0 ? {} : { eventCommandRedactionTokens };
     return key === undefined
-      ? { raw, format, eventCommandRedactionTokens }
-      : { ...(yield* select(raw, key, configMasking)), eventCommandRedactionTokens };
+      ? { raw, format, ...eventTokens }
+      : { ...(yield* select(raw, key, configMasking)), ...eventTokens };
   }
   const path = parseValidationIssuePath(key ?? "") ?? [];
   const unknown = unknownConfigKey(path);
@@ -617,9 +618,10 @@ export const config = Effect.fn("AppOperation.config")(function* (
   );
 
   const eventCommandRedactionTokens = yield* hostEventRedactionTokens(merged, inputs.env, options.cwd);
+  const eventTokens = eventCommandRedactionTokens.length === 0 ? {} : { eventCommandRedactionTokens };
   return key === undefined
-    ? { config: merged, format, eventCommandRedactionTokens }
-    : { ...(yield* select(merged, key, configMasking)), eventCommandRedactionTokens };
+    ? { config: merged, format, ...eventTokens }
+    : { ...(yield* select(merged, key, configMasking)), ...eventTokens };
 });
 
 /** Every `meta:config` subcommand, including the schema-only `describe`. */
