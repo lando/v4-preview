@@ -1,13 +1,11 @@
 import { expect, it } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { VerifiedActionSource } from "../src/actions/source/index.ts";
 import { type ParsedWorkflowLanguage, parseWorkflowLanguage } from "../src/language/parse.ts";
-import {
-  type FeatureId,
-  type FeatureScope,
-  detectFeatures,
-  featureRegistry,
-} from "../src/planning/registry.ts";
+import { projectFinding } from "../src/plan-report.ts";
+import { FeatureFinding } from "../src/plan-schema.ts";
+import { type FeatureId, actionRegistry } from "../src/planning/compatibility.ts";
+import { type FeatureScope, detectFeatures, featureRegistry } from "../src/planning/registry.ts";
 import { scheduleWorkflow } from "../src/planning/schedule.ts";
 import { verifiedFixture } from "./action-fixture.ts";
 
@@ -65,15 +63,24 @@ it.each(featureRegistry.map((entry) => [entry.feature, entry] as const))(
     const sources: VerifiedActionSource[] = row.metadata === undefined ? [] : [fixture.verified];
     const findings = detectFeatures({
       parsed,
-      actionKind: () => (row.metadata === undefined ? undefined : "composite"),
+      actionFeature: () => (row.metadata === undefined ? undefined : actionRegistry.composite.feature),
     });
-    expect(findings.filter((finding) => finding.feature === feature)).toEqual([
-      expect.objectContaining({ scope: row.scope, source: expect.objectContaining({ line: row.line }) }),
-    ]);
+    expect(findings).toHaveLength(1);
+    const [finding] = findings;
+    if (!finding) throw new Error("expected a feature finding");
+    expect(finding).toMatchObject({ feature, scope: row.scope, source: { line: row.line } });
+    const report = Schema.decodeUnknownSync(FeatureFinding)(projectFinding(finding), {
+      onExcessProperty: "error",
+    });
+    expect(report).toMatchObject({ feature, assessment: "unsupported", remediation: entry.remediation });
     const refusal = await Effect.runPromise(
       Effect.flip(scheduleWorkflow(parsed, { actionSources: sources })),
     );
-    expect(refusal).toMatchObject({ code: entry.refusal });
+    expect(refusal).toMatchObject({
+      code: entry.refusal,
+      remediation: report.remediation,
+      source: finding.source,
+    });
   },
 );
 
@@ -82,4 +89,71 @@ it("reports nothing for a workflow that uses no unmodeled feature", async () => 
     parseWorkflowLanguage("ci.yml", `permissions:\n  id-token: none\n  contents: read\n${job("")}`),
   );
   expect(detectFeatures({ parsed })).toEqual([]);
+});
+
+const reusePath = ".github/workflows/reuse.yml";
+const reuseBody = job("").replace("on: push", "on: workflow_call");
+const manifest = (runs: string) => `name: fixture\ndescription: fixture\nruns:\n  using: ${runs}\n`;
+
+type ActionCase = { metadata?: string; subpath?: string; refusal?: string };
+const actionCases: Record<keyof typeof actionRegistry, ActionCase> = {
+  script: {},
+  "metadata-deferred": {},
+  node20: { metadata: manifest("node20\n  main: main.js") },
+  node24: { metadata: manifest("node24\n  main: main.js") },
+  docker: { metadata: manifest("docker\n  image: Dockerfile") },
+  composite: { metadata: composite, refusal: "unsupported-composite-expansion" },
+  "reusable-workflow": { metadata: reuseBody, subpath: reusePath, refusal: "unsupported-reusable-workflow" },
+};
+
+it.each(Object.entries(actionCases))("schedules %s only within its offline limits", async (kind, row) => {
+  const fixture = await verifiedFixture(row.metadata, row.subpath);
+  const workflow = kind === "script" ? job("") : job("", `      - uses: ${fixture.uses}`);
+  const parsed = await Effect.runPromise(parseWorkflowLanguage("ci.yml", workflow));
+  const schedule = scheduleWorkflow(parsed, {
+    actionSources: row.metadata === undefined ? [] : [fixture.verified],
+  });
+  if (row.refusal) {
+    const refusal = await Effect.runPromise(Effect.flip(schedule));
+    expect(refusal).toMatchObject({
+      _tag: "PlanningError",
+      code: row.refusal,
+      source: { file: "ci.yml", line: 6 },
+    });
+  } else {
+    const { actions } = await Effect.runPromise(schedule);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
+      jobId: "build",
+      stepIndex: 0,
+      kind,
+      lifecycle: "external-facts-required",
+    });
+  }
+});
+
+it("reports the job call site even when verified reusable workflow metadata is supplied", async () => {
+  const fixture = await verifiedFixture(reuseBody, reusePath);
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage("ci.yml", `on: push\njobs:\n  call:\n    uses: ${fixture.uses}\n`),
+  );
+  const refusal = await Effect.runPromise(
+    Effect.flip(scheduleWorkflow(parsed, { actionSources: [fixture.verified] })),
+  );
+  expect(refusal).toMatchObject({
+    _tag: "PlanningError",
+    code: "unsupported-reusable-workflow",
+    source: { file: "ci.yml", line: 4 },
+  });
+});
+
+it("refuses an unknown action runtime before creating a schedule", async () => {
+  const fixture = await verifiedFixture(manifest("node16\n  main: main.js"));
+  const parsed = await Effect.runPromise(
+    parseWorkflowLanguage("ci.yml", job("", `      - uses: ${fixture.uses}`)),
+  );
+  const failure = await Effect.runPromise(
+    Effect.flip(scheduleWorkflow(parsed, { actionSources: [fixture.verified] })),
+  );
+  expect(failure).toMatchObject({ reason: "metadata-invalid" });
 });

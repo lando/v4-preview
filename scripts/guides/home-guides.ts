@@ -646,6 +646,7 @@ export const HOME_GUIDES: readonly HomeGuideEntry[] = [
       "plugins/github-actions/src/plan-report.ts",
       "plugins/github-actions/src/plan-schema.ts",
       "plugins/github-actions/src/plan.ts",
+      "plugins/github-actions/src/planning/compatibility.ts",
       "plugins/github-actions/src/planning/errors.ts",
       "plugins/github-actions/src/planning/events.ts",
       "plugins/github-actions/src/planning/graph.ts",

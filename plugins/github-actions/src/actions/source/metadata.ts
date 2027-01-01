@@ -1,6 +1,7 @@
 import { mapFailures } from "@lando/sdk/command-result";
 import { Effect } from "effect";
 import { parseActionLanguage, parseWorkflowLanguage } from "../../language/parse.ts";
+import { isActionRuntime } from "../../planning/compatibility.ts";
 import { sourceError } from "./errors.ts";
 import { type VerifiedActionSource, capturedSource } from "./fixture.ts";
 
@@ -26,7 +27,6 @@ export const loadActionMetadata = Effect.fn("ActionSource.loadMetadata")(functio
     mapFailures((error) => sourceError("metadata-invalid", error.source)),
   );
   const kind = parsed.action.runs.using;
-  if (kind !== "node20" && kind !== "node24" && kind !== "composite" && kind !== "docker")
-    return yield* sourceError("metadata-invalid", location);
+  if (!isActionRuntime(kind)) return yield* sourceError("metadata-invalid", location);
   return { kind, parsed, receipt: source.receipt };
 });

@@ -691,7 +691,12 @@ The plan does not:
 - run jobs, fetch actions or reusable workflows, or read a Landofile or the network;
 - read git, except the local history `--diff` compares;
 - accept secrets, runner images, or concurrency settings;
-- model concurrency groups, deployment environments, OIDC tokens, runner image snapshots, reusable workflow bodies, or composite actions. These appear as `findings`.
+- model concurrency groups, deployment environments, OIDC tokens, runner image snapshots, reusable workflow bodies, or composite actions.
+
+Check `findings` for features Lando can identify from the workflow file. For
+example, a job that calls a reusable workflow gets a finding at its `uses`
+line. A step that uses an action doesn't tell Lando whether the action is
+composite. The plan doesn't fetch the action to find out.
 
 ## Plan from an agent over MCP
 
@@ -1055,6 +1060,35 @@ expect(ci?.analysis).toEqual({ status: "planned" });
 expect(ci?.findings.map((finding) => finding.feature)).toEqual(["concurrency"]);
 expect(ci?.jobs[0]?.legs[0]?.runsOn).toEqual({ status: "known", labels: ["linux"], group: "large-runners" });
 expect(ci?.jobs[1]).toMatchObject({ condition: { status: "when-needs-succeed" }, strategy: { status: "known" }, legCount: 2 });`}
+        displayCode="lando github-actions:plan --event push --ref main --format=json"
+      />
+    </Step>
+    <Step name="workflow-calls-and-permissions">
+      <Run
+        runtime="library"
+        code={`const { planWorkflows } = yield* Effect.promise(() => import("@lando/github-actions/operations"));
+const workflows = join(context.testDir, ".github", "workflows");
+yield* Effect.promise(() => Bun.write(join(workflows, "ci.yml"), [
+  "on: push",
+  "permissions: write-all",
+  "jobs:",
+  "  call:",
+  "    uses: owner/fixture/.github/workflows/reuse.yml@main",
+  "  build:",
+  "    runs-on: ubuntu-latest",
+  "    permissions:",
+  "      id-token: write",
+  "    steps:",
+  "      - uses: owner/fixture@main",
+  "",
+].join("\n")));
+const report = yield* planWorkflows({ root: context.testDir, event: "push", ref: "main" });
+const [ci] = report.workflows;
+expect(ci?.findings.map(({ feature, source }) => [feature, source.line])).toEqual([["oidc-token", 2]]);
+expect(ci?.jobs.map(({ id, findings }) => [id, findings.map(({ feature, source }) => [feature, source.line])])).toEqual([
+  ["call", [["reusable-workflow", 5]]],
+  ["build", [["oidc-token", 9]]],
+]);`}
         displayCode="lando github-actions:plan --event push --ref main --format=json"
       />
     </Step>

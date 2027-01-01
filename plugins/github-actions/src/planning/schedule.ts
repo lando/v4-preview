@@ -12,6 +12,7 @@ import { languageError } from "../language/errors.ts";
 import { expressionDataFromUnknownSync } from "../language/expressions.ts";
 import type { ParsedWorkflowLanguage } from "../language/parse.ts";
 import { tokenSource } from "../language/template.ts";
+import { type FeatureId, type PlannedAction, actionRegistry } from "./compatibility.ts";
 import { type PlanningError, planningError } from "./errors.ts";
 import { validateJobGraph } from "./graph.ts";
 import { classifyCondition, expandJob } from "./job-evaluation.ts";
@@ -66,12 +67,10 @@ export interface AdvanceFacts {
   readonly cancelled?: boolean;
   readonly elapsedMs?: Readonly<Record<string, number>>;
 }
-export interface ScheduledAction {
+export type ScheduledAction = PlannedAction & {
   readonly jobId: string;
   readonly stepIndex: number;
-  readonly kind: "script" | "metadata-deferred" | "node20" | "node24" | "docker";
-  readonly lifecycle: "external-facts-required";
-}
+};
 const freezeData = <A>(value: A): A => {
   if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freezeData(child);
@@ -327,7 +326,7 @@ const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
   for (const source of sources) metadata.push(yield* loadActionMetadata(source));
   const used = new Set<(typeof metadata)[number]>();
   const actions: ScheduledAction[] = [];
-  const expanding = new Set<string>();
+  const refusedSteps = new Map<string, FeatureId>();
   for (const job of parsed.workflow.jobs) {
     if (job.type !== "job") continue;
     if (job.steps.length > 256 || actions.length + job.steps.length > 1024)
@@ -339,8 +338,7 @@ const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
         actions.push({
           jobId: job.id.value,
           stepIndex,
-          kind: "script",
-          lifecycle: "external-facts-required",
+          ...actionRegistry.script,
         });
         continue;
       }
@@ -362,21 +360,23 @@ const assessActions = Effect.fn("ActionsPlanning.assessActions")(function* (
             )
           : undefined;
       if (resolved !== undefined) used.add(resolved);
-      if (resolved?.kind === "composite" || resolved?.kind === "reusable-workflow") {
-        expanding.add(`${job.id.value}:${stepIndex}`);
-        continue;
+      const decision = actionRegistry[resolved?.kind ?? "metadata-deferred"];
+      if ("feature" in decision) {
+        refusedSteps.set(`${job.id.value}:${stepIndex}`, decision.feature);
+      } else {
+        actions.push({ jobId: job.id.value, stepIndex, ...decision });
       }
-      actions.push({
-        jobId: job.id.value,
-        stepIndex,
-        kind: resolved?.kind ?? "metadata-deferred",
-        lifecycle: "external-facts-required",
-      });
     }
   }
+  // A reusable job never consumes action metadata. Report its call site before unused inputs.
+  const refused = detectFeatures({
+    parsed,
+    actionFeature: (jobId, stepIndex) => refusedSteps.get(`${jobId}:${stepIndex}`),
+  })[0];
+  if (refused !== undefined) return yield* Effect.fail(planningError(refused.refusal, refused.source));
   if (used.size !== metadata.length)
     return yield* Effect.fail(planningError("action-metadata-mismatch", parsed.source));
-  return { actions, expanding };
+  return actions;
 });
 export const scheduleWorkflow = Effect.fn("ActionsPlanning.scheduleWorkflow")(function* (
   input: ParsedWorkflowLanguage,
@@ -467,12 +467,7 @@ export const scheduleWorkflow = Effect.fn("ActionsPlanning.scheduleWorkflow")(fu
     })),
     parsed.source,
   );
-  const { actions, expanding } = yield* assessActions(parsed, options.actionSources ?? []);
-  const refused = detectFeatures({
-    parsed,
-    actionKind: (jobId, stepIndex) => (expanding.has(`${jobId}:${stepIndex}`) ? "composite" : undefined),
-  })[0];
-  if (refused !== undefined) return yield* Effect.fail(planningError(refused.refusal, refused.source));
+  const actions = yield* assessActions(parsed, options.actionSources ?? []);
   return yield* expandPending(
     { parsed, options, actions, conditions: captured.conditions, cancelled: false },
     order.flatMap((id) => jobs.filter((job) => job.id === id)),
