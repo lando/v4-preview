@@ -3,21 +3,14 @@ import type { TrustStoreStatus } from "@lando/sdk/schema";
 
 import { passCheckNamed, warnCheck } from "./doctor-check-builders";
 import type { DoctorFinding, DoctorSolution } from "./doctor-contract";
+import { trustStoreSentence } from "./trust-store-sentence";
 
-/** One manual fix for a store that does not trust the root; only a plain rerun of setup is a command. */
-export const storeSolution = (store: TrustStoreStatus): DoctorSolution => {
-  const where = store.location === undefined ? "" : ` at ${store.location}`;
-  const why = store.detail === undefined ? "" : `: ${store.detail}`;
-  const sentence = `${store.name}${where} does not trust the local CA${why}`;
-  const description = [/[.!?]$/u.test(sentence) ? sentence : `${sentence}.`, store.remediation]
-    .filter((part) => part !== undefined)
-    .join(" ");
-  return {
-    kind: "manual",
-    description,
-    ...(store.remediation?.startsWith("Run `lando setup`") === true ? { command: "lando setup" } : {}),
-  };
-};
+/** One manual fix for a store not confirmed to trust the root; only a plain rerun of setup is a command. */
+export const storeSolution = (store: TrustStoreStatus): DoctorSolution => ({
+  kind: "manual",
+  description: [trustStoreSentence(store), store.remediation].filter((part) => part !== undefined).join(" "),
+  ...(store.remediation?.startsWith("Run `lando setup`") === true ? { command: "lando setup" } : {}),
+});
 
 /** A selected authority whose root the system store trusts. */
 export interface TrustedRootStatus {

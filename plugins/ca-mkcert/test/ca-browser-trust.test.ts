@@ -97,7 +97,7 @@ describe("mkcert CertificateAuthority browser trust", () => {
       expect(first.trustStores[0]?.location).toBe(systemBundle);
       expect(first.trustStores[1]).toMatchObject({
         location: nssdb,
-        detail: "Restart Chrome or Chromium to use it.",
+        detail: "Restart Chrome or your Chromium-based browser to use it.",
       });
       expect(certutil.entries(nssdb)?.map(({ nickname, trust }) => ({ nickname, trust }))).toEqual([
         { nickname: "Other", trust: "C,," },

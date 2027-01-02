@@ -129,7 +129,7 @@ describe("CA setup resolver", () => {
     name: "NSS database",
     location: "/home/u/.pki/nssdb",
     state: "trusted",
-    detail: "Restart Chrome or Chromium to use it.",
+    detail: "Restart Chrome or your Chromium-based browser to use it.",
     changed: true,
   };
   const reporting = (trustStores: ReadonlyArray<TrustStoreChange>) => ({
@@ -160,7 +160,7 @@ describe("CA setup resolver", () => {
     expect(stores).toEqual([SYSTEM, NSS, BREW, UNKNOWN]);
     expect(events.flatMap((event) => (event._tag === "message.info" ? [event.body] : []))).toEqual([
       "Trusted the local CA in System trust store.",
-      "Trusted the local CA in NSS database (/home/u/.pki/nssdb). Restart Chrome or Chromium to use it.",
+      "Trusted the local CA in NSS database (/home/u/.pki/nssdb). Restart Chrome or your Chromium-based browser to use it.",
     ]);
     // Each untrusted store is one coded event, so people and machines read the same warnings.
     expect(
@@ -172,7 +172,7 @@ describe("CA setup resolver", () => {
         code: "LANDO_CA_TRUST_INCOMPLETE",
         body: "Homebrew CA bundle at /b/cert.pem does not trust the local CA: `brew postinstall ca-certificates` failed: Permission denied.",
       },
-      { code: "LANDO_CA_TRUST_INCOMPLETE", body: "NSS database does not trust the local CA." },
+      { code: "LANDO_CA_TRUST_INCOMPLETE", body: "NSS database could not be checked for the local CA." },
     ]);
     expect(await Effect.runPromise(commandWarnings.list)).toEqual([
       {
@@ -184,7 +184,7 @@ describe("CA setup resolver", () => {
       },
       {
         code: "LANDO_CA_TRUST_INCOMPLETE",
-        message: "NSS database does not trust the local CA.",
+        message: "NSS database could not be checked for the local CA.",
         context: { store: "nss", state: "unknown", reason: "inspection-failed" },
       },
     ]);

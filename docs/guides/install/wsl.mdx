@@ -100,7 +100,7 @@ Lando starts Traefik when you start an app. You do not start Traefik by hand.
 
 ## Trust the CA in a Windows browser
 
-`lando setup` trusts the local CA inside the WSL distro. When it can verify the CA is missing from the Windows certificate store and a Windows desktop is open, it also offers to add the CA to your Windows user store. Approve the Security Warning to trust the CA in Edge and Chrome. `--yes` approves the setup change but can't answer the Windows dialog. If no desktop is open, setup does not wait on that dialog.
+`lando setup` trusts the local CA inside the WSL distro. When it can verify the CA is missing from the Windows certificate store and a Windows desktop is open, it also offers to add the CA to your Windows user store. Approve the Security Warning to trust the CA in Edge, Chrome, and Firefox. `--yes` approves the setup change but can't answer the Windows dialog. If no desktop is open, setup does not wait on that dialog.
 
 If you decline the Windows dialog or it times out, setup continues with a warning. To check whether Windows trusts your CA, run this in your WSL shell:
 
@@ -110,7 +110,7 @@ lando doctor --section certificate-authority
 
 If doctor reports the CA is missing, rerun setup and approve the dialog, or copy the `certutil -user -addstore Root ...` command doctor prints into Windows PowerShell. The command adds the CA for your Windows user only, without an administrator prompt. Approve the Security Warning, then run doctor again to check the Windows store. Trust only the CA your own Lando setup created.
 
-Edge and Chrome use the Windows store right away. Firefox on Windows may use its own store; if it still warns, import the same `rootCA.pem` in `about:preferences#privacy`.
+Edge and Chrome use the Windows store right away. Firefox reads it when it starts, so restart Firefox if it's open.
 
 You do not need a Windows Lando install for this CA step. Native Windows binaries are a separate install path.
 

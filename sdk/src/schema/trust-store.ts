@@ -41,7 +41,7 @@ export type TrustStoreStatus = typeof TrustStoreStatus.Type;
 export const TrustStoreChange = Schema.Struct({
   ...TrustStoreStatus.fields,
   changed: Schema.Boolean.annotate({
-    description: "True when setup verified the store untrusted before it ran and trusted afterwards.",
+    description: "True when this run read the store as untrusted and, after setup, as trusted.",
   }),
 }).annotate({
   description: "A host trust store as setup left it, and whether setup made it trust the local CA.",

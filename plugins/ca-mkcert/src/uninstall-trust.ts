@@ -13,7 +13,7 @@
  */
 import { X509Certificate, createHash } from "node:crypto";
 import { type Dirent, existsSync, readFileSync, readdirSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { isErrnoCode } from "@lando/sdk/errors";
 import type { HostMaintenanceContribution } from "@lando/sdk/plugins";
@@ -30,7 +30,7 @@ import { Effect } from "effect";
 
 import { mkcertCaRoot, protectedMkcertPaths } from "./caroot-location.ts";
 import { type HostEnv, locateBundles } from "./homebrew-trust.ts";
-import { discoverNssDatabases, linuxUninstallNssTargets } from "./nss-databases.ts";
+import { SYSTEM_NSS_DATABASE, discoverNssDatabases, linuxUninstallNssTargets } from "./nss-databases.ts";
 import {
   LANDO_ANCHOR_NAME,
   LINUX_ANCHOR_STORES,
@@ -80,6 +80,16 @@ export const quote = (value: string): string =>
 
 const run = (command: string): string => `Run \`${command}\`.`;
 
+/** The files certutil needs to edit a database in the directory `dir`. */
+const databaseFiles = (dir: string): ReadonlyArray<string> =>
+  ["cert9.db", "key4.db"].map((file) => posix.join(dir, file));
+
+const isLink = (path: string): Promise<boolean> =>
+  lstat(path).then(
+    (entry) => entry.isSymbolicLink(),
+    () => false,
+  );
+
 /** The host the plan describes. */
 interface Host {
   readonly platform: HostPlatform;
@@ -97,8 +107,24 @@ const nssDatabases = async ({ platform, access }: Host): Promise<ReadonlyArray<s
     );
   }
   const targets = await linuxUninstallNssTargets(home, access.env);
-  const candidates = [...targets.databases, ...targets.firefoxRoots.flatMap(profiles)];
-  return candidates.filter((dir) => access.exists(posix.join(dir, "cert9.db")));
+  const present = [...targets.databases, ...targets.geckoRoots.flatMap(profiles)].filter((dir) =>
+    access.exists(posix.join(dir, "cert9.db")),
+  );
+  // Only discovery checks where a linked file leads, so a database with one is listed only when discovery finds it.
+  const linked = await Promise.all(
+    present.map(async (dir) => (await Promise.all(databaseFiles(dir).map(isLink))).includes(true)),
+  );
+  return present.filter((_, index) => linked[index] === false);
+};
+
+/**
+ * Remove `nickname` from one database. A user's database is opened through a directory that links only
+ * its own files, because NSS loads the modules a sandboxed browser can name in the `pkcs11.txt` beside it.
+ */
+const nssRemoval = (dir: string, nickname: string): string => {
+  if (dir === SYSTEM_NSS_DATABASE) return `sudo certutil -D -d sql:${dir} -n '${nickname}'`;
+  const files = databaseFiles(dir).map(quote).join(" ");
+  return `(db=$(mktemp -d) && trap 'rm -r "$db"' EXIT && ln -s ${files} "$db" && certutil -D -d "sql:$db" -n '${nickname}')`;
 };
 
 const dedupeNssDirs = async (dirs: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
@@ -177,9 +203,7 @@ const manualDetail = Effect.fnUntraced(function* (host: Host, caroot: string, pe
     ]),
   );
   const dirs = yield* Effect.promise(() => dedupeNssDirs([...scanned, ...written.map(({ dir }) => dir)]));
-  const nss = dirs.map((dir) =>
-    run(`${dir.startsWith("/etc/") ? "sudo " : ""}certutil -D -d ${quote(`sql:${dir}`)} -n '${ca.nickname}'`),
-  );
+  const nss = dirs.map((dir) => run(nssRemoval(dir, ca.nickname)));
   const brew = (yield* Effect.promise(() => locateBundles(host.access.env, host.platform))).map(
     ({ prefix }) => run(`${quote(posix.join(prefix, "bin", "brew"))} postinstall ca-certificates`),
   );

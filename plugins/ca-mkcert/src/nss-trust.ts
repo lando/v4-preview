@@ -1,20 +1,24 @@
 /**
- * Linux browser trust: the NSS databases Chrome, Chromium and Firefox read instead of the system
- * store. Lando inspects each database with NSS's `certutil`, matching the root by fingerprint so a
- * manual import under any nickname counts, and adds the root to databases that lack it under the
- * nickname `mkcert -install` uses, so `mkcert -uninstall` still removes it. A root that is present
- * but not trusted for TLS was distrusted on purpose and is never overridden. Every run is as the
- * invoking user; nothing is elevated and no database is created.
+ * Linux browser trust: the NSS databases Chromium-based browsers, Firefox, and its Gecko forks
+ * read instead of the system store. Lando inspects each database with NSS's `certutil`, matching
+ * the root by fingerprint so a manual import under any nickname counts. Lando uses mkcert's
+ * nickname when adding the root, but `mkcert -uninstall` removes it only from databases mkcert
+ * knows. `lando uninstall` lists the `certutil -D` command for every database it detects. A root
+ * present without TLS trust is left alone. Every run is as the invoking user; nothing is elevated
+ * and no database is created.
  */
 import { existsSync } from "node:fs";
+import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { causeMessage } from "@lando/sdk/errors";
 import type { TrustStoreStatus } from "@lando/sdk/schema";
 import type { ProcessResult, ProcessRunner } from "@lando/sdk/services";
 import { type Context, Effect, Result } from "effect";
 
 import type { HostEnv } from "./homebrew-trust.ts";
 import { PEM_BLOCK, parseCertificate, pemsContainRoot } from "./host-trust.ts";
-import { failureDetail } from "./mkcert-command.ts";
+import { caError, failureDetail } from "./mkcert-command.ts";
 import { type NssDatabase, discoverNssDatabases } from "./nss-databases.ts";
 import {
   installNssCertutil,
@@ -26,6 +30,38 @@ import { INSTALL_TRUST_REMEDIATION, PROBE_TIMEOUT_MS } from "./system-trust.ts";
 
 /** Each candidate costs one certutil run; a database full of cached intermediates must stay cheap. */
 const MAX_CANDIDATES = 20;
+
+/**
+ * NSS 3.114 changed how a database stores trust, and older NSS ignores the new record. Snap and
+ * Flatpak browsers ship older NSS than many hosts' certutil, and every NSS reads the old record.
+ */
+const LEGACY_TRUST_RECORD = { NSS_TRUST_TYPE: "NSS" };
+
+/**
+ * Run `use` on a private directory that links only a database's own files. NSS loads every library
+ * named in the `pkcs11.txt` of the directory it opens, and a sandboxed browser can write that file.
+ */
+const withDatabaseView = <A, E>(dir: string, use: (view: string) => Effect.Effect<A, E>) => {
+  const attempt = <T>(step: () => Promise<T>) =>
+    Effect.tryPromise({
+      try: step,
+      catch: (cause) =>
+        caError(`Cannot link ${dir} into a temporary directory: ${causeMessage(cause)}`, { cause }),
+    });
+  return Effect.acquireUseRelease(
+    attempt(() => mkdtemp(join(tmpdir(), "lando-nss-"))),
+    (view) =>
+      attempt(() =>
+        Promise.all(["cert9.db", "key4.db"].map((file) => symlink(join(dir, file), join(view, file)))),
+      ).pipe(Effect.andThen(use(view))),
+    (view) =>
+      Effect.tryPromise(() => rm(view, { recursive: true, force: true })).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning(`Unable to remove temporary directory ${view}: ${cause.message}`),
+        ),
+      ),
+  );
+};
 
 interface TrustEntry {
   readonly nickname: string;
@@ -82,12 +118,23 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
       remediation: `Close ${database.browser} if the database is locked, then run \`lando doctor\`.`,
     });
 
-  const certutil = (binary: string, args: ReadonlyArray<string>) =>
-    processRunner.run({ cmd: binary, args, stdin: "", timeoutMs: PROBE_TIMEOUT_MS }).pipe(Effect.result);
-
-  /** Run certutil; a spawn failure becomes a failed result so callers handle one shape. */
-  const run = (binary: string, args: ReadonlyArray<string>) =>
-    certutil(binary, args).pipe(
+  /** Run certutil on `database`; a run that could not start becomes a failed result so callers handle one shape. */
+  const run = (
+    binary: string,
+    database: NssDatabase,
+    command: "-A" | "-L",
+    args: ReadonlyArray<string> = [],
+  ) =>
+    withDatabaseView(database.dir, (view) =>
+      processRunner.run({
+        cmd: binary,
+        args: [command, "-d", `sql:${view}`, ...args],
+        env: LEGACY_TRUST_RECORD,
+        stdin: "",
+        timeoutMs: PROBE_TIMEOUT_MS,
+      }),
+    ).pipe(
+      Effect.result,
       Effect.map(
         (ran): ProcessResult =>
           Result.isSuccess(ran) ? ran.success : { exitCode: -1, stdout: "", stderr: ran.failure.message },
@@ -95,13 +142,12 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
     );
 
   const inspectDatabase = Effect.fnUntraced(function* (binary: string, database: NssDatabase, root: string) {
-    const sql = `sql:${database.dir}`;
-    const listed = yield* run(binary, ["-L", "-d", sql]);
+    const listed = yield* run(binary, database, "-L");
     if (listed.exitCode !== 0) return failed(database, `\`certutil -L\` failed: ${failureDetail(listed)}`);
     const ordered = byLikelihood(parseTrustListing(listed.stdout));
     let presentWithoutTls = false;
     for (const { nickname, tls } of ordered.slice(0, MAX_CANDIDATES)) {
-      const exported = yield* run(binary, ["-L", "-d", sql, "-n", nickname, "-a"]);
+      const exported = yield* run(binary, database, "-L", ["-n", nickname, "-a"]);
       if (exported.exitCode !== 0)
         return failed(database, `\`certutil -L -n\` failed: ${failureDetail(exported)}`);
       if (!pemsContainRoot(exported.stdout.match(PEM_BLOCK) ?? [], root)) continue;
@@ -140,8 +186,8 @@ export const makeNssTrust = ({ processRunner, env, platform, exists = existsSync
     root: string,
     database: NssDatabase,
   ) {
-    const args = ["-A", "-d", `sql:${database.dir}`, "-t", "C,,", "-n", mkcertNickname(root)];
-    const added = yield* run(binary, [...args, "-i", join(caroot, "rootCA.pem")]);
+    const entry = ["-t", "C,,", "-n", mkcertNickname(root), "-i", join(caroot, "rootCA.pem")];
+    const added = yield* run(binary, database, "-A", entry);
     if (added.exitCode !== 0) {
       return row(database, {
         state: "untrusted",
