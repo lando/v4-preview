@@ -210,7 +210,7 @@ test.each([
   expect([...committedSensitiveLiterals(prepared.value, prepared.provenance)]).toEqual([...committed]);
 });
 
-test("a name the author gives a task, package, or alias does not make its text a secret", () => {
+test("a name the author gives a task, page, package, or alias does not make its text a secret", () => {
   const definitions = {
     tooling: {
       "reset-password": "sleep",
@@ -218,6 +218,7 @@ test("a name the author gives a task, package, or alias does not make its text a
       seed: { password: "nested" },
     },
     commandAliases: { custom: { token: "app:info" } },
+    pages: { "login-token": "user/login", secret: { service: "web", path: "admin/" } },
     services: {
       web: { globals: { "auth-token": "^4.2.1" }, composer: { packages: { "acme/token": "^2.0" } } },
     },
@@ -280,6 +281,7 @@ test("text under a secret-looking key is collected exactly where the schema mask
   expect(disagreeing).toEqual([]);
   expect(readable.sort()).toEqual([
     "commandAliases.custom.auth-token",
+    "pages.auth-token",
     "recipe.services.auth-token",
     "services.auth-token.composer.packages.auth-token",
     "services.auth-token.extra_hosts.auth-token",
