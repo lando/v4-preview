@@ -13,7 +13,6 @@ import { type ConfigWriteAdvice, documentSizeRemediation } from "./write-advice.
 import { projectSetModes, writeIntent, writePathRefusal } from "./write-intent.ts";
 import { readEditDocument } from "./yaml-locate.ts";
 
-/** An `unset` names its operation; every other entry is a set. */
 type BatchEntry =
   | {
       readonly key: string;
@@ -32,9 +31,15 @@ interface BatchInput<E, R> extends ConfigWriteAdvice {
   readonly refuse?: (index: number, cause?: LandofileWriteValidationError) => LandofileWriteValidationError;
 }
 
-const refusal = (file: string, index: number, message: string) =>
+const refusal = <E, R>(
+  input: BatchInput<E, R>,
+  index: number,
+  message: string,
+  cause?: LandofileWriteValidationError,
+) =>
+  input.refuse?.(index, cause) ??
   new LandofileWriteValidationError({
-    file,
+    file: input.file,
     message,
     issues: [validationIssue(["entry", index], message)],
     remediation: "Correct the indicated batch entry and retry. The file was left unchanged.",
@@ -87,17 +92,16 @@ const reserve = (root: ClaimedPaths, path: ValidationIssuePath) => {
 /** Freeze selectors and effective YAML writes before an override can hide an anchor's fan-out. */
 const planBatch = Effect.fnUntraced(function* <E, R>(input: BatchInput<E, R>) {
   const { file, source, tree, syntax } = input;
-  const refuse = (index: number, message: string, cause?: LandofileWriteValidationError) =>
-    input.refuse?.(index, cause) ?? refusal(file, index, message);
   const policy = syntax.policy;
   const document = readEditDocument(source, policy);
-  if (Result.isFailure(document)) return yield* refuse(0, "The original YAML cannot be edited safely.");
+  if (Result.isFailure(document))
+    return yield* refusal(input, 0, "The original YAML cannot be edited safely.");
   const claimed: ClaimedPaths = new Map();
   const plan = [];
   for (const [index, entry] of input.entries.entries()) {
     const { key } = entry;
     const invalid = (cause?: LandofileWriteValidationError) =>
-      refuse(index, "The batch selector cannot address a writable setting.", cause);
+      refusal(input, index, "The batch selector cannot address a writable setting.", cause);
     const requested = parseConfigPath(key, file);
     if (Result.isFailure(requested)) return yield* invalid(requested.failure);
     if (requested.success.length > document.success.limits.maxDepth) return yield* invalid();
@@ -112,7 +116,7 @@ const planBatch = Effect.fnUntraced(function* <E, R>(input: BatchInput<E, R>) {
         (segment, i) => typeof segment === "number" && getAtPath(tree, path.slice(0, i + 1)) === undefined,
       )
     )
-      return yield* refuse(index, "A batch can only address existing list entries.");
+      return yield* refusal(input, index, "A batch can only address existing list entries.");
     const location = { file, key, policy, path };
     const edit =
       entry.operation === "unset"
@@ -132,7 +136,11 @@ const planBatch = Effect.fnUntraced(function* <E, R>(input: BatchInput<E, R>) {
     const refused = writePathRefusal(claims, location);
     if (refused) return yield* invalid(refused);
     if (claims.some((claim) => !reserve(claimed, claim)))
-      return yield* refuse(index, "Batch entries overlap after resolving selectors or YAML references.");
+      return yield* refusal(
+        input,
+        index,
+        "Batch entries overlap after resolving selectors or YAML references.",
+      );
     plan.push({ location, edit });
   }
   return { plan, document };
@@ -146,8 +154,7 @@ export const prepareBatchEdit = Effect.fnUntraced(function* <E, R>(input: BatchI
   const changedIndexes: number[] = [];
   for (const [index, { location, edit }] of plan.entries()) {
     const invalid = (cause?: LandofileWriteValidationError) =>
-      input.refuse?.(index, cause) ??
-      refusal(input.file, index, "The batch edit cannot preserve the authored YAML.");
+      refusal(input, index, "The batch edit cannot preserve the authored YAML.", cause);
 
     const intent = writeIntent(document, { ...location, tree }, edit);
     if (Result.isFailure(intent)) return yield* batchEditFailure(intent.failure, invalid, "projection");

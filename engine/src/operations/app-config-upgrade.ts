@@ -41,7 +41,7 @@ import { mutationRoot } from "./app-config-write.ts";
 import { appConfigDocument, appConfigStore } from "./app-config-write-document.ts";
 import { warnSavedConfigFindings } from "./app-config-write-findings.ts";
 
-export interface AppConfigUpgradeOptions {
+interface AppConfigUpgradeOptions {
   readonly cwd?: string;
   readonly id?: string;
   readonly dryRun?: boolean;
@@ -52,7 +52,6 @@ export interface AppConfigUpgradeOptions {
 const loadLandofile = (root: string) =>
   Effect.flatMap(LandofileService, (service) => loadUserLandofileAt(service, root));
 
-/** The same change for someone editing the file themselves, one step per line. */
 const byHand = (edits: readonly NeededEdit[]): string =>
   shownChanges(edits)
     .map(({ op, path, value }) =>
@@ -144,16 +143,14 @@ const applyConfigUpgrade = Effect.fnUntraced(function* (
           return op === "unset" ? { key, operation: op } : { key, value };
         }),
         refuse: (index, cause) => {
+          if (cause !== undefined) return cause;
           const message = `Lando cannot make this change in ${file} without affecting other parts of its YAML, such as a shared anchor.`;
-          return (
-            cause ??
-            new LandofileWriteValidationError({
-              file,
-              message,
-              issues: [validationIssue(edits[index]?.path ?? [], message)],
-              remediation: "The file was left unchanged.",
-            })
-          );
+          return new LandofileWriteValidationError({
+            file,
+            message,
+            issues: [validationIssue(edits[index]?.path ?? [], message)],
+            remediation: "The file was left unchanged.",
+          });
         },
       }).pipe(
         mapFailures((error) =>

@@ -3,7 +3,6 @@ import type { ConfigUpgrade } from "@lando/sdk/schema";
 import { Effect, Option } from "effect";
 import { PluginContributionGraph } from "../plugins/contribution-graph.ts";
 
-/** The upgrades loaded plugins declare, by id. Without a plugin graph there are none. */
 export const registeredConfigUpgrades = Effect.gen(function* () {
   const graph = yield* Effect.serviceOption(PluginContributionGraph);
   const plugins = Option.isSome(graph) ? graph.value.plugins : [];

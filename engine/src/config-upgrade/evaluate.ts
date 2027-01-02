@@ -67,7 +67,6 @@ export const neededEdits = (landofile: NamedLandofile, upgrade: ConfigUpgrade): 
     )
     .filter((edit) => isNeeded(landofile, edit));
 
-/** The edits as users read them, with full Landofile paths. */
 export const shownChanges = (edits: readonly NeededEdit[]): readonly ConfigUpgradeChange[] =>
   edits.map(({ path, ...edit }) => ({ ...edit, path: formatValidationIssuePath(path) }));
 

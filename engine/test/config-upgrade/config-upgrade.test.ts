@@ -9,11 +9,7 @@ import { PathsService } from "@lando/sdk/services";
 import { PrivateFileAccessService } from "@lando/state-store/private-file-access";
 import { makeTestStateStore } from "@lando/state-store/testing";
 import { Context, Effect, Schema } from "effect";
-import {
-  type AppConfigUpgradeOptions,
-  appConfigUpgrade,
-  noticeConfigUpgrades,
-} from "../../src/operations/app-config-upgrade.ts";
+import { appConfigUpgrade, noticeConfigUpgrades } from "../../src/operations/app-config-upgrade.ts";
 import { PluginContributionGraph } from "../../src/plugins/contribution-graph.ts";
 import { CommandWarnings, makeCommandWarnings } from "../../src/services/command-warnings.ts";
 import { layer as eventServiceLayer } from "../../src/services/event-service.ts";
@@ -21,6 +17,7 @@ import { approvedTypeScriptFixture } from "../_support/project-typescript-approv
 import * as TestLandofileServiceLayer from "../services/landofile-layer.ts";
 
 type Entry = Record<string, unknown> & { readonly id: string };
+type UpgradeOptions = Parameters<typeof appConfigUpgrade>[0];
 
 const upgrade = (id: string, changes: readonly unknown[], appliesTo?: unknown): Entry => ({
   id,
@@ -76,9 +73,9 @@ const provide = <A, E, R>(entries: readonly Entry[], effect: Effect.Effect<A, E,
   );
 };
 
-const run = (entries: readonly Entry[], options: AppConfigUpgradeOptions = {}) =>
+const run = (entries: readonly Entry[], options: UpgradeOptions = {}) =>
   Effect.runPromise(provide(entries, appConfigUpgrade({ cwd: root, ...options })));
-const refused = (entries: readonly Entry[], options: AppConfigUpgradeOptions) =>
+const refused = (entries: readonly Entry[], options: UpgradeOptions) =>
   Effect.runPromise(provide(entries, Effect.flip(appConfigUpgrade({ cwd: root, ...options }))));
 
 const list = async (entries: readonly Entry[]): Promise<readonly ConfigUpgradeListing[]> => {
@@ -388,10 +385,16 @@ describe("the one-time notice", () => {
     await expect(notice([...entries, upgrade("example.new", [set("environment.N", "1")])])).rejects.toThrow();
   });
 
-  test("showing never downgrades a dismissal", async () => {
+  test("recording a notice never downgrades a dismissal made while showing it", async () => {
     await write(web());
-    await run(entries, { id: "example.a", dismiss: true });
-    await notice(entries);
+    await Effect.runPromise(
+      provide(
+        entries,
+        noticeConfigUpgrades(root, () =>
+          appConfigUpgrade({ cwd: root, id: "example.a", dismiss: true }).pipe(Effect.asVoid),
+        ),
+      ),
+    );
     expect((await list(entries)).map(({ status }) => status)).toEqual(["dismissed", "pending"]);
   });
 });
