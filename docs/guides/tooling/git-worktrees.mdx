@@ -410,7 +410,7 @@ Lando keeps the newest image it built for each service for up to seven days. For
     </Step>
   </Scenario>
 
-  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace override disables the host proxy and reports why, including for a checkout used to export a patch.">
+  <Scenario id="worktree-workspace-host-proxy" render={false} reason="The workspace override disables the host proxy and reports why. The companion workspace-export-patch case checks the saved patch against the receipt and verifies that a second export leaves it intact.">
     <Step name="scaffold">
       <UseFixture name="shop-workspace" />
     </Step>
