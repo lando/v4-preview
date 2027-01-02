@@ -42,7 +42,7 @@ import { mkcertCaRoot } from "./caroot-location.ts";
 import type { HostEnv } from "./homebrew-trust.ts";
 import { hostTrustsPem } from "./host-trust.ts";
 import { makeIssueCert, makeIssueInto } from "./issuance.ts";
-import { CA_ID, type MkcertContext, SETUP_REMEDIATION, caError, makeRunMkcert } from "./mkcert-command.ts";
+import { CA_ID, type MkcertContext, caError, makeRunMkcert } from "./mkcert-command.ts";
 import { browserTrustDeadline } from "./nss-changes.ts";
 import { INSTALL_NSS_CERTUTIL } from "./nss-tool-change.ts";
 import { MKCERT_TOOL_VERSION, mkcertInstallPath, provisionMkcert } from "./provision.ts";
@@ -104,11 +104,7 @@ export const makeMkcertCertificateAuthority = (
     windowsPaths: options.windowsTrustPaths ?? WSL_WINDOWS_TRUST_PATHS,
     exists: options.exists,
   });
-  const { caRoot, currentRoot, readCurrentRoot, ensureRoot, readRoot } = makeMkcertRoot(
-    context,
-    issueInto,
-    trusts,
-  );
+  const { caRoot, currentRoot, ensureRoot, readRoot } = makeMkcertRoot(context, env, issueInto, trusts);
 
   const provisionError = (cause: ToolError): CaError =>
     cause._tag === "ToolManifestError"
@@ -171,18 +167,6 @@ export const makeMkcertCertificateAuthority = (
     const caroot = yield* linuxCaRoot;
     return caroot === undefined ? undefined : yield* readRoot(caroot);
   });
-  const localRoot =
-    platform === "linux"
-      ? readCurrentRoot(
-          linuxCaRoot.pipe(
-            Effect.flatMap((dir) =>
-              dir === undefined
-                ? Effect.fail(caError("mkcert has no CA directory.", { remediation: SETUP_REMEDIATION }))
-                : Effect.succeed(dir),
-            ),
-          ),
-        )
-      : currentRoot;
 
   return CertificateAuthority.of({
     id: CA_ID,
@@ -222,7 +206,7 @@ export const makeMkcertCertificateAuthority = (
       }
       return { trustStores: yield* stores.repair(caroot, root, before) };
     }),
-    root: localRoot.pipe(
+    root: currentRoot.pipe(
       Effect.map(({ root }) => root),
       Effect.withSpan("CertificateAuthority.root"),
     ),

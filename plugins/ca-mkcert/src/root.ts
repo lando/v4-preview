@@ -7,14 +7,10 @@ import type { CaRootCertificate } from "@lando/sdk/services";
 import { withAdvisoryLockUsing } from "@lando/state-store/lock";
 import { Effect } from "effect";
 
+import { mkcertCaRoot } from "./caroot-location.ts";
+import type { HostEnv } from "./homebrew-trust.ts";
 import type { IssueInto } from "./issuance.ts";
-import {
-  type MkcertContext,
-  NO_TRUST_STORES,
-  SETUP_REMEDIATION,
-  caError,
-  failureDetail,
-} from "./mkcert-command.ts";
+import { type MkcertContext, SETUP_REMEDIATION, caError } from "./mkcert-command.ts";
 import { MKCERT_TOOL_VERSION, readInstalledMkcertStatus } from "./provision.ts";
 
 const ROOT_FILE = "rootCA.pem";
@@ -26,22 +22,20 @@ const readRootFile = (path: string): Promise<string | undefined> =>
   });
 
 export const makeMkcertRoot = (
-  { binDir, platform, arch, binary, privateFileAccess, runMkcert }: MkcertContext,
+  { binDir, platform, arch, binary, privateFileAccess }: MkcertContext,
+  env: HostEnv,
   issueInto: IssueInto,
   hostTrustsPem: (pem: string) => boolean,
 ) => {
-  // `mkcert -CAROOT` only prints the directory; it never creates a root.
-  const caRoot: Effect.Effect<string, CaError> = Effect.gen(function* () {
-    const result = yield* runMkcert(["-CAROOT"], NO_TRUST_STORES);
-    const root = result.stdout.trim();
-    if (result.exitCode !== 0 || root.length === 0) {
-      return yield* Effect.fail(
-        caError(`mkcert could not report its CA root: ${failureDetail(result)}.`, {
-          remediation: SETUP_REMEDIATION,
-        }),
-      );
-    }
-    return root;
+  const caRoot: Effect.Effect<string, CaError> = Effect.suspend(() => {
+    const dir = mkcertCaRoot(platform, env);
+    return dir === undefined
+      ? Effect.fail(
+          caError("mkcert has no directory for the local CA.", {
+            remediation: `Set ${platform === "win32" ? "LOCALAPPDATA" : "HOME"} or CAROOT, then run \`lando setup\`.`,
+          }),
+        )
+      : Effect.succeed(dir);
   });
 
   const requireBinary = Effect.gen(function* () {
@@ -64,9 +58,9 @@ export const makeMkcertRoot = (
   };
 
   /** The root and its directory; fails when setup has not created the root yet. */
-  const readCurrentRoot = Effect.fnUntraced(function* (location: Effect.Effect<string, CaError>) {
+  const currentRoot = Effect.gen(function* () {
     yield* requireBinary;
-    const caroot = yield* location;
+    const caroot = yield* caRoot;
     const certificate = yield* readRoot(caroot);
     if (certificate === undefined) {
       return yield* Effect.fail(
@@ -75,7 +69,6 @@ export const makeMkcertRoot = (
     }
     return { caroot, root: { certificate, trusted: hostTrustsPem(certificate) } satisfies CaRootCertificate };
   });
-  const currentRoot = readCurrentRoot(caRoot);
 
   /** Create the shared root when `CAROOT` has none and return its PEM; an existing root is never replaced. */
   const ensureRoot = Effect.fn("Mkcert.ensureRoot")(function* (caroot: string) {
@@ -109,5 +102,5 @@ export const makeMkcertRoot = (
     );
   });
 
-  return { caRoot, currentRoot, readCurrentRoot, ensureRoot, readRoot };
+  return { caRoot, currentRoot, ensureRoot, readRoot };
 };

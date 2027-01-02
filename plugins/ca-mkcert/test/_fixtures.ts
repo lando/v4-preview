@@ -144,7 +144,6 @@ export const makeFakeMkcertRunner = (options: {
       args: [...input.args],
       ...(input.env === undefined ? {} : { env: { ...input.env } }),
     });
-    if (input.args[0] === "-CAROOT") return okResult(`${options.caRoot}\n`);
     if (input.args[0] === "postinstall") {
       if (options.brewPostinstall === undefined) throw new Error(`unexpected brew run: ${input.cmd}`);
       return options.brewPostinstall();

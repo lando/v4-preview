@@ -11,7 +11,7 @@ const set = (value: string | undefined): string | undefined =>
   value === undefined || value === "" ? undefined : value;
 
 /** The directory mkcert v1.4.4 uses as `CAROOT` (`getCAROOT`), or `undefined` when it has none. */
-export const mkcertCaRoot = (platform: HostPlatform, env: HostEnv): string | undefined => {
+export const mkcertCaRoot = (platform: string, env: HostEnv): string | undefined => {
   const explicit = set(env.CAROOT);
   if (explicit !== undefined) return explicit;
   if (platform === "win32") {

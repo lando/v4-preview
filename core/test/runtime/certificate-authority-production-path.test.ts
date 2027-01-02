@@ -40,8 +40,7 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
         if (input.cmd !== binaryPath) {
           return { exitCode: 2, stdout: "", stderr: `unexpected command: ${input.cmd}` };
         }
-        // Like mkcert, -CAROOT only reports the directory and an issuing run creates a missing root.
-        if (input.args[0] === "-CAROOT") return { exitCode: 0, stdout: `${caRoot}\n`, stderr: "" };
+        // Like mkcert, an issuing run creates a missing root.
         if (input.args[0] === "-install") {
           if (input.env?.CAROOT !== caRoot) {
             return { exitCode: 2, stdout: "", stderr: "mkcert install requires the resolved CAROOT" };
@@ -72,6 +71,8 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
     streamWithExit: () => Stream.empty,
   } satisfies Context.Service.Shape<typeof ProcessRunner>);
 
+  const previousCaRoot = process.env.CAROOT;
+  process.env.CAROOT = caRoot;
   try {
     await mkdir(appRoot, { recursive: true });
     await mkdir(binDir, { recursive: true });
@@ -165,6 +166,8 @@ test("bundled mkcert issues certs when the production runtime prepares a plan, n
       { createHostPath: false, sourceIdentity: identity },
     ]);
   } finally {
+    if (previousCaRoot === undefined) Reflect.deleteProperty(process.env, "CAROOT");
+    else process.env.CAROOT = previousCaRoot;
     await rm(root, { recursive: true, force: true });
   }
 });
