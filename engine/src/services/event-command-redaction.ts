@@ -187,14 +187,17 @@ const toolingTokens = (
         ...toolingInputRedactionTokens([normalized.input], {
           _tag: "RawArgv",
           // Authored YAML can write a numeric PIN without quotes; it prints as its decimal
-          // text, and dropping it would also misalign the tokens after it. Booleans never
-          // carry a secret string value, so they stay dropped like everywhere else.
-          argv: step.raw.flatMap((token) =>
+          // text. Every other non-string (a boolean, null, a mapping) still occupies its
+          // argv slot: dropping it would bind the next flag as the previous flag's value
+          // and shift positionals, leaving a later sensitive value unmasked. The empty
+          // placeholder holds the slot and is filtered out of the collected tokens, so a
+          // boolean or null is never itself collected as a secret value.
+          argv: step.raw.map((token) =>
             typeof token === "string"
-              ? [token]
+              ? token
               : typeof token === "number" && Number.isFinite(token)
-                ? [String(token)]
-                : [],
+                ? String(token)
+                : "",
           ),
         }),
       );

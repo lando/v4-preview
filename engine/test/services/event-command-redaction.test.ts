@@ -351,6 +351,51 @@ test("numeric raw values next to a sensitive app-task flag collect as decimal te
   expect([...tokens].sort()).toEqual(["123456", "after-numeric-canary"].sort());
 });
 
+test("non-string raw values keep later sensitive values in their slots", async () => {
+  const tokens = await Effect.runPromise(
+    sensitiveEventCommandTokensForDocuments([
+      {
+        tooling: {
+          deploy: {
+            service: ":host",
+            flags: {
+              pin: { type: "string", sensitive: true },
+              note: { type: "string" },
+            },
+            args: {
+              first: { type: "string" },
+              destination: { type: "string", sensitive: true },
+            },
+            cmd: "echo deploy",
+          },
+        },
+        events: {
+          "pre-start": [
+            { lando: "app:deploy", raw: ["--note", true, "--pin", "after-boolean-canary"] },
+            { lando: "app:deploy", raw: ["--note", null, "--pin", "after-null-canary"] },
+            { lando: "app:deploy", raw: [true, "positional-canary"] },
+            { lando: "app:deploy", raw: ["--pin", true] },
+            { lando: "app:deploy", raw: ["--pin", null] },
+            { lando: "unknown:cmd", raw: [true, "--api-token", "secret-after-boolean"] },
+            { lando: "unknown:cmd", raw: ["--verbose", null, "--client-secret", "secret-after-null"] },
+            { lando: "unknown:cmd", raw: ["--api-token", true, "--client-secret", "secret-after-value"] },
+          ],
+        },
+      },
+    ]),
+  );
+  expect([...tokens].sort()).toEqual(
+    [
+      "after-boolean-canary",
+      "after-null-canary",
+      "positional-canary",
+      "secret-after-boolean",
+      "secret-after-null",
+      "secret-after-value",
+    ].sort(),
+  );
+});
+
 test("script-backed tasks declare sensitive inputs through front matter", async () => {
   const appRoot = await mkdtemp(join(tmpdir(), "lando-event-redaction-"));
   await mkdir(join(appRoot, ".lando", "scripts"), { recursive: true });
