@@ -244,12 +244,16 @@ services:
   const unsetOld = [upgrade("example.old", [unset("environment.OLD", "1")])];
   const old = `services:\n  web:\n${environment('OLD: "1"')}`;
   test.each([
-    {
-      name: "a higher layer resets the parent",
+    ...[
+      ["resets the parent", "    environment: !reset null\n"],
+      ["replaces the parent", "    environment: !override\n      B: '1'\n"],
+      ["resets the value", "    environment:\n      A: !reset null\n"],
+    ].map(([name, body]) => ({
+      name: `the local file ${name}, which no command can edit`,
       entries: setA,
-      local: "services:\n  web:\n    environment: !reset null\n",
-      remediation: "`lando app:config:upgrade example.a --local`",
-    },
+      local: `services:\n  web:\n${body}`,
+      remediation: 'Set `services.web.environment.A` to "1".',
+    })),
     {
       name: "the value to remove is in the local file",
       entries: unsetOld,
@@ -283,6 +287,19 @@ services:
     expect(error.message).toContain(file(source));
     expect(await read()).toBe(web(base));
     expect(await read(source)).toBe(local ?? dist ?? "");
+    expect("remediation" in error && error.remediation.includes("--local` to write")).toBe(
+      remediation.includes("--local"),
+    );
+  });
+
+  test("following the advice to use --local finishes the upgrade", async () => {
+    await write(web());
+    await write(old, ".lando.local.yml");
+    expect(await refused(unsetOld, { id: "example.old" })).toMatchObject({
+      remediation: expect.stringContaining("`lando app:config:upgrade example.old --local`"),
+    });
+    expect(await run(unsetOld, { id: "example.old", local: true })).toMatchObject({ changed: true });
+    expect(await list(unsetOld)).toEqual([]);
   });
 
   test("--local writes the local file, and points back when the value is in .lando.yml", async () => {

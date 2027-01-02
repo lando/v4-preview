@@ -15,7 +15,7 @@ import {
   neededEdits,
   shownChanges,
 } from "../config-upgrade/evaluate.ts";
-import { blocked, byHand, unwritable } from "../config-upgrade/refusal.ts";
+import { blocked, blockedHere, byHand, unwritable } from "../config-upgrade/refusal.ts";
 import { registeredConfigUpgrades } from "../config-upgrade/registry.ts";
 import {
   dismissConfigUpgrade,
@@ -116,11 +116,7 @@ const applyConfigUpgrade = Effect.fnUntraced(function* (
           issues: evaluated.blocking.length > 0 ? evaluated.blocking : remainingIssues,
         });
       const [first, ...others] = edits.filter((edit) => isNeeded(landofile.document, edit));
-      if (first !== undefined)
-        return yield* blocked(upgrade.id, target, landofile, {
-          remaining: [first, ...others],
-          removes: candidate.changedIndexes.some((index) => edits[index]?.op === "unset"),
-        });
+      if (first !== undefined) return yield* blocked(upgrade.id, target, landofile, [first, ...others]);
       yield* persistMutation(document, {
         text: candidate.text,
         shouldWrite: !dryRun,
@@ -190,7 +186,17 @@ export const appConfigUpgrade = Effect.fn("AppConfig.upgrade")(function* (option
     return result;
   }
   const target = appConfigTarget(root, options.local === true ? "local" : "canonical");
-  return yield* applyConfigUpgrade(target, upgrade, options.dryRun === true);
+  return yield* applyConfigUpgrade(target, upgrade, options.dryRun === true).pipe(
+    Effect.catchTag("ConfigUpgradeBlockedError", (error) => {
+      const other = appConfigTarget(root, target.local ? "canonical" : "local");
+      if (error.source !== other.file) return Effect.fail(error);
+      // Only a dry run knows whether that file can take the change: a `!reset` there cannot be edited.
+      return Effect.flatMap(
+        Effect.isSuccess(captureCommandWarnings(applyConfigUpgrade(other, upgrade, true))),
+        (works) => Effect.fail(works ? blockedHere(error, other) : error),
+      );
+    }),
+  );
 });
 
 /**

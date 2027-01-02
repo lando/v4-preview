@@ -5,7 +5,7 @@ import {
   type ValidationIssuePath,
   formatValidationIssuePath,
 } from "@lando/sdk/schema";
-import { type AppConfigTarget, appConfigTarget } from "../config-write/app-config-file.ts";
+import type { AppConfigTarget } from "../config-write/app-config-file.ts";
 import type { BatchRefusalCause } from "../config-write/batch-edit.ts";
 import { documentSizeRemediation } from "../config-write/write-advice.ts";
 import { type NeededEdit, shownChanges } from "./evaluate.ts";
@@ -24,14 +24,14 @@ export const unwritable = (
   edits: readonly NeededEdit[],
   cause: BatchRefusalCause,
 ): LandofileWriteValidationError => {
-  const steps = `Edit ${file} by hand:\n${byHand(edits)}`;
+  const steps = `The file was left unchanged.\nEdit ${file} by hand:\n${byHand(edits)}`;
   if (cause instanceof LandofileWriteValidationError)
     return new LandofileWriteValidationError({
       message: cause.message,
       file: cause.file,
       ...(cause.path === undefined ? {} : { path: cause.path }),
       issues: cause.issues,
-      remediation: `${cause.remediation}\n${steps}`,
+      remediation: steps,
     });
   const message =
     "message" in cause
@@ -44,7 +44,7 @@ export const unwritable = (
     remediation:
       "reason" in cause && cause.reason === "document-too-large"
         ? `${documentSizeRemediation} The file was left unchanged.`
-        : `The file was left unchanged.\n${steps}`,
+        : steps,
   });
 };
 
@@ -63,35 +63,24 @@ const decidingOrigin = (landofile: LoadScopedLandofile, path: ValidationIssuePat
   return { file, decided, authored: [...decided, ...path.slice(depth)] };
 };
 
+const upgradeCommand = (id: string, { local }: AppConfigTarget) =>
+  `lando app:config:upgrade ${id}${local ? " --local" : ""}`;
+
 /** Every edit was made in the candidate, but the Landofile still has `remaining` to settle. */
 export const blocked = (
   id: string,
   target: AppConfigTarget,
   landofile: LoadScopedLandofile,
-  attempted: { readonly remaining: readonly [NeededEdit, ...NeededEdit[]]; readonly removes: boolean },
+  remaining: readonly [NeededEdit, ...NeededEdit[]],
 ) => {
-  const { file, root, local } = target;
-  const remaining = attempted.remaining.map((edit) => ({
-    edit,
-    origin: decidingOrigin(landofile, edit.path),
-  }));
-  const [{ op, path: first }] = attempted.remaining;
+  const { file } = target;
+  const [{ op, path: first }] = remaining;
   const origin = decidingOrigin(landofile, first);
   const source = origin?.file;
   const path = formatValidationIssuePath(first);
   const decided = origin === undefined ? path : formatValidationIssuePath(origin.decided);
   const owner = source ?? "another part of the Landofile";
   const place = decided === path ? owner : `\`${decided}\` in ${owner}`;
-  const command = `lando app:config:upgrade ${id}`;
-  // Switching files helps only if the other file decides everything left and this one holds nothing to remove.
-  const other = appConfigTarget(root, local ? "canonical" : "local");
-  const switchFile =
-    !attempted.removes &&
-    remaining.every(
-      ({ edit, origin }) =>
-        origin?.file === other.file &&
-        formatValidationIssuePath(origin.authored) === formatValidationIssuePath(edit.path),
-    );
   // Lando checks its copy of a remote include against the lockfile, so an edit there would only break the app.
   const copied = provenanceOf(landofile)?.documents.some(
     (document) => document.file === source && document.include?.location === "remote",
@@ -99,9 +88,10 @@ export const blocked = (
   const where = copied
     ? `Change the include where it is published (${source} is Lando's copy), then run \`lando app:includes:update\`:`
     : `Edit ${source} by hand:`;
-  const there = remaining.flatMap(({ edit, origin }) =>
-    origin?.file === source ? [{ ...edit, path: origin?.authored ?? edit.path }] : [],
-  );
+  const there = remaining.flatMap((edit) => {
+    const at = decidingOrigin(landofile, edit.path);
+    return at?.file === source ? [{ ...edit, path: at?.authored ?? edit.path }] : [];
+  });
   return new ConfigUpgradeBlockedError({
     id,
     path,
@@ -111,12 +101,21 @@ export const blocked = (
       op === "unset"
         ? `\`${path}\` comes from ${place}, so ${source === file ? "changing the service itself" : `editing ${file}`} would not remove it. Nothing was written.`
         : `${place} overrides \`${path}\`, so setting it ${source === file ? "on the service itself" : `in ${file}`} would have no effect. Nothing was written.`,
-    remediation: switchFile
-      ? `Run \`${command}${local ? "" : " --local"}\` to write ${other.file} instead.`
-      : [
-          ...(source === undefined ? [] : [where]),
-          byHand(there),
-          `Then run \`${command}${local ? " --local" : ""}\` again.`,
-        ].join("\n"),
+    remediation: [
+      ...(source === undefined ? [] : [where]),
+      byHand(there),
+      `Then run \`${upgradeCommand(id, target)}\` again.`,
+    ].join("\n"),
   });
 };
+
+/** The same refusal, when the upgrade can be made in `other` instead. */
+export const blockedHere = ({ message, id, path, file }: ConfigUpgradeBlockedError, other: AppConfigTarget) =>
+  new ConfigUpgradeBlockedError({
+    message,
+    id,
+    path,
+    file,
+    source: other.file,
+    remediation: `Run \`${upgradeCommand(id, other)}\` to write ${other.file} instead.`,
+  });
