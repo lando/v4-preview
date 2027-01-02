@@ -43,9 +43,9 @@
     ],
     "imagick": [
       {
-        "version": "3.8.1",
-        "sha256": "3a3587c0a524c17d0dad9673a160b90cd776e836838474e173b549ed864352ee",
-        "url": "https://pecl.php.net/get/imagick-3.8.1.tgz",
+        "version": "3.8.2",
+        "sha256": "412005dea370480cbe0ac66b616331d29cbed015f7304bdc1259f6774d9d9948",
+        "url": "https://pecl.php.net/get/imagick-3.8.2.tgz",
         "php": ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
       }
     ],
